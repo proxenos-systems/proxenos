@@ -20,3 +20,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
 thiserror = "2"
 rustix = { version = "1", features = ["fs", "process"] }
 tempfile = "3"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+sha2 = "0.10"
+async-trait = "0.1"
+proptest = "1"
+solenoid-types = { path = "crates/solenoid-types" }
+solenoid-store = { path = "crates/solenoid-store" }
