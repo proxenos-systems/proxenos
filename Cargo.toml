@@ -26,3 +26,5 @@ async-trait = "0.1"
 proptest = "1"
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
+solenoid-audit = { path = "crates/solenoid-audit" }
+solenoid-proto = { path = "crates/solenoid-proto" }

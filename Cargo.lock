@@ -1423,7 +1423,9 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "proptest",
+ "prost",
  "sha2",
+ "solenoid-proto",
  "solenoid-store",
  "solenoid-types",
  "sqlx",
@@ -1441,6 +1443,21 @@ version = "0.0.1"
 [[package]]
 name = "solenoid-identity"
 version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "prost",
+ "serde_json",
+ "solenoid-audit",
+ "solenoid-proto",
+ "solenoid-store",
+ "solenoid-types",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "time",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "solenoid-ipc"

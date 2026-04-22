@@ -126,6 +126,69 @@ pub trait AuditLog: Send + Sync {
     async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError>;
 }
 
+/// Binding between an audit event kind string and its canonical
+/// protobuf payload type.
+///
+/// Each kind that can appear in `audit_entries.event_kind` must have
+/// exactly one `AuditPayload` impl: the type that a consumer should
+/// `prost::Message::decode` the row's payload bytes as. The `// AUDITED:
+/// kind = "..."` marker in `proto/audit_events.proto` is the other half
+/// of the registration; the test
+/// `proto_audited_markers_match_registered_kinds` asserts the two lists
+/// agree, so drifting one out of sync fails CI before it ships.
+pub trait AuditPayload: prost::Message {
+    /// The `event_kind` string used for entries carrying this payload.
+    const KIND: &'static str;
+}
+
+impl AuditPayload for solenoid_proto::audit::SessionOpenedPayload {
+    const KIND: &'static str = "session.opened";
+}
+
+impl AuditPayload for solenoid_proto::audit::SessionClosedPayload {
+    const KIND: &'static str = "session.closed";
+}
+
+impl AuditPayload for solenoid_proto::audit::SessionExpiredPayload {
+    const KIND: &'static str = "session.expired";
+}
+
+impl AuditPayload for solenoid_proto::audit::UserCreatedPayload {
+    const KIND: &'static str = "user.created";
+}
+
+/// All audit event kinds that have a registered [`AuditPayload`] type
+/// at compile time. Kept in lockstep with the `// AUDITED` markers in
+/// `proto/audit_events.proto`; see
+/// `proto_audited_markers_match_registered_kinds`.
+pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
+    <solenoid_proto::audit::SessionOpenedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SessionClosedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SessionExpiredPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::UserCreatedPayload as AuditPayload>::KIND,
+];
+
+/// Build an [`AuditEvent`] from a typed payload. Encodes the payload via
+/// `prost::Message::encode_to_vec` and stamps the event kind from
+/// `P::KIND`, making it impossible to emit a mismatched
+/// `(kind, payload)` pair.
+pub fn build_event<P: AuditPayload>(
+    payload: P,
+    actor_user: Option<UserId>,
+    actor_session: Option<SessionId>,
+    actor_task: Option<TaskId>,
+    actor_sandbox: Option<SandboxId>,
+) -> AuditEvent {
+    AuditEvent {
+        kind: P::KIND.to_string(),
+        actor_user,
+        actor_session,
+        actor_task,
+        actor_sandbox,
+        payload: payload.encode_to_vec(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +204,39 @@ mod tests {
              entry_hash hex literal, in lockstep) or GENESIS_HASH is wrong. \
              Computed: {:02x?}",
             computed
+        );
+    }
+
+    #[test]
+    fn proto_audited_markers_match_registered_kinds() {
+        let proto_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../proto/audit_events.proto"
+        );
+        let proto = std::fs::read_to_string(proto_path)
+            .expect("read proto/audit_events.proto for drift check");
+
+        let mut proto_kinds: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for line in proto.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("// AUDITED: kind = \"") {
+                if let Some(end) = rest.find('"') {
+                    proto_kinds.insert(rest[..end].to_string());
+                }
+            }
+        }
+
+        let registered: std::collections::BTreeSet<String> = REGISTERED_AUDIT_KINDS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+
+        assert_eq!(
+            proto_kinds, registered,
+            "// AUDITED markers in proto/audit_events.proto do not match \
+             REGISTERED_AUDIT_KINDS. Every `// AUDITED: kind = \"X\"` in the proto \
+             file must have a corresponding `impl AuditPayload for ... {{ const KIND = \"X\" }}` \
+             in solenoid-audit, and vice versa."
         );
     }
 }
