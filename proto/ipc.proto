@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package solenoid.ipc.v1;
+
+message ClientFrame {
+  uint64 request_id = 1;
+  oneof body {
+    OpenSessionRequest open_session = 10;
+    CloseSessionRequest close_session = 11;
+    GetIdentityRequest get_identity = 12;
+    QueryAuditLogRequest query_audit = 13;
+    PingRequest ping = 14;
+  }
+}
+
+message ServerFrame {
+  uint64 request_id = 1;
+  oneof body {
+    OpenSessionResponse open_session = 10;
+    CloseSessionResponse close_session = 11;
+    GetIdentityResponse get_identity = 12;
+    QueryAuditLogResponse query_audit = 13;
+    PingResponse ping = 14;
+    Error error = 100;
+    Event event = 101;
+  }
+}
+
+message OpenSessionRequest {
+  string client_name = 1;
+  string client_version = 2;
+  string client_host = 3;
+}
+
+message OpenSessionResponse {
+  string session_id = 1;
+  string user_id = 2;
+  string user_handle = 3;
+  repeated RoleBinding bindings = 4;
+  string expires_at = 5;
+}
+
+message RoleBinding {
+  string role_id = 1;
+  string scope = 2;
+}
+
+message CloseSessionRequest {}
+message CloseSessionResponse {}
+
+message GetIdentityRequest {}
+message GetIdentityResponse {
+  string user_id = 1;
+  string user_handle = 2;
+  string display_name = 3;
+  string session_id = 4;
+}
+
+message QueryAuditLogRequest {
+  uint64 since_sequence = 1;
+  uint32 limit = 2;
+  string event_kind_filter = 3;  // empty = all
+}
+
+message QueryAuditLogResponse {
+  repeated AuditEntry entries = 1;
+}
+
+message AuditEntry {
+  string id = 1;
+  uint64 sequence = 2;
+  string timestamp = 3;
+  string event_kind = 4;
+  string actor_user = 5;
+  string actor_session = 6;
+  string actor_task = 7;
+  string actor_sandbox = 8;
+  bytes payload = 9;
+}
+
+message PingRequest {}
+message PingResponse { string daemon_version = 1; }
+
+message Error {
+  string code = 1;
+  string message = 2;
+}
+
+message Event {
+  string kind = 1;
+  bytes payload = 2;
+}

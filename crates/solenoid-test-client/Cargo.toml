@@ -1,0 +1,13 @@
+[package]
+name = "solenoid-test-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "solenoid-test-client"
+path = "src/main.rs"
+
+[dependencies]

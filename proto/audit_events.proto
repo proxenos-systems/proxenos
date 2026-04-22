@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package solenoid.audit.v1;
+
+// Convention: every message in this file is the payload for exactly one
+// audit event kind. The `// AUDITED: kind = "..."` marker on a message
+// line is load-bearing — milestone 1.4 introduces a registry in
+// solenoid-audit that links each emitted event_kind string to its payload
+// type, and a build-time check rejects drift. Do not strip these markers;
+// they are not noise.
+
+// AUDITED: kind = "session.opened"
+message SessionOpenedPayload {
+  string client_name = 1;
+  string client_version = 2;
+  string client_host = 3;
+}
+
+// AUDITED: kind = "session.closed"
+message SessionClosedPayload {
+  string close_reason = 1;
+}
+
+// AUDITED: kind = "session.expired"
+message SessionExpiredPayload {}
+
+// AUDITED: kind = "user.created"
+message UserCreatedPayload {
+  string uid_or_sid = 1;
+  string username = 2;
+}
