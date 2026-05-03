@@ -174,4 +174,4 @@ If you are starting implementation:
 
 ## License
 
-MIT License
+Apache License 2.0. See [LICENSE](./LICENSE).
