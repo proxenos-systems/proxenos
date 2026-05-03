@@ -7,15 +7,13 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-Phase 1 in progress, 5 of 8 milestones complete:
+Phase 1 in progress, 6 of 8 milestones complete:
 
 - 1.1 workspace skeleton, 1.2 ID newtypes, 1.3a SQLite store + migration
   0001, 1.3b hash-chained audit log + migration 0002, 1.4 identity store
-  + AuditPayload registry — all green.
-- 1.5 (IPC transport + peer credential verification) is the next unit of
-  work and is **gated on macOS access**. It needs `getpeereid` exercised
-  on real macOS hardware and the `macos-14` CI lane added to
-  `.github/workflows/ci.yml`. (Remove this gating note once 1.5 lands.)
+  + AuditPayload registry, 1.5 IPC transport + peer credential
+  verification (UDS `Listener`/`Connection`, `SO_PEERCRED` on Linux,
+  `getpeereid` on macOS, `macos-14` CI lane) — all green.
 - 1.6 daemon entry point, 1.7 test client + E2E, 1.8 docs follow.
 
 Each commit's body documents the milestone, tests added, and any
