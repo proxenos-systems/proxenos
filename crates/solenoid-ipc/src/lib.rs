@@ -22,6 +22,8 @@ mod connection;
 mod listener;
 #[cfg(unix)]
 mod peer;
+#[cfg(unix)]
+mod user_lookup;
 
 #[cfg(unix)]
 pub use codec::MAX_FRAME_BYTES;
@@ -31,3 +33,5 @@ pub use connection::Connection;
 pub use listener::{Listener, default_socket_path};
 #[cfg(unix)]
 pub use peer::PeerInfo;
+#[cfg(unix)]
+pub use user_lookup::{OsUserName, lookup_local_user};

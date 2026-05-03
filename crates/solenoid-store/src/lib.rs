@@ -176,6 +176,17 @@ impl Store {
     pub fn state_dir(&self) -> &Path {
         &self.state_dir
     }
+
+    /// Drain in-flight queries and close the underlying pool, then
+    /// release the state-directory lockfile when `self` drops.
+    ///
+    /// Use this on graceful daemon shutdown so the WAL is flushed and
+    /// the next process to call [`Store::open`] on the same directory
+    /// is guaranteed to see no in-flight writes.
+    pub async fn close(self) {
+        self.pool.close().await;
+        // `self._lock` (the StateLock) drops here, releasing flock(2).
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +209,22 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(owner_name, "Owner");
+    }
+
+    #[tokio::test]
+    async fn close_releases_lock_so_reopen_succeeds() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let first = Store::open(tmp.path()).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM roles")
+            .fetch_one(first.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 4);
+        first.close().await;
+
+        // Second open against the same dir must succeed: the prior
+        // close drained the pool and dropped the StateLock.
+        let _second = Store::open(tmp.path()).await.unwrap();
     }
 
     #[tokio::test]
