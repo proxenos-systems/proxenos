@@ -69,7 +69,7 @@ solenoid/
 
 ### Language and toolchain
 
-- **Rust 2024 edition**, MSRV `1.82` or current stable, whichever is higher.
+- **Rust 2024 edition**, MSRV `1.85` (the edition-2024 floor) or current stable, whichever is higher.
 - **Async runtime: `tokio`** with `full` features.
 - **No `unsafe`** in any crate except the small set that genuinely needs it: `solenoid-ipc` (peer credential checks), `solenoid-credentials` (memory zeroization), `solenoid-sandbox` (OCI spec construction, vsock, AVF bindings). Every `unsafe` block must be gated behind `#[deny(unsafe_op_in_unsafe_fn)]` and individually justified with comments.
 - **Errors**: `thiserror` for typed errors in libraries, `anyhow` only in the binary entry point.
@@ -168,7 +168,7 @@ These exist in the architecture but are deliberately deferred. The nine phases h
 If you are starting implementation:
 
 1. Read `docs/phase-1-identity-and-foundation.md`.
-2. Verify the prerequisites on your development platform (Rust 1.82+, SQLite, protobuf compiler, `cargo install cargo-nextest` recommended).
+2. Verify the prerequisites on your development platform (Rust 1.85+, SQLite, protobuf compiler, `cargo install cargo-nextest` recommended).
 3. Begin with Milestone 1.1 (Cargo workspace skeleton). Each milestone's acceptance criteria is stated explicitly in the PRD.
 4. When in doubt about a design choice not covered in the PRD, ask before implementing. Persisted-data decisions especially: schema, IPC wire format, file layouts.
 
