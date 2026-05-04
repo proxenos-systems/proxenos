@@ -12,6 +12,7 @@ solenoid-audit.workspace = true
 solenoid-identity.workspace = true
 solenoid-proto.workspace = true
 solenoid-ipc.workspace = true
+solenoid-capabilities.workspace = true
 prost.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

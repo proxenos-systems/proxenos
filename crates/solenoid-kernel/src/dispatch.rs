@@ -92,8 +92,18 @@ pub async fn handle_connection(
     let session = kernel.identity.open_session(&user, client).await?;
     let session_id = session.id;
 
-    // 5. Send OpenSessionResponse echoing the handshake request_id.
+    // 5. Instantiate the user's session-bound capability templates.
+    //    Each template instantiation emits its own `capability.issued`
+    //    audit entry; we report the count to the client so it can decide
+    //    whether to call ListCapabilities for the IDs.
     let bindings = kernel.identity.list_role_bindings(user.id).await?;
+    let role_ids: Vec<String> = bindings.iter().map(|rb| rb.role_id.clone()).collect();
+    let issued = kernel
+        .capabilities
+        .instantiate_session_capabilities(&role_ids, user.id, session_id)
+        .await?;
+
+    // 6. Send OpenSessionResponse echoing the handshake request_id.
     let response = proto::OpenSessionResponse {
         session_id: session.id.to_string(),
         user_id: user.id.to_string(),
@@ -109,6 +119,7 @@ pub async fn handle_connection(
             .expires_at
             .format(&Rfc3339)
             .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime"),
+        capabilities_issued: issued.len() as u32,
     };
     conn.send(&proto::ServerFrame {
         request_id,
@@ -116,7 +127,7 @@ pub async fn handle_connection(
     })
     .await?;
 
-    // 6. Dispatch loop. `close_reason` is set on every exit path so the
+    // 7. Dispatch loop. `close_reason` is set on every exit path so the
     //    final `close_session` records what caused the disconnect.
     let mut close_reason: &'static str = "client_disconnect";
     let dispatch_result = run_dispatch(
@@ -129,7 +140,22 @@ pub async fn handle_connection(
     )
     .await;
 
-    // 7. Always close the session, regardless of how the loop exited.
+    // 8. Revoke any session-bound capabilities before closing the
+    //    session, so the audit log reflects the right ordering
+    //    (capability.revoked × N, then session.closed).
+    if let Err(e) = kernel
+        .capabilities
+        .revoke_session_capabilities(session_id, close_reason)
+        .await
+    {
+        tracing::warn!(
+            session_id = %session_id,
+            error = %e,
+            "failed to revoke session-bound capabilities on disconnect"
+        );
+    }
+
+    // 9. Always close the session, regardless of how the loop exited.
     //    Don't propagate close errors — the connection is already gone.
     if let Err(e) = kernel
         .identity

@@ -38,6 +38,11 @@ message OpenSessionResponse {
   string user_handle = 3;
   repeated RoleBinding bindings = 4;
   string expires_at = 5;
+  // Number of session-bound capabilities the engine instantiated for
+  // this session at open time, derived from the user's role templates.
+  // Older clients on older proto see zero (proto3 default); they can
+  // still call ListCapabilities when capability-aware.
+  uint32 capabilities_issued = 6;
 }
 
 message RoleBinding {

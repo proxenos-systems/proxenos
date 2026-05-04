@@ -12,6 +12,7 @@ mod cli;
 use anyhow::Context;
 use clap::Parser;
 use solenoid_audit::{AuditLog, SqliteAuditLog};
+use solenoid_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use solenoid_identity::{IdentityStore, SqliteIdentityStore};
 use solenoid_ipc::{Listener, default_socket_path};
 use solenoid_kernel::{Kernel, handle_connection};
@@ -68,7 +69,23 @@ async fn main() -> anyhow::Result<()> {
         audit.clone(),
     ));
 
-    let kernel = Arc::new(Kernel::new(identity, audit, env!("CARGO_PKG_VERSION")));
+    // Construct the concrete engine first so we can call the inherent
+    // seeder (idempotent — re-runs are no-ops); then erase to a trait
+    // object for the kernel.
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), audit.clone());
+    let inserted = engine
+        .seed_default_templates(default_templates())
+        .await
+        .context("seed default capability templates")?;
+    tracing::info!(templates_inserted = inserted, "capability templates seeded");
+    let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
+
+    let kernel = Arc::new(Kernel::new(
+        identity,
+        audit,
+        capabilities,
+        env!("CARGO_PKG_VERSION"),
+    ));
 
     let uid = rustix::process::getuid().as_raw();
     let socket_path = default_socket_path(uid);

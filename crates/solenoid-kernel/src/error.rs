@@ -1,6 +1,7 @@
 //! Errors produced by the kernel's per-connection dispatch.
 
 use solenoid_audit::AuditError;
+use solenoid_capabilities::CapabilityError;
 use solenoid_identity::IdentityError;
 use solenoid_ipc::IpcError;
 
@@ -24,4 +25,8 @@ pub enum KernelError {
     /// Audit append or query failed.
     #[error("audit error: {0}")]
     Audit(#[from] AuditError),
+
+    /// Capability engine returned an error.
+    #[error("capability error: {0}")]
+    Capability(#[from] CapabilityError),
 }

@@ -16,6 +16,7 @@ clap.workspace = true
 solenoid-store.workspace = true
 solenoid-audit.workspace = true
 solenoid-identity.workspace = true
+solenoid-capabilities.workspace = true
 solenoid-kernel.workspace = true
 solenoid-ipc.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }

@@ -68,6 +68,15 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     assert!(!open_resp.user_handle.is_empty(), "user_handle empty");
     assert_eq!(open_resp.bindings.len(), 1, "expected one role binding");
     assert_eq!(open_resp.bindings[0].role_id, "owner");
+    // Phase 2: opening a session as `owner` should instantiate the
+    // session-bound templates: SystemMetadata + CapabilityIssue +
+    // TaskManage = 3 (the owner.SystemMetadata.task template is task-
+    // bound and not instantiated at session-open time).
+    assert_eq!(
+        open_resp.capabilities_issued, 3,
+        "expected 3 session-bound caps for owner; got {}",
+        open_resp.capabilities_issued
+    );
 
     let ping = send_ping(&mut conn, 2).await?;
     assert_eq!(ping.daemon_version, env!("CARGO_PKG_VERSION"));
@@ -91,6 +100,13 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     assert!(
         kinds.contains(&"session.opened"),
         "missing session.opened: {kinds:?}"
+    );
+    // Phase 2: each instantiated session-bound capability emits its
+    // own capability.issued audit entry.
+    let issued_count = kinds.iter().filter(|k| **k == "capability.issued").count();
+    assert_eq!(
+        issued_count, 3,
+        "expected 3 capability.issued entries for owner session; got {issued_count} in {kinds:?}"
     );
 
     let _close = send_close_session(&mut conn, 5).await?;
@@ -129,6 +145,15 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
         chain.entries_checked >= 4,
         "expected ≥4 audit entries (genesis + user.created + \
          session.opened + session.closed), got {}",
+        chain.entries_checked
+    );
+    // Phase 2 adds: 3 capability.issued, 3 capability.revoked (one per
+    // session-bound cap revoked at session close). So the chain must
+    // be at least 10 entries long when the session was driven through
+    // a full lifecycle.
+    assert!(
+        chain.entries_checked >= 10,
+        "expected ≥10 audit entries with Phase 2 capability lifecycle; got {}",
         chain.entries_checked
     );
     store.close().await;

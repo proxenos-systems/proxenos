@@ -1623,6 +1623,7 @@ dependencies = [
  "prost",
  "rustix",
  "solenoid-audit",
+ "solenoid-capabilities",
  "solenoid-identity",
  "solenoid-ipc",
  "solenoid-kernel",
@@ -1678,6 +1679,7 @@ version = "0.0.1"
 dependencies = [
  "prost",
  "solenoid-audit",
+ "solenoid-capabilities",
  "solenoid-identity",
  "solenoid-ipc",
  "solenoid-proto",

@@ -101,6 +101,38 @@ pub trait CapabilityEngine: Send + Sync {
 
     /// All capabilities owned by `user` (any binding).
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError>;
+
+    /// Instantiate the session-bound capability templates attached to
+    /// each role in `role_ids` for the new session. Returns the
+    /// freshly-issued capability ids in template-traversal order. Each
+    /// instantiation emits its own `capability.issued` audit entry via
+    /// the underlying [`Self::issue_from_template`].
+    ///
+    /// Called by the kernel during session open, after
+    /// `IdentityStore::open_session` returns. Roles that have no
+    /// session-bound templates contribute zero capabilities. Roles
+    /// unknown to the templates table contribute zero too — the engine
+    /// neither errors nor warns, mirroring the seeder's "no-clobber"
+    /// stance toward unfamiliar rows.
+    async fn instantiate_session_capabilities(
+        &self,
+        role_ids: &[String],
+        owner: UserId,
+        session: SessionId,
+    ) -> Result<Vec<CapabilityId>, CapabilityError>;
+
+    /// Revoke every capability bound to `session`, cascading through
+    /// `parent_id` to any descendants. Returns the count of newly-
+    /// revoked rows. Each newly-revoked row emits `capability.revoked`;
+    /// the audit's `cascade_count` carries N on a root and 0 on
+    /// descendants per the lifecycle audit's forensic rule.
+    ///
+    /// Called by the kernel before `IdentityStore::close_session`.
+    async fn revoke_session_capabilities(
+        &self,
+        session: SessionId,
+        reason: &str,
+    ) -> Result<u32, CapabilityError>;
 }
 
 /// Default implementation of [`CapabilityEngine`].
@@ -375,6 +407,80 @@ impl CapabilityEngine for CapabilityEngineImpl {
 
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError> {
         self.store.list_by_user(user).await
+    }
+
+    async fn instantiate_session_capabilities(
+        &self,
+        role_ids: &[String],
+        owner: UserId,
+        session: SessionId,
+    ) -> Result<Vec<CapabilityId>, CapabilityError> {
+        let mut issued: Vec<CapabilityId> = Vec::new();
+        for role_id in role_ids {
+            let templates = self
+                .store
+                .list_templates_for_role_binding(role_id, BindingKind::SessionBound)
+                .await?;
+            for template in templates {
+                let cap = self
+                    .issue_from_template(
+                        template.id,
+                        CapabilityBinding::Session(session),
+                        owner,
+                        session,
+                    )
+                    .await?;
+                issued.push(cap.id);
+            }
+        }
+        Ok(issued)
+    }
+
+    async fn revoke_session_capabilities(
+        &self,
+        session: SessionId,
+        reason: &str,
+    ) -> Result<u32, CapabilityError> {
+        let session_caps = self.store.list_by_session(session).await?;
+        // Filter to "roots" within the session: caps whose parent is
+        // either absent or bound to a different session/task. Cascading
+        // from each root sweeps through any descendants (including
+        // task-bound children of session-bound parents).
+        let session_cap_ids: std::collections::HashSet<CapabilityId> =
+            session_caps.iter().map(|c| c.id).collect();
+        let roots: Vec<CapabilityId> = session_caps
+            .iter()
+            .filter(|c| {
+                c.revoked_at.is_none()
+                    && match c.parent_id {
+                        None => true,
+                        Some(parent) => !session_cap_ids.contains(&parent),
+                    }
+            })
+            .map(|c| c.id)
+            .collect();
+
+        let now = OffsetDateTime::now_utc();
+        let mut total: u32 = 0;
+        for root in roots {
+            let revoked = self
+                .store
+                .mark_descendants_revoked(root, now, reason)
+                .await?;
+            let cascade_count = revoked.len() as u32;
+            for (idx, id) in revoked.iter().enumerate() {
+                let payload = audit_proto::CapabilityRevokedPayload {
+                    capability_id: id.0.to_string(),
+                    reason: reason.to_string(),
+                    cascade_count: if idx == 0 { cascade_count } else { 0 },
+                };
+                self.audit
+                    .append(build_event(payload, None, Some(session), None, None))
+                    .await?;
+            }
+            total += cascade_count;
+        }
+        Ok(total)
     }
 }
 

@@ -6,6 +6,7 @@
 //! listener has the side benefit of exercising peer-cred verification.
 
 use solenoid_audit::{AuditLog, SqliteAuditLog};
+use solenoid_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use solenoid_identity::{IdentityStore, SqliteIdentityStore};
 use solenoid_ipc::{Connection, Listener};
 use solenoid_kernel::{Kernel, error_codes, handle_connection};
@@ -36,7 +37,13 @@ impl Harness {
             store.pool().clone(),
             audit.clone(),
         ));
-        let kernel = Arc::new(Kernel::new(identity, audit, "0.0.1-test"));
+        let engine = CapabilityEngineImpl::new(store.pool().clone(), audit.clone());
+        engine
+            .seed_default_templates(default_templates())
+            .await
+            .unwrap();
+        let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
+        let kernel = Arc::new(Kernel::new(identity, audit, capabilities, "0.0.1-test"));
 
         let sock = TempDir::new().unwrap();
         let socket_path = sock.path().join("solenoid.sock");

@@ -19,6 +19,7 @@ pub use dispatch::handle_connection;
 pub use error::KernelError;
 
 use solenoid_audit::AuditLog;
+use solenoid_capabilities::CapabilityEngine;
 use solenoid_identity::IdentityStore;
 use std::sync::Arc;
 
@@ -31,6 +32,11 @@ pub struct Kernel {
     pub identity: Arc<dyn IdentityStore>,
     /// Hash-chained audit log.
     pub audit: Arc<dyn AuditLog>,
+    /// Capability engine (Phase 2 onward). Wraps the audit log internally
+    /// for its own lifecycle audits; the dispatch layer uses it to
+    /// instantiate session-bound capabilities at open and to revoke
+    /// them at close.
+    pub capabilities: Arc<dyn CapabilityEngine>,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
 }
@@ -40,11 +46,13 @@ impl Kernel {
     pub fn new(
         identity: Arc<dyn IdentityStore>,
         audit: Arc<dyn AuditLog>,
+        capabilities: Arc<dyn CapabilityEngine>,
         daemon_version: &'static str,
     ) -> Self {
         Self {
             identity,
             audit,
+            capabilities,
             daemon_version,
         }
     }
