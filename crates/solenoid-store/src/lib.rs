@@ -7,6 +7,8 @@
 //!   backed by `flock(2)` on Unix.
 //! - [`default_state_dir`] — resolves the canonical per-OS state directory.
 
+#![deny(missing_docs)]
+
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use std::path::{Path, PathBuf};

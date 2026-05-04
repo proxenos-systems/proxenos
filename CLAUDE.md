@@ -7,7 +7,8 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-Phase 1 in progress, 8 of 8 milestones complete (modulo docs pass):
+**Phase 1 complete.** All eight milestones shipped; ready for Phase 2
+(capability system).
 
 - 1.1 workspace skeleton, 1.2 ID newtypes, 1.3a SQLite store + migration
   0001, 1.3b hash-chained audit log + migration 0002, 1.4 identity store
@@ -20,9 +21,11 @@ Phase 1 in progress, 8 of 8 milestones complete (modulo docs pass):
   error codes locked in), 1.7 test client + E2E (`solenoid-test-client`
   CLI with `open-session` / `get-identity` / `query-audit` subcommands
   emitting JSON; subprocess-driven daemon e2e walks the lifecycle,
-  signals SIGTERM, and re-verifies the audit chain post-shutdown) —
-  all green.
-- 1.8 docs pass follows.
+  signals SIGTERM, and re-verifies the audit chain post-shutdown), 1.8
+  docs pass (every library crate denies `missing_docs` and is clean;
+  per-crate READMEs added for `solenoid-daemon` and `solenoid-identity`;
+  `docs/architecture/identity.md` covers the identity model end-to-end;
+  top-level README cross-references stubbed).
 
 Each commit's body documents the milestone, tests added, and any
 deviations from the PRD with rationale. `git show <sha>` is verbose by
@@ -51,9 +54,9 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 ```
 
-CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest`.
-macOS-arm64 joins the matrix at milestone 1.5; WSL2 before Phase 1
-close.
+CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
+`macos-14`. WSL2 coverage is deferred to a later phase (no Phase 1
+work depends on it).
 
 ## Normative invariants
 
@@ -132,8 +135,14 @@ and ask before changing it.
 ## Where to look
 
 - `README.md` — project overview, crate layout, dep choices, MSRV.
-- `docs/phase-1-identity-and-foundation.md` — current PRD.
+- `docs/phase-1-identity-and-foundation.md` — Phase 1 PRD (closed,
+  but still the spec the implementation matches).
 - `docs/phase-{2,3,4}-*.md` — upcoming phases; referenced for
   forward-declared types and schema columns.
+- `docs/architecture/identity.md` — cross-crate identity architecture
+  (peer-cred verification, schema, session lifecycle, audit events,
+  v2 forward-compat plan).
+- `crates/solenoid-daemon/README.md`,
+  `crates/solenoid-identity/README.md` — per-crate usage docs.
 - `git log --oneline` + `git show <sha>` — milestone progress and
   rationale.

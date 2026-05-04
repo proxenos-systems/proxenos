@@ -28,12 +28,16 @@ fn canonical_local_os_params(uid_or_sid: &str) -> String {
         .expect("canonical JSON serialization over BTreeMap<&str, &str> cannot fail")
 }
 
+/// SQLite-backed [`IdentityStore`]. Constructed with a pool from
+/// `solenoid_store::Store::pool()` and an [`AuditLog`] for emitting the
+/// `user.created` / `session.opened` / `session.closed` events.
 pub struct SqliteIdentityStore {
     pool: SqlitePool,
     audit: Arc<dyn AuditLog>,
 }
 
 impl SqliteIdentityStore {
+    /// Wrap an existing pool + audit log into an identity store.
     pub fn new(pool: SqlitePool, audit: Arc<dyn AuditLog>) -> Self {
         Self { pool, audit }
     }

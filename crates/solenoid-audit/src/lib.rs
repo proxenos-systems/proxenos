@@ -11,6 +11,8 @@
 //! genesis row under the current format; the daemon refuses to start if
 //! the stored genesis row does not match.
 
+#![deny(missing_docs)]
+
 pub mod hash;
 mod sqlite;
 
@@ -58,14 +60,26 @@ pub fn genesis_hash_input() -> hash::HashInput<'static> {
 /// A persisted audit entry.
 #[derive(Debug, Clone)]
 pub struct AuditEntry {
+    /// Row identifier (UUID v7, time-ordered).
     pub id: Uuid,
+    /// Monotonic sequence assigned at append time. Genesis is 0.
     pub sequence: u64,
+    /// RFC 3339 UTC timestamp; the same UTF-8 bytes are committed to the
+    /// hash input — see [`hash`].
     pub timestamp: OffsetDateTime,
+    /// Free-form event kind string (e.g. `"session.opened"`); for kinds
+    /// in [`REGISTERED_AUDIT_KINDS`], `payload` decodes as the
+    /// corresponding [`AuditPayload`] type.
     pub event_kind: String,
+    /// User responsible for the event, when applicable.
     pub actor_user: Option<UserId>,
+    /// Session in which the event occurred, when applicable.
     pub actor_session: Option<SessionId>,
+    /// Task that produced the event (forward-declared; Phase 5).
     pub actor_task: Option<TaskId>,
+    /// Sandbox the actor was running in (forward-declared; Phase 4).
     pub actor_sandbox: Option<SandboxId>,
+    /// Event-specific payload bytes; typically protobuf-encoded.
     pub payload: Vec<u8>,
 }
 
@@ -73,31 +87,53 @@ pub struct AuditEntry {
 /// `prev_hash`, and `entry_hash`.
 #[derive(Debug, Clone)]
 pub struct AuditEvent {
+    /// Event kind string. Use [`build_event`] to derive this from the
+    /// payload type's [`AuditPayload::KIND`] and avoid drift.
     pub kind: String,
+    /// User responsible for the event, when applicable.
     pub actor_user: Option<UserId>,
+    /// Session in which the event occurred, when applicable.
     pub actor_session: Option<SessionId>,
+    /// Task that produced the event (forward-declared; Phase 5).
     pub actor_task: Option<TaskId>,
+    /// Sandbox the actor was running in (forward-declared; Phase 4).
     pub actor_sandbox: Option<SandboxId>,
+    /// Event-specific payload bytes; typically protobuf-encoded.
     pub payload: Vec<u8>,
 }
 
 /// Filter criteria for [`AuditLog::query`]. Each field is AND-combined.
 #[derive(Debug, Clone, Default)]
 pub struct AuditQuery {
+    /// Return entries with `sequence > since_sequence`. `None` means no
+    /// lower bound.
     pub since_sequence: Option<u64>,
+    /// Cap on the number of entries returned. Implementations may also
+    /// apply a server-side ceiling.
     pub limit: Option<u32>,
+    /// Restrict to entries with this `event_kind`. `None` means any.
     pub event_kind: Option<String>,
+    /// Restrict to entries attributed to this user.
     pub actor_user: Option<UserId>,
+    /// Restrict to entries attributed to this session.
     pub actor_session: Option<SessionId>,
+    /// Restrict to entries attributed to this task.
     pub actor_task: Option<TaskId>,
+    /// Restrict to entries attributed to this sandbox.
     pub actor_sandbox: Option<SandboxId>,
 }
 
 /// Outcome of [`AuditLog::verify_chain`].
 #[derive(Debug, Clone)]
 pub struct ChainVerification {
+    /// `true` iff every entry walked has a hash consistent with its
+    /// stored `prev_hash` and the canonical byte layout.
     pub valid: bool,
+    /// Number of entries actually walked. With `fast = true`, this is
+    /// bounded by the fast-start window.
     pub entries_checked: u64,
+    /// Sequence of the first entry that failed verification, or `None`
+    /// when the chain is intact.
     pub first_invalid_sequence: Option<u64>,
 }
 

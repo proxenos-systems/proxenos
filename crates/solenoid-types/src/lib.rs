@@ -9,6 +9,8 @@
 //! later phases) are intentionally present from Phase 1 so later crates can
 //! reference them without circular-dependency churn.
 
+#![deny(missing_docs)]
+
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
