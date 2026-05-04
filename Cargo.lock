@@ -1629,11 +1629,15 @@ dependencies = [
  "solenoid-kernel",
  "solenoid-proto",
  "solenoid-store",
+ "solenoid-types",
+ "sqlx",
  "tempfile",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

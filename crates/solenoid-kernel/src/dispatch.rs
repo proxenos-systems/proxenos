@@ -343,7 +343,10 @@ async fn send_error(
 /// `required`, then engine.check it. Sends a `permission_denied`
 /// error frame to the client and returns `Ok(false)` if no such
 /// capability exists; returns `Ok(true)` after a successful check.
-/// Audit emission for both branches is the engine's responsibility.
+///
+/// Both denial paths emit a `capability.denied` audit entry: the
+/// engine.check path emits one with the row's id; the "no cap held"
+/// path emits one with empty `capability_id` and `reason = "not_held"`.
 async fn require_session_grant(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -362,6 +365,31 @@ async fn require_session_grant(
             && required.is_at_most_as_permissive_as(&c.grant)
     });
     let Some(cap) = candidate else {
+        // Record the dispatch-layer denial in the audit chain so the
+        // forensic story is complete: the engine never saw this
+        // request because the session held no satisfying cap, but the
+        // audit log shouldn't be silent about it.
+        let payload = solenoid_proto::audit::CapabilityDeniedPayload {
+            capability_id: String::new(),
+            required_grant_kind: grant_kind_str(required).to_string(),
+            reason: "not_held".to_string(),
+            calling_task: String::new(),
+            calling_session: session_id.0.to_string(),
+            calling_sandbox: String::new(),
+        };
+        if let Err(e) = kernel
+            .audit
+            .append(solenoid_audit::build_event(
+                payload,
+                None,
+                Some(session_id),
+                None,
+                None,
+            ))
+            .await
+        {
+            tracing::warn!(error = %e, op = operation_summary, "failed to audit dispatch denial");
+        }
         send_error(
             conn,
             request_id,
