@@ -23,10 +23,16 @@
 
 #![deny(missing_docs)]
 
+pub mod codec;
 pub mod error;
 pub mod grant;
 pub mod pass;
+pub mod store;
 
+pub use codec::{
+    binding_kind_from_str, binding_kind_of, binding_kind_str, decode_grant, encode_grant,
+    grant_kind_str,
+};
 pub use error::CapabilityError;
 pub use grant::{
     Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod, HttpMethodSet,

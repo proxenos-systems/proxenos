@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package solenoid.capabilities.v1;
+
+// CapabilityGrantProto is the on-disk encoding of a Rust
+// `solenoid_capabilities::CapabilityGrant`. It is stored in the
+// `capabilities.grant_payload` and `capability_templates.grant_payload`
+// BLOB columns, accompanied by a `grant_kind` TEXT discriminant that
+// indexes the variant.
+//
+// Tag numbers in the `oneof variant` are append-only: never renumber,
+// never reuse. New variants get a new tag in milestones for their
+// owning phase.
+
+message CapabilityGrantProto {
+  oneof variant {
+    // ---- Phase 2 ----
+    UnitGrant system_metadata = 1;
+    UnitGrant task_manage = 2;
+    UnitGrant capability_issue = 3;
+
+    // ---- Phase 3 ----
+    CredentialUseGrant credential_use = 4;
+    UnitGrant credential_manage = 5;
+
+    // ---- Phase 4 ----
+    UnitGrant sandbox_lifecycle = 6;
+    SandboxExecGrant sandbox_exec = 7;
+    UnitGrant wasm_module_manage = 8;
+    WasmModuleExecGrant wasm_module_exec = 9;
+
+    // ---- Phase 5 ----
+    FilesystemPathsGrant filesystem_read = 10;
+    FilesystemPathsGrant filesystem_write = 11;
+    UnitGrant context_pin = 12;
+    HttpRequestGrant http_request = 13;
+
+    // ---- Phase 6 ----
+    McpToolGrant mcp_tool = 14;
+    UnitGrant mcp_server_manage = 15;
+
+    // ---- Phase 7 ----
+    A2ATaskGrant a2a_task = 16;
+    UnitGrant a2a_peer_manage = 17;
+
+    // ---- Phase 8 ----
+    UnitGrant checkpoint = 18;
+
+    // ---- Phase 9 ----
+    MemoryNamespaceGrant memory_read = 19;
+    MemoryNamespaceGrant memory_write = 20;
+    MemoryNamespaceGrant memory_attest = 21;
+  }
+}
+
+// Empty marker used for unit variants (those with no scope payload).
+message UnitGrant {}
+
+message CredentialUseGrant {
+  // UUID strings of the granted credentials.
+  repeated string credential_ids = 1;
+  repeated CredentialOperationProto operations = 2;
+}
+
+message CredentialOperationProto {
+  oneof op {
+    UnitGrant http_auth_bearer = 1;
+    UnitGrant http_auth_basic = 2;
+    UnitGrant git_https_auth = 3;
+    UnitGrant git_ssh_auth = 4;
+    string env_inject = 5;        // env-var name to inject into
+    UnitGrant mcp_server_stdio = 6;
+    UnitGrant generic = 7;
+  }
+}
+
+message SandboxExecGrant {
+  repeated string sandbox_patterns = 1;
+}
+
+message WasmModuleExecGrant {
+  repeated string module_patterns = 1;
+}
+
+// Used for both FilesystemRead and FilesystemWrite. `paths` are
+// canonicalized PathGlob strings (absolute, no `..`, no trailing `/`).
+message FilesystemPathsGrant {
+  repeated string paths = 1;
+}
+
+message HttpRequestGrant {
+  repeated HostPatternProto hosts = 1;
+  // HttpMethodSet bitmasks (u16 in Rust, encoded as varint uint32 on the wire).
+  repeated uint32 method_sets = 2;
+}
+
+message HostPatternProto {
+  oneof pattern {
+    string exact = 1;
+    string suffix_match = 2;
+    UnitGrant any = 3;
+  }
+}
+
+message McpToolGrant {
+  string server_id = 1;             // UUID string
+  repeated string tool_patterns = 2;
+}
+
+message A2ATaskGrant {
+  repeated string peer_patterns = 1;
+  repeated string skill_patterns = 2;
+}
+
+message MemoryNamespaceGrant {
+  string namespace_prefix = 1;
+}

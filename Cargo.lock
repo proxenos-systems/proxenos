@@ -1597,12 +1597,19 @@ dependencies = [
 name = "solenoid-capabilities"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
  "proptest",
+ "prost",
  "serde",
  "serde_json",
+ "solenoid-proto",
+ "solenoid-store",
  "solenoid-types",
+ "sqlx",
+ "tempfile",
  "thiserror",
  "time",
+ "tokio",
  "uuid",
 ]
 

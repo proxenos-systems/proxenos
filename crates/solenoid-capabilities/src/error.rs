@@ -3,10 +3,6 @@
 use thiserror::Error;
 
 /// Errors produced by the capability engine.
-///
-/// Phase 2 milestone 2.1 defines the variants the lattice and the future
-/// engine surface need; the `Storage` variant wrapping `sqlx::Error` is
-/// added in milestone 2.3 once the store comes online.
 #[derive(Debug, Error)]
 pub enum CapabilityError {
     /// No capability exists with the requested id.
@@ -36,4 +32,19 @@ pub enum CapabilityError {
     /// (e.g. issuing a capability without the `CapabilityIssue` grant).
     #[error("not authorized")]
     NotAuthorized,
+    /// A binding configuration was rejected at insert time: both
+    /// `bound_to_task` and `bound_to_session` were set, or neither was
+    /// when one was required by the issue path. Distinct from
+    /// [`CapabilityError::BindingMismatch`], which is for the *check*
+    /// side.
+    #[error("invalid binding: {0}")]
+    InvalidBinding(&'static str),
+    /// A stored row's `grant_payload` could not be decoded as
+    /// `CapabilityGrantProto`. Indicates DB corruption or a schema
+    /// drift bug — should never happen in a healthy daemon.
+    #[error("grant payload decode error: {0}")]
+    GrantDecode(#[from] prost::DecodeError),
+    /// Underlying SQLite / sqlx error.
+    #[error("storage error: {0}")]
+    Storage(#[from] sqlx::Error),
 }

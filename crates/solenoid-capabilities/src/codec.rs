@@ -1,0 +1,490 @@
+//! Conversions between [`CapabilityGrant`] and the prost-generated
+//! `CapabilityGrantProto` used as the storage and wire encoding.
+//!
+//! This module also exposes [`grant_kind_str`] (the discriminant string
+//! that goes in the `grant_kind` SQL column) and [`binding_kind_str`]
+//! (the binding-kind discriminant). Both are append-only forever — they
+//! are persisted in row data and changing them would require a migration
+//! that rewrites every existing row.
+
+use crate::error::CapabilityError;
+use crate::grant::{
+    CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, PathGlob, PathGlobError,
+};
+use crate::{BindingKind, CapabilityBinding};
+use prost::Message;
+use solenoid_proto::capabilities as proto;
+use solenoid_types::{CredentialId, McpServerId};
+use uuid::Uuid;
+
+// =============================================================================
+// Discriminant strings (append-only; persisted in row data)
+// =============================================================================
+
+/// Discriminant string for [`CapabilityGrant`], persisted in
+/// `capabilities.grant_kind` and `capability_templates.grant_kind`.
+///
+/// **Append-only** — never rename a returned value once it ships.
+pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
+    use CapabilityGrant::*;
+    match g {
+        SystemMetadata => "system_metadata",
+        TaskManage => "task_manage",
+        CapabilityIssue => "capability_issue",
+        CredentialUse { .. } => "credential_use",
+        CredentialManage => "credential_manage",
+        SandboxLifecycle => "sandbox_lifecycle",
+        SandboxExec { .. } => "sandbox_exec",
+        WasmModuleManage => "wasm_module_manage",
+        WasmModuleExec { .. } => "wasm_module_exec",
+        FilesystemRead { .. } => "filesystem_read",
+        FilesystemWrite { .. } => "filesystem_write",
+        ContextPin => "context_pin",
+        HttpRequest { .. } => "http_request",
+        McpTool { .. } => "mcp_tool",
+        McpServerManage => "mcp_server_manage",
+        A2ATask { .. } => "a2a_task",
+        A2APeerManage => "a2a_peer_manage",
+        Checkpoint => "checkpoint",
+        MemoryRead { .. } => "memory_read",
+        MemoryWrite { .. } => "memory_write",
+        MemoryAttest { .. } => "memory_attest",
+    }
+}
+
+/// Discriminant string for [`BindingKind`], persisted in
+/// `capability_templates.binding_kind` and inferred from
+/// `capabilities`'s `bound_to_*` columns at fetch time.
+///
+/// **Append-only** — never rename a returned value once it ships.
+pub fn binding_kind_str(b: BindingKind) -> &'static str {
+    match b {
+        BindingKind::SessionBound => "session",
+        BindingKind::TaskBound => "task",
+        BindingKind::UserBound => "user",
+    }
+}
+
+/// Parse a [`BindingKind`] from its persisted string. Returns `None`
+/// for unknown values; callers should treat that as a row-corruption
+/// signal.
+pub fn binding_kind_from_str(s: &str) -> Option<BindingKind> {
+    match s {
+        "session" => Some(BindingKind::SessionBound),
+        "task" => Some(BindingKind::TaskBound),
+        "user" => Some(BindingKind::UserBound),
+        _ => None,
+    }
+}
+
+/// Derive the [`BindingKind`] discriminant from a [`CapabilityBinding`].
+pub fn binding_kind_of(binding: &CapabilityBinding) -> BindingKind {
+    match binding {
+        CapabilityBinding::Task(_) => BindingKind::TaskBound,
+        CapabilityBinding::Session(_) => BindingKind::SessionBound,
+        CapabilityBinding::User(_) => BindingKind::UserBound,
+    }
+}
+
+// =============================================================================
+// CapabilityGrant <-> CapabilityGrantProto
+// =============================================================================
+
+/// Encode a [`CapabilityGrant`] into the BLOB form persisted in
+/// `grant_payload`.
+pub fn encode_grant(grant: &CapabilityGrant) -> Vec<u8> {
+    grant_to_proto(grant).encode_to_vec()
+}
+
+/// Decode a `grant_payload` BLOB back into a [`CapabilityGrant`].
+pub fn decode_grant(bytes: &[u8]) -> Result<CapabilityGrant, CapabilityError> {
+    let proto_msg = proto::CapabilityGrantProto::decode(bytes)?;
+    proto_to_grant(proto_msg)
+}
+
+fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
+    use proto::capability_grant_proto::Variant as V;
+    let unit = || proto::UnitGrant {};
+    let variant = match grant {
+        CapabilityGrant::SystemMetadata => V::SystemMetadata(unit()),
+        CapabilityGrant::TaskManage => V::TaskManage(unit()),
+        CapabilityGrant::CapabilityIssue => V::CapabilityIssue(unit()),
+
+        CapabilityGrant::CredentialUse {
+            credential_ids,
+            operations,
+        } => V::CredentialUse(proto::CredentialUseGrant {
+            credential_ids: credential_ids.iter().map(|c| c.0.to_string()).collect(),
+            operations: operations.iter().map(cred_op_to_proto).collect(),
+        }),
+        CapabilityGrant::CredentialManage => V::CredentialManage(unit()),
+
+        CapabilityGrant::SandboxLifecycle => V::SandboxLifecycle(unit()),
+        CapabilityGrant::SandboxExec { sandbox_patterns } => {
+            V::SandboxExec(proto::SandboxExecGrant {
+                sandbox_patterns: sandbox_patterns.clone(),
+            })
+        }
+        CapabilityGrant::WasmModuleManage => V::WasmModuleManage(unit()),
+        CapabilityGrant::WasmModuleExec { module_patterns } => {
+            V::WasmModuleExec(proto::WasmModuleExecGrant {
+                module_patterns: module_patterns.clone(),
+            })
+        }
+
+        CapabilityGrant::FilesystemRead { paths } => {
+            V::FilesystemRead(proto::FilesystemPathsGrant {
+                paths: paths.iter().map(|p| p.as_str().to_string()).collect(),
+            })
+        }
+        CapabilityGrant::FilesystemWrite { paths } => {
+            V::FilesystemWrite(proto::FilesystemPathsGrant {
+                paths: paths.iter().map(|p| p.as_str().to_string()).collect(),
+            })
+        }
+        CapabilityGrant::ContextPin => V::ContextPin(unit()),
+        CapabilityGrant::HttpRequest { hosts, methods } => {
+            V::HttpRequest(proto::HttpRequestGrant {
+                hosts: hosts.iter().map(host_to_proto).collect(),
+                method_sets: methods.iter().map(|m| m.bits() as u32).collect(),
+            })
+        }
+
+        CapabilityGrant::McpTool {
+            server_id,
+            tool_patterns,
+        } => V::McpTool(proto::McpToolGrant {
+            server_id: server_id.0.to_string(),
+            tool_patterns: tool_patterns.clone(),
+        }),
+        CapabilityGrant::McpServerManage => V::McpServerManage(unit()),
+
+        CapabilityGrant::A2ATask {
+            peer_patterns,
+            skill_patterns,
+        } => V::A2aTask(proto::A2aTaskGrant {
+            peer_patterns: peer_patterns.clone(),
+            skill_patterns: skill_patterns.clone(),
+        }),
+        CapabilityGrant::A2APeerManage => V::A2aPeerManage(unit()),
+
+        CapabilityGrant::Checkpoint => V::Checkpoint(unit()),
+
+        CapabilityGrant::MemoryRead { namespace_prefix } => {
+            V::MemoryRead(proto::MemoryNamespaceGrant {
+                namespace_prefix: namespace_prefix.clone(),
+            })
+        }
+        CapabilityGrant::MemoryWrite { namespace_prefix } => {
+            V::MemoryWrite(proto::MemoryNamespaceGrant {
+                namespace_prefix: namespace_prefix.clone(),
+            })
+        }
+        CapabilityGrant::MemoryAttest { namespace_prefix } => {
+            V::MemoryAttest(proto::MemoryNamespaceGrant {
+                namespace_prefix: namespace_prefix.clone(),
+            })
+        }
+    };
+    proto::CapabilityGrantProto {
+        variant: Some(variant),
+    }
+}
+
+fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, CapabilityError> {
+    use proto::capability_grant_proto::Variant as V;
+    let v = msg
+        .variant
+        .ok_or(CapabilityError::InvalidBinding("grant missing variant"))?;
+    Ok(match v {
+        V::SystemMetadata(_) => CapabilityGrant::SystemMetadata,
+        V::TaskManage(_) => CapabilityGrant::TaskManage,
+        V::CapabilityIssue(_) => CapabilityGrant::CapabilityIssue,
+
+        V::CredentialUse(g) => {
+            let credential_ids = g
+                .credential_ids
+                .into_iter()
+                .map(|s| {
+                    Uuid::parse_str(&s)
+                        .map(CredentialId)
+                        .map_err(|_| CapabilityError::InvalidBinding("credential id is not a UUID"))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let operations = g
+                .operations
+                .into_iter()
+                .map(proto_to_cred_op)
+                .collect::<Result<Vec<_>, _>>()?;
+            CapabilityGrant::CredentialUse {
+                credential_ids,
+                operations,
+            }
+        }
+        V::CredentialManage(_) => CapabilityGrant::CredentialManage,
+
+        V::SandboxLifecycle(_) => CapabilityGrant::SandboxLifecycle,
+        V::SandboxExec(g) => CapabilityGrant::SandboxExec {
+            sandbox_patterns: g.sandbox_patterns,
+        },
+        V::WasmModuleManage(_) => CapabilityGrant::WasmModuleManage,
+        V::WasmModuleExec(g) => CapabilityGrant::WasmModuleExec {
+            module_patterns: g.module_patterns,
+        },
+
+        V::FilesystemRead(g) => CapabilityGrant::FilesystemRead {
+            paths: g
+                .paths
+                .into_iter()
+                .map(decode_path_glob)
+                .collect::<Result<_, _>>()?,
+        },
+        V::FilesystemWrite(g) => CapabilityGrant::FilesystemWrite {
+            paths: g
+                .paths
+                .into_iter()
+                .map(decode_path_glob)
+                .collect::<Result<_, _>>()?,
+        },
+        V::ContextPin(_) => CapabilityGrant::ContextPin,
+        V::HttpRequest(g) => CapabilityGrant::HttpRequest {
+            hosts: g
+                .hosts
+                .into_iter()
+                .map(proto_to_host)
+                .collect::<Result<_, _>>()?,
+            methods: g
+                .method_sets
+                .into_iter()
+                .map(|bits| HttpMethodSet::from_bits_truncate(bits as u16))
+                .collect(),
+        },
+
+        V::McpTool(g) => CapabilityGrant::McpTool {
+            server_id: McpServerId(
+                Uuid::parse_str(&g.server_id)
+                    .map_err(|_| CapabilityError::InvalidBinding("mcp server id is not a UUID"))?,
+            ),
+            tool_patterns: g.tool_patterns,
+        },
+        V::McpServerManage(_) => CapabilityGrant::McpServerManage,
+
+        V::A2aTask(g) => CapabilityGrant::A2ATask {
+            peer_patterns: g.peer_patterns,
+            skill_patterns: g.skill_patterns,
+        },
+        V::A2aPeerManage(_) => CapabilityGrant::A2APeerManage,
+
+        V::Checkpoint(_) => CapabilityGrant::Checkpoint,
+
+        V::MemoryRead(g) => CapabilityGrant::MemoryRead {
+            namespace_prefix: g.namespace_prefix,
+        },
+        V::MemoryWrite(g) => CapabilityGrant::MemoryWrite {
+            namespace_prefix: g.namespace_prefix,
+        },
+        V::MemoryAttest(g) => CapabilityGrant::MemoryAttest {
+            namespace_prefix: g.namespace_prefix,
+        },
+    })
+}
+
+fn decode_path_glob(s: String) -> Result<PathGlob, CapabilityError> {
+    PathGlob::new(s).map_err(|e: PathGlobError| match e {
+        PathGlobError::Empty => CapabilityError::InvalidBinding("path glob empty"),
+        PathGlobError::NotAbsolute => CapabilityError::InvalidBinding("path glob not absolute"),
+        PathGlobError::ParentSegment => CapabilityError::InvalidBinding("path glob contains `..`"),
+    })
+}
+
+fn host_to_proto(host: &HostPattern) -> proto::HostPatternProto {
+    use proto::host_pattern_proto::Pattern as P;
+    let pattern = match host {
+        HostPattern::Exact(s) => P::Exact(s.clone()),
+        HostPattern::SuffixMatch(s) => P::SuffixMatch(s.clone()),
+        HostPattern::Any => P::Any(proto::UnitGrant {}),
+    };
+    proto::HostPatternProto {
+        pattern: Some(pattern),
+    }
+}
+
+fn proto_to_host(p: proto::HostPatternProto) -> Result<HostPattern, CapabilityError> {
+    use proto::host_pattern_proto::Pattern as P;
+    match p.pattern {
+        Some(P::Exact(s)) => Ok(HostPattern::Exact(s)),
+        Some(P::SuffixMatch(s)) => Ok(HostPattern::SuffixMatch(s)),
+        Some(P::Any(_)) => Ok(HostPattern::Any),
+        None => Err(CapabilityError::InvalidBinding("host pattern missing")),
+    }
+}
+
+fn cred_op_to_proto(op: &CredentialOperation) -> proto::CredentialOperationProto {
+    use proto::credential_operation_proto::Op as O;
+    let unit = || proto::UnitGrant {};
+    let op = match op {
+        CredentialOperation::HttpAuthBearer => O::HttpAuthBearer(unit()),
+        CredentialOperation::HttpAuthBasic => O::HttpAuthBasic(unit()),
+        CredentialOperation::GitHttpsAuth => O::GitHttpsAuth(unit()),
+        CredentialOperation::GitSshAuth => O::GitSshAuth(unit()),
+        CredentialOperation::EnvInject(s) => O::EnvInject(s.clone()),
+        CredentialOperation::McpServerStdio => O::McpServerStdio(unit()),
+        CredentialOperation::Generic => O::Generic(unit()),
+    };
+    proto::CredentialOperationProto { op: Some(op) }
+}
+
+fn proto_to_cred_op(
+    p: proto::CredentialOperationProto,
+) -> Result<CredentialOperation, CapabilityError> {
+    use proto::credential_operation_proto::Op as O;
+    match p.op {
+        Some(O::HttpAuthBearer(_)) => Ok(CredentialOperation::HttpAuthBearer),
+        Some(O::HttpAuthBasic(_)) => Ok(CredentialOperation::HttpAuthBasic),
+        Some(O::GitHttpsAuth(_)) => Ok(CredentialOperation::GitHttpsAuth),
+        Some(O::GitSshAuth(_)) => Ok(CredentialOperation::GitSshAuth),
+        Some(O::EnvInject(s)) => Ok(CredentialOperation::EnvInject(s)),
+        Some(O::McpServerStdio(_)) => Ok(CredentialOperation::McpServerStdio),
+        Some(O::Generic(_)) => Ok(CredentialOperation::Generic),
+        None => Err(CapabilityError::InvalidBinding(
+            "credential operation missing",
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    fn cred(b: u8) -> CredentialId {
+        let mut bytes = [0u8; 16];
+        bytes[15] = b;
+        CredentialId(Uuid::from_bytes(bytes))
+    }
+
+    fn server(b: u8) -> McpServerId {
+        let mut bytes = [0u8; 16];
+        bytes[15] = b;
+        McpServerId(Uuid::from_bytes(bytes))
+    }
+
+    fn roundtrip(g: CapabilityGrant) {
+        let bytes = encode_grant(&g);
+        let decoded = decode_grant(&bytes).unwrap();
+        assert_eq!(decoded, g, "round-trip diverged for {g:?}");
+        // grant_kind_str should be stable across the round-trip.
+        assert_eq!(grant_kind_str(&g), grant_kind_str(&decoded));
+    }
+
+    #[test]
+    fn roundtrip_unit_variants() {
+        for g in [
+            CapabilityGrant::SystemMetadata,
+            CapabilityGrant::TaskManage,
+            CapabilityGrant::CapabilityIssue,
+            CapabilityGrant::CredentialManage,
+            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::WasmModuleManage,
+            CapabilityGrant::ContextPin,
+            CapabilityGrant::McpServerManage,
+            CapabilityGrant::A2APeerManage,
+            CapabilityGrant::Checkpoint,
+        ] {
+            roundtrip(g);
+        }
+    }
+
+    #[test]
+    fn roundtrip_credential_use() {
+        roundtrip(CapabilityGrant::CredentialUse {
+            credential_ids: vec![cred(1), cred(2)],
+            operations: vec![
+                CredentialOperation::HttpAuthBearer,
+                CredentialOperation::EnvInject("FOO_TOKEN".into()),
+                CredentialOperation::Generic,
+            ],
+        });
+    }
+
+    #[test]
+    fn roundtrip_filesystem_grants() {
+        roundtrip(CapabilityGrant::FilesystemRead {
+            paths: vec![
+                PathGlob::new("/etc/**").unwrap(),
+                PathGlob::new("/usr/lib/main.so").unwrap(),
+            ],
+        });
+        roundtrip(CapabilityGrant::FilesystemWrite {
+            paths: vec![PathGlob::new("/tmp/**").unwrap()],
+        });
+    }
+
+    #[test]
+    fn roundtrip_http_request() {
+        use crate::grant::HttpMethod;
+        let mut methods = HttpMethodSet::empty();
+        methods.insert(HttpMethod::Get);
+        methods.insert(HttpMethod::Post);
+        roundtrip(CapabilityGrant::HttpRequest {
+            hosts: vec![
+                HostPattern::Exact("api.example.com".into()),
+                HostPattern::SuffixMatch(".internal".into()),
+                HostPattern::Any,
+            ],
+            methods: vec![methods],
+        });
+    }
+
+    #[test]
+    fn roundtrip_mcp_tool_and_a2a() {
+        roundtrip(CapabilityGrant::McpTool {
+            server_id: server(7),
+            tool_patterns: vec!["github.*".into(), "stripe.list_charges".into()],
+        });
+        roundtrip(CapabilityGrant::A2ATask {
+            peer_patterns: vec!["peer-*".into()],
+            skill_patterns: vec!["plan".into(), "review".into()],
+        });
+    }
+
+    #[test]
+    fn roundtrip_memory_grants() {
+        for g in [
+            CapabilityGrant::MemoryRead {
+                namespace_prefix: "user/alice".into(),
+            },
+            CapabilityGrant::MemoryWrite {
+                namespace_prefix: "user/alice/notes".into(),
+            },
+            CapabilityGrant::MemoryAttest {
+                namespace_prefix: "user/alice".into(),
+            },
+        ] {
+            roundtrip(g);
+        }
+    }
+
+    #[test]
+    fn roundtrip_sandbox_and_wasm_exec() {
+        roundtrip(CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec!["builder-*".into()],
+        });
+        roundtrip(CapabilityGrant::WasmModuleExec {
+            module_patterns: vec!["math.*".into()],
+        });
+    }
+
+    #[test]
+    fn binding_kind_strs_roundtrip() {
+        for k in [
+            BindingKind::SessionBound,
+            BindingKind::TaskBound,
+            BindingKind::UserBound,
+        ] {
+            let s = binding_kind_str(k);
+            assert_eq!(binding_kind_from_str(s), Some(k));
+        }
+        assert!(binding_kind_from_str("garbage").is_none());
+    }
+}

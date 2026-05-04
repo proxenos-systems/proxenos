@@ -22,3 +22,11 @@ pub mod ipc {
 pub mod audit {
     include!(concat!(env!("OUT_DIR"), "/solenoid.audit.v1.rs"));
 }
+
+/// Capability-engine on-disk types. `CapabilityGrantProto` is the
+/// stable wire/storage encoding of a Rust
+/// `solenoid_capabilities::CapabilityGrant`; see `proto/capabilities.proto`.
+#[allow(missing_docs)]
+pub mod capabilities {
+    include!(concat!(env!("OUT_DIR"), "/solenoid.capabilities.v1.rs"));
+}
