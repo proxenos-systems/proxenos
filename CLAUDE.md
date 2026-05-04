@@ -131,6 +131,23 @@ and ask before changing it.
   via a `tempfile::TempDir`.
 - `SqliteAuditLog::open` does the genesis-hash startup check; never
   bypass it by constructing the struct directly.
+- **Property tests** (proptest) live in `crates/<name>/tests/*_proptest.rs`
+  and run as integration tests on every `cargo test`. They are
+  property/stress tests, not unit tests — each PR run samples a
+  randomized input space rather than re-running fixed cases. To
+  preserve reproducibility:
+  - Default case count is set in code (`ProptestConfig::cases`) so PR
+    runs sample a known-size space. The currently-shipping default
+    is 1024 cases (in `solenoid-capabilities/tests/attenuation_proptest.rs`).
+  - On failure, proptest writes a `proptest-regressions/<test>.txt`
+    file with the failing seed; commit it. Future runs replay the
+    seed deterministically, turning a one-time finding into a
+    permanent regression test.
+  - The `PROPTEST_CASES` env var overrides the default; the planned
+    nightly CI lane runs with `PROPTEST_CASES=10000`.
+  - Deterministic table-driven cases for the same code path live in
+    sibling `*_table.rs` files. Both kinds of test should exist for
+    any non-trivial invariant.
 
 ## Where to look
 
