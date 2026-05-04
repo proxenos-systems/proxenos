@@ -11,3 +11,12 @@ name = "solenoid-test-client"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
+clap.workspace = true
+prost.workspace = true
+serde = { workspace = true }
+serde_json.workspace = true
+solenoid-ipc.workspace = true
+solenoid-proto.workspace = true
+solenoid-store.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }

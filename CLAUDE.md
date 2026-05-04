@@ -7,7 +7,7 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-Phase 1 in progress, 7 of 8 milestones complete:
+Phase 1 in progress, 8 of 8 milestones complete (modulo docs pass):
 
 - 1.1 workspace skeleton, 1.2 ID newtypes, 1.3a SQLite store + migration
   0001, 1.3b hash-chained audit log + migration 0002, 1.4 identity store
@@ -17,8 +17,12 @@ Phase 1 in progress, 7 of 8 milestones complete:
   `solenoid-kernel` per-connection dispatch (Kernel wires identity +
   audit, `handle_connection` runs OpenSession → request loop →
   CloseSession, SIGTERM/SIGINT graceful drain, six APPEND-ONLY wire
-  error codes locked in) — all green.
-- 1.7 test client + E2E, 1.8 docs follow.
+  error codes locked in), 1.7 test client + E2E (`solenoid-test-client`
+  CLI with `open-session` / `get-identity` / `query-audit` subcommands
+  emitting JSON; subprocess-driven daemon e2e walks the lifecycle,
+  signals SIGTERM, and re-verifies the audit chain post-shutdown) —
+  all green.
+- 1.8 docs pass follows.
 
 Each commit's body documents the milestone, tests added, and any
 deviations from the PRD with rationale. `git show <sha>` is verbose by

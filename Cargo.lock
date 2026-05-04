@@ -1599,11 +1599,13 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
+ "prost",
  "rustix",
  "solenoid-audit",
  "solenoid-identity",
  "solenoid-ipc",
  "solenoid-kernel",
+ "solenoid-proto",
  "solenoid-store",
  "tempfile",
  "tokio",
@@ -1690,6 +1692,17 @@ dependencies = [
 [[package]]
 name = "solenoid-test-client"
 version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "prost",
+ "serde",
+ "serde_json",
+ "solenoid-ipc",
+ "solenoid-proto",
+ "solenoid-store",
+ "tokio",
+]
 
 [[package]]
 name = "solenoid-types"
