@@ -108,6 +108,15 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
         issued_count, 3,
         "expected 3 capability.issued entries for owner session; got {issued_count} in {kinds:?}"
     );
+    // Phase 2.7: QueryAudit now requires SystemMetadata, so the call
+    // we just made emitted exactly one capability.checked audit
+    // entry (the daemon appends it before returning the rows, so
+    // it's visible in this very response).
+    let checked_count = kinds.iter().filter(|k| **k == "capability.checked").count();
+    assert_eq!(
+        checked_count, 1,
+        "expected 1 capability.checked from QueryAudit; got {checked_count} in {kinds:?}"
+    );
 
     let _close = send_close_session(&mut conn, 5).await?;
     drop(conn);

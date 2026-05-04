@@ -10,6 +10,11 @@ message ClientFrame {
     GetIdentityRequest get_identity = 12;
     QueryAuditLogRequest query_audit = 13;
     PingRequest ping = 14;
+    ListCapabilitiesRequest list_capabilities = 20;
+    GetCapabilityRequest get_capability = 21;
+    IssueCapabilityRequest issue_capability = 22;
+    AttenuateCapabilityRequest attenuate_capability = 23;
+    RevokeCapabilityRequest revoke_capability = 24;
   }
 }
 
@@ -21,6 +26,11 @@ message ServerFrame {
     GetIdentityResponse get_identity = 12;
     QueryAuditLogResponse query_audit = 13;
     PingResponse ping = 14;
+    ListCapabilitiesResponse list_capabilities = 20;
+    GetCapabilityResponse get_capability = 21;
+    IssueCapabilityResponse issue_capability = 22;
+    AttenuateCapabilityResponse attenuate_capability = 23;
+    RevokeCapabilityResponse revoke_capability = 24;
     Error error = 100;
     Event event = 101;
   }
@@ -94,4 +104,80 @@ message Error {
 message Event {
   string kind = 1;
   bytes payload = 2;
+}
+
+// =============================================================================
+// Phase 2: capability RPCs
+// =============================================================================
+
+// Listing scope: "session" (caps bound to the calling session),
+// "task:UUID" (caps bound to a specific task; UUID is the task id), or
+// "user" (all caps owned by the calling session's user). Other scope
+// strings yield `bad_request`.
+message ListCapabilitiesRequest {
+  string scope = 1;
+}
+
+message ListCapabilitiesResponse {
+  repeated CapabilitySummary capabilities = 1;
+}
+
+// Compact, human-readable view of a capability for inspection. The
+// authoritative grant payload stays in `capabilities.grant_payload`
+// (BLOB); IPC consumers that need the structured grant call
+// GetCapability and decode the response's `grant_payload`.
+message CapabilitySummary {
+  string id = 1;
+  string grant_kind = 2;          // discriminant string (e.g. "system_metadata")
+  string binding = 3;             // "session" | "task" | "user"
+  string parent_id = 4;           // empty when root
+  string issued_at = 5;           // RFC 3339 'Z'
+  string expires_at = 6;          // empty when no expiry
+  bool revoked = 7;
+  string label = 8;
+}
+
+message GetCapabilityRequest {
+  string capability_id = 1;
+}
+
+message GetCapabilityResponse {
+  CapabilitySummary summary = 1;
+  // prost-encoded CapabilityGrantProto for clients that need the
+  // structured grant. Empty if the row was not found (in which case
+  // the daemon returns Error{code="not_found"} instead).
+  bytes grant_payload = 2;
+}
+
+message IssueCapabilityRequest {
+  bytes grant_payload = 1;        // prost-encoded CapabilityGrantProto
+  // "session" | "task:UUID" | "user".
+  string binding = 2;
+  string expires_at = 3;          // empty = no expiry
+  string label = 4;
+}
+
+message IssueCapabilityResponse {
+  string capability_id = 1;
+}
+
+message AttenuateCapabilityRequest {
+  string parent_id = 1;
+  bytes child_grant_payload = 2;
+  string binding = 3;
+  string expires_at = 4;
+  string label = 5;
+}
+
+message AttenuateCapabilityResponse {
+  string capability_id = 1;
+}
+
+message RevokeCapabilityRequest {
+  string capability_id = 1;
+  string reason = 2;
+}
+
+message RevokeCapabilityResponse {
+  uint32 cascade_count = 1;
 }

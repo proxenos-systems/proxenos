@@ -31,3 +31,15 @@ pub const UNAVAILABLE: &str = "unavailable";
 /// Catch-all for unexpected server-side failures. Details are recorded
 /// only in tracing — the wire message is intentionally generic.
 pub const INTERNAL: &str = "internal";
+
+/// The capability check the daemon attempted on the caller's behalf
+/// failed. Either the calling session does not hold a capability that
+/// authorizes the requested operation, or the capability the request
+/// pointed at does not authorize what was asked. Phase 2 onward.
+pub const PERMISSION_DENIED: &str = "permission_denied";
+
+/// The capability addressed by the request was valid at issue time but
+/// has since been revoked (or its parent has). Phase 2 onward; distinct
+/// from [`NOT_FOUND`] so clients can distinguish "never existed" from
+/// "did exist, no longer authorized."
+pub const REVOKED: &str = "revoked";

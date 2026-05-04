@@ -1691,6 +1691,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1717,6 +1718,7 @@ name = "solenoid-test-client"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "base64",
  "clap",
  "prost",
  "serde",

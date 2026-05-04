@@ -42,6 +42,61 @@ pub enum Command {
         #[arg(long, default_value = "")]
         kind: String,
     },
+    /// Capability operations (list / get / issue / attenuate / revoke).
+    #[command(subcommand)]
+    Cap(CapCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CapCommand {
+    /// List capabilities visible to the calling session.
+    List {
+        /// Listing scope: "session" | "user" | "task:UUID".
+        #[arg(long, default_value = "session")]
+        scope: String,
+    },
+    /// Fetch a single capability by id.
+    Get { capability_id: String },
+    /// Issue a new capability. The grant payload is the base64-encoded
+    /// prost CapabilityGrantProto bytes.
+    Issue {
+        /// Base64 of the prost-encoded `CapabilityGrantProto`.
+        #[arg(long)]
+        grant_base64: String,
+        /// Binding: "session" | "user" | "task:UUID".
+        #[arg(long, default_value = "session")]
+        binding: String,
+        /// Optional RFC 3339 expiry; empty means no expiry.
+        #[arg(long, default_value = "")]
+        expires_at: String,
+        /// Human-readable label stored alongside the row.
+        #[arg(long)]
+        label: String,
+    },
+    /// Attenuate an existing capability into a strictly weaker child.
+    Attenuate {
+        /// Parent capability id.
+        parent_id: String,
+        /// Base64 of the prost-encoded child `CapabilityGrantProto`.
+        #[arg(long)]
+        grant_base64: String,
+        /// Child binding.
+        #[arg(long, default_value = "session")]
+        binding: String,
+        /// Optional RFC 3339 expiry; empty means no expiry.
+        #[arg(long, default_value = "")]
+        expires_at: String,
+        /// Human-readable label.
+        #[arg(long)]
+        label: String,
+    },
+    /// Revoke a capability and cascade through `parent_id`.
+    Revoke {
+        capability_id: String,
+        /// Reason recorded on the row + emitted in the audit payload.
+        #[arg(long, default_value = "client_requested")]
+        reason: String,
+    },
 }
 
 #[cfg(test)]
@@ -108,6 +163,38 @@ mod tests {
             "expected ArgumentConflict, got {:?}",
             err.kind()
         );
+    }
+
+    #[test]
+    fn parses_cap_list_default_scope() {
+        let args = Args::try_parse_from(["solenoid-test-client", "cap", "list"]).unwrap();
+        match args.command {
+            Command::Cap(CapCommand::List { scope }) => assert_eq!(scope, "session"),
+            other => panic!("expected Cap List, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_cap_revoke_with_reason() {
+        let args = Args::try_parse_from([
+            "solenoid-test-client",
+            "cap",
+            "revoke",
+            "00000000-0000-0000-0000-000000000001",
+            "--reason",
+            "rotated",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Cap(CapCommand::Revoke {
+                capability_id,
+                reason,
+            }) => {
+                assert_eq!(capability_id, "00000000-0000-0000-0000-000000000001");
+                assert_eq!(reason, "rotated");
+            }
+            other => panic!("expected Cap Revoke, got {other:?}"),
+        }
     }
 
     #[test]

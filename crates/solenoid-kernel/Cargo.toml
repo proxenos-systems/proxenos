@@ -19,6 +19,7 @@ tokio-util.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 time.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 solenoid-store.workspace = true
