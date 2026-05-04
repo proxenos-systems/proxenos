@@ -1,0 +1,82 @@
+//! [`CapabilityCheckPass`] — opaque proof that a capability check passed.
+//!
+//! The structural defense at the heart of the capability engine: every
+//! syscall handler accepts a [`CapabilityCheckPass`] by value, and the
+//! only way to obtain one is through `CapabilityEngine::check`. The
+//! struct's fields are `pub(crate)`; **no public constructor exists**.
+//!
+//! Reviewer warning: do not add `pub fn new`, `From` impls, or
+//! `#[derive(Default)]` to this type. The `trybuild` test
+//! `tests/pass_cannot_be_constructed.rs` enforces this at compile time
+//! by attempting to construct a `CapabilityCheckPass` from outside the
+//! crate; the test is expected to fail with a "fields are private"
+//! error.
+
+use solenoid_types::CapabilityId;
+use time::OffsetDateTime;
+
+/// Opaque proof that a capability check passed. Construction is private
+/// to `solenoid-capabilities`; downstream syscall dispatchers accept
+/// this token by value rather than re-checking, which makes "forgetting
+/// to check" structurally impossible.
+///
+/// **Reviewer warning**: do not add a public constructor (`pub fn new`),
+/// `From<...>` impl, or `#[derive(Default)]`. Doing so breaks the only
+/// guarantee this type provides. The `compile_fail` doctest below
+/// catches the most common regression.
+///
+/// ```compile_fail,E0451
+/// // External struct-literal construction must fail because the
+/// // fields are `pub(crate)`. If this doctest ever starts compiling,
+/// // a regression has landed in `CapabilityCheckPass`.
+/// use solenoid_capabilities::CapabilityCheckPass;
+/// use solenoid_types::CapabilityId;
+/// use time::OffsetDateTime;
+/// use uuid::Uuid;
+///
+/// let _ = CapabilityCheckPass {
+///     capability_id: CapabilityId(Uuid::nil()),
+///     checked_at: OffsetDateTime::UNIX_EPOCH,
+///     audit_sequence: 0,
+/// };
+/// ```
+#[derive(Debug, Clone)]
+pub struct CapabilityCheckPass {
+    pub(crate) capability_id: CapabilityId,
+    pub(crate) checked_at: OffsetDateTime,
+    pub(crate) audit_sequence: u64,
+}
+
+impl CapabilityCheckPass {
+    /// The capability whose check produced this token.
+    pub fn capability_id(&self) -> CapabilityId {
+        self.capability_id
+    }
+
+    /// When the engine recorded the successful check.
+    pub fn checked_at(&self) -> OffsetDateTime {
+        self.checked_at
+    }
+
+    /// Sequence number of the `capability.checked` audit entry the
+    /// engine emitted for this check.
+    pub fn audit_sequence(&self) -> u64 {
+        self.audit_sequence
+    }
+
+    /// Crate-internal constructor used by the engine after a successful
+    /// check. Not exposed to consumers. (Allowed-dead-code in 2.1
+    /// because the engine that calls it ships in milestone 2.4.)
+    #[allow(dead_code)]
+    pub(crate) fn new(
+        capability_id: CapabilityId,
+        checked_at: OffsetDateTime,
+        audit_sequence: u64,
+    ) -> Self {
+        Self {
+            capability_id,
+            checked_at,
+            audit_sequence,
+        }
+    }
+}

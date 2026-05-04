@@ -39,3 +39,4 @@ solenoid-proto = { path = "crates/solenoid-proto" }
 solenoid-ipc = { path = "crates/solenoid-ipc" }
 solenoid-identity = { path = "crates/solenoid-identity" }
 solenoid-kernel = { path = "crates/solenoid-kernel" }
+solenoid-capabilities = { path = "crates/solenoid-capabilities" }

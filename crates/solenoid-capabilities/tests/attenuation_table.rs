@@ -1,0 +1,303 @@
+//! Table-driven attenuation tests, one per `CapabilityGrant` variant.
+//!
+//! These exercise reflexivity (`g ≤ g`), one narrowing case per variant
+//! (where the variant has structure to narrow), and confirm that
+//! cross-variant pairs are never comparable.
+
+use solenoid_capabilities::{
+    Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod, HttpMethodSet,
+    PathGlob,
+};
+use solenoid_types::{CredentialId, McpServerId};
+use uuid::Uuid;
+
+fn cred_id(byte: u8) -> CredentialId {
+    let mut bytes = [0u8; 16];
+    bytes[15] = byte;
+    CredentialId(Uuid::from_bytes(bytes))
+}
+
+fn server_id(byte: u8) -> McpServerId {
+    let mut bytes = [0u8; 16];
+    bytes[15] = byte;
+    McpServerId(Uuid::from_bytes(bytes))
+}
+
+// =============================================================================
+// Reflexivity: every grant is ≤ itself.
+// =============================================================================
+
+#[test]
+fn reflexive_phase_2_variants() {
+    for g in [
+        CapabilityGrant::SystemMetadata,
+        CapabilityGrant::TaskManage,
+        CapabilityGrant::CapabilityIssue,
+    ] {
+        assert!(
+            g.is_at_most_as_permissive_as(&g),
+            "reflexive failed: {:?}",
+            g
+        );
+    }
+}
+
+#[test]
+fn reflexive_phase_3_variants() {
+    let g = CapabilityGrant::CredentialUse {
+        credential_ids: vec![cred_id(1)],
+        operations: vec![CredentialOperation::HttpAuthBearer],
+    };
+    assert!(g.is_at_most_as_permissive_as(&g));
+    assert!(
+        CapabilityGrant::CredentialManage
+            .is_at_most_as_permissive_as(&CapabilityGrant::CredentialManage)
+    );
+}
+
+#[test]
+fn reflexive_phase_4_variants() {
+    assert!(
+        CapabilityGrant::SandboxLifecycle
+            .is_at_most_as_permissive_as(&CapabilityGrant::SandboxLifecycle)
+    );
+    let g = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec!["builder-*".into()],
+    };
+    assert!(g.is_at_most_as_permissive_as(&g));
+    assert!(
+        CapabilityGrant::WasmModuleManage
+            .is_at_most_as_permissive_as(&CapabilityGrant::WasmModuleManage)
+    );
+    let g = CapabilityGrant::WasmModuleExec {
+        module_patterns: vec!["math.*".into()],
+    };
+    assert!(g.is_at_most_as_permissive_as(&g));
+}
+
+#[test]
+fn reflexive_phase_5_variants() {
+    let read = CapabilityGrant::FilesystemRead {
+        paths: vec![PathGlob::new("/etc/**").unwrap()],
+    };
+    assert!(read.is_at_most_as_permissive_as(&read));
+    let write = CapabilityGrant::FilesystemWrite {
+        paths: vec![PathGlob::new("/tmp/**").unwrap()],
+    };
+    assert!(write.is_at_most_as_permissive_as(&write));
+    assert!(CapabilityGrant::ContextPin.is_at_most_as_permissive_as(&CapabilityGrant::ContextPin));
+    let http = CapabilityGrant::HttpRequest {
+        hosts: vec![HostPattern::SuffixMatch(".example.com".into())],
+        methods: vec![HttpMethodSet::from_method(HttpMethod::Get)],
+    };
+    assert!(http.is_at_most_as_permissive_as(&http));
+}
+
+#[test]
+fn reflexive_phase_6_variants() {
+    let g = CapabilityGrant::McpTool {
+        server_id: server_id(1),
+        tool_patterns: vec!["github.*".into()],
+    };
+    assert!(g.is_at_most_as_permissive_as(&g));
+    assert!(
+        CapabilityGrant::McpServerManage
+            .is_at_most_as_permissive_as(&CapabilityGrant::McpServerManage)
+    );
+}
+
+#[test]
+fn reflexive_phase_7_variants() {
+    let g = CapabilityGrant::A2ATask {
+        peer_patterns: vec!["peer-*".into()],
+        skill_patterns: vec!["plan".into()],
+    };
+    assert!(g.is_at_most_as_permissive_as(&g));
+    assert!(
+        CapabilityGrant::A2APeerManage.is_at_most_as_permissive_as(&CapabilityGrant::A2APeerManage)
+    );
+}
+
+#[test]
+fn reflexive_phase_8_variants() {
+    assert!(CapabilityGrant::Checkpoint.is_at_most_as_permissive_as(&CapabilityGrant::Checkpoint));
+}
+
+#[test]
+fn reflexive_phase_9_variants() {
+    let r = CapabilityGrant::MemoryRead {
+        namespace_prefix: "user/alice".into(),
+    };
+    assert!(r.is_at_most_as_permissive_as(&r));
+    let w = CapabilityGrant::MemoryWrite {
+        namespace_prefix: "user/alice".into(),
+    };
+    assert!(w.is_at_most_as_permissive_as(&w));
+    let a = CapabilityGrant::MemoryAttest {
+        namespace_prefix: "user/alice".into(),
+    };
+    assert!(a.is_at_most_as_permissive_as(&a));
+}
+
+// =============================================================================
+// Narrowing: a structurally smaller child should be ≤ parent;
+// a strict superset sibling should not.
+// =============================================================================
+
+#[test]
+fn credential_use_narrows_on_ids_and_ops() {
+    let parent = CapabilityGrant::CredentialUse {
+        credential_ids: vec![cred_id(1), cred_id(2)],
+        operations: vec![
+            CredentialOperation::HttpAuthBearer,
+            CredentialOperation::GitHttpsAuth,
+        ],
+    };
+    let child = CapabilityGrant::CredentialUse {
+        credential_ids: vec![cred_id(1)],
+        operations: vec![CredentialOperation::HttpAuthBearer],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+    assert!(!parent.is_at_most_as_permissive_as(&child));
+}
+
+#[test]
+fn sandbox_exec_narrows_on_patterns() {
+    let parent = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec!["builder-**".into()],
+    };
+    let child = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec!["builder-rust".into()],
+    };
+    // Only literal-equality and `**` parents are recognized; the
+    // string `"builder-**"` is a `**`-suffix pattern that covers
+    // anything starting with `"builder-"`.
+    let parent_starstar = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec!["**".into()],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent_starstar));
+    // Equality case still works:
+    assert!(parent.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn filesystem_read_narrows_on_paths() {
+    let parent = CapabilityGrant::FilesystemRead {
+        paths: vec![PathGlob::new("/projects/**").unwrap()],
+    };
+    let child = CapabilityGrant::FilesystemRead {
+        paths: vec![PathGlob::new("/projects/foo/main.rs").unwrap()],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+
+    let widened = CapabilityGrant::FilesystemRead {
+        paths: vec![
+            PathGlob::new("/projects/**").unwrap(),
+            PathGlob::new("/etc/**").unwrap(),
+        ],
+    };
+    assert!(!widened.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn http_request_narrows_on_hosts_and_methods() {
+    let parent = CapabilityGrant::HttpRequest {
+        hosts: vec![HostPattern::SuffixMatch(".example.com".into())],
+        methods: vec![HttpMethodSet::from_method(HttpMethod::Get)],
+    };
+    let child = CapabilityGrant::HttpRequest {
+        hosts: vec![HostPattern::Exact("api.example.com".into())],
+        methods: vec![HttpMethodSet::from_method(HttpMethod::Get)],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+
+    let mut both = HttpMethodSet::empty();
+    both.insert(HttpMethod::Get);
+    both.insert(HttpMethod::Post);
+    let widened = CapabilityGrant::HttpRequest {
+        hosts: vec![HostPattern::Exact("api.example.com".into())],
+        methods: vec![both],
+    };
+    assert!(!widened.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn memory_read_narrows_on_namespace() {
+    let parent = CapabilityGrant::MemoryRead {
+        namespace_prefix: "user".into(),
+    };
+    let child = CapabilityGrant::MemoryRead {
+        namespace_prefix: "user/alice".into(),
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+
+    // The boundary check at `/`: "user/al" is NOT a parent of
+    // "user/alice".
+    let confusable = CapabilityGrant::MemoryRead {
+        namespace_prefix: "user/al".into(),
+    };
+    assert!(!child.is_at_most_as_permissive_as(&confusable));
+}
+
+#[test]
+fn mcp_tool_narrows_on_server_id_and_tools() {
+    let s = server_id(7);
+    let parent = CapabilityGrant::McpTool {
+        server_id: s,
+        tool_patterns: vec!["**".into()],
+    };
+    let child = CapabilityGrant::McpTool {
+        server_id: s,
+        tool_patterns: vec!["github.list_issues".into()],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+
+    // Different server: never comparable.
+    let other_server = CapabilityGrant::McpTool {
+        server_id: server_id(8),
+        tool_patterns: vec!["github.list_issues".into()],
+    };
+    assert!(!other_server.is_at_most_as_permissive_as(&parent));
+}
+
+// =============================================================================
+// Cross-variant pairs are never comparable.
+// =============================================================================
+
+#[test]
+fn cross_variant_pairs_are_never_comparable() {
+    let pairs: Vec<(CapabilityGrant, CapabilityGrant)> = vec![
+        (CapabilityGrant::SystemMetadata, CapabilityGrant::TaskManage),
+        (
+            CapabilityGrant::TaskManage,
+            CapabilityGrant::FilesystemRead {
+                paths: vec![PathGlob::new("/**").unwrap()],
+            },
+        ),
+        (
+            CapabilityGrant::Checkpoint,
+            CapabilityGrant::MemoryRead {
+                namespace_prefix: "user".into(),
+            },
+        ),
+        (
+            CapabilityGrant::CredentialManage,
+            CapabilityGrant::SandboxLifecycle,
+        ),
+    ];
+
+    for (a, b) in pairs {
+        assert!(
+            !a.is_at_most_as_permissive_as(&b),
+            "cross-variant pair {:?} ≤ {:?} unexpectedly returned true",
+            a,
+            b
+        );
+        assert!(
+            !b.is_at_most_as_permissive_as(&a),
+            "cross-variant pair {:?} ≤ {:?} unexpectedly returned true",
+            b,
+            a
+        );
+    }
+}

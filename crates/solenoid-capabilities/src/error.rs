@@ -1,0 +1,39 @@
+//! Error type for the capability engine.
+
+use thiserror::Error;
+
+/// Errors produced by the capability engine.
+///
+/// Phase 2 milestone 2.1 defines the variants the lattice and the future
+/// engine surface need; the `Storage` variant wrapping `sqlx::Error` is
+/// added in milestone 2.3 once the store comes online.
+#[derive(Debug, Error)]
+pub enum CapabilityError {
+    /// No capability exists with the requested id.
+    #[error("capability not found")]
+    NotFound,
+    /// The capability has been explicitly revoked (or its parent has).
+    #[error("capability revoked")]
+    Revoked,
+    /// The capability's `expires_at` has passed.
+    #[error("capability expired")]
+    Expired,
+    /// The capability is bound to a different task or session than the
+    /// caller.
+    #[error("capability binding mismatch")]
+    BindingMismatch,
+    /// The requested grant is not a subset of the capability's grant.
+    #[error("requested grant exceeds capability")]
+    GrantExceeded,
+    /// `attenuate` was called with a child grant that is not strictly
+    /// weaker than the parent.
+    #[error("attenuation failed: child is not strictly weaker than parent")]
+    AttenuationOverreach,
+    /// No template exists with the requested id.
+    #[error("template not found")]
+    TemplateNotFound,
+    /// The caller is not authorized to perform the requested operation
+    /// (e.g. issuing a capability without the `CapabilityIssue` grant).
+    #[error("not authorized")]
+    NotAuthorized,
+}

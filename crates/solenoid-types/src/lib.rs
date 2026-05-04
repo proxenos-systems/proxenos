@@ -86,6 +86,23 @@ id_type!(SandboxId);
 pub struct WasmModuleId(pub Uuid);
 id_type!(WasmModuleId);
 
+/// Forward-declared. Introduced in Phase 6 (MCP). Identifies an MCP
+/// server registered with the daemon; appears in `CapabilityGrant::McpTool`
+/// from Phase 2 onward so the grant variant can compile and round-trip
+/// through the store before MCP itself ships.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct McpServerId(pub Uuid);
+id_type!(McpServerId);
+
+/// Identifier for a capability template. Templates are role-bound,
+/// parameter-free descriptions that the engine instantiates into concrete
+/// capabilities at session/task creation time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CapabilityTemplateId(pub Uuid);
+id_type!(CapabilityTemplateId);
+
 #[cfg(test)]
 mod tests {
     macro_rules! test_id_type {
@@ -125,4 +142,6 @@ mod tests {
     test_id_type!(handle_id, HandleId);
     test_id_type!(sandbox_id, SandboxId);
     test_id_type!(wasm_module_id, WasmModuleId);
+    test_id_type!(mcp_server_id, McpServerId);
+    test_id_type!(capability_template_id, CapabilityTemplateId);
 }
