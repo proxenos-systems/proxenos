@@ -1,0 +1,141 @@
+//! Default capability templates seeded by the daemon on every startup.
+//!
+//! Phase 2 ships templates for the four roles defined in migration
+//! 0001 (`owner`, `operator`, `observer`, `agent_admin`); only the
+//! first three carry session-bound or task-bound grants in v1, since
+//! `agent_admin` exists today only to reserve the role string for
+//! Phase 2's hierarchical-orchestration follow-on.
+//!
+//! Seeding is idempotent: the engine's
+//! [`crate::CapabilityEngineImpl::seed_default_templates`] checks the
+//! existing template rows for an exact `(role_id, grant_kind,
+//! binding_kind, encoded grant payload)` match before inserting. Future
+//! daemon versions extend the set; older versions never delete or
+//! update rows they don't recognise.
+
+use crate::grant::CapabilityGrant;
+use crate::{BindingKind, CapabilityTemplate};
+use solenoid_types::CapabilityTemplateId;
+use uuid::Uuid;
+
+/// The phase that introduced this batch of templates. Persisted in
+/// `capability_templates.introduced_in_phase` for forensic queries.
+pub const SEED_PHASE: u32 = 2;
+
+/// Build the Phase 2 default template set. The returned list is
+/// passed to [`crate::CapabilityEngineImpl::seed_default_templates`].
+///
+/// The template `id` is freshly generated on each call: the seeder
+/// matches on payload-content equality (role, grant kind, binding,
+/// encoded grant), not on the id. Two daemons calling this function
+/// against the same database will see each other's rows as duplicates
+/// and skip them.
+///
+/// `agent_admin` is intentionally absent — it is reserved for the
+/// Phase 2 follow-on (hierarchical orchestration) and ships no
+/// templates in v1.
+pub fn default_templates() -> Vec<CapabilityTemplate> {
+    owner_templates()
+        .into_iter()
+        .chain(operator_templates())
+        .chain(observer_templates())
+        .collect()
+}
+
+fn owner_templates() -> Vec<CapabilityTemplate> {
+    vec![
+        template(
+            "owner",
+            CapabilityGrant::SystemMetadata,
+            BindingKind::SessionBound,
+            "owner.system_metadata.session.",
+        ),
+        template(
+            "owner",
+            CapabilityGrant::SystemMetadata,
+            BindingKind::TaskBound,
+            "owner.system_metadata.task.",
+        ),
+        template(
+            "owner",
+            CapabilityGrant::CapabilityIssue,
+            BindingKind::SessionBound,
+            "owner.capability_issue.session.",
+        ),
+        template(
+            "owner",
+            CapabilityGrant::TaskManage,
+            BindingKind::SessionBound,
+            "owner.task_manage.session.",
+        ),
+    ]
+}
+
+fn operator_templates() -> Vec<CapabilityTemplate> {
+    vec![
+        template(
+            "operator",
+            CapabilityGrant::SystemMetadata,
+            BindingKind::SessionBound,
+            "operator.system_metadata.session.",
+        ),
+        template(
+            "operator",
+            CapabilityGrant::TaskManage,
+            BindingKind::SessionBound,
+            "operator.task_manage.session.",
+        ),
+    ]
+}
+
+fn observer_templates() -> Vec<CapabilityTemplate> {
+    vec![template(
+        "observer",
+        CapabilityGrant::SystemMetadata,
+        BindingKind::SessionBound,
+        "observer.system_metadata.session.",
+    )]
+}
+
+fn template(
+    role_id: &str,
+    grant: CapabilityGrant,
+    binding_kind: BindingKind,
+    label_prefix: &str,
+) -> CapabilityTemplate {
+    CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: role_id.to_string(),
+        grant,
+        binding_kind,
+        label_prefix: label_prefix.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase2_set_has_expected_per_role_counts() {
+        let templates = default_templates();
+        let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
+        assert_eq!(count_for("owner"), 4);
+        assert_eq!(count_for("operator"), 2);
+        assert_eq!(count_for("observer"), 1);
+        assert_eq!(count_for("agent_admin"), 0);
+    }
+
+    #[test]
+    fn owner_has_both_session_and_task_system_metadata() {
+        let templates = default_templates();
+        let owner_sysmeta: Vec<_> = templates
+            .iter()
+            .filter(|t| t.role_id == "owner")
+            .filter(|t| matches!(t.grant, CapabilityGrant::SystemMetadata))
+            .map(|t| t.binding_kind)
+            .collect();
+        assert!(owner_sysmeta.contains(&BindingKind::SessionBound));
+        assert!(owner_sysmeta.contains(&BindingKind::TaskBound));
+    }
+}

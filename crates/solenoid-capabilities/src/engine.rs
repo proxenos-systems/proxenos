@@ -9,12 +9,13 @@
 //! the token), making "forgetting to check" structurally impossible at
 //! call sites.
 
-use crate::codec::{binding_kind_str, grant_kind_str};
+use crate::codec::{binding_kind_str, encode_grant, grant_kind_str};
 use crate::error::CapabilityError;
 use crate::grant::{Attenuable, CapabilityGrant};
 use crate::pass::CapabilityCheckPass;
+use crate::seed::SEED_PHASE;
 use crate::store::CapabilityStore;
-use crate::{BindingKind, Capability, CapabilityBinding, CheckContext};
+use crate::{BindingKind, Capability, CapabilityBinding, CapabilityTemplate, CheckContext};
 use async_trait::async_trait;
 use solenoid_audit::{AuditLog, build_event};
 use solenoid_proto::audit as audit_proto;
@@ -115,6 +116,50 @@ impl CapabilityEngineImpl {
             store: CapabilityStore::new(pool),
             audit,
         }
+    }
+
+    /// Idempotently seed `templates` into `capability_templates`.
+    ///
+    /// For each candidate, looks up existing rows for the same
+    /// `(role_id, binding_kind)` and skips the candidate when an
+    /// existing row matches both `grant_kind` and the encoded
+    /// `grant_payload` byte-for-byte. Otherwise inserts the
+    /// candidate row.
+    ///
+    /// Returns the number of newly-inserted rows. A second call
+    /// against the same database is a no-op (returns 0).
+    ///
+    /// Future-phase template rows in the database (those introduced
+    /// by a newer daemon writing into the same DB) are never deleted
+    /// or updated — they only contribute to the "match? skip"
+    /// decision when their content collides with a Phase 2
+    /// candidate, which by construction will not happen.
+    pub async fn seed_default_templates(
+        &self,
+        templates: Vec<CapabilityTemplate>,
+    ) -> Result<u32, CapabilityError> {
+        let now = OffsetDateTime::now_utc();
+        let mut inserted: u32 = 0;
+        for candidate in templates {
+            let existing = self
+                .store
+                .list_templates_for_role_binding(&candidate.role_id, candidate.binding_kind)
+                .await?;
+            let candidate_kind = grant_kind_str(&candidate.grant);
+            let candidate_payload = encode_grant(&candidate.grant);
+            let collides = existing.iter().any(|t| {
+                grant_kind_str(&t.grant) == candidate_kind
+                    && encode_grant(&t.grant) == candidate_payload
+            });
+            if collides {
+                continue;
+            }
+            self.store
+                .insert_template(&candidate, SEED_PHASE, now)
+                .await?;
+            inserted += 1;
+        }
+        Ok(inserted)
     }
 }
 

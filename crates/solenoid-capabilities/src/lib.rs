@@ -28,9 +28,11 @@ pub mod engine;
 pub mod error;
 pub mod grant;
 pub mod pass;
+pub mod seed;
 pub mod store;
 
 pub use engine::{CapabilityEngine, CapabilityEngineImpl};
+pub use seed::default_templates;
 
 pub use codec::{
     binding_kind_from_str, binding_kind_of, binding_kind_str, decode_grant, encode_grant,
