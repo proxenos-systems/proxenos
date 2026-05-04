@@ -159,14 +159,15 @@ impl CapabilityStore {
     /// Mark `root` and every descendant via `parent_id` as revoked in a
     /// single `BEGIN IMMEDIATE` / `COMMIT` transaction.
     ///
-    /// Returns the number of newly-revoked rows (already-revoked rows
-    /// are not counted; idempotent).
+    /// Returns the [`CapabilityId`]s of rows newly-revoked by this call
+    /// (already-revoked rows are excluded; idempotent on a second
+    /// call). The list is in walk order with the root first.
     pub async fn mark_descendants_revoked(
         &self,
         root: CapabilityId,
         at: OffsetDateTime,
         reason: &str,
-    ) -> Result<u32, CapabilityError> {
+    ) -> Result<Vec<CapabilityId>, CapabilityError> {
         let mut conn = self.pool.acquire().await?;
         sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
 
@@ -190,7 +191,7 @@ impl CapabilityStore {
             }
 
             let ts = format_ts(at)?;
-            let mut total: u32 = 0;
+            let mut newly_revoked: Vec<CapabilityId> = Vec::new();
             for (id,) in &rows {
                 let res = sqlx::query(
                     "UPDATE capabilities SET revoked_at = ?, revoke_reason = ? \
@@ -201,9 +202,12 @@ impl CapabilityStore {
                 .bind(id)
                 .execute(&mut *conn)
                 .await?;
-                total += res.rows_affected() as u32;
+                if res.rows_affected() > 0 {
+                    let parsed = parse_uuid(id, "capability id")?;
+                    newly_revoked.push(CapabilityId(parsed));
+                }
             }
-            Ok::<u32, CapabilityError>(total)
+            Ok::<Vec<CapabilityId>, CapabilityError>(newly_revoked)
         }
         .await;
 

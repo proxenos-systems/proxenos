@@ -334,11 +334,14 @@ async fn revocation_cascades_through_parent_chain() {
         .await
         .unwrap();
 
-    let count = cap_store
+    let revoked_ids = cap_store
         .mark_descendants_revoked(root, now(), "test cascade")
         .await
         .unwrap();
-    assert_eq!(count, 3, "cascade should mark all three rows");
+    assert_eq!(revoked_ids.len(), 3, "cascade should mark all three rows");
+    assert!(revoked_ids.contains(&root));
+    assert!(revoked_ids.contains(&mid));
+    assert!(revoked_ids.contains(&leaf));
 
     for id in [root, mid, leaf] {
         let row = cap_store.get_capability(id).await.unwrap().unwrap();
@@ -347,11 +350,11 @@ async fn revocation_cascades_through_parent_chain() {
     }
 
     // Idempotent: a second cascade leaves the rows alone (already revoked).
-    let count = cap_store
+    let redo = cap_store
         .mark_descendants_revoked(root, now(), "redo")
         .await
         .unwrap();
-    assert_eq!(count, 0, "second cascade should be a no-op");
+    assert!(redo.is_empty(), "second cascade should be a no-op");
 }
 
 #[tokio::test]

@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 solenoid-types.workspace = true
 solenoid-proto.workspace = true
+solenoid-audit.workspace = true
 async-trait.workspace = true
 prost.workspace = true
 serde.workspace = true

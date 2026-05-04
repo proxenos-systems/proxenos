@@ -193,6 +193,26 @@ impl AuditPayload for solenoid_proto::audit::UserCreatedPayload {
     const KIND: &'static str = "user.created";
 }
 
+impl AuditPayload for solenoid_proto::audit::CapabilityIssuedPayload {
+    const KIND: &'static str = "capability.issued";
+}
+
+impl AuditPayload for solenoid_proto::audit::CapabilityAttenuatedPayload {
+    const KIND: &'static str = "capability.attenuated";
+}
+
+impl AuditPayload for solenoid_proto::audit::CapabilityRevokedPayload {
+    const KIND: &'static str = "capability.revoked";
+}
+
+impl AuditPayload for solenoid_proto::audit::CapabilityCheckedPayload {
+    const KIND: &'static str = "capability.checked";
+}
+
+impl AuditPayload for solenoid_proto::audit::CapabilityDeniedPayload {
+    const KIND: &'static str = "capability.denied";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -202,6 +222,11 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <solenoid_proto::audit::SessionClosedPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::SessionExpiredPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::UserCreatedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CapabilityIssuedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CapabilityAttenuatedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CapabilityRevokedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CapabilityCheckedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CapabilityDeniedPayload as AuditPayload>::KIND,
 ];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via

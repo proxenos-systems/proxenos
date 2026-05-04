@@ -29,3 +29,49 @@ message UserCreatedPayload {
   string uid_or_sid = 1;
   string username = 2;
 }
+
+// AUDITED: kind = "capability.issued"
+message CapabilityIssuedPayload {
+  string capability_id = 1;
+  string grant_kind = 2;        // e.g. "system_metadata"
+  string binding = 3;           // "session" | "task" | "user"
+  string parent_id = 4;         // empty when root
+  string owner_user = 5;
+  string label = 6;
+  string expires_at = 7;        // RFC 3339 'Z'; empty when no expiry
+}
+
+// AUDITED: kind = "capability.attenuated"
+message CapabilityAttenuatedPayload {
+  string new_capability_id = 1;
+  string parent_id = 2;
+  string grant_kind = 3;
+  string binding = 4;
+}
+
+// AUDITED: kind = "capability.revoked"
+message CapabilityRevokedPayload {
+  string capability_id = 1;
+  string reason = 2;
+  uint32 cascade_count = 3;     // newly-revoked rows in this transaction (root + descendants)
+}
+
+// AUDITED: kind = "capability.checked"
+message CapabilityCheckedPayload {
+  string capability_id = 1;
+  string required_grant_kind = 2;
+  string calling_task = 3;      // empty when caller acts directly via session
+  string calling_session = 4;
+  string calling_sandbox = 5;   // empty until Phase 4 populates
+  string operation_summary = 6;
+}
+
+// AUDITED: kind = "capability.denied"
+message CapabilityDeniedPayload {
+  string capability_id = 1;     // empty for "not found" cases
+  string required_grant_kind = 2;
+  string reason = 3;            // "not_found" | "revoked" | "expired" | "binding_mismatch" | "grant_exceeded"
+  string calling_task = 4;
+  string calling_session = 5;
+  string calling_sandbox = 6;
+}

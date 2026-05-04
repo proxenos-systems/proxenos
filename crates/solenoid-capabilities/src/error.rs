@@ -47,4 +47,10 @@ pub enum CapabilityError {
     /// Underlying SQLite / sqlx error.
     #[error("storage error: {0}")]
     Storage(#[from] sqlx::Error),
+    /// Audit-log write failed. Capability operations that mutate state
+    /// (issue, attenuate, revoke) emit an audit entry; if that emission
+    /// fails the operation is reported as failed even when the row write
+    /// itself succeeded.
+    #[error("audit write failed: {0}")]
+    AuditWrite(#[from] solenoid_audit::AuditError),
 }

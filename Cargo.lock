@@ -1602,6 +1602,7 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "solenoid-audit",
  "solenoid-proto",
  "solenoid-store",
  "solenoid-types",
