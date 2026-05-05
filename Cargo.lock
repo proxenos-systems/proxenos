@@ -2156,6 +2156,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "solenoid-doctor"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "solenoid-credentials",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "solenoid-identity"
 version = "0.0.1"
 dependencies = [

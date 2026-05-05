@@ -9,6 +9,9 @@ use crate::error::BackendError;
 use crate::secret::Secret;
 use async_trait::async_trait;
 
+pub mod keyring;
+pub use keyring::{KeyringBackend, PRODUCTION_SERVICE, TEST_SERVICE};
+
 #[cfg(any(feature = "test-memory-backend", test))]
 pub mod memory;
 
