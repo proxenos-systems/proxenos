@@ -9,6 +9,12 @@ use crate::error::BackendError;
 use crate::secret::Secret;
 use async_trait::async_trait;
 
+#[cfg(any(feature = "test-memory-backend", test))]
+pub mod memory;
+
+#[cfg(any(feature = "test-memory-backend", test))]
+pub use memory::MemoryBackend;
+
 /// A storage backend the broker uses to persist secret bytes by
 /// opaque reference.
 ///

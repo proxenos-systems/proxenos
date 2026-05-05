@@ -31,6 +31,19 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "ti
 
 [features]
 # Enabled in unit and e2e tests so the broker can use an in-process
-# `MemoryBackend` instead of the OS keychain. Production builds never
-# enable this feature.
+# `MemoryBackend` instead of the OS keychain. Production builds
+# never enable this feature; the daemon's `--backend memory` flag in
+# 3.8 is only available when compiled with this feature on.
 test-memory-backend = []
+
+# Tests build with the feature on by default so `cargo test
+# --workspace` exercises the in-memory backend without an extra
+# `--features` flag. Production binaries (`solenoid-daemon`) link
+# this crate without the feature, so the memory backend stays
+# excluded from release builds. The Cargo dependency-rollup means a
+# binary that depends on `solenoid-credentials` without the feature
+# will not pull in the memory module even though tests in this
+# crate compile with it on.
+[dev-dependencies.solenoid-credentials]
+path = "."
+features = ["test-memory-backend"]

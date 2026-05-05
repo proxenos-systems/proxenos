@@ -2115,6 +2115,7 @@ dependencies = [
  "serde_json",
  "solenoid-audit",
  "solenoid-capabilities",
+ "solenoid-credentials",
  "solenoid-proto",
  "solenoid-store",
  "solenoid-types",
