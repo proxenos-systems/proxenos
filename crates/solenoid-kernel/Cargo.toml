@@ -13,6 +13,7 @@ solenoid-identity.workspace = true
 solenoid-proto.workspace = true
 solenoid-ipc.workspace = true
 solenoid-capabilities.workspace = true
+solenoid-credentials.workspace = true
 prost.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -20,7 +21,9 @@ thiserror.workspace = true
 tracing.workspace = true
 time.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 solenoid-store.workspace = true
+solenoid-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true

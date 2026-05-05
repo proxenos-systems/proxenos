@@ -133,6 +133,13 @@ pub trait Broker: Send + Sync + std::fmt::Debug {
         actor_session: SessionId,
     ) -> Result<CredentialHandle, CredentialError>;
 
+    /// Fetch a handle's persisted state (including binding,
+    /// `authorizing_capability`, `use_count`, expiry, revocation).
+    /// Returns `None` if no handle row matches `id`. The dispatch
+    /// layer uses this to look up the handle's backing credential
+    /// for ownership checks before calling `revoke_handle`.
+    async fn get_handle(&self, id: HandleId) -> Result<Option<CredentialHandle>, CredentialError>;
+
     /// Revoke a handle. Subsequent `use_handle` calls fail with
     /// [`CredentialError::HandleRevoked`]. Idempotent.
     async fn revoke_handle(
@@ -223,6 +230,18 @@ impl BrokerImpl {
     /// [`Self::capabilities`].
     pub fn audit(&self) -> &Arc<dyn AuditLog> {
         &self.audit
+    }
+
+    /// Borrow the storage backend for daemon-startup probes
+    /// ("doctor"). The daemon's `main.rs` calls this once before
+    /// binding the IPC listener to confirm the backend is
+    /// reachable. Production callers MUST NOT use this for
+    /// anything other than the synthetic probe -- the broker
+    /// methods (enroll/rotate/use_handle) are the supported
+    /// access paths and they enforce the per-credential mutex,
+    /// audit, etc.
+    pub fn backend_for_doctor(&self) -> &dyn StorageBackend {
+        &*self.backend
     }
 
     /// Acquire (or create) the per-credential serialization mutex.
@@ -667,6 +686,10 @@ impl Broker for BrokerImpl {
             .await?;
 
         Ok(handle)
+    }
+
+    async fn get_handle(&self, id: HandleId) -> Result<Option<CredentialHandle>, CredentialError> {
+        self.store.get_handle(id).await
     }
 
     async fn revoke_handle(

@@ -51,6 +51,29 @@ Each commit's body documents the milestone, tests added, and any
 deviations from the PRD with rationale. `git show <sha>` is verbose by
 design.
 
+## Release-engineering follow-ups (pre-1.0)
+
+These are deliberate compromises taken during 0.0.x to keep dev
+ergonomics smooth. Before a tagged release they need to be
+revisited.
+
+- **Memory backend gating**: `solenoid-daemon` currently links
+  `solenoid-credentials` with `test-memory-backend` enabled, which
+  means `--backend memory` is always usable in the daemon binary.
+  Pre-1.0, we accept this for test-spawning convenience. Before
+  release, split into a daemon-level `test-memory-backend` feature
+  that flows through to solenoid-credentials, drop the unconditional
+  `features = ["test-memory-backend"]` on the dep, and have
+  `--backend memory` error out at runtime in release builds. See
+  TODO comments in `crates/solenoid-daemon/Cargo.toml` and
+  `crates/solenoid-daemon/src/main.rs` for the concrete steps.
+- **macOS code-sign detection**: the daemon emits an unconditional
+  "dev build keychain prompts may appear" advisory at startup
+  (Phase 3.8). Detection of code-signing status from inside the
+  binary is non-trivial; before release, replace this with an
+  actual `codesign -dv` probe so signed builds don't emit a
+  spurious warning.
+
 ## Versioning conventions
 
 - `[workspace.package].version` bumps once per **phase close**

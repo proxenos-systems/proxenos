@@ -45,6 +45,12 @@ pub enum Command {
     /// Capability operations (list / get / issue / attenuate / revoke).
     #[command(subcommand)]
     Cap(CapCommand),
+    /// Credential operations (enroll / list / get / rotate / revoke).
+    #[command(subcommand)]
+    Cred(CredCommand),
+    /// Credential-handle operations (issue / revoke).
+    #[command(subcommand)]
+    Handle(HandleCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -94,6 +100,92 @@ pub enum CapCommand {
     Revoke {
         capability_id: String,
         /// Reason recorded on the row + emitted in the audit payload.
+        #[arg(long, default_value = "client_requested")]
+        reason: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CredCommand {
+    /// Enroll a new credential. Reads the secret from stdin via
+    /// rpassword (terminal password prompt) — never as a CLI
+    /// argument. The captured `String` is wrapped in
+    /// `Zeroizing<String>` immediately at use-site.
+    Enroll {
+        /// Provider tag, free-form ("github", "gitlab", "npm", ...).
+        #[arg(long)]
+        provider: String,
+        /// Credential kind discriminant. One of: api_key |
+        /// oauth_token | ssh_private_key | username_password |
+        /// generic.
+        #[arg(long)]
+        kind: String,
+        /// Human-readable label, unique per (owner, provider).
+        #[arg(long)]
+        label: String,
+        /// Provider-specific scope strings; pass repeatedly for
+        /// multiple scopes.
+        #[arg(long)]
+        scope: Vec<String>,
+        /// Optional RFC 3339 expiry; empty means no expiry.
+        #[arg(long, default_value = "")]
+        expires_at: String,
+        /// CapabilityId of the `CredentialManage` cap authorizing
+        /// this enrollment.
+        #[arg(long)]
+        manage_cap: String,
+    },
+    /// List active credentials owned by the calling session's user.
+    List,
+    /// Fetch a single credential's metadata by id.
+    Get { credential_id: String },
+    /// Rotate the secret for an existing credential. Prompts for
+    /// the new secret on stdin via rpassword.
+    Rotate {
+        credential_id: String,
+        /// CapabilityId of the `CredentialManage` cap.
+        #[arg(long)]
+        manage_cap: String,
+    },
+    /// Revoke a credential.
+    Revoke {
+        credential_id: String,
+        #[arg(long, default_value = "client_requested")]
+        reason: String,
+        /// CapabilityId of the `CredentialManage` cap.
+        #[arg(long)]
+        manage_cap: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HandleCommand {
+    /// Issue a new credential handle.
+    Issue {
+        /// Credential the handle authorizes use of.
+        #[arg(long)]
+        credential: String,
+        /// Optional task UUID this handle is bound to. Empty =
+        /// session-bound.
+        #[arg(long, default_value = "")]
+        task: String,
+        /// Allowed operation strings (operation_str discriminants).
+        /// Pass repeatedly for multiple operations.
+        #[arg(long)]
+        operation: Vec<String>,
+        /// TTL in seconds.
+        #[arg(long, default_value_t = 3600)]
+        ttl_seconds: u64,
+        /// Optional cap on number of uses; 0 = unlimited.
+        #[arg(long, default_value_t = 0)]
+        use_limit: u32,
+        /// CapabilityId of the `CredentialUse` cap.
+        #[arg(long)]
+        use_cap: String,
+    },
+    /// Revoke a credential handle.
+    Revoke {
+        handle_id: String,
         #[arg(long, default_value = "client_requested")]
         reason: String,
     },
@@ -194,6 +286,84 @@ mod tests {
                 assert_eq!(reason, "rotated");
             }
             other => panic!("expected Cap Revoke, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_cred_enroll() {
+        let args = Args::try_parse_from([
+            "solenoid-test-client",
+            "cred",
+            "enroll",
+            "--provider",
+            "github",
+            "--kind",
+            "api_key",
+            "--label",
+            "personal",
+            "--scope",
+            "repo",
+            "--scope",
+            "read:user",
+            "--manage-cap",
+            "00000000-0000-0000-0000-000000000001",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Cred(CredCommand::Enroll {
+                provider,
+                kind,
+                label,
+                scope,
+                manage_cap,
+                expires_at,
+            }) => {
+                assert_eq!(provider, "github");
+                assert_eq!(kind, "api_key");
+                assert_eq!(label, "personal");
+                assert_eq!(scope, vec!["repo".to_string(), "read:user".to_string()]);
+                assert_eq!(manage_cap, "00000000-0000-0000-0000-000000000001");
+                assert_eq!(expires_at, "");
+            }
+            other => panic!("expected Cred Enroll, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_handle_issue() {
+        let args = Args::try_parse_from([
+            "solenoid-test-client",
+            "handle",
+            "issue",
+            "--credential",
+            "00000000-0000-0000-0000-000000000001",
+            "--operation",
+            "http_auth_bearer",
+            "--ttl-seconds",
+            "60",
+            "--use-limit",
+            "5",
+            "--use-cap",
+            "00000000-0000-0000-0000-000000000002",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Handle(HandleCommand::Issue {
+                credential,
+                task,
+                operation,
+                ttl_seconds,
+                use_limit,
+                use_cap,
+            }) => {
+                assert_eq!(credential, "00000000-0000-0000-0000-000000000001");
+                assert_eq!(task, "");
+                assert_eq!(operation, vec!["http_auth_bearer".to_string()]);
+                assert_eq!(ttl_seconds, 60);
+                assert_eq!(use_limit, 5);
+                assert_eq!(use_cap, "00000000-0000-0000-0000-000000000002");
+            }
+            other => panic!("expected Handle Issue, got {other:?}"),
         }
     }
 

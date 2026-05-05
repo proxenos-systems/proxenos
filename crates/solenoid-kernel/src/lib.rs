@@ -20,6 +20,7 @@ pub use error::KernelError;
 
 use solenoid_audit::AuditLog;
 use solenoid_capabilities::CapabilityEngine;
+use solenoid_credentials::Broker;
 use solenoid_identity::IdentityStore;
 use std::sync::Arc;
 
@@ -32,11 +33,17 @@ pub struct Kernel {
     pub identity: Arc<dyn IdentityStore>,
     /// Hash-chained audit log.
     pub audit: Arc<dyn AuditLog>,
-    /// Capability engine (Phase 2 onward). Wraps the audit log internally
-    /// for its own lifecycle audits; the dispatch layer uses it to
+    /// Capability engine. Wraps the audit log internally for its
+    /// own lifecycle audits; the dispatch layer uses it to
     /// instantiate session-bound capabilities at open and to revoke
     /// them at close.
     pub capabilities: Arc<dyn CapabilityEngine>,
+    /// Credential broker (Phase 3 / workspace 0.0.2 onward). The
+    /// dispatch layer's `cred_*` and `handle_*` arms delegate here.
+    /// Wired through the kernel even where Phase 3 has no syscall
+    /// consumer yet — the orchestration-layer addendum's
+    /// "additive-not-refactor" forward-compat rule.
+    pub broker: Arc<dyn Broker>,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
 }
@@ -47,12 +54,14 @@ impl Kernel {
         identity: Arc<dyn IdentityStore>,
         audit: Arc<dyn AuditLog>,
         capabilities: Arc<dyn CapabilityEngine>,
+        broker: Arc<dyn Broker>,
         daemon_version: &'static str,
     ) -> Self {
         Self {
             identity,
             audit,
             capabilities,
+            broker,
             daemon_version,
         }
     }

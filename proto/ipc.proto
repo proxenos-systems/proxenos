@@ -15,6 +15,13 @@ message ClientFrame {
     IssueCapabilityRequest issue_capability = 22;
     AttenuateCapabilityRequest attenuate_capability = 23;
     RevokeCapabilityRequest revoke_capability = 24;
+    EnrollCredentialRequest enroll_credential = 30;
+    ListCredentialsRequest list_credentials = 31;
+    RevokeCredentialRequest revoke_credential = 32;
+    RotateCredentialRequest rotate_credential = 33;
+    IssueHandleRequest issue_handle = 34;
+    RevokeHandleRequest revoke_handle = 35;
+    GetCredentialMetadataRequest get_credential_metadata = 36;
   }
 }
 
@@ -31,6 +38,13 @@ message ServerFrame {
     IssueCapabilityResponse issue_capability = 22;
     AttenuateCapabilityResponse attenuate_capability = 23;
     RevokeCapabilityResponse revoke_capability = 24;
+    EnrollCredentialResponse enroll_credential = 30;
+    ListCredentialsResponse list_credentials = 31;
+    RevokeCredentialResponse revoke_credential = 32;
+    RotateCredentialResponse rotate_credential = 33;
+    IssueHandleResponse issue_handle = 34;
+    RevokeHandleResponse revoke_handle = 35;
+    GetCredentialMetadataResponse get_credential_metadata = 36;
     Error error = 100;
     Event event = 101;
   }
@@ -181,3 +195,105 @@ message RevokeCapabilityRequest {
 message RevokeCapabilityResponse {
   uint32 cascade_count = 1;
 }
+
+// =============================================================================
+// Phase 3: credential broker RPCs (workspace 0.0.2)
+// =============================================================================
+
+// Compact metadata view of a credential. Never carries the secret
+// bytes -- those live in the OS keychain (or memory backend in
+// tests) and are only ever fetched at use-time via a HandleId.
+message CredentialMetadata {
+  string id = 1;
+  string provider = 2;            // "github", "gitlab", "npm", etc.
+  string kind = 3;                // "api_key" | "oauth_token" | "ssh_private_key" | "username_password" | "generic"
+  string label = 4;
+  repeated string scopes = 5;
+  string created_at = 6;          // RFC 3339 'Z'
+  string last_used_at = 7;        // empty when never used
+  string expires_at = 8;          // empty when no expiry
+  bool revoked = 9;
+}
+
+// EnrollCredential: store a new secret in the configured backend
+// and a metadata row in `credentials`. Requires the calling session
+// to hold a `CredentialManage` capability identified by
+// `manage_capability_id`.
+//
+// The `secret` bytes are zeroized at the IPC dispatch boundary
+// immediately after being moved into the broker call (per the
+// "prost has no allocator hook" convention documented in
+// dispatch.rs).
+message EnrollCredentialRequest {
+  string provider = 1;
+  string kind = 2;
+  string label = 3;
+  repeated string scopes = 4;
+  bytes secret = 5;
+  string expires_at = 6;          // empty = no expiry
+  string manage_capability_id = 7;
+}
+
+message EnrollCredentialResponse {
+  string credential_id = 1;
+}
+
+// ListCredentials: returns metadata for every active credential
+// owned by the calling session's user. No capability check needed
+// for self-listing (consistent with ListCapabilities).
+message ListCredentialsRequest {}
+message ListCredentialsResponse {
+  repeated CredentialMetadata credentials = 1;
+}
+
+// GetCredentialMetadata: fetch a single credential's metadata by
+// id. Filters by the calling session's user; returns `not_found`
+// for credentials owned by another user (opacity rule).
+message GetCredentialMetadataRequest {
+  string credential_id = 1;
+}
+message GetCredentialMetadataResponse {
+  CredentialMetadata metadata = 1;
+}
+
+// RotateCredential: replace the secret bytes for an existing
+// credential. The metadata row is unchanged. Requires
+// `CredentialManage`.
+message RotateCredentialRequest {
+  string credential_id = 1;
+  bytes new_secret = 2;
+  string manage_capability_id = 3;
+}
+message RotateCredentialResponse {}
+
+// RevokeCredential: marks the metadata revoked, deletes the
+// backend entry. Requires `CredentialManage`.
+message RevokeCredentialRequest {
+  string credential_id = 1;
+  string reason = 2;
+  string manage_capability_id = 3;
+}
+message RevokeCredentialResponse {}
+
+// IssueHandle: grants a session or task use of `credential_id` for
+// the specified operations. Requires a `CredentialUse` capability
+// (typically issued explicitly via IssueCapability beforehand)
+// covering the credential and operations.
+message IssueHandleRequest {
+  string credential_id = 1;
+  string granted_to_task = 2;     // empty = session-bound
+  repeated string allowed_operations = 3;  // operation_str discriminants
+  uint64 ttl_seconds = 4;
+  uint32 use_count_limit = 5;     // 0 = unlimited
+  string use_capability_id = 6;
+}
+
+message IssueHandleResponse {
+  string handle_id = 1;
+}
+
+message RevokeHandleRequest {
+  string handle_id = 1;
+  string reason = 2;
+}
+message RevokeHandleResponse {}

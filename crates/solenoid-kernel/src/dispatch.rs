@@ -14,17 +14,22 @@ use crate::{Kernel, KernelError};
 use solenoid_audit::AuditQuery;
 use solenoid_capabilities::{
     Attenuable, Capability, CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext,
-    binding_kind_str, decode_grant, grant_kind_str,
+    CredentialOperation, binding_kind_str, decode_grant, grant_kind_str,
+};
+use solenoid_credentials::{
+    Credential, CredentialError, Secret, credential_kind_from_str, credential_kind_str,
+    operation_from_str,
 };
 use solenoid_identity::{ClientInfo, IdentityError, OsUserInfo};
 use solenoid_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
 use solenoid_proto::ipc as proto;
-use solenoid_types::{CapabilityId, SessionId, TaskId, UserId};
+use solenoid_types::{CapabilityId, CredentialId, HandleId, SessionId, TaskId, UserId};
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 /// Server-side cap on a single `QueryAudit` response. Keeps a malicious
 /// or unbounded client from forcing the daemon to materialise an
@@ -296,6 +301,30 @@ async fn run_dispatch(
             Some(proto::client_frame::Body::RevokeCapability(req)) => {
                 handle_revoke_capability(kernel, conn, request_id, user.id, session_id, req)
                     .await?;
+            }
+            Some(proto::client_frame::Body::EnrollCredential(req)) => {
+                handle_enroll_credential(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::ListCredentials(_)) => {
+                handle_list_credentials(kernel, conn, request_id, user.id).await?;
+            }
+            Some(proto::client_frame::Body::GetCredentialMetadata(req)) => {
+                handle_get_credential_metadata(kernel, conn, request_id, user.id, req).await?;
+            }
+            Some(proto::client_frame::Body::RotateCredential(req)) => {
+                handle_rotate_credential(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::RevokeCredential(req)) => {
+                handle_revoke_credential(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::IssueHandle(req)) => {
+                handle_issue_handle(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::RevokeHandle(req)) => {
+                handle_revoke_handle(kernel, conn, request_id, user.id, session_id, req).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
@@ -871,6 +900,688 @@ async fn handle_revoke_capability(
         Err(e) => map_capability_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
+}
+
+// =============================================================================
+// Credential broker dispatch (Phase 3 / workspace 0.0.2)
+// =============================================================================
+//
+// All credential RPCs follow the same pattern as the capability
+// RPCs: parse the IDs, fetch a CapabilityCheckPass via
+// `engine.check`, hand off to the broker. There is one important
+// extra concern -- inbound `bytes` fields carrying secret material
+// (`EnrollCredentialRequest.secret`,
+// `RotateCredentialRequest.new_secret`) must be moved into a
+// `Zeroizing<Vec<u8>>` immediately after prost decode, with the
+// original prost-owned buffer replaced by `Vec::new()`. This is
+// the "prost has no allocator hook" workaround documented in the
+// Phase 3 plan: prost emits owned `Vec<u8>` and never gives us a
+// custom-buffer hook, so we shoulder the zeroize discipline at
+// the dispatch boundary.
+
+/// Mint a `CapabilityCheckPass` for a specific capability the
+/// caller named in their request. Used by the cred_* / handle_*
+/// arms to convert a `manage_capability_id` / `use_capability_id`
+/// string into the pass token the broker needs.
+///
+/// Distinct from `require_session_grant` (which scans the calling
+/// session's caps for any one that covers the operation): here the
+/// PRD specifies the client supplies a *specific* capability id so
+/// audit attribution is explicit. Returns Ok(Some(pass)) on
+/// success, Ok(None) after sending an error frame, or propagates
+/// internal errors.
+#[allow(clippy::too_many_arguments)]
+async fn check_supplied_capability(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    cap_id_str: &str,
+    required: &CapabilityGrant,
+    operation_summary: &str,
+) -> Result<Option<solenoid_capabilities::CapabilityCheckPass>, KernelError> {
+    let cap_id = match Uuid::parse_str(cap_id_str) {
+        Ok(u) => CapabilityId(u),
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "capability_id is not a UUID",
+            )
+            .await?;
+            return Ok(None);
+        }
+    };
+    // Confirm ownership by user before delegating to engine.check.
+    // Engine.check does its own binding validation but doesn't
+    // know about cross-user opacity -- we want NotFound, not
+    // PermissionDenied, for caps owned by a different user.
+    let cap = match kernel.capabilities.get(cap_id).await? {
+        Some(c) if c.owner_user == user_id => c,
+        Some(_) | None => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "capability not found",
+            )
+            .await?;
+            return Ok(None);
+        }
+    };
+    // engine.check honors the binding (capability must be bound to
+    // this session if session-bound), runs the lattice check
+    // against `required`, and emits capability.checked /
+    // capability.denied audits. Any error -> wire mapping.
+    let _ = cap; // shape-check only; engine.check does the real work
+    let ctx = CheckContext {
+        calling_task: None,
+        calling_session: session_id,
+        calling_sandbox: None,
+        operation_summary: operation_summary.to_string(),
+    };
+    match kernel.capabilities.check(cap_id, required, ctx).await {
+        Ok(pass) => Ok(Some(pass)),
+        Err(e) => {
+            map_capability_error_to_wire(conn, request_id, e).await?;
+            Ok(None)
+        }
+    }
+}
+
+async fn handle_enroll_credential(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    mut req: proto::EnrollCredentialRequest,
+) -> Result<(), KernelError> {
+    // Move secret bytes into a Zeroizing wrapper IMMEDIATELY, so
+    // the prost-owned buffer is wiped on drop. The original
+    // `req.secret` is replaced with Vec::new() before we yield the
+    // task back to anyone else -- not load-bearing for correctness
+    // but saves the daemon from accumulating dead secret bytes in
+    // memory if the broker call hangs.
+    let secret_bytes = Zeroizing::new(std::mem::take(&mut req.secret));
+
+    let kind = match credential_kind_from_str(&req.kind) {
+        Some(k) => k,
+        None => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "unknown credential kind",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let expires_at = match parse_optional_rfc3339(&req.expires_at) {
+        Ok(t) => t,
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "expires_at is not RFC 3339",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.manage_capability_id,
+        &CapabilityGrant::CredentialManage,
+        "enroll_credential",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let secret = Secret::new(secret_bytes.to_vec());
+    // The Zeroizing wrapper still owns the original buffer; it
+    // wipes when this function returns.
+    let result = kernel
+        .broker
+        .enroll(
+            pass,
+            user_id,
+            req.provider,
+            kind,
+            req.label,
+            req.scopes,
+            secret,
+            expires_at,
+            session_id,
+        )
+        .await;
+    match result {
+        Ok(cred) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::EnrollCredential(
+                    proto::EnrollCredentialResponse {
+                        credential_id: cred.id.0.to_string(),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_list_credentials(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+) -> Result<(), KernelError> {
+    match kernel.broker.list_for_user(user_id).await {
+        Ok(creds) => {
+            let metas = creds.iter().map(credential_to_metadata).collect();
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::ListCredentials(
+                    proto::ListCredentialsResponse { credentials: metas },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_get_credential_metadata(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    req: proto::GetCredentialMetadataRequest,
+) -> Result<(), KernelError> {
+    let id = match Uuid::parse_str(&req.credential_id) {
+        Ok(u) => CredentialId(u),
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "credential_id is not a UUID",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    match kernel.broker.get_metadata(id).await {
+        Ok(Some(cred)) if cred.owner_user == user_id => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::GetCredentialMetadata(
+                    proto::GetCredentialMetadataResponse {
+                        metadata: Some(credential_to_metadata(&cred)),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Ok(_) => {
+            // Either no row, or row owned by a different user.
+            // Same opacity rule as Phase 2 GetCapability: don't
+            // leak whether the row exists.
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "credential not found",
+            )
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_rotate_credential(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    mut req: proto::RotateCredentialRequest,
+) -> Result<(), KernelError> {
+    let secret_bytes = Zeroizing::new(std::mem::take(&mut req.new_secret));
+
+    let id = match Uuid::parse_str(&req.credential_id) {
+        Ok(u) => CredentialId(u),
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "credential_id is not a UUID",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    // Ownership opacity: NotFound for credentials owned by another
+    // user (mirror Phase 2 capability dispatch).
+    match kernel.broker.get_metadata(id).await {
+        Ok(Some(c)) if c.owner_user == user_id => {}
+        Ok(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "credential not found",
+            )
+            .await?;
+            return Ok(());
+        }
+        Err(e) => {
+            map_credential_error_to_wire(conn, request_id, e).await?;
+            return Ok(());
+        }
+    }
+
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.manage_capability_id,
+        &CapabilityGrant::CredentialManage,
+        "rotate_credential",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let secret = Secret::new(secret_bytes.to_vec());
+    match kernel.broker.rotate(pass, id, secret, session_id).await {
+        Ok(()) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::RotateCredential(
+                    proto::RotateCredentialResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_revoke_credential(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RevokeCredentialRequest,
+) -> Result<(), KernelError> {
+    let id = match Uuid::parse_str(&req.credential_id) {
+        Ok(u) => CredentialId(u),
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "credential_id is not a UUID",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    match kernel.broker.get_metadata(id).await {
+        Ok(Some(c)) if c.owner_user == user_id => {}
+        Ok(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "credential not found",
+            )
+            .await?;
+            return Ok(());
+        }
+        Err(e) => {
+            map_credential_error_to_wire(conn, request_id, e).await?;
+            return Ok(());
+        }
+    }
+
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.manage_capability_id,
+        &CapabilityGrant::CredentialManage,
+        "revoke_credential",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    match kernel.broker.revoke(pass, id, req.reason, session_id).await {
+        Ok(()) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::RevokeCredential(
+                    proto::RevokeCredentialResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_issue_handle(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::IssueHandleRequest,
+) -> Result<(), KernelError> {
+    let credential_id = match Uuid::parse_str(&req.credential_id) {
+        Ok(u) => CredentialId(u),
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "credential_id is not a UUID",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let granted_to_task = if req.granted_to_task.is_empty() {
+        None
+    } else {
+        match Uuid::parse_str(&req.granted_to_task) {
+            Ok(u) => Some(TaskId(u)),
+            Err(_) => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "granted_to_task is not a UUID",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    };
+    // Translate operation strings -> typed enum.
+    let mut allowed_operations: Vec<CredentialOperation> =
+        Vec::with_capacity(req.allowed_operations.len());
+    for s in &req.allowed_operations {
+        match operation_from_str(s) {
+            Some(op) => allowed_operations.push(op),
+            None => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "unknown credential operation",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    }
+    let granted_to_session = if granted_to_task.is_some() {
+        None
+    } else {
+        Some(session_id)
+    };
+    let ttl = std::time::Duration::from_secs(req.ttl_seconds);
+    let use_count_limit = if req.use_count_limit == 0 {
+        None
+    } else {
+        Some(req.use_count_limit)
+    };
+
+    // Required grant is the minimum -- one credential, one
+    // operation set. The lattice check inside engine.check
+    // confirms the supplied cap covers it.
+    let required = CapabilityGrant::CredentialUse {
+        credential_ids: vec![credential_id],
+        operations: allowed_operations.clone(),
+    };
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.use_capability_id,
+        &required,
+        "issue_handle",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let result = kernel
+        .broker
+        .issue_handle(
+            pass,
+            credential_id,
+            granted_to_task,
+            granted_to_session,
+            allowed_operations,
+            ttl,
+            use_count_limit,
+            session_id,
+        )
+        .await;
+    match result {
+        Ok(handle) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::IssueHandle(
+                    proto::IssueHandleResponse {
+                        handle_id: handle.id.0.to_string(),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_revoke_handle(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RevokeHandleRequest,
+) -> Result<(), KernelError> {
+    let id = match Uuid::parse_str(&req.handle_id) {
+        Ok(u) => HandleId(u),
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "handle_id is not a UUID",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+
+    // Ownership filter via the credential the handle points at.
+    // Handles don't carry owner_user directly, so we look up the
+    // handle, then the credential, then check ownership.
+    let handle = match kernel.broker.get_handle(id).await {
+        Ok(Some(h)) => h,
+        Ok(None) => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "handle not found").await?;
+            return Ok(());
+        }
+        Err(e) => {
+            map_credential_error_to_wire(conn, request_id, e).await?;
+            return Ok(());
+        }
+    };
+    match kernel.broker.get_metadata(handle.credential_id).await {
+        Ok(Some(c)) if c.owner_user == user_id => {}
+        Ok(_) => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "handle not found").await?;
+            return Ok(());
+        }
+        Err(e) => {
+            map_credential_error_to_wire(conn, request_id, e).await?;
+            return Ok(());
+        }
+    }
+
+    match kernel
+        .broker
+        .revoke_handle(id, req.reason, session_id)
+        .await
+    {
+        Ok(()) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::RevokeHandle(
+                    proto::RevokeHandleResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_credential_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+/// Translate a [`CredentialError`] to a `(wire_code, message)`
+/// pair. No new wire codes were added in Phase 3 -- every variant
+/// maps to one of the existing 8 strings (per the plan's
+/// "no new wire error codes" normative invariant).
+async fn map_credential_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: CredentialError,
+) -> Result<(), KernelError> {
+    let (code, message) = match &err {
+        CredentialError::NotFound => (error_codes::NOT_FOUND, "credential not found".to_string()),
+        CredentialError::HandleNotFound => (error_codes::NOT_FOUND, "handle not found".to_string()),
+        CredentialError::Revoked => (error_codes::REVOKED, "credential revoked".to_string()),
+        CredentialError::HandleRevoked => (error_codes::REVOKED, "handle revoked".to_string()),
+        CredentialError::HandleExpired => (error_codes::REVOKED, "handle expired".to_string()),
+        CredentialError::HandleUseLimitExceeded => (
+            error_codes::PERMISSION_DENIED,
+            "handle use limit exceeded".to_string(),
+        ),
+        CredentialError::HandleBindingMismatch { .. } => (
+            error_codes::PERMISSION_DENIED,
+            "handle binding mismatch".to_string(),
+        ),
+        CredentialError::OperationNotPermitted(_) => (
+            error_codes::PERMISSION_DENIED,
+            "operation not permitted by handle".to_string(),
+        ),
+        CredentialError::AuthorizingCapabilityInvalid => (
+            error_codes::REVOKED,
+            "authorizing capability revoked or expired".to_string(),
+        ),
+        CredentialError::DuplicateLabel => (
+            error_codes::BAD_REQUEST,
+            "credential with this provider+label already exists".to_string(),
+        ),
+        CredentialError::NotAuthorized => {
+            (error_codes::PERMISSION_DENIED, "not authorized".to_string())
+        }
+        CredentialError::InvalidInput(msg) => (error_codes::BAD_REQUEST, (*msg).to_string()),
+        CredentialError::Backend(be) => match be {
+            solenoid_credentials::BackendError::NotFound => (
+                error_codes::NOT_FOUND,
+                "backend entry not found".to_string(),
+            ),
+            solenoid_credentials::BackendError::PermissionDenied
+            | solenoid_credentials::BackendError::Unavailable(_) => (
+                error_codes::UNAVAILABLE,
+                "credential backend unavailable".to_string(),
+            ),
+            solenoid_credentials::BackendError::Other(_) => {
+                tracing::warn!(error = %err, "internal credential backend error");
+                (error_codes::INTERNAL, "internal error".to_string())
+            }
+            // BackendError is #[non_exhaustive]; future variants
+            // map to internal until they get explicit handling.
+            _ => {
+                tracing::warn!(error = %err, "unhandled backend error variant");
+                (error_codes::INTERNAL, "internal error".to_string())
+            }
+        },
+        CredentialError::AuditWrite(_) | CredentialError::Storage(_) => {
+            tracing::warn!(error = %err, "internal credential error");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+        // CredentialError is #[non_exhaustive]; future variants
+        // map to internal until they get explicit handling.
+        _ => {
+            tracing::warn!(error = %err, "unhandled credential error variant");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+fn credential_to_metadata(cred: &Credential) -> proto::CredentialMetadata {
+    proto::CredentialMetadata {
+        id: cred.id.0.to_string(),
+        provider: cred.provider.clone(),
+        kind: credential_kind_str(cred.kind).to_string(),
+        label: cred.label.clone(),
+        scopes: cred.scopes.clone(),
+        created_at: cred
+            .created_at
+            .format(&Rfc3339)
+            .expect("Rfc3339 cannot fail on a valid OffsetDateTime"),
+        last_used_at: cred
+            .last_used_at
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default(),
+        expires_at: cred
+            .expires_at
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default(),
+        revoked: cred.revoked_at.is_some(),
+    }
 }
 
 fn audit_entry_to_proto(entry: solenoid_audit::AuditEntry) -> proto::AuditEntry {

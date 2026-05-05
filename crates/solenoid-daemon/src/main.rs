@@ -11,8 +11,11 @@ mod cli;
 
 use anyhow::Context;
 use clap::Parser;
+use cli::BackendChoice;
 use solenoid_audit::{AuditLog, SqliteAuditLog};
 use solenoid_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
+use solenoid_credentials::backend::{KeyringBackend, StorageBackend};
+use solenoid_credentials::{Broker, BrokerImpl};
 use solenoid_identity::{IdentityStore, SqliteIdentityStore};
 use solenoid_ipc::{Listener, default_socket_path};
 use solenoid_kernel::{Kernel, handle_connection};
@@ -80,10 +83,81 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(templates_inserted = inserted, "capability templates seeded");
     let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
 
+    // Credential broker (Phase 3 / workspace 0.0.2).
+    //
+    // Backend selection follows --backend. `--backend memory` is
+    // intended for tests and is always available at our current
+    // pre-release maturity (the daemon links solenoid-credentials
+    // with `test-memory-backend` enabled). Production deployments
+    // should always use `--backend keyring` (the default).
+    //
+    // TODO(post-release): gate the memory backend out of release
+    // builds. See the comment in this crate's Cargo.toml for the
+    // concrete plan; tracked in CLAUDE.md's Phase 3 close-out
+    // items.
+    let backend: Box<dyn StorageBackend> = match args.backend {
+        BackendChoice::Keyring => Box::new(KeyringBackend::new()),
+        BackendChoice::Memory => {
+            tracing::warn!(
+                "starting daemon with --backend memory: secrets will not \
+                 persist across restart, intended for tests only"
+            );
+            Box::new(solenoid_credentials::backend::MemoryBackend::new())
+        }
+    };
+    let broker_impl = BrokerImpl::new(
+        store.pool().clone(),
+        backend,
+        Arc::clone(&capabilities),
+        audit.clone(),
+    );
+
+    // Doctor: synthetic put/get/delete probe. Refuses to start the
+    // daemon if the configured backend is not reachable. The probe
+    // uses a UUID-suffixed account so it can never collide with a
+    // real entry. Honors SOLENOID_SKIP_BACKEND_DOCTOR=1 for headless
+    // CI without a Secret Service implementation.
+    if std::env::var("SOLENOID_SKIP_BACKEND_DOCTOR").is_err() {
+        run_backend_doctor(&broker_impl).await.context(
+            "backend doctor probe failed; \
+             check that the keychain (macOS) or Secret Service \
+             (Linux/WSL) is reachable, or set \
+             SOLENOID_SKIP_BACKEND_DOCTOR=1 if intentional",
+        )?;
+    } else {
+        tracing::warn!("SOLENOID_SKIP_BACKEND_DOCTOR set; skipping backend probe");
+    }
+
+    // Reconcile: walk active credentials, mark any orphans (metadata
+    // present, backend missing) as revoked. Logs the result.
+    let reconcile_report = broker_impl
+        .reconcile()
+        .await
+        .context("reconcile credential backend on startup")?;
+    tracing::info!(
+        probed = reconcile_report.probed,
+        orphaned_revoked = reconcile_report.orphaned_revoked,
+        "credential reconcile complete"
+    );
+
+    let broker: Arc<dyn Broker> = Arc::new(broker_impl);
+
+    // macOS unsigned-build awareness. Detection of code-signing
+    // status is non-trivial from inside a binary; for v1 we emit a
+    // single advisory line and trust the operator to know whether
+    // they're running a release build. Release-engineering work
+    // tracked separately.
+    #[cfg(target_os = "macos")]
+    tracing::info!(
+        "macOS dev build: keychain access prompts may appear on first reads of \
+         items written by other binaries (Always-Allow once per build)"
+    );
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
         capabilities,
+        broker,
         env!("CARGO_PKG_VERSION"),
     ));
 
@@ -159,5 +233,53 @@ async fn main() -> anyhow::Result<()> {
     drop(kernel);
     store.close().await;
     tracing::info!("shutdown complete");
+    Ok(())
+}
+
+/// Synthetic probe of the configured storage backend: write a fresh
+/// UUID-suffixed entry, read it back, delete it. Used at daemon
+/// boot to refuse-to-start when the backend is unreachable. The
+/// `solenoid-doctor` CLI runs the same logic against the user's
+/// keychain.
+async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
+    use solenoid_credentials::Secret;
+
+    let probe_id = format!("doctor-probe-{}", uuid::Uuid::new_v4());
+    let payload = b"solenoid-daemon-startup-probe";
+
+    let backend = broker.backend_for_doctor();
+    let stored = backend
+        .put(&probe_id, &Secret::new(payload.to_vec()))
+        .await
+        .with_context(|| {
+            format!(
+                "backend doctor put failed (backend kind: {})",
+                broker.backend_kind()
+            )
+        })?;
+    let got = backend.get(&stored).await.with_context(|| {
+        format!(
+            "backend doctor get failed (backend kind: {})",
+            broker.backend_kind()
+        )
+    })?;
+    if got.as_bytes() != payload {
+        // Best-effort cleanup before bailing.
+        let _ = backend.delete(&stored).await;
+        anyhow::bail!(
+            "backend doctor read returned mismatched bytes (backend kind: {})",
+            broker.backend_kind()
+        );
+    }
+    backend.delete(&stored).await.with_context(|| {
+        format!(
+            "backend doctor delete failed (backend kind: {})",
+            broker.backend_kind()
+        )
+    })?;
+    tracing::info!(
+        backend_kind = broker.backend_kind(),
+        "backend doctor probe ok"
+    );
     Ok(())
 }

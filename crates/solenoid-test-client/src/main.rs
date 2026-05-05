@@ -35,6 +35,8 @@ async fn main() -> anyhow::Result<()> {
             query_audit(&mut conn, *since, *limit, kind).await?
         }
         cli::Command::Cap(cmd) => cap_dispatch(&mut conn, cmd).await?,
+        cli::Command::Cred(cmd) => cred_dispatch(&mut conn, cmd).await?,
+        cli::Command::Handle(cmd) => handle_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -398,5 +400,269 @@ fn summary_to_json(s: &proto::CapabilitySummary) -> Value {
         "expires_at": opt_string(&s.expires_at),
         "revoked": s.revoked,
         "label": s.label,
+    })
+}
+
+// =============================================================================
+// Credential broker dispatch (Phase 3 / workspace 0.0.2)
+// =============================================================================
+
+async fn cred_dispatch(conn: &mut Connection, cmd: &cli::CredCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::CredCommand::Enroll {
+            provider,
+            kind,
+            label,
+            scope,
+            expires_at,
+            manage_cap,
+        } => {
+            let secret_string = zeroize::Zeroizing::new(
+                rpassword::prompt_password(format!("secret for '{label}': "))
+                    .context("read secret from stdin")?,
+            );
+            cred_enroll(
+                conn,
+                provider,
+                kind,
+                label,
+                scope.clone(),
+                secret_string.as_bytes().to_vec(),
+                expires_at,
+                manage_cap,
+            )
+            .await
+        }
+        cli::CredCommand::List => cred_list(conn).await,
+        cli::CredCommand::Get { credential_id } => cred_get(conn, credential_id).await,
+        cli::CredCommand::Rotate {
+            credential_id,
+            manage_cap,
+        } => {
+            let secret_string = zeroize::Zeroizing::new(
+                rpassword::prompt_password(format!("new secret for {credential_id}: "))
+                    .context("read secret from stdin")?,
+            );
+            cred_rotate(
+                conn,
+                credential_id,
+                secret_string.as_bytes().to_vec(),
+                manage_cap,
+            )
+            .await
+        }
+        cli::CredCommand::Revoke {
+            credential_id,
+            reason,
+            manage_cap,
+        } => cred_revoke(conn, credential_id, reason, manage_cap).await,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn cred_enroll(
+    conn: &mut Connection,
+    provider: &str,
+    kind: &str,
+    label: &str,
+    scopes: Vec<String>,
+    secret: Vec<u8>,
+    expires_at: &str,
+    manage_capability_id: &str,
+) -> anyhow::Result<Value> {
+    // Wrap the secret bytes immediately so they zeroize on drop
+    // even if the rest of this function panics. The frame builder
+    // takes ownership; the wrapper is dropped at function exit.
+    let secret = zeroize::Zeroizing::new(secret);
+    let frame = proto::ClientFrame {
+        request_id: 30,
+        body: Some(proto::client_frame::Body::EnrollCredential(
+            proto::EnrollCredentialRequest {
+                provider: provider.to_string(),
+                kind: kind.to_string(),
+                label: label.to_string(),
+                scopes,
+                secret: secret.to_vec(),
+                expires_at: expires_at.to_string(),
+                manage_capability_id: manage_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send EnrollCredential")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "EnrollCredential").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::EnrollCredential(r)) => Ok(json!({
+            "credential_id": r.credential_id,
+        })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to EnrollCredential: {other:?}"
+        )),
+    }
+}
+
+async fn cred_list(conn: &mut Connection) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 31,
+        body: Some(proto::client_frame::Body::ListCredentials(
+            proto::ListCredentialsRequest {},
+        )),
+    };
+    conn.send(&frame).await.context("send ListCredentials")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "ListCredentials").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListCredentials(r)) => Ok(json!({
+            "credentials": r.credentials.iter().map(credential_to_json).collect::<Vec<_>>(),
+        })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to ListCredentials: {other:?}")),
+    }
+}
+
+async fn cred_get(conn: &mut Connection, credential_id: &str) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 36,
+        body: Some(proto::client_frame::Body::GetCredentialMetadata(
+            proto::GetCredentialMetadataRequest {
+                credential_id: credential_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame)
+        .await
+        .context("send GetCredentialMetadata")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "GetCredentialMetadata").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetCredentialMetadata(r)) => match r.metadata {
+            Some(m) => Ok(credential_to_json(&m)),
+            None => Ok(json!(null)),
+        },
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to GetCredentialMetadata: {other:?}"
+        )),
+    }
+}
+
+async fn cred_rotate(
+    conn: &mut Connection,
+    credential_id: &str,
+    new_secret: Vec<u8>,
+    manage_capability_id: &str,
+) -> anyhow::Result<Value> {
+    let new_secret = zeroize::Zeroizing::new(new_secret);
+    let frame = proto::ClientFrame {
+        request_id: 33,
+        body: Some(proto::client_frame::Body::RotateCredential(
+            proto::RotateCredentialRequest {
+                credential_id: credential_id.to_string(),
+                new_secret: new_secret.to_vec(),
+                manage_capability_id: manage_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RotateCredential")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "RotateCredential").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::RotateCredential(_)) => Ok(json!({"ok": true})),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to RotateCredential: {other:?}"
+        )),
+    }
+}
+
+async fn cred_revoke(
+    conn: &mut Connection,
+    credential_id: &str,
+    reason: &str,
+    manage_capability_id: &str,
+) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 32,
+        body: Some(proto::client_frame::Body::RevokeCredential(
+            proto::RevokeCredentialRequest {
+                credential_id: credential_id.to_string(),
+                reason: reason.to_string(),
+                manage_capability_id: manage_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RevokeCredential")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "RevokeCredential").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::RevokeCredential(_)) => Ok(json!({"ok": true})),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to RevokeCredential: {other:?}"
+        )),
+    }
+}
+
+async fn handle_dispatch(conn: &mut Connection, cmd: &cli::HandleCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::HandleCommand::Issue {
+            credential,
+            task,
+            operation,
+            ttl_seconds,
+            use_limit,
+            use_cap,
+        } => {
+            let frame = proto::ClientFrame {
+                request_id: 34,
+                body: Some(proto::client_frame::Body::IssueHandle(
+                    proto::IssueHandleRequest {
+                        credential_id: credential.clone(),
+                        granted_to_task: task.clone(),
+                        allowed_operations: operation.clone(),
+                        ttl_seconds: *ttl_seconds,
+                        use_count_limit: *use_limit,
+                        use_capability_id: use_cap.clone(),
+                    },
+                )),
+            };
+            conn.send(&frame).await.context("send IssueHandle")?;
+            let resp: proto::ServerFrame = recv_or_eof(conn, "IssueHandle").await?;
+            match resp.body {
+                Some(proto::server_frame::Body::IssueHandle(r)) => Ok(json!({
+                    "handle_id": r.handle_id,
+                })),
+                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+                other => Err(anyhow!("unexpected response to IssueHandle: {other:?}")),
+            }
+        }
+        cli::HandleCommand::Revoke { handle_id, reason } => {
+            let frame = proto::ClientFrame {
+                request_id: 35,
+                body: Some(proto::client_frame::Body::RevokeHandle(
+                    proto::RevokeHandleRequest {
+                        handle_id: handle_id.clone(),
+                        reason: reason.clone(),
+                    },
+                )),
+            };
+            conn.send(&frame).await.context("send RevokeHandle")?;
+            let resp: proto::ServerFrame = recv_or_eof(conn, "RevokeHandle").await?;
+            match resp.body {
+                Some(proto::server_frame::Body::RevokeHandle(_)) => Ok(json!({"ok": true})),
+                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+                other => Err(anyhow!("unexpected response to RevokeHandle: {other:?}")),
+            }
+        }
+    }
+}
+
+fn credential_to_json(m: &proto::CredentialMetadata) -> Value {
+    json!({
+        "id": m.id,
+        "provider": m.provider,
+        "kind": m.kind,
+        "label": m.label,
+        "scopes": m.scopes,
+        "created_at": m.created_at,
+        "last_used_at": opt_string(&m.last_used_at),
+        "expires_at": opt_string(&m.expires_at),
+        "revoked": m.revoked,
     })
 }

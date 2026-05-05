@@ -7,6 +7,8 @@
 
 use solenoid_audit::{AuditLog, SqliteAuditLog};
 use solenoid_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
+use solenoid_credentials::backend::MemoryBackend;
+use solenoid_credentials::{Broker, BrokerImpl};
 use solenoid_identity::{IdentityStore, SqliteIdentityStore};
 use solenoid_ipc::{Connection, Listener};
 use solenoid_kernel::{Kernel, error_codes, handle_connection};
@@ -43,7 +45,19 @@ impl Harness {
             .await
             .unwrap();
         let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
-        let kernel = Arc::new(Kernel::new(identity, audit, capabilities, "0.0.1-test"));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            store.pool().clone(),
+            Box::new(MemoryBackend::new()),
+            Arc::clone(&capabilities),
+            audit.clone(),
+        ));
+        let kernel = Arc::new(Kernel::new(
+            identity,
+            audit,
+            capabilities,
+            broker,
+            "0.0.1-test",
+        ));
 
         let sock = TempDir::new().unwrap();
         let socket_path = sock.path().join("solenoid.sock");
