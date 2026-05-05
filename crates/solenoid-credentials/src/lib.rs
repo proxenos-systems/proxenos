@@ -38,7 +38,7 @@ pub mod error;
 pub mod secret;
 pub mod store;
 
-pub use broker::{Broker, BrokerImpl};
+pub use broker::{Broker, BrokerImpl, ReconcileReport};
 pub use error::{BackendError, CredentialError};
 pub use secret::Secret;
 pub use store::{

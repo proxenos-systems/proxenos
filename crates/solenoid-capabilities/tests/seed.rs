@@ -31,13 +31,13 @@ async fn first_seed_inserts_baseline_set() {
         .seed_default_templates(default_templates())
         .await
         .unwrap();
-    let expected = default_templates().len() as u32; // 7
+    let expected = default_templates().len() as u32; // 8 at 0.0.2
     assert_eq!(inserted, expected, "expected {expected} new rows");
 
     // Verify the per-role counts persisted.
     let cap_store = CapabilityStore::new(store.pool().clone());
     let owner_templates = cap_store.list_templates_for_role("owner").await.unwrap();
-    assert_eq!(owner_templates.len(), 4);
+    assert_eq!(owner_templates.len(), 5);
     let operator_templates = cap_store.list_templates_for_role("operator").await.unwrap();
     assert_eq!(operator_templates.len(), 2);
     let observer_templates = cap_store.list_templates_for_role("observer").await.unwrap();

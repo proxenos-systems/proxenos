@@ -26,6 +26,11 @@ use uuid::Uuid;
 /// continue to skip these rows on idempotent re-seed.
 const PRE_VERSIONED_BASELINE: &str = "0.0.1";
 
+/// Workspace version that introduced the credential broker's
+/// templates (Phase 3 close). The owner role gains
+/// `CredentialManage` here.
+const CREDENTIALS_BASELINE: &str = "0.0.2";
+
 /// Build the default template set. The returned list is passed to
 /// [`crate::CapabilityEngineImpl::seed_default_templates`].
 ///
@@ -74,6 +79,18 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
             BindingKind::SessionBound,
             "owner.task_manage.session.",
             PRE_VERSIONED_BASELINE,
+        ),
+        // Phase 3 (workspace 0.0.2): owner gains the right to
+        // manage credentials. CredentialUse is intentionally NOT
+        // template-seeded -- it is issued explicitly per handle
+        // (see `docs/phase-3-credential-broker.md`
+        // §"Phase 3 capability templates").
+        template(
+            "owner",
+            CapabilityGrant::CredentialManage,
+            BindingKind::SessionBound,
+            "owner.credential_manage.session.",
+            CREDENTIALS_BASELINE,
         ),
     ]
 }
@@ -132,7 +149,8 @@ mod tests {
     fn baseline_set_has_expected_per_role_counts() {
         let templates = default_templates();
         let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
-        assert_eq!(count_for("owner"), 4);
+        // owner gains CredentialManage in 0.0.2 -> 5 total.
+        assert_eq!(count_for("owner"), 5);
         assert_eq!(count_for("operator"), 2);
         assert_eq!(count_for("observer"), 1);
         assert_eq!(count_for("agent_admin"), 0);
@@ -152,14 +170,40 @@ mod tests {
     }
 
     #[test]
-    fn baseline_templates_carry_pre_versioned_baseline() {
+    fn pre_versioned_templates_carry_baseline_version() {
+        // Every template that's not the 0.0.2 CredentialManage should
+        // carry the PRE_VERSIONED_BASELINE stamp.
         let templates = default_templates();
         for t in &templates {
+            if matches!(t.grant, CapabilityGrant::CredentialManage) {
+                continue;
+            }
             assert_eq!(
                 t.introduced_in_version, PRE_VERSIONED_BASELINE,
                 "template {} ({}, {:?}) should be stamped {PRE_VERSIONED_BASELINE}",
                 t.label_prefix, t.role_id, t.binding_kind
             );
         }
+    }
+
+    #[test]
+    fn credential_manage_carries_0_0_2_version() {
+        let templates = default_templates();
+        let cred_manage: Vec<_> = templates
+            .iter()
+            .filter(|t| matches!(t.grant, CapabilityGrant::CredentialManage))
+            .collect();
+        assert_eq!(
+            cred_manage.len(),
+            1,
+            "expected exactly one CredentialManage template (owner)"
+        );
+        assert_eq!(cred_manage[0].role_id, "owner");
+        assert_eq!(cred_manage[0].binding_kind, BindingKind::SessionBound);
+        assert_eq!(cred_manage[0].introduced_in_version, CREDENTIALS_BASELINE);
+        assert_eq!(
+            cred_manage[0].label_prefix,
+            "owner.credential_manage.session."
+        );
     }
 }

@@ -265,6 +265,114 @@ impl BrokerImpl {
             }
         }
     }
+
+    /// Walk every active credential, probe the backend for the
+    /// matching entry, and mark any orphaned-metadata rows revoked
+    /// (with reason `"orphaned: backend entry missing on startup"`).
+    /// Each orphan emits a `credential.revoked` audit entry.
+    ///
+    /// Backend-without-metadata orphans are not detectable from the
+    /// metadata side (the `keyring` v3 API does not enumerate),
+    /// so we log a warning rather than try to discover them. The
+    /// `"solenoid"` service name is unique to this daemon family,
+    /// which mitigates the practical risk of cross-app collisions.
+    ///
+    /// Returns `(orphaned_revoked, probed)`: the count of metadata
+    /// rows newly marked revoked plus the total active rows we
+    /// probed. Idempotent across restarts: a second call against a
+    /// clean database returns `(0, N)`.
+    ///
+    /// Called by the daemon during startup, after `Broker::doctor()`
+    /// confirms the backend is reachable but before the IPC listener
+    /// accepts. Daemon `main.rs` wires this in milestone 3.8; for
+    /// 3.7b the method ships as a public inherent so the e2e test
+    /// can call it directly.
+    pub async fn reconcile(&self) -> Result<ReconcileReport, CredentialError> {
+        let active = self.store.list_all_active_credentials().await?;
+        let mut orphaned: u32 = 0;
+        let now = OffsetDateTime::now_utc();
+        for (cred, backend_ref) in &active {
+            // Skip credentials whose backend_kind doesn't match the
+            // configured backend. Production is "keyring"; tests use
+            // "memory". A mismatch means the credential was enrolled
+            // under a different backend (e.g., daemon swapped configs)
+            // -- not an orphan, just unreachable here.
+            if backend_ref.kind != self.backend.kind() {
+                tracing::warn!(
+                    credential_id = %cred.id.0,
+                    expected_backend = backend_ref.kind,
+                    configured_backend = self.backend.kind(),
+                    "skipping reconcile probe: credential's backend_kind does not match"
+                );
+                continue;
+            }
+            match self.backend.get(&backend_ref.reference).await {
+                Ok(_secret) => {
+                    // Backend has the entry. Drop the secret immediately
+                    // -- we never wanted it; we just wanted to confirm
+                    // the entry exists.
+                }
+                Err(crate::error::BackendError::NotFound) => {
+                    // Orphan: metadata says the credential is active,
+                    // but the backend has no matching entry.
+                    let reason = "orphaned: backend entry missing on startup";
+                    self.store
+                        .mark_credential_revoked(cred.id, now, reason)
+                        .await?;
+                    let payload = audit_proto::CredentialRevokedPayload {
+                        credential_id: cred.id.0.to_string(),
+                        reason: reason.to_string(),
+                        // System-driven revocation -- no authorizing
+                        // capability.
+                        authorizing_capability: String::new(),
+                    };
+                    self.audit
+                        .append(build_event(
+                            payload,
+                            Some(cred.owner_user),
+                            None,
+                            None,
+                            None,
+                        ))
+                        .await?;
+                    orphaned += 1;
+                    tracing::warn!(
+                        credential_id = %cred.id.0,
+                        owner = %cred.owner_user.0,
+                        provider = cred.provider,
+                        label = cred.label,
+                        "marked credential revoked: backend entry missing on startup"
+                    );
+                }
+                Err(other) => {
+                    // Backend errored for some other reason
+                    // (Unavailable, PermissionDenied). Don't mark the
+                    // credential revoked -- the backend may simply be
+                    // locked. Log and continue.
+                    tracing::warn!(
+                        credential_id = %cred.id.0,
+                        error = %other,
+                        "reconcile probe errored; leaving credential as-is"
+                    );
+                }
+            }
+        }
+        Ok(ReconcileReport {
+            probed: active.len() as u32,
+            orphaned_revoked: orphaned,
+        })
+    }
+}
+
+/// Result of [`BrokerImpl::reconcile`]. Used by daemon-startup
+/// logging (3.8) and the e2e test (3.9).
+#[derive(Debug, Clone, Copy)]
+pub struct ReconcileReport {
+    /// Total number of active credentials that were probed.
+    pub probed: u32,
+    /// Number of credentials newly marked revoked because the
+    /// backend was missing the matching entry.
+    pub orphaned_revoked: u32,
 }
 
 #[async_trait]
