@@ -25,12 +25,15 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use solenoid_audit::{AuditLog, build_event};
-use solenoid_capabilities::{CapabilityCheckPass, CapabilityEngine, CapabilityGrant};
+use solenoid_capabilities::{
+    CapabilityCheckPass, CapabilityEngine, CapabilityGrant, CheckContext, CredentialOperation,
+};
 use solenoid_proto::audit as audit_proto;
-use solenoid_types::{CredentialId, SessionId, UserId};
+use solenoid_types::{CredentialId, HandleId, SandboxId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -40,8 +43,8 @@ use uuid::Uuid;
 use crate::backend::StorageBackend;
 use crate::error::CredentialError;
 use crate::secret::Secret;
-use crate::store::{CredentialStore, credential_kind_str};
-use crate::{Credential, CredentialKind};
+use crate::store::{CredentialStore, credential_kind_str, operation_str};
+use crate::{Credential, CredentialHandle, CredentialKind};
 
 /// The credential broker's public surface. Every method that mutates
 /// state is gated by a Phase 2 capability pass and emits an audit
@@ -104,6 +107,68 @@ pub trait Broker: Send + Sync + std::fmt::Debug {
 
     /// List active (non-revoked) credentials owned by `user`.
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Credential>, CredentialError>;
+
+    /// Issue a handle granting use of `credential_id` for the
+    /// specified operations to a session or task. The caller has
+    /// already verified that `use_pass` authorizes a
+    /// `CredentialUse { credential_ids, operations }` grant covering
+    /// the requested `credential_id` and `allowed_operations` (the
+    /// dispatch arm runs `engine.check` before invoking this).
+    ///
+    /// Exactly one of `granted_to_task` and `granted_to_session`
+    /// must be set; the broker rejects (0, 0) and (1, 1) with
+    /// [`CredentialError::InvalidInput`]. The handle's
+    /// `expires_at` is `now + ttl`. `use_count_limit = None` means
+    /// unlimited.
+    #[allow(clippy::too_many_arguments)]
+    async fn issue_handle(
+        &self,
+        use_pass: CapabilityCheckPass,
+        credential_id: CredentialId,
+        granted_to_task: Option<TaskId>,
+        granted_to_session: Option<SessionId>,
+        allowed_operations: Vec<CredentialOperation>,
+        ttl: Duration,
+        use_count_limit: Option<u32>,
+        actor_session: SessionId,
+    ) -> Result<CredentialHandle, CredentialError>;
+
+    /// Revoke a handle. Subsequent `use_handle` calls fail with
+    /// [`CredentialError::HandleRevoked`]. Idempotent.
+    async fn revoke_handle(
+        &self,
+        id: HandleId,
+        reason: String,
+        actor_session: SessionId,
+    ) -> Result<(), CredentialError>;
+
+    /// Fetch the secret material for `id`, validating handle state,
+    /// the post-issuance status of the authorizing capability, and
+    /// the handle's binding against `calling_task`. Atomically
+    /// increments the use count. Returns the secret on success;
+    /// the caller is responsible for using and dropping it
+    /// promptly.
+    ///
+    /// Audits `handle.used` on success; audits `handle.use_denied`
+    /// with a reason string on every failure path.
+    async fn use_handle(
+        &self,
+        id: HandleId,
+        operation: CredentialOperation,
+        calling_task: Option<TaskId>,
+    ) -> Result<Secret, CredentialError>;
+
+    /// Same as [`Self::use_handle`] but records `calling_sandbox`
+    /// in the audit entry. Phase 4's sandbox supervisor calls this
+    /// when injecting credentials into container environments at
+    /// spawn time.
+    async fn use_handle_from_sandbox(
+        &self,
+        id: HandleId,
+        operation: CredentialOperation,
+        calling_task: Option<TaskId>,
+        calling_sandbox: SandboxId,
+    ) -> Result<Secret, CredentialError>;
 }
 
 /// Default [`Broker`] implementation.
@@ -158,22 +223,6 @@ impl BrokerImpl {
     /// [`Self::capabilities`].
     pub fn audit(&self) -> &Arc<dyn AuditLog> {
         &self.audit
-    }
-
-    /// Borrow the credential store. Internal to this crate (the
-    /// reconciler in 3.7 and the handle paths in 3.6 read it).
-    /// Allowed-dead-code in 3.5 because the consumers ship in 3.6.
-    #[allow(dead_code)]
-    pub(crate) fn store(&self) -> &CredentialStore {
-        &self.store
-    }
-
-    /// Borrow the storage backend. Internal — handle paths and
-    /// reconciliation read through this. Allowed-dead-code in 3.5
-    /// for the same reason as `store()`.
-    #[allow(dead_code)]
-    pub(crate) fn backend(&self) -> &dyn StorageBackend {
-        &*self.backend
     }
 
     /// Acquire (or create) the per-credential serialization mutex.
@@ -427,16 +476,405 @@ impl Broker for BrokerImpl {
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Credential>, CredentialError> {
         self.store.list_credentials_for_user(user).await
     }
+
+    async fn issue_handle(
+        &self,
+        use_pass: CapabilityCheckPass,
+        credential_id: CredentialId,
+        granted_to_task: Option<TaskId>,
+        granted_to_session: Option<SessionId>,
+        allowed_operations: Vec<CredentialOperation>,
+        ttl: Duration,
+        use_count_limit: Option<u32>,
+        actor_session: SessionId,
+    ) -> Result<CredentialHandle, CredentialError> {
+        validate_pass_authorizes(&self.capabilities, &use_pass, ManageOrUse::Use).await?;
+
+        // Confirm the credential exists, isn't revoked, and that the
+        // pass actually covers the requested credential + operations.
+        let cap = self
+            .capabilities
+            .get(use_pass.capability_id())
+            .await
+            .map_err(|_| CredentialError::NotAuthorized)?
+            .ok_or(CredentialError::NotAuthorized)?;
+        if !pass_covers_credential_and_ops(&cap.grant, credential_id, &allowed_operations) {
+            return Err(CredentialError::NotAuthorized);
+        }
+
+        let (cred, _backend_ref) = self
+            .store
+            .get_credential(credential_id)
+            .await?
+            .ok_or(CredentialError::NotFound)?;
+        if cred.revoked_at.is_some() {
+            return Err(CredentialError::Revoked);
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let expires_at = now
+            + time::Duration::seconds(ttl.as_secs() as i64)
+            + time::Duration::nanoseconds(ttl.subsec_nanos() as i64);
+
+        let handle = CredentialHandle {
+            id: HandleId(Uuid::new_v4()),
+            credential_id,
+            authorizing_capability: use_pass.capability_id(),
+            granted_to_session,
+            granted_to_task,
+            granted_by_session: actor_session,
+            allowed_operations: allowed_operations.clone(),
+            use_count_limit,
+            use_count: 0,
+            granted_at: now,
+            expires_at,
+            revoked_at: None,
+            revoke_reason: None,
+        };
+        // The store enforces "exactly one of session/task" at the
+        // CHECK constraint and the API boundary; surface the
+        // canonical error here.
+        self.store.insert_handle(&handle).await?;
+
+        let payload = audit_proto::HandleIssuedPayload {
+            handle_id: handle.id.0.to_string(),
+            credential_id: credential_id.0.to_string(),
+            authorizing_capability: use_pass.capability_id().0.to_string(),
+            granted_to_session: granted_to_session
+                .map(|s| s.0.to_string())
+                .unwrap_or_default(),
+            granted_to_task: granted_to_task.map(|t| t.0.to_string()).unwrap_or_default(),
+            allowed_operations: allowed_operations.iter().map(operation_str).collect(),
+            expires_at: expires_at.format(&Rfc3339).unwrap_or_default(),
+            use_count_limit: use_count_limit.unwrap_or(0),
+        };
+        self.audit
+            .append(build_event(
+                payload,
+                Some(cred.owner_user),
+                Some(actor_session),
+                granted_to_task,
+                None,
+            ))
+            .await?;
+
+        Ok(handle)
+    }
+
+    async fn revoke_handle(
+        &self,
+        id: HandleId,
+        reason: String,
+        actor_session: SessionId,
+    ) -> Result<(), CredentialError> {
+        let existing = self
+            .store
+            .get_handle(id)
+            .await?
+            .ok_or(CredentialError::HandleNotFound)?;
+        if existing.revoked_at.is_some() {
+            // Idempotent — short-circuit so we don't append a duplicate
+            // `handle.revoked` audit entry.
+            return Ok(());
+        }
+        self.store
+            .mark_handle_revoked(id, OffsetDateTime::now_utc(), &reason)
+            .await?;
+        let payload = audit_proto::HandleRevokedPayload {
+            handle_id: id.0.to_string(),
+            reason,
+        };
+        self.audit
+            .append(build_event(
+                payload,
+                None,
+                Some(actor_session),
+                existing.granted_to_task,
+                None,
+            ))
+            .await?;
+        Ok(())
+    }
+
+    async fn use_handle(
+        &self,
+        id: HandleId,
+        operation: CredentialOperation,
+        calling_task: Option<TaskId>,
+    ) -> Result<Secret, CredentialError> {
+        self.use_handle_internal(id, operation, calling_task, None)
+            .await
+    }
+
+    async fn use_handle_from_sandbox(
+        &self,
+        id: HandleId,
+        operation: CredentialOperation,
+        calling_task: Option<TaskId>,
+        calling_sandbox: SandboxId,
+    ) -> Result<Secret, CredentialError> {
+        self.use_handle_internal(id, operation, calling_task, Some(calling_sandbox))
+            .await
+    }
+}
+
+impl BrokerImpl {
+    /// Shared implementation for `use_handle` /
+    /// `use_handle_from_sandbox`. The only difference between the
+    /// two paths is the audit event's `calling_sandbox` field.
+    ///
+    /// Validation order (each failure emits `handle.use_denied` with
+    /// a reason string before returning):
+    /// 1. Load handle (`HandleNotFound` -> reason "not_found")
+    /// 2. Validate binding (`HandleBindingMismatch` -> "binding_mismatch")
+    /// 3. Validate operation in allowed set (`OperationNotPermitted`
+    ///    -> "operation_not_permitted")
+    /// 4. Re-validate authorizing capability via `engine.check`
+    ///    (`AuthorizingCapabilityInvalid` -> "authorizing_capability_invalid")
+    /// 5. Atomic increment use_count; on failure, distinguish
+    ///    `HandleRevoked` / `HandleExpired` /
+    ///    `HandleUseLimitExceeded` by re-loading the row (reasons
+    ///    "revoked" / "expired" / "use_limit_exceeded")
+    /// 6. Acquire per-credential mutex (serializes against rotate)
+    /// 7. Re-fetch credential metadata; reject if revoked
+    ///    (`Revoked` -> "credential_revoked")
+    /// 8. Backend `get` for the secret bytes
+    /// 9. Best-effort `update_last_used`
+    /// 10. Audit `handle.used`
+    async fn use_handle_internal(
+        &self,
+        id: HandleId,
+        operation: CredentialOperation,
+        calling_task: Option<TaskId>,
+        calling_sandbox: Option<SandboxId>,
+    ) -> Result<Secret, CredentialError> {
+        let result = self
+            .use_handle_inner(id, &operation, calling_task, calling_sandbox)
+            .await;
+        match &result {
+            Ok((_secret, cred_id)) => {
+                let payload = audit_proto::HandleUsedPayload {
+                    handle_id: id.0.to_string(),
+                    credential_id: cred_id.0.to_string(),
+                    operation: operation_str(&operation),
+                    calling_sandbox: calling_sandbox.map(|s| s.0.to_string()).unwrap_or_default(),
+                    calling_task: calling_task.map(|t| t.0.to_string()).unwrap_or_default(),
+                };
+                if let Err(e) = self
+                    .audit
+                    .append(build_event(
+                        payload,
+                        None,
+                        None,
+                        calling_task,
+                        calling_sandbox,
+                    ))
+                    .await
+                {
+                    tracing::warn!(error = %e, "failed to audit handle.used");
+                }
+            }
+            Err(err) => {
+                let reason = use_denied_reason(err).to_string();
+                let payload = audit_proto::HandleUseDeniedPayload {
+                    handle_id: id.0.to_string(),
+                    reason,
+                    calling_sandbox: calling_sandbox.map(|s| s.0.to_string()).unwrap_or_default(),
+                    calling_task: calling_task.map(|t| t.0.to_string()).unwrap_or_default(),
+                };
+                if let Err(e) = self
+                    .audit
+                    .append(build_event(
+                        payload,
+                        None,
+                        None,
+                        calling_task,
+                        calling_sandbox,
+                    ))
+                    .await
+                {
+                    tracing::warn!(error = %e, "failed to audit handle.use_denied");
+                }
+            }
+        }
+        result.map(|(secret, _)| secret)
+    }
+
+    /// Inner validation + fetch. Returns `(Secret, CredentialId)`
+    /// on success so the audit emit knows the credential id; on
+    /// error, the caller's audit emit only needs the handle id and
+    /// reason (both available from the function's inputs).
+    async fn use_handle_inner(
+        &self,
+        id: HandleId,
+        operation: &CredentialOperation,
+        calling_task: Option<TaskId>,
+        calling_sandbox: Option<SandboxId>,
+    ) -> Result<(Secret, CredentialId), CredentialError> {
+        // 1. Load handle.
+        let handle = self
+            .store
+            .get_handle(id)
+            .await?
+            .ok_or(CredentialError::HandleNotFound)?;
+
+        // 2. Validate binding. Task-bound handles require
+        // `calling_task` to match; session-bound handles tolerate
+        // either a session call (calling_task == None) or a
+        // task-of-that-session call (calling_task == Some(_) is
+        // OK because session scope is broader). The PRD's v1
+        // semantics treat session-bound as "any task in this
+        // session is fine", so we only enforce match for
+        // task-bound.
+        if let Some(bound_task) = handle.granted_to_task {
+            if calling_task != Some(bound_task) {
+                return Err(CredentialError::HandleBindingMismatch {
+                    bound: Some(bound_task),
+                    caller: calling_task,
+                });
+            }
+        }
+
+        // 3. Validate operation.
+        if !handle.allowed_operations.iter().any(|op| op == operation) {
+            return Err(CredentialError::OperationNotPermitted(operation.clone()));
+        }
+
+        // 4. Re-validate authorizing capability. The engine.check
+        // call audits `capability.checked` (or `capability.denied`)
+        // for forensic completeness; on failure we map any
+        // CapabilityError to AuthorizingCapabilityInvalid because
+        // every category (NotFound, Revoked, Expired, GrantExceeded,
+        // BindingMismatch) is observationally a "this cap can no
+        // longer authorize this handle".
+        let required = CapabilityGrant::CredentialUse {
+            credential_ids: vec![handle.credential_id],
+            operations: vec![operation.clone()],
+        };
+        let ctx = CheckContext {
+            calling_task,
+            calling_session: handle.granted_by_session,
+            calling_sandbox,
+            operation_summary: format!("use_handle: {}", operation_str(operation)),
+        };
+        if self
+            .capabilities
+            .check(handle.authorizing_capability, &required, ctx)
+            .await
+            .is_err()
+        {
+            return Err(CredentialError::AuthorizingCapabilityInvalid);
+        }
+
+        // 5. Atomic increment use_count. The store's conditional
+        // UPDATE encodes "not revoked AND not expired AND under
+        // limit" in a single round trip.
+        let now = OffsetDateTime::now_utc();
+        let incremented = self.store.increment_handle_use_count(id, now).await?;
+        if !incremented {
+            // Distinguish the cause for the typed error. We re-load
+            // the row because three states (revoked / expired /
+            // limit) all surface as "increment did not affect any
+            // row". The re-load is racy with concurrent revocations,
+            // but the worst case is a slightly less specific error
+            // — never an over-increment, which is the load-bearing
+            // property the WHERE clause defends.
+            let h = self
+                .store
+                .get_handle(id)
+                .await?
+                .ok_or(CredentialError::HandleNotFound)?;
+            return Err(if h.revoked_at.is_some() {
+                CredentialError::HandleRevoked
+            } else if h.expires_at <= now {
+                CredentialError::HandleExpired
+            } else {
+                CredentialError::HandleUseLimitExceeded
+            });
+        }
+
+        // 6. Acquire per-credential mutex (serializes vs rotate).
+        let lock = self.acquire_lock(handle.credential_id).await;
+        let _guard = lock.lock().await;
+
+        // 7. Re-fetch credential. May have been revoked between
+        // the engine.check and now; the per-credential mutex
+        // ensures rotate isn't mid-flight, but a separate revoke
+        // call may have committed.
+        let (cred, backend_ref) = self
+            .store
+            .get_credential(handle.credential_id)
+            .await?
+            .ok_or(CredentialError::NotFound)?;
+        if cred.revoked_at.is_some() {
+            return Err(CredentialError::Revoked);
+        }
+
+        // 8. Fetch from backend.
+        let secret = self.backend.get(&backend_ref.reference).await?;
+
+        // 9. Best-effort last_used_at update. Not load-bearing; if
+        // it fails the secret is still returned (the audit entry
+        // is the canonical record of usage).
+        if let Err(e) = self.store.update_last_used(handle.credential_id, now).await {
+            tracing::warn!(error = %e, "failed to update last_used_at");
+        }
+
+        Ok((secret, handle.credential_id))
+    }
 }
 
 // =============================================================================
 // Helpers
 // =============================================================================
 
+/// Map a CredentialError to the reason string used in
+/// `HandleUseDeniedPayload.reason`. Reason strings are append-only
+/// per CLAUDE.md normative invariants.
+fn use_denied_reason(err: &CredentialError) -> &'static str {
+    match err {
+        CredentialError::HandleNotFound => "not_found",
+        CredentialError::HandleExpired => "expired",
+        CredentialError::HandleRevoked => "revoked",
+        CredentialError::HandleUseLimitExceeded => "use_limit_exceeded",
+        CredentialError::HandleBindingMismatch { .. } => "binding_mismatch",
+        CredentialError::OperationNotPermitted(_) => "operation_not_permitted",
+        CredentialError::AuthorizingCapabilityInvalid => "authorizing_capability_invalid",
+        CredentialError::Revoked => "credential_revoked",
+        CredentialError::NotFound => "credential_not_found",
+        CredentialError::DuplicateLabel
+        | CredentialError::NotAuthorized
+        | CredentialError::InvalidInput(_)
+        | CredentialError::Backend(_)
+        | CredentialError::AuditWrite(_)
+        | CredentialError::Storage(_) => "internal",
+    }
+}
+
+/// Confirm that the supplied capability's grant covers the
+/// requested credential and operations. Used by `issue_handle` as
+/// a defensive check on top of `validate_pass_authorizes`'s
+/// kind-only check.
+fn pass_covers_credential_and_ops(
+    grant: &CapabilityGrant,
+    credential_id: CredentialId,
+    operations: &[CredentialOperation],
+) -> bool {
+    match grant {
+        CapabilityGrant::CredentialUse {
+            credential_ids,
+            operations: cap_ops,
+        } => {
+            credential_ids.contains(&credential_id)
+                && operations.iter().all(|op| cap_ops.iter().any(|c| c == op))
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ManageOrUse {
     Manage,
-    #[allow(dead_code)] // Used by 3.6's handle paths.
     Use,
 }
 

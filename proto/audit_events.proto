@@ -103,3 +103,38 @@ message CredentialRevokedPayload {
   // user delete, etc.).
   string authorizing_capability = 3;
 }
+
+// AUDITED: kind = "handle.issued"
+message HandleIssuedPayload {
+  string handle_id = 1;
+  string credential_id = 2;
+  string authorizing_capability = 3;     // CapabilityId of the CredentialUse cap
+  string granted_to_session = 4;          // empty when task-bound
+  string granted_to_task = 5;             // empty when session-bound
+  repeated string allowed_operations = 6;
+  string expires_at = 7;                  // RFC 3339 'Z'
+  uint32 use_count_limit = 8;             // 0 means unlimited
+}
+
+// AUDITED: kind = "handle.revoked"
+message HandleRevokedPayload {
+  string handle_id = 1;
+  string reason = 2;
+}
+
+// AUDITED: kind = "handle.used"
+message HandleUsedPayload {
+  string handle_id = 1;
+  string credential_id = 2;
+  string operation = 3;            // operation_str discriminant
+  string calling_sandbox = 4;      // empty for use_handle, populated for use_handle_from_sandbox
+  string calling_task = 5;         // empty when caller acts directly via session
+}
+
+// AUDITED: kind = "handle.use_denied"
+message HandleUseDeniedPayload {
+  string handle_id = 1;
+  string reason = 2;               // "expired" | "revoked" | "binding_mismatch" | "operation_not_permitted" | "use_limit_exceeded" | "authorizing_capability_invalid" | "credential_revoked" | "not_found"
+  string calling_sandbox = 3;      // empty for use_handle, populated for use_handle_from_sandbox
+  string calling_task = 4;
+}
