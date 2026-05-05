@@ -10,9 +10,11 @@ normative specs).
 | -------------------- | ------------------------------------------------------ | ----- |
 | [identity.md]        | Users, sessions, auth, audit attribution               | 1     |
 | [capabilities.md]    | Capability lattice, templates, lifecycle, IPC mapping  | 2     |
+| [credentials.md]     | Credential broker, secret hygiene, handles, backends   | 3     |
 
-Future phases will add documents here: `credentials.md` (Phase 3),
-`sandbox.md` (Phase 4), `context.md` (Phase 5), and so on.
+Future phases will add documents here: `sandbox.md` (Phase 4),
+`context.md` (Phase 5), and so on.
 
 [identity.md]: ./identity.md
 [capabilities.md]: ./capabilities.md
+[credentials.md]: ./credentials.md

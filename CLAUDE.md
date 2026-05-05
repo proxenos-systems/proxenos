@@ -7,13 +7,33 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Phase 3 in progress.** macOS-side milestones 3.1–3.6 shipped; 3.7
-splits the original "reconcile + Phase 3 template" milestone into
-3.7a (schema squash + introduced_in_version) and 3.7b (reconcile +
-CredentialManage template).
+**Phase 3 macOS-side complete.** All ten macOS milestones (3.1–3.10)
+shipped. Two platform-validation milestones (3.11 Linux, 3.12 WSL)
+remain — they require switching context to the appropriate device.
 
 Workspace version: **0.0.2** (bumped from 0.0.1 in 3.7a, ships with
 Phase 3 close).
+
+- Phase 3 macOS-side (3.1–3.10): credential broker reachable
+  end-to-end through IPC. New `solenoid-credentials` crate
+  (broker, secret type with 4-arm `compile_fail` defense, store,
+  backend trait + KeyringBackend + MemoryBackend, audit
+  emission). New `solenoid-doctor` standalone CLI for keyring
+  diagnostics + test-cruft cleanup. Migrations squashed into
+  `0001_initial.sql` while pre-release; `capability_templates.
+  introduced_in_version TEXT` replaces the dev-internal phase
+  numbers. Audit registry grew from 9 to 16 kinds (3 credential.*
+  + 4 handle.*). Seven new IPC RPCs at oneof tags 30–36.
+  `CredentialManage` capability template added to the owner role
+  at version 0.0.2. `Broker::reconcile()` runs at daemon boot to
+  catch metadata-without-backend orphans. End-to-end test
+  (`credentials_e2e.rs`) walks the full lifecycle through IPC
+  against a real daemon subprocess with `--backend memory`.
+  Multi-user isolation enforced at the dispatch layer.
+  Documentation pass: `crates/solenoid-credentials/README.md`,
+  `crates/solenoid-doctor/README.md`,
+  `docs/architecture/credentials.md`,
+  `docs/user/credentials-wsl.md`.
 
 - Phase 1 (1.1–1.8): workspace skeleton, ID newtypes, SQLite store +
   migration 0001, hash-chained audit log + migration 0002, identity
@@ -73,6 +93,17 @@ revisited.
   binary is non-trivial; before release, replace this with an
   actual `codesign -dv` probe so signed builds don't emit a
   spurious warning.
+- **`cargo-semver-checks` baseline**: the plan called for adding
+  this as regression defense for the `Secret` type's
+  no-Display/Serialize/PartialEq invariants. Pre-1.0 we deferred
+  the install + CI-lane work — the four `compile_fail` doctests
+  on `Secret` are doing the load-bearing work and they fire on
+  every `cargo test` run, which is sufficient for now. Before
+  release, install `cargo install cargo-semver-checks`, capture a
+  baseline against the Phase 3 close commit, and add a CI lane on
+  PRs touching `solenoid-credentials`. The compile_fail doctests
+  stay as the primary defense; semver-checks is the
+  belt-and-suspenders.
 
 ## Versioning conventions
 
@@ -186,7 +217,60 @@ and ask before changing it.
   bringing the total to nine; the `reason` strings used in
   `capability.denied` payloads (`not_found`, `revoked`, `expired`,
   `binding_mismatch`, `grant_exceeded`, `not_held`) are also
-  append-only.
+  append-only. Phase 3 added seven more
+  (`credential.{enrolled,rotated,revoked}` and
+  `handle.{issued,revoked,used,use_denied}`) bringing the total
+  to **sixteen**; the `reason` strings used in
+  `handle.use_denied` payloads (`not_found`, `expired`, `revoked`,
+  `binding_mismatch`, `operation_not_permitted`,
+  `use_limit_exceeded`, `authorizing_capability_invalid`,
+  `credential_revoked`, `credential_not_found`, `internal`) are
+  also append-only.
+- **`Secret` has no `Display`, `Serialize`, `PartialEq`, or
+  public field access.** Four independent `compile_fail` doctests
+  in `solenoid-credentials/src/secret.rs` enforce this at compile
+  time. The inner `Zeroizing<Vec<u8>>` is private; `Debug`
+  redacts as `Secret(<redacted, N bytes>)`. Reviewers must
+  reject any PR that adds a leaking trait impl or makes the
+  field public.
+- **Inbound IPC `bytes` fields carrying secret material are
+  zeroized at the dispatch boundary.** The prost-generated
+  `Vec<u8>` type has no allocator hook; `EnrollCredentialRequest.
+  secret` and `RotateCredentialRequest.new_secret` are *moved*
+  via `std::mem::take` into `Zeroizing<Vec<u8>>` immediately
+  after decode in `solenoid-kernel/src/dispatch.rs`. Reversing
+  this discipline silently leaves secret bytes in process memory
+  for as long as the prost buffer survives.
+- **Backend-first ordering for `enroll`/`rotate`.** The backend
+  write happens before the metadata insert/update. If metadata
+  fails after a successful backend write, the broker attempts a
+  compensating backend delete; if that also fails, startup
+  reconciliation cleans up the orphan. Reversing this order
+  creates a window where metadata says a credential exists but
+  the backend has no entry — exactly the orphan that
+  reconciliation has to clean up.
+- **`use_handle` re-validates `authorizing_capability` on every
+  call.** Catches post-issuance revocation/expiry/attenuation of
+  the underlying `CredentialUse` capability. The validation order
+  (load handle → binding check → operation check → engine.check
+  on the cap → atomic increment → backend get) is load-bearing.
+- **Service-name segregation.** Production code uses keyring
+  service name `"solenoid"`. The `#[ignore]`-gated test suite
+  uses `"solenoid-test"`. `solenoid-doctor clean-test` operates
+  only on `"solenoid-test"`. Both constants live in
+  `solenoid-credentials/src/backend/keyring.rs` as
+  `PRODUCTION_SERVICE` and `TEST_SERVICE`.
+- **No new wire error codes in Phase 3.** The 8 strings remain
+  unchanged: `unauthenticated`, `bad_request`, `session_expired`,
+  `not_found`, `unavailable`, `internal`, `permission_denied`,
+  `revoked`. Every `CredentialError` variant maps to one of these
+  via `solenoid-kernel/src/dispatch.rs::map_credential_error_to_wire`.
+- **Migrations were squashed into `0001_initial.sql` at the 0.0.1
+  → 0.0.2 boundary.** Append-only invariant resets there. Future
+  schema changes (Phase 4+) ship as new migrations on top of
+  `0001_initial.sql`. Existing dev `state.db` files (only on the
+  dev mac, no prod state existed pre-release) need to be wiped
+  and re-created — daemons re-seed from scratch.
 
 ## Workflow conventions
 
@@ -259,7 +343,9 @@ and ask before changing it.
   normative spec the engine matches).
 - `docs/phase-2-capability-amendment.md` — orchestration-layer
   amendment that informs Phase 3+; not binding on Phase 2.
-- `docs/phase-{3,4}-*.md` — upcoming phases; referenced for
+- `docs/phase-3-credential-broker.md` — Phase 3 PRD (closed, the
+  normative spec the broker matches).
+- `docs/phase-{4,5}-*.md` — upcoming phases; referenced for
   forward-declared types and schema columns.
 - `docs/architecture/identity.md` — cross-crate identity architecture
   (peer-cred verification, schema, session lifecycle, audit events,
@@ -267,8 +353,16 @@ and ask before changing it.
 - `docs/architecture/capabilities.md` — capability lattice,
   templates, lifecycle, IPC mapping, structural defense, deferred
   items.
+- `docs/architecture/credentials.md` — credential broker, secret
+  hygiene rules, handle lifecycle, backend-first ordering,
+  reconciliation, audit attribution, v2 evolution paths.
+- `docs/user/credentials-wsl.md` — WSL Secret Service setup guide
+  (GNOME Keyring + KeePassXC paths). Documentation-only as of
+  3.10; awaits 3.12 walkthrough on real WSL.
 - `crates/solenoid-daemon/README.md`,
   `crates/solenoid-identity/README.md`,
-  `crates/solenoid-capabilities/README.md` — per-crate usage docs.
+  `crates/solenoid-capabilities/README.md`,
+  `crates/solenoid-credentials/README.md`,
+  `crates/solenoid-doctor/README.md` — per-crate usage docs.
 - `git log --oneline` + `git show <sha>` — milestone progress and
   rationale.

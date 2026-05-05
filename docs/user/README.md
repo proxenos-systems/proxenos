@@ -1,12 +1,11 @@
 # User-facing setup guides
 
-> **Placeholder.** None published yet for Phase 1.
+| Guide                       | Topic                                                  | Phase |
+| --------------------------- | ------------------------------------------------------ | ----- |
+| [credentials-wsl.md]        | Setting up Secret Service inside WSL for the broker    | 3     |
 
-User-facing setup guides will live here, one per topic. The
-top-level README anticipates `credentials-wsl.md`,
-`wasm-tool-authors.md`, and similar. None are needed for Phase 1
-(no end-user-facing surface ships in this phase); they will land
-alongside the phases that introduce the subsystems they document.
+[credentials-wsl.md]: ./credentials-wsl.md
 
-This directory exists so the cross-reference from the top-level
-README resolves to a real path.
+Future guides will live here as later phases introduce
+end-user-facing surfaces: `wasm-tool-authors.md` (Phase 4 wasm
+tools), `sandbox-setup.md` (Phase 4 native sandboxes), and so on.
