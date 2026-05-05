@@ -98,7 +98,7 @@ solenoid/
 - Use `tempfile::TempDir` for any test that touches the filesystem.
 - Use `rstest` for parameterized tests.
 - Use `insta` for snapshot tests (audit log, context rendering, capability descriptions).
-- Use `trybuild` for compile-fail tests that enforce structural invariants (e.g., `CapabilityCheckPass` has no public constructor, `Secret` does not implement `Display` or `Serialize`).
+- Use rustdoc `compile_fail` doctests for structural invariants (e.g., `CapabilityCheckPass` has no public constructor — verified by an external struct-literal failing E0451). `trybuild` is an option for richer compile-fail scenarios when one accrues; Phase 2 ships with the simpler doctest approach.
 - Property tests via `proptest` for the capability attenuation lattice (Phase 2), the trust propagation rules (Phase 5), the checkpoint/replay logic (Phase 8), and the memory taint chain (Phase 9).
 - Avoid `tokio::time::sleep` in tests. Use `tokio::time::pause()` and explicit advancement.
 - Every phase must ship a multi-user schema test that creates two users in the database and asserts per-user isolation on that phase's tables — even though v1 runtime has a single user.

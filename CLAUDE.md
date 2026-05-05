@@ -7,25 +7,40 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Phase 1 complete.** All eight milestones shipped; ready for Phase 2
-(capability system).
+**Phase 2 complete.** All nine milestones shipped; ready for Phase 3
+(credential broker).
 
-- 1.1 workspace skeleton, 1.2 ID newtypes, 1.3a SQLite store + migration
-  0001, 1.3b hash-chained audit log + migration 0002, 1.4 identity store
-  + AuditPayload registry, 1.5 IPC transport + peer credential
-  verification (UDS `Listener`/`Connection`, `SO_PEERCRED` on Linux,
-  `getpeereid` on macOS, `macos-14` CI lane), 1.6 daemon entry point +
-  `solenoid-kernel` per-connection dispatch (Kernel wires identity +
-  audit, `handle_connection` runs OpenSession → request loop →
-  CloseSession, SIGTERM/SIGINT graceful drain, six APPEND-ONLY wire
-  error codes locked in), 1.7 test client + E2E (`solenoid-test-client`
-  CLI with `open-session` / `get-identity` / `query-audit` subcommands
-  emitting JSON; subprocess-driven daemon e2e walks the lifecycle,
-  signals SIGTERM, and re-verifies the audit chain post-shutdown), 1.8
-  docs pass (every library crate denies `missing_docs` and is clean;
-  per-crate READMEs added for `solenoid-daemon` and `solenoid-identity`;
-  `docs/architecture/identity.md` covers the identity model end-to-end;
-  top-level README cross-references stubbed).
+- Phase 1 (1.1–1.8): workspace skeleton, ID newtypes, SQLite store +
+  migration 0001, hash-chained audit log + migration 0002, identity
+  store + AuditPayload registry, IPC transport + peer-cred
+  verification, daemon entry point + per-connection dispatch + six
+  APPEND-ONLY wire error codes, test client + E2E, doc pass.
+- 2.1 capability types + structural defense (new
+  `solenoid-capabilities` crate, full `CapabilityGrant` enum +
+  `Attenuable` lattice + helper types, `CapabilityCheckPass` with
+  private constructor + `compile_fail` doctest enforcing it).
+  2.2 attenuation property tests (proptest at 1024 cases default,
+  10K via `PROPTEST_CASES`). 2.3 migration 0003 + internal store
+  (capabilities + capability_templates tables, recursive-CTE
+  cascade, prost-encoded grant payloads via
+  `proto/capabilities.proto`; also added `solenoid-store/build.rs`
+  to fix sqlx-migrate cache invalidation when adding new
+  migrations). 2.4 `CapabilityEngine` impl + 5 audit payloads
+  (capability.{issued,attenuated,revoked,checked,denied} appended
+  to the lockstep registry). 2.5 template seeding (idempotent
+  collision check, append-only across daemon versions). 2.6 engine
+  wired into kernel + session-bound capability instantiation
+  (Kernel struct gains `Arc<dyn CapabilityEngine>`;
+  OpenSessionResponse adds `capabilities_issued` field; session
+  open/close auto-instantiate/cascade-revoke). 2.7 IPC integration
+  (5 new RPCs at oneof tags 20-24; QueryAudit now requires
+  `SystemMetadata`; two new wire codes `permission_denied` and
+  `revoked` join the existing six; `cap` subcommands in the test
+  client). 2.8 capabilities E2E (full lifecycle through IPC
+  including multi-user isolation; dispatch-layer denial path now
+  emits its own `capability.denied` audit). 2.9 doc pass
+  (`crates/solenoid-capabilities/README.md`,
+  `docs/architecture/capabilities.md`).
 
 Each commit's body documents the milestone, tests added, and any
 deviations from the PRD with rationale. `git show <sha>` is verbose by
@@ -82,10 +97,52 @@ and ask before changing it.
   in `solenoid-audit`, and vice versa. The test
   `proto_audited_markers_match_registered_kinds` enforces it.
 - IPC error code strings (in `solenoid_proto::ipc::Error.code`) are
-  **append-only** — never rename one after it ships.
+  **append-only** — never rename one after it ships. The current set
+  is eight strings: `unauthenticated`, `bad_request`,
+  `session_expired`, `not_found`, `unavailable`, `internal`
+  (Phase 1) plus `permission_denied`, `revoked` (Phase 2).
 - `auth_methods.parameters` is canonical JSON serialized from a
   `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)`
   matching. Don't change the producer.
+- **`CapabilityCheckPass` has no public constructor.** The fields
+  are `pub(crate)`. No `pub fn new`, no `From` impl, no
+  `#[derive(Default)]` ever. The only constructor lives inside
+  `CapabilityEngineImpl::check`. A `compile_fail` doctest on the
+  type catches the most common regression (E0451 when an external
+  struct literal is attempted). Reviewers must reject any PR that
+  adds a public constructor or a `From` impl — the structural
+  defense is the only guarantee the type provides.
+- **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag
+  numbers in `oneof variant` (in `proto/capabilities.proto`) are
+  append-only forever; later phases extend the enum and add
+  variants but never renumber. Same rule for the wire-side
+  `oneof body` slots in `proto/ipc.proto` — the Phase 2 RPCs
+  occupy tags 20–24 permanently.
+- **`grant_kind_str` and `binding_kind_str` discriminants are
+  append-only** — they appear in row data
+  (`capabilities.grant_kind`, `capability_templates.binding_kind`)
+  and in audit payload BLOBs that consumers may pattern-match.
+- **Capability templates are append-only across daemon versions.**
+  The seeder (`CapabilityEngineImpl::seed_default_templates`)
+  inserts only when no row matches `(role_id, grant_kind,
+  binding_kind, encoded grant_payload)`; it never updates or
+  deletes. A future daemon writing into the same database leaves
+  older rows alone, and an older daemon leaves newer rows alone.
+- **The `Attenuable` partial order is canonical.** Reflexivity
+  and transitivity are proptest-verified per grant kind;
+  cross-variant pairs are never comparable. Any change to the
+  match arms requires updated property tests AND the table-driven
+  unit tests in lockstep.
+- Every `// AUDITED:` marker added to `proto/audit_events.proto`
+  must have a matching `AuditPayload` impl in `solenoid-audit`,
+  and the `proto_audited_markers_match_registered_kinds` test
+  enforces this. Phase 2 added five new kinds
+  (`capability.issued`, `capability.attenuated`,
+  `capability.revoked`, `capability.checked`, `capability.denied`)
+  bringing the total to nine; the `reason` strings used in
+  `capability.denied` payloads (`not_found`, `revoked`, `expired`,
+  `binding_mismatch`, `grant_exceeded`, `not_held`) are also
+  append-only.
 
 ## Workflow conventions
 
@@ -154,12 +211,20 @@ and ask before changing it.
 - `README.md` — project overview, crate layout, dep choices, MSRV.
 - `docs/phase-1-identity-and-foundation.md` — Phase 1 PRD (closed,
   but still the spec the implementation matches).
-- `docs/phase-{2,3,4}-*.md` — upcoming phases; referenced for
+- `docs/phase-2-capability-system.md` — Phase 2 PRD (closed, the
+  normative spec the engine matches).
+- `docs/phase-2-capability-amendment.md` — orchestration-layer
+  amendment that informs Phase 3+; not binding on Phase 2.
+- `docs/phase-{3,4}-*.md` — upcoming phases; referenced for
   forward-declared types and schema columns.
 - `docs/architecture/identity.md` — cross-crate identity architecture
   (peer-cred verification, schema, session lifecycle, audit events,
   v2 forward-compat plan).
+- `docs/architecture/capabilities.md` — capability lattice,
+  templates, lifecycle, IPC mapping, structural defense, deferred
+  items.
 - `crates/solenoid-daemon/README.md`,
-  `crates/solenoid-identity/README.md` — per-crate usage docs.
+  `crates/solenoid-identity/README.md`,
+  `crates/solenoid-capabilities/README.md` — per-crate usage docs.
 - `git log --oneline` + `git show <sha>` — milestone progress and
   rationale.
