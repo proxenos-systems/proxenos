@@ -133,6 +133,13 @@ pub struct CapabilityTemplate {
     /// appends a uniquifier (e.g. `"owner.system_metadata."` →
     /// `"owner.system_metadata.<session-id>"`).
     pub label_prefix: String,
+    /// Workspace version that introduced this template, as a semver
+    /// string (e.g. `"0.0.1"`). Persisted in
+    /// `capability_templates.introduced_in_version` for forensic
+    /// queries. Pre-0.0.2 templates (the Phase 1+2 set) carry
+    /// `"0.0.1"` retroactively; templates added in workspace version
+    /// 0.0.2 (e.g. Phase 3's `CredentialManage`) carry `"0.0.2"`.
+    pub introduced_in_version: String,
 }
 
 /// Context the engine needs to evaluate a check: who is calling, from

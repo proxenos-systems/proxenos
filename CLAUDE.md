@@ -7,8 +7,13 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Phase 2 complete.** All nine milestones shipped; ready for Phase 3
-(credential broker).
+**Phase 3 in progress.** macOS-side milestones 3.1–3.6 shipped; 3.7
+splits the original "reconcile + Phase 3 template" milestone into
+3.7a (schema squash + introduced_in_version) and 3.7b (reconcile +
+CredentialManage template).
+
+Workspace version: **0.0.2** (bumped from 0.0.1 in 3.7a, ships with
+Phase 3 close).
 
 - Phase 1 (1.1–1.8): workspace skeleton, ID newtypes, SQLite store +
   migration 0001, hash-chained audit log + migration 0002, identity
@@ -45,6 +50,22 @@ before making non-trivial changes.
 Each commit's body documents the milestone, tests added, and any
 deviations from the PRD with rationale. `git show <sha>` is verbose by
 design.
+
+## Versioning conventions
+
+- `[workspace.package].version` bumps once per **phase close**
+  (semver minor for now, while pre-1.0 — `0.0.1` → `0.0.2` for Phase
+  3, etc.). Cargo treats this as the version of every workspace
+  crate that uses `version.workspace = true`.
+- `capability_templates.introduced_in_version` records the workspace
+  version at which a template was first defined in code. Pre-0.0.2
+  templates (the Phase 1+2 set) carry `"0.0.1"` retroactively.
+  Templates added in 0.0.2 carry `"0.0.2"`. Forensic-only column —
+  nothing branches on it at runtime.
+- Migration files were squashed into `0001_initial.sql` at the 0.0.1
+  → 0.0.2 boundary while still pre-release. The append-only
+  invariant resets there: future schema changes ship as new
+  migrations on top of `0001_initial.sql`.
 
 ## Prerequisites
 

@@ -2066,7 +2066,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-audit"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2085,7 +2085,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-capabilities"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2106,7 +2106,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-credentials"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "keyring",
@@ -2131,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-daemon"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2157,7 +2157,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-doctor"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2170,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-identity"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "async-trait",
  "prost",
@@ -2189,7 +2189,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-ipc"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2207,7 +2207,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-kernel"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "prost",
  "solenoid-audit",
@@ -2228,7 +2228,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-proto"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "prost",
  "prost-build",
@@ -2236,7 +2236,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-store"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "rustix",
  "sqlx",
@@ -2247,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-test-client"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "anyhow",
  "base64",
@@ -2263,7 +2263,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-types"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "serde",
  "serde_json",

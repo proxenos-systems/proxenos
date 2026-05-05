@@ -1,8 +1,8 @@
 //! Integration tests for [`CapabilityEngineImpl::seed_default_templates`].
 //!
-//! Confirms (1) the Phase 2 template set is inserted on first call,
-//! (2) a second call is a no-op, and (3) a future-phase template row
-//! pre-existing in the database is left untouched.
+//! Confirms (1) the baseline template set is inserted on first call,
+//! (2) a second call is a no-op, and (3) a future-version template
+//! row pre-existing in the database is left untouched.
 
 use solenoid_audit::{AuditLog, SqliteAuditLog};
 use solenoid_capabilities::engine::CapabilityEngineImpl;
@@ -24,7 +24,7 @@ async fn open_engine() -> (TempDir, Store, CapabilityEngineImpl) {
 }
 
 #[tokio::test]
-async fn first_seed_inserts_phase2_set() {
+async fn first_seed_inserts_baseline_set() {
     let (_tmp, store, engine) = open_engine().await;
 
     let inserted = engine
@@ -67,11 +67,11 @@ async fn second_seed_is_a_noop() {
 }
 
 #[tokio::test]
-async fn pre_existing_future_phase_template_is_left_untouched() {
+async fn pre_existing_future_version_template_is_left_untouched() {
     let (_tmp, store, engine) = open_engine().await;
 
-    // Insert a synthetic "Phase 9 future" template directly via the
-    // store, before the Phase 2 seed runs.
+    // Insert a synthetic "far-future-version" template directly via
+    // the store, before the default seed runs.
     let cap_store = CapabilityStore::new(store.pool().clone());
     let future_template = CapabilityTemplate {
         id: CapabilityTemplateId(Uuid::new_v4()),
@@ -81,23 +81,20 @@ async fn pre_existing_future_phase_template_is_left_untouched() {
         },
         binding_kind: BindingKind::SessionBound,
         label_prefix: "owner.memory_read.session.".into(),
+        introduced_in_version: "99.0.0".into(),
     };
     cap_store
-        .insert_template(
-            &future_template,
-            /* introduced_in_phase */ 9,
-            time::OffsetDateTime::now_utc(),
-        )
+        .insert_template(&future_template, time::OffsetDateTime::now_utc())
         .await
         .unwrap();
 
-    // Run the Phase 2 seed.
+    // Run the default seed.
     let inserted = engine
         .seed_default_templates(default_templates())
         .await
         .unwrap();
-    let expected_phase2 = default_templates().len() as u32;
-    assert_eq!(inserted, expected_phase2);
+    let expected_baseline = default_templates().len() as u32;
+    assert_eq!(inserted, expected_baseline);
 
     // The pre-existing future row should still be there, unmodified.
     let owner_templates = cap_store.list_templates_for_role("owner").await.unwrap();
@@ -105,8 +102,13 @@ async fn pre_existing_future_phase_template_is_left_untouched() {
         .iter()
         .filter(|t| matches!(t.grant, CapabilityGrant::MemoryRead { .. }))
         .collect();
-    assert_eq!(memory_reads.len(), 1, "future-phase row must survive seed");
+    assert_eq!(
+        memory_reads.len(),
+        1,
+        "future-version row must survive seed"
+    );
     assert_eq!(memory_reads[0].id, future_template.id);
+    assert_eq!(memory_reads[0].introduced_in_version, "99.0.0");
 }
 
 #[tokio::test]
@@ -115,7 +117,7 @@ async fn collision_detection_uses_payload_bytes_not_label() {
     let cap_store = CapabilityStore::new(store.pool().clone());
 
     // Pre-insert a template with the same role/grant/binding as a
-    // Phase 2 template but with a different label_prefix. The seeder
+    // baseline template but with a different label_prefix. The seeder
     // should treat this as a collision and skip the candidate.
     let same_grant = CapabilityTemplate {
         id: CapabilityTemplateId(Uuid::new_v4()),
@@ -123,9 +125,10 @@ async fn collision_detection_uses_payload_bytes_not_label() {
         grant: CapabilityGrant::SystemMetadata,
         binding_kind: BindingKind::SessionBound,
         label_prefix: "different.label.prefix.".into(),
+        introduced_in_version: "0.0.1".into(),
     };
     cap_store
-        .insert_template(&same_grant, 2, time::OffsetDateTime::now_utc())
+        .insert_template(&same_grant, time::OffsetDateTime::now_utc())
         .await
         .unwrap();
 
@@ -133,8 +136,8 @@ async fn collision_detection_uses_payload_bytes_not_label() {
         .seed_default_templates(default_templates())
         .await
         .unwrap();
-    // Phase 2 set is 7 templates; observer+SystemMetadata+session is
-    // already present, so only 6 new rows should land.
+    // Baseline set is N templates; observer+SystemMetadata+session is
+    // already present, so only N-1 new rows should land.
     let expected = default_templates().len() as u32 - 1;
     assert_eq!(inserted, expected);
 

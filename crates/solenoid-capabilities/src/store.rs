@@ -25,7 +25,7 @@ const CAP_COLUMNS: &str = "id, parent_id, grant_kind, grant_payload, owner_user,
      issued_at, expires_at, revoked_at, revoke_reason, label";
 
 const TEMPLATE_COLUMNS: &str = "id, role_id, grant_kind, grant_payload, binding_kind, \
-     label_prefix, introduced_in_phase, created_at";
+     label_prefix, introduced_in_version, created_at";
 
 /// Internal store handle wrapping the shared SQLite pool. Public to the
 /// crate but not re-exported from `lib.rs` — the engine in 2.4 owns
@@ -224,11 +224,14 @@ impl CapabilityStore {
 
     // ---- template rows -------------------------------------------------------
 
-    /// Insert a new template row.
+    /// Insert a new template row. The `introduced_in_version`
+    /// field on `template` is persisted verbatim into the
+    /// `capability_templates.introduced_in_version` column; it
+    /// should be a semver string matching the workspace version
+    /// at the time the template was first defined in code.
     pub async fn insert_template(
         &self,
         template: &CapabilityTemplate,
-        introduced_in_phase: u32,
         created_at: OffsetDateTime,
     ) -> Result<(), CapabilityError> {
         let payload = encode_grant(&template.grant);
@@ -237,7 +240,7 @@ impl CapabilityStore {
         sqlx::query(
             "INSERT INTO capability_templates (\
                 id, role_id, grant_kind, grant_payload, binding_kind, \
-                label_prefix, introduced_in_phase, created_at) \
+                label_prefix, introduced_in_version, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(template.id.0.to_string())
@@ -246,7 +249,7 @@ impl CapabilityStore {
         .bind(payload)
         .bind(binding)
         .bind(&template.label_prefix)
-        .bind(introduced_in_phase as i64)
+        .bind(&template.introduced_in_version)
         .bind(format_ts(created_at)?)
         .execute(&self.pool)
         .await?;
@@ -380,8 +383,7 @@ struct TemplateRow {
     grant_payload: Vec<u8>,
     binding_kind: String,
     label_prefix: String,
-    #[allow(dead_code)]
-    introduced_in_phase: i64,
+    introduced_in_version: String,
     #[allow(dead_code)]
     created_at: String,
 }
@@ -403,6 +405,7 @@ impl TemplateRow {
             grant,
             binding_kind,
             label_prefix: self.label_prefix,
+            introduced_in_version: self.introduced_in_version,
         })
     }
 }

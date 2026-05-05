@@ -1,29 +1,33 @@
 //! Default capability templates seeded by the daemon on every startup.
 //!
-//! Phase 2 ships templates for the four roles defined in migration
-//! 0001 (`owner`, `operator`, `observer`, `agent_admin`); only the
-//! first three carry session-bound or task-bound grants in v1, since
-//! `agent_admin` exists today only to reserve the role string for
-//! Phase 2's hierarchical-orchestration follow-on.
+//! Templates are role-bound, parameter-free descriptions that the
+//! engine instantiates into concrete capabilities at session/task
+//! creation. Each template carries `introduced_in_version` — the
+//! workspace version at which the template was first defined in
+//! code.
 //!
 //! Seeding is idempotent: the engine's
 //! [`crate::CapabilityEngineImpl::seed_default_templates`] checks the
 //! existing template rows for an exact `(role_id, grant_kind,
-//! binding_kind, encoded grant payload)` match before inserting. Future
-//! daemon versions extend the set; older versions never delete or
-//! update rows they don't recognise.
+//! binding_kind, encoded grant payload)` match before inserting.
+//! Future daemon versions extend the set; older versions never delete
+//! or update rows they don't recognise.
 
 use crate::grant::CapabilityGrant;
 use crate::{BindingKind, CapabilityTemplate};
 use solenoid_types::CapabilityTemplateId;
 use uuid::Uuid;
 
-/// The phase that introduced this batch of templates. Persisted in
-/// `capability_templates.introduced_in_phase` for forensic queries.
-pub const SEED_PHASE: u32 = 2;
+/// Workspace version under which the pre-0.0.2 template set
+/// (originally introduced across Phase 1 and Phase 2 PRDs) was
+/// defined. The full set is stamped with this version retroactively
+/// because the workspace did not previously track per-template
+/// versioning. Future daemons that bump the workspace version
+/// continue to skip these rows on idempotent re-seed.
+const PRE_VERSIONED_BASELINE: &str = "0.0.1";
 
-/// Build the Phase 2 default template set. The returned list is
-/// passed to [`crate::CapabilityEngineImpl::seed_default_templates`].
+/// Build the default template set. The returned list is passed to
+/// [`crate::CapabilityEngineImpl::seed_default_templates`].
 ///
 /// The template `id` is freshly generated on each call: the seeder
 /// matches on payload-content equality (role, grant kind, binding,
@@ -32,8 +36,7 @@ pub const SEED_PHASE: u32 = 2;
 /// and skip them.
 ///
 /// `agent_admin` is intentionally absent — it is reserved for the
-/// Phase 2 follow-on (hierarchical orchestration) and ships no
-/// templates in v1.
+/// hierarchical-orchestration follow-on and ships no templates yet.
 pub fn default_templates() -> Vec<CapabilityTemplate> {
     owner_templates()
         .into_iter()
@@ -49,24 +52,28 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
             CapabilityGrant::SystemMetadata,
             BindingKind::SessionBound,
             "owner.system_metadata.session.",
+            PRE_VERSIONED_BASELINE,
         ),
         template(
             "owner",
             CapabilityGrant::SystemMetadata,
             BindingKind::TaskBound,
             "owner.system_metadata.task.",
+            PRE_VERSIONED_BASELINE,
         ),
         template(
             "owner",
             CapabilityGrant::CapabilityIssue,
             BindingKind::SessionBound,
             "owner.capability_issue.session.",
+            PRE_VERSIONED_BASELINE,
         ),
         template(
             "owner",
             CapabilityGrant::TaskManage,
             BindingKind::SessionBound,
             "owner.task_manage.session.",
+            PRE_VERSIONED_BASELINE,
         ),
     ]
 }
@@ -78,12 +85,14 @@ fn operator_templates() -> Vec<CapabilityTemplate> {
             CapabilityGrant::SystemMetadata,
             BindingKind::SessionBound,
             "operator.system_metadata.session.",
+            PRE_VERSIONED_BASELINE,
         ),
         template(
             "operator",
             CapabilityGrant::TaskManage,
             BindingKind::SessionBound,
             "operator.task_manage.session.",
+            PRE_VERSIONED_BASELINE,
         ),
     ]
 }
@@ -94,6 +103,7 @@ fn observer_templates() -> Vec<CapabilityTemplate> {
         CapabilityGrant::SystemMetadata,
         BindingKind::SessionBound,
         "observer.system_metadata.session.",
+        PRE_VERSIONED_BASELINE,
     )]
 }
 
@@ -102,6 +112,7 @@ fn template(
     grant: CapabilityGrant,
     binding_kind: BindingKind,
     label_prefix: &str,
+    introduced_in_version: &str,
 ) -> CapabilityTemplate {
     CapabilityTemplate {
         id: CapabilityTemplateId(Uuid::new_v4()),
@@ -109,6 +120,7 @@ fn template(
         grant,
         binding_kind,
         label_prefix: label_prefix.to_string(),
+        introduced_in_version: introduced_in_version.to_string(),
     }
 }
 
@@ -117,7 +129,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn phase2_set_has_expected_per_role_counts() {
+    fn baseline_set_has_expected_per_role_counts() {
         let templates = default_templates();
         let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
         assert_eq!(count_for("owner"), 4);
@@ -137,5 +149,17 @@ mod tests {
             .collect();
         assert!(owner_sysmeta.contains(&BindingKind::SessionBound));
         assert!(owner_sysmeta.contains(&BindingKind::TaskBound));
+    }
+
+    #[test]
+    fn baseline_templates_carry_pre_versioned_baseline() {
+        let templates = default_templates();
+        for t in &templates {
+            assert_eq!(
+                t.introduced_in_version, PRE_VERSIONED_BASELINE,
+                "template {} ({}, {:?}) should be stamped {PRE_VERSIONED_BASELINE}",
+                t.label_prefix, t.role_id, t.binding_kind
+            );
+        }
     }
 }

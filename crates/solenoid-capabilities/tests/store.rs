@@ -218,9 +218,10 @@ async fn template_insert_and_fetch_roundtrip() {
         grant: CapabilityGrant::SystemMetadata,
         binding_kind: BindingKind::SessionBound,
         label_prefix: "owner.system_metadata.".into(),
+        introduced_in_version: "0.0.1".into(),
     };
 
-    cap_store.insert_template(&tpl, 2, now()).await.unwrap();
+    cap_store.insert_template(&tpl, now()).await.unwrap();
 
     let fetched = cap_store.get_template(tpl.id).await.unwrap().expect("row");
     assert_eq!(fetched.id, tpl.id);

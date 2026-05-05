@@ -3,7 +3,12 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.0.1"
+# Per CLAUDE.md "Versioning conventions": the workspace version
+# bumps once per phase close. 0.0.2 ships with Phase 3 (credential
+# broker). Templates seeded by code carry a semver string in
+# `capability_templates.introduced_in_version` matching the
+# workspace version at first seed.
+version = "0.0.2"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"

@@ -13,7 +13,6 @@ use crate::codec::{binding_kind_str, encode_grant, grant_kind_str};
 use crate::error::CapabilityError;
 use crate::grant::{Attenuable, CapabilityGrant};
 use crate::pass::CapabilityCheckPass;
-use crate::seed::SEED_PHASE;
 use crate::store::CapabilityStore;
 use crate::{BindingKind, Capability, CapabilityBinding, CapabilityTemplate, CheckContext};
 use async_trait::async_trait;
@@ -186,9 +185,7 @@ impl CapabilityEngineImpl {
             if collides {
                 continue;
             }
-            self.store
-                .insert_template(&candidate, SEED_PHASE, now)
-                .await?;
+            self.store.insert_template(&candidate, now).await?;
             inserted += 1;
         }
         Ok(inserted)
