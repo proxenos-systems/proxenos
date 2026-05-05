@@ -33,6 +33,9 @@ sha2 = "0.10"
 async-trait = "0.1"
 base64 = "0.22"
 proptest = "1"
+keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "crypto-rust"] }
+zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
+rpassword = "7"
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
 solenoid-audit = { path = "crates/solenoid-audit" }
@@ -41,3 +44,4 @@ solenoid-ipc = { path = "crates/solenoid-ipc" }
 solenoid-identity = { path = "crates/solenoid-identity" }
 solenoid-kernel = { path = "crates/solenoid-kernel" }
 solenoid-capabilities = { path = "crates/solenoid-capabilities" }
+solenoid-credentials = { path = "crates/solenoid-credentials" }

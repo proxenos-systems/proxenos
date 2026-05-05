@@ -1,0 +1,36 @@
+[package]
+name = "solenoid-credentials"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+solenoid-types.workspace = true
+solenoid-proto.workspace = true
+solenoid-audit.workspace = true
+solenoid-capabilities.workspace = true
+async-trait.workspace = true
+keyring.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+solenoid-store.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[features]
+# Enabled in unit and e2e tests so the broker can use an in-process
+# `MemoryBackend` instead of the OS keychain. Production builds never
+# enable this feature.
+test-memory-backend = []
