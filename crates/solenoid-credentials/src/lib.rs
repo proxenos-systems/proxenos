@@ -35,9 +35,14 @@
 pub mod backend;
 pub mod error;
 pub mod secret;
+pub mod store;
 
 pub use error::{BackendError, CredentialError};
 pub use secret::Secret;
+pub use store::{
+    BackendRef, CredentialStore, credential_kind_from_str, credential_kind_str, operation_from_str,
+    operation_str,
+};
 
 // Re-export the operation enum from solenoid-capabilities so consumers
 // of solenoid-credentials don't need a direct dep on the capability
