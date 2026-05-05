@@ -213,6 +213,18 @@ impl AuditPayload for solenoid_proto::audit::CapabilityDeniedPayload {
     const KIND: &'static str = "capability.denied";
 }
 
+impl AuditPayload for solenoid_proto::audit::CredentialEnrolledPayload {
+    const KIND: &'static str = "credential.enrolled";
+}
+
+impl AuditPayload for solenoid_proto::audit::CredentialRotatedPayload {
+    const KIND: &'static str = "credential.rotated";
+}
+
+impl AuditPayload for solenoid_proto::audit::CredentialRevokedPayload {
+    const KIND: &'static str = "credential.revoked";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -227,6 +239,9 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <solenoid_proto::audit::CapabilityRevokedPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::CapabilityCheckedPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::CapabilityDeniedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CredentialEnrolledPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CredentialRotatedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::CredentialRevokedPayload as AuditPayload>::KIND,
 ];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via

@@ -33,10 +33,12 @@
 #![deny(missing_debug_implementations)]
 
 pub mod backend;
+pub mod broker;
 pub mod error;
 pub mod secret;
 pub mod store;
 
+pub use broker::{Broker, BrokerImpl};
 pub use error::{BackendError, CredentialError};
 pub use secret::Secret;
 pub use store::{

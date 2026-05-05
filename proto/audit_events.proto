@@ -75,3 +75,31 @@ message CapabilityDeniedPayload {
   string calling_session = 5;
   string calling_sandbox = 6;
 }
+
+// AUDITED: kind = "credential.enrolled"
+message CredentialEnrolledPayload {
+  string credential_id = 1;
+  string owner_user = 2;
+  string provider = 3;
+  string kind = 4;              // 'api_key' | 'oauth_token' | ...
+  string label = 5;
+  string backend_kind = 6;      // 'keyring' | 'memory'
+  string authorizing_capability = 7;   // CapabilityId of the CredentialManage cap
+  string expires_at = 8;        // RFC 3339 'Z'; empty when none
+}
+
+// AUDITED: kind = "credential.rotated"
+message CredentialRotatedPayload {
+  string credential_id = 1;
+  string authorizing_capability = 2;
+}
+
+// AUDITED: kind = "credential.revoked"
+message CredentialRevokedPayload {
+  string credential_id = 1;
+  string reason = 2;
+  // Set when the revoke was driven by a CredentialManage capability; empty
+  // for system-driven revocations (startup reconciliation, cascade from
+  // user delete, etc.).
+  string authorizing_capability = 3;
+}
