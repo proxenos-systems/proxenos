@@ -51,3 +51,4 @@ solenoid-kernel = { path = "crates/solenoid-kernel" }
 solenoid-capabilities = { path = "crates/solenoid-capabilities" }
 solenoid-credentials = { path = "crates/solenoid-credentials" }
 solenoid-doctor = { path = "crates/solenoid-doctor" }
+solenoid-sandbox = { path = "crates/solenoid-sandbox" }

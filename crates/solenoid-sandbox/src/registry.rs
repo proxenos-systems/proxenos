@@ -1,0 +1,106 @@
+//! [`SandboxRegistry`] — the single supervisor surface every other
+//! crate (kernel, dispatch, orchestration) reaches sandboxes
+//! through.
+//!
+//! The trait shape is final as of milestone 4.1. Implementations
+//! land in milestone 4.7 by composing
+//! [`NativeSandboxBackend`](crate::NativeSandboxBackend) (4.4 / 4.5)
+//! and [`WasmSandboxBackend`](crate::WasmSandboxBackend) (4.6).
+
+use crate::error::SandboxError;
+use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::sandbox::Sandbox;
+use crate::spec::SandboxSpec;
+use async_trait::async_trait;
+use solenoid_capabilities::CapabilityCheckPass;
+use solenoid_types::{SandboxId, SessionId, TaskId, UserId};
+
+/// Single point of contact for sandbox creation, exec, signal,
+/// destroy, list, and peer-credential attribution.
+///
+/// Implementations must be `Send + Sync` (every method is awaited
+/// from the kernel's per-connection dispatch worker).
+#[async_trait]
+pub trait SandboxRegistry: Send + Sync {
+    /// Create a new sandbox. The caller has already presented an
+    /// authorizing `SandboxLifecycle` capability and the engine has
+    /// returned [`CapabilityCheckPass`]; the registry uses
+    /// `pass.capability_id()` to attribute the create in the audit
+    /// trail.
+    ///
+    /// `owning_task = None` produces a session-bound sandbox
+    /// (cascades on session close); `Some(...)` produces a
+    /// task-bound sandbox.
+    async fn create(
+        &self,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+    ) -> Result<Sandbox, SandboxError>;
+
+    /// Run a one-shot command inside an existing native sandbox.
+    /// Requires `SandboxExec { sandbox_patterns }` covering the
+    /// sandbox. Returns [`SandboxError::KindMismatch`] for WASM
+    /// sandboxes — use [`Self::invoke_wasm`] instead.
+    async fn exec_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError>;
+
+    /// Invoke a function on a WASM sandbox. Requires
+    /// `WasmModuleExec { module_patterns }` covering the module the
+    /// sandbox is running. `function` is a WASM export name;
+    /// `input` is opaque bytes the host functions on the module
+    /// side decode.
+    async fn invoke_wasm(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        function: &str,
+        input: &[u8],
+    ) -> Result<Vec<u8>, SandboxError>;
+
+    /// Send a signal to a native sandbox. Requires
+    /// `SandboxLifecycle`.
+    async fn signal(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        signal: Signal,
+    ) -> Result<(), SandboxError>;
+
+    /// Destroy a sandbox (graceful shutdown then SIGKILL after
+    /// grace, or VM stop, or Wasmtime store drop). Requires
+    /// `SandboxLifecycle`. Idempotent on already-terminated
+    /// sandboxes.
+    async fn destroy(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        reason: String,
+    ) -> Result<(), SandboxError>;
+
+    /// Look up a single sandbox by id. Returns `Ok(None)` for ids
+    /// that never existed; returns the persisted record (with
+    /// `terminated_at` populated) for terminated sandboxes.
+    async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError>;
+
+    /// Enumerate sandboxes owned by `owner`.
+    /// `include_terminated = false` returns only live sandboxes.
+    async fn list(
+        &self,
+        owner: UserId,
+        include_terminated: bool,
+    ) -> Result<Vec<Sandbox>, SandboxError>;
+
+    /// Look up the sandbox that owns the supplied PID, used by the
+    /// IPC listener after `SO_PEERCRED` to tag a peer connection's
+    /// session with `Session::sandbox_id`. Returns `None` for PIDs
+    /// that are not currently any sandbox's payload (the daemon
+    /// itself, an external CLI client, etc.).
+    async fn attribute_connection(&self, pid: i32) -> Option<SandboxId>;
+}

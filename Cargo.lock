@@ -2259,6 +2259,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "solenoid-sandbox"
+version = "0.0.2"
+dependencies = [
+ "async-trait",
+ "rustix",
+ "solenoid-capabilities",
+ "solenoid-credentials",
+ "solenoid-types",
+ "sqlx",
+ "thiserror",
+ "time",
+ "tracing",
+]
+
+[[package]]
 name = "solenoid-store"
 version = "0.0.2"
 dependencies = [

@@ -1,0 +1,28 @@
+[package]
+name = "solenoid-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "tmpfs-socket-smoke"
+path = "src/bin/tmpfs_socket_smoke.rs"
+
+[dependencies]
+solenoid-types.workspace = true
+solenoid-capabilities.workspace = true
+solenoid-credentials.workspace = true
+async-trait.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+
+# `mount` enables the namespaced mount-syscall wrappers, `thread`
+# enables the `unshare_unsafe` namespace primitive, and `system` is
+# read by the smoke binary to capture `uname.release()` for the
+# kernel-floor record. `fs` and `process` are inherited via the
+# workspace default feature set in Cargo.toml at the workspace root.
+rustix = { workspace = true, features = ["mount", "thread", "system"] }
