@@ -168,9 +168,37 @@ These exist in the architecture but are deliberately deferred. The nine phases h
 If you are starting implementation:
 
 1. Read `docs/phase-1-identity-and-foundation.md`.
-2. Verify the prerequisites on your development platform (Rust 1.85+, SQLite, protobuf compiler, `cargo install cargo-nextest` recommended).
+2. Verify the prerequisites on your development platform; see [Building from source](#building-from-source) for system-level deps. `cargo install cargo-nextest` recommended.
 3. Begin with Milestone 1.1 (Cargo workspace skeleton). Each milestone's acceptance criteria is stated explicitly in the PRD.
 4. When in doubt about a design choice not covered in the PRD, ask before implementing. Persisted-data decisions especially: schema, IPC wire format, file layouts.
+
+## Building from source
+
+`cargo build --workspace` works once two build-time prerequisites are present:
+
+- **`protoc`** for the `solenoid-proto` build script.
+- **`libdbus-1` development headers + `pkg-config`** for `solenoid-credentials`'s keyring backend on Linux. (Not needed on macOS; the keyring crate uses the `Security` framework directly.)
+
+| Distro | Install command |
+| --- | --- |
+| Debian / Ubuntu | `sudo apt install protobuf-compiler libdbus-1-dev pkg-config` |
+| Fedora | `sudo dnf install protobuf-compiler dbus-devel pkgconf-pkg-config` |
+| Arch / Manjaro | `sudo pacman -S protobuf dbus pkgconf` |
+| openSUSE | `sudo zypper install protobuf-devel dbus-1-devel pkg-config` |
+| Alpine | `sudo apk add protoc dbus-dev pkgconf` |
+| macOS | `brew install protobuf` |
+
+### rpm-ostree (Aurora, Bluefin, Bazzite, Silverblue, Kinoite)
+
+Atomic Fedora variants don't expose `dnf` on the host filesystem. Use Homebrew and point `pkg-config` at the brew prefix:
+
+```sh
+brew install protobuf dbus
+export PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig
+cargo build --workspace
+```
+
+The `rpm-ostree install dbus-devel pkgconf-pkg-config` route also works but overlays the package onto the base image and requires a reboot — overkill for a build dep. See `docs/architecture/credentials.md` "Verified on Linux" for the broader Aurora/KDE Plasma setup notes and a documented binary-safety limitation in KDE's Secret Service shim.
 
 ## License
 
