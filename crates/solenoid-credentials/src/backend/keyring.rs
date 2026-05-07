@@ -17,6 +17,20 @@
 //! items by `(service, account)` — a `"solenoid"` and
 //! `"solenoid-test"` entry with the same account UUID are different
 //! items.
+//!
+//! # Binary-safety on Linux
+//!
+//! KDE Plasma's `secretservicecompat` shim (the freedesktop Secret
+//! Service implementation that ships in front of KWallet on Aurora
+//! / Kinoite / similar) stores values via `QString` and is **not**
+//! binary-safe — bytes `>= 0x80` round-trip as U+FFFD. The keyring
+//! crate is already using the byte-array D-Bus API correctly; the
+//! corruption is server-side. GNOME Keyring and macOS Keychain are
+//! both binary-safe. v1 credential kinds (`api_key`, `oauth_token`,
+//! `ssh_private_key` (PEM), `username_password`, `generic`) are all
+//! ASCII or base64 in practice, so this is documented but not
+//! mitigated. See `docs/architecture/credentials.md` "Verified on
+//! Linux".
 
 use crate::backend::StorageBackend;
 use crate::error::BackendError;

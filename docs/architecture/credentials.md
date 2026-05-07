@@ -220,6 +220,76 @@ Ownership opacity is preserved at the dispatch layer: credentials
 or handles owned by another user return `not_found`, never
 `permission_denied` (mirrors Phase 2's `GetCapability` rule).
 
+## Verified on Linux
+
+Phase 3 milestone 3.11 (2026-05-06) validated the keyring backend
+on Aurora Linux (rpm-ostree-based, KDE Plasma 6) against the live
+KDE Secret Service implementation. Provider:
+`org.kde.secretservicecompat`, hosted in the same `ksecretd`
+process that owns `org.kde.ksecretd` and `org.kde.kwalletd6`.
+
+What was validated:
+
+- Workspace builds cleanly with the system toolchain (`rustc
+  1.95.0`) once `dbus-1.pc` is on `PKG_CONFIG_PATH`. Aurora's base
+  image doesn't ship `dbus-devel` headers; the workspace built with
+  `PKG_CONFIG_PATH=/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig`
+  pointing at brew-installed `dbus`. `brew install dbus` is the
+  preferred path on rpm-ostree systems (no reboot, no overlay);
+  `rpm-ostree install dbus-devel pkgconf-pkg-config` is also
+  valid but slower.
+- Four-check acceptance gate (`fmt`, `clippy -D warnings`, `test`,
+  `doc -D warnings`) all green: 243 unit/integration tests + 5
+  ignored.
+- `solenoid-doctor probe` round-trips the ASCII probe sentinel
+  cleanly under both the `solenoid` and `solenoid-test` services.
+- `solenoid-daemon` boot sequence runs end-to-end (`audit chain
+  verified` → `capability templates seeded` → `backend doctor probe
+  ok` → `credential reconcile complete` → `ready`) and shuts down
+  cleanly on SIGINT.
+- Edge cases:
+  - A bogus `DBUS_SESSION_BUS_ADDRESS` produces a clear
+    `backend doctor probe failed; check that the keychain
+    (macOS) or Secret Service (Linux/WSL) is reachable, or set
+    SOLENOID_SKIP_BACKEND_DOCTOR=1 if intentional` error with the
+    underlying D-Bus connect failure in the cause chain. The
+    daemon exits before reaching `ready`.
+  - `SOLENOID_SKIP_BACKEND_DOCTOR=1` is a working escape hatch:
+    the daemon logs `SOLENOID_SKIP_BACKEND_DOCTOR set; skipping
+    backend probe` at WARN level, skips the probe, runs
+    reconciliation, and reaches `ready`.
+
+### Known limitation: KDE `secretservicecompat` is not binary-safe
+
+The `secretservicecompat` shim that KDE provides for the
+freedesktop Secret Service API stores values through KWallet's
+`QString` storage internally. Any byte in the secret value with the
+high bit set (`>= 0x80`) is reinterpreted as invalid UTF-8 and
+replaced with U+FFFD (`0xEF 0xBF 0xBD`) on the way through. ASCII
+content round-trips correctly; non-ASCII binary blobs (X.509 DER,
+raw Ed25519 bytes, etc.) are corrupted.
+
+The `keyring`-crate side is already using the binary-safe D-Bus
+byte-array API; the corruption happens server-side. GNOME Keyring
+and macOS Keychain are both binary-safe and unaffected.
+
+For Phase 3 v1, the documented credential kinds (`api_key`,
+`oauth_token`, `ssh_private_key` in PEM form, `username_password`,
+`generic`) are ASCII or base64 in normal use, so this limitation is
+not user-impacting in v1. The
+`binary_round_trip_handles_non_utf8_bytes` smoke test in
+`crates/solenoid-credentials/tests/keyring_smoke.rs` now probes
+binary-safety with a single `0xFF` byte at the start and skips its
+full-range assertion (with an `eprintln!` notice) when the backend
+isn't binary-safe.
+
+If a future credential kind needs raw binary bytes on KDE,
+candidate fixes are: (a) base64-wrap secrets at the broker layer
+before backend `put`, (b) use a binary-safe Secret Service provider
+on Plasma (KeePassXC's built-in service, GNOME Keyring), or (c)
+bypass the `secretservicecompat` shim and talk to KWallet directly.
+None are pursued in v1.
+
 ## v2 evolution paths
 
 Documented for the orchestration phase that follows Phase 3 +
