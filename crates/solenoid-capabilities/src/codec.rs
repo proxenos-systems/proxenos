@@ -319,7 +319,12 @@ fn proto_to_host(p: proto::HostPatternProto) -> Result<HostPattern, CapabilityEr
     }
 }
 
-fn cred_op_to_proto(op: &CredentialOperation) -> proto::CredentialOperationProto {
+/// Encode a [`CredentialOperation`] to its stable proto form. Public
+/// so other crates that embed this enum in their own encoded
+/// payloads (notably `solenoid-sandbox`'s `EnvCredentialProto`)
+/// can reuse the encoding rather than duplicating the discriminant
+/// table. The proto tags are append-only per the capabilities proto.
+pub fn cred_op_to_proto(op: &CredentialOperation) -> proto::CredentialOperationProto {
     use proto::credential_operation_proto::Op as O;
     let unit = || proto::UnitGrant {};
     let op = match op {
@@ -334,7 +339,10 @@ fn cred_op_to_proto(op: &CredentialOperation) -> proto::CredentialOperationProto
     proto::CredentialOperationProto { op: Some(op) }
 }
 
-fn proto_to_cred_op(
+/// Decode a [`CredentialOperation`] from its stable proto form.
+/// Returns [`CapabilityError::InvalidBinding`] when the `op` oneof
+/// is missing, which proto3 allows when a peer omits the field.
+pub fn proto_to_cred_op(
     p: proto::CredentialOperationProto,
 ) -> Result<CredentialOperation, CapabilityError> {
     use proto::credential_operation_proto::Op as O;

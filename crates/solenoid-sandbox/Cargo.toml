@@ -14,11 +14,17 @@ path = "src/bin/tmpfs_socket_smoke.rs"
 solenoid-types.workspace = true
 solenoid-capabilities.workspace = true
 solenoid-credentials.workspace = true
+solenoid-proto.workspace = true
 async-trait.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
+uuid.workspace = true
 
 # `mount` enables the namespaced mount-syscall wrappers, `thread`
 # enables the `unshare_unsafe` namespace primitive, and `system` is
@@ -26,3 +32,8 @@ tracing.workspace = true
 # kernel-floor record. `fs` and `process` are inherited via the
 # workspace default feature set in Cargo.toml at the workspace root.
 rustix = { workspace = true, features = ["mount", "thread", "system"] }
+
+[dev-dependencies]
+solenoid-store.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

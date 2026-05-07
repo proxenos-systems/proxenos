@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package solenoid.sandbox.v1;
+
+import "capabilities.proto";
+
+// SandboxSpecProto is the on-disk encoding of a Rust
+// `solenoid_sandbox::SandboxSpec`. It is stored in
+// `sandboxes.spec_payload` (BLOB), one per row.
+//
+// Tag numbers are append-only: never renumber, never reuse. New
+// variants of `Mount`, `EnvValue`, `NetworkingMode`, or
+// `SandboxKindRequest` get a new tag in their owning milestone.
+
+message SandboxSpecProto {
+  SandboxKindRequestProto kind_requested = 1;
+  ResourceLimitsProto limits = 2;
+  repeated MountProto mounts = 3;
+  repeated EnvEntryProto env = 4;
+  NetworkingModeProto networking = 5;
+  string wasm_module_id = 6;             // empty when not WASM; UUID string otherwise
+  WasiFeaturesProto wasi_features = 7;
+  string label = 8;
+  string name_hint = 9;
+}
+
+// ResourceLimitsProto is also stored in its own BLOB column
+// (`sandboxes.limits_payload`) for query-by-limit selectors that
+// don't need to decode the entire spec. The two stay in sync at
+// insert-time.
+message ResourceLimitsProto {
+  uint64 memory_bytes = 1;
+  uint32 cpu_millicores = 2;
+  // 0 means "unset" (i.e., inherit parent cgroup or platform default).
+  // Aligns with Rust `Option<u32>::None`.
+  uint32 pids_max = 3;
+  uint64 wall_time_ms = 4;
+  // 0 means "unset" -- WASM-only.
+  uint64 wasm_fuel = 5;
+  // 0 means "unset" -- WASM-only.
+  uint64 wasm_epoch_deadline_ms = 6;
+}
+
+enum SandboxKindRequestProto {
+  SANDBOX_KIND_REQUEST_UNSPECIFIED = 0;  // proto3 default; treated as NATIVE on decode
+  SANDBOX_KIND_REQUEST_NATIVE = 1;
+  SANDBOX_KIND_REQUEST_WASM = 2;
+}
+
+enum NetworkingModeProto {
+  NETWORKING_MODE_UNSPECIFIED = 0;       // proto3 default; treated as NONE on decode
+  NETWORKING_MODE_NONE = 1;
+  NETWORKING_MODE_DAEMON_ONLY = 2;
+  NETWORKING_MODE_HOST = 3;
+}
+
+message MountProto {
+  oneof mount {
+    BindMountProto bind = 1;
+    TmpfsMountProto tmpfs = 2;
+    DaemonSocketMountProto daemon_socket = 3;
+  }
+}
+
+message BindMountProto {
+  string host = 1;
+  string guest = 2;
+  bool readonly = 3;
+}
+
+message TmpfsMountProto {
+  string guest = 1;
+  uint64 size_bytes = 2;
+}
+
+message DaemonSocketMountProto {}
+
+message EnvEntryProto {
+  string name = 1;
+  EnvValueProto value = 2;
+}
+
+message EnvValueProto {
+  oneof value {
+    string literal = 1;
+    EnvCredentialProto credential = 2;
+  }
+}
+
+message EnvCredentialProto {
+  // UUID string of the HandleId the supervisor resolves at spawn.
+  string handle_id = 1;
+  // Reuse the capability crate's already-stable encoding so the
+  // operation discriminants stay in lockstep across solenoid-sandbox
+  // and solenoid-capabilities. See `proto/capabilities.proto` for
+  // tag numbers.
+  solenoid.capabilities.v1.CredentialOperationProto operation = 2;
+}
+
+message WasiFeaturesProto {
+  repeated PreopenedDirProto preopened_dirs = 1;
+  repeated EnvVarProto env_vars = 2;
+  bool allow_wasi_threads = 3;
+  bool allow_network = 4;
+  bool daemon_host_functions = 5;
+}
+
+message PreopenedDirProto {
+  string host = 1;
+  string guest = 2;
+}
+
+message EnvVarProto {
+  string key = 1;
+  string value = 2;
+}

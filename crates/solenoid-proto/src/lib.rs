@@ -30,3 +30,13 @@ pub mod audit {
 pub mod capabilities {
     include!(concat!(env!("OUT_DIR"), "/solenoid.capabilities.v1.rs"));
 }
+
+/// Sandbox-supervisor on-disk types. `SandboxSpecProto` and
+/// `ResourceLimitsProto` are the stable storage encodings written
+/// to `sandboxes.spec_payload` and `sandboxes.limits_payload`.
+/// `WasiFeaturesProto` is written to `wasm_modules.features_payload`.
+/// See `proto/sandbox.proto` for the schema.
+#[allow(missing_docs)]
+pub mod sandbox {
+    include!(concat!(env!("OUT_DIR"), "/solenoid.sandbox.v1.rs"));
+}

@@ -103,4 +103,12 @@ pub trait SandboxRegistry: Send + Sync {
     /// that are not currently any sandbox's payload (the daemon
     /// itself, an external CLI client, etc.).
     async fn attribute_connection(&self, pid: i32) -> Option<SandboxId>;
+
+    /// Vsock counterpart of [`Self::attribute_connection`] for the
+    /// macOS Apple-Virtualization-Framework backend (milestone
+    /// 4.5). Native-Linux backends never populate this map; on
+    /// Linux this method always returns `None`. The kernel
+    /// composition in milestone 4.7 owns the vsock map alongside
+    /// the PID map; see [`crate::Attribution`].
+    async fn attribute_connection_vsock(&self, cid: u32) -> Option<SandboxId>;
 }

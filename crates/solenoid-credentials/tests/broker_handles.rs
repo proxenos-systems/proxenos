@@ -25,7 +25,7 @@ use solenoid_credentials::{
     Broker, BrokerImpl, Credential, CredentialError, CredentialKind, Secret,
 };
 use solenoid_store::Store;
-use solenoid_types::{CredentialId, HandleId, SandboxId, SessionId, TaskId, UserId};
+use solenoid_types::{CredentialId, HandleId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +43,7 @@ struct Harness {
     _store: Store,
     audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
+    pool: SqlitePool,
     user: UserId,
     session: SessionId,
     broker: Arc<BrokerImpl>,
@@ -68,10 +69,45 @@ async fn open_harness() -> Harness {
         _store: store,
         audit,
         engine,
+        pool,
         user,
         session,
         broker,
     }
+}
+
+/// Insert a `sandboxes` row directly via raw SQL so audit entries
+/// referencing a `SandboxId` satisfy the `audit_entries.actor_sandbox`
+/// FK introduced by Phase 4 / migration 0002. Returns the new
+/// `SandboxId`. Used by `use_handle_from_sandbox_attribution` --
+/// the broker emits `handle.used` audit with `actor_sandbox` set
+/// to the supplied id, and the FK now demands a real row.
+async fn seed_sandbox(
+    pool: &SqlitePool,
+    owner: UserId,
+    session: SessionId,
+    authorizing_capability: solenoid_types::CapabilityId,
+) -> solenoid_types::SandboxId {
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO sandboxes (\
+            id, kind, name, owner_user, owning_task, created_by_session, \
+            authorizing_capability, spec_payload, limits_payload, \
+            wasm_module_id, backend_handle, effective_cpu_millicores, \
+            created_at, terminated_at, termination_reason, label) \
+         VALUES (?, 'native_linux', 'fixture-sandbox', ?, NULL, ?, ?, X'00', X'00', \
+                 NULL, NULL, 0, ?, NULL, NULL, 'fixture')",
+    )
+    .bind(id.to_string())
+    .bind(owner.0.to_string())
+    .bind(session.0.to_string())
+    .bind(authorizing_capability.0.to_string())
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    solenoid_types::SandboxId(id)
 }
 
 async fn seed_identity(pool: &SqlitePool) -> (UserId, SessionId) {
@@ -759,7 +795,7 @@ async fn use_handle_after_credential_revoke_returns_revoked() {
 async fn use_handle_from_sandbox_attribution() {
     let h = open_harness().await;
     let cred = enroll_test_credential(&h, "sandbox", b"sandbox-secret").await;
-    let (pass, _) = use_pass(&h, cred.id, vec![CredentialOperation::HttpAuthBearer]).await;
+    let (pass, cap_id) = use_pass(&h, cred.id, vec![CredentialOperation::HttpAuthBearer]).await;
     let handle = h
         .broker
         .issue_handle(
@@ -775,7 +811,10 @@ async fn use_handle_from_sandbox_attribution() {
         .await
         .unwrap();
 
-    let sandbox = SandboxId(Uuid::new_v4());
+    // Seed a real `sandboxes` row so the `audit_entries.actor_sandbox`
+    // FK (added in Phase 4 / migration 0002) accepts the
+    // `handle.used` audit emitted from `use_handle_from_sandbox`.
+    let sandbox = seed_sandbox(&h.pool, h.user, h.session, cap_id).await;
     let secret = h
         .broker
         .use_handle_from_sandbox(

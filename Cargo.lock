@@ -2263,14 +2263,22 @@ name = "solenoid-sandbox"
 version = "0.0.2"
 dependencies = [
  "async-trait",
+ "prost",
  "rustix",
+ "serde",
+ "serde_json",
  "solenoid-capabilities",
  "solenoid-credentials",
+ "solenoid-proto",
+ "solenoid-store",
  "solenoid-types",
  "sqlx",
+ "tempfile",
  "thiserror",
  "time",
+ "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

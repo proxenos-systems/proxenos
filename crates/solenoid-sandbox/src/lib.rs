@@ -34,6 +34,21 @@
 //!   implementation detail of the 4.6 Wasmtime impl), and stub
 //!   support types ([`InstanceHandle`], [`WasmError`],
 //!   [`RuntimeCapabilities`]) referenced by the trait signature.
+//! - [`record`] — storage-layer record types
+//!   ([`SandboxRecord`], [`WasmModuleRecord`]) that wrap the
+//!   public [`Sandbox`] with the storage-only fields the schema
+//!   tracks (encoded `spec_payload`, `backend_handle`,
+//!   `effective_cpu_millicores`, etc.).
+//! - [`codec`] — `prost` encode/decode for `SandboxSpec` /
+//!   `ResourceLimits` / `WasiFeatures`, plus discriminant-string
+//!   helpers for the `kind` and `termination_reason` TEXT columns.
+//! - [`store`] — [`SandboxStore`], the SQLite CRUD layer for both
+//!   the `sandboxes` and `wasm_modules` tables. Mirrors the
+//!   shape of `solenoid_credentials::CredentialStore` and
+//!   `solenoid_capabilities::CapabilityStore`.
+//! - [`attribution`] — [`Attribution`], the in-memory PID and
+//!   vsock-CID maps the registry composition (4.7) consults to
+//!   tag peer connections with the originating sandbox.
 //!
 //! # Forward-compat
 //!
@@ -47,21 +62,28 @@
 #![deny(missing_docs)]
 #![deny(missing_debug_implementations)]
 
+pub mod attribution;
 pub mod backend;
+pub mod codec;
 pub mod error;
 pub mod exec;
+pub mod record;
 pub mod registry;
 pub mod sandbox;
 pub mod spec;
+pub mod store;
 pub mod wasm;
 
+pub use attribution::Attribution;
 pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
 pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecutionReport, Signal};
+pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::SandboxRegistry;
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
     WasiFeatures,
 };
+pub use store::SandboxStore;
 pub use wasm::{DaemonBridge, InstanceHandle, RuntimeCapabilities, WasmError, WasmRuntime};
