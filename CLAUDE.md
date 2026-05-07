@@ -7,9 +7,11 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Phase 3 macOS-side complete.** All ten macOS milestones (3.1–3.10)
-shipped. Two platform-validation milestones (3.11 Linux, 3.12 WSL)
-remain — they require switching context to the appropriate device.
+**Phase 3 closed.** All twelve milestones shipped: ten macOS-side
+(3.1–3.10), one Linux-native (3.11, against KDE
+`secretservicecompat` on Aurora), one WSL (3.12, against both
+GNOME Keyring 46.1 and KeePassXC 2.7.6 on Ubuntu 24.04). Phase 4
+(sandboxing substrate) is next; not started.
 
 Workspace version: **0.0.2** (bumped from 0.0.1 in 3.7a, ships with
 Phase 3 close).
@@ -34,6 +36,25 @@ Phase 3 close).
   `crates/solenoid-doctor/README.md`,
   `docs/architecture/credentials.md`,
   `docs/user/credentials-wsl.md`.
+
+- Phase 3 platform validation (3.11 Linux, 3.12 WSL): both
+  platform-validation milestones shipped. 3.11 walked Aurora
+  (rpm-ostree, KDE Plasma 6) against `org.kde.secretservicecompat`
+  and discovered the KDE shim is not binary-safe (high-bit bytes
+  get U+FFFD-replaced via QString); the
+  `binary_round_trip_handles_non_utf8_bytes` smoke now self-skips
+  on non-binary-safe backends. 3.12 walked Ubuntu 24.04 in WSL2
+  against both GNOME Keyring 46.1 (Path A, binary-safe) and
+  KeePassXC 2.7.6 (Path B, **also not binary-safe** — same QString
+  pattern as KDE). Of the three Secret Service implementations
+  verified, only GNOME Keyring round-trips arbitrary bytes
+  cleanly. The 3.12 commit body and `docs/architecture/credentials.md
+  ## Verified on WSL` section catalog the doc fixes folded in:
+  fixed `--unlock` + `--start` two-step recipe for fresh-WSL,
+  removed `libsecret-1-dev` from prereqs, added `libsecret-tools`,
+  fixed rc-script `pgrep -f` form, documented per-database
+  KeePassXC settings, documented gnome-keyring-vs-keepassxc bus
+  name conflict.
 
 - Phase 1 (1.1–1.8): workspace skeleton, ID newtypes, SQLite store +
   migration 0001, hash-chained audit log + migration 0002, identity
@@ -357,8 +378,8 @@ and ask before changing it.
   hygiene rules, handle lifecycle, backend-first ordering,
   reconciliation, audit attribution, v2 evolution paths.
 - `docs/user/credentials-wsl.md` — WSL Secret Service setup guide
-  (GNOME Keyring + KeePassXC paths). Documentation-only as of
-  3.10; awaits 3.12 walkthrough on real WSL.
+  (GNOME Keyring + KeePassXC paths). Walked end-to-end in 3.12 on
+  Ubuntu 24.04 / WSL2; both paths verified.
 - `crates/solenoid-daemon/README.md`,
   `crates/solenoid-identity/README.md`,
   `crates/solenoid-capabilities/README.md`,

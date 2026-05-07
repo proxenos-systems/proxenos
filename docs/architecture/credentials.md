@@ -286,9 +286,140 @@ isn't binary-safe.
 If a future credential kind needs raw binary bytes on KDE,
 candidate fixes are: (a) base64-wrap secrets at the broker layer
 before backend `put`, (b) use a binary-safe Secret Service provider
-on Plasma (KeePassXC's built-in service, GNOME Keyring), or (c)
-bypass the `secretservicecompat` shim and talk to KWallet directly.
-None are pursued in v1.
+on Plasma (GNOME Keyring is the only verified one — KeePassXC's
+FdoSecrets implementation has the same UTF-8 corruption issue, see
+"Verified on WSL" below), or (c) bypass the `secretservicecompat`
+shim and talk to KWallet directly. None are pursued in v1.
+
+## Verified on WSL
+
+Phase 3 milestone 3.12 (2026-05-06) validated the keyring backend
+on WSL2 against both Secret Service implementations the user doc
+walks: GNOME Keyring 46.1 (Path A) and KeePassXC 2.7.6 (Path B).
+Host: Windows 11 with WSLg; distro: Ubuntu 24.04.4 LTS (Noble
+Numbat); kernel: `6.6.87.2-microsoft-standard-WSL2`. Toolchain:
+`rustc 1.95.0`. Session bus owned by `dbus.service` under
+`systemd --user` (per `dbus-user-session`).
+
+What was validated on both paths:
+
+- Workspace builds cleanly with `protobuf-compiler libdbus-1-dev
+  pkg-config` only — `libsecret-1-dev` is **not** required (the
+  `keyring` crate uses `sync-secret-service` over `zbus`, not
+  `libsecret`). The user doc previously listed `libsecret-1-dev`
+  as a prereq; corrected in 3.12.
+- Four-check acceptance gate (`fmt`, `clippy -D warnings`, `test`,
+  `doc -D warnings`) green: 243 unit/integration tests + 5
+  ignored.
+- `solenoid-doctor probe` round-trips cleanly under both the
+  `solenoid` and `solenoid-test` services.
+- `solenoid-daemon` boot sequence runs end-to-end (`audit chain
+  verified` → `capability templates seeded` → `backend doctor
+  probe ok` → `credential reconcile complete` → `ready`) and
+  shuts down cleanly on SIGINT.
+- The `#[ignore]`-gated keyring smoke (4 tests) passes 4/4 on
+  both paths.
+
+### Path A — GNOME Keyring 46.1
+
+Binary-safe: yes. The `binary_round_trip_handles_non_utf8_bytes`
+smoke completes its full-range assertion without self-skipping —
+contrast with KDE's `secretservicecompat` (3.11 finding) and
+KeePassXC (Path B below).
+
+First-run recipe required clarification from the user doc as
+written. The doc had presented `gnome-keyring-daemon --unlock` and
+`gnome-keyring-daemon --start --components=...` as alternative
+invocations; on a fresh WSL with no prior keyring, **both are
+required in sequence**:
+
+```bash
+echo -n "<password>" | gnome-keyring-daemon --unlock --components=secrets
+gnome-keyring-daemon --start --components=secrets,pkcs11,ssh
+```
+
+`--unlock` alone creates `~/.local/share/keyrings/login.keyring`
+on disk with the chosen password but does not register the `login`
+collection on D-Bus. Running `solenoid-doctor probe` against that
+state fails with `Object does not exist at path
+"/org/freedesktop/secrets/collection/login"`. The `--start`
+invocation is what surfaces the collection on the session bus.
+The user doc's first-run section now documents both steps.
+
+The doc's rc-script for re-establishing the keyring across
+`wsl --shutdown` had two bugs that 3.12 fixed:
+
+- `pgrep -u "$USER" gnome-keyring-daemon` always returned no
+  match — Linux kernel truncates `/proc/.../comm` to 15
+  characters, but `gnome-keyring-daemon` is 20. Fixed to
+  `pgrep -u "$USER" -f gnome-keyring-daemon`.
+- The script ran only `--start`, omitting the `--unlock` step
+  that's required if the daemon was fully terminated. Fixed to
+  run both in sequence.
+
+A simulated `wsl --shutdown` recovery (kill all
+`gnome-keyring-daemon` processes, run the corrected rc-script
+snippet) re-established a working `login` collection and the
+keyring smoke passed 4/4 against the recovered state. Note this
+is a **partial** simulation: a real `wsl --shutdown` also
+restarts `dbus-daemon` itself and the `systemd --user` session
+bus, neither of which the daemon-kill simulation exercises.
+Validating those is a follow-up exercise for a later session.
+
+### Path B — KeePassXC 2.7.6
+
+Binary-safe: **no**. The `binary_round_trip_handles_non_utf8_bytes`
+smoke self-skipped its full-range assertion with the same
+`Got [239, 191, 189] for [0xFF]` symptom as KDE's
+`secretservicecompat` (3.11). KeePassXC's FdoSecrets storage path
+goes through Qt's `QString` machinery, which interprets non-UTF-8
+bytes as invalid and substitutes U+FFFD. ASCII content (the v1
+documented kinds: `api_key`, `oauth_token`, PEM-formatted
+`ssh_private_key`, `username_password`, `generic`) round-trips
+fine.
+
+This generalizes the 3.11 KDE finding: of the three Secret
+Service providers verified to date, only **GNOME Keyring is
+binary-safe**. KDE's compat shim and KeePassXC's FdoSecrets
+implementation both go through QString-based storage and corrupt
+bytes ≥ 0x80.
+
+Other Path B observations:
+
+- KeePassXC and `gnome-keyring` compete for `org.freedesktop.secrets`
+  on the same session bus. On Ubuntu 24.04 with `dbus-user-session`
+  configured and both packages installed, systemd-user prefers
+  `gnome-keyring-daemon` for auto-activation. Switching to
+  KeePassXC requires either uninstalling `gnome-keyring`,
+  killing its daemon before launching KeePassXC, or masking the
+  systemd-user activation. Documented in the user doc's "Caveats
+  for the KeePassXC path".
+- KeePassXC's per-database "exposed group" setting is GUI-only
+  in 2.7.6 (no `keepassxc-cli` command, stored inside the kdbx
+  custom-data). The application-wide `[FdoSecrets]` toggle in
+  `~/.config/keepassxc/keepassxc.ini` is editable, but per-database
+  groups must be configured through **Database → Database Settings
+  → Secret Service Integration**. The user doc previously omitted
+  the per-database step.
+- The exposed collection is named after the database filename
+  (URL-encoded), not `login`. The keyring crate resolves via the
+  `default` alias, so this is transparent to the broker, but
+  scripts that hard-code `/collection/login` (e.g. in inspection
+  recipes) will not match.
+- With `ConfirmAccessItem=true` (the default), KeePassXC pops a
+  GUI dialog on every read. This blocks unattended daemon
+  startup; the doc now recommends setting `ConfirmAccessItem=false`
+  for daemon use.
+
+### Additional doc fixes folded into 3.12
+
+- Removed `libsecret-1-dev` from the build-prereq list (workspace
+  doesn't link against it).
+- Added `libsecret-tools` to the prereqs (the doc's
+  troubleshooting section uses `secret-tool` for inspection but
+  never listed it).
+- Added a troubleshooting entry for the
+  `Object does not exist at path .../collection/login` error.
 
 ## v2 evolution paths
 

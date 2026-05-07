@@ -1,12 +1,5 @@
 # WSL setup for the credential broker
 
-> Status: documentation-only as of Phase 3 (workspace 0.0.2).
-> The instructions below are the design we plan to validate in
-> milestone 3.12 on a real Windows + WSL machine. They have not
-> yet been walked end-to-end on hardware. If you go through them
-> and something is wrong, please file an issue (or a PR) so the
-> doc tracks reality.
-
 The Solenoid daemon's credential broker uses
 [D-Bus Secret Service](https://specifications.freedesktop.org/secret-service/latest/)
 to store secrets on Linux. Inside WSL, that means you need a
@@ -43,17 +36,29 @@ WSL environment.
   eval "$(dbus-launch --sh-syntax)"
   ```
 
-- The build prerequisites for the Solenoid workspace:
+- The build prerequisites for the Solenoid workspace (matches
+  `README.md` "Building from source"):
   ```bash
-  sudo apt install -y libdbus-1-dev libsecret-1-dev pkg-config protobuf-compiler
+  sudo apt install -y protobuf-compiler libdbus-1-dev pkg-config
+  ```
+  The workspace's `keyring` crate is configured with the
+  `sync-secret-service` feature, which talks to D-Bus directly via
+  `zbus` and does **not** link `libsecret`. `libsecret-1-dev` is
+  not required.
+
+- For inspection / troubleshooting (`secret-tool` referenced
+  below), install `libsecret-tools`:
+  ```bash
+  sudo apt install -y libsecret-tools
   ```
 
 ## Path A: GNOME Keyring (recommended for headless WSL)
 
 GNOME Keyring is the more lightweight option for WSL: no GUI, no
 KeePassXC database to maintain, just a daemon that exposes Secret
-Service over D-Bus. It does require you to enter a master password
-to unlock the keyring on first use per session.
+Service over D-Bus. It requires a master password to unlock the
+keyring; on first use the password is set, and on subsequent
+sessions the same password unlocks the existing keyring.
 
 Install:
 
@@ -61,19 +66,31 @@ Install:
 sudo apt install -y gnome-keyring libpam-gnome-keyring
 ```
 
-Start the keyring components and unlock the keyring (the
-`--unlock` flag reads the password from stdin):
+**First-run setup.** Two invocations are needed in sequence — the
+first creates `~/.local/share/keyrings/login.keyring` on disk with
+the chosen master password, and the second starts the daemon so it
+registers that file as the `login` collection on the session bus.
+Running only one is not enough.
 
 ```bash
+# 1. Set the master password and create the on-disk keyring file.
 echo -n "your-keyring-password" | gnome-keyring-daemon --unlock --components=secrets
-```
 
-For an interactive daemon launch (useful for the first run, lets
-you confirm everything works):
-
-```bash
+# 2. Start the daemon and register the secrets / pkcs11 / ssh
+#    components. This is what surfaces the `login` collection on
+#    the session bus.
 gnome-keyring-daemon --start --components=secrets,pkcs11,ssh
 ```
+
+Without step 2, the on-disk file exists but no `login` collection
+is registered, and `solenoid-doctor probe` fails with `Object does
+not exist at path "/org/freedesktop/secrets/collection/login"`.
+
+If `dbus-user-session` is configured (true on Ubuntu 24.04), an
+empty `gnome-keyring-daemon` may already be running via D-Bus
+auto-activation when something first asks for
+`org.freedesktop.secrets`; that auto-spawn does not unlock the
+login keyring. The two-step recipe above replaces it.
 
 Confirm the Secret Service name is now on the session bus:
 
@@ -112,16 +129,24 @@ shell rc:
 
 ```bash
 # In ~/.bashrc or ~/.zshrc
-if ! pgrep -u "$USER" gnome-keyring-daemon >/dev/null 2>&1; then
-    eval "$(gnome-keyring-daemon --start --components=secrets)"
-    export GNOME_KEYRING_CONTROL GNOME_KEYRING_PID GPG_AGENT_INFO SSH_AUTH_SOCK
+if ! pgrep -u "$USER" -f gnome-keyring-daemon >/dev/null 2>&1; then
+    echo -n "your-keyring-password" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+    eval "$(gnome-keyring-daemon --start --components=secrets,pkcs11,ssh)"
+    export GNOME_KEYRING_CONTROL GNOME_KEYRING_PID SSH_AUTH_SOCK
 fi
 ```
 
-This launches the daemon if it's not already running, exporting
-the env vars subsequent `cargo run` invocations need to find it.
-The first command that touches the keyring will prompt for the
-master password (the keyring crate's macOS-style behavior).
+The `pgrep -f` form is necessary: the kernel truncates `/proc/.../comm`
+to 15 characters, so `gnome-keyring-daemon` (20 characters) never
+matches a non-`-f` `pgrep`. Without `-f`, the script always falls
+into the "not running" branch and respawns the daemon.
+
+The two-step launch (unlock + start) mirrors the first-run recipe
+above. If you embed the master password in your rc file, treat the
+file as sensitive — anyone who can read it can unlock the keyring.
+Alternatives: read the password from a file under `~/.config/`
+with mode `0600`, or prompt interactively with `read -s` on
+shell startup.
 
 ## Path B: KeePassXC (recommended if you already use KeePassXC)
 
@@ -138,14 +163,44 @@ server on the host):
 sudo apt install -y keepassxc
 ```
 
-In KeePassXC: **Tools → Settings → Secret Service Integration**.
+KeePassXC's Secret Service integration has **two layers** of
+configuration; both need to be set.
 
-- Check **"Enable KeePassXC Freedesktop.org Secret Service
+**Application-wide toggle** — **Tools → Settings → Secret Service
+Integration** (or edit `~/.config/keepassxc/keepassxc.ini`
+directly):
+
+- Enable **"KeePassXC Freedesktop.org Secret Service
   integration"**.
-- Under **"Exposed database groups"**, add the group(s) you want
-  Solenoid to be able to read. The Solenoid broker only ever
-  writes under the `"solenoid"` service name, so a group called
-  `Solenoid` is conventional but not required.
+- Optional: uncheck "Confirm before access" if you don't want
+  a GUI dialog on every Solenoid read; otherwise the daemon's
+  background reads will block on the prompt.
+
+```ini
+[FdoSecrets]
+Enabled=true
+ConfirmAccessItem=false
+```
+
+**Per-database settings** — **Database → Database Settings →
+Secret Service Integration** (with the database open and
+unlocked):
+
+- Tick **"Expose entries under this database to Secret Service"**.
+- Pick a group to expose (e.g. a top-level group named
+  `Solenoid`). The Solenoid broker writes under the `"solenoid"`
+  account-key prefix regardless of the group's name.
+
+Per-database settings are stored inside the `.kdbx` file itself
+and travel with the database. The application-wide toggle is
+machine-local.
+
+The collection KeePassXC exposes is named after the database
+filename (URL-encoded), not `login` — e.g. opening
+`mydb.kdbx` exposes a collection at
+`/org/freedesktop/secrets/collection/mydb`. The keyring crate
+resolves via the `default` alias, so this is transparent to the
+broker.
 
 Open your KeePassXC database (the broker can't read locked
 databases). Confirm Secret Service is on the bus:
@@ -164,18 +219,43 @@ cargo run -p solenoid-doctor -- probe --service solenoid-test
 
 ### Caveats for the KeePassXC path
 
-- The broker writes go into the database group you exposed in
-  KeePassXC settings. KeePassXC will prompt you to confirm each
-  write the first time (this is the GUI integration's
-  acknowledgement step; it doesn't affect the wire protocol).
-- If you close KeePassXC, Secret Service goes away with it. The
-  daemon's startup doctor probe will then fail. KeePassXC must
-  be running with the database unlocked for the daemon to start.
-- KeePassXC's Secret Service integration was historically
-  GUI-prompt-heavy. Recent versions (2.7+) have a "Don't ask
-  again for this database" option per requesting application;
-  enable that for the daemon path or you'll see prompts on every
-  read.
+- **`gnome-keyring` and `keepassxc` compete for the same D-Bus
+  name.** On Ubuntu 24.04 with `dbus-user-session` configured,
+  if both packages are installed, systemd-user prefers
+  `gnome-keyring-daemon` for `org.freedesktop.secrets`
+  auto-activation. To use KeePassXC as the primary, either
+  uninstall `gnome-keyring`, or kill its daemon
+  (`pkill -f gnome-keyring`) before launching KeePassXC, or
+  mask the auto-activation
+  (`systemctl --user mask org.freedesktop.secrets.service`,
+  one-time).
+
+- **Binary-safety limitation.** KeePassXC's FdoSecrets
+  implementation stores values through Qt's `QString` storage,
+  which reinterprets non-ASCII bytes as invalid UTF-8 and
+  replaces them with U+FFFD (`0xEF 0xBF 0xBD`). ASCII content
+  (`api_key`, `oauth_token`, base64-wrapped data) round-trips
+  fine; raw binary blobs (e.g. X.509 DER, raw key bytes) get
+  corrupted. Solenoid's `binary_round_trip_handles_non_utf8_bytes`
+  smoke test detects this and skips its full-range assertion
+  with a notice. Same caveat as KDE's `secretservicecompat` shim
+  documented in `docs/architecture/credentials.md`.
+
+- **Confirmation prompts.** With `ConfirmAccessItem=true` (the
+  default), KeePassXC pops a GUI dialog on every Secret Service
+  read. The daemon's startup doctor probe and reconciliation
+  pass would each trigger one. Set `ConfirmAccessItem=false` for
+  unattended daemon use.
+
+- **If you close KeePassXC, Secret Service goes away with it.**
+  The daemon's startup doctor probe will then fail. KeePassXC
+  must be running with the database unlocked for the daemon to
+  start.
+
+- **First-run with both providers.** If `gnome-keyring` is
+  installed and got auto-activated by systemd before you launched
+  KeePassXC, KeePassXC may not be able to claim the bus name. Kill
+  any running `gnome-keyring-daemon` first.
 
 ## Troubleshooting
 
@@ -191,6 +271,14 @@ at `/run/user/$UID`.
 keyring is locked. For GNOME Keyring, unlock it with the
 `gnome-keyring-daemon --unlock` invocation above. For KeePassXC,
 unlock the database in the GUI.
+
+**`solenoid-doctor probe` reports
+`Object does not exist at path "/org/freedesktop/secrets/collection/login"`.**
+A Secret Service implementation is on the bus but no `login`
+collection has been registered. The most common cause on a fresh
+WSL is running only `gnome-keyring-daemon --unlock` without the
+follow-up `--start --components=secrets,pkcs11,ssh`. Run both, in
+order, per the Path A first-run recipe.
 
 **Daemon refuses to start with
 `backend doctor probe failed`.** Same root causes as the doctor
