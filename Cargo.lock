@@ -2651,6 +2651,8 @@ version = "0.0.2"
 dependencies = [
  "landlock",
  "libc",
+ "prost",
+ "solenoid-proto",
 ]
 
 [[package]]
@@ -2807,6 +2809,7 @@ dependencies = [
  "solenoid-identity",
  "solenoid-ipc",
  "solenoid-proto",
+ "solenoid-sandbox",
  "solenoid-store",
  "solenoid-types",
  "tempfile",

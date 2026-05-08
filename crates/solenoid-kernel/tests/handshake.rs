@@ -56,6 +56,7 @@ impl Harness {
             audit,
             capabilities,
             broker,
+            None, // sandbox_supervisor: not needed for the handshake test
             "0.0.1-test",
         ));
 

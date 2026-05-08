@@ -41,6 +41,19 @@ path = "src/main.rs"
 # directly for the PR_GET_NO_NEW_PRIVS defense check before
 # applying landlock (kernel requires NNP to call restrict_self).
 
+# Phase 4 / 4.4c-1: --daemon protocol implementation.
+# - `prost` for length-prefixed frame encoding/decoding.
+# - `solenoid-proto` (path dep) for the wire types (ClientFrame,
+#   ServerFrame, SandboxControlFrame). prost-build runs in
+#   solenoid-proto's build.rs; this crate only consumes the
+#   generated code, so no build-time tooling lands here.
+# - std::thread + Arc<Mutex<UnixStream::try_clone>> handles the
+#   concurrent fork-exec workload without pulling tokio (binary
+#   size budget). The entrypoint reads inbound frames serially in
+#   the main thread; per-exec workers send outbound frames through
+#   a shared writer mutex.
 [dependencies]
 landlock = { workspace = true }
 libc = { workspace = true }
+prost = { workspace = true }
+solenoid-proto = { path = "../solenoid-proto" }

@@ -173,15 +173,21 @@ async fn main() -> anyhow::Result<()> {
          items written by other binaries (Always-Allow once per build)"
     );
 
+    // Compute the daemon's listen path here (before constructing
+    // the native-Linux backend) so the backend can record it for
+    // the bind-mount into every sandbox at
+    // `/run/solenoid/daemon.sock` (4.4c-1).
+    let uid = rustix::process::getuid().as_raw();
+    let socket_path = default_socket_path(uid);
+
     // Phase 4 / milestone 4.4a: native Linux sandbox backend.
-    // Constructed but not yet plumbed into the kernel — that
-    // happens in 4.4c when the IPC control-channel handshake (tag
-    // 50 in `ClientFrame`) lands. Holding the Arc keeps the
-    // backend alive across shutdown so any spawned supervisor
-    // tasks complete cleanly. On non-Linux daemons the backend
-    // is `None` and the macOS AVF backend in 4.5 fills the slot.
+    // Plumbed into the kernel as of 4.4c-1 via
+    // `Kernel::sandbox_supervisor` so the dispatch layer can hand
+    // accepted `SandboxControlHello` frames here for handshake
+    // completion. On non-Linux daemons the supervisor is `None`;
+    // the macOS AVF backend in 4.5 fills the slot.
     #[cfg(target_os = "linux")]
-    let _native_linux_backend = {
+    let native_linux_backend = {
         use solenoid_sandbox::SandboxStore;
         use solenoid_sandbox::attribution::Attribution;
         use solenoid_sandbox::backend::NativeLinuxBackend;
@@ -195,6 +201,7 @@ async fn main() -> anyhow::Result<()> {
             rootfs_path: rootfs_path(&state_dir),
             host_uid: rustix::process::getuid().as_raw(),
             host_gid: rustix::process::getgid().as_raw(),
+            daemon_socket_path: socket_path.clone(),
             store: sandbox_store,
             audit: audit.clone(),
             attribution,
@@ -212,16 +219,21 @@ async fn main() -> anyhow::Result<()> {
         backend
     };
 
+    #[cfg(target_os = "linux")]
+    let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> =
+        Some(native_linux_backend.clone());
+    #[cfg(not(target_os = "linux"))]
+    let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> = None;
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
         capabilities,
         broker,
+        sandbox_supervisor,
         env!("CARGO_PKG_VERSION"),
     ));
 
-    let uid = rustix::process::getuid().as_raw();
-    let socket_path = default_socket_path(uid);
     let discovery_path = state_dir.join("socket-path");
     let listener = Listener::bind(socket_path, discovery_path)
         .await

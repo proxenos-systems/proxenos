@@ -52,6 +52,16 @@ pub async fn handle_connection(
     };
     let (request_id, open_req) = match first.body {
         Some(proto::client_frame::Body::OpenSession(req)) => (first.request_id, req),
+        // 4.4c-1: a sandbox's `solenoid-agent-entrypoint --daemon`
+        // process opens a control channel with a SandboxControlHello
+        // as its first frame. Hand the connection off to the kernel's
+        // sandbox supervisor and return — the supervisor owns the
+        // connection from here.
+        Some(proto::client_frame::Body::SandboxControlHello(hello)) => {
+            crate::control::handle_control_connection(&kernel, conn, first.request_id, hello)
+                .await?;
+            return Ok(());
+        }
         _ => {
             send_error(
                 &mut conn,
@@ -342,6 +352,19 @@ async fn run_dispatch(
                     request_id,
                     error_codes::BAD_REQUEST,
                     "session already open",
+                )
+                .await?;
+            }
+            Some(proto::client_frame::Body::SandboxControlHello(_)) => {
+                // SandboxControlHello is only valid as the FIRST
+                // frame on a connection (handled in
+                // handle_connection's first-frame switch). Any
+                // subsequent appearance is a client error.
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "sandbox control hello is only valid as a first frame",
                 )
                 .await?;
             }

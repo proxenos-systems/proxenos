@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package solenoid.sandbox_control.v1;
+
+// Post-handshake messages exchanged between the daemon and the
+// `solenoid-agent-entrypoint` binary running as PID 1 inside a
+// native sandbox. The handshake (over the daemon's main socket
+// at tag 50 in `proto/ipc.proto`) hands the connection off to
+// this protocol; from then on, `ClientFrame`/`ServerFrame`
+// traffic stops on that connection.
+//
+// All frames are length-prefixed prost (4-byte big-endian length
+// + frame bytes), the same wire format the IPC layer uses on the
+// pre-handshake side.
+//
+// Tag numbers in `oneof body` are append-only forever; later
+// phases extend with new variants but never renumber.
+
+message SandboxControlFrame {
+  oneof body {
+    EntrypointHello entrypoint_hello = 1;
+    EntrypointReady entrypoint_ready = 2;
+    ExecRequest exec_request = 3;
+    ExecOutput exec_output = 4;
+    ExitFrame exit_frame = 5;
+    SignalRequest signal_request = 6;
+    ShutdownRequest shutdown_request = 7;
+  }
+}
+
+// Sent by the entrypoint immediately after the daemon's
+// `SandboxControlReady`. Carries entrypoint-side metadata the
+// daemon may want for diagnostics or version negotiation.
+message EntrypointHello {
+  // Semver of the entrypoint binary.
+  string entrypoint_version = 1;
+  // libc identifier reported by the build (e.g. "musl-1.2.x").
+  string libc = 2;
+}
+
+// Daemon's acknowledgement of EntrypointHello. After this, the
+// daemon may begin sending ExecRequest/SignalRequest/Shutdown.
+message EntrypointReady {}
+
+// Daemon → entrypoint: spawn a child process inside the sandbox.
+// `exec_id` is daemon-allocated and unique per (sandbox, request);
+// the entrypoint echoes it on every related ExecOutput / ExitFrame.
+//
+// `argv[0]` is the binary to execute; remaining `argv` entries are
+// arguments. `env` entries are `KEY=VALUE` strings. `working_dir`
+// is the cwd to chdir to before exec; empty means "/".
+//
+// `wall_time_ms = 0` disables the per-exec wall-clock timeout.
+// (Sandbox-lifetime wall-clock still applies independently.)
+message ExecRequest {
+  int64 exec_id = 1;
+  repeated string argv = 2;
+  repeated string env = 3;
+  string working_dir = 4;
+  uint64 wall_time_ms = 5;
+}
+
+// Entrypoint → daemon: a chunk of stdout or stderr from the
+// child identified by `exec_id`. Sent zero or more times before
+// the corresponding `ExitFrame`.
+message ExecOutput {
+  enum Stream {
+    STDOUT = 0;
+    STDERR = 1;
+  }
+  int64 exec_id = 1;
+  Stream stream = 2;
+  bytes chunk = 3;
+}
+
+// Entrypoint → daemon: child terminated. `exit_code = -1` and
+// `signal != 0` means "killed by signal"; `exit_code >= 0` and
+// `signal == 0` means "exited normally". Both nonzero is invalid
+// but tolerated (daemon-side log + treat as failure).
+message ExitFrame {
+  int64 exec_id = 1;
+  int32 exit_code = 2;
+  int32 signal = 3;
+}
+
+// Daemon → entrypoint: send `signal` to the child process
+// identified by `exec_id`. `exec_id = 0` signals the entrypoint
+// itself (which the entrypoint propagates to all its children).
+message SignalRequest {
+  int64 exec_id = 1;
+  int32 signal = 2;
+}
+
+// Daemon → entrypoint: graceful shutdown. The entrypoint reaps
+// any active children (sending SIGTERM, then SIGKILL after a
+// brief grace), closes the socket, and exits 0.
+message ShutdownRequest {}

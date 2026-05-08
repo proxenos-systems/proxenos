@@ -11,6 +11,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod control;
 mod dispatch;
 mod error;
 pub mod error_codes;
@@ -22,6 +23,7 @@ use solenoid_audit::AuditLog;
 use solenoid_capabilities::CapabilityEngine;
 use solenoid_credentials::Broker;
 use solenoid_identity::IdentityStore;
+use solenoid_sandbox::supervisor::SandboxSupervisor;
 use std::sync::Arc;
 
 /// Shared state for every per-connection task.
@@ -44,6 +46,12 @@ pub struct Kernel {
     /// consumer yet — the orchestration-layer addendum's
     /// "additive-not-refactor" forward-compat rule.
     pub broker: Arc<dyn Broker>,
+    /// Sandbox supervisor (Phase 4 / 4.4c-1 onward). `None` on
+    /// platforms without a native sandbox backend (currently
+    /// macOS, where 4.5 will land AVF). The dispatch layer's
+    /// first-frame branch hands `SandboxControlHello` connections
+    /// here for nonce verification + handshake completion.
+    pub sandbox_supervisor: Option<Arc<dyn SandboxSupervisor>>,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
 }
@@ -55,6 +63,7 @@ impl Kernel {
         audit: Arc<dyn AuditLog>,
         capabilities: Arc<dyn CapabilityEngine>,
         broker: Arc<dyn Broker>,
+        sandbox_supervisor: Option<Arc<dyn SandboxSupervisor>>,
         daemon_version: &'static str,
     ) -> Self {
         Self {
@@ -62,6 +71,7 @@ impl Kernel {
             audit,
             capabilities,
             broker,
+            sandbox_supervisor,
             daemon_version,
         }
     }

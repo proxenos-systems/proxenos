@@ -23,6 +23,8 @@
 //! backend.
 
 #[cfg(target_os = "linux")]
+pub mod control_channel;
+#[cfg(target_os = "linux")]
 pub mod kernel_features;
 #[cfg(target_os = "linux")]
 pub mod landlock;

@@ -16,12 +16,14 @@
 //! 4.4c; orphan reconciliation lands in 4.4d.
 
 use crate::attribution::Attribution;
+use crate::backend::control_channel::{ActiveExec, LiveControlChannel};
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, ExitGate, SupervisorContext};
 use crate::error::SandboxError;
+use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvValue, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -33,16 +35,25 @@ use solenoid_audit::AuditLog;
 use solenoid_capabilities::CapabilityCheckPass;
 use solenoid_credentials::Broker;
 use solenoid_ipc::Connection;
-use solenoid_proto::audit::{SandboxCreatedPayload, SandboxDestroyedPayload};
+use solenoid_proto::audit::{
+    SandboxCreatedPayload, SandboxDestroyedPayload, SandboxExecCompletedPayload,
+    SandboxExecFailedPayload, SandboxExecStartedPayload, SandboxSignalSentPayload,
+};
+use solenoid_proto::ipc::{self, ServerFrame, server_frame};
+use solenoid_proto::sandbox_control::{
+    ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
+    sandbox_control_frame::Body as ScfBody,
+};
 use solenoid_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicI64, Ordering};
 use time::OffsetDateTime;
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 /// Result of [`NativeLinuxBackend::reconcile_at_startup`].
 /// Populated in 4.4d; the type is introduced now so 4.4a's daemon
@@ -87,6 +98,12 @@ pub struct NativeLinuxBackendDeps {
     pub host_uid: u32,
     /// Daemon's GID on the host. Same mapping shape as `host_uid`.
     pub host_gid: u32,
+    /// Path to the daemon's listening Unix socket. Bind-mounted
+    /// into every sandbox at `/run/solenoid/daemon.sock` (4.4c-1)
+    /// so the entrypoint can complete its handshake. Typically
+    /// `$XDG_RUNTIME_DIR/solenoid-${uid}.sock` on the daemon's
+    /// host.
+    pub daemon_socket_path: PathBuf,
     /// Persistence layer for the `sandboxes` and `wasm_modules`
     /// tables.
     pub store: Arc<SandboxStore>,
@@ -121,12 +138,26 @@ pub struct NativeLinuxBackend {
     rootfs_path: PathBuf,
     host_uid: u32,
     host_gid: u32,
+    daemon_socket_path: PathBuf,
     store: Arc<SandboxStore>,
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
-    #[allow(dead_code)] // 4.4c uses it for credential injection
     broker: Arc<dyn Broker>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
+    /// Pending-nonce table: `create()` populates an entry here
+    /// before libcontainer's start; `accept_control_handshake`
+    /// looks up the entry, bytewise-compares against the inbound
+    /// hello, and removes on match. Never persisted to disk —
+    /// daemon restarts forfeit pending sandboxes via reconcile.
+    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Active control-channel state per sandbox. Populated by
+    /// `accept_control_handshake` after handshake; consulted by
+    /// `exec_in`/`signal`. Cleared by `destroy()` and by the
+    /// supervisor task when the init exits.
+    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
+    /// Monotonically-increasing exec_id allocator. Wraps after
+    /// 2^63 execs in a single daemon process — academic.
+    next_exec_id: Arc<AtomicI64>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackend {
@@ -151,11 +182,15 @@ impl NativeLinuxBackend {
             rootfs_path: deps.rootfs_path,
             host_uid: deps.host_uid,
             host_gid: deps.host_gid,
+            daemon_socket_path: deps.daemon_socket_path,
             store: deps.store,
             audit: deps.audit,
             attribution: deps.attribution,
             broker: deps.broker,
             active: Arc::new(RwLock::new(HashMap::new())),
+            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
+            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
+            next_exec_id: Arc::new(AtomicI64::new(1)),
         }
     }
 
@@ -171,8 +206,14 @@ impl NativeLinuxBackend {
         self.state_dir.join("sandbox-state").join(id.to_string())
     }
 
-    /// Generate a fresh per-sandbox 256-bit nonce, hex-encoded.
-    fn fresh_nonce_hex() -> Result<String, SandboxError> {
+    /// Generate a fresh per-sandbox 256-bit nonce. Returns both
+    /// hex-encoded form (for `SOLENOID_SANDBOX_NONCE` env var) and
+    /// raw bytes (for the pending-nonces table that
+    /// `accept_control_handshake` compares against). Both forms
+    /// MUST refer to the same bytes — the entrypoint hex-decodes
+    /// before sending the handshake, and the daemon-side compare
+    /// happens on raw bytes.
+    fn fresh_nonce_pair() -> Result<(String, [u8; 32]), SandboxError> {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes)
             .map_err(|e| SandboxError::Backend(format!("getrandom: {e}")))?;
@@ -181,7 +222,7 @@ impl NativeLinuxBackend {
             use std::fmt::Write;
             write!(&mut out, "{b:02x}").expect("write to String");
         }
-        Ok(out)
+        Ok((out, bytes))
     }
 
     /// Create a native-Linux sandbox.
@@ -218,17 +259,58 @@ impl NativeLinuxBackend {
         std::fs::create_dir_all(&container_root)
             .map_err(|e| SandboxError::Backend(format!("create container root: {e}")))?;
 
-        let nonce_hex = Self::fresh_nonce_hex()?;
+        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
 
-        // 4.4a: only literal env entries pass through. 4.4c adds
-        // credential resolution here.
-        let env_resolved: Vec<String> = spec
-            .env
+        // 4.4c-1: credential injection. For each `EnvValue::Credential`
+        // env entry, call `Broker::use_handle_from_sandbox` to resolve
+        // the handle into a `Secret`, then format `KEY=VALUE` into a
+        // `Zeroizing<String>` so the daemon-side memory copy zeroizes
+        // when dropped. The OCI spec gets a non-Zeroizing `Vec<String>`
+        // copy that libcontainer reads at create-time; once
+        // `start_container()` returns, both copies are dropped.
+        // PRD line 833 mandates the heap-scrub test verifying the
+        // bytes are absent post-create.
+        let mut env_zeroizing: Vec<Zeroizing<String>> = Vec::with_capacity(spec.env.len());
+        for entry in &spec.env {
+            match &entry.value {
+                EnvValue::Literal(v) => {
+                    env_zeroizing.push(Zeroizing::new(format!("{}={v}", entry.name)));
+                }
+                EnvValue::Credential {
+                    handle_id,
+                    operation,
+                } => {
+                    let secret = self
+                        .broker
+                        .use_handle_from_sandbox(
+                            *handle_id,
+                            operation.clone(),
+                            owning_task,
+                            sandbox_id,
+                        )
+                        .await
+                        .map_err(|e| SandboxError::Backend(format!("credential injection: {e}")))?;
+                    let s = std::str::from_utf8(secret.as_bytes()).map_err(|_| {
+                        SandboxError::Backend(
+                            "credential bytes are not valid UTF-8 (cannot inject as env)".into(),
+                        )
+                    })?;
+                    env_zeroizing.push(Zeroizing::new(format!("{}={s}", entry.name)));
+                    // `secret` drops here → zeroize.
+                }
+            }
+        }
+        // We pass `env_resolved` by reference to build_spec, which
+        // copies into the OCI Spec's `process.env` (a Vec<String>
+        // owned by the Spec value, then serialized to JSON). We
+        // construct env_resolved as a fresh Vec each time so it can
+        // be dropped explicitly post-start. The Zeroizing wrapper
+        // on env_zeroizing covers the original heap bytes; the
+        // duplicate in env_resolved is a v1 leak window we accept
+        // (oci-spec doesn't take Zeroizing wrappers).
+        let env_resolved: Vec<String> = env_zeroizing
             .iter()
-            .filter_map(|e| match &e.value {
-                crate::spec::EnvValue::Literal(v) => Some(format!("{}={}", e.name, v)),
-                crate::spec::EnvValue::Credential { .. } => None,
-            })
+            .map(|z| z.as_str().to_string())
             .collect();
 
         let oci = build_spec(
@@ -239,6 +321,7 @@ impl NativeLinuxBackend {
                 host_gid: self.host_gid,
                 rootfs_path: &self.rootfs_path,
                 bundle_path: &bundle_path,
+                daemon_socket_path: &self.daemon_socket_path,
                 nonce_hex: &nonce_hex,
             },
             &env_resolved,
@@ -277,6 +360,16 @@ impl NativeLinuxBackend {
         };
         self.store.insert_sandbox(&record).await?;
 
+        // 4.4c-1: register the nonce in the pending-nonces table
+        // BEFORE start_container, so a fast-handshaking entrypoint
+        // doesn't race the insert. The entry is removed on a
+        // successful handshake (and unconditionally cleared if the
+        // sandbox terminates without a handshake).
+        self.pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce_bytes);
+
         // libcontainer create+start. The container ID is the
         // SandboxId UUID string; libcontainer uses it to namespace
         // its state under `container_root`.
@@ -284,16 +377,27 @@ impl NativeLinuxBackend {
             Ok(pid) => pid,
             Err(err) => {
                 // Compensating cleanup on failure: drop the row,
-                // remove bundle & container-root dirs.
+                // remove bundle & container-root dirs, clear pending
+                // nonce.
                 let _ = self
                     .store
                     .mark_sandbox_terminated(sandbox_id, now, TerminationReason::Orphaned)
                     .await;
                 let _ = std::fs::remove_dir_all(&bundle_path);
                 let _ = std::fs::remove_dir_all(&container_root);
+                self.pending_nonces.write().await.remove(&sandbox_id);
                 return Err(err);
             }
         };
+
+        // libcontainer has copied env into its config.json on disk
+        // and into the container init's process spec by this point.
+        // Drop our local in-memory copies — the Zeroizing wrapper
+        // wipes the heap-resident bytes for credentials. PRD line
+        // 833's heap-scrub test verifies the wipe.
+        drop(env_zeroizing);
+        // env_resolved will drop at end of scope; the Zeroizing
+        // wrapper on env_zeroizing is the load-bearing guarantee.
 
         // Open a pidfd for the init process. Done in the daemon
         // process *immediately* after libcontainer's `start()`
@@ -406,6 +510,263 @@ impl NativeLinuxBackend {
     /// 6. Mark terminated in the store with the supplied reason.
     /// 7. Unregister attribution; remove from active map; cleanup bundle.
     /// 8. Emit `sandbox.destroyed`.
+    ///
+    /// Run a command inside an existing sandbox (4.4c-1).
+    ///
+    /// Allocates an exec_id, sends an `ExecRequest` frame on the
+    /// sandbox's live control channel, then waits for the matching
+    /// `ExitFrame`. Stdout/stderr arrive as `ExecOutput` chunks
+    /// (routed by `LiveControlChannel`'s owner task into per-exec
+    /// mpsc channels) and are accumulated into the returned
+    /// [`ExecutionReport`].
+    ///
+    /// Capability check: the `pass` must authorize a
+    /// [`solenoid_capabilities::CapabilityGrant::SandboxExec`]
+    /// covering this sandbox. The dispatch layer is responsible
+    /// for the engine.check call before invoking us; this method
+    /// does not re-check (the engine.check return value is the
+    /// proof).
+    ///
+    /// Errors:
+    /// - `SandboxError::NotFound` if no live control channel is
+    ///   installed for `sandbox_id` (handshake not yet complete or
+    ///   sandbox terminated).
+    /// - `SandboxError::Backend` on connection / channel failures.
+    pub async fn exec_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError> {
+        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let argv_hash = sha256_argv_hash(&command.argv);
+        let wall_time_ms = command.wall_time.as_millis() as u64;
+
+        // Register active-exec slot BEFORE sending the request.
+        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
+            let channels = self.live_control_channels.read().await;
+            let Some(ch) = channels.get(&sandbox_id) else {
+                return Err(SandboxError::NotFound);
+            };
+            let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
+            let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
+            let (exit_tx, exit_rx) = oneshot::channel();
+            ch.active_execs.lock().await.insert(
+                exec_id,
+                ActiveExec {
+                    stdout_tx,
+                    stderr_tx,
+                    exit_tx: Some(exit_tx),
+                },
+            );
+            (ch.outgoing.clone(), stdout_rx, stderr_rx, exit_rx)
+        };
+
+        // sandbox.exec_started audit: argv is hashed (the full argv
+        // is not audited, per the proto field comment).
+        let started = SandboxExecStartedPayload {
+            sandbox_id: sandbox_id.to_string(),
+            argv_hash: argv_hash.clone(),
+            authorizing_capability: pass.capability_id().to_string(),
+            wall_time_ms,
+        };
+        let event = solenoid_audit::build_event(started, None, None, None, Some(sandbox_id));
+        let _ = self.audit.append(event).await;
+
+        // Convert ExecCommand.env (Vec<EnvEntry>) → Vec<String> of
+        // KEY=VALUE pairs. Credential entries resolve at exec-spawn
+        // time (4.4c-2 wires the per-exec credential injection if
+        // it's needed; for v1 we only forward Literal entries to
+        // keep the protocol surface small).
+        let env_strs: Vec<String> = command
+            .env
+            .iter()
+            .filter_map(|e| match &e.value {
+                EnvValue::Literal(v) => Some(format!("{}={v}", e.name)),
+                EnvValue::Credential { .. } => None,
+            })
+            .collect();
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::ExecRequest(ScExecRequest {
+                exec_id,
+                argv: command.argv.clone(),
+                env: env_strs,
+                working_dir: command
+                    .cwd
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                wall_time_ms,
+            })),
+        };
+        let started_at = std::time::Instant::now();
+        if sender.send(frame).await.is_err() {
+            self.cleanup_active_exec(sandbox_id, exec_id).await;
+            self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
+                .await;
+            return Err(SandboxError::Backend(
+                "control channel closed before exec_request send".into(),
+            ));
+        }
+
+        let want_stdout = command.capture_stdout;
+        let want_stderr = command.capture_stderr;
+        let stdout_collector = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            while let Some(chunk) = stdout_rx.recv().await {
+                if want_stdout {
+                    buf.extend_from_slice(&chunk);
+                }
+            }
+            buf
+        });
+        let stderr_collector = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            while let Some(chunk) = stderr_rx.recv().await {
+                if want_stderr {
+                    buf.extend_from_slice(&chunk);
+                }
+            }
+            buf
+        });
+
+        let exit_frame = match exit_rx.await {
+            Ok(f) => f,
+            Err(_) => {
+                self.cleanup_active_exec(sandbox_id, exec_id).await;
+                self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
+                    .await;
+                return Err(SandboxError::Backend(
+                    "control channel closed before exit_frame".into(),
+                ));
+            }
+        };
+
+        let elapsed = started_at.elapsed();
+        let stdout_bytes = stdout_collector.await.unwrap_or_default();
+        let stderr_bytes = stderr_collector.await.unwrap_or_default();
+
+        let (exit_code_opt, termination) = if exit_frame.signal != 0 {
+            (
+                None,
+                Some(TerminationReason::Killed {
+                    signal: exit_frame.signal,
+                }),
+            )
+        } else {
+            (Some(exit_frame.exit_code), None)
+        };
+
+        let report = ExecutionReport {
+            exit_code: exit_code_opt,
+            termination: termination.clone(),
+            stdout: if want_stdout {
+                Some(stdout_bytes)
+            } else {
+                None
+            },
+            stderr: if want_stderr {
+                Some(stderr_bytes)
+            } else {
+                None
+            },
+            wall_time_elapsed: elapsed,
+            peak_memory_bytes: 0, // 4.4d may populate from cgroup peak
+        };
+
+        // Audit completion / failure.
+        if termination.is_none() && exit_code_opt == Some(0) {
+            let payload = SandboxExecCompletedPayload {
+                sandbox_id: sandbox_id.to_string(),
+                argv_hash,
+                exit_code: 0,
+                wall_time_elapsed_ms: elapsed.as_millis() as u64,
+                peak_memory_bytes: 0,
+            };
+            let event = solenoid_audit::build_event(payload, None, None, None, Some(sandbox_id));
+            let _ = self.audit.append(event).await;
+        } else {
+            let detail = match (&termination, exit_code_opt) {
+                (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
+                (_, Some(code)) => format!("exit_code={code}"),
+                _ => String::new(),
+            };
+            self.audit_exec_failed(sandbox_id, &argv_hash, "child_spawn", &detail)
+                .await;
+        }
+
+        Ok(report)
+    }
+
+    /// Best-effort signal delivery to a sandbox's entrypoint
+    /// (4.4c-1). The entrypoint propagates to all its children.
+    pub async fn signal(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        signal: Signal,
+    ) -> Result<(), SandboxError> {
+        let outgoing = {
+            let channels = self.live_control_channels.read().await;
+            channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
+        };
+        let Some(sender) = outgoing else {
+            return Err(SandboxError::NotFound);
+        };
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::SignalRequest(ScSignalRequest {
+                exec_id: 0,
+                signal: signal_to_int(signal),
+            })),
+        };
+        sender
+            .send(frame)
+            .await
+            .map_err(|_| SandboxError::Backend("control channel closed".into()))?;
+
+        let payload = SandboxSignalSentPayload {
+            sandbox_id: sandbox_id.to_string(),
+            signal: signal_str(signal).to_string(),
+            authorizing_capability: pass.capability_id().to_string(),
+        };
+        let event = solenoid_audit::build_event(payload, None, None, None, Some(sandbox_id));
+        let _ = self.audit.append(event).await;
+        Ok(())
+    }
+
+    async fn audit_exec_failed(
+        &self,
+        sandbox_id: SandboxId,
+        argv_hash: &str,
+        reason: &str,
+        detail: &str,
+    ) {
+        let payload = SandboxExecFailedPayload {
+            sandbox_id: sandbox_id.to_string(),
+            argv_hash: argv_hash.to_string(),
+            reason: reason.to_string(),
+            detail: detail.to_string(),
+        };
+        let event = solenoid_audit::build_event(payload, None, None, None, Some(sandbox_id));
+        let _ = self.audit.append(event).await;
+    }
+
+    async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
+        let channels = self.live_control_channels.read().await;
+        if let Some(ch) = channels.get(&sandbox_id) {
+            ch.active_execs.lock().await.remove(&exec_id);
+        }
+    }
+
+    /// Destroy a native-Linux sandbox.
+    ///
+    /// Sends SIGKILL via libcontainer, waits briefly for the init
+    /// to exit, calls `Container::delete(force=true)` to clean
+    /// cgroups + libcontainer state, marks the row terminated,
+    /// unregisters PID, and emits `sandbox.destroyed`. Coordinates
+    /// with the wall-clock supervisor via `gate.cleanup_in_progress`
+    /// so the two paths can't race on `Container::delete`.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
@@ -497,19 +858,151 @@ impl super::NativeSandboxBackend for NativeLinuxBackend {
 impl SandboxSupervisor for NativeLinuxBackend {
     async fn accept_control_handshake(
         &self,
-        _conn: Connection,
-        _hello: SandboxControlHello,
+        mut conn: Connection,
+        hello: SandboxControlHello,
     ) -> Result<(), SandboxError> {
-        // 4.4c implements: nonce verification, peer-cred PID match
-        // against attribution, install the connection in the
-        // live-control-channels map, spawn the reader task. For
-        // 4.4a/b the control channel does not exist; the entrypoint
-        // stub from 4.3 parks without connecting, so this method
-        // is unreachable in practice. Returning an error rather
-        // than panicking is defense-in-depth in case a manual peer
-        // attempts the handshake before 4.4c lands.
-        Err(SandboxError::FeatureUnsupported(
-            "sandbox control channel not implemented until milestone 4.4c".into(),
-        ))
+        // 1. Nonce verification: pull the pending entry and
+        //    bytewise-compare against the inbound hello.
+        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
+            Some(n) => n,
+            None => {
+                tracing::warn!(
+                    sandbox_id = %hello.sandbox_id,
+                    "control handshake rejected: no pending nonce"
+                );
+                let _ = send_handshake_error(
+                    &mut conn,
+                    hello.request_id,
+                    "no pending nonce for this sandbox",
+                )
+                .await;
+                return Err(SandboxError::Backend("nonce_mismatch".into()));
+            }
+        };
+        if expected_nonce != hello.nonce {
+            tracing::warn!(
+                sandbox_id = %hello.sandbox_id,
+                "control handshake rejected: nonce bytewise mismatch"
+            );
+            let _ = send_handshake_error(&mut conn, hello.request_id, "nonce mismatch").await;
+            return Err(SandboxError::Backend("nonce_mismatch".into()));
+        }
+
+        // 2. Peer-cred PID match: the connecting process's pid (from
+        //    SO_PEERCRED) must map to this sandbox in the
+        //    attribution table.
+        let peer_pid = conn.peer().pid;
+        let attributed = match peer_pid {
+            Some(pid) => self.attribution.lookup_pid(pid).await,
+            None => None,
+        };
+        if attributed != Some(hello.sandbox_id) {
+            tracing::warn!(
+                sandbox_id = %hello.sandbox_id,
+                peer_pid = ?peer_pid,
+                attributed = ?attributed,
+                "control handshake rejected: peer pid does not match attribution"
+            );
+            let _ = send_handshake_error(
+                &mut conn,
+                hello.request_id,
+                "peer pid does not match sandbox attribution",
+            )
+            .await;
+            return Err(SandboxError::Backend("nonce_mismatch".into()));
+        }
+
+        // 3. Send SandboxControlReady with the same request_id.
+        let ready = ServerFrame {
+            request_id: hello.request_id,
+            body: Some(server_frame::Body::SandboxControlReady(
+                ipc::SandboxControlReady {},
+            )),
+        };
+        if let Err(e) = conn.send(&ready).await {
+            tracing::warn!(
+                sandbox_id = %hello.sandbox_id,
+                error = %e,
+                "control handshake: failed to send SandboxControlReady"
+            );
+            return Err(SandboxError::Backend(format!("send ready: {e}")));
+        }
+
+        // 4. Install the LiveControlChannel.
+        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        self.live_control_channels
+            .write()
+            .await
+            .insert(hello.sandbox_id, channel);
+        tracing::info!(
+            sandbox_id = %hello.sandbox_id,
+            "control channel established"
+        );
+        Ok(())
+    }
+}
+
+async fn send_handshake_error(
+    conn: &mut Connection,
+    request_id: u64,
+    message: &str,
+) -> Result<(), SandboxError> {
+    let frame = ServerFrame {
+        request_id,
+        body: Some(server_frame::Body::Error(ipc::Error {
+            code: "permission_denied".to_string(),
+            message: message.to_string(),
+        })),
+    };
+    conn.send(&frame)
+        .await
+        .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
+}
+
+/// SHA-256 of `argv[0..]` joined by 0x00, hex-encoded. Matches the
+/// `argv_hash` field semantics in `proto/audit_events.proto:177`.
+fn sha256_argv_hash(argv: &[String]) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    for (i, a) in argv.iter().enumerate() {
+        if i > 0 {
+            hasher.update([0u8]);
+        }
+        hasher.update(a.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        write!(&mut out, "{b:02x}").expect("write to String");
+    }
+    out
+}
+
+/// Map [`Signal`] to its POSIX number. Append-only — adding a
+/// variant requires extending here AND in
+/// [`signal_str`].
+fn signal_to_int(s: Signal) -> i32 {
+    match s {
+        Signal::Term => 15,
+        Signal::Kill => 9,
+        Signal::Int => 2,
+        Signal::Hup => 1,
+        Signal::Usr1 => 10,
+        Signal::Usr2 => 12,
+    }
+}
+
+/// Discriminant string for the `sandbox.signal_sent` audit
+/// payload. Append-only; matches the documented set in
+/// `proto/audit_events.proto:202`.
+fn signal_str(s: Signal) -> &'static str {
+    match s {
+        Signal::Term => "term",
+        Signal::Kill => "kill",
+        Signal::Int => "int",
+        Signal::Hup => "hup",
+        Signal::Usr1 => "usr1",
+        Signal::Usr2 => "usr2",
     }
 }

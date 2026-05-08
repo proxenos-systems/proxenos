@@ -47,6 +47,10 @@ pub struct SandboxControlHello {
     /// 256-bit per-sandbox nonce; the supervisor matches it against
     /// its pending-sandbox table to confirm authenticity.
     pub nonce: [u8; 32],
+    /// Request id from the inbound `ClientFrame`; echoed in the
+    /// `SandboxControlReady` (or error) response frame so the
+    /// entrypoint side can correlate. Daemon-internal book-keeping.
+    pub request_id: u64,
 }
 
 /// Hands sandbox-originating IPC connections off to the backend.

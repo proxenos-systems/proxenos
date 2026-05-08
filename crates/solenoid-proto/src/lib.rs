@@ -40,3 +40,12 @@ pub mod capabilities {
 pub mod sandbox {
     include!(concat!(env!("OUT_DIR"), "/solenoid.sandbox.v1.rs"));
 }
+
+/// Sandbox control-channel post-handshake messages exchanged
+/// between the daemon and `solenoid-agent-entrypoint`. The
+/// pre-handshake `SandboxControlHello`/`Ready` types live in
+/// [`crate::ipc`] (tag 50). See `proto/sandbox_control.proto`.
+#[allow(missing_docs)]
+pub mod sandbox_control {
+    include!(concat!(env!("OUT_DIR"), "/solenoid.sandbox_control.v1.rs"));
+}

@@ -50,10 +50,14 @@ pub struct BuildContext<'a> {
     /// `${state_dir}/sandboxes/<id>` — bundle path; the spec is
     /// serialized to `<bundle>/config.json`.
     pub bundle_path: &'a Path,
+    /// Path to the daemon's listening Unix socket on the host.
+    /// Bind-mounted into the sandbox at `/run/solenoid/daemon.sock`
+    /// so the entrypoint's control-channel handshake (4.4c-1) can
+    /// reach the daemon.
+    pub daemon_socket_path: &'a Path,
     /// 32 hex bytes (64 chars) injected as `SOLENOID_SANDBOX_NONCE`
     /// in `process.env`. The entrypoint reads this on
-    /// `--daemon` startup; 4.4c implements the use, 4.4a sets the
-    /// var unconditionally so the spec shape stays stable.
+    /// `--daemon` startup; 4.4c-1 verifies it during the handshake.
     pub nonce_hex: &'a str,
 }
 
@@ -93,7 +97,7 @@ pub fn build_spec(
 
     let process = build_process(spec, &ctx, &env_with_landlock)?;
     let root = build_root(ctx.rootfs_path)?;
-    let mounts = build_mounts(spec)?;
+    let mounts = build_mounts(spec, ctx.daemon_socket_path)?;
     let linux = build_linux(spec, &ctx)?;
 
     SpecBuilder::default()
@@ -184,8 +188,12 @@ fn build_root(rootfs: &Path) -> Result<Root, SandboxError> {
 
 /// Mounts: the standard Linux container set (/proc, /sys, /dev,
 /// /tmp tmpfs) plus user-supplied mounts from `spec.mounts`. The
-/// daemon-socket bind-mount lands in 4.4c.
-fn build_mounts(spec: &SandboxSpec) -> Result<Vec<OciMount>, SandboxError> {
+/// daemon-socket bind-mount (4.4c-1) is emitted by
+/// [`translate_mount`] when it sees [`SbMount::DaemonSocket`].
+fn build_mounts(
+    spec: &SandboxSpec,
+    daemon_socket_path: &Path,
+) -> Result<Vec<OciMount>, SandboxError> {
     let mut mounts: Vec<OciMount> = vec![
         simple_mount("/proc", "proc", "proc", &["nosuid", "noexec", "nodev"])?,
         simple_mount(
@@ -201,10 +209,21 @@ fn build_mounts(spec: &SandboxSpec) -> Result<Vec<OciMount>, SandboxError> {
             &["nosuid", "strictatime", "mode=755", "size=65536k"],
         )?,
         simple_mount("/tmp", "tmpfs", "tmpfs", &["nosuid", "nodev", "mode=1777"])?,
+        // `/run/solenoid` parent tmpfs MUST exist before the
+        // daemon-socket bind-mount drops a file inside it. Mount
+        // it unconditionally — even sandboxes without a
+        // `Mount::DaemonSocket` entry get the empty directory, so
+        // the path shape is stable.
+        simple_mount(
+            "/run/solenoid",
+            "tmpfs",
+            "tmpfs",
+            &["nosuid", "nodev", "mode=755", "size=4k"],
+        )?,
     ];
 
     for m in &spec.mounts {
-        mounts.push(translate_mount(m)?);
+        mounts.push(translate_mount(m, daemon_socket_path)?);
     }
 
     Ok(mounts)
@@ -225,7 +244,7 @@ fn simple_mount(
         .map_err(|e| SandboxError::Backend(format!("mount {destination}: {e}")))
 }
 
-fn translate_mount(m: &SbMount) -> Result<OciMount, SandboxError> {
+fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, SandboxError> {
     match m {
         SbMount::Bind {
             host,
@@ -259,27 +278,22 @@ fn translate_mount(m: &SbMount) -> Result<OciMount, SandboxError> {
                 .map_err(|e| SandboxError::Backend(format!("tmpfs mount {}: {e}", guest.display())))
         }
         SbMount::DaemonSocket => {
-            // 4.4c lands the bind-mount of the daemon socket into the
-            // sandbox at `/run/solenoid/daemon.sock`. For 4.4a we
-            // accept the variant in the spec but do not emit a
-            // mount; the test sandboxes don't run the entrypoint's
-            // `--daemon` mode and don't need the socket.
-            //
-            // Returning an empty placeholder keeps the spec valid;
-            // we shape it as a tmpfs for `/run/solenoid` so the
-            // entrypoint can find the directory if it does try.
+            // 4.4c-1: bind-mount the daemon's host socket at the
+            // canonical sandbox-internal path. The parent tmpfs at
+            // `/run/solenoid` is set up by `build_mounts` above, so
+            // the bind target dentry has a place to land.
             MountBuilder::default()
-                .destination(PathBuf::from("/run/solenoid"))
-                .source(PathBuf::from("tmpfs"))
-                .typ("tmpfs".to_string())
+                .destination(PathBuf::from("/run/solenoid/daemon.sock"))
+                .source(daemon_socket_path.to_path_buf())
+                .typ("bind".to_string())
                 .options(
-                    ["nosuid", "nodev", "mode=755", "size=4k"]
+                    ["bind", "rprivate", "rw"]
                         .iter()
                         .map(|s| s.to_string())
                         .collect::<Vec<_>>(),
                 )
                 .build()
-                .map_err(|e| SandboxError::Backend(format!("daemon socket placeholder: {e}")))
+                .map_err(|e| SandboxError::Backend(format!("daemon socket bind-mount: {e}")))
         }
     }
 }
@@ -479,6 +493,7 @@ mod tests {
             host_gid: 1000,
             rootfs_path: rootfs,
             bundle_path: bundle,
+            daemon_socket_path: Path::new("/var/run/solenoid-test.sock"),
             nonce_hex: nonce,
         }
     }

@@ -22,6 +22,11 @@ message ClientFrame {
     IssueHandleRequest issue_handle = 34;
     RevokeHandleRequest revoke_handle = 35;
     GetCredentialMetadataRequest get_credential_metadata = 36;
+    // Phase 4 / 4.4c: sandbox control-channel handshake. The
+    // `solenoid-agent-entrypoint` binary inside a sandbox sends
+    // this as its first frame on the bind-mounted daemon socket.
+    // Tag 50 is reserved permanently; do not renumber.
+    SandboxControlHello sandbox_control_hello = 50;
   }
 }
 
@@ -45,6 +50,7 @@ message ServerFrame {
     IssueHandleResponse issue_handle = 34;
     RevokeHandleResponse revoke_handle = 35;
     GetCredentialMetadataResponse get_credential_metadata = 36;
+    SandboxControlReady sandbox_control_ready = 50;
     Error error = 100;
     Event event = 101;
   }
@@ -297,3 +303,30 @@ message RevokeHandleRequest {
   string reason = 2;
 }
 message RevokeHandleResponse {}
+
+// =============================================================================
+// Phase 4 / 4.4c: sandbox control-channel handshake
+// =============================================================================
+
+// Sent by `solenoid-agent-entrypoint` as the first frame on a fresh
+// connection to the bind-mounted daemon socket. The daemon verifies
+// the nonce against the per-sandbox table populated by
+// `NativeLinuxBackend::create`, and verifies the connection's
+// peer-cred PID maps to the same sandbox via the attribution
+// table. On success, the daemon responds with `SandboxControlReady`
+// and switches the connection to the post-handshake
+// `SandboxControlFrame` protocol (in `proto/sandbox_control.proto`).
+//
+// `sandbox_id_bytes` is the 16-byte UUID; `nonce` is 32 bytes from
+// `getrandom` injected as `SOLENOID_SANDBOX_NONCE` env var at
+// create-time. The daemon NEVER persists the nonce — a daemon
+// crash mid-sandbox lets reconciliation tear the orphan down.
+message SandboxControlHello {
+  bytes sandbox_id_bytes = 1;
+  bytes nonce = 2;
+}
+
+// Sent by the daemon after a successful handshake. Empty in v1; an
+// `error` string slot is reserved by the absence of additional
+// fields here for v2.
+message SandboxControlReady {}
