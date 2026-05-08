@@ -7,14 +7,32 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Phase 3 closed.** All twelve milestones shipped: ten macOS-side
-(3.1–3.10), one Linux-native (3.11, against KDE
-`secretservicecompat` on Aurora), one WSL (3.12, against both
-GNOME Keyring 46.1 and KeePassXC 2.7.6 on Ubuntu 24.04). Phase 4
-(sandboxing substrate) is next; not started.
+**Phase 4.1–4.4 shipped.** Native-Linux sandbox backend ships:
+create/destroy/supervise via `libcontainer = "=0.6.0"` over
+cgroup v2 + user namespaces; allow-list seccomp profile;
+landlock RO+RW path partitioning applied from the entrypoint;
+pidfd-based supervisor with wall-clock enforcement and OOM
+detection; control-channel handshake at IPC ClientFrame tag 50;
+`exec_in`/`signal` over a length-prefixed prost protocol on the
+bind-mounted daemon socket; credential injection via
+`Broker::use_handle_from_sandbox` (with documented v1
+zeroization gap); static-pie musl entrypoint at 873 KB;
+standalone seccomp-probe test fixture for runtime security-
+boundary tests; PID-based orphan reconciliation at daemon
+startup. New audit kinds: 9 sandbox.* (created, create_failed,
+exec_started, exec_completed, exec_failed, signal_sent,
+destroyed, unexpected_termination, orphan_reconciled),
+bringing the registered total to **25** (was 16 at Phase 3
+close). **Phase 3 closed** earlier (all twelve 3.1–3.12
+milestones shipped: ten macOS-side, 3.11 Linux against KDE
+`secretservicecompat`, 3.12 WSL against GNOME Keyring 46.1 +
+KeePassXC 2.7.6). Phase 4.5–4.10 (macOS AVF backend, WASM
+backend, registry composition, IPC RPCs at tags 40–49,
+orchestration glue, phase close) remain.
 
-Workspace version: **0.0.2** (bumped from 0.0.1 in 3.7a, ships with
-Phase 3 close).
+Workspace version: **0.0.2** (bumped from 0.0.1 in 3.7a, stays at
+0.0.2 through Phase 4.4 close; bumps to 0.0.3 at the 4.10 phase
+close per CLAUDE.md "Versioning conventions").
 
 - Phase 3 macOS-side (3.1–3.10): credential broker reachable
   end-to-end through IPC. New `solenoid-credentials` crate
@@ -292,6 +310,109 @@ and ask before changing it.
   `0001_initial.sql`. Existing dev `state.db` files (only on the
   dev mac, no prod state existed pre-release) need to be wiped
   and re-created — daemons re-seed from scratch.
+- **Tag 50 in `proto/ipc.proto::ClientFrame.body` is reserved
+  permanently for `SandboxControlHello`.** Tag 50 in
+  `ServerFrame.body` is reserved for `SandboxControlReady`. Both
+  reservations survive deprecation: any deployed sandbox's
+  entrypoint binary sends/expects tag 50 to handshake. Future
+  variants extend additively elsewhere in the oneofs.
+- **`proto/sandbox_control.proto::SandboxControlFrame.body`
+  oneof tags are append-only forever.** Phase 4.4c-1 set:
+  `entrypoint_hello = 1`, `entrypoint_ready = 2`,
+  `exec_request = 3`, `exec_output = 4`, `exit_frame = 5`,
+  `signal_request = 6`, `shutdown_request = 7`. New variants
+  extend the oneof with new tag numbers; never renumber.
+- **The Solenoid seccomp profile is allow-list, not
+  deny-list.** `default_action = SCMP_ACT_ERRNO(EPERM)`; only
+  the syscalls in
+  `crates/solenoid-sandbox/src/backend/seccomp.rs::allowed_syscalls()`
+  are permitted. Adding a syscall to the allow-list is a
+  security-sensitive change; reviewers must verify the addition
+  does not enable any of the documented denied categories
+  (kernel keyring, eBPF, namespace manipulation, debugger
+  attachment, kernel-module loading, swap/reboot/kexec,
+  mount-namespace manipulation, io_uring). Removing a syscall
+  is always safe.
+- **Solenoid's cgroup path is `/solenoid/<sandbox_id>`.** Set
+  in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b).
+  Distinct from libcontainer's `:youki:<id>` default. The
+  supervisor reads
+  `/sys/fs/cgroup/solenoid/<id>/memory.events` to detect
+  OOM-kill (4.4b decision tree).
+- **`TerminationReason` inference is observation-based, NOT
+  exit-code-based.** With libcontainer's `with_detach(true)`,
+  the init pid is reparented away from the daemon, so
+  `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides
+  reason from {wall-clock-arm-fired, gate.destroy_owns_cleanup,
+  cgroup oom_kill counter}; the `Killed { signal: <n> }`
+  branch is unreachable for grandchild processes from the
+  daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code`
+  is the documented sentinel value `-1` (4.4b).
+- **`SandboxControlHello.nonce` is never persisted to disk.**
+  The daemon's `pending_nonces` table is in-memory only; a
+  daemon restart forfeits any pending sandbox's nonce, and
+  `reconcile_at_startup` cleans up the orphan on the next
+  boot.
+- **`reconcile_at_startup` is PID-liveness-only in v1.** Walks
+  `sandboxes` rows where `terminated_at IS NULL AND kind =
+  'native_linux'`, parses `backend_handle` as a PID, checks
+  `/proc/<pid>` existence; absent → marks `Orphaned` + cleans
+  cgroup/bundle/container_root state + emits
+  `sandbox.orphan_reconciled` with reason `"pid_dead"`.
+  Alive-but-stale reconciliation (PID recycled,
+  metadata-inconsistent) is deferred to milestone 4.7.
+- **The 9 sandbox.* audit kinds + their reason strings are
+  append-only.** New kinds extend the registry; new reason
+  strings extend the documented sets.
+  `sandbox.create_failed` reasons: `oci_spec_invalid`,
+  `libcontainer_create`, `libcontainer_start`,
+  `credential_injection`, `mount_setup`, `nonce_collision`,
+  `nonce_mismatch`.
+  `sandbox.exec_failed` reasons: `wall_clock`,
+  `entrypoint_disconnected`, `child_spawn`, `internal`.
+  `sandbox.signal_sent` discriminants: `term`, `kill`, `int`,
+  `hup`, `usr1`, `usr2`.
+  `sandbox.unexpected_termination` reason strings come from
+  `codec::termination_reason_str`: `graceful`, `killed:<signal>`,
+  `memory_limit_exceeded`, `cpu_limit_exceeded`,
+  `wall_clock_exceeded`, `fuel_exhausted`, `epoch`,
+  `backend_error:<msg>`, `daemon_shutdown`, `orphaned`.
+  `sandbox.orphan_reconciled` reasons: `pid_dead` (4.4) plus
+  future `metadata_inconsistent` and `backend_unreachable` (4.7).
+  `audit.exit_code = -1` is the documented sentinel (cannot
+  reap grandchild — see TerminationReason rule above).
+- **v1 credential-zeroization gap is documented, not fixed.**
+  `Broker::use_handle_from_sandbox` returns a `Secret`
+  (`Zeroizing<Vec<u8>>`); the create() path wraps env entries
+  in `Zeroizing<String>` for the daemon-side env list.
+  However, `oci_spec::Spec.process.env` is `Vec<String>` (no
+  Zeroizing), `serde_json::to_string` allocates a non-Zeroizing
+  String, and the resulting `config.json` lives on tmpfs. 4.4d's
+  post-start `remove_file(config.json)` shrinks the on-disk
+  window from sandbox-lifetime to microseconds, but heap copies
+  in oci-spec's internal `Vec<String>` survive until `create()`'s
+  frame drops (Vec drop frees but does not overwrite). PRD line
+  833's heap-scrub test is therefore deferred to a later
+  milestone that either forks oci-spec to take Zeroizing, or
+  adds a memset-on-drop pass before the frame returns.
+- **Daemon runtime requires `libseccomp.so.2`.** The daemon
+  binary statically links the `libseccomp` crate (4.4b enabled
+  the `libseccomp` feature on `libcontainer`); without
+  `libseccomp.so.2` reachable, the dynamic linker fails before
+  `main()` runs. CI installs `libseccomp-dev` (provides the
+  shared object on Ubuntu); production hosts need the runtime
+  package (typically `libseccomp` on Fedora, `libseccomp2` on
+  Debian).
+- **`libcontainer` and `libcgroups` are pinned to exactly
+  `=0.6.0`.** Per PRD line 854. Both crates ship from `youki`
+  and their pre-1.0 API may break across minor versions.
+  Workspace `Cargo.toml` uses `version = "=0.6.0"` (note the
+  leading `=`). Bumping the pin requires a deliberate review
+  of: the `libseccomp` feature spelling, the `with_systemd`
+  behavior, the `with_detach` reparenting semantics, the
+  `Container::load`/`delete` API surface, and any
+  cgroup-path-handling changes. Treat each youki minor bump as
+  a security-sensitive review.
 
 ## Workflow conventions
 

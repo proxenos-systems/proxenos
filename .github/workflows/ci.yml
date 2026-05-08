@@ -14,8 +14,19 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install protoc
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
+      - name: Install protoc + libseccomp-dev
+        # libseccomp-dev provides the shared object the daemon
+        # links against (4.4b enabled the libseccomp feature on
+        # libcontainer; without it the daemon binary won't run).
+        # pkg-config is needed for the libseccomp link probe.
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev pkg-config
+      - name: Allow unprivileged user namespaces
+        # Ubuntu 24.04 ships
+        # kernel.apparmor_restrict_unprivileged_userns=1 which
+        # blocks the user-namespace setup the integration tests
+        # rely on. Flip the sysctl so 4.4 native_linux tests can
+        # actually exercise libcontainer rather than skipping.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy

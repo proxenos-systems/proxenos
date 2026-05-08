@@ -133,6 +133,32 @@ OAuth refresh, encrypted-file backend for headless Linux,
 out-of-process broker, per-provider scope attenuation
 (Amendment Principle 13), HSM backends.
 
+## v1 credential-zeroization gap (Phase 4.4)
+
+The `Broker::use_handle_from_sandbox` resolution path used by
+`NativeLinuxBackend::create` (Phase 4.4c-1) wraps the
+daemon-side env list in `Zeroizing<String>` so that local copies
+of the resolved secret are wiped on drop. However:
+
+- `oci_spec::Spec.process.env` is `Vec<String>` with no
+  Zeroizing; `oci-spec`'s setter takes ownership of a duplicate
+  copy that survives until `create()`'s frame drops.
+- `serde_json::to_string_pretty(&oci)` allocates a non-Zeroizing
+  String containing the env entries.
+- The resulting `config.json` on tmpfs holds the bytes briefly.
+  4.4d adds a post-start `remove_file(config.json)` that shrinks
+  this window from sandbox-lifetime to microseconds, but the
+  bundle directory is still on tmpfs until sandbox termination.
+
+PRD line 833's heap-scrub mandate (verify the secret bytes are
+absent from daemon heap after `create()` returns) is therefore
+deferred. The structural `Zeroizing` wrapper is the documented
+v1 guarantee; full zeroization either requires forking
+`oci-spec` to accept Zeroizing wrappers, or adding a
+memset-on-drop pass before `create()`'s frame returns. Tracked
+in CLAUDE.md "v1 credential-zeroization gap" normative
+invariant.
+
 ## Spec pointers
 
 - `docs/phase-3-credential-broker.md` — normative PRD.

@@ -132,6 +132,28 @@ impl SandboxStore {
         rows.into_iter().map(row_to_sandbox_record).collect()
     }
 
+    /// All native-Linux sandboxes with `terminated_at IS NULL`,
+    /// across all owners. Used by
+    /// [`crate::backend::native_linux::NativeLinuxBackend::reconcile_at_startup`]
+    /// (4.4d) to find orphan candidates after a daemon restart.
+    /// The returned rows may include sandboxes whose init PID is
+    /// still alive (the caller distinguishes via `/proc/<pid>`
+    /// liveness check).
+    pub async fn list_active_native(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
+        let rows = sqlx::query(
+            "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
+                    authorizing_capability, spec_payload, limits_payload, \
+                    wasm_module_id, backend_handle, effective_cpu_millicores, \
+                    created_at, terminated_at, termination_reason, label \
+             FROM sandboxes \
+             WHERE kind = 'native_linux' AND terminated_at IS NULL \
+             ORDER BY created_at",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(row_to_sandbox_record).collect()
+    }
+
     /// Mark a sandbox terminated. Idempotent on rows that are
     /// already terminated (the UPDATE leaves the existing
     /// `terminated_at` and `termination_reason` in place via the

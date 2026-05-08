@@ -334,9 +334,42 @@ impl NativeLinuxBackend {
         std::fs::write(&config_path, &json)
             .map_err(|e| SandboxError::Backend(format!("write config.json: {e}")))?;
 
-        // Persist the SandboxRecord so the daemon survives a crash
-        // mid-create and 4.4d's reconcile path can find the row.
         let now = OffsetDateTime::now_utc();
+
+        // 4.4c-1: register the nonce in the pending-nonces table
+        // BEFORE start_container, so a fast-handshaking entrypoint
+        // doesn't race the insert. The entry is removed on a
+        // successful handshake (and unconditionally cleared if the
+        // sandbox terminates without a handshake).
+        self.pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce_bytes);
+
+        // libcontainer create+start. The container ID is the
+        // SandboxId UUID string; libcontainer uses it to namespace
+        // its state under `container_root`.
+        //
+        // 4.4d: the SandboxRecord is inserted AFTER start_container
+        // returns so its `backend_handle` can carry the init PID
+        // (used by `reconcile_at_startup` to probe liveness on
+        // daemon restart). Compensating cleanup on start failure is
+        // simpler — no row to mark, just unwind filesystem state +
+        // pending-nonce.
+        let init_pid = match Self::start_container(sandbox_id, &bundle_path, &container_root) {
+            Ok(pid) => pid,
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&bundle_path);
+                let _ = std::fs::remove_dir_all(&container_root);
+                self.pending_nonces.write().await.remove(&sandbox_id);
+                return Err(err);
+            }
+        };
+
+        // Persist the SandboxRecord with `backend_handle` populated
+        // so `reconcile_at_startup` can find this PID after a
+        // daemon restart. If insert fails post-start, we have a
+        // running container with no row — best-effort tear it down.
         let record = SandboxRecord {
             sandbox: Sandbox {
                 id: sandbox_id,
@@ -354,41 +387,22 @@ impl NativeLinuxBackend {
             spec_payload: crate::codec::encode_spec(&spec),
             limits_payload: crate::codec::encode_limits(&spec.limits),
             wasm_module_id: None,
-            backend_handle: None, // populated post-libcontainer-start
+            backend_handle: Some(init_pid.to_string()),
             effective_cpu_millicores: spec.limits.cpu_millicores,
             label: spec.label.clone(),
         };
-        self.store.insert_sandbox(&record).await?;
-
-        // 4.4c-1: register the nonce in the pending-nonces table
-        // BEFORE start_container, so a fast-handshaking entrypoint
-        // doesn't race the insert. The entry is removed on a
-        // successful handshake (and unconditionally cleared if the
-        // sandbox terminates without a handshake).
-        self.pending_nonces
-            .write()
-            .await
-            .insert(sandbox_id, nonce_bytes);
-
-        // libcontainer create+start. The container ID is the
-        // SandboxId UUID string; libcontainer uses it to namespace
-        // its state under `container_root`.
-        let init_pid = match Self::start_container(sandbox_id, &bundle_path, &container_root) {
-            Ok(pid) => pid,
-            Err(err) => {
-                // Compensating cleanup on failure: drop the row,
-                // remove bundle & container-root dirs, clear pending
-                // nonce.
-                let _ = self
-                    .store
-                    .mark_sandbox_terminated(sandbox_id, now, TerminationReason::Orphaned)
-                    .await;
-                let _ = std::fs::remove_dir_all(&bundle_path);
-                let _ = std::fs::remove_dir_all(&container_root);
-                self.pending_nonces.write().await.remove(&sandbox_id);
-                return Err(err);
+        if let Err(insert_err) = self.store.insert_sandbox(&record).await {
+            // Best-effort: kill the just-started container before
+            // returning the insert error.
+            if let Ok(mut c) = Container::load(container_root.clone()) {
+                let _ = c.kill(libcontainer::signal::Signal::try_from(9_i32).unwrap(), true);
+                let _ = c.delete(true);
             }
-        };
+            let _ = std::fs::remove_dir_all(&bundle_path);
+            let _ = std::fs::remove_dir_all(&container_root);
+            self.pending_nonces.write().await.remove(&sandbox_id);
+            return Err(insert_err);
+        }
 
         // libcontainer has copied env into its config.json on disk
         // and into the container init's process spec by this point.
@@ -446,6 +460,15 @@ impl NativeLinuxBackend {
             attribution: self.attribution.clone(),
             actor_user: owner,
         });
+
+        // 4.4d: drop the disk-resident credential copy. libcontainer
+        // has loaded the spec into its internal state under
+        // `container_root`; `Container::load` reads from there, NOT
+        // the bundle, so `config.json` is no longer needed. Best-
+        // effort — failure leaves a tmpfs-resident plaintext copy
+        // until the supervisor or destroy() removes the bundle on
+        // termination.
+        let _ = std::fs::remove_file(bundle_path.join("config.json"));
 
         // sandbox.created audit.
         let payload = SandboxCreatedPayload {
@@ -842,9 +865,92 @@ impl NativeLinuxBackend {
         Ok(())
     }
 
-    /// 4.4d shipping; 4.4a-c stub returns `Default::default()`.
+    /// Walk the `sandboxes` table for native-Linux rows where
+    /// `terminated_at IS NULL`, probe each row's `backend_handle`
+    /// (init PID) for `/proc/<pid>` existence, and tear down any
+    /// row whose PID is no longer alive (4.4d).
+    ///
+    /// Cleanup per orphan:
+    /// 1. `Container::load(container_root).delete(force=true)` —
+    ///    cleans cgroups + libcontainer state. Best-effort: missing
+    ///    state is logged + treated as already-clean.
+    /// 2. `remove_dir_all(container_root)` — clean the state dir.
+    /// 3. `remove_file(bundle/config.json)` then
+    ///    `remove_dir_all(bundle)` — clean the bundle dir.
+    /// 4. `mark_sandbox_terminated(id, now, Orphaned)`.
+    /// 5. Emit `sandbox.orphan_reconciled` with reason `"pid_dead"`.
+    ///
+    /// Daemon's main.rs calls this immediately after store + audit
+    /// open and BEFORE the IPC listener binds, so any orphans are
+    /// reaped before the daemon accepts new work.
+    ///
+    /// Alive-but-stale reconciliation (PID recycled to a different
+    /// process; metadata-inconsistent with libcontainer state) is
+    /// deferred to milestone 4.7.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
-        Ok(ReconcileReport::default())
+        let active = self.store.list_active_native().await?;
+        let mut report = ReconcileReport {
+            probed: active.len(),
+            orphaned_terminated: 0,
+        };
+        for record in active {
+            let sandbox_id = record.sandbox.id;
+            let owner = record.sandbox.owner_user;
+            let pid_alive = match &record.backend_handle {
+                Some(s) => match s.parse::<i32>() {
+                    Ok(pid) => PathBuf::from(format!("/proc/{pid}")).exists(),
+                    Err(_) => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            backend_handle = %s,
+                            "reconcile: backend_handle is not a parseable PID; treating as orphan"
+                        );
+                        false
+                    }
+                },
+                None => {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        "reconcile: backend_handle is None (row predates 4.4d, or daemon crashed mid-create); treating as orphan"
+                    );
+                    false
+                }
+            };
+            if pid_alive {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    backend_handle = ?record.backend_handle,
+                    "reconcile: PID still alive, leaving as-is (alive-but-stale handling deferred to 4.7)"
+                );
+                continue;
+            }
+            // Dead PID: tear down libcontainer state + bundle + mark orphaned.
+            let container_root = self.container_root(sandbox_id);
+            if container_root.exists() {
+                if let Ok(mut c) = Container::load(container_root.clone()) {
+                    let _ = c.delete(true);
+                }
+                let _ = std::fs::remove_dir_all(&container_root);
+            }
+            let bundle = self.bundle_path(sandbox_id);
+            let _ = std::fs::remove_file(bundle.join("config.json"));
+            let _ = std::fs::remove_dir_all(&bundle);
+
+            let when = OffsetDateTime::now_utc();
+            let _ = self
+                .store
+                .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
+                .await;
+            let payload = solenoid_proto::audit::SandboxOrphanReconciledPayload {
+                sandbox_id: sandbox_id.to_string(),
+                reason: "pid_dead".to_string(),
+            };
+            let event =
+                solenoid_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
+            let _ = self.audit.append(event).await;
+            report.orphaned_terminated += 1;
+        }
+        Ok(report)
     }
 }
 
