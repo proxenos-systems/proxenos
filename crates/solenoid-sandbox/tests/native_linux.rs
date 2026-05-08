@@ -570,11 +570,12 @@ async fn reconcile_recovers_orphaned_sandbox() {
         .await
         .unwrap();
 
-    // Pick a PID well above typical pid_max defaults so /proc/<pid>
-    // doesn't exist. Use the test process's PID + a large offset to
-    // avoid colliding with any process the host happens to be
-    // running.
-    let dead_pid = (std::process::id() + 1_000_000).to_string();
+    // i32::MAX is above any realistic /proc/sys/kernel/pid_max
+    // ceiling (default 4_194_304 ≈ 2^22; i32::MAX ≈ 2^31), so
+    // /proc/<i32::MAX> always returns ENOENT. More robust than
+    // adding an offset to the test process's PID, which could
+    // theoretically collide on a high-pid_max host.
+    let dead_pid = i32::MAX.to_string();
     let id = solenoid_types::SandboxId(uuid::Uuid::new_v4());
     let now = time::OffsetDateTime::now_utc();
     let limits = ResourceLimits {
