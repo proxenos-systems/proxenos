@@ -1,8 +1,20 @@
-//! A bidirectional, length-delimited prost frame transport over a Unix socket.
+//! A bidirectional, length-delimited prost frame transport over a
+//! stream socket.
 //!
-//! `Connection` is intentionally generic over the prost message type so the
-//! daemon and test client can share one type. The daemon calls
-//! `recv::<ClientFrame>` and `send::<&ServerFrame>`; the client mirrors them.
+//! `Connection` is intentionally generic over the prost message type so
+//! the daemon and test client can share one type. The daemon calls
+//! `recv::<ClientFrame>` and `send::<&ServerFrame>`; the client mirrors
+//! them.
+//!
+//! ## Transport-agnostic since 4.5b
+//!
+//! The inner stream is a trait object
+//! (`Box<dyn AsyncReadWriteUnpin>`); UDS connections (production
+//! client + daemon-on-Linux) and vsock connections (daemon-on-macOS
+//! AVF guests) both produce the same `Connection` type. The codec
+//! itself was already transport-agnostic; the trait-object boxing
+//! generalizes the storage. One heap allocation per Connection at
+//! construction; negligible.
 
 use crate::codec::{MAX_FRAME_BYTES, build_codec};
 use crate::error::IpcError;
@@ -12,28 +24,56 @@ use bytes::BytesMut;
 use futures_util::{SinkExt, StreamExt};
 use std::io;
 use std::path::Path;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::UnixStream;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
 
-/// A length-delimited prost transport over a Unix-domain stream socket.
+/// Marker trait combining the `AsyncRead + AsyncWrite + Unpin + Send`
+/// bounds the Connection's stream needs. Auto-implemented for any type
+/// satisfying those bounds; lets `Connection` hold its inner stream as
+/// a single trait object regardless of transport (UDS today, vsock
+/// from 4.5b, hypothetical TLS or QUIC later).
+pub trait AsyncReadWriteUnpin: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T> AsyncReadWriteUnpin for T where T: AsyncRead + AsyncWrite + Unpin + Send {}
+
+/// A length-delimited prost transport over an arbitrary stream socket.
 pub struct Connection {
-    framed: Framed<UnixStream, LengthDelimitedCodec>,
+    framed: Framed<Box<dyn AsyncReadWriteUnpin>, LengthDelimitedCodec>,
     peer: PeerInfo,
 }
 
 impl Connection {
-    /// Connect to a daemon listening at `path`. The peer credentials of the
-    /// daemon (server side) are read into [`PeerInfo`]; the client does not
-    /// itself verify them — that's an application-level decision.
+    /// Connect to a daemon listening at the Unix-socket `path`. The
+    /// peer credentials of the daemon (server side) are read into
+    /// [`PeerInfo`]; the client does not itself verify them — that's
+    /// an application-level decision.
     pub async fn connect(path: &Path) -> Result<Self, IpcError> {
         let stream = UnixStream::connect(path).await?;
         let peer = peer::read_peer_info(&stream)?;
         Ok(Self::from_parts(stream, peer))
     }
 
-    pub(crate) fn from_parts(stream: UnixStream, peer: PeerInfo) -> Self {
+    /// Connect to a daemon listening on vsock at `(cid, port)` (4.5b).
+    ///
+    /// Used by sandbox-internal entrypoints inside AVF VMs (and by
+    /// integration tests). Vsock has no peer-credential mechanism;
+    /// the resulting [`PeerInfo`] sets `uid: 0`, `pid: None`,
+    /// `cid: Some(cid)` — daemon-side authorization runs through the
+    /// `SandboxControlHello` nonce check rather than peer-cred match.
+    pub async fn connect_vsock(cid: u32, port: u32) -> Result<Self, IpcError> {
+        let stream = crate::vsock::AsyncVsockStream::connect(cid, port)?;
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: Some(cid),
+        };
+        Ok(Self::from_parts(stream, peer))
+    }
+
+    pub(crate) fn from_parts<S: AsyncReadWriteUnpin + 'static>(stream: S, peer: PeerInfo) -> Self {
+        let boxed: Box<dyn AsyncReadWriteUnpin> = Box::new(stream);
         Self {
-            framed: Framed::new(stream, build_codec()),
+            framed: Framed::new(boxed, build_codec()),
             peer,
         }
     }

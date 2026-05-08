@@ -282,6 +282,27 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("bind IPC listener")?;
 
+    // Phase 4 / milestone 4.5b: macOS daemons additionally bind a
+    // vsock listener for AVF guest VMs. CID=2 is VMADDR_CID_HOST
+    // (the guest's view of the host) and port 52000 is
+    // Solenoid-claimed (well-known per CLAUDE.md normative
+    // invariant landing in 4.5d). On Linux this stays None — the
+    // entrypoint inside Linux containers connects via the
+    // bind-mounted UDS, not vsock.
+    #[cfg(target_os = "macos")]
+    let vsock_listener = match Listener::bind_vsock(2, 52000).await {
+        Ok(l) => {
+            tracing::info!(cid = 2, port = 52000, "vsock listener bound");
+            Some(l)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "vsock listener bind failed; continuing without vsock support");
+            None
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let vsock_listener: Option<Listener> = None;
+
     let shutdown = CancellationToken::new();
     let mut tasks: JoinSet<()> = JoinSet::new();
 
@@ -307,21 +328,20 @@ async fn main() -> anyhow::Result<()> {
                 break;
             }
             res = listener.accept() => {
-                match res {
-                    Ok((peer, conn)) => {
-                        let k = kernel.clone();
-                        let s = shutdown.clone();
-                        tracing::debug!(peer_uid = peer.uid, peer_pid = ?peer.pid, "accepted");
-                        tasks.spawn(async move {
-                            if let Err(e) = handle_connection(k, conn, s).await {
-                                tracing::warn!(error = %e, "connection handler error");
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!(error = %e, "accept failed; continuing");
-                    }
+                spawn_accept(res, &kernel, &shutdown, &mut tasks);
+            }
+            // Vsock listener arm: when `vsock_listener` is None
+            // (Linux daemons), this future is never-ready
+            // (`pending()`), so the select! biases away from it
+            // and the arm is effectively absent. On macOS it
+            // accepts AVF guest connections.
+            res = async {
+                match &vsock_listener {
+                    Some(l) => l.accept().await,
+                    None => std::future::pending().await,
                 }
+            } => {
+                spawn_accept(res, &kernel, &shutdown, &mut tasks);
             }
         }
     }
@@ -329,6 +349,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("shutdown requested");
     shutdown.cancel();
     drop(listener);
+    drop(vsock_listener);
 
     let drained = tokio::time::timeout(Duration::from_secs(30), async {
         while let Some(res) = tasks.join_next().await {
@@ -348,6 +369,38 @@ async fn main() -> anyhow::Result<()> {
     store.close().await;
     tracing::info!("shutdown complete");
     Ok(())
+}
+
+/// Spawn a connection-handler task for a freshly-accepted
+/// peer. Extracted from the daemon's accept loop so the same
+/// path serves both UDS (Linux + macOS) and vsock (macOS only)
+/// listeners — see 4.5b.
+fn spawn_accept(
+    res: Result<(solenoid_ipc::PeerInfo, solenoid_ipc::Connection), solenoid_ipc::IpcError>,
+    kernel: &Arc<Kernel>,
+    shutdown: &CancellationToken,
+    tasks: &mut JoinSet<()>,
+) {
+    match res {
+        Ok((peer, conn)) => {
+            let k = kernel.clone();
+            let s = shutdown.clone();
+            tracing::debug!(
+                peer_uid = peer.uid,
+                peer_pid = ?peer.pid,
+                peer_cid = ?peer.cid,
+                "accepted"
+            );
+            tasks.spawn(async move {
+                if let Err(e) = handle_connection(k, conn, s).await {
+                    tracing::warn!(error = %e, "connection handler error");
+                }
+            });
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "accept failed; continuing");
+        }
+    }
 }
 
 /// Synthetic probe of the configured storage backend: write a fresh

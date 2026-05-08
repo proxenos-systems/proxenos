@@ -24,6 +24,8 @@ mod listener;
 mod peer;
 #[cfg(unix)]
 mod user_lookup;
+#[cfg(unix)]
+mod vsock;
 
 #[cfg(unix)]
 pub use codec::MAX_FRAME_BYTES;

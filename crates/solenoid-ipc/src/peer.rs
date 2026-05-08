@@ -14,12 +14,29 @@ use std::io;
 pub struct PeerInfo {
     /// Peer's user ID, verified against the daemon's own UID before the
     /// connection is yielded by the listener.
+    ///
+    /// **Vsock peers** (4.5b): the VSOCK socket family carries no UID
+    /// concept; vsock connections set this field to `0` as a
+    /// placeholder. Authorization for vsock peers happens via the
+    /// `SandboxControlHello` nonce check, not via UID. Callers that
+    /// branch on `uid` for security decisions MUST first check
+    /// `cid.is_some()` to avoid mistaking a vsock peer for the
+    /// daemon's own UID-0 process.
     pub uid: u32,
 
-    /// Peer's process ID when the OS makes it available. Linux always
-    /// populates this via `SO_PEERCRED`; macOS does so best-effort via
-    /// `LOCAL_PEERPID` and reports `None` on errno.
+    /// Peer's process ID when the OS makes it available. Linux UDS
+    /// always populates this via `SO_PEERCRED`; macOS UDS does so
+    /// best-effort via `LOCAL_PEERPID` and reports `None` on errno.
+    /// Vsock connections (4.5b) always set `None` — the vsock socket
+    /// family does not expose a peer PID.
     pub pid: Option<i32>,
+
+    /// Peer's vsock CID (4.5b). `Some` for connections accepted on a
+    /// vsock listener; `None` for UDS connections. Used by
+    /// `NativeMacOsVmBackend::accept_control_handshake` to identify
+    /// the connecting AVF guest VM via
+    /// `Attribution::lookup_vsock(cid)`.
+    pub cid: Option<u32>,
 }
 
 /// Compares two UIDs. Pure; not the syscall path.
@@ -42,6 +59,7 @@ pub(crate) fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo
     Ok(PeerInfo {
         uid: ucred.uid.as_raw(),
         pid: Some(ucred.pid.as_raw_nonzero().get()),
+        cid: None,
     })
 }
 
@@ -63,6 +81,7 @@ pub(crate) fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo
     Ok(PeerInfo {
         uid,
         pid: read_peer_pid_macos(fd),
+        cid: None,
     })
 }
 

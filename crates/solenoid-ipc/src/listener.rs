@@ -1,18 +1,31 @@
-//! UDS listener with peer-credential gating.
+//! Connection listener with peer-credential gating.
 //!
-//! On every `accept()`, the listener reads the peer's UID via the platform's
-//! peer-cred mechanism and rejects connections whose UID does not match the
-//! daemon's own. Rejections are logged at warn level and counted; the accept
-//! loop continues so that one bad client cannot stall the daemon.
+//! Two transports as of 4.5b. UDS (Phase 1.5+) is the original:
+//! the daemon binds a Unix-domain socket under
+//! `$XDG_RUNTIME_DIR`, writes the absolute path to a discovery
+//! file for clients, and verifies each accepted peer's UID
+//! matches the daemon's via `SO_PEERCRED` (Linux) or
+//! `getpeereid` (macOS). UID-mismatched peers are rejected and
+//! counted; the loop continues so one bad client can't stall
+//! the daemon.
 //!
-//! Cleanup: `Listener::Drop` removes both the socket and the discovery file.
-//! The caller is expected to hold the daemon state lock (e.g. via
-//! `solenoid_store::Store`) before calling [`Listener::bind`] — that's the
-//! safety argument that justifies the stale-socket retry.
+//! Vsock (4.5b) is the macOS-side addition: the daemon binds a
+//! vsock listener at (CID=2, port=52000) for AVF guest VMs'
+//! control channels. Vsock has no peer-credential mechanism —
+//! authorization runs through the `SandboxControlHello` nonce
+//! check at the kernel layer instead. The connecting guest's
+//! CID is recorded in `PeerInfo.cid` for attribution lookups.
+//!
+//! The two transports share one `Listener` type with an enum
+//! inner; `accept()` dispatches and constructs the right
+//! `PeerInfo` shape per transport. UDS gets a bind + discovery
+//! file; vsock has no on-disk artifact. `Listener::Drop` removes
+//! the UDS socket + discovery file when present.
 
 use crate::connection::Connection;
 use crate::error::IpcError;
 use crate::peer::{self, PeerInfo, current_uid, verify_uid};
+use crate::vsock::AsyncVsockListener;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -22,13 +35,29 @@ use tokio::net::UnixListener;
 const SOCKET_MODE: u32 = 0o600;
 const DISCOVERY_MODE: u32 = 0o600;
 
-/// A Unix-domain-socket listener that yields only peer-credential-verified
-/// connections.
+/// Inner-listener type-erased dispatch. Either UDS or vsock; the
+/// public `Listener` API is the same.
+enum ListenerInner {
+    Unix(UnixListener),
+    Vsock(AsyncVsockListener),
+}
+
+/// A stream-socket listener that yields peer-credential-verified
+/// (UDS) or nonce-verified-by-handshake (vsock) connections.
 pub struct Listener {
-    inner: UnixListener,
-    socket_path: PathBuf,
-    discovery_path: PathBuf,
+    inner: ListenerInner,
+    /// UDS socket path, present only when `inner` is Unix. Used
+    /// by [`Listener::socket_path`] and `Drop` cleanup.
+    socket_path: Option<PathBuf>,
+    /// UDS discovery file, removed on drop. None for vsock.
+    discovery_path: Option<PathBuf>,
+    /// Daemon's own UID; checked against UDS peers' UIDs. Unused
+    /// for vsock.
     daemon_uid: u32,
+    /// Synthetic identifier for vsock listeners (e.g.,
+    /// "vsock://2:52000"); returned by [`Listener::socket_path`]
+    /// for log lines.
+    vsock_path: Option<PathBuf>,
     rejected: AtomicU64,
 }
 
@@ -66,23 +95,61 @@ impl Listener {
         write_discovery_file(&discovery_path, &socket_path)?;
 
         Ok(Self {
-            inner,
-            socket_path,
-            discovery_path,
+            inner: ListenerInner::Unix(inner),
+            socket_path: Some(socket_path),
+            discovery_path: Some(discovery_path),
             daemon_uid,
+            vsock_path: None,
             rejected: AtomicU64::new(0),
         })
     }
 
-    /// Accept the next peer-credential-verified connection.
+    /// Bind a vsock listener at `(cid, port)` (4.5b).
     ///
-    /// Connections whose UID does not match the daemon's are logged at warn
-    /// level, the underlying stream is dropped, and `rejected_count` is
-    /// incremented; the loop then continues. Returns only on a verified
-    /// connection or a fatal `accept(2)` error.
+    /// On macOS, the daemon binds at `cid = VMADDR_CID_HOST = 2`,
+    /// `port = 52000` for AVF guest VMs to dial in. On Linux,
+    /// `cid = VMADDR_CID_ANY = 0xFFFFFFFF` accepts from any guest
+    /// (currently unused in production; available for future
+    /// QEMU-based sandboxes).
+    ///
+    /// No on-disk artifact is created; vsock listeners discover
+    /// each other via the well-known port instead of a file path.
+    pub async fn bind_vsock(cid: u32, port: u32) -> Result<Self, IpcError> {
+        let inner = AsyncVsockListener::bind(cid, port).map_err(|e| IpcError::Bind {
+            path: PathBuf::from(format!("vsock://{cid}:{port}")),
+            source: e,
+        })?;
+        Ok(Self {
+            inner: ListenerInner::Vsock(inner),
+            socket_path: None,
+            discovery_path: None,
+            daemon_uid: 0, // unused for vsock; documented in PeerInfo
+            vsock_path: Some(PathBuf::from(format!("vsock://{cid}:{port}"))),
+            rejected: AtomicU64::new(0),
+        })
+    }
+
+    /// Accept the next connection.
+    ///
+    /// **UDS**: peer-cred verifies UID; rejects mismatches with a
+    /// warn-log + counter increment, continues the loop. Returns
+    /// only on a UID-verified connection or a fatal `accept(2)`
+    /// error.
+    ///
+    /// **Vsock**: no peer-cred verification (vsock has no UID).
+    /// Returns on the first successful accept; per-connection
+    /// authorization runs through the kernel's
+    /// `SandboxControlHello` nonce check downstream.
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
+        match &self.inner {
+            ListenerInner::Unix(listener) => self.accept_unix(listener).await,
+            ListenerInner::Vsock(listener) => self.accept_vsock(listener).await,
+        }
+    }
+
+    async fn accept_unix(&self, inner: &UnixListener) -> Result<(PeerInfo, Connection), IpcError> {
         loop {
-            let (stream, _addr) = self.inner.accept().await?;
+            let (stream, _addr) = inner.accept().await?;
             let peer = match peer::read_peer_info(&stream) {
                 Ok(p) => p,
                 Err(e) => {
@@ -106,21 +173,43 @@ impl Listener {
         }
     }
 
+    async fn accept_vsock(
+        &self,
+        inner: &AsyncVsockListener,
+    ) -> Result<(PeerInfo, Connection), IpcError> {
+        let (stream, addr) = inner.accept().await?;
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: Some(addr.cid()),
+        };
+        Ok((peer, Connection::from_parts(stream, peer)))
+    }
+
     /// Number of connections rejected since the listener was bound.
     pub fn rejected_count(&self) -> u64 {
         self.rejected.load(Ordering::Relaxed)
     }
 
-    /// Path of the bound socket file.
+    /// Path of the bound socket, or synthetic vsock URL for vsock
+    /// listeners. Used for log lines.
     pub fn socket_path(&self) -> &Path {
-        &self.socket_path
+        self.socket_path
+            .as_deref()
+            .or(self.vsock_path.as_deref())
+            .expect("listener has either a socket_path or a vsock_path")
     }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.socket_path);
-        let _ = std::fs::remove_file(&self.discovery_path);
+        if let Some(p) = &self.socket_path {
+            let _ = std::fs::remove_file(p);
+        }
+        if let Some(p) = &self.discovery_path {
+            let _ = std::fs::remove_file(p);
+        }
+        // Vsock listeners have no on-disk artifact to clean.
     }
 }
 

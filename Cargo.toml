@@ -63,6 +63,13 @@ libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "
 oci-spec = { version = "=0.9.0", default-features = false, features = ["runtime"] }
 landlock = "0.4"
 getrandom = "0.4"
+# Phase 4.5b: vsock socket transport. Cross-platform (Linux +
+# macOS); Linux exposes the full `VMADDR_CID_LOCAL` constant via
+# its target-specific module while macOS uses the same socket
+# family with AVF-specific CIDs. Sync API — wrap with
+# `tokio::io::unix::AsyncFd` for tokio integration in
+# `solenoid-ipc::Listener::bind_vsock` / `Connection::connect_vsock`.
+vsock = "0.5"
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
 solenoid-audit = { path = "crates/solenoid-audit" }

@@ -24,7 +24,12 @@
 //! so this reference is plain text rather than an intra-doc link
 //! to keep `cargo doc` green on darwin hosts.
 
-#[cfg(target_os = "linux")]
+// 4.5b: control_channel becomes cross-platform. Both
+// `NativeLinuxBackend` and `NativeMacOsVmBackend` install a
+// `LiveControlChannel` per active sandbox after the
+// SandboxControlHello handshake; the module's contents
+// (`solenoid_proto::sandbox_control::*`, `solenoid_ipc::Connection`,
+// tokio mpsc) are transport-agnostic.
 pub mod control_channel;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
