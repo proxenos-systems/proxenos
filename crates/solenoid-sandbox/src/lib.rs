@@ -49,6 +49,11 @@
 //! - [`attribution`] — [`Attribution`], the in-memory PID and
 //!   vsock-CID maps the registry composition (4.7) consults to
 //!   tag peer connections with the originating sandbox.
+//! - [`base_image`] — embedded base-image rootfs
+//!   ([`BASE_IMAGE_TARBALL`]) plus [`unpack_if_needed`] which the
+//!   Linux daemon calls at startup to materialize
+//!   `${state_dir}/base-image/`. macOS daemons use the AVF guest
+//!   image (4.5) and short-circuit this path.
 //!
 //! # Forward-compat
 //!
@@ -64,6 +69,7 @@
 
 pub mod attribution;
 pub mod backend;
+pub mod base_image;
 pub mod codec;
 pub mod error;
 pub mod exec;
@@ -76,6 +82,9 @@ pub mod wasm;
 
 pub use attribution::Attribution;
 pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
+pub use base_image::{
+    BASE_IMAGE_TARBALL, UnpackOutcome, embedded_hash, rootfs_path, unpack_if_needed,
+};
 pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};

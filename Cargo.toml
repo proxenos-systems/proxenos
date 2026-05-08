@@ -41,6 +41,8 @@ proptest = "1"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
 rpassword = "7"
+tar = "0.4"
+zstd = { version = "0.13", default-features = false }
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
 solenoid-audit = { path = "crates/solenoid-audit" }

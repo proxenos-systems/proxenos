@@ -19,12 +19,15 @@ async-trait.workspace = true
 prost.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
+tar.workspace = true
 thiserror.workspace = true
 time.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 uuid.workspace = true
+zstd.workspace = true
 
 # `mount` enables the namespaced mount-syscall wrappers, `thread`
 # enables the `unshare_unsafe` namespace primitive, and `system` is

@@ -1,0 +1,33 @@
+[package]
+name = "solenoid-agent-entrypoint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "solenoid-agent-entrypoint"
+path = "src/main.rs"
+
+# Phase 4 / milestone 4.3: stub binary that lives at
+# /usr/local/bin/solenoid-agent-entrypoint inside the bundled
+# rootfs. Two modes:
+#   - argv-exec: `solenoid-agent-entrypoint <cmd> [args...]` -- replaces
+#     the process image with `cmd args...`. Used by the OCI spec's
+#     one-shot sandbox path the native-Linux backend wires in 4.4.
+#   - --daemon: long-lived sandbox init. Logs and parks forever in
+#     this stub; 4.4 replaces the body with the daemon-socket
+#     control-channel loop documented in the PRD's exec_in section.
+#
+# Statically linked: the Containerfile COPYs this binary into a
+# Debian-slim rootfs but the binary itself must run without
+# depending on the host glibc. Built with --target
+# x86_64-unknown-linux-musl + crt-static. Because the binary is
+# pure-libc with no dynamic linker, it executes inside any kernel
+# new enough to support its syscalls (Linux 3.2+).
+#
+# Dependencies are deliberately empty: the stub uses std only.
+# 4.4 will add tokio + tracing + a small IPC client.
+
+[dependencies]

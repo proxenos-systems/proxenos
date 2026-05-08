@@ -46,6 +46,26 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
 
+    // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
+    // if the embedded archive's hash differs from the on-disk
+    // `.hash`. The native-Linux backend (4.4+) bind-mounts the
+    // resulting `${state_dir}/base-image/` tree read-only into
+    // every sandbox it spawns. On non-Linux daemons this is a
+    // no-op (the macOS AVF backend in 4.5 brings its own image).
+    let unpack =
+        solenoid_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
+    match &unpack {
+        solenoid_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "base image unpacked");
+        }
+        solenoid_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("base image up-to-date");
+        }
+        solenoid_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!("base image: skipped on non-Linux target");
+        }
+    }
+
     let audit: Arc<dyn AuditLog> = Arc::new(
         SqliteAuditLog::open(store.pool().clone())
             .await

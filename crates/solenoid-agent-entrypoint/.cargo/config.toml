@@ -1,0 +1,7 @@
+# Static linking for the musl target. The base-image build script
+# always invokes this crate with `--target x86_64-unknown-linux-musl`
+# so this stanza fires; for host-target sanity builds (e.g.,
+# `cargo build -p solenoid-agent-entrypoint` on glibc) the default
+# dynamic linking applies.
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "target-feature=+crt-static"]
