@@ -44,12 +44,17 @@ rustix = { workspace = true, features = ["mount", "thread", "system", "pipe"] }
 # targets — macOS daemons (4.5) bring AVF, not libcontainer. The
 # `cfg(target_os = "linux")` arms in `src/backend/native_linux.rs`
 # rely on these being absent on macOS at compile time.
+#
+# `libc` is needed for the seccomp profile's `EPERM` constant
+# (4.4b) and for the entrypoint's `prctl(PR_GET_NO_NEW_PRIVS)`
+# defense check.
 [target.'cfg(target_os = "linux")'.dependencies]
 libcontainer.workspace = true
 libcgroups.workspace = true
 oci-spec.workspace = true
 landlock.workspace = true
 getrandom.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 solenoid-store.workspace = true

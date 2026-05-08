@@ -28,6 +28,7 @@ use async_trait::async_trait;
 use libcontainer::container::Container;
 use libcontainer::container::builder::ContainerBuilder;
 use libcontainer::syscall::syscall::SyscallType;
+use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use solenoid_audit::AuditLog;
 use solenoid_capabilities::CapabilityCheckPass;
 use solenoid_credentials::Broker;
@@ -35,6 +36,7 @@ use solenoid_ipc::Connection;
 use solenoid_proto::audit::{SandboxCreatedPayload, SandboxDestroyedPayload};
 use solenoid_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -293,6 +295,27 @@ impl NativeLinuxBackend {
             }
         };
 
+        // Open a pidfd for the init process. Done in the daemon
+        // process *immediately* after libcontainer's `start()`
+        // returns so the pidfd refers to the libcontainer-reported
+        // pid before any pid-recycle window. Passed into the
+        // supervisor task; the supervisor's `tokio::select!` waits
+        // on its readability to detect process exit (replacing 4.4a's
+        // /proc-polling).
+        //
+        // `Pid::from_raw` returns `Option<Pid>` — `None` only for
+        // pid 0 (reserved). Defense-in-depth handling, even though
+        // libcontainer cannot return pid 0 from a successful start.
+        let pid_handle = Pid::from_raw(init_pid)
+            .ok_or_else(|| SandboxError::Backend("init pid is zero".into()))?;
+        let pidfd: OwnedFd = pidfd_open(pid_handle, PidfdFlags::NONBLOCK)
+            .map_err(|e| SandboxError::Backend(format!("pidfd_open: {e}")))?;
+        // Cgroup path matches what `oci_spec::build_linux` set
+        // (`/solenoid/<sandbox_id>`), prefixed with the v2 mount
+        // root. The supervisor reads `${cgroup_path}/memory.events`
+        // to detect OOM kills.
+        let cgroup_path = PathBuf::from(format!("/sys/fs/cgroup/solenoid/{}", sandbox_id));
+
         // Attribution + active-sandbox state.
         self.attribution.register_pid(init_pid, sandbox_id).await;
         let gate = Arc::new(ExitGate::default());
@@ -308,6 +331,10 @@ impl NativeLinuxBackend {
         supervisor_task::spawn(SupervisorContext {
             sandbox_id,
             init_pid,
+            pidfd,
+            cgroup_path,
+            wall_time: spec.limits.wall_time,
+            container_root: container_root.clone(),
             bundle_path: bundle_path.clone(),
             gate,
             store: self.store.clone(),
@@ -395,7 +422,16 @@ impl NativeLinuxBackend {
             }
         };
 
-        active.gate.terminated.store(true, Ordering::Release);
+        active
+            .gate
+            .destroy_owns_cleanup
+            .store(true, Ordering::Release);
+
+        // Serialize against the wall-clock supervisor (4.4b).
+        // Either path holds this mutex during kill+delete; whichever
+        // arrives second sees the cleanup already complete and
+        // becomes a no-op below.
+        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
 
         // Best-effort SIGKILL + wait.
         let mut container = Container::load(active.container_root.clone())

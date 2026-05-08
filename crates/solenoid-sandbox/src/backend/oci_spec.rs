@@ -16,6 +16,8 @@
 //!
 //! Reference: PRD lines 305–321 (`docs/phase-4-sandboxing-substrate.md`).
 
+use crate::backend::landlock as landlock_paths;
+use crate::backend::seccomp;
 use crate::error::SandboxError;
 use crate::spec::{Mount as SbMount, NetworkingMode, ResourceLimits, SandboxSpec};
 use oci_spec::runtime::{
@@ -74,7 +76,22 @@ pub fn build_spec(
         ));
     }
 
-    let process = build_process(spec, &ctx, env_resolved)?;
+    // Compute landlock allow-list paths from the spec mounts and
+    // inject them as colon-joined env vars. The entrypoint binary
+    // reads these and applies the ruleset before mode dispatch
+    // (4.4b Decision 5).
+    let (ro_paths, rw_paths) = landlock_paths::compute_paths(spec);
+    let mut env_with_landlock: Vec<String> = env_resolved.to_vec();
+    env_with_landlock.push(format!(
+        "SOLENOID_LANDLOCK_RO_PATHS={}",
+        join_paths_colon(&ro_paths)
+    ));
+    env_with_landlock.push(format!(
+        "SOLENOID_LANDLOCK_RW_PATHS={}",
+        join_paths_colon(&rw_paths)
+    ));
+
+    let process = build_process(spec, &ctx, &env_with_landlock)?;
     let root = build_root(ctx.rootfs_path)?;
     let mounts = build_mounts(spec)?;
     let linux = build_linux(spec, &ctx)?;
@@ -268,7 +285,11 @@ fn translate_mount(m: &SbMount) -> Result<OciMount, SandboxError> {
 }
 
 /// Linux subtree: namespaces, UID/GID maps, resource limits, masked
-/// paths, rootfs propagation. Seccomp added in 4.4b.
+/// paths, seccomp profile, cgroups path, rootfs propagation. The
+/// seccomp profile lands in 4.4b alongside a Solenoid-controlled
+/// cgroup path (`/solenoid/<id>`); landlock is layered on top from
+/// the entrypoint binary using the env vars injected by
+/// [`derive_env`].
 fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, SandboxError> {
     let mut namespaces: Vec<LinuxNamespace> = vec![
         ns(LinuxNamespaceType::Pid)?,
@@ -289,12 +310,23 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
     let gid_map = single_id_mapping(0, ctx.host_gid, 1)?;
 
     let resources = build_resources(&spec.limits)?;
+    let seccomp_profile = seccomp::default_profile()
+        .map_err(|e| SandboxError::Backend(format!("seccomp profile build: {e}")))?;
+    // Solenoid-controlled cgroup path: `/sys/fs/cgroup/solenoid/<id>`
+    // on cgroup-v2 systems. The supervisor reads
+    // `${this}/memory.events` to detect OOM kills (4.4b Decision 2).
+    // Distinct from libcontainer's `:youki:<id>` default; switching
+    // here while pre-release because we have no production state to
+    // migrate.
+    let cgroups_path = PathBuf::from(format!("/solenoid/{}", ctx.sandbox_id));
 
     LinuxBuilder::default()
         .namespaces(namespaces)
         .uid_mappings(vec![uid_map])
         .gid_mappings(vec![gid_map])
         .resources(resources)
+        .seccomp(seccomp_profile)
+        .cgroups_path(cgroups_path)
         .rootfs_propagation("rprivate")
         .masked_paths(masked_paths())
         .readonly_paths(readonly_paths())
@@ -395,6 +427,17 @@ fn short_id(id: &SandboxId) -> String {
     id.to_string().chars().take(8).collect()
 }
 
+/// Colon-join a path list for the landlock env-var format. Empty
+/// list yields the empty string (entrypoint treats both empty
+/// vars as "skip restriction").
+fn join_paths_colon(paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|p| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +533,78 @@ mod tests {
             }
             other => panic!("expected FeatureUnsupported, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn build_spec_includes_seccomp_section() {
+        let spec = fixture_spec();
+        let rootfs = Path::new("/var/tmp/fake-rootfs");
+        let bundle = Path::new("/var/tmp/fake-bundle");
+        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &"0".repeat(64)), &[]).unwrap();
+        let linux = oci.linux().as_ref().expect("linux section present");
+        let seccomp = linux.seccomp().as_ref().expect("seccomp set");
+        // Default action must be EPERM (allow-list profile).
+        use oci_spec::runtime::LinuxSeccompAction;
+        assert!(matches!(
+            seccomp.default_action(),
+            LinuxSeccompAction::ScmpActErrno
+        ));
+        // The allow rule must contain `read` and `mmap`.
+        let allowed: Vec<String> = seccomp
+            .syscalls()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|r| matches!(r.action(), LinuxSeccompAction::ScmpActAllow))
+            .flat_map(|r| r.names().iter().cloned())
+            .collect();
+        assert!(allowed.iter().any(|n| n == "read"));
+        assert!(allowed.iter().any(|n| n == "mmap"));
+    }
+
+    #[test]
+    fn build_spec_sets_solenoid_cgroups_path() {
+        let spec = fixture_spec();
+        let rootfs = Path::new("/x");
+        let bundle = Path::new("/y");
+        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &"0".repeat(64)), &[]).unwrap();
+        let path = oci
+            .linux()
+            .as_ref()
+            .unwrap()
+            .cgroups_path()
+            .as_ref()
+            .expect("cgroups_path set");
+        assert!(
+            path.to_string_lossy().starts_with("/solenoid/"),
+            "expected /solenoid/<id> prefix, got {}",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn build_spec_injects_landlock_env_vars() {
+        let spec = fixture_spec();
+        let rootfs = Path::new("/x");
+        let bundle = Path::new("/y");
+        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &"0".repeat(64)), &[]).unwrap();
+        let env = oci
+            .process()
+            .as_ref()
+            .unwrap()
+            .env()
+            .as_ref()
+            .expect("env set");
+        let ro = env
+            .iter()
+            .find(|e| e.starts_with("SOLENOID_LANDLOCK_RO_PATHS="))
+            .expect("RO_PATHS env present");
+        // Empty mount list still produces the rootfs `/` ro path.
+        assert_eq!(ro, "SOLENOID_LANDLOCK_RO_PATHS=/");
+        let rw = env
+            .iter()
+            .find(|e| e.starts_with("SOLENOID_LANDLOCK_RW_PATHS="))
+            .expect("RW_PATHS env present");
+        assert_eq!(rw, "SOLENOID_LANDLOCK_RW_PATHS=");
     }
 }

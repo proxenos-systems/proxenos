@@ -339,3 +339,70 @@ async fn reopen_pool(harness: &Harness) -> sqlx::SqlitePool {
         .pool()
         .clone()
 }
+
+/// Wall-clock supervisor: a sandbox with `wall_time = 3s` started
+/// against the parking entrypoint must be killed by the supervisor
+/// task and reach `TerminationReason::WallClockExceeded` within
+/// the 6s grace window of this test.
+///
+/// Generous timing margin (3s wall_time, 6s wait) chosen so the
+/// test is robust on slower CI hardware: rootfs inflate +
+/// libcontainer fork can hit ~1.5s on cold caches.
+///
+/// As a free smoke test this also exercises the seccomp profile —
+/// the parking entrypoint must not have `clock_nanosleep` denied
+/// or `thread::park()` would crash before the wall-clock fires.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wall_clock_terminates() {
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping wall_clock_terminates: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!(
+            "skipping wall_clock_terminates: no prebuilt rootfs available \
+             (set SOLENOID_PREBUILT_BASE_IMAGE or run a host build first)"
+        );
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let mut spec = fixture_spec();
+    spec.limits.wall_time = Duration::from_secs(3);
+    let create_result = harness
+        .backend
+        .create(pass, spec, user_id, None, session_id)
+        .await;
+    let sandbox = match create_result {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "skipping wall_clock_terminates: backend.create failed \
+                 (likely a kernel-feature mismatch in this environment): {e}"
+            );
+            return;
+        }
+    };
+
+    // Wait past the 3s wall_time + grace + cleanup; 6s gives a
+    // 3-second safety margin on slow CI.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+
+    // Read back the persisted record and assert WallClockExceeded.
+    let store = SandboxStore::new(reopen_pool(&harness).await);
+    let record = store
+        .get_sandbox(sandbox.id)
+        .await
+        .unwrap()
+        .expect("sandbox row present");
+    assert!(
+        record.sandbox.terminated_at.is_some(),
+        "expected terminated_at to be populated after wall-clock kill"
+    );
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(solenoid_sandbox::sandbox::TerminationReason::WallClockExceeded),
+        "expected WallClockExceeded, got {:?}",
+        record.sandbox.termination_reason
+    );
+}

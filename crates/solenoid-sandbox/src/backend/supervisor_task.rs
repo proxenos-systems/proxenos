@@ -1,42 +1,76 @@
-//! Per-sandbox supervisor task: detects unexpected init exits, runs
-//! cleanup, emits the corresponding audit.
+//! Per-sandbox supervisor task: tracks the init process via pidfd,
+//! enforces wall-clock limits, infers termination reason from
+//! cgroup memory events, and emits the corresponding audit.
 //!
 //! Each native sandbox spawns one supervisor task at create-time.
-//! The task polls `/proc/<pid>` for liveness and on disappearance
-//! does the cleanup work the explicit `destroy()` path would have
-//! done — except for the audit kind: an unobserved exit fires
-//! `sandbox.unexpected_termination`, while the `destroy()` path
-//! signals the supervisor (via the shared `terminated` flag) that
-//! the cleanup is *expected* and should *not* re-emit an audit.
+//! The task `select!`s between two arms:
 //!
-//! Milestone 4.4a uses /proc-polling. 4.4b can swap in a pidfd-based
-//! tokio readiness path for tighter latency; the public surface
-//! ([`spawn`]) stays the same.
+//! - **pidfd readability** — the init process exited (gracefully or
+//!   killed). The task reads `${cgroup_path}/memory.events`'s
+//!   `oom_kill` counter to distinguish `MemoryLimitExceeded` from
+//!   `Graceful`.
+//! - **wall-clock sleep** — the sandbox lived past
+//!   `SandboxSpec.limits.wall_time`. The task sends `SIGTERM` to the
+//!   container, races a 5-second grace period against pidfd, sends
+//!   `SIGKILL` if still alive, then `Container::delete(true)`.
+//!   Termination reason is `WallClockExceeded`.
+//!
+//! In all paths, if `gate.destroy_owns_cleanup` is true the task
+//! exits silently — `destroy()` owns the row and audit emission.
+//!
+//! 4.4b cannot recover the init's exit code or terminating signal:
+//! libcontainer's `with_detach(true)` reparents the init to PID 1
+//! via an intermediate-process double-fork, so `waitid(P_PIDFD)`
+//! from the daemon returns `ECHILD`. The audit emits
+//! `exit_code = -1` (the documented sentinel in
+//! `proto/audit_events.proto`); 4.4c may recover real exit codes
+//! via the entrypoint's control channel.
 
 use crate::attribution::Attribution;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
+use libcontainer::container::Container;
 use solenoid_audit::AuditLog;
 use solenoid_proto::audit::SandboxUnexpectedTerminationPayload;
 use solenoid_types::SandboxId;
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use time::OffsetDateTime;
+use tokio::io::unix::AsyncFd;
 use tokio::time::sleep;
 
 /// Shared state between [`spawn`]'s task and the backend's
-/// `destroy()` path. The `terminated` flag is set by `destroy()`
-/// before it kills the container; the supervisor task checks it
-/// when it observes the init exit and skips the
-/// `unexpected_termination` emission if `destroy()` is responsible.
+/// `destroy()` path. With 4.4b's wall-clock supervisor, three
+/// arms can drive cleanup:
+///
+/// - **`destroy()`** sets [`ExitGate::destroy_owns_cleanup`] before
+///   it kills the container. The supervisor reads the flag on
+///   pidfd-readiness and exits silently (no audit, no termination
+///   reason update — `destroy()` owns the row).
+/// - **Wall-clock supervisor** sets
+///   [`ExitGate::wall_clock_kill_started`] before sending SIGTERM.
+///   `destroy()` reads it and bails early if the supervisor is
+///   already mid-kill.
+/// - **Both paths** acquire [`ExitGate::cleanup_in_progress`]
+///   before the kill+delete sequence. Serializes the two paths so
+///   `Container::delete(force=true)` doesn't race with itself.
 #[derive(Debug, Default)]
 pub struct ExitGate {
     /// `true` once `destroy()` has decided this sandbox is going
-    /// down. The supervisor task observes the flag on exit and
-    /// becomes a no-op.
-    pub terminated: AtomicBool,
+    /// down. The supervisor reads the flag on pidfd-readiness and
+    /// returns silently. (Renamed from `terminated` in 4.4b.)
+    pub destroy_owns_cleanup: AtomicBool,
+    /// `true` once the wall-clock arm of the supervisor has
+    /// started its SIGTERM sequence. Lets `destroy()` bail rather
+    /// than racing on `Container::delete`.
+    pub wall_clock_kill_started: AtomicBool,
+    /// Mutual exclusion for the kill+delete sequence. Both
+    /// `destroy()` and the wall-clock supervisor acquire it before
+    /// `Container::kill` / `Container::delete`.
+    pub cleanup_in_progress: tokio::sync::Mutex<()>,
 }
 
 /// Inputs the supervisor task needs to do its cleanup. Bundled
@@ -46,13 +80,28 @@ pub struct ExitGate {
 pub struct SupervisorContext {
     /// Sandbox ID the task is responsible for.
     pub sandbox_id: SandboxId,
-    /// PID of the container's init process; the task polls
-    /// `/proc/<pid>` for absence to detect exit.
+    /// PID of the container's init process. Used for SIGTERM/SIGKILL
+    /// targeting via libcontainer (`Container::kill(.., true)`
+    /// signals all processes in the cgroup).
     pub init_pid: i32,
+    /// Pidfd opened in the daemon at create-time. Awaited via
+    /// `AsyncFd::readable()`; readability fires when the init
+    /// process exits.
+    pub pidfd: OwnedFd,
+    /// `/sys/fs/cgroup/solenoid/<id>` — the supervisor reads
+    /// `${cgroup_path}/memory.events` to detect OOM kills.
+    pub cgroup_path: PathBuf,
+    /// Maximum wall-clock lifetime of the sandbox. After this
+    /// elapses, the supervisor sends SIGTERM, then SIGKILL, then
+    /// `Container::delete(true)`.
+    pub wall_time: Duration,
+    /// `${state_dir}/sandbox-state/<id>` — `Container::load` reads
+    /// the libcontainer state from here, both for sending signals
+    /// and for `delete()`.
+    pub container_root: PathBuf,
     /// `${state_dir}/sandboxes/<id>` — removed at exit.
     pub bundle_path: PathBuf,
-    /// Coordination flag: `destroy()` flips it before killing
-    /// the container so the task knows the exit is expected.
+    /// Coordination state between the supervisor and `destroy()`.
     pub gate: Arc<ExitGate>,
     /// Store for `mark_sandbox_terminated`.
     pub store: Arc<SandboxStore>,
@@ -70,60 +119,248 @@ impl std::fmt::Debug for SupervisorContext {
         f.debug_struct("SupervisorContext")
             .field("sandbox_id", &self.sandbox_id)
             .field("init_pid", &self.init_pid)
-            .field("bundle_path", &self.bundle_path)
+            .field("cgroup_path", &self.cgroup_path)
+            .field("wall_time", &self.wall_time)
             .finish_non_exhaustive()
     }
 }
 
+/// Outcome of the supervisor's primary `select!`. Determines which
+/// cleanup arm runs next.
+enum WaitOutcome {
+    /// pidfd became readable: init exited (graceful, OOM, signal,
+    /// or destroy()-ordered).
+    Exited,
+    /// `tokio::time::sleep(wall_time)` elapsed first. The
+    /// supervisor needs to kill the container and mark
+    /// `WallClockExceeded`.
+    WallClock,
+}
+
 /// Spawn the per-sandbox supervisor task. Returns immediately;
-/// the task lives until the container's init process exits.
-///
-/// The task takes ownership of nothing — every dependency is an
-/// `Arc` clone — so the backend can drop its handle on the task
-/// without affecting the task's run-to-completion.
+/// the task lives until the container's init process exits or
+/// the wall-clock timer expires.
 pub fn spawn(ctx: SupervisorContext) {
     tokio::spawn(async move {
-        // Poll /proc/<pid> for liveness. 100ms is fine for v1
-        // (test-suite latency tolerance is much higher); the pidfd
-        // upgrade in 4.4b will tighten this.
-        let proc_path = PathBuf::from(format!("/proc/{}", ctx.init_pid));
-        loop {
-            if !proc_path.exists() {
-                break;
-            }
-            sleep(Duration::from_millis(100)).await;
-        }
+        run(ctx).await;
+    });
+}
 
-        if ctx.gate.terminated.load(Ordering::Acquire) {
-            // destroy() owns the cleanup + audit; we exit silently.
+async fn run(ctx: SupervisorContext) {
+    // Destructure to move `pidfd` separately into AsyncFd; the
+    // remaining fields rebuild a borrow-friendly cleanup context
+    // for the handlers.
+    let SupervisorContext {
+        sandbox_id,
+        init_pid,
+        pidfd,
+        cgroup_path,
+        wall_time,
+        container_root,
+        bundle_path,
+        gate,
+        store,
+        audit,
+        attribution,
+        actor_user,
+    } = ctx;
+
+    // Wrap the pidfd in an AsyncFd so tokio's reactor handles
+    // edge-triggered readability for us.
+    let async_fd = match AsyncFd::new(pidfd) {
+        Ok(fd) => fd,
+        Err(e) => {
+            tracing::error!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "supervisor: AsyncFd::new on pidfd failed; cannot watch sandbox"
+            );
             return;
         }
+    };
 
-        // Unobserved exit. Mark terminated, unregister PID,
-        // best-effort cleanup, emit audit. We cannot determine the
-        // exact reason from /proc-polling alone; 4.4b will read
-        // exit code + cgroup OOM counter via libcontainer to
-        // populate this richly. For 4.4a we record `Graceful`
-        // (which means "init exited without our intervention" —
-        // accurate for the entrypoint stub or a one-shot /bin/true).
-        let reason = TerminationReason::Graceful;
-        let when = OffsetDateTime::now_utc();
-        let _ = ctx
-            .store
-            .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
-            .await;
-        ctx.attribution.unregister_pid(ctx.init_pid).await;
+    let outcome = tokio::select! {
+        readable = async_fd.readable() => {
+            match readable {
+                Ok(_guard) => WaitOutcome::Exited,
+                Err(e) => {
+                    tracing::error!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        "supervisor: AsyncFd::readable error; treating as exited"
+                    );
+                    WaitOutcome::Exited
+                }
+            }
+        }
+        _ = sleep(wall_time) => WaitOutcome::WallClock,
+    };
 
-        let payload = SandboxUnexpectedTerminationPayload {
-            sandbox_id: ctx.sandbox_id.to_string(),
-            termination_reason: crate::codec::termination_reason_str(&reason).to_string(),
-            exit_code: 0,
-        };
-        let event = solenoid_audit::build_event(payload, Some(ctx.actor_user), None, None, None);
-        let _ = ctx.audit.append(event).await;
+    let cleanup = CleanupCtx {
+        sandbox_id,
+        init_pid,
+        cgroup_path,
+        container_root,
+        bundle_path,
+        gate,
+        store,
+        audit,
+        attribution,
+        actor_user,
+    };
 
-        // Bundle cleanup. Best-effort; on failure the next
-        // reconciliation pass (4.4d) will clean it up.
-        let _ = std::fs::remove_dir_all(&ctx.bundle_path);
-    });
+    match outcome {
+        WaitOutcome::Exited => handle_exited(&cleanup).await,
+        WaitOutcome::WallClock => handle_wall_clock(&cleanup).await,
+    }
+}
+
+/// Subset of [`SupervisorContext`] used by the cleanup handlers
+/// after the pidfd has been moved into [`AsyncFd`]. Carrying it
+/// separately avoids partial-move issues across the `select!`.
+struct CleanupCtx {
+    sandbox_id: SandboxId,
+    init_pid: i32,
+    cgroup_path: PathBuf,
+    container_root: PathBuf,
+    bundle_path: PathBuf,
+    gate: Arc<ExitGate>,
+    store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    actor_user: solenoid_types::UserId,
+}
+
+/// Pidfd-readable arm: init exited on its own. Distinguish OOM
+/// from graceful via the cgroup memory.events file.
+async fn handle_exited(ctx: &CleanupCtx) {
+    if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+        // destroy() owns the cleanup + audit.
+        return;
+    }
+
+    let reason = if read_oom_kill_count(&ctx.cgroup_path) > 0 {
+        TerminationReason::MemoryLimitExceeded
+    } else {
+        // We cannot distinguish "exit 0" from "killed by signal"
+        // without reaping the grandchild; record `Graceful` (4.4b
+        // Decision 3, Decision 4). 4.4c may recover real exit
+        // codes via the entrypoint's control channel.
+        TerminationReason::Graceful
+    };
+
+    finalize_termination(ctx, reason).await;
+}
+
+/// Wall-clock arm: the timer expired. Send SIGTERM, race the
+/// grace period against pidfd-readable, escalate to SIGKILL if
+/// the container is still alive, force-delete via libcontainer.
+async fn handle_wall_clock(ctx: &CleanupCtx) {
+    if ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire) {
+        // destroy() raced ahead between the timer firing and our
+        // first state read; let it own the row.
+        return;
+    }
+    ctx.gate
+        .wall_clock_kill_started
+        .store(true, Ordering::Release);
+
+    // Serialize against destroy(); whichever path arrives second
+    // sees the cleanup already complete and bails.
+    let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
+
+    // SIGTERM the whole cgroup. Container::load can fail if the
+    // libcontainer state is partially gone; treat as best-effort.
+    if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
+        let _ = container.kill(
+            libcontainer::signal::Signal::try_from(15_i32).unwrap(),
+            true,
+        );
+    }
+
+    // Grace race: 5s for the process to exit cleanly. Polls
+    // /proc/<pid> rather than re-using the pidfd (which we've
+    // moved into AsyncFd above).
+    let proc_path = PathBuf::from(format!("/proc/{}", ctx.init_pid));
+    let grace_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while proc_path.exists() && std::time::Instant::now() < grace_deadline {
+        sleep(Duration::from_millis(50)).await;
+    }
+
+    // Escalate to SIGKILL if init is still alive.
+    if proc_path.exists() {
+        if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
+            let _ = container.kill(libcontainer::signal::Signal::try_from(9_i32).unwrap(), true);
+        }
+        // Second wait, equally bounded.
+        let kill_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while proc_path.exists() && std::time::Instant::now() < kill_deadline {
+            sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    // Tear down cgroups + libcontainer state.
+    if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
+        let _ = container.delete(true);
+    }
+    let _ = std::fs::remove_dir_all(&ctx.container_root);
+
+    finalize_termination(ctx, TerminationReason::WallClockExceeded).await;
+}
+
+/// Persist the termination reason, unregister the PID, emit the
+/// `sandbox.unexpected_termination` audit entry, and remove the
+/// bundle directory.
+async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
+    let when = OffsetDateTime::now_utc();
+    let _ = ctx
+        .store
+        .mark_sandbox_terminated(ctx.sandbox_id, when, reason.clone())
+        .await;
+    ctx.attribution.unregister_pid(ctx.init_pid).await;
+
+    let payload = SandboxUnexpectedTerminationPayload {
+        sandbox_id: ctx.sandbox_id.to_string(),
+        termination_reason: crate::codec::termination_reason_str(&reason).to_string(),
+        // -1 documented sentinel: daemon cannot reap a grandchild
+        // (4.4b Decision 3). 4.4c may recover via control channel.
+        exit_code: -1,
+    };
+    let event = solenoid_audit::build_event(payload, Some(ctx.actor_user), None, None, None);
+    let _ = ctx.audit.append(event).await;
+
+    // Best-effort bundle cleanup. On failure, 4.4d's reconcile
+    // pass (deferred) will sweep stragglers.
+    let _ = std::fs::remove_dir_all(&ctx.bundle_path);
+}
+
+/// Read the cgroup-v2 `memory.events` file's `oom_kill` counter.
+///
+/// Format (one key/value per line, separated by a single space):
+///
+/// ```text
+/// low 0
+/// high 0
+/// max 0
+/// oom 0
+/// oom_kill 0
+/// oom_group_kill 0
+/// ```
+///
+/// Defensive parser: missing file or unparseable line returns 0.
+/// A nonzero count at exit means the cgroup OOM killer fired at
+/// least once during the sandbox's lifetime — we treat that as
+/// `MemoryLimitExceeded` regardless of which process inside the
+/// cgroup was killed (consistent with Docker/k8s semantics).
+fn read_oom_kill_count(cgroup_path: &std::path::Path) -> u64 {
+    let path = cgroup_path.join("memory.events");
+    let Ok(contents) = std::fs::read_to_string(&path) else {
+        return 0;
+    };
+    for line in contents.lines() {
+        if let Some(rest) = line.strip_prefix("oom_kill ") {
+            return rest.trim().parse::<u64>().unwrap_or(0);
+        }
+    }
+    0
 }

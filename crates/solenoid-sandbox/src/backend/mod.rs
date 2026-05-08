@@ -25,9 +25,13 @@
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
 #[cfg(target_os = "linux")]
+pub mod landlock;
+#[cfg(target_os = "linux")]
 pub mod native_linux;
 #[cfg(target_os = "linux")]
 pub mod oci_spec;
+#[cfg(target_os = "linux")]
+pub mod seccomp;
 #[cfg(target_os = "linux")]
 pub mod supervisor_task;
 

@@ -27,7 +27,20 @@ path = "src/main.rs"
 # pure-libc with no dynamic linker, it executes inside any kernel
 # new enough to support its syscalls (Linux 3.2+).
 #
-# Dependencies are deliberately empty: the stub uses std only.
-# 4.4 will add tokio + tracing + a small IPC client.
+# 4.4b adds `landlock` for in-sandbox filesystem restriction (the
+# entrypoint applies the ruleset before mode dispatch, reading
+# colon-separated allow-list paths from SOLENOID_LANDLOCK_RO_PATHS
+# and SOLENOID_LANDLOCK_RW_PATHS env vars). The `landlock` crate
+# is pure-Rust over `libc::syscall(landlock_*)`; no .so linkage,
+# so the static-pie musl build still works. Net binary growth
+# ~20-50 KB after release-mode LTO+strip.
+# 4.4c will add tokio + tracing + the small IPC client for the
+# control-channel handshake.
+#
+# `libc` is pulled in transitively via `landlock`; we use it
+# directly for the PR_GET_NO_NEW_PRIVS defense check before
+# applying landlock (kernel requires NNP to call restrict_self).
 
 [dependencies]
+landlock = { workspace = true }
+libc = { workspace = true }
