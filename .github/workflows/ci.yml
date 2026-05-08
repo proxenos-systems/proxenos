@@ -13,6 +13,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          # solenoid-sandbox's build.rs cross-compiles the
+          # entrypoint to static-pie musl as part of the
+          # base-image rootfs build. Without the rust-std
+          # for this target, build.rs panics at line 112.
+          targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - name: Install protoc + libseccomp-dev + libdbus-1-dev
         # libseccomp-dev provides the shared object the daemon
