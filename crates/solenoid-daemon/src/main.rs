@@ -222,7 +222,50 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> =
         Some(native_linux_backend.clone());
-    #[cfg(not(target_os = "linux"))]
+
+    // Phase 4 / milestone 4.5a: native macOS AVF backend
+    // skeleton. Plumbed into the kernel so the dispatch layer
+    // accepts the `SandboxControlHello` handshake on macOS
+    // hosts; create/exec_in/destroy/etc. return
+    // `FeatureUnsupported` until 4.5b/c land. The vsock
+    // listener lands in 4.5b; the AVF VM lifecycle in 4.5c.
+    #[cfg(target_os = "macos")]
+    let macos_vm_backend = {
+        use solenoid_sandbox::SandboxStore;
+        use solenoid_sandbox::attribution::Attribution;
+        use solenoid_sandbox::backend::NativeMacOsVmBackend;
+        use solenoid_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
+
+        let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+        let attribution = Arc::new(Attribution::new());
+        let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+            state_dir: state_dir.clone(),
+            store: sandbox_store,
+            audit: audit.clone(),
+            attribution,
+            broker: broker.clone(),
+        }));
+        let report = backend
+            .reconcile_at_startup()
+            .await
+            .context("reconcile macOS sandbox backend on startup")?;
+        tracing::info!(
+            probed = report.probed,
+            orphaned_terminated = report.orphaned_terminated,
+            "macOS sandbox backend reconcile complete"
+        );
+        backend
+    };
+
+    #[cfg(target_os = "macos")]
+    let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> =
+        Some(macos_vm_backend.clone());
+
+    // Fallback for hypothetical future ports (e.g., FreeBSD jail
+    // backend). Unsupported platforms get a None supervisor; the
+    // dispatch layer's first-frame switch returns "unavailable"
+    // for SandboxControlHello on such hosts.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> = None;
 
     let kernel = Arc::new(Kernel::new(

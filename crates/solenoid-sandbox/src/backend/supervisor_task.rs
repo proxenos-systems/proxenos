@@ -290,7 +290,10 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     // Escalate to SIGKILL if init is still alive.
     if proc_path.exists() {
         if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
-            let _ = container.kill(libcontainer::signal::Signal::try_from("SIGKILL").unwrap(), true);
+            let _ = container.kill(
+                libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                true,
+            );
         }
         // Second wait, equally bounded.
         let kill_deadline = std::time::Instant::now() + Duration::from_secs(5);

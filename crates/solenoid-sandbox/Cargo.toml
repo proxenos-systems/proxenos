@@ -56,6 +56,15 @@ landlock.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 
+# Phase 4.5: native-macOS AVF backend. 4.5a ships the
+# `NativeMacOsVmBackend` skeleton without any AVF deps; the
+# stubs return `FeatureUnsupported`. 4.5b will add a vsock
+# library; 4.5c will add the AVF binding crate (arcbox-vz
+# preferred per user evaluation, with objc2-virtualization as
+# the fallback for any missing surface). See the 4.5c plan
+# section "Required AVF surface" for the full inventory.
+[target.'cfg(target_os = "macos")'.dependencies]
+
 [dev-dependencies]
 solenoid-store.workspace = true
 solenoid-identity.workspace = true

@@ -395,7 +395,10 @@ impl NativeLinuxBackend {
             // Best-effort: kill the just-started container before
             // returning the insert error.
             if let Ok(mut c) = Container::load(container_root.clone()) {
-                let _ = c.kill(libcontainer::signal::Signal::try_from("SIGKILL").unwrap(), true);
+                let _ = c.kill(
+                    libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                    true,
+                );
                 let _ = c.delete(true);
             }
             let _ = std::fs::remove_dir_all(&bundle_path);
@@ -820,7 +823,10 @@ impl NativeLinuxBackend {
         // Best-effort SIGKILL + wait.
         let mut container = Container::load(active.container_root.clone())
             .map_err(|e| SandboxError::Backend(format!("libcontainer load: {e}")))?;
-        let _ = container.kill(libcontainer::signal::Signal::try_from("SIGKILL").unwrap(), true);
+        let _ = container.kill(
+            libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+            true,
+        );
 
         // Wait for /proc/<pid> to disappear so libcontainer.delete
         // sees Stopped status. Cap the wait at 5 seconds — if the

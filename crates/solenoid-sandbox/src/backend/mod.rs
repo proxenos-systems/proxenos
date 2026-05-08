@@ -30,6 +30,8 @@ pub mod kernel_features;
 pub mod landlock;
 #[cfg(target_os = "linux")]
 pub mod native_linux;
+#[cfg(target_os = "macos")]
+pub mod native_macos_vm;
 #[cfg(target_os = "linux")]
 pub mod oci_spec;
 #[cfg(target_os = "linux")]
@@ -39,6 +41,8 @@ pub mod supervisor_task;
 
 #[cfg(target_os = "linux")]
 pub use native_linux::{NativeLinuxBackend, ReconcileReport};
+#[cfg(target_os = "macos")]
+pub use native_macos_vm::{NativeMacOsVmBackend, ReconcileReport};
 
 /// Marker trait for a native (kernel container or VM) sandbox
 /// backend. Method surface finalized in milestone 4.4 (Linux native
