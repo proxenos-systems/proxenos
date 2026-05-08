@@ -14,12 +14,15 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install protoc + libseccomp-dev
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev
         # libseccomp-dev provides the shared object the daemon
         # links against (4.4b enabled the libseccomp feature on
         # libcontainer; without it the daemon binary won't run).
-        # pkg-config is needed for the libseccomp link probe.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev pkg-config
+        # libdbus-1-dev is required by libdbus-sys, transitively
+        # pulled in via secret-service -> keyring for the Linux
+        # credential backend (solenoid-credentials Phase 3).
+        # pkg-config is needed for both link probes.
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev pkg-config
       - name: Allow unprivileged user namespaces
         # Ubuntu 24.04 ships
         # kernel.apparmor_restrict_unprivileged_userns=1 which
