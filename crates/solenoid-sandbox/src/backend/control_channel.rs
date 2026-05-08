@@ -1,6 +1,10 @@
-//! Per-sandbox control-channel state held by
-//! [`NativeLinuxBackend`](super::NativeLinuxBackend) after a
-//! successful handshake (4.4c-1).
+//! Per-sandbox control-channel state installed by either
+//! backend (`NativeLinuxBackend` on Linux,
+//! `NativeMacOsVmBackend` on macOS) after a successful
+//! `SandboxControlHello` handshake. Both backends are
+//! `cfg(target_os = ...)`-gated, so this doc uses plain
+//! backticks rather than intra-doc-links — the targets
+//! aren't both in scope on either platform.
 //!
 //! Single owner-task drives the connection's I/O via `tokio::select!`
 //! between two arms:
