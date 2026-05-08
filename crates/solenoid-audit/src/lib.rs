@@ -241,6 +241,43 @@ impl AuditPayload for solenoid_proto::audit::HandleUseDeniedPayload {
     const KIND: &'static str = "handle.use_denied";
 }
 
+// Phase 4 sandbox lifecycle (milestone 4.4).
+impl AuditPayload for solenoid_proto::audit::SandboxCreatedPayload {
+    const KIND: &'static str = "sandbox.created";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxCreateFailedPayload {
+    const KIND: &'static str = "sandbox.create_failed";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxExecStartedPayload {
+    const KIND: &'static str = "sandbox.exec_started";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxExecCompletedPayload {
+    const KIND: &'static str = "sandbox.exec_completed";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxExecFailedPayload {
+    const KIND: &'static str = "sandbox.exec_failed";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxSignalSentPayload {
+    const KIND: &'static str = "sandbox.signal_sent";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxDestroyedPayload {
+    const KIND: &'static str = "sandbox.destroyed";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxUnexpectedTerminationPayload {
+    const KIND: &'static str = "sandbox.unexpected_termination";
+}
+
+impl AuditPayload for solenoid_proto::audit::SandboxOrphanReconciledPayload {
+    const KIND: &'static str = "sandbox.orphan_reconciled";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -262,6 +299,15 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <solenoid_proto::audit::HandleRevokedPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::HandleUsedPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::HandleUseDeniedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxCreatedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxCreateFailedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxExecStartedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxExecCompletedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxExecFailedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxSignalSentPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxDestroyedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxUnexpectedTerminationPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::SandboxOrphanReconciledPayload as AuditPayload>::KIND,
 ];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via

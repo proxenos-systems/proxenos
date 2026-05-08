@@ -1,4 +1,4 @@
-//! Backend marker traits.
+//! Backend marker traits and the native-Linux concrete backend.
 //!
 //! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] are
 //! deliberately *empty* in milestone 4.1 — the surfaces that
@@ -14,6 +14,25 @@
 //! names as a 4.1 deliverable. Method bodies arrive with their
 //! implementers; reviewers should reject any speculative method
 //! added here ahead of a concrete need.
+//!
+//! Milestone 4.4 lands the concrete native-Linux backend in
+//! [`native_linux::NativeLinuxBackend`] — a struct with inherent
+//! async methods, *not* a trait expansion. Future-shape concerns
+//! (registry composition, capability checks, audit emission) are
+//! handled by 4.7's `SandboxRegistry` impl wrapping the concrete
+//! backend.
+
+#[cfg(target_os = "linux")]
+pub mod kernel_features;
+#[cfg(target_os = "linux")]
+pub mod native_linux;
+#[cfg(target_os = "linux")]
+pub mod oci_spec;
+#[cfg(target_os = "linux")]
+pub mod supervisor_task;
+
+#[cfg(target_os = "linux")]
+pub use native_linux::{NativeLinuxBackend, ReconcileReport};
 
 /// Marker trait for a native (kernel container or VM) sandbox
 /// backend. Method surface finalized in milestone 4.4 (Linux native

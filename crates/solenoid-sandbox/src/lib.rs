@@ -78,6 +78,7 @@ pub mod registry;
 pub mod sandbox;
 pub mod spec;
 pub mod store;
+pub mod supervisor;
 pub mod wasm;
 
 pub use attribution::Attribution;
@@ -95,4 +96,5 @@ pub use spec::{
     WasiFeatures,
 };
 pub use store::SandboxStore;
+pub use supervisor::{SandboxControlHello, SandboxSupervisor};
 pub use wasm::{DaemonBridge, InstanceHandle, RuntimeCapabilities, WasmError, WasmRuntime};

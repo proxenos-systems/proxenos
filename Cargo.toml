@@ -43,6 +43,24 @@ zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
 rpassword = "7"
 tar = "0.4"
 zstd = { version = "0.13", default-features = false }
+# Phase 4.4: native Linux sandbox backend. Pinned to exact-version
+# (=0.6.0) per PRD line 854 ("pin to a specific commit hash"); the
+# crates.io tagged release is the modern equivalent. youki's API is
+# pre-1.0; revisit on each minor bump.
+#
+# Features: drop `libseccomp` (lands in 4.4b — needs libseccomp-devel
+# headers) and `v1` (cgroups v1 is unsupported per PRD). Keep `v2`
+# (the unified cgroup hierarchy) and `systemd` — even when we use
+# the cgroupfs driver (`with_systemd(false)`), libcontainer's
+# error-handling paths reference systemd code that must be compiled
+# in. Disabling `systemd` causes a runtime panic with the message
+# "systemd cgroup feature is required, but was not enabled during
+# compile time" inside the OCI container-create path.
+libcontainer = { version = "=0.6.0", default-features = false, features = ["v2", "systemd"] }
+libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "systemd"] }
+oci-spec = { version = "=0.9.0", default-features = false, features = ["runtime"] }
+landlock = "0.4"
+getrandom = "0.4"
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
 solenoid-audit = { path = "crates/solenoid-audit" }

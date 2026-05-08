@@ -56,6 +56,28 @@ fn main() {
     println!("cargo:rerun-if-changed={}", entrypoint_src.display());
     println!("cargo:rerun-if-changed={}", entrypoint_manifest.display());
 
+    // Dev-only escape hatch: if `SOLENOID_PREBUILT_BASE_IMAGE`
+    // points at an existing `.tar.zst`, copy it into OUT_DIR and
+    // skip the podman build. Useful inside toolbox containers,
+    // CI runners without rootless podman, and bisect runs on
+    // hosts where the rootfs hasn't changed since a known-good
+    // build. The hash check at runtime
+    // (`base_image::unpack_if_needed`) is the regression net
+    // either way — drift surfaces on next daemon start.
+    println!("cargo:rerun-if-env-changed=SOLENOID_PREBUILT_BASE_IMAGE");
+    if let Ok(prebuilt) = std::env::var("SOLENOID_PREBUILT_BASE_IMAGE") {
+        let src = PathBuf::from(&prebuilt);
+        if !src.exists() {
+            panic!("SOLENOID_PREBUILT_BASE_IMAGE={prebuilt} but the file does not exist");
+        }
+        let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR must be set by cargo");
+        let dest = PathBuf::from(&out_dir).join("solenoid-base-image.tar.zst");
+        std::fs::copy(&src, &dest)
+            .unwrap_or_else(|e| panic!("copy {} -> {}: {e}", src.display(), dest.display()));
+        println!("cargo:rerun-if-changed={}", src.display());
+        return;
+    }
+
     // Linux-only: the artifact is consumed exclusively by the
     // native-Linux backend (4.4+).
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

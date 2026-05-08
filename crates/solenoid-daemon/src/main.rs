@@ -173,6 +173,45 @@ async fn main() -> anyhow::Result<()> {
          items written by other binaries (Always-Allow once per build)"
     );
 
+    // Phase 4 / milestone 4.4a: native Linux sandbox backend.
+    // Constructed but not yet plumbed into the kernel — that
+    // happens in 4.4c when the IPC control-channel handshake (tag
+    // 50 in `ClientFrame`) lands. Holding the Arc keeps the
+    // backend alive across shutdown so any spawned supervisor
+    // tasks complete cleanly. On non-Linux daemons the backend
+    // is `None` and the macOS AVF backend in 4.5 fills the slot.
+    #[cfg(target_os = "linux")]
+    let _native_linux_backend = {
+        use solenoid_sandbox::SandboxStore;
+        use solenoid_sandbox::attribution::Attribution;
+        use solenoid_sandbox::backend::NativeLinuxBackend;
+        use solenoid_sandbox::backend::native_linux::NativeLinuxBackendDeps;
+        use solenoid_sandbox::base_image::rootfs_path;
+
+        let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+        let attribution = Arc::new(Attribution::new());
+        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+            state_dir: state_dir.clone(),
+            rootfs_path: rootfs_path(&state_dir),
+            host_uid: rustix::process::getuid().as_raw(),
+            host_gid: rustix::process::getgid().as_raw(),
+            store: sandbox_store,
+            audit: audit.clone(),
+            attribution,
+            broker: broker.clone(),
+        }));
+        let report = backend
+            .reconcile_at_startup()
+            .await
+            .context("reconcile native sandbox backend on startup")?;
+        tracing::info!(
+            probed = report.probed,
+            orphaned_terminated = report.orphaned_terminated,
+            "native sandbox backend reconcile complete"
+        );
+        backend
+    };
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,

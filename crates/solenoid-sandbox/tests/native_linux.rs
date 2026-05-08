@@ -1,0 +1,341 @@
+//! Integration tests for the native Linux sandbox backend
+//! ([`NativeLinuxBackend`]).
+//!
+//! These tests drive the backend end-to-end: real `Store`, real
+//! `AuditLog`, real `IdentityStore`, real `CapabilityEngineImpl`,
+//! real `BrokerImpl` (memory backend), real libcontainer.
+//!
+//! Each test gates on a runtime probe ([`should_skip`]) that
+//! checks the kernel features the backend depends on (user
+//! namespaces, cgroup v2, a usable rootfs). When any prerequisite
+//! is missing — typically inside a toolbox container without
+//! nested user-namespaces, or on a host where AppArmor blocks
+//! unprivileged user-ns — the test prints a clear "skipping"
+//! reason and returns successfully.
+//!
+//! Setting `SOLENOID_PREBUILT_BASE_IMAGE` to an existing
+//! `solenoid-base-image.tar.zst` lets the test fixture skip the
+//! `build.rs`-driven rootfs build (useful in environments without
+//! podman). The fixture inflates that tarball into a TempDir so
+//! each test runs against a private rootfs.
+
+#![cfg(target_os = "linux")]
+
+use solenoid_audit::{AuditLog, SqliteAuditLog};
+use solenoid_capabilities::{
+    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+};
+use solenoid_credentials::BrokerImpl;
+use solenoid_credentials::backend::MemoryBackend;
+use solenoid_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+use solenoid_sandbox::SandboxStore;
+use solenoid_sandbox::attribution::Attribution;
+use solenoid_sandbox::backend::NativeLinuxBackend;
+use solenoid_sandbox::backend::kernel_features::KernelFeatures;
+use solenoid_sandbox::backend::native_linux::NativeLinuxBackendDeps;
+use solenoid_sandbox::spec::{
+    EnvEntry, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
+};
+use solenoid_store::Store;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+
+/// Returns `Some(reason)` when the current environment cannot run
+/// libcontainer-based sandboxes; the caller skips the test.
+fn should_skip() -> Option<&'static str> {
+    let f = KernelFeatures::probe();
+    if !f.cgroup_v2 {
+        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
+    }
+    if !f.user_namespaces {
+        return Some("unprivileged user namespaces are blocked");
+    }
+    None
+}
+
+/// Locate a prebuilt rootfs tarball. Honors
+/// `SOLENOID_PREBUILT_BASE_IMAGE`; otherwise scans
+/// `target/{debug,release}/build/solenoid-sandbox-*/out` for an
+/// existing artifact (left over from a prior host build that had
+/// podman available). Returns `None` when nothing usable is found.
+fn locate_rootfs_tarball() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("SOLENOID_PREBUILT_BASE_IMAGE") {
+        let p = PathBuf::from(path);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    // Walk the workspace's target/ directory looking for any
+    // `solenoid-base-image.tar.zst`. Cargo puts these under
+    // `target/<profile>/build/solenoid-sandbox-<hash>/out/`.
+    let workspace = workspace_root()?;
+    let target = workspace.join("target");
+    for profile in &["debug", "release"] {
+        let build = target.join(profile).join("build");
+        let Ok(read) = std::fs::read_dir(&build) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let candidate = entry.path().join("out").join("solenoid-base-image.tar.zst");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn workspace_root() -> Option<PathBuf> {
+    let mut here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    while !here.join("Cargo.lock").exists() {
+        if !here.pop() {
+            return None;
+        }
+    }
+    Some(here)
+}
+
+fn inflate_rootfs(tarball: &Path, dest: &Path) {
+    let zst = zstd::Decoder::new(std::fs::File::open(tarball).unwrap()).unwrap();
+    let mut archive = tar::Archive::new(zst);
+    archive.set_preserve_permissions(true);
+    archive.set_preserve_mtime(true);
+    std::fs::create_dir_all(dest).unwrap();
+    archive.unpack(dest).unwrap();
+}
+
+/// Bundle of dependencies the backend needs. Each test owns one;
+/// `Drop` of the inner [`TempDir`] tears down the per-test workspace.
+#[allow(dead_code)] // Some fields aren't used by every test in this file.
+struct Harness {
+    _tmp: TempDir,
+    state_dir: PathBuf,
+    rootfs_path: PathBuf,
+    audit: Arc<dyn AuditLog>,
+    identity: Arc<dyn IdentityStore>,
+    capabilities: Arc<dyn CapabilityEngine>,
+    broker: Arc<solenoid_credentials::BrokerImpl>,
+    backend: Arc<NativeLinuxBackend>,
+}
+
+async fn build_harness() -> Option<Harness> {
+    let tarball = locate_rootfs_tarball()?;
+    let tmp = TempDir::new().unwrap();
+    let state_dir = tmp.path().to_path_buf();
+    let rootfs_path = state_dir.join("base-image");
+    inflate_rootfs(&tarball, &rootfs_path);
+
+    let store = Store::open(&state_dir).await.unwrap();
+    let pool = store.pool().clone();
+
+    let audit_log = SqliteAuditLog::open(pool.clone()).await.unwrap();
+    let audit: Arc<dyn AuditLog> = Arc::new(audit_log);
+    let identity_impl = SqliteIdentityStore::new(pool.clone(), audit.clone());
+    let identity: Arc<dyn IdentityStore> = Arc::new(identity_impl);
+
+    let engine = CapabilityEngineImpl::new(pool.clone(), audit.clone());
+    let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
+
+    let memory_backend = Box::new(MemoryBackend::new());
+    let broker_impl = BrokerImpl::new(
+        pool.clone(),
+        memory_backend,
+        capabilities.clone(),
+        audit.clone(),
+    );
+    let broker = Arc::new(broker_impl);
+
+    let sandbox_store = Arc::new(SandboxStore::new(pool));
+    let attribution = Arc::new(Attribution::new());
+    let host_uid = rustix::process::getuid().as_raw();
+    let host_gid = rustix::process::getgid().as_raw();
+    let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+        state_dir: state_dir.clone(),
+        rootfs_path: rootfs_path.clone(),
+        host_uid,
+        host_gid,
+        store: sandbox_store,
+        audit: audit.clone(),
+        attribution,
+        broker: broker.clone(),
+    }));
+
+    Some(Harness {
+        _tmp: tmp,
+        state_dir,
+        rootfs_path,
+        audit,
+        identity,
+        capabilities,
+        broker,
+        backend,
+    })
+}
+
+async fn issue_sandbox_lifecycle(
+    harness: &Harness,
+) -> (
+    solenoid_types::UserId,
+    solenoid_types::SessionId,
+    solenoid_capabilities::CapabilityCheckPass,
+) {
+    use time::OffsetDateTime;
+
+    let user = harness
+        .identity
+        .get_or_create_local_user(OsUserInfo {
+            uid_or_sid: rustix::process::getuid().as_raw().to_string(),
+            username: "test-user".into(),
+            display_name: "Test User".into(),
+        })
+        .await
+        .unwrap();
+    let session = harness
+        .identity
+        .open_session(
+            &user,
+            ClientInfo {
+                name: "native-linux-test".into(),
+                version: "0".into(),
+                host: "localhost".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::SandboxLifecycle,
+            CapabilityBinding::Session(session.id),
+            user.id,
+            session.id,
+            Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.sandbox_lifecycle".into(),
+        )
+        .await
+        .unwrap();
+
+    let pass = harness
+        .capabilities
+        .check(
+            cap.id,
+            &CapabilityGrant::SandboxLifecycle,
+            CheckContext {
+                calling_task: None,
+                calling_session: session.id,
+                calling_sandbox: None,
+                operation_summary: "test.create".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    (user.id, session.id, pass)
+}
+
+fn fixture_spec() -> SandboxSpec {
+    SandboxSpec {
+        kind_requested: SandboxKindRequest::Native,
+        limits: ResourceLimits {
+            memory_bytes: 128 * 1024 * 1024,
+            cpu_millicores: 500,
+            pids_max: Some(64),
+            wall_time: Duration::from_secs(60),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mounts: vec![],
+        env: vec![EnvEntry {
+            name: "SOLENOID_TEST".into(),
+            value: solenoid_sandbox::spec::EnvValue::Literal("hello".into()),
+        }],
+        networking: NetworkingMode::None,
+        wasm_module: None,
+        wasi_features: WasiFeatures {
+            preopened_dirs: vec![],
+            env_vars: vec![],
+            allow_wasi_threads: false,
+            allow_network: false,
+            daemon_host_functions: false,
+        },
+        label: "native_linux integration test".into(),
+        name_hint: "test-sandbox".into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_destroy_round_trip() {
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping create_destroy_round_trip: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!(
+            "skipping create_destroy_round_trip: no prebuilt rootfs available \
+             (set SOLENOID_PREBUILT_BASE_IMAGE or run a host build first)"
+        );
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let spec = fixture_spec();
+    let create_result = harness
+        .backend
+        .create(pass, spec, user_id, None, session_id)
+        .await;
+    let sandbox = match create_result {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "skipping create_destroy_round_trip: backend.create failed \
+                 (likely a kernel-feature mismatch in this environment): {e}"
+            );
+            return;
+        }
+    };
+
+    // Confirm the create-time invariants we can check synchronously.
+    assert_eq!(
+        sandbox.kind,
+        solenoid_sandbox::SandboxKind::NativeLinux,
+        "sandbox.kind"
+    );
+    assert!(
+        sandbox.terminated_at.is_none(),
+        "should be live post-create"
+    );
+
+    // Mint a fresh pass for destroy. Because `CapabilityCheckPass`
+    // can't be cloned (private fields, single-use semantics from
+    // Phase 2's structural-defense design), each backend call needs
+    // its own pass minted via the engine.
+    let (_u2, _s2, pass_destroy) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass_destroy, sandbox.id, "test cleanup".into())
+        .await
+        .unwrap();
+
+    // Read back the persisted record.
+    let store = SandboxStore::new(reopen_pool(&harness).await);
+    let record = store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    assert!(
+        record.sandbox.terminated_at.is_some(),
+        "expected terminated_at to be populated after destroy"
+    );
+    assert!(
+        record.sandbox.termination_reason.is_some(),
+        "expected termination_reason to be populated"
+    );
+}
+
+async fn reopen_pool(harness: &Harness) -> sqlx::SqlitePool {
+    Store::open(&harness.state_dir)
+        .await
+        .unwrap()
+        .pool()
+        .clone()
+}

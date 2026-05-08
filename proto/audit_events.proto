@@ -138,3 +138,87 @@ message HandleUseDeniedPayload {
   string calling_sandbox = 3;      // empty for use_handle, populated for use_handle_from_sandbox
   string calling_task = 4;
 }
+
+// =============================================================================
+// Phase 4: sandbox lifecycle events (milestone 4.4).
+//
+// 9 of the 10 Phase-4 sandbox kinds land here. `sandbox.connection_attributed`
+// is deferred to milestone 4.8 alongside the IPC session-attribution wiring.
+// See `docs/phase-4-sandboxing-substrate.md` "Audit events (Phase 4)" for the
+// PRD's normative table.
+//
+// Reason strings used in `*_failed` payloads are append-only — a downstream
+// audit consumer may pattern-match on them. New reasons get appended; old
+// ones are never renamed or removed. The full set is documented in CLAUDE.md
+// at the 4.4 close.
+
+// AUDITED: kind = "sandbox.created"
+message SandboxCreatedPayload {
+  string sandbox_id = 1;
+  string kind = 2;                       // discriminant: 'native_linux' | 'native_macos_vm' | 'wasm_instance'
+  string owner_user = 3;
+  string owning_task = 4;                // empty for session-scoped sandboxes
+  string authorizing_capability = 5;     // CapabilityId of the SandboxLifecycle cap
+  uint32 effective_cpu_millicores = 6;   // may differ from requested (macOS rounding)
+  string label = 7;
+}
+
+// AUDITED: kind = "sandbox.create_failed"
+message SandboxCreateFailedPayload {
+  string spec_kind = 1;                  // discriminant of SandboxKindRequest
+  string reason = 2;                     // 'oci_spec_invalid' | 'libcontainer_create' | 'libcontainer_start' | 'credential_injection' | 'mount_setup' | 'nonce_collision'
+  string detail = 3;                     // human-readable; not pattern-matched
+  string authorizing_capability = 4;     // empty if cap check itself failed
+}
+
+// AUDITED: kind = "sandbox.exec_started"
+message SandboxExecStartedPayload {
+  string sandbox_id = 1;
+  string argv_hash = 2;                  // hex SHA-256 of argv joined by 0x00; full argv is not audited
+  string authorizing_capability = 3;     // CapabilityId of the SandboxExec cap
+  uint64 wall_time_ms = 4;               // per-exec timeout from ExecCommand
+}
+
+// AUDITED: kind = "sandbox.exec_completed"
+message SandboxExecCompletedPayload {
+  string sandbox_id = 1;
+  string argv_hash = 2;
+  int32 exit_code = 3;
+  uint64 wall_time_elapsed_ms = 4;
+  uint64 peak_memory_bytes = 5;          // 0 if unavailable
+}
+
+// AUDITED: kind = "sandbox.exec_failed"
+message SandboxExecFailedPayload {
+  string sandbox_id = 1;
+  string argv_hash = 2;
+  string reason = 3;                     // 'wall_clock' | 'entrypoint_disconnected' | 'child_spawn' | 'internal'
+  string detail = 4;
+}
+
+// AUDITED: kind = "sandbox.signal_sent"
+message SandboxSignalSentPayload {
+  string sandbox_id = 1;
+  string signal = 2;                     // discriminant: 'term' | 'kill' | 'int' | 'hup' | 'usr1' | 'usr2'
+  string authorizing_capability = 3;
+}
+
+// AUDITED: kind = "sandbox.destroyed"
+message SandboxDestroyedPayload {
+  string sandbox_id = 1;
+  string reason = 2;                     // operator-supplied free text
+  string authorizing_capability = 3;     // empty when destroy was driven by daemon (orphan reconcile, cascade, etc.)
+}
+
+// AUDITED: kind = "sandbox.unexpected_termination"
+message SandboxUnexpectedTerminationPayload {
+  string sandbox_id = 1;
+  string termination_reason = 2;         // discriminant string from solenoid_sandbox::codec::termination_reason_str
+  int32 exit_code = 3;                   // -1 when killed by signal or no exit code recorded
+}
+
+// AUDITED: kind = "sandbox.orphan_reconciled"
+message SandboxOrphanReconciledPayload {
+  string sandbox_id = 1;
+  string reason = 2;                     // 'pid_dead' (4.4) | 'metadata_inconsistent' (4.7) | 'backend_unreachable' (4.7)
+}
