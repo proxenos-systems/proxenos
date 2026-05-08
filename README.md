@@ -202,4 +202,4 @@ The `rpm-ostree install dbus-devel pkgconf-pkg-config` route also works but over
 
 ## License
 
-Apache License 2.0. See [LICENSE](./LICENSE).
+This project is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](./LICENSE) (FSL-1.1-Apache-2.0). FSL allows free use for any purpose other than building a competing commercial product. Each version automatically converts to Apache 2.0 two years after its release. See [fsl.software](https://fsl.software) for details.
