@@ -1,0 +1,34 @@
+# `seccomp-probe` is a test-only static-pie musl binary that runs
+# inside a sandbox via `exec_in` to verify the seccomp profile,
+# landlock ruleset, and cgroup memory limit are all enforced at
+# runtime. Built by `tests/native_linux.rs::build_probe` at test
+# time via:
+#
+#   cargo build --target x86_64-unknown-linux-musl --release \
+#     --manifest-path crates/solenoid-sandbox/tests/fixtures/seccomp-probe/Cargo.toml
+#
+# Standalone (not a workspace member) so the workspace acceptance
+# gate (clippy/test/doc) doesn't operate on it — the probe uses
+# unsafe libc patterns appropriate for syscall-level testing that
+# wouldn't pass workspace lints.
+
+[workspace]
+
+[package]
+name = "seccomp-probe"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "seccomp-probe"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

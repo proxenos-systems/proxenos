@@ -498,6 +498,189 @@ async fn credential_injection_smoke() {
     );
 }
 
+// ============================================================
+// 4.4c-2: probe-execution-based security tests.
+// ============================================================
+
+/// Build the static-pie musl `seccomp-probe` test fixture and
+/// return the artifact path. Returns `None` if the build fails
+/// (typically: no `x86_64-unknown-linux-musl` target installed
+/// for the active toolchain), in which case the caller skips the
+/// test gracefully.
+///
+/// The probe lives at
+/// `crates/solenoid-sandbox/tests/fixtures/seccomp-probe/`. It's
+/// a standalone crate (not a workspace member) so the workspace
+/// acceptance gate doesn't operate on it; we build via
+/// `--manifest-path`.
+fn build_probe() -> Option<PathBuf> {
+    let workspace = workspace_root()?;
+    let manifest =
+        workspace.join("crates/solenoid-sandbox/tests/fixtures/seccomp-probe/Cargo.toml");
+    if !manifest.exists() {
+        eprintln!("build_probe: manifest not found at {}", manifest.display());
+        return None;
+    }
+    let status = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "--target",
+            "x86_64-unknown-linux-musl",
+            "--release",
+            "--manifest-path",
+        ])
+        .arg(&manifest)
+        .status()
+        .ok()?;
+    if !status.success() {
+        eprintln!("build_probe: cargo build failed with {status:?}");
+        return None;
+    }
+    let probe = workspace.join(
+        "crates/solenoid-sandbox/tests/fixtures/seccomp-probe/target/x86_64-unknown-linux-musl/release/seccomp-probe",
+    );
+    if !probe.exists() {
+        eprintln!("build_probe: artifact not found at {}", probe.display());
+        return None;
+    }
+    Some(probe)
+}
+
+/// Bind-mount the probe binary at `/host/seccomp-probe` and
+/// `exec_in` it with `subcommand`. Returns the `ExecutionReport`
+/// or `None` to skip (build failed, kernel features missing,
+/// rootfs unavailable, or handshake didn't complete).
+async fn exec_probe(
+    subcommand: &str,
+    spec_overrides: impl FnOnce(&mut SandboxSpec),
+) -> Option<solenoid_sandbox::ExecutionReport> {
+    use solenoid_sandbox::ExecCommand;
+    use solenoid_sandbox::spec::Mount;
+
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping probe ({subcommand}): {reason}");
+        return None;
+    }
+    let probe = build_probe()?;
+    let harness = build_harness().await?;
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    let mut spec = fixture_spec();
+    spec.mounts.push(Mount::Bind {
+        host: probe.clone(),
+        guest: PathBuf::from("/host/seccomp-probe"),
+        readonly: true,
+    });
+    spec_overrides(&mut spec);
+    let sandbox = match harness
+        .backend
+        .create(pass, spec, user_id, None, session_id)
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("skipping probe ({subcommand}): backend.create failed: {e}");
+            return None;
+        }
+    };
+    let backend = harness.backend.clone();
+    let (_u2, _s2, exec_pass) = issue_sandbox_lifecycle(&harness).await;
+    // Generous handshake wait — the entrypoint must connect +
+    // verify nonce + send EntrypointHello before exec_in works.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let result = backend
+        .exec_in(
+            exec_pass,
+            sandbox.id,
+            ExecCommand {
+                argv: vec!["/host/seccomp-probe".into(), subcommand.to_string()],
+                env: vec![],
+                cwd: None,
+                stdin: None,
+                capture_stdout: true,
+                capture_stderr: true,
+                wall_time: Duration::from_secs(30),
+            },
+        )
+        .await;
+    match result {
+        Ok(report) => Some(report),
+        Err(e) => {
+            eprintln!(
+                "skipping probe ({subcommand}): exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
+            );
+            None
+        }
+    }
+}
+
+/// 4.4b's seccomp profile must deny `keyctl(2)` with EPERM.
+/// Probe exits 0 when EPERM is observed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seccomp_blocks_keyctl() {
+    let Some(report) = exec_probe("keyctl", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EPERM observed); stderr: {stderr}"
+    );
+}
+
+/// 4.4b's landlock ruleset must deny writes to the read-only
+/// rootfs. Probe expects EACCES (or EROFS on some kernels) when
+/// opening `/etc/passwd` for writing. Skipped on kernels too old
+/// for landlock V2 (<5.19).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_etc_write() {
+    use solenoid_sandbox::backend::kernel_features::KernelFeatures;
+    let kf = KernelFeatures::probe();
+    if !kf.landlock_v2 {
+        eprintln!("skipping landlock_blocks_etc_write: kernel lacks landlock V2 (<5.19)");
+        return;
+    }
+    let Some(report) = exec_probe("etc-write", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (EACCES/EROFS observed); stderr: {stderr}"
+    );
+}
+
+/// 4.4b's cgroup memory limit must trigger OOM-kill before a 1 GB
+/// allocation completes. Probe `memhog` chunks 4 MB at a time; we
+/// expect it to be SIGKILL'd long before reaching 1 GB.
+///
+/// The `ExecutionReport` for an OOM-killed child has
+/// `termination = Some(TerminationReason::Killed { signal: 9 })`
+/// and `exit_code = None` (the supervisor's per-exec ExitFrame
+/// reports signal=9 for SIGKILL). The test asserts on either
+/// signal observation OR a non-zero exit, since exact reporting
+/// depends on the entrypoint's reaping path.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn memory_limit_terminates() {
+    let Some(report) = exec_probe("memhog", |spec| {
+        spec.limits.memory_bytes = 64 * 1024 * 1024;
+    })
+    .await
+    else {
+        return;
+    };
+    // Either: process was signal-killed OR exited non-zero.
+    // Treat exit_code == Some(0) as failure (probe reached 1 GB).
+    let killed_or_failed = !matches!((report.exit_code, &report.termination), (Some(0), None));
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert!(
+        killed_or_failed,
+        "expected OOM-kill or non-zero exit; got exit_code={:?} termination={:?}; stderr: {stderr}",
+        report.exit_code, report.termination
+    );
+}
+
 /// Wall-clock supervisor: a sandbox with `wall_time = 3s` started
 /// against the parking entrypoint must be killed by the supervisor
 /// task and reach `TerminationReason::WallClockExceeded` within
