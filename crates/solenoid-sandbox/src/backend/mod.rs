@@ -16,11 +16,13 @@
 //! added here ahead of a concrete need.
 //!
 //! Milestone 4.4 lands the concrete native-Linux backend in
-//! [`native_linux::NativeLinuxBackend`] — a struct with inherent
+//! `native_linux::NativeLinuxBackend` — a struct with inherent
 //! async methods, *not* a trait expansion. Future-shape concerns
 //! (registry composition, capability checks, audit emission) are
 //! handled by 4.7's `SandboxRegistry` impl wrapping the concrete
-//! backend.
+//! backend. The `native_linux` module is `cfg(target_os = "linux")`,
+//! so this reference is plain text rather than an intra-doc link
+//! to keep `cargo doc` green on darwin hosts.
 
 #[cfg(target_os = "linux")]
 pub mod control_channel;

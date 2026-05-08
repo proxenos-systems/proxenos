@@ -1,8 +1,10 @@
 //! [`NativeMacOsVmBackend`] — native sandbox creation via Apple
 //! Virtualization Framework (AVF).
 //!
-//! Concrete struct mirroring [`super::native_linux::NativeLinuxBackend`]'s
-//! shape. The marker [`super::NativeSandboxBackend`] trait stays at
+//! Concrete struct mirroring `super::native_linux::NativeLinuxBackend`'s
+//! shape (plain text — that module is `cfg(target_os = "linux")`
+//! and not in scope here). The marker [`super::NativeSandboxBackend`]
+//! trait stays at
 //! `name()` only — inherent async methods carry the surface 4.7's
 //! registry composition will eventually wrap.
 //!
@@ -44,7 +46,7 @@ use std::sync::Arc;
 /// Result of [`NativeMacOsVmBackend::reconcile_at_startup`].
 ///
 /// Same shape as the Linux counterpart at
-/// [`super::native_linux::ReconcileReport`]; defined locally so
+/// `super::native_linux::ReconcileReport`; defined locally so
 /// the macOS module compiles without depending on the
 /// `target_os = "linux"`-gated definition. 4.7's registry
 /// composition may hoist a single shared `ReconcileReport` to a

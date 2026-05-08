@@ -134,8 +134,10 @@ impl SandboxStore {
 
     /// All native-Linux sandboxes with `terminated_at IS NULL`,
     /// across all owners. Used by
-    /// [`crate::backend::native_linux::NativeLinuxBackend::reconcile_at_startup`]
+    /// `crate::backend::native_linux::NativeLinuxBackend::reconcile_at_startup`
     /// (4.4d) to find orphan candidates after a daemon restart.
+    /// (Plain text — `native_linux` is `cfg(target_os = "linux")`
+    /// and out of scope when documenting on darwin hosts.)
     /// The returned rows may include sandboxes whose init PID is
     /// still alive (the caller distinguishes via `/proc/<pid>`
     /// liveness check).

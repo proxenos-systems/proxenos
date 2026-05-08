@@ -73,6 +73,7 @@ pub fn embedded_hash() -> [u8; 32] {
 
 /// Hex-encode a byte slice. Mirrors the convention used by
 /// `solenoid-audit` for human-readable hash display.
+#[cfg(target_os = "linux")]
 fn hex(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -84,6 +85,7 @@ fn hex(bytes: &[u8]) -> String {
 /// Read the on-disk `.hash` sentinel, if present. Returns `None`
 /// for "file missing or unreadable"; the caller treats that the
 /// same as a hash mismatch (force unpack).
+#[cfg(target_os = "linux")]
 fn read_disk_hash(state_dir: &Path) -> Option<String> {
     let path = state_dir.join("base-image").join(".hash");
     let raw = std::fs::read_to_string(&path).ok()?;

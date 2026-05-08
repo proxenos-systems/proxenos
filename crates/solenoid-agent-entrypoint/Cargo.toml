@@ -27,32 +27,22 @@ path = "src/main.rs"
 # pure-libc with no dynamic linker, it executes inside any kernel
 # new enough to support its syscalls (Linux 3.2+).
 #
-# 4.4b adds `landlock` for in-sandbox filesystem restriction (the
-# entrypoint applies the ruleset before mode dispatch, reading
-# colon-separated allow-list paths from SOLENOID_LANDLOCK_RO_PATHS
-# and SOLENOID_LANDLOCK_RW_PATHS env vars). The `landlock` crate
-# is pure-Rust over `libc::syscall(landlock_*)`; no .so linkage,
-# so the static-pie musl build still works. Net binary growth
-# ~20-50 KB after release-mode LTO+strip.
-# 4.4c will add tokio + tracing + the small IPC client for the
-# control-channel handshake.
+# The entrypoint binary is a static-pie musl Linux executable
+# that runs as PID 1 inside every native-Linux sandbox. It is
+# never invoked on macOS hosts; macOS sandboxes (Phase 4.5+)
+# ship a separate VM-internal entrypoint via the AVF guest
+# image. Gating these deps to target_os = "linux" lets
+# `cargo build --workspace` succeed on macOS hosts (the
+# binary's main becomes a tiny exit-1 stub on non-Linux).
 #
-# `libc` is pulled in transitively via `landlock`; we use it
-# directly for the PR_GET_NO_NEW_PRIVS defense check before
-# applying landlock (kernel requires NNP to call restrict_self).
-
-# Phase 4 / 4.4c-1: --daemon protocol implementation.
-# - `prost` for length-prefixed frame encoding/decoding.
-# - `solenoid-proto` (path dep) for the wire types (ClientFrame,
-#   ServerFrame, SandboxControlFrame). prost-build runs in
-#   solenoid-proto's build.rs; this crate only consumes the
-#   generated code, so no build-time tooling lands here.
-# - std::thread + Arc<Mutex<UnixStream::try_clone>> handles the
-#   concurrent fork-exec workload without pulling tokio (binary
-#   size budget). The entrypoint reads inbound frames serially in
-#   the main thread; per-exec workers send outbound frames through
-#   a shared writer mutex.
-[dependencies]
+# 4.4b added landlock (kernel filesystem restriction LSM)
+# for in-sandbox path-allowlisting. 4.4c-1 added prost +
+# solenoid-proto for the daemon control-channel handshake
+# over the bind-mounted Unix socket. landlock + libc-Linux-
+# syscalls don't compile on darwin; the proto deps would
+# build fine but there's no point pulling them when the
+# crate's main is a stub.
+[target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 libc = { workspace = true }
 prost = { workspace = true }

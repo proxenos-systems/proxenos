@@ -37,6 +37,7 @@
 //!
 //! `cargo run -p solenoid-sandbox --bin tmpfs-socket-smoke`
 
+#[cfg(target_os = "linux")]
 const LISTENER_ENV: &str = "SOLENOID_SMOKE_LISTENER";
 
 #[cfg(target_os = "linux")]
