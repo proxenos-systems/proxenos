@@ -114,23 +114,18 @@ pub fn unpack_if_needed(_state_dir: &Path) -> Result<UnpackOutcome, SandboxError
 /// Unpack the embedded guest image to `${state_dir}/macos-guest/`
 /// if the embedded archive's hash differs from the on-disk `.hash`.
 ///
-/// Returns [`UnpackOutcome::NotApplicable`] (with a warn log) when
-/// the embedded archive is empty — that's the build.rs placeholder
-/// path for milestones where the image-build pipeline isn't wired
-/// yet, or for build hosts where Colima/Docker Desktop wasn't
-/// available. The caller should treat NotApplicable as "macOS AVF
-/// backend is non-functional" and skip backend construction.
+/// Returns [`UnpackOutcome::NotApplicable`] when the embedded
+/// archive is empty. That should normally not happen on a
+/// configured macOS build — `build.rs` invokes
+/// `assets/macos-guest/build.sh` and panics if it doesn't produce
+/// a non-empty artifact — but the soft-fallback branch lets the
+/// daemon still come up on a host where someone supplied an empty
+/// `SOLENOID_PREBUILT_MACOS_GUEST_IMAGE`, or where the embedded
+/// const ended up as `&[]` for any other reason. The caller emits
+/// a user-facing warn when wiring `sandbox_supervisor`.
 #[cfg(target_os = "macos")]
 pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError> {
     if MACOS_GUEST_IMAGE_TARBALL.is_empty() {
-        // The build.rs placeholder ended up here. On a configured
-        // macOS build this means `assets/macos-guest/build.sh`
-        // didn't produce an artifact — typically because Colima or
-        // Docker Desktop isn't reachable, OR the pipeline simply
-        // hasn't been wired yet (pre-4.5d-W1 dev state). Either way
-        // the daemon can start; the macOS AVF backend just won't
-        // accept create() calls. Caller emits the user-facing warn
-        // when wiring sandbox_supervisor (where tracing is set up).
         return Ok(UnpackOutcome::NotApplicable);
     }
 

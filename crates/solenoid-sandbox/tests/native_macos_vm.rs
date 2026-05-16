@@ -3,7 +3,8 @@
 //!
 //! These tests drive the backend end-to-end: real `Store`, real
 //! `AuditLog`, real `IdentityStore`, real `CapabilityEngineImpl`,
-//! real `BrokerImpl` (memory backend), and a real AVF VM.
+//! real `BrokerImpl` (memory backend), and a real AVF VM booted
+//! from the embedded macOS guest image (4.5e).
 //!
 //! ## Gates
 //!
@@ -14,16 +15,15 @@
 //!    `start()` call with the
 //!    `com.apple.security.virtualization`-entitlement error. The
 //!    test detects this error string and prints a skip notice.
+//!    Codesign the test binary (same recipe as
+//!    `scripts/codesign-daemon-macos.sh`) to exercise the
+//!    happy path.
 //!
-//! 2. **Boot images missing.** Three env vars must be set:
-//!    - `SOLENOID_TEST_KERNEL` — path to a Linux kernel binary
-//!    - `SOLENOID_TEST_INITRD` — path to an initrd image
-//!    - `SOLENOID_TEST_ROOTDISK` — path to a read-only root disk
-//!
-//!    Without all three, the test self-skips with a clear notice
-//!    pointing at 4.5e's embedded-image work. The 4.5d-W2 stub
-//!    embeds an empty placeholder, so this gate remains active
-//!    until 4.5e graduates the test to no-skip.
+//! 2. **Embedded image empty.** If the daemon's embedded macOS
+//!    guest image is `&[]` (placeholder from a build host without
+//!    Colima/Docker Desktop, or a `SOLENOID_PREBUILT_MACOS_GUEST_IMAGE`
+//!    pointing at an empty file), `unpack_if_needed` returns
+//!    `NotApplicable` and the test self-skips.
 
 #![cfg(target_os = "macos")]
 
@@ -59,29 +59,22 @@ struct Harness {
     backend: Arc<NativeMacOsVmBackend>,
 }
 
-/// Locate boot images via the SOLENOID_TEST_* env vars. Returns
-/// `None` (and the test self-skips) if any is missing or
-/// non-existent.
-fn locate_boot_images() -> Option<(PathBuf, PathBuf, PathBuf)> {
-    let kernel = std::env::var("SOLENOID_TEST_KERNEL")
-        .ok()
-        .map(PathBuf::from)?;
-    let initrd = std::env::var("SOLENOID_TEST_INITRD")
-        .ok()
-        .map(PathBuf::from)?;
-    let rootdisk = std::env::var("SOLENOID_TEST_ROOTDISK")
-        .ok()
-        .map(PathBuf::from)?;
-    if !kernel.exists() || !initrd.exists() || !rootdisk.exists() {
-        return None;
-    }
-    Some((kernel, initrd, rootdisk))
-}
-
 async fn build_harness() -> Option<Harness> {
-    let (kernel, initrd, rootdisk) = locate_boot_images()?;
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
+
+    // Materialize the embedded macOS guest image into the
+    // temp state_dir. If the embedded archive is empty (build
+    // host without Colima/Docker Desktop, or
+    // `SOLENOID_PREBUILT_MACOS_GUEST_IMAGE` pointed at /dev/null),
+    // unpack returns `NotApplicable` and we self-skip.
+    let unpack = solenoid_sandbox::macos_guest_image::unpack_if_needed(&state_dir)
+        .expect("unpack macOS guest image into test state_dir");
+    if matches!(unpack, solenoid_sandbox::UnpackOutcome::NotApplicable) {
+        return None;
+    }
+    let paths = solenoid_sandbox::macos_guest_image::guest_image_paths(&state_dir);
+    let (kernel, initrd, rootdisk) = (paths.kernel, paths.initrd, paths.rootdisk);
 
     let store = Store::open(&state_dir).await.unwrap();
     let pool = store.pool().clone();
@@ -216,16 +209,18 @@ fn minimal_spec() -> SandboxSpec {
     }
 }
 
-/// Full create → destroy round trip. Requires a real boot image
-/// AND a codesigned test binary. Both gate via self-skip.
+/// Full create → handshake → destroy round trip against a real
+/// AVF VM booted from the embedded macOS guest image. Self-skips
+/// if (a) the embedded image is empty or (b) the test binary
+/// lacks the `com.apple.security.virtualization` entitlement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_create_destroy_round_trip() {
     let Some(harness) = build_harness().await else {
         eprintln!(
-            "skipping vm_create_destroy_round_trip: set SOLENOID_TEST_KERNEL, \
-             SOLENOID_TEST_INITRD, and SOLENOID_TEST_ROOTDISK to existing files \
-             to exercise the full lifecycle. 4.5d's embedded-image work will \
-             remove this prerequisite."
+            "skipping vm_create_destroy_round_trip: embedded macOS guest image is \
+             empty. Build with a working Colima/Docker Desktop and a non-empty \
+             SOLENOID_PREBUILT_MACOS_GUEST_IMAGE — or omit the env var entirely — \
+             to materialize the image."
         );
         return;
     };
@@ -250,20 +245,31 @@ async fn vm_create_destroy_round_trip() {
         Err(e) => panic!("create failed unexpectedly: {e}"),
     };
 
-    // Backend handle should be "vm_<cid>" per the create() impl.
-    let record = harness
-        .backend
-        .reconcile_at_startup()
-        .await
-        .expect("reconcile probe");
-    // reconcile_at_startup walks active rows; the just-created row
-    // would be marked Orphaned and so would skew this assertion.
-    // Instead, just verify the create returned a Sandbox with the
-    // expected kind + a sane name.
+    // Sandbox properties.
     assert_eq!(sandbox.kind, solenoid_sandbox::SandboxKind::NativeMacOsVm);
     assert!(sandbox.name.starts_with("macos-vm-roundtrip-"));
-    // (reconcile call above also exercises the path for coverage.)
-    let _ = record;
+
+    // PRD § 4.5 acceptance: "reachable from the daemon within
+    // 3 seconds of `create` returning". Poll the live-control-
+    // channel map; success means the guest entrypoint completed
+    // its vsock handshake.
+    let handshake_deadline = std::time::Instant::now() + Duration::from_secs(3);
+    let mut reached = false;
+    while std::time::Instant::now() < handshake_deadline {
+        if harness.backend.has_live_control_channel(sandbox.id).await {
+            reached = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        reached,
+        "guest entrypoint did not complete vsock handshake within 3s of create() \
+         returning (sandbox_id={}). Likely causes: kernel/initrd missing virtio \
+         modules, /sbin/solenoid-agent-entrypoint failed to exec, or the cmdline \
+         tokens (solenoid.transport=vsock + identity) weren't parsed.",
+        sandbox.id
+    );
 
     // Tear down. destroy() is idempotent so a second call returns
     // Ok(()) — verify both calls succeed.

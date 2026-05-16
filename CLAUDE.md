@@ -468,17 +468,34 @@ and ask before changing it.
   polls. Mirrors the libcontainer pin discipline. Treat each
   bump as a security-sensitive review.
 - **Embedded macOS guest image is hash-validated at unpack.**
-  `solenoid-macos-guest.tar.zst` (kernel + initrd + rootdisk)
-  embeds via `include_bytes!` (4.5d-W2 scaffolding; 4.5e-W1
-  produces the real artifact). `${state_dir}/macos-guest/.hash`
-  holds the SHA-256 of the embedded archive bytes; mismatch
-  → wipe + re-unpack. Empty archive (placeholder before W1 or
-  on build hosts without Colima/Docker Desktop) → daemon
-  starts with the macOS AVF backend disabled and a clear warn.
-  Future hash-mismatch-after-reunpack failures will surface as
-  a new `sandbox.create_failed` reason
+  `solenoid-macos-guest.tar.zst` (Debian-trixie arm64 rootfs +
+  vmlinuz + initrd.img, ~64MB compressed) embeds via
+  `include_bytes!`. `${state_dir}/macos-guest/.hash` holds the
+  SHA-256 of the embedded archive bytes; mismatch → wipe +
+  re-unpack. Empty archive (reachable only when
+  `SOLENOID_PREBUILT_MACOS_GUEST_IMAGE` points at an empty file,
+  or on a non-macOS daemon binary where the const is `&[]`) →
+  daemon starts with the macOS AVF backend disabled and a clear
+  warn. A configured macOS build always produces a non-empty
+  archive: `build.rs` invokes
+  `assets/macos-guest/build.sh` and panics if no container
+  engine is reachable. Future hash-mismatch-after-reunpack
+  failures will surface as a new `sandbox.create_failed` reason
   `avf_guest_image_corrupted` — append-only, added when the
   code that emits it lands.
+- **macOS AVF guest image is a multi-stage Debian-trixie
+  Containerfile.** `assets/macos-guest/{Containerfile,build.sh}`
+  matches the Linux base-image's pin convention
+  (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
+  `assets/base-image/`, "same userland in both backends" per
+  PRD line 374). The two stages: `rootfs` (production —
+  trixie-slim + `linux-image-cloud-arm64` + the static-pie
+  aarch64-musl `solenoid-agent-entrypoint`) and `builder`
+  (rootfs + e2fsprogs, used only at build time for
+  `mkfs.ext4 -d`; never reaches the packaged image). Pinning
+  by index digest is load-bearing for reproducibility — bumps
+  to a newer trixie-slim should bump BOTH base-image and
+  macos-guest Containerfiles in lockstep.
 
 ## Workflow conventions
 

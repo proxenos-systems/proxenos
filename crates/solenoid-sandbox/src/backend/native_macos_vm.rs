@@ -279,6 +279,19 @@ impl NativeMacOsVmBackend {
         }
     }
 
+    /// Whether a `LiveControlChannel` has been installed for the
+    /// given sandbox — i.e., whether the entrypoint inside the VM
+    /// has completed the `SandboxControlHello` handshake.
+    /// Polled by integration tests to assert PRD § 4.5's
+    /// "reachable from the daemon within 3 seconds of `create`
+    /// returning" acceptance criterion.
+    pub async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
+        self.live_control_channels
+            .read()
+            .await
+            .contains_key(&sandbox_id)
+    }
+
     /// Vsock port the per-VM `VZVirtioSocketListener` listens on.
     /// Matches the well-known port the daemon attempts (and fails)
     /// to generic-bind in `main.rs`. The guest entrypoint dials

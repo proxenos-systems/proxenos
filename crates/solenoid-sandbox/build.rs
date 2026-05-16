@@ -130,11 +130,8 @@ fn build_linux_base_image(workspace_dir: &Path, out_dir: &Path, target_os: &str)
 /// - `SOLENOID_PREBUILT_MACOS_GUEST_IMAGE` env-var set → copy the
 ///   named file into `OUT_DIR` and skip the in-script build.
 /// - target_os != macos → write an empty placeholder.
-/// - target_os == macos AND `assets/macos-guest/build.sh` does not
-///   yet exist → write an empty placeholder + cargo:warning
-///   (milestone 4.5d-W2 stub; W1 wires the actual build pipeline).
-/// - target_os == macos AND build.sh exists → preflight (Colima or
-///   Docker Desktop + aarch64-musl rust-std), then invoke it.
+/// - target_os == macos → preflight (Colima or Docker Desktop +
+///   aarch64-musl rust-std), then invoke `assets/macos-guest/build.sh`.
 fn build_macos_guest_image(workspace_dir: &Path, out_dir: &Path, target_os: &str) {
     let asset_dir = workspace_dir.join("assets").join("macos-guest");
     println!(
@@ -155,22 +152,6 @@ fn build_macos_guest_image(workspace_dir: &Path, out_dir: &Path, target_os: &str
     }
 
     if target_os != "macos" {
-        write_placeholder(out_dir, artifact);
-        return;
-    }
-
-    // Stub path: until W1 lands `assets/macos-guest/build.sh`, write
-    // an empty placeholder so the workspace compiles cleanly on
-    // macOS hosts. `macos_guest_image::unpack_if_needed` defensively
-    // bails at runtime with a clear error if the embedded archive
-    // is empty, so the daemon won't silently boot without a real
-    // image — but `cargo build` succeeds.
-    if !asset_dir.join("build.sh").exists() {
-        println!(
-            "cargo:warning=assets/macos-guest/build.sh not present yet (milestone 4.5d-W1 \
-             pending); writing empty placeholder for {artifact}. The macOS AVF backend will \
-             refuse to start sandboxes until the build pipeline lands."
-        );
         write_placeholder(out_dir, artifact);
         return;
     }
