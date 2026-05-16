@@ -174,17 +174,19 @@ pub struct NativeMacOsVmBackendDeps {
     /// construction).
     pub broker: Arc<dyn Broker>,
     /// Path to the Linux kernel binary the AVF Linux boot loader
-    /// loads at VM start. Sourced from the daemon's
-    /// `--macos-guest-kernel` flag (4.5c) and replaced by an
-    /// embedded image in 4.5d. `None` means the macOS backend
-    /// returns `FeatureUnsupported` on `create()`.
-    pub guest_kernel: Option<PathBuf>,
-    /// Path to the initrd image paired with `guest_kernel`.
-    /// Sourced from `--macos-guest-initrd`.
-    pub guest_initrd: Option<PathBuf>,
+    /// loads at VM start. Sourced from the unpacked macOS guest
+    /// image at `${state_dir}/macos-guest/vmlinuz` (see
+    /// [`crate::macos_guest_image`]). The daemon resolves it via
+    /// `guest_image_paths()` after `unpack_if_needed` runs at
+    /// startup, so this path always references an existing file
+    /// by the time `create()` runs.
+    pub guest_kernel: PathBuf,
+    /// Path to the initrd image paired with `guest_kernel`,
+    /// `${state_dir}/macos-guest/initrd.img`.
+    pub guest_initrd: PathBuf,
     /// Path to the read-only root-disk image attached as `/dev/vda`
-    /// in the guest. Sourced from `--macos-guest-rootdisk`.
-    pub guest_rootdisk: Option<PathBuf>,
+    /// in the guest, `${state_dir}/macos-guest/rootdisk.raw`.
+    pub guest_rootdisk: PathBuf,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -213,12 +215,15 @@ pub struct NativeMacOsVmBackend {
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
     broker: Arc<dyn Broker>,
-    /// Linux kernel image path. `None` makes `create()` return
-    /// `FeatureUnsupported` with a clear "supply --macos-guest-*
-    /// flags" message.
-    guest_kernel: Option<PathBuf>,
-    guest_initrd: Option<PathBuf>,
-    guest_rootdisk: Option<PathBuf>,
+    /// Linux kernel image path. Always points at the unpacked
+    /// embedded guest image (`${state_dir}/macos-guest/vmlinuz`)
+    /// in production. The daemon resolves the path via
+    /// `macos_guest_image::guest_image_paths` *after* the unpack
+    /// step has materialized the file at startup, so every
+    /// `create()` call sees a path that already exists.
+    guest_kernel: PathBuf,
+    guest_initrd: PathBuf,
+    guest_rootdisk: PathBuf,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -419,17 +424,9 @@ impl NativeMacOsVmBackend {
             });
         }
 
-        let (Some(guest_kernel), Some(guest_initrd), Some(guest_rootdisk)) = (
-            self.guest_kernel.as_ref(),
-            self.guest_initrd.as_ref(),
-            self.guest_rootdisk.as_ref(),
-        ) else {
-            return Err(SandboxError::FeatureUnsupported(
-                "native_macos_vm: --macos-guest-kernel/--macos-guest-initrd/--macos-guest-rootdisk \
-                 must all be supplied to the daemon (4.5c CLI flags; 4.5d will replace with embedded images)"
-                    .into(),
-            ));
-        };
+        let guest_kernel = self.guest_kernel.as_path();
+        let guest_initrd = self.guest_initrd.as_path();
+        let guest_rootdisk = self.guest_rootdisk.as_path();
 
         let sandbox_id = SandboxId(Uuid::new_v4());
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
@@ -471,8 +468,12 @@ impl NativeMacOsVmBackend {
                 }
             }
         }
+        // `solenoid.transport=vsock` tells the entrypoint to ignore
+        // the env-var identity path and connect via AF_VSOCK to
+        // (CID=2, port=52000) instead. Required by 4.5d's
+        // entrypoint dispatch.
         let mut cmdline = format!(
-            "solenoid.sandbox_id={} solenoid.nonce={} \
+            "solenoid.sandbox_id={} solenoid.nonce={} solenoid.transport=vsock \
              console=hvc0 root=/dev/vda ro \
              init=/sbin/solenoid-agent-entrypoint",
             sandbox_id, nonce_hex

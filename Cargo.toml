@@ -87,7 +87,13 @@ vsock = "0.5"
 # `tokio::io::unix::AsyncFd`. The crate gates itself on
 # `cfg(target_os = "macos")`; safe to keep unconditional here
 # because Linux crates don't pull it transitively.
-arcbox-vz = { version = "0.1", features = ["macos-14"] }
+#
+# Pinned to exact `=0.1.6` (4.5d). Pre-1.0 macOS AVF binding; minor
+# bumps may break the `VirtualMachine` Send assertion, the
+# `LinuxBootLoader` API, socket-device construction, or the
+# `VirtualMachineState` enum. Treat each bump as a security-
+# sensitive review — same discipline as libcontainer above.
+arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
 solenoid-audit = { path = "crates/solenoid-audit" }

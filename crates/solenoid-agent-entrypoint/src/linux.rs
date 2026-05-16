@@ -1,36 +1,59 @@
 //! Solenoid agent entrypoint: PID 1 of every native sandbox.
 //!
-//! Two modes (4.3 stub; 4.4 will fill in the long-lived `--daemon`
-//! protocol):
+//! Two run modes:
 //!
-//! 1. `solenoid-agent-entrypoint --daemon` -- parks forever. The
-//!    full impl will connect to `/run/solenoid/daemon.sock`,
-//!    perform the sandbox-identity handshake (see
-//!    `docs/phase-4-sandboxing-substrate.md` lines 351-356), and
-//!    serve `exec` requests from the daemon over a control channel.
-//! 2. `solenoid-agent-entrypoint <cmd> [args...]` -- `exec`s the
+//! 1. `solenoid-agent-entrypoint --daemon` — connect to the daemon
+//!    and serve `exec_in` requests over the control channel.
+//! 2. `solenoid-agent-entrypoint <cmd> [args...]` — `exec`s the
 //!    requested command, replacing the entrypoint's process image.
 //!    Used by the OCI spec's one-shot path that the native-Linux
 //!    backend wires up in 4.4.
+//!
+//! Two transports / identity sources (one per backend):
+//!
+//! - **Linux container path** (4.4): identity from env
+//!   (`SOLENOID_SANDBOX_ID` + `SOLENOID_SANDBOX_NONCE`), daemon
+//!   socket is a bind-mounted Unix socket at
+//!   `/run/solenoid/daemon.sock`. The native-Linux backend's
+//!   libcontainer spec passes these env vars and the bind mount.
+//! - **macOS AVF VM path** (4.5d): identity from `/proc/cmdline`
+//!   tokens (`solenoid.sandbox_id=` + `solenoid.nonce=`), daemon
+//!   socket is vsock CID=2 port=52000. Dispatched by the presence
+//!   of `solenoid.transport=vsock` in `/proc/cmdline`. The AVF
+//!   backend bakes these tokens into the kernel command line at
+//!   VM-create time.
+//!
+//! No-args dispatch: if invoked with no argv (the kernel's
+//! `init=/sbin/solenoid-agent-entrypoint` path, which calls init
+//! with empty argv) AND `/proc/cmdline` carries
+//! `solenoid.transport=vsock`, default to `--daemon` mode. This
+//! is how the macOS AVF VM enters the daemon loop without the
+//! kernel needing to pass argv via the `--` separator.
 //!
 //! Milestone 4.4b: BEFORE either dispatch, the entrypoint applies
 //! a landlock ruleset derived from two env vars:
 //! `SOLENOID_LANDLOCK_RO_PATHS` (colon-separated; granted
 //! `Read|Execute`) and `SOLENOID_LANDLOCK_RW_PATHS` (granted
-//! `from_all(V2)`). Empty / unset env => no restriction (permits
-//! development workflows). Errors abort with exit 64 so the
-//! supervisor can distinguish "landlock setup failed" from a
-//! generic exec failure.
+//! `from_all(V2)`). Empty / unset env => no restriction. Errors
+//! abort with exit 64. The macOS VM path leaves both env vars
+//! unset (the VM boundary is the isolation; landlock would be
+//! redundant inside the guest), so the landlock pass becomes a
+//! no-op there.
 //!
-//! Statically linked via `--target x86_64-unknown-linux-musl` plus
-//! the `+crt-static` rustflag in this crate's `.cargo/config.toml`.
+//! Statically linked via `--target {x86_64,aarch64}-unknown-linux-musl`
+//! plus the `+crt-static` rustflag in this crate's `.cargo/config.toml`.
 //! That gives us a position-independent ELF with no dynamic-linker
 //! dependency, runnable inside any kernel 3.2+ regardless of host
-//! libc. The `landlock` crate is pure-Rust over `libc::syscall`,
-//! so adding it does not break the static-pie build.
+//! libc. The `landlock` crate is pure-Rust over `libc::syscall`;
+//! the vsock connect uses raw libc; the static-pie build is
+//! preserved.
 
 #![cfg(target_os = "linux")]
 
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -40,15 +63,24 @@ pub fn run() {
         std::process::exit(64);
     }
     let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
+    let explicit = args.get(1).map(String::as_str);
+    match explicit {
         Some("--daemon") => run_daemon(),
         Some(cmd) => run_argv(cmd, &args[2..]),
         None => {
-            eprintln!(
-                "usage: solenoid-agent-entrypoint --daemon\n\
-                 usage: solenoid-agent-entrypoint <cmd> [args...]"
-            );
-            std::process::exit(2);
+            // No argv: the kernel's `init=...` path lands here.
+            // If /proc/cmdline says we're in an AVF VM, default to
+            // --daemon. Otherwise treat as a usage error.
+            let cmdline = read_proc_cmdline();
+            if parse_cmdline(&cmdline).get("solenoid.transport").copied() == Some("vsock") {
+                run_daemon();
+            } else {
+                eprintln!(
+                    "usage: solenoid-agent-entrypoint --daemon\n\
+                     usage: solenoid-agent-entrypoint <cmd> [args...]"
+                );
+                std::process::exit(2);
+            }
         }
     }
 }
@@ -58,7 +90,8 @@ pub fn run() {
 /// Reads `SOLENOID_LANDLOCK_RO_PATHS` and
 /// `SOLENOID_LANDLOCK_RW_PATHS` (each colon-separated); empty/unset
 /// vars produce no restriction (permits dev paths that don't set
-/// them). Both vars present and non-empty triggers a landlock
+/// them, and the macOS AVF VM path where the VM boundary is the
+/// isolation). Both vars present and non-empty triggers a landlock
 /// ruleset that grants `Read|Execute` on RO paths,
 /// `from_all(V2)` on RW paths, and rejects everything else.
 ///
@@ -78,8 +111,9 @@ fn apply_landlock_from_env() -> Result<(), String> {
     let rw = std::env::var("SOLENOID_LANDLOCK_RW_PATHS").unwrap_or_default();
     if ro.is_empty() && rw.is_empty() {
         // No env => caller opts out (development / non-sandboxed
-        // direct runs). The seccomp profile + masked paths still
-        // apply via libcontainer.
+        // direct runs, and the macOS AVF VM path). The seccomp
+        // profile + masked paths still apply via libcontainer on
+        // the Linux path; the VM boundary applies on the macOS path.
         return Ok(());
     }
 
@@ -133,21 +167,14 @@ fn run_daemon() -> ! {
     }
 }
 
-/// Real `--daemon` body: connect, handshake, dispatch frames.
+/// Real `--daemon` body: discover identity, connect, handshake,
+/// dispatch frames. Transport-agnostic over [`DaemonStream`].
 fn daemon_main() -> Result<(), String> {
-    let sandbox_id_str = std::env::var("SOLENOID_SANDBOX_ID")
-        .map_err(|_| "SOLENOID_SANDBOX_ID env var not set".to_string())?;
-    let nonce_hex = std::env::var("SOLENOID_SANDBOX_NONCE")
-        .map_err(|_| "SOLENOID_SANDBOX_NONCE env var not set".to_string())?;
-
-    let sandbox_id_bytes = parse_sandbox_id(&sandbox_id_str)?;
-    let nonce_bytes = parse_nonce_hex(&nonce_hex)?;
-
-    let mut stream = std::os::unix::net::UnixStream::connect("/run/solenoid/daemon.sock")
-        .map_err(|e| format!("connect daemon socket: {e}"))?;
+    let identity = discover_identity()?;
+    let mut stream = DaemonStream::connect(identity.transport)?;
 
     // Send SandboxControlHello as a ClientFrame at tag 50.
-    let hello = build_hello_frame(sandbox_id_bytes, nonce_bytes);
+    let hello = build_hello_frame(identity.sandbox_id, identity.nonce);
     send_framed(&mut stream, &hello)?;
 
     // Expect SandboxControlReady. Anything else (Error or other
@@ -170,7 +197,7 @@ fn daemon_main() -> Result<(), String> {
     let writer = std::sync::Arc::new(std::sync::Mutex::new(
         stream
             .try_clone()
-            .map_err(|e| format!("clone daemon socket: {e}"))?,
+            .map_err(|e| format!("clone daemon stream: {e}"))?,
     ));
     send_control_frame(
         &writer,
@@ -232,13 +259,253 @@ fn daemon_main() -> Result<(), String> {
     }
 }
 
+// ============================================================
+// Identity discovery + transport selection (4.5d)
+// ============================================================
+
+#[derive(Debug)]
+struct Identity {
+    sandbox_id: [u8; 16],
+    nonce: [u8; 32],
+    transport: Transport,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Transport {
+    /// Bind-mounted Unix socket at `DAEMON_UDS_PATH`. Linux
+    /// container backend (4.4).
+    Uds,
+    /// AF_VSOCK connect to `(cid, port)`. macOS AVF VM backend
+    /// (4.5d).
+    Vsock { cid: u32, port: u32 },
+}
+
+const DAEMON_UDS_PATH: &str = "/run/solenoid/daemon.sock";
+/// AVF host-side default CID. The host (macOS daemon) listens
+/// here per `crates/solenoid-sandbox/src/backend/native_macos_vm.rs`.
+const DAEMON_VSOCK_CID: u32 = 2;
+/// Normative invariant: the per-VM control vsock listener is on
+/// port 52000. Mirrors `NativeMacOsVmBackend::CONTROL_VSOCK_PORT`.
+const DAEMON_VSOCK_PORT: u32 = 52000;
+
+fn discover_identity() -> Result<Identity, String> {
+    let cmdline = read_proc_cmdline();
+    let toks = parse_cmdline(&cmdline);
+    match toks.get("solenoid.transport").copied() {
+        Some("vsock") => identity_from_cmdline(&toks),
+        Some(other) => Err(format!(
+            "unsupported solenoid.transport={other:?}; only \"vsock\" or unset is accepted"
+        )),
+        None => identity_from_env(),
+    }
+}
+
+fn identity_from_cmdline(toks: &HashMap<&str, &str>) -> Result<Identity, String> {
+    let sid = toks.get("solenoid.sandbox_id").copied().ok_or_else(|| {
+        "solenoid.sandbox_id missing from /proc/cmdline (required when solenoid.transport=vsock)"
+            .to_string()
+    })?;
+    let nonce = toks.get("solenoid.nonce").copied().ok_or_else(|| {
+        "solenoid.nonce missing from /proc/cmdline (required when solenoid.transport=vsock)"
+            .to_string()
+    })?;
+    Ok(Identity {
+        sandbox_id: parse_sandbox_id(sid)?,
+        nonce: parse_nonce_hex(nonce)?,
+        transport: Transport::Vsock {
+            cid: DAEMON_VSOCK_CID,
+            port: DAEMON_VSOCK_PORT,
+        },
+    })
+}
+
+fn identity_from_env() -> Result<Identity, String> {
+    let sid = std::env::var("SOLENOID_SANDBOX_ID").map_err(|_| {
+        "neither /proc/cmdline (solenoid.transport=vsock) nor SOLENOID_SANDBOX_ID env var \
+         provided sandbox identity"
+            .to_string()
+    })?;
+    let nonce = std::env::var("SOLENOID_SANDBOX_NONCE").map_err(|_| {
+        "SOLENOID_SANDBOX_NONCE env var not set (paired with SOLENOID_SANDBOX_ID)".to_string()
+    })?;
+    Ok(Identity {
+        sandbox_id: parse_sandbox_id(&sid)?,
+        nonce: parse_nonce_hex(&nonce)?,
+        transport: Transport::Uds,
+    })
+}
+
+fn read_proc_cmdline() -> String {
+    std::fs::read_to_string("/proc/cmdline").unwrap_or_default()
+}
+
+/// Parse a kernel command line into key/value pairs.
+///
+/// Tokens are whitespace-separated. Each token is split on its
+/// first `=`; a token with no `=` yields an empty value. Repeated
+/// keys: last write wins (matches the kernel's own boolean-flag
+/// override semantics).
+fn parse_cmdline(s: &str) -> HashMap<&str, &str> {
+    s.split_whitespace()
+        .filter_map(|tok| {
+            let mut split = tok.splitn(2, '=');
+            let k = split.next()?;
+            let v = split.next().unwrap_or("");
+            Some((k, v))
+        })
+        .collect()
+}
+
+// ============================================================
+// Transport abstraction (4.5d)
+// ============================================================
+
+/// Post-handshake byte stream between the entrypoint and the
+/// daemon. Constructed by [`DaemonStream::connect`] based on the
+/// discovered [`Transport`]; thereafter exposed only via
+/// [`Read`] + [`Write`] so the rest of the entrypoint is
+/// transport-agnostic.
+enum DaemonStream {
+    /// Bind-mounted Unix socket (Linux container backend).
+    Unix(UnixStream),
+    /// AF_VSOCK SOCK_STREAM fd wrapped in [`std::fs::File`]
+    /// (macOS AVF VM backend). `File` is just the most convenient
+    /// owning fd wrapper that already implements `Read`/`Write`
+    /// over the raw read(2)/write(2) syscalls; nothing about the
+    /// underlying fd is filesystem-related.
+    Vsock(std::fs::File),
+}
+
+impl DaemonStream {
+    fn connect(transport: Transport) -> Result<Self, String> {
+        match transport {
+            Transport::Uds => {
+                let s = UnixStream::connect(DAEMON_UDS_PATH)
+                    .map_err(|e| format!("connect {DAEMON_UDS_PATH}: {e}"))?;
+                Ok(Self::Unix(s))
+            }
+            Transport::Vsock { cid, port } => Ok(Self::Vsock(connect_vsock(cid, port)?)),
+        }
+    }
+
+    fn try_clone(&self) -> Result<Self, String> {
+        match self {
+            Self::Unix(s) => s
+                .try_clone()
+                .map(Self::Unix)
+                .map_err(|e| format!("try_clone uds: {e}")),
+            Self::Vsock(f) => f
+                .try_clone()
+                .map(Self::Vsock)
+                .map_err(|e| format!("try_clone vsock: {e}")),
+        }
+    }
+}
+
+impl Read for DaemonStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(s) => s.read(buf),
+            Self::Vsock(f) => f.read(buf),
+        }
+    }
+}
+
+impl Write for DaemonStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(s) => s.write(buf),
+            Self::Vsock(f) => f.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Unix(s) => s.flush(),
+            Self::Vsock(f) => f.flush(),
+        }
+    }
+}
+
+/// Open an `AF_VSOCK` `SOCK_STREAM` socket and connect to
+/// `(cid, port)`. Returns an owning [`std::fs::File`] so the fd
+/// is closed on drop without us having to manage it manually.
+///
+/// Uses raw libc to avoid adding a vsock-specific dep — the
+/// entrypoint must remain static-pie musl with no dynamic
+/// linker requirement.
+fn connect_vsock(cid: u32, port: u32) -> Result<std::fs::File, String> {
+    // Linux AF_VSOCK family. Hardcoded so the entrypoint compiles
+    // cleanly regardless of whether the workspace `libc` version
+    // exports the constant.
+    const AF_VSOCK: libc::c_int = 40;
+
+    // SAFETY: socket(2) is a no-pointer-arg syscall returning a
+    // non-negative fd or -1 on error.
+    let fd = unsafe { libc::socket(AF_VSOCK, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(format!("socket(AF_VSOCK): {}", io::Error::last_os_error()));
+    }
+
+    // Layout matches `struct sockaddr_vm` from Linux's
+    // `uapi/linux/vm_sockets.h`:
+    //   __kernel_sa_family_t svm_family;   // u16
+    //   unsigned short        svm_reserved1; // u16
+    //   __u32                 svm_port;
+    //   __u32                 svm_cid;
+    //   unsigned char         svm_zero[4];
+    // Total 16 bytes; matches sizeof(sockaddr_vm).
+    #[repr(C)]
+    struct SockaddrVm {
+        svm_family: libc::sa_family_t,
+        svm_reserved1: u16,
+        svm_port: u32,
+        svm_cid: u32,
+        svm_zero: [u8; 4],
+    }
+    let addr = SockaddrVm {
+        svm_family: AF_VSOCK as libc::sa_family_t,
+        svm_reserved1: 0,
+        svm_port: port,
+        svm_cid: cid,
+        svm_zero: [0; 4],
+    };
+
+    // SAFETY: connect(2) reads (sockaddr*, socklen_t) bytes from
+    // its address argument. We pass a properly-aligned,
+    // fully-initialized SockaddrVm and its size in bytes.
+    let rc = unsafe {
+        libc::connect(
+            fd,
+            &addr as *const SockaddrVm as *const libc::sockaddr,
+            std::mem::size_of::<SockaddrVm>() as libc::socklen_t,
+        )
+    };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        // SAFETY: closing an fd we just successfully opened. No
+        // aliasing concerns; the fd has not been transferred yet.
+        unsafe {
+            libc::close(fd);
+        }
+        return Err(format!("connect vsock cid={cid} port={port}: {err}"));
+    }
+    // SAFETY: fd is freshly opened and not held elsewhere; we
+    // transfer ownership to File. File::drop closes it.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+// ============================================================
+// Existing handshake / exec_in plumbing (unchanged from 4.4c)
+// except for transport generalization via DaemonStream.
+// ============================================================
+
 fn parse_sandbox_id(s: &str) -> Result<[u8; 16], String> {
     // SandboxId Display impl is the UUID string form. Parse hex
     // groups separated by dashes.
     let raw: String = s.chars().filter(|c| *c != '-').collect();
     if raw.len() != 32 {
         return Err(format!(
-            "SOLENOID_SANDBOX_ID expected 32 hex chars (no dashes), got {}",
+            "sandbox id expected 32 hex chars (no dashes), got {}",
             raw.len()
         ));
     }
@@ -252,10 +519,7 @@ fn parse_sandbox_id(s: &str) -> Result<[u8; 16], String> {
 
 fn parse_nonce_hex(s: &str) -> Result<[u8; 32], String> {
     if s.len() != 64 {
-        return Err(format!(
-            "SOLENOID_SANDBOX_NONCE expected 64 hex chars, got {}",
-            s.len()
-        ));
+        return Err(format!("nonce expected 64 hex chars, got {}", s.len()));
     }
     let mut out = [0u8; 32];
     for i in 0..32 {
@@ -284,7 +548,7 @@ fn build_hello_frame(
 
 /// Length-prefixed prost write: 4-byte big-endian length + bytes.
 /// Matches the framing the daemon's `Connection` uses.
-fn send_framed<W: std::io::Write, M: prost::Message>(w: &mut W, msg: &M) -> Result<(), String> {
+fn send_framed<W: Write, M: prost::Message>(w: &mut W, msg: &M) -> Result<(), String> {
     let len = msg.encoded_len();
     if len > u32::MAX as usize {
         return Err(format!("frame too large: {len} bytes"));
@@ -299,7 +563,7 @@ fn send_framed<W: std::io::Write, M: prost::Message>(w: &mut W, msg: &M) -> Resu
     Ok(())
 }
 
-fn recv_framed<R: std::io::Read, M: prost::Message + Default>(r: &mut R) -> Result<M, String> {
+fn recv_framed<R: Read, M: prost::Message + Default>(r: &mut R) -> Result<M, String> {
     let mut len_buf = [0u8; 4];
     r.read_exact(&mut len_buf)
         .map_err(|e| format!("read length: {e}"))?;
@@ -311,7 +575,7 @@ fn recv_framed<R: std::io::Read, M: prost::Message + Default>(r: &mut R) -> Resu
 }
 
 fn send_control_frame(
-    writer: &std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>,
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
     frame: solenoid_proto::sandbox_control::SandboxControlFrame,
 ) -> Result<(), String> {
     let mut guard = writer
@@ -322,7 +586,7 @@ fn send_control_frame(
 
 fn handle_exec_request(
     req: solenoid_proto::sandbox_control::ExecRequest,
-    writer: std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>,
+    writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
 ) -> Result<(), String> {
     use std::process::{Command, Stdio};
 
@@ -395,11 +659,11 @@ fn parse_kv_env(env: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn forward_pipe<R: std::io::Read>(
+fn forward_pipe<R: Read>(
     mut r: R,
     exec_id: i64,
     stream: solenoid_proto::sandbox_control::exec_output::Stream,
-    writer: std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>,
+    writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
 ) {
     let mut buf = [0u8; 4096];
     loop {
@@ -427,7 +691,7 @@ fn forward_pipe<R: std::io::Read>(
 }
 
 fn send_exit(
-    writer: &std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>,
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
     exec_id: i64,
     exit_code: i32,
     signal: i32,
@@ -453,4 +717,116 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
     let err = Command::new(cmd).args(args).exec();
     eprintln!("solenoid-agent-entrypoint: exec {cmd}: {err}");
     std::process::exit(127);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cmdline_empty_string() {
+        let m = parse_cmdline("");
+        assert!(m.is_empty());
+    }
+
+    #[test]
+    fn parse_cmdline_whitespace_only() {
+        let m = parse_cmdline("   \t  \n  ");
+        assert!(m.is_empty());
+    }
+
+    #[test]
+    fn parse_cmdline_single_token() {
+        let m = parse_cmdline("foo=bar");
+        assert_eq!(m.get("foo"), Some(&"bar"));
+    }
+
+    #[test]
+    fn parse_cmdline_flag_without_value() {
+        let m = parse_cmdline("quiet ro foo=bar");
+        assert_eq!(m.get("quiet"), Some(&""));
+        assert_eq!(m.get("ro"), Some(&""));
+        assert_eq!(m.get("foo"), Some(&"bar"));
+    }
+
+    #[test]
+    fn parse_cmdline_repeated_key_last_wins() {
+        let m = parse_cmdline("foo=a foo=b foo=c");
+        assert_eq!(m.get("foo"), Some(&"c"));
+    }
+
+    #[test]
+    fn parse_cmdline_value_contains_equals() {
+        // splitn(2, '=') keeps everything after the first '='.
+        let m = parse_cmdline("env=KEY=VALUE");
+        assert_eq!(m.get("env"), Some(&"KEY=VALUE"));
+    }
+
+    #[test]
+    fn parse_cmdline_macos_avf_shape() {
+        // Mirrors the cmdline shape produced by the macOS AVF
+        // backend's `create()` path (see
+        // crates/solenoid-sandbox/src/backend/native_macos_vm.rs).
+        let cmd = "solenoid.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                   solenoid.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                   solenoid.transport=vsock \
+                   console=hvc0 root=/dev/vda ro \
+                   init=/sbin/solenoid-agent-entrypoint \
+                   FOO=bar BAZ=qux";
+        let m = parse_cmdline(cmd);
+        assert_eq!(
+            m.get("solenoid.sandbox_id"),
+            Some(&"11111111-2222-3333-4444-555555555555")
+        );
+        assert_eq!(m.get("solenoid.transport"), Some(&"vsock"));
+        assert_eq!(m.get("console"), Some(&"hvc0"));
+        assert_eq!(m.get("FOO"), Some(&"bar"));
+    }
+
+    #[test]
+    fn identity_from_cmdline_happy_path() {
+        let cmd = "solenoid.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                   solenoid.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                   solenoid.transport=vsock";
+        let toks = parse_cmdline(cmd);
+        let id = identity_from_cmdline(&toks).expect("happy-path identity");
+        assert_eq!(id.sandbox_id[0], 0x11);
+        assert_eq!(id.sandbox_id[15], 0x55);
+        assert_eq!(id.nonce[0], 0x00);
+        assert_eq!(id.nonce[31], 0xff);
+        assert!(matches!(
+            id.transport,
+            Transport::Vsock {
+                cid: DAEMON_VSOCK_CID,
+                port: DAEMON_VSOCK_PORT
+            }
+        ));
+    }
+
+    #[test]
+    fn identity_from_cmdline_missing_sandbox_id() {
+        let toks = parse_cmdline("solenoid.transport=vsock solenoid.nonce=00");
+        let err = identity_from_cmdline(&toks).unwrap_err();
+        assert!(err.contains("solenoid.sandbox_id missing"), "got: {err}");
+    }
+
+    #[test]
+    fn identity_from_cmdline_missing_nonce() {
+        let toks = parse_cmdline(
+            "solenoid.transport=vsock solenoid.sandbox_id=11111111-2222-3333-4444-555555555555",
+        );
+        let err = identity_from_cmdline(&toks).unwrap_err();
+        assert!(err.contains("solenoid.nonce missing"), "got: {err}");
+    }
+
+    #[test]
+    fn identity_from_cmdline_short_nonce() {
+        let toks = parse_cmdline(
+            "solenoid.transport=vsock \
+             solenoid.sandbox_id=11111111-2222-3333-4444-555555555555 \
+             solenoid.nonce=deadbeef",
+        );
+        let err = identity_from_cmdline(&toks).unwrap_err();
+        assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
+    }
 }

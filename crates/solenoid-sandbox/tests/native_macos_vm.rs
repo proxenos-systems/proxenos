@@ -21,7 +21,9 @@
 //!    - `SOLENOID_TEST_ROOTDISK` — path to a read-only root disk
 //!
 //!    Without all three, the test self-skips with a clear notice
-//!    pointing at 4.5d's planned embedded-image work.
+//!    pointing at 4.5e's embedded-image work. The 4.5d-W2 stub
+//!    embeds an empty placeholder, so this gate remains active
+//!    until 4.5e graduates the test to no-skip.
 
 #![cfg(target_os = "macos")]
 
@@ -109,9 +111,9 @@ async fn build_harness() -> Option<Harness> {
         audit: audit.clone(),
         attribution,
         broker: broker.clone(),
-        guest_kernel: Some(kernel),
-        guest_initrd: Some(initrd),
-        guest_rootdisk: Some(rootdisk),
+        guest_kernel: kernel,
+        guest_initrd: initrd,
+        guest_rootdisk: rootdisk,
     }));
 
     Some(Harness {
@@ -275,97 +277,4 @@ async fn vm_create_destroy_round_trip() {
         .destroy(pass, sandbox.id, "test cleanup (idempotent)".into())
         .await
         .expect("destroy idempotent");
-}
-
-/// Without `--macos-guest-*` paths supplied, `create()` returns
-/// `FeatureUnsupported` with the documented message. Doesn't
-/// require AVF or the entitlement — exercisable on every macOS
-/// test run.
-#[tokio::test]
-async fn create_without_guest_image_paths_returns_feature_unsupported() {
-    let tmp = TempDir::new().unwrap();
-    let state_dir = tmp.path().to_path_buf();
-    let store = Store::open(&state_dir).await.unwrap();
-    let pool = store.pool().clone();
-    let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
-    let identity: Arc<dyn IdentityStore> =
-        Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
-    let engine = CapabilityEngineImpl::new(pool.clone(), audit.clone());
-    let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
-    let broker = Arc::new(BrokerImpl::new(
-        pool.clone(),
-        Box::new(MemoryBackend::new()),
-        capabilities.clone(),
-        audit.clone(),
-    ));
-    let sandbox_store = Arc::new(SandboxStore::new(pool));
-    let attribution = Arc::new(Attribution::new());
-    let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
-        state_dir,
-        store: sandbox_store,
-        audit,
-        attribution,
-        broker,
-        guest_kernel: None,
-        guest_initrd: None,
-        guest_rootdisk: None,
-    }));
-
-    use time::OffsetDateTime;
-    let user = identity
-        .get_or_create_local_user(OsUserInfo {
-            uid_or_sid: rustix::process::getuid().as_raw().to_string(),
-            username: "test-user".into(),
-            display_name: "Test User".into(),
-        })
-        .await
-        .unwrap();
-    let session = identity
-        .open_session(
-            &user,
-            ClientInfo {
-                name: "feature-unsupported-test".into(),
-                version: "0".into(),
-                host: "localhost".into(),
-            },
-        )
-        .await
-        .unwrap();
-    let cap = capabilities
-        .issue(
-            CapabilityGrant::SandboxLifecycle,
-            CapabilityBinding::Session(session.id),
-            user.id,
-            session.id,
-            Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
-            "test.sandbox_lifecycle".into(),
-        )
-        .await
-        .unwrap();
-    let pass = capabilities
-        .check(
-            cap.id,
-            &CapabilityGrant::SandboxLifecycle,
-            CheckContext {
-                calling_task: None,
-                calling_session: session.id,
-                calling_sandbox: None,
-                operation_summary: "test.create".into(),
-            },
-        )
-        .await
-        .unwrap();
-
-    let res = backend
-        .create(pass, minimal_spec(), user.id, None, session.id)
-        .await;
-    match res {
-        Err(SandboxError::FeatureUnsupported(msg)) => {
-            assert!(
-                msg.contains("--macos-guest-kernel"),
-                "FeatureUnsupported message should mention the missing CLI flags: {msg}"
-            );
-        }
-        other => panic!("expected FeatureUnsupported, got {other:?}"),
-    }
 }

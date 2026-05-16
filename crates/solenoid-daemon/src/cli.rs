@@ -44,30 +44,6 @@ pub struct Args {
     /// `memory` (requires the `test-memory-backend` feature).
     #[arg(long, value_enum, default_value_t = BackendChoice::Keyring)]
     pub backend: BackendChoice,
-
-    /// Path to a Linux kernel binary the macOS AVF backend boots
-    /// every guest from. All three `--macos-guest-*` flags must be
-    /// supplied together to use the macOS backend; if any is missing
-    /// `NativeMacOsVmBackend::create` returns `FeatureUnsupported`.
-    /// 4.5d replaces these CLI flags with embedded `include_bytes!`
-    /// images.
-    #[cfg(target_os = "macos")]
-    #[arg(long)]
-    pub macos_guest_kernel: Option<PathBuf>,
-
-    /// Path to an initrd image used by the macOS AVF backend's
-    /// Linux boot loader. See `--macos-guest-kernel`.
-    #[cfg(target_os = "macos")]
-    #[arg(long)]
-    pub macos_guest_initrd: Option<PathBuf>,
-
-    /// Path to a read-only root-disk image used by the macOS AVF
-    /// backend. Mounted as `/dev/vda`; the guest's
-    /// `/sbin/solenoid-agent-entrypoint` is expected to live there.
-    /// See `--macos-guest-kernel`.
-    #[cfg(target_os = "macos")]
-    #[arg(long)]
-    pub macos_guest_rootdisk: Option<PathBuf>,
 }
 
 #[cfg(test)]
@@ -101,39 +77,6 @@ mod tests {
         assert_eq!(args.log_level, "info");
         assert!(!args.fast_start);
         assert_eq!(args.backend, BackendChoice::Keyring);
-        #[cfg(target_os = "macos")]
-        {
-            assert!(args.macos_guest_kernel.is_none());
-            assert!(args.macos_guest_initrd.is_none());
-            assert!(args.macos_guest_rootdisk.is_none());
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn parse_macos_guest_flags() {
-        let args = Args::try_parse_from([
-            "solenoid-daemon",
-            "--macos-guest-kernel",
-            "/k",
-            "--macos-guest-initrd",
-            "/i",
-            "--macos-guest-rootdisk",
-            "/r",
-        ])
-        .unwrap();
-        assert_eq!(
-            args.macos_guest_kernel.as_deref(),
-            Some(std::path::Path::new("/k"))
-        );
-        assert_eq!(
-            args.macos_guest_initrd.as_deref(),
-            Some(std::path::Path::new("/i"))
-        );
-        assert_eq!(
-            args.macos_guest_rootdisk.as_deref(),
-            Some(std::path::Path::new("/r"))
-        );
     }
 
     #[test]

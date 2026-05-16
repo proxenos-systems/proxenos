@@ -25,6 +25,15 @@ message SandboxControlFrame {
     ExitFrame exit_frame = 5;
     SignalRequest signal_request = 6;
     ShutdownRequest shutdown_request = 7;
+    // Tags 8-11 reserved for the Phase 5 syscall dispatcher
+    // (syscall_request, syscall_response, syscall_cancel,
+    // syscall_progress). Tags 12+ unallocated.
+    //
+    // Rationale: on macOS, the AVF backend exposes a single
+    // per-VM `VZVirtioSocketListener` on port 52000. New
+    // host-mediated operations (syscalls, HTTP proxy, host
+    // inference proxy) multiplex over this same control plane by
+    // extending the oneof, not by opening additional vsock ports.
   }
 }
 

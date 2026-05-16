@@ -413,6 +413,72 @@ and ask before changing it.
   `Container::load`/`delete` API surface, and any
   cgroup-path-handling changes. Treat each youki minor bump as
   a security-sensitive review.
+- **Vsock port 52000 is the sole daemon↔sandbox byte path on
+  macOS.** The AVF backend installs exactly one per-VM
+  `VZVirtioSocketListener` on this port (4.5c); future
+  host-mediated operations (the Phase 5 syscall dispatcher,
+  HTTP proxy, host LLM-inference proxy for oMLX et al.) extend
+  `proto/sandbox_control.proto::SandboxControlFrame.body` with
+  new oneof tags — they do NOT open additional vsock ports.
+  Tags 8–11 are reserved in the proto comment for the Phase 5
+  syscall dispatcher (`syscall_request`, `syscall_response`,
+  `syscall_cancel`, `syscall_progress`). Reason: AVF gives us
+  per-VM listeners cheaply, but the entrypoint's single
+  control connection already multiplexes typed frames; adding
+  ports complicates attribution, supervision, and teardown
+  without buying isolation we don't otherwise have (the
+  listener is already per-VM). Phase-4 PRD line 432's
+  "syscall dispatcher" forward declaration is load-bearing
+  for this decision.
+- **`vm_<cid>` is the canonical `backend_handle` format for
+  macOS AVF sandboxes.** Set in `NativeMacOsVmBackend::create`
+  per 4.5c (e.g. `vm_3`, `vm_4`, …). The `reconcile_at_startup`
+  path parses this format to walk the sandboxes table. Distinct
+  from the Linux backend's `backend_handle = "<pid>"` shape.
+  Reason: macOS sandboxes are identified by allocated guest CID,
+  not by a host PID — the AVF VM is detached and the host has
+  no useful pid for it.
+- **`solenoid.transport=vsock` is the canonical macOS-path
+  cmdline token.** The daemon's `NativeMacOsVmBackend::create`
+  bakes this into the kernel command line for every AVF VM it
+  spawns (4.5d), alongside `solenoid.sandbox_id=` and
+  `solenoid.nonce=`. The entrypoint dispatches on it: token
+  present → AF_VSOCK connect to (CID=2, port=52000) with
+  identity from cmdline; token absent → env-driven UDS connect
+  to `/run/solenoid/daemon.sock` (Linux container path). Any
+  value other than `vsock` is reserved for future use and
+  causes the entrypoint to error at startup. New transports
+  extend the token's enum domain rather than introducing
+  implicit-fallback inference.
+- **macOS AVF backend requires Apple Silicon
+  (`aarch64-apple-darwin`).** `arcbox-vz` + AVF's Linux
+  boot-loader path are practical only on arm64 macOS; the
+  `linux-image-cloud-arm64` Debian kernel embedded in the guest
+  image (4.5e) only boots on arm64 hosts. Intel macs running
+  the daemon emit the W2-stub warning and operate with the
+  macOS AVF backend disabled. No CLAUDE.md-tracked code yet
+  enforces an `target_arch = "aarch64"` gate at construction;
+  the disable path is image-driven, not architecture-driven.
+- **`arcbox-vz` is pinned to exactly `=0.1.6`.** Pre-1.0 macOS
+  AVF binding; minor-version bumps may break the
+  `VirtualMachine` Send assertion (currently load-bearing for
+  the `SendFuture` wrapper around `vm.start()` / `vm.stop()`),
+  the `LinuxBootLoader` API, socket-device construction, or
+  the `VirtualMachineState` discriminants the supervisor task
+  polls. Mirrors the libcontainer pin discipline. Treat each
+  bump as a security-sensitive review.
+- **Embedded macOS guest image is hash-validated at unpack.**
+  `solenoid-macos-guest.tar.zst` (kernel + initrd + rootdisk)
+  embeds via `include_bytes!` (4.5d-W2 scaffolding; 4.5e-W1
+  produces the real artifact). `${state_dir}/macos-guest/.hash`
+  holds the SHA-256 of the embedded archive bytes; mismatch
+  → wipe + re-unpack. Empty archive (placeholder before W1 or
+  on build hosts without Colima/Docker Desktop) → daemon
+  starts with the macOS AVF backend disabled and a clear warn.
+  Future hash-mismatch-after-reunpack failures will surface as
+  a new `sandbox.create_failed` reason
+  `avf_guest_image_corrupted` — append-only, added when the
+  code that emits it lands.
 
 ## Workflow conventions
 

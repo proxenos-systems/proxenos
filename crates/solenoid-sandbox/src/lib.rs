@@ -54,6 +54,12 @@
 //!   Linux daemon calls at startup to materialize
 //!   `${state_dir}/base-image/`. macOS daemons use the AVF guest
 //!   image (4.5) and short-circuit this path.
+//! - [`macos_guest_image`] — embedded AVF guest image
+//!   (`MACOS_GUEST_IMAGE_TARBALL`) plus
+//!   `macos_guest_image::unpack_if_needed` which the macOS daemon
+//!   calls at startup to materialize
+//!   `${state_dir}/macos-guest/{vmlinuz,initrd.img,rootdisk.raw}`.
+//!   Linux daemons short-circuit this path symmetrically.
 //!
 //! # Forward-compat
 //!
@@ -73,6 +79,7 @@ pub mod base_image;
 pub mod codec;
 pub mod error;
 pub mod exec;
+pub mod macos_guest_image;
 pub mod record;
 pub mod registry;
 pub mod sandbox;

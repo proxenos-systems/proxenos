@@ -66,6 +66,25 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // Phase 4 / milestone 4.5d: unpack the bundled macOS AVF guest
+    // image (kernel + initrd + rootdisk) if the embedded archive's
+    // hash differs from the on-disk `.hash`. The macOS AVF backend
+    // (4.5+) wires the resulting three files into every VM it
+    // spawns. On non-macOS daemons this is a no-op.
+    let macos_unpack = solenoid_sandbox::macos_guest_image::unpack_if_needed(&state_dir)
+        .context("unpack bundled macOS guest image")?;
+    match &macos_unpack {
+        solenoid_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "macOS guest image unpacked");
+        }
+        solenoid_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("macOS guest image up-to-date");
+        }
+        solenoid_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!("macOS guest image: skipped on non-macOS target");
+        }
+    }
+
     let audit: Arc<dyn AuditLog> = Arc::new(
         SqliteAuditLog::open(store.pool().clone())
             .await
@@ -223,46 +242,64 @@ async fn main() -> anyhow::Result<()> {
     let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> =
         Some(native_linux_backend.clone());
 
-    // Phase 4 / milestone 4.5a: native macOS AVF backend
-    // skeleton. Plumbed into the kernel so the dispatch layer
-    // accepts the `SandboxControlHello` handshake on macOS
-    // hosts; create/exec_in/destroy/etc. return
-    // `FeatureUnsupported` until 4.5b/c land. The vsock
-    // listener lands in 4.5b; the AVF VM lifecycle in 4.5c.
-    #[cfg(target_os = "macos")]
-    let macos_vm_backend = {
-        use solenoid_sandbox::SandboxStore;
-        use solenoid_sandbox::attribution::Attribution;
-        use solenoid_sandbox::backend::NativeMacOsVmBackend;
-        use solenoid_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
-
-        let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
-        let attribution = Arc::new(Attribution::new());
-        let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
-            state_dir: state_dir.clone(),
-            store: sandbox_store,
-            audit: audit.clone(),
-            attribution,
-            broker: broker.clone(),
-            guest_kernel: args.macos_guest_kernel.clone(),
-            guest_initrd: args.macos_guest_initrd.clone(),
-            guest_rootdisk: args.macos_guest_rootdisk.clone(),
-        }));
-        let report = backend
-            .reconcile_at_startup()
-            .await
-            .context("reconcile macOS sandbox backend on startup")?;
-        tracing::info!(
-            probed = report.probed,
-            orphaned_terminated = report.orphaned_terminated,
-            "macOS sandbox backend reconcile complete"
-        );
-        backend
-    };
-
+    // Phase 4 / milestone 4.5a-d: native macOS AVF backend. Plumbed
+    // into the kernel so the dispatch layer accepts the
+    // `SandboxControlHello` handshake on macOS hosts. 4.5b added the
+    // per-VM vsock listener wiring; 4.5c filled in the AVF VM
+    // lifecycle; 4.5d swapped the dev-only `--macos-guest-*` CLI
+    // flags for the embedded guest image (`macos_guest_image`).
+    //
+    // If the embedded guest image is empty (placeholder ahead of the
+    // build pipeline being wired, or build host without Colima/
+    // Docker Desktop), `unpack_if_needed` returns `NotApplicable`.
+    // The daemon still starts — the macOS AVF backend just refuses
+    // to handle `SandboxControlHello` until a real image lands.
     #[cfg(target_os = "macos")]
     let sandbox_supervisor: Option<Arc<dyn solenoid_sandbox::supervisor::SandboxSupervisor>> =
-        Some(macos_vm_backend.clone());
+        match macos_unpack {
+            solenoid_sandbox::UnpackOutcome::NotApplicable => {
+                tracing::warn!(
+                    "macOS AVF backend disabled: embedded guest image is empty (no \
+                     vmlinuz/initrd/rootdisk in OUT_DIR). Sandbox create() calls will \
+                     return 'unavailable' until the image build pipeline produces a \
+                     non-empty solenoid-macos-guest.tar.zst — see \
+                     assets/macos-guest/build.sh."
+                );
+                None
+            }
+            solenoid_sandbox::UnpackOutcome::Unpacked { .. }
+            | solenoid_sandbox::UnpackOutcome::AlreadyCurrent => {
+                use solenoid_sandbox::SandboxStore;
+                use solenoid_sandbox::attribution::Attribution;
+                use solenoid_sandbox::backend::NativeMacOsVmBackend;
+                use solenoid_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
+                use solenoid_sandbox::macos_guest_image::guest_image_paths;
+
+                let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+                let attribution = Arc::new(Attribution::new());
+                let paths = guest_image_paths(&state_dir);
+                let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+                    state_dir: state_dir.clone(),
+                    store: sandbox_store,
+                    audit: audit.clone(),
+                    attribution,
+                    broker: broker.clone(),
+                    guest_kernel: paths.kernel,
+                    guest_initrd: paths.initrd,
+                    guest_rootdisk: paths.rootdisk,
+                }));
+                let report = backend
+                    .reconcile_at_startup()
+                    .await
+                    .context("reconcile macOS sandbox backend on startup")?;
+                tracing::info!(
+                    probed = report.probed,
+                    orphaned_terminated = report.orphaned_terminated,
+                    "macOS sandbox backend reconcile complete"
+                );
+                Some(backend)
+            }
+        };
 
     // Fallback for hypothetical future ports (e.g., FreeBSD jail
     // backend). Unsupported platforms get a None supervisor; the
