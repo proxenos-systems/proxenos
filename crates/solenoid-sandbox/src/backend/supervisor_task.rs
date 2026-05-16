@@ -27,6 +27,7 @@
 //! via the entrypoint's control channel.
 
 use crate::attribution::Attribution;
+use crate::backend::gate::ExitGate;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
@@ -36,42 +37,11 @@ use solenoid_types::SandboxId;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::io::unix::AsyncFd;
 use tokio::time::sleep;
-
-/// Shared state between [`spawn`]'s task and the backend's
-/// `destroy()` path. With 4.4b's wall-clock supervisor, three
-/// arms can drive cleanup:
-///
-/// - **`destroy()`** sets [`ExitGate::destroy_owns_cleanup`] before
-///   it kills the container. The supervisor reads the flag on
-///   pidfd-readiness and exits silently (no audit, no termination
-///   reason update — `destroy()` owns the row).
-/// - **Wall-clock supervisor** sets
-///   [`ExitGate::wall_clock_kill_started`] before sending SIGTERM.
-///   `destroy()` reads it and bails early if the supervisor is
-///   already mid-kill.
-/// - **Both paths** acquire [`ExitGate::cleanup_in_progress`]
-///   before the kill+delete sequence. Serializes the two paths so
-///   `Container::delete(force=true)` doesn't race with itself.
-#[derive(Debug, Default)]
-pub struct ExitGate {
-    /// `true` once `destroy()` has decided this sandbox is going
-    /// down. The supervisor reads the flag on pidfd-readiness and
-    /// returns silently. (Renamed from `terminated` in 4.4b.)
-    pub destroy_owns_cleanup: AtomicBool,
-    /// `true` once the wall-clock arm of the supervisor has
-    /// started its SIGTERM sequence. Lets `destroy()` bail rather
-    /// than racing on `Container::delete`.
-    pub wall_clock_kill_started: AtomicBool,
-    /// Mutual exclusion for the kill+delete sequence. Both
-    /// `destroy()` and the wall-clock supervisor acquire it before
-    /// `Container::kill` / `Container::delete`.
-    pub cleanup_in_progress: tokio::sync::Mutex<()>,
-}
 
 /// Inputs the supervisor task needs to do its cleanup. Bundled
 /// into a struct because [`spawn`]'s argument list would otherwise

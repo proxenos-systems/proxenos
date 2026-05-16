@@ -17,8 +17,9 @@
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel};
+use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
-use crate::backend::supervisor_task::{self, ExitGate, SupervisorContext};
+use crate::backend::supervisor_task::{self, SupervisorContext};
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;

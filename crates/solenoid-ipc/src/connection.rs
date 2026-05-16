@@ -70,6 +70,35 @@ impl Connection {
         Ok(Self::from_parts(stream, peer))
     }
 
+    /// Adopt an already-open vsock file descriptor produced by a
+    /// per-VM listener (e.g., `arcbox-vz`'s `VirtioSocketConnection`)
+    /// and wrap it as a `Connection`. Takes ownership of `fd` —
+    /// the underlying socket closes when the returned connection
+    /// is dropped (4.5c).
+    ///
+    /// `peer_cid` is recorded in [`PeerInfo::cid`] and is what the
+    /// macOS backend's `accept_control_handshake` consults for the
+    /// peer-CID attribution check.
+    ///
+    /// # Safety
+    ///
+    /// The caller MUST guarantee that `fd` is a valid, owned vsock
+    /// stream fd and that no other code holds it. Violating either
+    /// condition leaks fds or causes a double-close.
+    pub unsafe fn from_owned_vsock_fd(
+        fd: std::os::fd::RawFd,
+        peer_cid: u32,
+    ) -> Result<Self, IpcError> {
+        // SAFETY: forwarded — the caller's contract covers it.
+        let stream = unsafe { crate::vsock::AsyncVsockStream::from_owned_raw_fd(fd)? };
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: Some(peer_cid),
+        };
+        Ok(Self::from_parts(stream, peer))
+    }
+
     pub(crate) fn from_parts<S: AsyncReadWriteUnpin + 'static>(stream: S, peer: PeerInfo) -> Self {
         let boxed: Box<dyn AsyncReadWriteUnpin> = Box::new(stream);
         Self {

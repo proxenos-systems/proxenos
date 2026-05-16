@@ -166,7 +166,7 @@ message SandboxCreatedPayload {
 // AUDITED: kind = "sandbox.create_failed"
 message SandboxCreateFailedPayload {
   string spec_kind = 1;                  // discriminant of SandboxKindRequest
-  string reason = 2;                     // 'oci_spec_invalid' | 'libcontainer_create' | 'libcontainer_start' | 'credential_injection' | 'mount_setup' | 'nonce_collision'
+  string reason = 2;                     // 'oci_spec_invalid' | 'libcontainer_create' | 'libcontainer_start' | 'credential_injection' | 'mount_setup' | 'nonce_collision' | 'avf_config_invalid' | 'avf_start' | 'avf_listener_install' (4.5c)
   string detail = 3;                     // human-readable; not pattern-matched
   string authorizing_capability = 4;     // empty if cap check itself failed
 }
@@ -220,5 +220,5 @@ message SandboxUnexpectedTerminationPayload {
 // AUDITED: kind = "sandbox.orphan_reconciled"
 message SandboxOrphanReconciledPayload {
   string sandbox_id = 1;
-  string reason = 2;                     // 'pid_dead' (4.4) | 'metadata_inconsistent' (4.7) | 'backend_unreachable' (4.7)
+  string reason = 2;                     // 'pid_dead' (4.4) | 'daemon_restart' (4.5c, macOS — AVF VMs don't survive daemon restart) | 'metadata_inconsistent' (4.7) | 'backend_unreachable' (4.7)
 }

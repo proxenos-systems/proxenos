@@ -69,7 +69,25 @@ getrandom = "0.4"
 # family with AVF-specific CIDs. Sync API — wrap with
 # `tokio::io::unix::AsyncFd` for tokio integration in
 # `solenoid-ipc::Listener::bind_vsock` / `Connection::connect_vsock`.
+#
+# Note (4.5c finding): on macOS the `bind()` syscall returns ENODEV
+# at daemon startup because macOS does not expose AF_VSOCK as a
+# generic socket — the host-side endpoint exists only per-VM
+# through `VZVirtioSocketListener`. The vsock crate's macOS support
+# remains useful for the test-client / out-of-process dial paths,
+# and for forensic clarity at daemon startup.
 vsock = "0.5"
+# Phase 4.5c: native macOS AVF backend. `arcbox-vz` provides safe
+# async wrappers over Apple's Virtualization framework: VM
+# lifecycle, configuration setters, Linux boot loader, virtio
+# block/socket/entropy devices, and (load-bearing for our
+# host-side IPC) `VZVirtioSocketListener` exposed as an async
+# `device.listen(port).accept().await` API yielding a
+# `VirtioSocketConnection` whose `as_raw_fd()` plugs into
+# `tokio::io::unix::AsyncFd`. The crate gates itself on
+# `cfg(target_os = "macos")`; safe to keep unconditional here
+# because Linux crates don't pull it transitively.
+arcbox-vz = { version = "0.1", features = ["macos-14"] }
 solenoid-types = { path = "crates/solenoid-types" }
 solenoid-store = { path = "crates/solenoid-store" }
 solenoid-audit = { path = "crates/solenoid-audit" }

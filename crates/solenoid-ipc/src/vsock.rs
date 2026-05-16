@@ -85,6 +85,28 @@ impl AsyncVsockStream {
             inner: AsyncFd::new(stream)?,
         })
     }
+
+    /// Adopt an already-open vsock file descriptor (e.g., one
+    /// produced by `arcbox-vz`'s `VirtioSocketConnection`'s
+    /// `into_raw_fd`). Takes ownership: the underlying socket is
+    /// closed when the returned stream is dropped.
+    ///
+    /// # Safety
+    ///
+    /// The caller MUST guarantee that `fd` is a valid, owned vsock
+    /// stream socket and that no other code holds a reference to
+    /// it. Violating either condition leaks fds or causes
+    /// double-close on drop.
+    pub unsafe fn from_owned_raw_fd(fd: std::os::fd::RawFd) -> io::Result<Self> {
+        use std::os::unix::io::FromRawFd;
+        // SAFETY: caller guarantees `fd` is a valid, owned vsock fd
+        // (see method's safety doc).
+        let stream = unsafe { VsockStream::from_raw_fd(fd) };
+        set_nonblocking(stream.as_raw_fd())?;
+        Ok(Self {
+            inner: AsyncFd::new(stream)?,
+        })
+    }
 }
 
 impl AsyncRead for AsyncVsockStream {

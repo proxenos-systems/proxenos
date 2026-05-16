@@ -56,14 +56,19 @@ landlock.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 
-# Phase 4.5: native-macOS AVF backend. 4.5a ships the
-# `NativeMacOsVmBackend` skeleton without any AVF deps; the
-# stubs return `FeatureUnsupported`. 4.5b will add a vsock
-# library; 4.5c will add the AVF binding crate (arcbox-vz
-# preferred per user evaluation, with objc2-virtualization as
-# the fallback for any missing surface). See the 4.5c plan
-# section "Required AVF surface" for the full inventory.
+# Phase 4.5: native-macOS AVF backend. 4.5a shipped the
+# `NativeMacOsVmBackend` skeleton without any AVF deps; 4.5b
+# added the vsock listener attempt at daemon startup (which is
+# structurally non-functional on macOS — see main.rs comment);
+# 4.5c wires `arcbox-vz` for the full VM lifecycle. `arcbox-vz`
+# covers every entry in the 4.5c "Required AVF surface" table
+# including `VZVirtioSocketListener` for per-VM host-side
+# control-channel accept. `libc` is needed by the
+# vsock-fd → `AsyncFd` wrapper for `fcntl(F_SETFL, O_NONBLOCK)`.
 [target.'cfg(target_os = "macos")'.dependencies]
+arcbox-vz.workspace = true
+getrandom.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 solenoid-store.workspace = true

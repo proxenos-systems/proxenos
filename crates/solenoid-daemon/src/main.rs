@@ -244,6 +244,9 @@ async fn main() -> anyhow::Result<()> {
             audit: audit.clone(),
             attribution,
             broker: broker.clone(),
+            guest_kernel: args.macos_guest_kernel.clone(),
+            guest_initrd: args.macos_guest_initrd.clone(),
+            guest_rootdisk: args.macos_guest_rootdisk.clone(),
         }));
         let report = backend
             .reconcile_at_startup()
@@ -282,21 +285,40 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("bind IPC listener")?;
 
-    // Phase 4 / milestone 4.5b: macOS daemons additionally bind a
-    // vsock listener for AVF guest VMs. CID=2 is VMADDR_CID_HOST
-    // (the guest's view of the host) and port 52000 is
-    // Solenoid-claimed (well-known per CLAUDE.md normative
-    // invariant landing in 4.5d). On Linux this stays None — the
-    // entrypoint inside Linux containers connects via the
-    // bind-mounted UDS, not vsock.
+    // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
+    // the correct pattern on Linux (where vsock is a generic kernel
+    // socket type and a host process can pre-bind CID=2:port=52000
+    // for future guests to dial in). On macOS the same pattern
+    // structurally cannot work: vsock is not a generic AF_VSOCK
+    // socket — it is per-VM, mediated by the Virtualization framework
+    // (AVF). The host-side endpoint exists only as a
+    // `VZVirtioSocketListener` installed on a specific running VM's
+    // `VZVirtioSocketDevice`; no entitlement or codesign config
+    // changes that. So the bind below returns ENODEV every time on
+    // macOS, regardless of build profile. We keep the attempt + the
+    // explanatory WARN for forensic clarity; the real listeners are
+    // installed per-VM in `NativeMacOsVmBackend::create()` (4.5c).
+    //
+    // On Linux this stays None for now — the Linux entrypoint
+    // connects via the bind-mounted UDS, not vsock; QEMU-based
+    // sandboxes (future milestone) would flip this to a real bind.
     #[cfg(target_os = "macos")]
     let vsock_listener = match Listener::bind_vsock(2, 52000).await {
         Ok(l) => {
-            tracing::info!(cid = 2, port = 52000, "vsock listener bound");
+            tracing::info!(
+                cid = 2,
+                port = 52000,
+                "vsock listener bound (unexpected on macOS — see main.rs comment; per-VM listeners still install in create())"
+            );
             Some(l)
         }
         Err(e) => {
-            tracing::warn!(error = %e, "vsock listener bind failed; continuing without vsock support");
+            tracing::warn!(
+                error = %e,
+                "macOS vsock generic-bind unavailable as expected; \
+                 per-VM VZVirtioSocketListener installs at VM start time. \
+                 This WARN is informational, not an operational failure."
+            );
             None
         }
     };

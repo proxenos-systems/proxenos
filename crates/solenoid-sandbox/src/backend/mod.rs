@@ -31,6 +31,7 @@
 // (`solenoid_proto::sandbox_control::*`, `solenoid_ipc::Connection`,
 // tokio mpsc) are transport-agnostic.
 pub mod control_channel;
+pub mod gate;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
 #[cfg(target_os = "linux")]
@@ -45,6 +46,8 @@ pub mod oci_spec;
 pub mod seccomp;
 #[cfg(target_os = "linux")]
 pub mod supervisor_task;
+#[cfg(target_os = "macos")]
+pub mod vm_supervisor_task;
 
 #[cfg(target_os = "linux")]
 pub use native_linux::{NativeLinuxBackend, ReconcileReport};
