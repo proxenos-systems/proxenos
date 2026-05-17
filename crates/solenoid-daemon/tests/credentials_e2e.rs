@@ -74,8 +74,11 @@ async fn credential_lifecycle_through_ipc() -> Result<()> {
 }
 
 async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
+    // 30s timeout: see capabilities_e2e.rs for the rationale —
+    // the daemon unpacks the embedded base/guest image at startup
+    // which can take 5-10s on a fresh state_dir.
     let discovery = state_dir.join("socket-path");
-    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(5)).await?;
+    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
 
     let mut conn = Connection::connect(&socket_path)
         .await

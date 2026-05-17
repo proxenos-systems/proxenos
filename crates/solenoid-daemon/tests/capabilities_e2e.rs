@@ -54,9 +54,14 @@ async fn capability_lifecycle_through_ipc() -> Result<()> {
 }
 
 async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
-    // Wait for the discovery file (≤5 s).
+    // Wait for the discovery file. The 4.5d/4.5e daemon unpacks the
+    // embedded macOS guest image (~65MB compressed → ~196MB extracted)
+    // at startup on macOS hosts, which can take 5-10s on a fresh
+    // state_dir. The Linux base-image unpack is similar in magnitude.
+    // 30s is generous headroom; the bottleneck is the test machine's
+    // disk write speed, not anything in the daemon's hot path.
     let discovery = state_dir.join("socket-path");
-    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(5)).await?;
+    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
 
     let mut conn = Connection::connect(&socket_path)
         .await

@@ -50,6 +50,12 @@ COPY solenoid-agent-entrypoint /sbin/solenoid-agent-entrypoint
 RUN chmod 0755 /sbin/solenoid-agent-entrypoint
 
 # ---- Stage 2: builder (mkfs.ext4 -d helper, never packaged) ----
+#
+# Adds e2fsprogs (for `mkfs.ext4 -d`). zstd lives on the host —
+# Docker Desktop's VM gets 4 of N host cores by default, and
+# level-22 compression is CPU-bound; host single-threaded zstd
+# on a full Apple Silicon performance core beats container -T0
+# by a wide margin.
 FROM rootfs AS builder
 
 RUN apt-get update \
