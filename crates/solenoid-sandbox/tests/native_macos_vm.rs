@@ -60,6 +60,19 @@ struct Harness {
 }
 
 async fn build_harness() -> Option<Harness> {
+    // Initialize tracing once per test process so the backend's
+    // guest-console drainer thread's `tracing::info!` events
+    // surface in `cargo test --nocapture` output. Idempotent —
+    // `try_init` no-ops if a subscriber is already installed
+    // (e.g., from another test in the same binary).
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
 

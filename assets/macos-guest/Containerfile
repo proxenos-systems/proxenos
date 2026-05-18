@@ -29,18 +29,22 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 ENV DEBIAN_FRONTEND=noninteractive
 
 # `linux-image-cloud-arm64` is Debian's minimal cloud-VM kernel
-# (Linux 6.x with virtio_blk, virtio_net, virtio_vsock,
-# virtio_console, ext4 built in or as initrd modules). Its
-# postinst regenerates `/boot/initrd.img-<ver>` via
-# initramfs-tools; that initrd contains the virtio modules + a
-# mount(8) helper that handles `root=/dev/vda ro` from the
-# kernel command line.
+# (Linux 6.x with virtio_blk + virtio_net built into the initrd
+# via `MODULES=most`). Its postinst regenerates
+# `/boot/initrd.img-<ver>` via initramfs-tools.
+#
+# `kmod` ships modprobe + insmod. The cloud kernel does NOT
+# auto-load vsock modules (the kernel is targeted at clouds like
+# EC2/Azure/GCP that don't use vsock); we need to modprobe vsock
+# + vmw_vsock_virtio_transport before `solenoid-agent-entrypoint`
+# can connect to the host. See `/sbin/solenoid-init` below.
 #
 # `--no-install-recommends` keeps the recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         linux-image-cloud-arm64 \
+        kmod \
  && rm -rf /var/lib/apt/lists/*
 
 # The static-pie aarch64-musl entrypoint, staged into the build
@@ -48,6 +52,24 @@ RUN apt-get update \
 # `target/aarch64-unknown-linux-musl/release/`.
 COPY solenoid-agent-entrypoint /sbin/solenoid-agent-entrypoint
 RUN chmod 0755 /sbin/solenoid-agent-entrypoint
+
+# Trampoline `init=` target: load vsock modules (which the cloud
+# kernel ships as .ko but doesn't auto-load), then `exec` the
+# real entrypoint. The kernel command line points at this script
+# via `init=/sbin/solenoid-init`. The trampoline is tiny enough
+# to keep auditable inline; if it grows, move to its own file.
+#
+# `modprobe -q` is non-fatal on a missing module — vsock support
+# could conceivably be built into a future kernel, in which case
+# the modprobe is a no-op rather than an error.
+RUN printf '%s\n' \
+        '#!/bin/sh' \
+        '# Solenoid init trampoline: load vsock modules, then exec PID 1.' \
+        'modprobe -q vsock' \
+        'modprobe -q vmw_vsock_virtio_transport' \
+        'exec /sbin/solenoid-agent-entrypoint "$@"' \
+    > /sbin/solenoid-init \
+ && chmod 0755 /sbin/solenoid-init
 
 # ---- Stage 2: builder (mkfs.ext4 -d helper, never packaged) ----
 #

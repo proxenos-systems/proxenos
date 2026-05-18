@@ -330,9 +330,16 @@ impl NativeMacOsVmBackend {
         guest_initrd: &std::path::Path,
         guest_rootdisk: &std::path::Path,
         cmdline: &str,
-    ) -> Result<(arcbox_vz::VirtualMachineConfiguration, u32), SandboxError> {
+    ) -> Result<
+        (
+            arcbox_vz::VirtualMachineConfiguration,
+            u32,
+            Option<std::os::fd::RawFd>,
+        ),
+        SandboxError,
+    > {
         use arcbox_vz::{
-            EntropyDeviceConfiguration, GenericPlatform, LinuxBootLoader,
+            EntropyDeviceConfiguration, GenericPlatform, LinuxBootLoader, SerialPortConfiguration,
             SocketDeviceConfiguration, StorageDeviceConfiguration, VirtualMachineConfiguration,
         };
 
@@ -373,11 +380,23 @@ impl NativeMacOsVmBackend {
             .map_err(|e| SandboxError::Backend(format!("avf entropy device: {e}")))?;
         config.add_entropy_device(entropy);
 
+        // VirtIO console (hvc0 in the guest) — captures kernel boot
+        // messages + entrypoint stderr/stdout for observability.
+        // The read end of the host-side pipe is returned to
+        // `create()`, which spawns a drainer thread that emits
+        // `tracing::info!` per line tagged with sandbox_id. The
+        // write fd lives inside arcbox-vz's NSFileHandle and stays
+        // open until the VM tears down.
+        let serial = SerialPortConfiguration::virtio_console()
+            .map_err(|e| SandboxError::Backend(format!("avf serial port: {e}")))?;
+        let console_read_fd = serial.read_fd();
+        config.add_serial_port(serial);
+
         config
             .validate()
             .map_err(|e| SandboxError::Backend(format!("avf config validate: {e}")))?;
 
-        Ok((config, effective_cpu_millicores))
+        Ok((config, effective_cpu_millicores, console_read_fd))
     }
 
     /// Run `vm.start()` with a 30-second timeout. AVF's
@@ -485,10 +504,19 @@ impl NativeMacOsVmBackend {
         // the env-var identity path and connect via AF_VSOCK to
         // (CID=2, port=52000) instead. Required by 4.5d's
         // entrypoint dispatch.
+        //
+        // `init=/sbin/solenoid-init` is a trampoline shell script
+        // (see `assets/macos-guest/Containerfile`) that modprobes
+        // vsock + vmw_vsock_virtio_transport before exec'ing the
+        // real entrypoint. Debian's `linux-image-cloud-arm64` ships
+        // these as modules but doesn't auto-load them at boot —
+        // without the trampoline, the entrypoint's
+        // `socket(AF_VSOCK, ...)` fails before the handshake can
+        // start.
         let mut cmdline = format!(
             "solenoid.sandbox_id={} solenoid.nonce={} solenoid.transport=vsock \
              console=hvc0 root=/dev/vda ro \
-             init=/sbin/solenoid-agent-entrypoint",
+             init=/sbin/solenoid-init",
             sandbox_id, nonce_hex
         );
         for z in &env_zeroizing {
@@ -496,7 +524,7 @@ impl NativeMacOsVmBackend {
             cmdline.push_str(z.as_str());
         }
 
-        let (config, effective_cpu_millicores) = match Self::build_vm_config(
+        let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
             &spec,
             guest_kernel,
             guest_initrd,
@@ -536,6 +564,39 @@ impl NativeMacOsVmBackend {
             self.audit_create_failed(&spec, "avf_start", &e.to_string(), pass)
                 .await;
             return Err(e);
+        }
+
+        // Spawn a console-drainer thread (4.5e+): pull lines from
+        // the virtio_console fd, emit each as `tracing::info!`
+        // tagged with sandbox_id. Lets `cargo test` (with
+        // `RUST_LOG=info`) and production daemons surface guest
+        // kernel + entrypoint output. Thread terminates on EOF
+        // (VM destroy closes the pipe).
+        if let Some(fd) = console_read_fd {
+            let sid = sandbox_id;
+            std::thread::Builder::new()
+                .name(format!("solenoid-vm-console-{cid}"))
+                .spawn(move || {
+                    use std::io::BufRead;
+                    use std::os::fd::FromRawFd;
+                    // SAFETY: fd produced by
+                    // SerialPortConfiguration::virtio_console(); not
+                    // held elsewhere; ownership transferred to File
+                    // which closes on drop.
+                    let file = unsafe { std::fs::File::from_raw_fd(fd) };
+                    let reader = std::io::BufReader::new(file);
+                    for line in reader.lines() {
+                        match line {
+                            Ok(l) => tracing::info!(
+                                sandbox_id = %sid,
+                                "guest console: {}",
+                                l
+                            ),
+                            Err(_) => break,
+                        }
+                    }
+                })
+                .ok();
         }
 
         // VM is running. Install the per-VM
@@ -1382,7 +1443,7 @@ mod tests {
         };
         let cmdline = "solenoid.sandbox_id=00000000-0000-0000-0000-000000000000 solenoid.nonce=00 console=hvc0 root=/dev/vda ro init=/sbin/solenoid-agent-entrypoint";
         match NativeMacOsVmBackend::build_vm_config(&spec, &kernel, &initrd, &rootdisk, cmdline) {
-            Ok((_config, effective)) => {
+            Ok((_config, effective, _console_fd)) => {
                 // 1500 millicores → 2 whole cores → 2000 effective.
                 assert_eq!(effective, 2000);
             }
