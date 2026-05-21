@@ -4,11 +4,13 @@ members = ["crates/*"]
 
 [workspace.package]
 # Per CLAUDE.md "Versioning conventions": the workspace version
-# bumps once per phase close. 0.0.2 ships with Phase 3 (credential
-# broker). Templates seeded by code carry a semver string in
+# bumps once per phase close. 0.0.2 shipped with Phase 3 (credential
+# broker); 0.0.3 marks the foundation/v1.0 boundary -- the AVF arc
+# (Phase 4.5a-e) shipped and the next work is v1.0 product PRDs.
+# Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the
 # workspace version at first seed.
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.85"
 license-file = "LICENSE"

@@ -33,9 +33,11 @@ KeePassXC 2.7.6). Phase 4.5–4.10 (macOS AVF backend, WASM
 backend, registry composition, IPC RPCs at tags 40–49,
 orchestration glue, phase close) remain.
 
-Workspace version: **0.0.2** (bumped from 0.0.1 in 3.7a, stays at
-0.0.2 through Phase 4.4 close; bumps to 0.0.3 at the 4.10 phase
-close per CLAUDE.md "Versioning conventions").
+Workspace version: **0.0.3** (bumped from 0.0.1 in 3.7a, stayed at
+0.0.2 through Phase 4.5e close, bumped to 0.0.3 in
+v1-prelim-housekeeping H.2 to mark the foundation/v1.0 boundary —
+the AVF arc shipped and the next work is v1.0 product PRDs, ahead
+of any 4.6+ close-out). Per CLAUDE.md "Versioning conventions".
 
 - Phase 3 macOS-side (3.1–3.10): credential broker reachable
   end-to-end through IPC. New `solenoid-credentials` crate
@@ -150,14 +152,18 @@ revisited.
 ## Versioning conventions
 
 - `[workspace.package].version` bumps once per **phase close**
-  (semver minor for now, while pre-1.0 — `0.0.1` → `0.0.2` for Phase
-  3, etc.). Cargo treats this as the version of every workspace
-  crate that uses `version.workspace = true`.
+  (semver minor for now, while pre-1.0). `0.0.1` → `0.0.2` for Phase
+  3. `0.0.2` → `0.0.3` in `v1-prelim-housekeeping` to mark the
+  foundation/v1.0 boundary; subsequent v1.0 phase work ships under
+  `0.0.3` until the next deliberate bump. Cargo treats this as the
+  version of every workspace crate that uses `version.workspace = true`.
 - `capability_templates.introduced_in_version` records the workspace
   version at which a template was first defined in code. Pre-0.0.2
   templates (the Phase 1+2 set) carry `"0.0.1"` retroactively.
-  Templates added in 0.0.2 carry `"0.0.2"`. Forensic-only column —
-  nothing branches on it at runtime.
+  Templates added in 0.0.2 carry `"0.0.2"`. Future v1.0 phase
+  templates will carry `"0.0.3"` (or whatever workspace version is
+  current at first seed). Forensic-only column — nothing branches on
+  it at runtime.
 - Migration files were squashed into `0001_initial.sql` at the 0.0.1
   → 0.0.2 boundary while still pre-release. The append-only
   invariant resets there: future schema changes ship as new

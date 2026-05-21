@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-agent-entrypoint"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "landlock",
  "libc",
@@ -2708,7 +2708,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-audit"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2727,7 +2727,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-capabilities"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-credentials"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-trait",
  "keyring",
@@ -2773,7 +2773,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-daemon"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -2801,7 +2801,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-doctor"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -2814,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-identity"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "async-trait",
  "prost",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-ipc"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2852,7 +2852,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-kernel"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "prost",
  "solenoid-audit",
@@ -2876,7 +2876,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-proto"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "prost",
  "prost-build",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-sandbox"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "arcbox-vz",
  "async-trait",
@@ -2922,7 +2922,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-store"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "rustix 1.1.4",
  "sqlx",
@@ -2933,7 +2933,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-test-client"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "anyhow",
  "base64",
@@ -2951,7 +2951,7 @@ dependencies = [
 
 [[package]]
 name = "solenoid-types"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "serde_json",
