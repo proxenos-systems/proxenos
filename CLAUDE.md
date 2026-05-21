@@ -2,8 +2,11 @@
 
 This file is loaded automatically into every agent session in this repo.
 It captures the operational rules and the current state of work; the
-authoritative specs live in `README.md` and `docs/phase-*.md`. Read those
-before making non-trivial changes.
+authoritative specs live in `README.md`, `docs/foundation/phase-*-*.md`
+(substrate), `docs/architecture/principles.md` and
+`docs/architecture/amendments/` (design-level), `docs/decisions/` (ADRs),
+and `docs/prds/v1.0/` (product PRDs). Read those before making
+non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
@@ -226,6 +229,17 @@ and ask before changing it.
   struct literal is attempted). Reviewers must reject any PR that
   adds a public constructor or a `From` impl — the structural
   defense is the only guarantee the type provides.
+- **No daemon code path assumes a specific harness is the caller.**
+  Per `docs/architecture/amendments/04-platform-for-harnesses.md`
+  (Principle 17, extended by Amendment 06), the daemon serves any
+  caller that speaks the OpenAI-compatible protocol correctly.
+  Harness-specific behavior — if any is ever needed — lives in
+  optional adapter shims, not in the request-handling path. The
+  recipe data model (v1.0/phase-4) captures per-harness
+  configuration declaratively; runtime dispatch stays
+  harness-neutral. `match recipe_id { ... }` in the routing
+  engine, the credential broker, or the audit attribution code is
+  a structural violation, not a special case.
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag
   numbers in `oneof variant` (in `proto/capabilities.proto`) are
   append-only forever; later phases extend the enum and add
@@ -242,6 +256,14 @@ and ask before changing it.
   binding_kind, encoded grant_payload)`; it never updates or
   deletes. A future daemon writing into the same database leaves
   older rows alone, and an older daemon leaves newer rows alone.
+- **The capability framework is the architectural keystone.** Per
+  `docs/architecture/amendments/05-capability-framework-as-foundation.md`
+  (Principle 16), every consequential operation in the daemon must
+  be mediated by an unforgeable, attenuable, audit-attributed
+  capability. Adding a new operation without a capability check is
+  a structural violation, not a missing feature. New PRDs that add
+  consequential operations must specify the capability grant that
+  gates them.
 - **The `Attenuable` partial order is canonical.** Reflexivity
   and transitivity are proptest-verified per grant kind;
   cross-variant pairs are never comparable. Any change to the
@@ -265,6 +287,16 @@ and ask before changing it.
   `use_limit_exceeded`, `authorizing_capability_invalid`,
   `credential_revoked`, `credential_not_found`, `internal`) are
   also append-only.
+- **Every consequential audit event carries a requestor.** Per
+  `docs/architecture/amendments/03-fleet-product-v1.md`
+  (Principle 14), no code path produces a consequential audit
+  event without recording who the immediate requestor was. v1.0
+  supports `Session` and `Kernel` requestor kinds; the
+  `Requestor` enum is `#[non_exhaustive]` so v2.0's `FleetPeer`
+  and v3+'s `Task` / `Sandbox` variants can be added without
+  breakage. The IPC, broker, and (forthcoming) routing surfaces
+  must all accept and propagate `Requestor` as a non-optional
+  parameter.
 - **`Secret` has no `Display`, `Serialize`, `PartialEq`, or
   public field access.** Four independent `compile_fail` doctests
   in `solenoid-credentials/src/secret.rs` enforce this at compile
@@ -381,6 +413,15 @@ and ask before changing it.
   future `metadata_inconsistent` and `backend_unreachable` (4.7).
   `audit.exit_code = -1` is the documented sentinel (cannot
   reap grandchild — see TerminationReason rule above).
+- **v1.0 ships harnesses in sandboxes by default.** Per
+  `docs/architecture/amendments/06-platform-with-sandboxed-harnesses.md`
+  (extends Principle 17), agentic harnesses (Claude Code, OpenCode,
+  Open WebUI) run inside libcontainer-managed Linux containers or
+  Apple Virtualization Framework VMs, with the daemon socket
+  bind-mounted in as the only outbound surface. The harness-neutral
+  platform commitment from Amendment 04 (Principle 17) stays intact:
+  recipes describe what a specific harness needs, but no daemon code
+  path assumes a specific harness is the caller.
 - **v1 credential-zeroization gap is documented, not fixed.**
   `Broker::use_handle_from_sandbox` returns a `Secret`
   (`Zeroizing<Vec<u8>>`); the create() path wraps env entries
@@ -496,6 +537,12 @@ and ask before changing it.
   by index digest is load-bearing for reproducibility — bumps
   to a newer trixie-slim should bump BOTH base-image and
   macos-guest Containerfiles in lockstep.
+- **The `docs/future/` directory tracks minor issues that are not
+  blocking any release.** Consult it before assuming an issue is
+  unknown or that a documented compromise has not been addressed.
+  See `docs/future/README.md` for the index. Adding a new note
+  follows the convention `docs/future/NNNN-<slug>.md` with a
+  `Severity:` header (Trivial, Minor, Optimization).
 
 ## Workflow conventions
 
@@ -562,16 +609,20 @@ and ask before changing it.
 ## Where to look
 
 - `README.md` — project overview, crate layout, dep choices, MSRV.
-- `docs/phase-1-identity-and-foundation.md` — Phase 1 PRD (closed,
-  but still the spec the implementation matches).
-- `docs/phase-2-capability-system.md` — Phase 2 PRD (closed, the
-  normative spec the engine matches).
-- `docs/phase-2-capability-amendment.md` — orchestration-layer
-  amendment that informs Phase 3+; not binding on Phase 2.
-- `docs/phase-3-credential-broker.md` — Phase 3 PRD (closed, the
-  normative spec the broker matches).
-- `docs/phase-{4,5}-*.md` — upcoming phases; referenced for
-  forward-declared types and schema columns.
+- `docs/foundation/phase-1-identity-and-foundation.md` — Phase 1 PRD
+  (closed, but still the spec the implementation matches).
+- `docs/foundation/phase-2-capability-system.md` — Phase 2 PRD
+  (closed, the normative spec the engine matches).
+- `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md`
+  — Amendment 01 (Worker pools, Provider boundary; refines Principle
+  11, adds Principle 13). Renamed from the misleading
+  `docs/phase-2-capability-amendment.md` in v1.0/prelim-housekeeping.
+- `docs/foundation/phase-3-credential-broker.md` — Phase 3 PRD
+  (closed, the normative spec the broker matches).
+- `docs/foundation/phase-4-sandboxing-substrate.md` — Phase 4
+  sandboxing substrate PRD. (Phase 5 doesn't exist in this repo; it
+  was an original-agent-OS-plan reference that's now superseded by
+  the v3+ continuous-evolution framing.)
 - `docs/architecture/identity.md` — cross-crate identity architecture
   (peer-cred verification, schema, session lifecycle, audit events,
   v2 forward-compat plan).
@@ -588,6 +639,32 @@ and ask before changing it.
   `crates/solenoid-identity/README.md`,
   `crates/solenoid-capabilities/README.md`,
   `crates/solenoid-credentials/README.md`,
-  `crates/solenoid-doctor/README.md` — per-crate usage docs.
+  `crates/solenoid-doctor/README.md`,
+  `crates/solenoid-sandbox/README.md` — per-crate usage docs.
+
+### New structure (2026-05-21)
+
+The docs tree was reorganized to separate design-level material from
+substrate PRDs and product PRDs:
+
+- `docs/architecture/principles.md` — the canonical design principles.
+  Source of truth for the structural commitments.
+- `docs/architecture/amendments/01-06-*.md` — six amendments refining
+  or extending the principles. Read in order: 01 (worker pools,
+  provider boundary), 02 (inference backends), 03 (fleet product v1),
+  04 (harness-neutral platform), 05 (capability framework as
+  keystone), 06 (sandboxed harness execution).
+- `docs/decisions/0001-0006-*.md` — Architectural Decision Records.
+  Cover Rust as the language (0001), no local TCP (0002), inference
+  backend selection (0003), v1 product pivot (0004), defer mesh to v2
+  (0005), platform with sandboxed harnesses (0006).
+- `docs/foundation/` — substrate phase PRDs (moved from
+  `docs/phase-*.md`) and per-phase summaries.
+- `docs/prds/v1.0/README.md` — canonical v1.0 phase plan (8 phases).
+  When v1.0 phase PRDs land, they live at
+  `docs/prds/v1.0/phase-N-*.md`.
+- `docs/future/` — minor-issue tracking notes for things not blocking
+  any release. Consult before assuming an issue is unknown.
+
 - `git log --oneline` + `git show <sha>` — milestone progress and
   rationale.
