@@ -643,9 +643,10 @@ async fn reconcile_recovers_orphaned_sandbox() {
 /// kernel-feature mismatch).
 ///
 /// Does NOT verify heap-zeroization of the credential bytes —
-/// see CLAUDE.md "v1 credential-zeroization gap" for the
-/// documented v1 behavior. The PRD-line-833 heap-scrub test is
-/// deferred to a later milestone.
+/// the dedicated heap-scrub test for the post-H.3 invariant is
+/// `credential_bytes_not_added_to_daemon_heap_by_create` further
+/// down in this file. This test stays focused on the happy-path
+/// shape of the EnvValue::Credential resolution flow.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn credential_injection_writes_env() {
     use solenoid_capabilities::{CapabilityBinding, CapabilityGrant, CredentialOperation};

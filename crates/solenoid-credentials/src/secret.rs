@@ -106,6 +106,30 @@ impl Secret {
     }
 }
 
+/// Construct a [`Secret`] directly from an already-Zeroizing buffer.
+///
+/// At the IPC dispatch boundary, secret bytes arrive as a
+/// prost-decoded `Vec<u8>` and are immediately moved into a
+/// `Zeroizing<Vec<u8>>` to keep the prost buffer scrubbed on drop.
+/// Without this `From` impl, the dispatch handler had to call
+/// `Secret::new(zeroizing.to_vec())` — which clones the inner `Vec`
+/// (`Zeroizing<Vec<u8>>` derefs to `Vec<u8>::to_vec()`), allocates
+/// a non-Zeroizing copy, and then wraps that copy in a fresh
+/// `Zeroizing`. The brief non-Zeroizing copy was the documented
+/// `Secret` double-copy gap that v1-prelim-housekeeping H.4 closes.
+///
+/// `From` consumes the input Zeroizing wrapper, so the SAME backing
+/// buffer flows from the dispatch boundary into the broker without
+/// reallocation or intermediate non-Zeroizing copies. The
+/// compile-fail doctests on `Secret` (no `Display`, no `Serialize`,
+/// no `PartialEq`, no public field access) are unaffected — `From`
+/// is a different trait and doesn't leak anything.
+impl From<zeroize::Zeroizing<Vec<u8>>> for Secret {
+    fn from(bytes: zeroize::Zeroizing<Vec<u8>>) -> Self {
+        Self(bytes)
+    }
+}
+
 impl std::fmt::Debug for Secret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Secret(<redacted, {} bytes>)", self.0.len())

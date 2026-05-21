@@ -1072,9 +1072,13 @@ async fn handle_enroll_credential(
         return Ok(());
     };
 
-    let secret = Secret::new(secret_bytes.to_vec());
-    // The Zeroizing wrapper still owns the original buffer; it
-    // wipes when this function returns.
+    // H.4 of v1-prelim-housekeeping: move the Zeroizing buffer
+    // directly into the Secret via `From<Zeroizing<Vec<u8>>>`.
+    // Previously this was `Secret::new(secret_bytes.to_vec())`,
+    // which cloned the inner Vec into a brief non-Zeroizing
+    // allocation; the From impl consumes the Zeroizing wrapper so
+    // the same backing buffer flows into the broker.
+    let secret = Secret::from(secret_bytes);
     let result = kernel
         .broker
         .enroll(
@@ -1236,7 +1240,10 @@ async fn handle_rotate_credential(
         return Ok(());
     };
 
-    let secret = Secret::new(secret_bytes.to_vec());
+    // H.4 of v1-prelim-housekeeping: see the matching comment in
+    // `handle_enroll_credential`. Direct From-conversion avoids the
+    // intermediate non-Zeroizing Vec.
+    let secret = Secret::from(secret_bytes);
     match kernel.broker.rotate(pass, id, secret, session_id).await {
         Ok(()) => {
             conn.send(&proto::ServerFrame {

@@ -133,31 +133,47 @@ OAuth refresh, encrypted-file backend for headless Linux,
 out-of-process broker, per-provider scope attenuation
 (Amendment Principle 13), HSM backends.
 
-## v1 credential-zeroization gap (Phase 4.4)
+## v1 credential-zeroization gap (Phase 4.4 → closed by v1-prelim-housekeeping H.3, 2026-05-21)
 
-The `Broker::use_handle_from_sandbox` resolution path used by
-`NativeLinuxBackend::create` (Phase 4.4c-1) wraps the
-daemon-side env list in `Zeroizing<String>` so that local copies
-of the resolved secret are wiped on drop. However:
+**Historical context.** At Phase 4.4 close, the
+`Broker::use_handle_from_sandbox` resolution path used by
+`NativeLinuxBackend::create` resolved credentials INSIDE
+`create()`, wrapped the daemon-side env list in
+`Zeroizing<String>`, and let the resolved bytes flow through
+`oci_spec::Spec.process.env` (a `Vec<String>` with no Zeroizing) →
+`serde_json::to_string_pretty(&oci)` (non-Zeroizing String) →
+`config.json` on tmpfs. The macOS AVF backend had the analogous
+problem with the kernel cmdline String. PRD line 833's
+heap-scrub mandate was deferred at Phase 4 close because no
+clean fix was available without rearchitecting.
 
-- `oci_spec::Spec.process.env` is `Vec<String>` with no
-  Zeroizing; `oci-spec`'s setter takes ownership of a duplicate
-  copy that survives until `create()`'s frame drops.
-- `serde_json::to_string_pretty(&oci)` allocates a non-Zeroizing
-  String containing the env entries.
-- The resulting `config.json` on tmpfs holds the bytes briefly.
-  4.4d adds a post-start `remove_file(config.json)` that shrinks
-  this window from sandbox-lifetime to microseconds, but the
-  bundle directory is still on tmpfs until sandbox termination.
+**Closure (H.3).** Credential resolution is now deferred out of
+`create()` entirely and onto a post-handshake `CredentialEnv`
+control-channel frame (tag 12 of
+`proto/sandbox_control.proto::SandboxControlFrame.body`).
+`backend.create()` walks `spec.env` once, separates
+`EnvValue::Literal` entries (which still flow into the OCI spec
+/ kernel cmdline) from `EnvValue::Credential` entries (which are
+stashed in a per-sandbox `pending_credentials` map keyed by
+`SandboxId`). The broker is never called from `create()`. After
+the entrypoint's handshake completes, the backend resolves each
+pending entry via `Broker::use_handle_from_sandbox`, builds a
+`CredentialEnv` frame, and ships it through the
+`LiveControlChannel`. The control-channel owner task scrubs the
+in-frame `String` values via `String::zeroize()` immediately
+after `conn.send` returns.
 
-PRD line 833's heap-scrub mandate (verify the secret bytes are
-absent from daemon heap after `create()` returns) is therefore
-deferred. The structural `Zeroizing` wrapper is the documented
-v1 guarantee; full zeroization either requires forking
-`oci-spec` to accept Zeroizing wrappers, or adding a
-memset-on-drop pass before `create()`'s frame returns. Tracked
-in CLAUDE.md "v1 credential-zeroization gap" normative
-invariant.
+The heap-scrub test (PRD line 833 mandate) is now implemented as
+`credential_bytes_not_added_to_daemon_heap_by_create` in
+`crates/solenoid-sandbox/tests/native_linux.rs`. It enforces a
+create-time differential invariant: scanning `/proc/self/maps`
+for the unique credential pattern must not show an increase
+between pre-create and post-create counts.
+
+See [`docs/future/0001-oci-spec-env-zeroization.md`](../../docs/future/0001-oci-spec-env-zeroization.md)
+for the full option trade-offs and residual-window
+documentation. The CLAUDE.md "credential-zeroization" normative
+invariant captures the post-H.3 invariants.
 
 ## Spec pointers
 

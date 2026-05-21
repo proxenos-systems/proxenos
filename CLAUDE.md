@@ -18,8 +18,10 @@ pidfd-based supervisor with wall-clock enforcement and OOM
 detection; control-channel handshake at IPC ClientFrame tag 50;
 `exec_in`/`signal` over a length-prefixed prost protocol on the
 bind-mounted daemon socket; credential injection via
-`Broker::use_handle_from_sandbox` (with documented v1
-zeroization gap); static-pie musl entrypoint at 873 KB;
+`Broker::use_handle_from_sandbox` (post-handshake via
+`CredentialEnv` control-channel frame as of
+v1-prelim-housekeeping H.3 — the previously documented OCI env
+zeroization gap is closed); static-pie musl entrypoint at 873 KB;
 standalone seccomp-probe test fixture for runtime security-
 boundary tests; PID-based orphan reconciliation at daemon
 startup. New audit kinds: 9 sandbox.* (created, create_failed,
