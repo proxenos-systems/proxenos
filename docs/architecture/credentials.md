@@ -466,6 +466,6 @@ commitments to keep later phases additive:
   concepts. Phase 3 doesn't pre-add empty fields — that would be
   dead schema.
 
-[See `docs/phase-2-capability-amendment.md` Principle 13 and the
-orchestration-addendum forward-compat section in the Phase 3 plan
-for the full reasoning.]
+[See `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md`
+Principle 13 and the orchestration-addendum forward-compat section
+in the Phase 3 plan for the full reasoning.]

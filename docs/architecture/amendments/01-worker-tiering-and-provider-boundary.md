@@ -1,11 +1,11 @@
 # Architecture Amendment 01 — Worker Tiering and Provider Boundary
 
 > **Status:** Accepted
-> **Date:** 2026-05-04 (original drafting); 2026-05-20 (filed into docs workspace from code repo `docs/phase-2-capability-amendment.md`)
+> **Date:** 2026-05-04 (original drafting); 2026-05-20 (filed into docs workspace); 2026-05-21 (renamed in-repo from `docs/phase-2-capability-amendment.md`)
 > **Amends:** [architecture/principles.md](../principles.md) — refines Principle 11; adds Principle 13.
 > **Related:** [amendments/02-inference-backends.md](./02-inference-backends.md), [amendments/03-fleet-product-v1.md](./03-fleet-product-v1.md)
 >
-> **Provenance note:** This file is the canonical Worker Tiering / Provider Boundary amendment originally drafted in conversation on 2026-05-04. The same content is also present in the code repo at `docs/phase-2-capability-amendment.md` — that filename is misleading (the doc predates the capability system's Phase 2 implementation) and the in-repo copy will likely be renamed to align with the docs-workspace name. Treat this file as authoritative; if the two diverge, this version wins.
+> **Provenance note:** This file is the canonical Worker Tiering / Provider Boundary amendment originally drafted in conversation on 2026-05-04. It originally lived in the code repo at `docs/phase-2-capability-amendment.md`; that filename was misleading (the doc predates the capability system's Phase 2 implementation) and the file was renamed to this path during v1.0/prelim-housekeeping (commit landing 2026-05-21). The old path is no longer present in the repo.
 
 ---
 

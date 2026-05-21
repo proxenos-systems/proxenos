@@ -275,11 +275,11 @@ is used to gate real filesystem syscalls. The `PathGlob` type
 already isolates this concern.
 
 **Provider-shaped credential capabilities.** The Phase 2 amendment
-(`docs/phase-2-capability-amendment.md`) introduces per-provider
-trust domains and attenuable credential scopes (model class,
-dollar cap, time window, allowed-callers). Phase 3 will refine
-`CredentialUse` to carry that shape; the variant is
-`#[non_exhaustive]` so the change is forward-compatible.
+(`docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md`)
+introduces per-provider trust domains and attenuable credential
+scopes (model class, dollar cap, time window, allowed-callers).
+Phase 3 will refine `CredentialUse` to carry that shape; the
+variant is `#[non_exhaustive]` so the change is forward-compatible.
 
 ## Where to look
 
@@ -294,7 +294,8 @@ dollar cap, time window, allowed-callers). Phase 3 will refine
   `crates/solenoid-daemon/tests/capabilities_e2e.rs`,
   `crates/solenoid-kernel/tests/handshake.rs`.
 - **PRDs**: `docs/foundation/phase-2-capability-system.md` (normative),
-  `docs/phase-2-capability-amendment.md` (informs Phase 3+).
+  `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md`
+  (informs Phase 3+).
 - **Per-crate README**: `crates/solenoid-capabilities/README.md`.
 
 [bindingkind]: ../../crates/solenoid-capabilities/src/lib.rs
