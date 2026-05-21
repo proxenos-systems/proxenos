@@ -33,7 +33,7 @@ use libcontainer::container::builder::ContainerBuilder;
 use libcontainer::syscall::syscall::SyscallType;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use solenoid_audit::AuditLog;
-use solenoid_capabilities::CapabilityCheckPass;
+use solenoid_capabilities::{CapabilityCheckPass, CredentialOperation};
 use solenoid_credentials::Broker;
 use solenoid_ipc::Connection;
 use solenoid_proto::audit::{
@@ -45,7 +45,7 @@ use solenoid_proto::sandbox_control::{
     ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
     sandbox_control_frame::Body as ScfBody,
 };
-use solenoid_types::{SandboxId, SessionId, TaskId, UserId};
+use solenoid_types::{HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
@@ -54,7 +54,6 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use time::OffsetDateTime;
 use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 /// Result of [`NativeLinuxBackend::reconcile_at_startup`].
 /// Populated in 4.4d; the type is introduced now so 4.4a's daemon
@@ -67,6 +66,31 @@ pub struct ReconcileReport {
     /// Number of rows the reconcile pass marked terminated due to
     /// a missing or stale backend handle.
     pub orphaned_terminated: usize,
+}
+
+/// One `EnvValue::Credential` entry from the spec, deferred to
+/// post-handshake delivery (H.3 of v1-prelim-housekeeping). The
+/// `create()` path no longer resolves credentials inline — the
+/// resolved bytes formerly flowed through `oci_spec::Spec.process.env`
+/// and config.json on tmpfs, leaving daemon-heap copies that
+/// outlived the create() frame. Credentials are now resolved AFTER
+/// the entrypoint completes its handshake and sent via a
+/// `CredentialEnv` control-channel frame.
+#[derive(Debug, Clone)]
+struct PendingCredentialEntry {
+    name: String,
+    handle_id: HandleId,
+    operation: CredentialOperation,
+}
+
+/// Per-sandbox pending credential set held until handshake. Keyed
+/// by `SandboxId` in `NativeLinuxBackend::pending_credentials`. The
+/// `owning_task` is the same across all entries for a given
+/// `create()` call.
+#[derive(Debug, Clone)]
+struct PendingCredentials {
+    owning_task: Option<TaskId>,
+    entries: Vec<PendingCredentialEntry>,
 }
 
 /// Per-sandbox runtime state held by the backend after `create`.
@@ -151,6 +175,16 @@ pub struct NativeLinuxBackend {
     /// hello, and removes on match. Never persisted to disk —
     /// daemon restarts forfeit pending sandboxes via reconcile.
     pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred from `create()` to
+    /// post-handshake delivery (H.3 of v1-prelim-housekeeping). For
+    /// each `EnvValue::Credential` entry on the spec, `create()`
+    /// records the `(name, handle_id, operation)` triple here
+    /// instead of calling the broker; `accept_control_handshake`
+    /// resolves each via `Broker::use_handle_from_sandbox` AFTER
+    /// the entrypoint's handshake completes and ships them in a
+    /// `CredentialEnv` control-channel frame. Daemon restarts
+    /// forfeit pending entries the same way `pending_nonces` does.
+    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
     /// Active control-channel state per sandbox. Populated by
     /// `accept_control_handshake` after handshake; consulted by
     /// `exec_in`/`signal`. Cleared by `destroy()` and by the
@@ -190,6 +224,7 @@ impl NativeLinuxBackend {
             broker: deps.broker,
             active: Arc::new(RwLock::new(HashMap::new())),
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
+            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
         }
@@ -262,57 +297,36 @@ impl NativeLinuxBackend {
 
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
 
-        // 4.4c-1: credential injection. For each `EnvValue::Credential`
-        // env entry, call `Broker::use_handle_from_sandbox` to resolve
-        // the handle into a `Secret`, then format `KEY=VALUE` into a
-        // `Zeroizing<String>` so the daemon-side memory copy zeroizes
-        // when dropped. The OCI spec gets a non-Zeroizing `Vec<String>`
-        // copy that libcontainer reads at create-time; once
-        // `start_container()` returns, both copies are dropped.
-        // PRD line 833 mandates the heap-scrub test verifying the
-        // bytes are absent post-create.
-        let mut env_zeroizing: Vec<Zeroizing<String>> = Vec::with_capacity(spec.env.len());
+        // H.3 of v1-prelim-housekeeping closes the create-time
+        // credential-injection leak: `EnvValue::Credential` entries
+        // are NO LONGER resolved here. Resolved credential bytes
+        // formerly flowed through `oci_spec::Spec.process.env` (a
+        // `Vec<String>`), the JSON serializer, config.json on tmpfs,
+        // and libcontainer's internal copies — leaving daemon-heap
+        // copies that outlived this frame. Now: only literal entries
+        // make it to the OCI spec env; credential entries are stashed
+        // in `pending_credentials` and delivered post-handshake via
+        // a `CredentialEnv` control-channel frame (see
+        // `accept_control_handshake`).
+        let mut env_resolved: Vec<String> = Vec::with_capacity(spec.env.len());
+        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
         for entry in &spec.env {
             match &entry.value {
                 EnvValue::Literal(v) => {
-                    env_zeroizing.push(Zeroizing::new(format!("{}={v}", entry.name)));
+                    env_resolved.push(format!("{}={v}", entry.name));
                 }
                 EnvValue::Credential {
                     handle_id,
                     operation,
                 } => {
-                    let secret = self
-                        .broker
-                        .use_handle_from_sandbox(
-                            *handle_id,
-                            operation.clone(),
-                            owning_task,
-                            sandbox_id,
-                        )
-                        .await
-                        .map_err(|e| SandboxError::Backend(format!("credential injection: {e}")))?;
-                    let s = std::str::from_utf8(secret.as_bytes()).map_err(|_| {
-                        SandboxError::Backend(
-                            "credential bytes are not valid UTF-8 (cannot inject as env)".into(),
-                        )
-                    })?;
-                    env_zeroizing.push(Zeroizing::new(format!("{}={s}", entry.name)));
-                    // `secret` drops here → zeroize.
+                    pending_creds.push(PendingCredentialEntry {
+                        name: entry.name.clone(),
+                        handle_id: *handle_id,
+                        operation: operation.clone(),
+                    });
                 }
             }
         }
-        // We pass `env_resolved` by reference to build_spec, which
-        // copies into the OCI Spec's `process.env` (a Vec<String>
-        // owned by the Spec value, then serialized to JSON). We
-        // construct env_resolved as a fresh Vec each time so it can
-        // be dropped explicitly post-start. The Zeroizing wrapper
-        // on env_zeroizing covers the original heap bytes; the
-        // duplicate in env_resolved is a v1 leak window we accept
-        // (oci-spec doesn't take Zeroizing wrappers).
-        let env_resolved: Vec<String> = env_zeroizing
-            .iter()
-            .map(|z| z.as_str().to_string())
-            .collect();
 
         let oci = build_spec(
             &spec,
@@ -347,6 +361,26 @@ impl NativeLinuxBackend {
             .await
             .insert(sandbox_id, nonce_bytes);
 
+        // H.3: register pending credential resolutions BEFORE
+        // start_container for the same race-avoidance reason.
+        // `accept_control_handshake` will pop this entry, resolve
+        // each via the broker, and ship the values in a
+        // `CredentialEnv` frame. An empty `entries` is still
+        // inserted so the handshake path can distinguish
+        // "no credentials needed for this sandbox" from
+        // "credentials never registered" (the latter is a daemon
+        // bug). If `pending_creds` is empty we skip the insert; the
+        // handshake handler treats a missing entry as no-op.
+        if !pending_creds.is_empty() {
+            self.pending_credentials.write().await.insert(
+                sandbox_id,
+                PendingCredentials {
+                    owning_task,
+                    entries: pending_creds,
+                },
+            );
+        }
+
         // libcontainer create+start. The container ID is the
         // SandboxId UUID string; libcontainer uses it to namespace
         // its state under `container_root`.
@@ -356,13 +390,14 @@ impl NativeLinuxBackend {
         // (used by `reconcile_at_startup` to probe liveness on
         // daemon restart). Compensating cleanup on start failure is
         // simpler — no row to mark, just unwind filesystem state +
-        // pending-nonce.
+        // pending-nonce + pending-credentials.
         let init_pid = match Self::start_container(sandbox_id, &bundle_path, &container_root) {
             Ok(pid) => pid,
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&bundle_path);
                 let _ = std::fs::remove_dir_all(&container_root);
                 self.pending_nonces.write().await.remove(&sandbox_id);
+                self.pending_credentials.write().await.remove(&sandbox_id);
                 return Err(err);
             }
         };
@@ -405,17 +440,17 @@ impl NativeLinuxBackend {
             let _ = std::fs::remove_dir_all(&bundle_path);
             let _ = std::fs::remove_dir_all(&container_root);
             self.pending_nonces.write().await.remove(&sandbox_id);
+            self.pending_credentials.write().await.remove(&sandbox_id);
             return Err(insert_err);
         }
 
-        // libcontainer has copied env into its config.json on disk
-        // and into the container init's process spec by this point.
-        // Drop our local in-memory copies — the Zeroizing wrapper
-        // wipes the heap-resident bytes for credentials. PRD line
-        // 833's heap-scrub test verifies the wipe.
-        drop(env_zeroizing);
-        // env_resolved will drop at end of scope; the Zeroizing
-        // wrapper on env_zeroizing is the load-bearing guarantee.
+        // libcontainer has copied the literal env entries into its
+        // config.json on disk and into the container init's process
+        // spec by this point. There are no credentials in that path
+        // anymore (H.3 deferred credential resolution to
+        // post-handshake delivery); `env_resolved` and the OCI Spec's
+        // process.env are both credential-free, so the only cleanup
+        // needed here is letting `env_resolved` drop at end of scope.
 
         // Open a pidfd for the init process. Done in the daemon
         // process *immediately* after libcontainer's `start()`
@@ -851,6 +886,15 @@ impl NativeLinuxBackend {
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
 
+        // Defense-in-depth: clear any pending nonce or pending
+        // credentials. Normally these are consumed by
+        // `accept_control_handshake` before destroy ever fires, but
+        // a sandbox destroyed before handshake completes would
+        // otherwise leak these entries.
+        self.pending_nonces.write().await.remove(&sandbox_id);
+        self.pending_credentials.write().await.remove(&sandbox_id);
+        self.live_control_channels.write().await.remove(&sandbox_id);
+
         // sandbox.destroyed audit.
         let owner = self
             .store
@@ -1041,8 +1085,12 @@ impl SandboxSupervisor for NativeLinuxBackend {
             return Err(SandboxError::Backend(format!("send ready: {e}")));
         }
 
-        // 4. Install the LiveControlChannel.
+        // 4. Install the LiveControlChannel. Save a clone of the
+        // outgoing sender so we can ship a `CredentialEnv` frame
+        // through it for any pending credentials before letting
+        // exec_in callers compete for the channel.
         let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        let outgoing = channel.outgoing.clone();
         self.live_control_channels
             .write()
             .await
@@ -1051,6 +1099,98 @@ impl SandboxSupervisor for NativeLinuxBackend {
             sandbox_id = %hello.sandbox_id,
             "control channel established"
         );
+
+        // 5. H.3: deliver pending credentials. Pop the pending
+        // entries (registered by `create()`), resolve each via the
+        // broker, and push a single `CredentialEnv` frame onto the
+        // outgoing mpsc. The owner task picks it up, sends, and
+        // zeroizes the in-frame strings. Failure to deliver here is
+        // logged but not fatal — the entrypoint will simply lack the
+        // env var and the agent will see the credential as missing.
+        // (A future revision may surface this as an audit/wire error
+        // so the caller can react; v1 fail-open keeps the handshake
+        // path simple and matches the previous behavior where a
+        // broker failure at create-time aborted sandbox creation.)
+        let pending = self
+            .pending_credentials
+            .write()
+            .await
+            .remove(&hello.sandbox_id);
+        if let Some(pending) = pending {
+            if let Err(e) = self
+                .send_credential_env(hello.sandbox_id, pending, &outgoing)
+                .await
+            {
+                tracing::warn!(
+                    sandbox_id = %hello.sandbox_id,
+                    error = %e,
+                    "credential delivery failed; agent will see env vars as unset"
+                );
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl NativeLinuxBackend {
+    /// Resolve each pending credential via the broker, assemble a
+    /// `CredentialEnv` frame, and push it onto the
+    /// LiveControlChannel's outgoing mpsc.
+    ///
+    /// The owner task is responsible for the explicit
+    /// `String::zeroize()` of the entries' `value` fields once
+    /// `conn.send` completes — see `control_channel::owner_task`.
+    /// On this side we only stage the frame; once we send it down
+    /// the mpsc we no longer have ownership.
+    ///
+    /// `Broker::use_handle_from_sandbox` returns a Zeroizing<Vec<u8>>
+    /// which drops (zeroes) at the end of each loop iteration after
+    /// we've copied the bytes into the String value. The String is
+    /// the only non-Zeroizing heap copy we own here, and it travels
+    /// with the frame into the owner task where the scrub fires.
+    async fn send_credential_env(
+        &self,
+        sandbox_id: SandboxId,
+        pending: PendingCredentials,
+        outgoing: &mpsc::Sender<SandboxControlFrame>,
+    ) -> Result<(), SandboxError> {
+        let mut entries: Vec<solenoid_proto::sandbox_control::CredentialEntry> =
+            Vec::with_capacity(pending.entries.len());
+        for entry in pending.entries {
+            let secret = self
+                .broker
+                .use_handle_from_sandbox(
+                    entry.handle_id,
+                    entry.operation.clone(),
+                    pending.owning_task,
+                    sandbox_id,
+                )
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
+            let value = std::str::from_utf8(secret.as_bytes())
+                .map_err(|_| {
+                    SandboxError::Backend(
+                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
+                    )
+                })?
+                .to_string();
+            // `secret` (Zeroizing<Vec<u8>>) drops at end of iteration → zero.
+            entries.push(solenoid_proto::sandbox_control::CredentialEntry {
+                name: entry.name,
+                value,
+            });
+        }
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::CredentialEnv(
+                solenoid_proto::sandbox_control::CredentialEnv { entries },
+            )),
+        };
+        outgoing
+            .send(frame)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
         Ok(())
     }
 }

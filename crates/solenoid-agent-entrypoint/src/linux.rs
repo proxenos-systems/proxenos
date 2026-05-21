@@ -252,6 +252,31 @@ fn daemon_main() -> Result<(), String> {
             Some(ScfBody::ShutdownRequest(_)) => {
                 return Ok(());
             }
+            Some(ScfBody::CredentialEnv(ce)) => {
+                // H.3 of v1-prelim-housekeeping: the daemon ships
+                // credential-derived env vars on the control channel
+                // instead of baking them into the OCI spec / kernel
+                // cmdline. Apply each entry via `setenv` so children
+                // spawned through subsequent `ExecRequest` frames
+                // inherit the credentials. The entrypoint
+                // process and its setenv-resident bytes live inside
+                // the sandbox boundary — the daemon-side scrub
+                // discipline is the load-bearing protection.
+                for entry in ce.entries {
+                    // SAFETY: std::env::set_var is unsafe on Unix
+                    // because it mutates a process-global table that
+                    // is not thread-safe. The entrypoint's main loop
+                    // is single-threaded with respect to env
+                    // mutation; per-exec workers spawn AFTER the
+                    // env is in place. The frame arrives before any
+                    // ExecRequest by construction (the daemon
+                    // serializes credential delivery on the same
+                    // mpsc, ahead of any exec_in calls).
+                    unsafe {
+                        std::env::set_var(&entry.name, &entry.value);
+                    }
+                }
+            }
             other => {
                 eprintln!("solenoid-agent-entrypoint: unexpected inbound frame: {other:?}");
             }

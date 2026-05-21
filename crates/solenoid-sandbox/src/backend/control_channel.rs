@@ -27,6 +27,7 @@ use solenoid_proto::sandbox_control::{ExecOutput, ExitFrame, SandboxControlFrame
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, oneshot};
+use zeroize::Zeroize;
 
 /// Send-side handle plus registration table held by the backend.
 ///
@@ -91,9 +92,18 @@ async fn owner_task(
 ) {
     loop {
         tokio::select! {
-            // Outbound: drain the mpsc and send.
+            // Outbound: drain the mpsc and send. For `CredentialEnv`
+            // frames (H.3 of v1-prelim-housekeeping), the daemon
+            // immediately zeroes the per-entry `value` strings after
+            // `conn.send` returns — `String::zeroize()` overwrites
+            // the heap-resident bytes via volatile writes that the
+            // optimizer cannot elide. The encoded frame still lives
+            // briefly in tokio's `BytesMut` -> `Bytes` write-buffer
+            // chain inside `Framed`; that residual is short-lived,
+            // outside our reach without bypassing the codec, and is
+            // documented as the only remaining non-Zeroizing window.
             maybe_frame = outgoing_rx.recv() => {
-                let Some(frame) = maybe_frame else { break };
+                let Some(mut frame) = maybe_frame else { break };
                 if let Err(e) = conn.send(&frame).await {
                     tracing::warn!(
                         sandbox_id = %sandbox_id,
@@ -101,6 +111,11 @@ async fn owner_task(
                         "control-channel owner: send failed; closing"
                     );
                     break;
+                }
+                if let Some(ScfBody::CredentialEnv(ce)) = &mut frame.body {
+                    for entry in &mut ce.entries {
+                        entry.value.zeroize();
+                    }
                 }
             }
             // Inbound: decode, route.

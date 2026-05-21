@@ -42,7 +42,7 @@ use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use solenoid_audit::AuditLog;
-use solenoid_capabilities::CapabilityCheckPass;
+use solenoid_capabilities::{CapabilityCheckPass, CredentialOperation};
 use solenoid_credentials::Broker;
 use solenoid_ipc::Connection;
 use solenoid_proto::audit::{
@@ -55,7 +55,7 @@ use solenoid_proto::sandbox_control::{
     ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
     sandbox_control_frame::Body as ScfBody,
 };
-use solenoid_types::{SandboxId, SessionId, TaskId, UserId};
+use solenoid_types::{HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -67,7 +67,6 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
-use zeroize::Zeroizing;
 
 /// Bridges arcbox-vz's `vm.start()` / `vm.stop()` futures into a
 /// `Send` future suitable for [`tokio::spawn`] /
@@ -149,6 +148,28 @@ pub struct ReconcileReport {
     /// Number of rows the reconcile pass marked terminated due to
     /// a missing or stale backend handle.
     pub orphaned_terminated: usize,
+}
+
+/// One `EnvValue::Credential` entry from the spec, deferred to
+/// post-handshake delivery (H.3 of v1-prelim-housekeeping). Mirrors
+/// the same type in `super::native_linux`; defined locally because
+/// the two backend modules are `cfg(target_os = ...)`-gated and
+/// never both compile.
+#[derive(Debug, Clone)]
+struct PendingCredentialEntry {
+    name: String,
+    handle_id: HandleId,
+    operation: CredentialOperation,
+}
+
+/// Per-sandbox pending credential set held until handshake. Keyed
+/// by `SandboxId` in `NativeMacOsVmBackend::pending_credentials`.
+/// The `owning_task` is the same across all entries for a given
+/// `create()` call.
+#[derive(Debug, Clone)]
+struct PendingCredentials {
+    owning_task: Option<TaskId>,
+    entries: Vec<PendingCredentialEntry>,
 }
 
 /// Constructor inputs for [`NativeMacOsVmBackend::new`]. Bundled
@@ -239,6 +260,17 @@ pub struct NativeMacOsVmBackend {
     /// and removes on match. Never persisted to disk — daemon
     /// restarts forfeit pending sandboxes via reconcile.
     pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred from `create()` to
+    /// post-handshake delivery (H.3 of v1-prelim-housekeeping).
+    /// AVF cannot put credentials in `oci_spec::Spec.process.env`
+    /// (it has no OCI spec); the original 4.5c code baked
+    /// credentials into the kernel cmdline string passed to
+    /// `LinuxBootLoader::set_command_line`, which Apple's framework
+    /// then copied into its own memory pools — out of Rust's
+    /// control. H.3 eliminates that path: credentials are now
+    /// delivered via a `CredentialEnv` control-channel frame after
+    /// the vsock handshake, the same way as the Linux backend.
+    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
     /// Active control-channel state per sandbox. Populated by
     /// `accept_control_handshake` after a successful handshake;
     /// consulted by `exec_in`/`signal`. Cleared by `destroy()`
@@ -274,6 +306,7 @@ impl NativeMacOsVmBackend {
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
+            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
         }
@@ -464,39 +497,33 @@ impl NativeMacOsVmBackend {
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
         let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
 
-        // Resolve credentials into a Zeroizing<String> set the
-        // same way the Linux backend does, then build the
-        // kernel-cmdline carry (Decision 5). The cmdline is the
-        // only injection path the guest's `/sbin/solenoid-agent-
-        // entrypoint` has into env at boot — there is no
-        // libcontainer-equivalent `process.env` in AVF.
-        let mut env_zeroizing: Vec<Zeroizing<String>> = Vec::with_capacity(spec.env.len());
+        // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
+        // resolved at create-time and NO LONGER baked into the
+        // kernel cmdline string. The cmdline is passed through
+        // `LinuxBootLoader::set_command_line` into Apple's
+        // Virtualization framework, which copies it into its own
+        // Objective-C memory pools — out of Rust's control and
+        // unscrubbable. Credentials are now deferred to
+        // post-handshake delivery via a `CredentialEnv`
+        // control-channel frame (see `accept_control_handshake`).
+        // The cmdline carries only literal env entries plus the
+        // standard solenoid identity tokens.
+        let mut literal_env: Vec<String> = Vec::new();
+        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
         for entry in &spec.env {
             match &entry.value {
                 EnvValue::Literal(v) => {
-                    env_zeroizing.push(Zeroizing::new(format!("{}={v}", entry.name)));
+                    literal_env.push(format!("{}={v}", entry.name));
                 }
                 EnvValue::Credential {
                     handle_id,
                     operation,
                 } => {
-                    let secret = self
-                        .broker
-                        .use_handle_from_sandbox(
-                            *handle_id,
-                            operation.clone(),
-                            owning_task,
-                            sandbox_id,
-                        )
-                        .await
-                        .map_err(|e| SandboxError::Backend(format!("credential injection: {e}")))?;
-                    let s = std::str::from_utf8(secret.as_bytes()).map_err(|_| {
-                        SandboxError::Backend(
-                            "credential bytes are not valid UTF-8 (cannot inject as kernel cmdline)"
-                                .into(),
-                        )
-                    })?;
-                    env_zeroizing.push(Zeroizing::new(format!("{}={s}", entry.name)));
+                    pending_creds.push(PendingCredentialEntry {
+                        name: entry.name.clone(),
+                        handle_id: *handle_id,
+                        operation: operation.clone(),
+                    });
                 }
             }
         }
@@ -519,9 +546,9 @@ impl NativeMacOsVmBackend {
              init=/sbin/solenoid-init",
             sandbox_id, nonce_hex
         );
-        for z in &env_zeroizing {
+        for lit in &literal_env {
             cmdline.push(' ');
-            cmdline.push_str(z.as_str());
+            cmdline.push_str(lit);
         }
 
         let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
@@ -550,17 +577,28 @@ impl NativeMacOsVmBackend {
         };
 
         // Pre-start: register the nonce + CID so a fast-handshaking
-        // guest can't race the inserts.
+        // guest can't race the inserts. H.3: also register any
+        // pending credentials for post-handshake delivery.
         self.attribution.register_vsock(cid, sandbox_id).await;
         self.pending_nonces
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
+        if !pending_creds.is_empty() {
+            self.pending_credentials.write().await.insert(
+                sandbox_id,
+                PendingCredentials {
+                    owning_task,
+                    entries: pending_creds,
+                },
+            );
+        }
 
         if let Err(e) = Self::start_vm_async(&vm).await {
             // Roll back pre-start registrations.
             self.attribution.unregister_vsock(cid).await;
             self.pending_nonces.write().await.remove(&sandbox_id);
+            self.pending_credentials.write().await.remove(&sandbox_id);
             self.audit_create_failed(&spec, "avf_start", &e.to_string(), pass)
                 .await;
             return Err(e);
@@ -611,6 +649,7 @@ impl NativeMacOsVmBackend {
                     let err = SandboxError::Backend(format!("avf listener install: {e}"));
                     self.attribution.unregister_vsock(cid).await;
                     self.pending_nonces.write().await.remove(&sandbox_id);
+                    self.pending_credentials.write().await.remove(&sandbox_id);
                     let _ = Self::stop_vm_async(&vm).await;
                     self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                         .await;
@@ -623,6 +662,7 @@ impl NativeMacOsVmBackend {
                 );
                 self.attribution.unregister_vsock(cid).await;
                 self.pending_nonces.write().await.remove(&sandbox_id);
+                self.pending_credentials.write().await.remove(&sandbox_id);
                 let _ = Self::stop_vm_async(&vm).await;
                 self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                     .await;
@@ -656,6 +696,7 @@ impl NativeMacOsVmBackend {
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             self.attribution.unregister_vsock(cid).await;
             self.pending_nonces.write().await.remove(&sandbox_id);
+            self.pending_credentials.write().await.remove(&sandbox_id);
             let _ = Self::stop_vm_async(&vm).await;
             return Err(insert_err);
         }
@@ -691,13 +732,14 @@ impl NativeMacOsVmBackend {
             },
         );
 
-        // env bytes have been baked into the kernel cmdline string
-        // (and from there into the VZLinuxBootLoader's underlying
-        // NSString, which the framework retains). Drop our local
-        // Zeroizing<String> copies — the framework copy survives
-        // for the VM's lifetime, an accepted v1 leak window
-        // documented in CLAUDE.md's credential-zeroization gap.
-        drop(env_zeroizing);
+        // Only literal env entries are baked into the kernel
+        // cmdline now — credentials travel via the post-handshake
+        // `CredentialEnv` control-channel frame (H.3). The
+        // framework's NSString copy of the cmdline retains the
+        // literal env vars for the VM's lifetime; literals are not
+        // credential material, so the retention is no longer a
+        // zeroization concern.
+        drop(literal_env);
 
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
@@ -1010,6 +1052,7 @@ impl NativeMacOsVmBackend {
 
         self.attribution.unregister_vsock(active.cid).await;
         self.pending_nonces.write().await.remove(&sandbox_id);
+        self.pending_credentials.write().await.remove(&sandbox_id);
         self.live_control_channels.write().await.remove(&sandbox_id);
 
         let when = OffsetDateTime::now_utc();
@@ -1160,8 +1203,11 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
             return Err(SandboxError::Backend(format!("send ready: {e}")));
         }
 
-        // 4. Install the LiveControlChannel.
+        // 4. Install the LiveControlChannel. Clone the outgoing
+        // sender before insert so we can ship the post-handshake
+        // `CredentialEnv` frame.
         let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        let outgoing = channel.outgoing.clone();
         self.live_control_channels
             .write()
             .await
@@ -1170,6 +1216,80 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
             sandbox_id = %hello.sandbox_id,
             "macOS control channel established"
         );
+
+        // 5. H.3: deliver pending credentials. Mirrors the Linux
+        // backend's flow. The control_channel owner task scrubs the
+        // in-frame strings via `String::zeroize()` after `conn.send`
+        // returns.
+        let pending = self
+            .pending_credentials
+            .write()
+            .await
+            .remove(&hello.sandbox_id);
+        if let Some(pending) = pending {
+            if let Err(e) = self
+                .send_credential_env(hello.sandbox_id, pending, &outgoing)
+                .await
+            {
+                tracing::warn!(
+                    sandbox_id = %hello.sandbox_id,
+                    error = %e,
+                    "macOS credential delivery failed; agent will see env vars as unset"
+                );
+            }
+        }
+
+        Ok(())
+    }
+}
+
+impl NativeMacOsVmBackend {
+    /// Resolve each pending credential via the broker, assemble a
+    /// `CredentialEnv` frame, and push it onto the
+    /// LiveControlChannel's outgoing mpsc. Mirrors the Linux
+    /// backend's `send_credential_env`; the owner task handles the
+    /// post-send scrub.
+    async fn send_credential_env(
+        &self,
+        sandbox_id: SandboxId,
+        pending: PendingCredentials,
+        outgoing: &mpsc::Sender<SandboxControlFrame>,
+    ) -> Result<(), SandboxError> {
+        let mut entries: Vec<solenoid_proto::sandbox_control::CredentialEntry> =
+            Vec::with_capacity(pending.entries.len());
+        for entry in pending.entries {
+            let secret = self
+                .broker
+                .use_handle_from_sandbox(
+                    entry.handle_id,
+                    entry.operation.clone(),
+                    pending.owning_task,
+                    sandbox_id,
+                )
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
+            let value = std::str::from_utf8(secret.as_bytes())
+                .map_err(|_| {
+                    SandboxError::Backend(
+                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
+                    )
+                })?
+                .to_string();
+            entries.push(solenoid_proto::sandbox_control::CredentialEntry {
+                name: entry.name,
+                value,
+            });
+        }
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::CredentialEnv(
+                solenoid_proto::sandbox_control::CredentialEnv { entries },
+            )),
+        };
+        outgoing
+            .send(frame)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
         Ok(())
     }
 }

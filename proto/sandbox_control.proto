@@ -27,7 +27,9 @@ message SandboxControlFrame {
     ShutdownRequest shutdown_request = 7;
     // Tags 8-11 reserved for the Phase 5 syscall dispatcher
     // (syscall_request, syscall_response, syscall_cancel,
-    // syscall_progress). Tags 12+ unallocated.
+    // syscall_progress).
+    CredentialEnv credential_env = 12;
+    // Tags 13+ unallocated.
     //
     // Rationale: on macOS, the AVF backend exposes a single
     // per-VM `VZVirtioSocketListener` on port 52000. New
@@ -104,3 +106,34 @@ message SignalRequest {
 // any active children (sending SIGTERM, then SIGKILL after a
 // brief grace), closes the socket, and exits 0.
 message ShutdownRequest {}
+
+// Daemon → entrypoint: deliver credential-derived environment
+// variables AFTER the handshake (H.3 of v1-prelim-housekeeping
+// closes the oci_spec env zeroization gap by moving credential
+// values off the create-time OCI spec/AVF cmdline path and onto
+// this post-handshake frame). The entrypoint applies each entry
+// via `setenv(2)` so children spawned through subsequent
+// `ExecRequest` frames inherit the credentials.
+//
+// Why string (not bytes) for `value`: credentials that are
+// destined for env vars MUST be valid UTF-8 (POSIX `environ`
+// constraint); the backends' create() paths already reject
+// non-UTF-8 credentials at resolve time. Using `string` keeps the
+// daemon-side scrub trivial (`String::zeroize()` from the
+// `zeroize` crate is a single call, no `bytes::Bytes`
+// indirection).
+//
+// The daemon zeroizes each entry's `value` string IMMEDIATELY
+// after `conn.send` returns (in the LiveControlChannel owner
+// task). The encoded prost wire bytes briefly survive in tokio's
+// internal `BytesMut` -> `Bytes` chain until tokio's write buffer
+// flushes; that residual is short-lived and documented as the
+// only remaining non-Zeroizing window on the daemon side.
+message CredentialEnv {
+  repeated CredentialEntry entries = 1;
+}
+
+message CredentialEntry {
+  string name = 1;
+  string value = 2;
+}

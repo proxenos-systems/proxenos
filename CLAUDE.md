@@ -358,8 +358,14 @@ and ask before changing it.
   oneof tags are append-only forever.** Phase 4.4c-1 set:
   `entrypoint_hello = 1`, `entrypoint_ready = 2`,
   `exec_request = 3`, `exec_output = 4`, `exit_frame = 5`,
-  `signal_request = 6`, `shutdown_request = 7`. New variants
-  extend the oneof with new tag numbers; never renumber.
+  `signal_request = 6`, `shutdown_request = 7`. Tags 8–11 are
+  reserved for the Phase 5 syscall dispatcher
+  (`syscall_request`, `syscall_response`, `syscall_cancel`,
+  `syscall_progress`). v1-prelim-housekeeping H.3 added
+  `credential_env = 12` (daemon → entrypoint; carries
+  post-handshake credential-derived env vars; see the
+  credential-zeroization invariant above). New variants extend
+  the oneof with new tag numbers from 13+; never renumber.
 - **The Solenoid seccomp profile is allow-list, not
   deny-list.** `default_action = SCMP_ACT_ERRNO(EPERM)`; only
   the syscalls in
@@ -428,20 +434,39 @@ and ask before changing it.
   platform commitment from Amendment 04 (Principle 17) stays intact:
   recipes describe what a specific harness needs, but no daemon code
   path assumes a specific harness is the caller.
-- **v1 credential-zeroization gap is documented, not fixed.**
-  `Broker::use_handle_from_sandbox` returns a `Secret`
-  (`Zeroizing<Vec<u8>>`); the create() path wraps env entries
-  in `Zeroizing<String>` for the daemon-side env list.
-  However, `oci_spec::Spec.process.env` is `Vec<String>` (no
-  Zeroizing), `serde_json::to_string` allocates a non-Zeroizing
-  String, and the resulting `config.json` lives on tmpfs. 4.4d's
-  post-start `remove_file(config.json)` shrinks the on-disk
-  window from sandbox-lifetime to microseconds, but heap copies
-  in oci-spec's internal `Vec<String>` survive until `create()`'s
-  frame drops (Vec drop frees but does not overwrite). PRD line
-  833's heap-scrub test is therefore deferred to a later
-  milestone that either forks oci-spec to take Zeroizing, or
-  adds a memset-on-drop pass before the frame returns.
+- **Credential bytes do not flow through the OCI spec / kernel
+  cmdline.** v1-prelim-housekeeping H.3 closed the previously
+  documented `oci_spec` env zeroization gap by deferring
+  credential resolution out of `create()` and onto a post-handshake
+  `CredentialEnv` control-channel frame (see
+  `docs/future/0001-oci-spec-env-zeroization.md` for the option
+  trade-off). The create-time discipline: backends iterate
+  `spec.env` once, dispatch each entry by variant — `Literal`
+  entries flow into the OCI spec env (Linux) or the kernel cmdline
+  string (macOS AVF), `Credential` entries are stashed in a
+  per-sandbox `pending_credentials` map keyed by `SandboxId`. The
+  broker is NOT called from `create()`. After the entrypoint
+  completes its handshake, the backend pops the pending entry,
+  resolves each via `Broker::use_handle_from_sandbox`, packs the
+  resolved bytes into a `CredentialEnv` frame, and ships it
+  through the LiveControlChannel. The control-channel owner task
+  (`backend/control_channel.rs::owner_task`) calls
+  `String::zeroize()` on each entry's `value` field IMMEDIATELY
+  after `conn.send` returns, overwriting the heap-resident bytes
+  via volatile writes the optimizer cannot elide. The only
+  remaining non-Zeroizing window on the daemon side is the
+  short-lived `BytesMut` -> `Bytes` chain inside tokio's
+  `Framed::send`; it is documented in
+  `docs/future/0001-oci-spec-env-zeroization.md` and is
+  fundamentally narrower than the previous OCI / config.json
+  window (microseconds inside a write buffer vs. seconds on
+  tmpfs + libcontainer-internal `Vec<String>` copies). The
+  heap-scrub test
+  `credential_bytes_not_added_to_daemon_heap_by_create` in
+  `crates/solenoid-sandbox/tests/native_linux.rs` enforces the
+  create-time differential: scanning `/proc/self/maps` for the
+  unique credential pattern must NOT show an increase between the
+  pre-create baseline and the post-create count.
 - **Daemon runtime requires `libseccomp.so.2`.** The daemon
   binary statically links the `libseccomp` crate (4.4b enabled
   the `libseccomp` feature on `libcontainer`); without

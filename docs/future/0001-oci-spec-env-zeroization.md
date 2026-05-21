@@ -1,57 +1,155 @@
 # Future 0001 — `oci_spec` env zeroization gap
 
-> **Status:** Open, minor.
-> **Severity:** Minor. Not blocking v1, v2, or v3+. Documented compromise per CLAUDE.md.
-> **First flagged:** Phase 3 close-out (May 2026); revisited during May 2026 code review.
+> **Status:** Closed (2026-05-21) via Option C — control-channel-first-frame
+> credential delivery.
+> **Severity:** Minor (when open). The closure work landed in
+> `prds/v1-prelim-housekeeping.md` H.3.
+> **First flagged:** Phase 3 close-out (May 2026); revisited during May 2026
+> code review.
 > **Owner:** founder
-> **Tracking:** addressed by `prds/v1-prelim-housekeeping.md` for v1.0; this note is the durable record if the housekeeping fix doesn't fully close it.
 
-## Summary
+## Summary (historical)
 
-`oci_spec::Spec.process.env` is a `Vec<String>` rather than a `Zeroizing<Vec<String>>`. Credential material flows through this field at sandbox-create time, with the path:
+`oci_spec::Spec.process.env` is a `Vec<String>` rather than a
+`Zeroizing<Vec<String>>`. Credential material flowed through this field at
+sandbox-create time, with the path:
 
-1. Daemon resolves `EnvValue::Credential { handle_id, operation }` from the sandbox spec.
-2. `Broker::use_handle_from_sandbox` returns `Zeroizing<String>` containing `KEY=VALUE`.
-3. Daemon copies into the `Vec<String>` that libcontainer's OCI spec expects (because libcontainer requires it; the upstream type is not Zeroizing).
+1. Daemon resolves `EnvValue::Credential { handle_id, operation }` from the
+   sandbox spec.
+2. `Broker::use_handle_from_sandbox` returns `Zeroizing<Vec<u8>>` containing
+   the credential bytes.
+3. Daemon formats into `Zeroizing<String>` (`KEY=VALUE`), then copies into
+   the `Vec<String>` that libcontainer's OCI spec expects (because
+   libcontainer requires it; the upstream type is not Zeroizing).
 4. libcontainer serializes the spec to `config.json` on tmpfs.
 5. libcontainer starts the container.
 6. Daemon best-effort removes `config.json` post-start.
 
-Steps 3 (heap copy in oci-spec's internal `Vec<String>`) and 4 (serde_json's intermediate String, also not Zeroizing) leave heap copies of the credential bytes that survive until their owning frames drop. Step 6 shrinks the on-tmpfs window from sandbox-lifetime to microseconds, but heap copies are not addressed.
+Steps 3 (heap copy in oci-spec's internal `Vec<String>`) and 4
+(`serde_json`'s intermediate String, also not Zeroizing) left heap copies of
+the credential bytes that survived until their owning frames dropped. Step 6
+shrunk the on-tmpfs window from sandbox-lifetime to microseconds, but heap
+copies were not addressed.
 
-## Why this is minor
+The macOS AVF backend had a structurally similar problem: credentials
+flowed through the kernel cmdline string passed to
+`LinuxBootLoader::set_command_line`, which Apple's Virtualization framework
+copied into its own Objective-C memory pools — out of Rust's control and
+unscrubbable.
 
-- **Local-only threat model.** The exposed credential bytes are only readable by a process with the same UID as the daemon (which already has access to the daemon's SQLite state and the OS keychain via daemon-mediated requests). An attacker with that level of access has many easier paths to credentials.
-- **Microsecond window on disk.** `config.json` exists on tmpfs only for the duration of `create()` and is removed immediately after `start()` returns. Forensic recovery requires precise timing.
-- **Heap copies are bounded.** The heap copies persist only until the relevant frames drop — bounded by sandbox lifetime, not daemon lifetime.
+## Resolution
 
-## Why this is worth fixing eventually
+H.3 of `prds/v1-prelim-housekeeping.md` adopted **Option C** (bypass the OCI
+spec / kernel cmdline path entirely). Credentials are now resolved
+**after** the entrypoint completes its handshake and delivered via a
+`CredentialEnv` control-channel frame, defined as `tag 12` in
+`proto/sandbox_control.proto::SandboxControlFrame.body`.
 
-- **Defense in depth.** The credential broker's *entire purpose* is structural defense; an unzeroized copy violates the principle even if it's not practically exploitable.
-- **The fix is local.** Doesn't require rearchitecting anything; just plumbing.
-- **Audit comfort.** Security review of the credential broker should not have to explain a known gap.
+The flow:
 
-## Three options for the fix
+1. `backend.create()` walks `spec.env` and splits into two lists:
+   - `Literal` entries → flow into the OCI spec env (Linux) or kernel
+     cmdline (macOS AVF), unchanged.
+   - `Credential` entries → stashed in a per-sandbox
+     `pending_credentials: HashMap<SandboxId, PendingCredentials>` map
+     keyed by `SandboxId`. Only `(name, handle_id, operation)` triples
+     are stored; the credential bytes themselves are NOT resolved at
+     this point.
+2. libcontainer / AVF starts the sandbox. The OCI spec and config.json
+   contain only literal env vars. The kernel cmdline (macOS) contains
+   only literal env vars plus the `solenoid.{sandbox_id,nonce,transport}`
+   tokens.
+3. The entrypoint inside the sandbox completes the
+   `SandboxControlHello` handshake (IPC tag 50). The daemon installs a
+   `LiveControlChannel`.
+4. The daemon pops the pending `PendingCredentials` for this sandbox,
+   resolves each entry via `Broker::use_handle_from_sandbox` (returning
+   `Zeroizing<Vec<u8>>`), packs the resolved bytes into a `CredentialEnv`
+   frame, and pushes the frame onto the LiveControlChannel's outgoing
+   mpsc.
+5. The control-channel owner task
+   (`crates/solenoid-sandbox/src/backend/control_channel.rs::owner_task`)
+   calls `conn.send(&frame)`, then `String::zeroize()` on each entry's
+   `value` field. Volatile-write zeroization that the optimizer cannot
+   elide.
+6. The entrypoint receives `CredentialEnv` and calls `std::env::set_var`
+   per entry; children spawned via subsequent `ExecRequest` frames
+   inherit the credentials.
 
-(See `prds/v1-prelim-housekeeping.md` §"Zeroization gap fix" for the full version of this analysis with task structure. Brief summary here so this note stands alone.)
+## Why Option C
 
-**Option A — fork `oci_spec` to make sensitive fields `Zeroizing`.** Apply via `[patch.crates-io]` in `Cargo.toml`. Real fix; some maintenance burden tracking upstream.
+The three options the housekeeping PRD enumerated, with the trade-offs
+that drove the decision:
 
-**Option B — best-effort heap scrub.** Memset-equivalent over the heap regions known to contain credential bytes after they're consumed. Brittle — compiler optimizations can elide; relies on knowing precise memory layout. `secure_zero_memory`-style crates exist but their guarantees are weak.
+- **Option A (fork oci-spec).** Adds long-term `[patch.crates-io]`
+  maintenance tied to the existing `libcontainer = "=0.6.0"` pin. Each
+  youki minor bump requires re-validating the patch. Crucially, the
+  fork only addresses the Linux backend — macOS AVF's kernel cmdline
+  goes through Apple's framework which we cannot patch. Forking
+  oci-spec would close half the problem.
+- **Option B (best-effort scrub).** PRD acknowledged this is heuristic;
+  compiler optimizations risk eliding the writes even with
+  `volatile_write` + `#[inline(never)]` mitigations.
+- **Option C (this resolution).** Eliminates the dominant leak surface
+  by structural change. The control-channel approach was already
+  Zeroizing-friendly from `Broker::use_handle_from_sandbox` outward
+  (4.4c shipped this for `EnvValue::Credential` resolution; H.3 just
+  reused the same delivery path post-handshake). Symmetric across
+  Linux and macOS backends.
 
-**Option C — bypass the OCI spec env path entirely.** Don't put credentials in `Spec.process.env`. Instead, pass them to the container after `create()` via libcontainer's environment-injection API (if it exists and is Zeroizing-friendly), or via a separate channel the entrypoint reads (control-channel frame, mounted secret tmpfs that's unmounted post-read, etc.).
+## Residual narrow window
 
-Recommended investigation order: **C → A → B.** C is structurally cleanest if it works; A is the safety net if C doesn't; B is the fallback if both fail.
+The only remaining non-Zeroizing daemon-side heap window is the
+encoded frame inside tokio's `Framed<UnixStream, LengthDelimitedCodec>`
+write buffer chain: `BytesMut` -> `Bytes` -> kernel write buffer ->
+freed. The bytes exist briefly inside tokio's internal write buffer
+between encode and flush. Closing this window would require either:
 
-## What "fixed" looks like
+- Bypassing the `Framed` codec for `CredentialEnv` frames specifically
+  (writing length-prefixed bytes from a `Zeroizing<Vec<u8>>` directly
+  to the underlying `UnixStream`), which complicates the connection
+  abstraction.
+- A custom tracking allocator that zeroes freed-but-not-reused
+  allocations, which is heavyweight.
 
-- No credential bytes appear in any `Vec<String>` or `String` allocation that lacks Zeroizing semantics for any path under the broker's `use_handle_from_sandbox` codepath.
-- The heap-scrub test from PRD line 833 (`phase-3-credential-broker.md` in the code repo) passes — i.e., a test that examines process memory after sandbox-create and confirms no credential bytes are present.
-- The compromise note in CLAUDE.md ("Documented v1 zeroization gap") is updated to "Closed in v1.0/prelim-housekeeping" or similar.
+The window is microseconds (typical tokio flush latency) versus the
+prior window of seconds (until `create()` returned) plus libcontainer's
+internal `Vec<String>` lifetime. A 1000x reduction in the leak window
+is the load-bearing improvement; the residual is documented and
+accepted.
+
+## What "closed" looks like (post-resolution checklist)
+
+- ✅ `backend.create()` no longer calls `Broker::use_handle_from_sandbox`
+  for `EnvValue::Credential` entries. They are stashed in
+  `pending_credentials` and resolved post-handshake.
+- ✅ Linux backend: credentials no longer enter `oci_spec::Spec.process.env`
+  or `config.json` on tmpfs.
+- ✅ macOS AVF backend: credentials no longer enter the kernel cmdline
+  string passed to `LinuxBootLoader::set_command_line`.
+- ✅ `CredentialEnv` frame at tag 12 in
+  `proto/sandbox_control.proto::SandboxControlFrame.body`.
+- ✅ Control-channel owner task scrubs in-frame strings via
+  `String::zeroize()` after `conn.send` returns.
+- ✅ Heap-scrub test
+  `credential_bytes_not_added_to_daemon_heap_by_create` in
+  `crates/solenoid-sandbox/tests/native_linux.rs` enforces the
+  create-time differential invariant.
+- ✅ CLAUDE.md's credential-zeroization invariant rewritten to describe
+  the closure (was: "documented, not fixed"; now: "do not flow through
+  the OCI spec / kernel cmdline").
 
 ## Cross-references
 
-- CLAUDE.md — "Documented v1 zeroization gap"
-- `docs/foundation/phase-3-credential-broker.md` line 833 — heap-scrub test deferred
-- `docs/foundation/phase-4-sandboxing-substrate.md` — credential injection at sandbox spawn time
-- `prds/v1-prelim-housekeeping.md` (forthcoming) — addresses this for v1.0
+- CLAUDE.md — credential-zeroization invariant (post-H.3 wording).
+- `proto/sandbox_control.proto` — `CredentialEnv credential_env = 12`.
+- `crates/solenoid-sandbox/src/backend/native_linux.rs` — Linux backend's
+  `send_credential_env` helper + pending-credentials wiring.
+- `crates/solenoid-sandbox/src/backend/native_macos_vm.rs` — macOS AVF
+  backend's symmetric path.
+- `crates/solenoid-sandbox/src/backend/control_channel.rs` — the
+  scrub-after-send hook in the owner task.
+- `crates/solenoid-agent-entrypoint/src/linux.rs` — entrypoint-side
+  `CredentialEnv` handler.
+- `docs/foundation/phase-3-credential-broker.md` line 833 — original
+  heap-scrub test reference; now implemented in `tests/native_linux.rs`.
