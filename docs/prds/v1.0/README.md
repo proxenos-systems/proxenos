@@ -67,7 +67,7 @@ Per [`docs/foundation/phase-4-summary.md`](../../foundation/phase-4-summary.md):
 
 ### v1.0/phase-1 — Pool registry (single-machine)
 
-The data structure that drives routing. A pool descriptor is `(host × model × backend)` per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md) and [Amendment 02](../../architecture/amendments/02-inference-backends.md), with attributes for cost vector, sovereignty class, batch behavior, concurrency profile, effective throughput, acceleration features, endpoint URL, endpoint concurrency limit, and trust-class isolation. In v1.0, all pools have `host = local`; the multi-host generalization arrives at v2.0 mesh. Registry is durable (SQLite migration `0003`) and observable in the Mac app. Capability-gated via a new `PoolManage` grant for the management surface; the registry's *read* surface (which the routing engine consumes) is internal.
+The data structure that drives routing. A pool descriptor is `(host × model × backend)` per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md) and [Amendment 02](../../architecture/amendments/02-inference-backends.md), with attributes for cost vector, sovereignty class, batch behavior, concurrency profile, effective throughput, acceleration features, endpoint URL, endpoint concurrency limit, and trust-class isolation. In v1.0, all pools have `host = local`; the multi-host generalization arrives at v2.0 mesh. Registry is durable (a new SQLite migration; specific number determined at PRD-write time — `0003_network_policy.sql` already shipped in v1.0/phase-3 M.1, so this will be `0004` or later) and observable in the Mac app. Capability-gated via a new `PoolManage` grant for the management surface; the registry's *read* surface (which the routing engine consumes) is internal.
 
 ### v1.0/phase-2 — oMLX backend adapter
 
@@ -77,14 +77,14 @@ The first backend adapter, implementing the OpenAI-compatible-adapter pattern fr
 
 The substrate that v1.0/phase-4 (harness recipes) depends on for any harness needing more than `NetworkingMode::DaemonOnly`. Scope:
 
-- `NetworkingMode::DnsAllowList(Vec<String>)` variant on `SandboxSpec`.
+- `NetworkingMode::DnsAllowList(NetworkPolicy)` variant on `SandboxSpec`, where `NetworkPolicy` carries a typed allow list of `AllowedDestination { host_pattern: DnsHostPattern, ports, protocols }` plus flags (`allow_http`, `mitm_enabled`, `bandwidth_cap_bps`).
 - Seccomp profile changes to allow DNS resolution but not arbitrary network.
-- Outbound HTTPS handling: CONNECT-proxy or transparent-MITM decision (PRD investigates both).
+- Outbound HTTPS handling: CONNECT-proxy or transparent-MITM decision (PRD investigates both; default is CONNECT passthrough preserving end-to-end TLS).
 - Per-connection audit attribution (sandbox ID, recipe ID, destination).
 - New `NetworkPolicy` capability grant gating recipe-declared egress.
 - Updates to the Linux backend (libcontainer networking) and macOS AVF backend (vsock-mediated egress).
 
-This phase is genuinely complex enough to warrant its own PRD rather than being folded into phase-4. See `docs/prds/v1.0/phase-3-network-policy.md` (forthcoming) for the full spec.
+This phase is genuinely complex enough to warrant its own PRD rather than being folded into phase-4. See [`docs/prds/v1.0/phase-3-network-policy.md`](phase-3-network-policy.md) for the full spec. **M.1 (data model + types) shipped 2026-05-21 in commit `2e8a14e`.**
 
 ### v1.0/phase-4 — Harness recipes + macOS guest image extensions
 
