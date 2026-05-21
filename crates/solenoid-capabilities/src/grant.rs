@@ -7,6 +7,7 @@
 //! The trait's match-arm-per-variant body is the canonical statement of
 //! the lattice; later phases that add variants extend the match.
 
+use crate::policy::NetworkPolicy;
 use solenoid_types::{CredentialId, McpServerId};
 
 // =============================================================================
@@ -343,6 +344,13 @@ pub enum CapabilityGrant {
         /// Namespace prefix the grant authorizes attestations under.
         namespace_prefix: String,
     },
+
+    // ---- v1.0/phase-3 (network policy framework) ----
+    /// Authority to launch a sandbox with the given network policy.
+    /// Checked at sandbox-create time AND re-checked by the egress
+    /// proxy on every connection; the resulting sandbox's policy
+    /// must be at-most-as-permissive-as this grant.
+    NetworkPolicy(NetworkPolicy),
 }
 
 // =============================================================================
@@ -485,6 +493,9 @@ impl Attenuable for CapabilityGrant {
                     namespace_prefix: p,
                 },
             ) => ns_is_subset(c, p),
+
+            // ---- v1.0/phase-3 (network policy framework) ----
+            (NetworkPolicy(c), NetworkPolicy(p)) => c.is_subset_of(p),
 
             // Cross-variant pairs are never comparable.
             _ => false,

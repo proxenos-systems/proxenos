@@ -4,28 +4,33 @@ fn main() {
     // joins this batch — its messages reference no other protos and
     // ship in their own `solenoid.sandbox_control.v1` package.
     let base_protos = &[
-        "../../proto/ipc.proto",
         "../../proto/audit_events.proto",
         "../../proto/capabilities.proto",
         "../../proto/sandbox_control.proto",
     ];
     prost_build::compile_protos(base_protos, &["../../proto"]).expect("compile base protos");
 
-    // sandbox.proto imports `solenoid.capabilities.v1.CredentialOperationProto`.
-    // Without `extern_path`, prost would emit `super::super::capabilities::v1::...`
-    // paths that don't resolve under our `pub mod sandbox { include!(...); }`
-    // wrapping in src/lib.rs. `extern_path` tells prost "those messages
-    // already live at `crate::capabilities`; don't generate them again,
-    // just reference them." Result: a clean `crate::capabilities::CredentialOperationProto`
-    // citation in the generated sandbox file.
-    let sandbox_protos = &["../../proto/sandbox.proto"];
-    let mut sandbox_cfg = prost_build::Config::new();
-    sandbox_cfg.extern_path(".solenoid.capabilities.v1", "crate::capabilities");
-    sandbox_cfg
-        .compile_protos(sandbox_protos, &["../../proto"])
-        .expect("compile sandbox proto");
+    // sandbox.proto and ipc.proto both import
+    // `solenoid.capabilities.v1.*`. Without `extern_path`, prost
+    // emits `super::super::capabilities::v1::...` paths that don't
+    // resolve under our `pub mod sandbox { include!(...); }` (and
+    // analogous `pub mod ipc { ... }`) wrapping in src/lib.rs.
+    // `extern_path` tells prost "those messages already live at
+    // `crate::capabilities`; don't generate them again, just
+    // reference them." Result: clean
+    // `crate::capabilities::CredentialOperationProto` /
+    // `crate::capabilities::NetworkPolicyProto` citations in the
+    // generated files. ipc.proto picked up the capabilities import
+    // in v1.0/phase-3 N.1 (NetworkPolicyProto carried by the new
+    // GetNetworkPolicyForRecipeResponse RPC).
+    let dependent_protos = &["../../proto/sandbox.proto", "../../proto/ipc.proto"];
+    let mut dep_cfg = prost_build::Config::new();
+    dep_cfg.extern_path(".solenoid.capabilities.v1", "crate::capabilities");
+    dep_cfg
+        .compile_protos(dependent_protos, &["../../proto"])
+        .expect("compile dependent protos");
 
-    for p in base_protos.iter().chain(sandbox_protos.iter()) {
+    for p in base_protos.iter().chain(dependent_protos.iter()) {
         println!("cargo:rerun-if-changed={p}");
     }
 }

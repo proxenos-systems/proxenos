@@ -11,6 +11,7 @@ use crate::error::CapabilityError;
 use crate::grant::{
     CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, PathGlob, PathGlobError,
 };
+use crate::policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 use crate::{BindingKind, CapabilityBinding};
 use prost::Message;
 use solenoid_proto::capabilities as proto;
@@ -49,6 +50,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         MemoryRead { .. } => "memory_read",
         MemoryWrite { .. } => "memory_write",
         MemoryAttest { .. } => "memory_attest",
+        NetworkPolicy(_) => "network_policy",
     }
 }
 
@@ -185,6 +187,10 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
                 namespace_prefix: namespace_prefix.clone(),
             })
         }
+
+        CapabilityGrant::NetworkPolicy(policy) => V::NetworkPolicy(proto::NetworkPolicyGrant {
+            policy: Some(network_policy_to_proto(policy)),
+        }),
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -286,6 +292,13 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         V::MemoryAttest(g) => CapabilityGrant::MemoryAttest {
             namespace_prefix: g.namespace_prefix,
         },
+
+        V::NetworkPolicy(g) => {
+            let policy = g
+                .policy
+                .ok_or(CapabilityError::InvalidBinding("network policy missing"))?;
+            CapabilityGrant::NetworkPolicy(proto_to_network_policy(policy)?)
+        }
     })
 }
 
@@ -356,6 +369,125 @@ pub fn proto_to_cred_op(
         Some(O::Generic(_)) => Ok(CredentialOperation::Generic),
         None => Err(CapabilityError::InvalidBinding(
             "credential operation missing",
+        )),
+    }
+}
+
+// =============================================================================
+// NetworkPolicy codec (v1.0/phase-3)
+// =============================================================================
+//
+// Public so `solenoid-sandbox`'s codec can reuse them when encoding
+// the sidecar `SandboxSpecProto.policy` field. The wire shape lives
+// in `proto/capabilities.proto` (single source of truth) — both
+// `NetworkPolicyGrant` and `SandboxSpecProto.policy` carry the same
+// `NetworkPolicyProto`.
+
+/// Encode a [`NetworkPolicy`] to its stable proto form.
+pub fn network_policy_to_proto(policy: &NetworkPolicy) -> proto::NetworkPolicyProto {
+    proto::NetworkPolicyProto {
+        allowed_destinations: policy
+            .allowed_destinations
+            .iter()
+            .map(allowed_destination_to_proto)
+            .collect(),
+        allow_http: policy.allow_http,
+        mitm_enabled: policy.mitm_enabled,
+        // None is encoded as the proto3 default (0); see policy.rs's
+        // construction-time rejection of `Some(0)` for why this is
+        // safe.
+        bandwidth_cap_bps: policy.bandwidth_cap_bps.unwrap_or(0),
+    }
+}
+
+/// Decode a [`NetworkPolicy`] from its stable proto form. Validation
+/// runs via [`NetworkPolicy::new`] so the same construction-time
+/// invariants (non-empty destinations, `Some(0)` rejection) apply on
+/// the inbound side.
+pub fn proto_to_network_policy(
+    p: proto::NetworkPolicyProto,
+) -> Result<NetworkPolicy, CapabilityError> {
+    let allowed_destinations = p
+        .allowed_destinations
+        .into_iter()
+        .map(proto_to_allowed_destination)
+        .collect::<Result<Vec<_>, _>>()?;
+    let bandwidth_cap_bps = match p.bandwidth_cap_bps {
+        0 => None,
+        n => Some(n),
+    };
+    NetworkPolicy::new(
+        allowed_destinations,
+        p.allow_http,
+        p.mitm_enabled,
+        bandwidth_cap_bps,
+    )
+}
+
+fn allowed_destination_to_proto(d: &AllowedDestination) -> proto::AllowedDestinationProto {
+    use proto::allowed_destination_proto::HostPattern as H;
+    let host_pattern = match &d.host_pattern {
+        DnsHostPattern::Exact(s) => H::Exact(s.clone()),
+        DnsHostPattern::SubdomainGlob(s) => H::SubdomainGlob(s.clone()),
+    };
+    proto::AllowedDestinationProto {
+        host_pattern: Some(host_pattern),
+        ports: d.ports.iter().map(|p| *p as u32).collect(),
+        protocols: d
+            .protocols
+            .iter()
+            .map(|p| protocol_to_proto(*p) as i32)
+            .collect(),
+    }
+}
+
+fn proto_to_allowed_destination(
+    p: proto::AllowedDestinationProto,
+) -> Result<AllowedDestination, CapabilityError> {
+    use proto::allowed_destination_proto::HostPattern as H;
+    let host_pattern = match p.host_pattern {
+        Some(H::Exact(s)) => DnsHostPattern::parse(&s)?,
+        Some(H::SubdomainGlob(s)) => DnsHostPattern::parse(&format!("*.{s}"))?,
+        None => {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "destination missing host pattern",
+            ));
+        }
+    };
+    let ports = p
+        .ports
+        .into_iter()
+        .map(|p| {
+            u16::try_from(p).map_err(|_| {
+                CapabilityError::InvalidNetworkPolicy("port value does not fit in u16")
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let protocols = p
+        .protocols
+        .into_iter()
+        .map(proto_to_protocol)
+        .collect::<Result<Vec<_>, _>>()?;
+    AllowedDestination::new(host_pattern, ports, protocols)
+}
+
+fn protocol_to_proto(p: Protocol) -> proto::ProtocolProto {
+    match p {
+        Protocol::Https => proto::ProtocolProto::ProtocolHttps,
+        Protocol::Http => proto::ProtocolProto::ProtocolHttp,
+        Protocol::Ssh => proto::ProtocolProto::ProtocolSsh,
+        Protocol::Tcp => proto::ProtocolProto::ProtocolTcp,
+    }
+}
+
+fn proto_to_protocol(i: i32) -> Result<Protocol, CapabilityError> {
+    match proto::ProtocolProto::try_from(i).unwrap_or(proto::ProtocolProto::ProtocolUnspecified) {
+        proto::ProtocolProto::ProtocolHttps => Ok(Protocol::Https),
+        proto::ProtocolProto::ProtocolHttp => Ok(Protocol::Http),
+        proto::ProtocolProto::ProtocolSsh => Ok(Protocol::Ssh),
+        proto::ProtocolProto::ProtocolTcp => Ok(Protocol::Tcp),
+        proto::ProtocolProto::ProtocolUnspecified => Err(CapabilityError::InvalidNetworkPolicy(
+            "protocol UNSPECIFIED is not a valid value",
         )),
     }
 }
@@ -454,6 +586,46 @@ mod tests {
             peer_patterns: vec!["peer-*".into()],
             skill_patterns: vec!["plan".into(), "review".into()],
         });
+    }
+
+    #[test]
+    fn roundtrip_network_policy() {
+        use crate::policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        // Cover the destination matrix in one round-trip: exact +
+        // subdomain glob; explicit ports + empty ports (R4); the
+        // four protocols; both flags; bandwidth cap None and Some.
+        let exact = AllowedDestination::new(
+            DnsHostPattern::Exact("api.github.com".into()),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .unwrap();
+        let glob_no_ports = AllowedDestination::new(
+            DnsHostPattern::SubdomainGlob("github.com".into()),
+            vec![],
+            vec![Protocol::Https, Protocol::Ssh],
+        )
+        .unwrap();
+        let multi_proto = AllowedDestination::new(
+            DnsHostPattern::Exact("api.example.com".into()),
+            vec![80, 8080],
+            vec![Protocol::Http, Protocol::Tcp],
+        )
+        .unwrap();
+        for (allow_http, mitm_enabled, bandwidth) in [
+            (false, false, None),
+            (true, false, Some(1_000_000)),
+            (true, true, Some(u64::MAX)),
+        ] {
+            let policy = NetworkPolicy::new(
+                vec![exact.clone(), glob_no_ports.clone(), multi_proto.clone()],
+                allow_http,
+                mitm_enabled,
+                bandwidth,
+            )
+            .unwrap();
+            roundtrip(CapabilityGrant::NetworkPolicy(policy));
+        }
     }
 
     #[test]

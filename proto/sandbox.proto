@@ -22,6 +22,11 @@ message SandboxSpecProto {
   WasiFeaturesProto wasi_features = 7;
   string label = 8;
   string name_hint = 9;
+  // Present iff `networking == NETWORKING_MODE_DNS_ALLOW_LIST`;
+  // decoder rejects mismatches as a typed codec error. The proto
+  // message lives in `capabilities.proto` so the on-the-wire shape
+  // is shared between sandbox specs and capability grants. v1.0/phase-3.
+  solenoid.capabilities.v1.NetworkPolicyProto policy = 10;
 }
 
 // ResourceLimitsProto is also stored in its own BLOB column
@@ -52,6 +57,10 @@ enum NetworkingModeProto {
   NETWORKING_MODE_NONE = 1;
   NETWORKING_MODE_DAEMON_ONLY = 2;
   NETWORKING_MODE_HOST = 3;
+  // Mediated egress to declared destinations via daemon-side proxy.
+  // The corresponding NetworkPolicyProto travels in the sidecar
+  // `SandboxSpecProto.policy` field. v1.0/phase-3.
+  NETWORKING_MODE_DNS_ALLOW_LIST = 4;
 }
 
 message MountProto {

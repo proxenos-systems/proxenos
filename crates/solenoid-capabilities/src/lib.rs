@@ -12,6 +12,10 @@
 //! - [`grant`] — [`CapabilityGrant`], [`Attenuable`], and the helper
 //!   types ([`PathGlob`], [`HostPattern`], etc.) that variants use to
 //!   express scope.
+//! - [`policy`] — [`NetworkPolicy`] and its scope helpers
+//!   (`DnsHostPattern`, `Protocol`, `AllowedDestination`). Lives
+//!   alongside the grant module so the lattice impl can compose its
+//!   subset helpers without crossing crate boundaries.
 //! - [`pass`] — [`CapabilityCheckPass`], the opaque proof token returned
 //!   by `CapabilityEngine::check`. Its construction is private to this
 //!   crate; reviewers must reject any PR adding a public constructor.
@@ -20,6 +24,7 @@
 //!
 //! [`PathGlob`]: grant::PathGlob
 //! [`HostPattern`]: grant::HostPattern
+//! [`NetworkPolicy`]: policy::NetworkPolicy
 
 #![deny(missing_docs)]
 
@@ -28,6 +33,7 @@ pub mod engine;
 pub mod error;
 pub mod grant;
 pub mod pass;
+pub mod policy;
 pub mod seed;
 pub mod store;
 
@@ -36,7 +42,8 @@ pub use seed::default_templates;
 
 pub use codec::{
     binding_kind_from_str, binding_kind_of, binding_kind_str, cred_op_to_proto, decode_grant,
-    encode_grant, grant_kind_str, proto_to_cred_op,
+    encode_grant, grant_kind_str, network_policy_to_proto, proto_to_cred_op,
+    proto_to_network_policy,
 };
 pub use error::CapabilityError;
 pub use grant::{
@@ -44,6 +51,7 @@ pub use grant::{
     PathGlob, PathGlobError,
 };
 pub use pass::CapabilityCheckPass;
+pub use policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 
 use solenoid_types::{CapabilityId, CapabilityTemplateId, SandboxId, SessionId, TaskId, UserId};
 use time::OffsetDateTime;

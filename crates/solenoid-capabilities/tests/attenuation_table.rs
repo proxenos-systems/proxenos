@@ -5,8 +5,8 @@
 //! cross-variant pairs are never comparable.
 
 use solenoid_capabilities::{
-    Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod, HttpMethodSet,
-    PathGlob,
+    AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation, DnsHostPattern,
+    HostPattern, HttpMethod, HttpMethodSet, NetworkPolicy, PathGlob, Protocol,
 };
 use solenoid_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -284,6 +284,14 @@ fn cross_variant_pairs_are_never_comparable() {
             CapabilityGrant::CredentialManage,
             CapabilityGrant::SandboxLifecycle,
         ),
+        (
+            CapabilityGrant::CredentialManage,
+            CapabilityGrant::NetworkPolicy(simple_policy()),
+        ),
+        (
+            CapabilityGrant::NetworkPolicy(simple_policy()),
+            CapabilityGrant::SandboxLifecycle,
+        ),
     ];
 
     for (a, b) in pairs {
@@ -300,4 +308,219 @@ fn cross_variant_pairs_are_never_comparable() {
             a
         );
     }
+}
+
+// =============================================================================
+// v1.0/phase-3 (network policy) — table-driven lattice cases
+// =============================================================================
+
+fn dest(host: &str, ports: Vec<u16>, protocols: Vec<Protocol>) -> AllowedDestination {
+    AllowedDestination::new(DnsHostPattern::parse(host).unwrap(), ports, protocols)
+        .expect("destination construction")
+}
+
+fn simple_policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+        false,
+        false,
+        None,
+    )
+    .expect("policy construction")
+}
+
+#[test]
+fn reflexive_network_policy() {
+    let g = CapabilityGrant::NetworkPolicy(simple_policy());
+    assert!(g.is_at_most_as_permissive_as(&g));
+}
+
+#[test]
+fn apex_does_not_subset_glob() {
+    // PRD lines 140-143: `*.github.com` does not match the apex
+    // `github.com`. Encoded by `DnsHostPattern::is_subset_of` and
+    // surfaced at the policy level.
+    let parent = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("*.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    let child = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(!child.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn glob_subsumes_subdomain_exact() {
+    let parent = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("*.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    let child = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(child.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn parent_empty_ports_subsumes_child_with_ports() {
+    let parent = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("*.github.com", vec![], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    let child = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest(
+                "api.github.com",
+                vec![443, 8443],
+                vec![Protocol::Https],
+            )],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(child.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn child_empty_ports_does_not_subset_restricted_parent() {
+    let parent = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("*.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    let child = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(!child.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn protocol_must_be_subset() {
+    let parent = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    let child = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest(
+                "api.github.com",
+                vec![443],
+                vec![Protocol::Https, Protocol::Ssh],
+            )],
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(!child.is_at_most_as_permissive_as(&parent));
+}
+
+#[test]
+fn allow_http_direction() {
+    let permissive = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            true,
+            false,
+            None,
+        )
+        .unwrap(),
+    );
+    let restrictive = CapabilityGrant::NetworkPolicy(simple_policy());
+    assert!(restrictive.is_at_most_as_permissive_as(&permissive));
+    assert!(!permissive.is_at_most_as_permissive_as(&restrictive));
+}
+
+#[test]
+fn mitm_enabled_direction() {
+    let mitm_on = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            true,
+            None,
+        )
+        .unwrap(),
+    );
+    let mitm_off = CapabilityGrant::NetworkPolicy(simple_policy());
+    assert!(mitm_off.is_at_most_as_permissive_as(&mitm_on));
+    assert!(!mitm_on.is_at_most_as_permissive_as(&mitm_off));
+}
+
+#[test]
+fn bandwidth_cap_ordering() {
+    let unlimited = CapabilityGrant::NetworkPolicy(simple_policy());
+    let one_mb_s = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            Some(1_000_000),
+        )
+        .unwrap(),
+    );
+    let five_hundred_kb_s = CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            vec![dest("api.github.com", vec![443], vec![Protocol::Https])],
+            false,
+            false,
+            Some(500_000),
+        )
+        .unwrap(),
+    );
+    // Unlimited parent subsumes both capped children.
+    assert!(one_mb_s.is_at_most_as_permissive_as(&unlimited));
+    assert!(five_hundred_kb_s.is_at_most_as_permissive_as(&unlimited));
+    // Capped parent rejects unlimited child.
+    assert!(!unlimited.is_at_most_as_permissive_as(&one_mb_s));
+    // Smaller cap is a subset of larger cap.
+    assert!(five_hundred_kb_s.is_at_most_as_permissive_as(&one_mb_s));
+    // Larger cap is not a subset of smaller cap.
+    assert!(!one_mb_s.is_at_most_as_permissive_as(&five_hundred_kb_s));
 }

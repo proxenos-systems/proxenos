@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package solenoid.ipc.v1;
 
+import "capabilities.proto";
+
 message ClientFrame {
   uint64 request_id = 1;
   oneof body {
@@ -27,6 +29,13 @@ message ClientFrame {
     // this as its first frame on the bind-mounted daemon socket.
     // Tag 50 is reserved permanently; do not renumber.
     SandboxControlHello sandbox_control_hello = 50;
+    // ---- v1.0/phase-3 (network policy management) ----
+    // Dispatch handlers ship in milestone N.7; in milestone N.1
+    // the daemon returns Error{code="bad_request"} for these tags
+    // so that the wire surface is stable while the runtime catches
+    // up.
+    GetNetworkPolicyForRecipeRequest get_network_policy_for_recipe = 60;
+    ListRecentNetworkEventsRequest list_recent_network_events = 61;
   }
 }
 
@@ -51,6 +60,9 @@ message ServerFrame {
     RevokeHandleResponse revoke_handle = 35;
     GetCredentialMetadataResponse get_credential_metadata = 36;
     SandboxControlReady sandbox_control_ready = 50;
+    // ---- v1.0/phase-3 (network policy management) ----
+    GetNetworkPolicyForRecipeResponse get_network_policy_for_recipe = 60;
+    ListRecentNetworkEventsResponse list_recent_network_events = 61;
     Error error = 100;
     Event event = 101;
   }
@@ -330,3 +342,55 @@ message SandboxControlHello {
 // `error` string slot is reserved by the absence of additional
 // fields here for v2.
 message SandboxControlReady {}
+
+// =============================================================================
+// v1.0/phase-3: network policy management RPCs
+// =============================================================================
+//
+// Two read-only inspection RPCs. Mutating policy (issuing a
+// NetworkPolicy capability) goes through the existing
+// IssueCapability/AttenuateCapability RPCs from Phase 2.
+//
+// Milestone N.1 lands these messages but the dispatch handlers
+// return `bad_request` until N.7.
+
+// Returns the NetworkPolicy that a recipe would launch a sandbox
+// with. Used by the management surface to preview what a recipe
+// would do before invoking it. Recipe-id resolution lives in the
+// recipe registry (phase-4); for now this RPC returns `not_found`.
+message GetNetworkPolicyForRecipeRequest {
+  string recipe_id = 1;
+}
+message GetNetworkPolicyForRecipeResponse {
+  solenoid.capabilities.v1.NetworkPolicyProto policy = 1;
+}
+
+// Lists recent egress events filtered by sandbox. `sandbox_id`
+// empty = all sandboxes the caller can see (capability-checked).
+// `after_event_id` pages forward from a previously-returned
+// event_id; empty = newest first.
+message ListRecentNetworkEventsRequest {
+  string sandbox_id = 1;
+  uint32 limit = 2;
+  string after_event_id = 3;
+}
+message ListRecentNetworkEventsResponse {
+  repeated NetworkEvent events = 1;
+}
+
+// Compact view of a network_connections row. Mirrors the columns of
+// the SQLite table.
+message NetworkEvent {
+  string event_id = 1;
+  string sandbox_id = 2;
+  string recipe_id = 3;
+  string destination_host = 4;
+  uint32 destination_port = 5;
+  string protocol = 6;                   // 'https' | 'http' | 'ssh' | 'tcp'
+  string decision = 7;                   // 'allowed' | 'denied'
+  string reason = 8;                     // empty when allowed
+  uint64 bytes_uploaded = 9;
+  uint64 bytes_downloaded = 10;
+  string started_at = 11;                // RFC 3339 'Z'
+  string ended_at = 12;                  // empty when in-flight
+}

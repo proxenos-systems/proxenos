@@ -8,7 +8,7 @@
 //! entries, WASI preopens) and the engine attenuation rules that
 //! Phase 2 introduced.
 
-use solenoid_capabilities::CredentialOperation;
+use solenoid_capabilities::{CredentialOperation, NetworkPolicy};
 use solenoid_types::{HandleId, WasmModuleId};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -130,10 +130,17 @@ pub enum EnvValue {
 
 /// Networking exposure for a native sandbox.
 ///
-/// `#[non_exhaustive]`: the orchestration layer (Phase 5) is
-/// expected to add a "DNS-only" mode. Reviewers should reject any
-/// new variant that widens defaults silently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `#[non_exhaustive]`: future modes (e.g. v2 mesh-bound) may
+/// extend. Reviewers should reject any new variant that widens
+/// defaults silently.
+///
+/// `Copy` was dropped in v1.0/phase-3 M.1 because [`DnsAllowList`]
+/// carries a `Vec`. Callers that previously passed `NetworkingMode`
+/// by value now pass by reference (matches the `Mount` / `EnvEntry`
+/// precedent in `solenoid-sandbox`).
+///
+/// [`DnsAllowList`]: NetworkingMode::DnsAllowList
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NetworkingMode {
     /// No network access from inside the sandbox.
@@ -146,6 +153,13 @@ pub enum NetworkingMode {
     /// capability to have been issued with the corresponding
     /// attenuation. Strongly discouraged.
     Host,
+    /// Mediated egress to declared destinations via the daemon-side
+    /// egress proxy (Linux UDS, macOS vsock). The carried
+    /// [`NetworkPolicy`] is the authoritative allow list; the proxy
+    /// re-checks the policy AND the authorizing
+    /// [`solenoid_capabilities::CapabilityGrant::NetworkPolicy`] on
+    /// every new connection. v1.0/phase-3.
+    DnsAllowList(NetworkPolicy),
 }
 
 /// WASI feature opt-ins for a [`SandboxKind::WasmInstance`](crate::SandboxKind::WasmInstance).

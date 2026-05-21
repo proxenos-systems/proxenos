@@ -152,12 +152,13 @@ pub fn termination_reason_from_str(s: &str) -> Option<TerminationReason> {
 // =============================================================================
 
 fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
+    let (networking_tag, policy) = networking_to_proto(&spec.networking);
     proto::SandboxSpecProto {
         kind_requested: kind_request_to_proto(spec.kind_requested) as i32,
         limits: Some(limits_to_proto(&spec.limits)),
         mounts: spec.mounts.iter().map(mount_to_proto).collect(),
         env: spec.env.iter().map(env_entry_to_proto).collect(),
-        networking: networking_to_proto(spec.networking) as i32,
+        networking: networking_tag as i32,
         wasm_module_id: spec
             .wasm_module
             .map(|id| id.0.to_string())
@@ -165,6 +166,7 @@ fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
         wasi_features: Some(features_to_proto(&spec.wasi_features)),
         label: spec.label.clone(),
         name_hint: spec.name_hint.clone(),
+        policy,
     }
 }
 
@@ -184,7 +186,7 @@ fn proto_to_spec(p: proto::SandboxSpecProto) -> Result<SandboxSpec, SandboxError
         .into_iter()
         .map(proto_to_env_entry)
         .collect::<Result<Vec<_>, _>>()?;
-    let networking = proto_to_networking(p.networking);
+    let networking = proto_to_networking(p.networking, p.policy)?;
     let wasm_module = if p.wasm_module_id.is_empty() {
         None
     } else {
@@ -268,22 +270,58 @@ fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
     }
 }
 
-fn networking_to_proto(n: NetworkingMode) -> proto::NetworkingModeProto {
+/// Encode the networking mode and (for `DnsAllowList`) the sidecar
+/// policy. The two pieces travel together on the wire — the enum
+/// tag lives in `SandboxSpecProto.networking` and the policy in
+/// `SandboxSpecProto.policy` (tag 10, added in v1.0/phase-3 M.1).
+fn networking_to_proto(
+    n: &NetworkingMode,
+) -> (
+    proto::NetworkingModeProto,
+    Option<solenoid_proto::capabilities::NetworkPolicyProto>,
+) {
     use proto::NetworkingModeProto as P;
     match n {
-        NetworkingMode::None => P::NetworkingModeNone,
-        NetworkingMode::DaemonOnly => P::NetworkingModeDaemonOnly,
-        NetworkingMode::Host => P::NetworkingModeHost,
+        NetworkingMode::None => (P::NetworkingModeNone, None),
+        NetworkingMode::DaemonOnly => (P::NetworkingModeDaemonOnly, None),
+        NetworkingMode::Host => (P::NetworkingModeHost, None),
+        NetworkingMode::DnsAllowList(policy) => (
+            P::NetworkingModeDnsAllowList,
+            Some(solenoid_capabilities::network_policy_to_proto(policy)),
+        ),
     }
 }
 
-fn proto_to_networking(i: i32) -> NetworkingMode {
+/// Decode the (mode, policy) pair. Rejects mismatches:
+/// - `DnsAllowList` without a sidecar policy.
+/// - Non-`DnsAllowList` with a sidecar policy present.
+///
+/// UNSPECIFIED + NONE both map to `NetworkingMode::None`, preserving
+/// the existing decode behavior for older callers.
+fn proto_to_networking(
+    i: i32,
+    policy: Option<solenoid_proto::capabilities::NetworkPolicyProto>,
+) -> Result<NetworkingMode, SandboxError> {
     use proto::NetworkingModeProto as P;
-    match P::try_from(i).unwrap_or(P::NetworkingModeUnspecified) {
-        P::NetworkingModeDaemonOnly => NetworkingMode::DaemonOnly,
-        P::NetworkingModeHost => NetworkingMode::Host,
+    let mode = P::try_from(i).unwrap_or(P::NetworkingModeUnspecified);
+    match mode {
+        P::NetworkingModeDnsAllowList => {
+            let policy = policy.ok_or_else(|| {
+                SandboxError::Backend(
+                    "NETWORKING_MODE_DNS_ALLOW_LIST decoded without sidecar policy".into(),
+                )
+            })?;
+            let policy = solenoid_capabilities::proto_to_network_policy(policy)
+                .map_err(|e| SandboxError::Backend(format!("decode NetworkPolicy: {e}")))?;
+            Ok(NetworkingMode::DnsAllowList(policy))
+        }
+        other if policy.is_some() => Err(SandboxError::Backend(format!(
+            "{other:?} decoded with unexpected sidecar policy"
+        ))),
+        P::NetworkingModeDaemonOnly => Ok(NetworkingMode::DaemonOnly),
+        P::NetworkingModeHost => Ok(NetworkingMode::Host),
         // UNSPECIFIED and NONE both decode to NetworkingMode::None.
-        _ => NetworkingMode::None,
+        P::NetworkingModeUnspecified | P::NetworkingModeNone => Ok(NetworkingMode::None),
     }
 }
 

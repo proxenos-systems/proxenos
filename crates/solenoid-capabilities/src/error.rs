@@ -25,6 +25,14 @@ pub enum CapabilityError {
     /// weaker than the parent.
     #[error("attenuation failed: child is not strictly weaker than parent")]
     AttenuationOverreach,
+    /// A constructor for a [`crate::policy::NetworkPolicy`],
+    /// [`crate::policy::AllowedDestination`], or
+    /// [`crate::policy::DnsHostPattern`] rejected its input as
+    /// malformed. The reason string is a static, append-only
+    /// discriminant; reviewers must not add new reason strings
+    /// without recording them in the test suite.
+    #[error("invalid network policy: {0}")]
+    InvalidNetworkPolicy(&'static str),
     /// No template exists with the requested id.
     #[error("template not found")]
     TemplateNotFound,

@@ -368,6 +368,29 @@ async fn run_dispatch(
                 )
                 .await?;
             }
+            // v1.0/phase-3 N.1: the wire shapes for the network
+            // policy management RPCs land here so the client can
+            // probe the daemon's wire surface, but dispatch handlers
+            // are deferred to milestone N.7. Returning bad_request
+            // is the documented v1.0/phase-3 M.1 placeholder.
+            Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(_)) => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "get_network_policy_for_recipe is not yet implemented (M.7)",
+                )
+                .await?;
+            }
+            Some(proto::client_frame::Body::ListRecentNetworkEvents(_)) => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "list_recent_network_events is not yet implemented (M.7)",
+                )
+                .await?;
+            }
             None => {
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
             }
@@ -494,6 +517,9 @@ async fn map_capability_error_to_wire(
             (error_codes::PERMISSION_DENIED, "not authorized".to_string())
         }
         CapabilityError::InvalidBinding(msg) => (error_codes::BAD_REQUEST, (*msg).to_string()),
+        CapabilityError::InvalidNetworkPolicy(msg) => {
+            (error_codes::BAD_REQUEST, (*msg).to_string())
+        }
         CapabilityError::GrantDecode(_)
         | CapabilityError::Storage(_)
         | CapabilityError::AuditWrite(_) => {

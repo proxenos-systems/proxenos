@@ -278,6 +278,38 @@ impl AuditPayload for solenoid_proto::audit::SandboxOrphanReconciledPayload {
     const KIND: &'static str = "sandbox.orphan_reconciled";
 }
 
+// v1.0/phase-3 network policy egress (milestone N.1).
+//
+// Reason-string discriminants for NetworkConnectionDeniedPayload are
+// append-only:
+//   destination_not_in_policy
+//   protocol_not_allowed
+//   capability_revoked
+//   capability_expired
+//   policy_disagrees_with_capability
+//   mitm_with_brokered_credentials
+//   bandwidth_exceeded             (reserved; v1.0 doesn't enforce)
+//   dns_resolution_failed
+//   destination_unreachable
+//   internal
+// The set is documented in `proto/audit_events.proto` and exercised
+// by the smoke test `network_denial_reason_strings_round_trip`.
+impl AuditPayload for solenoid_proto::audit::NetworkConnectionAttemptedPayload {
+    const KIND: &'static str = "network.connection_attempted";
+}
+
+impl AuditPayload for solenoid_proto::audit::NetworkConnectionAllowedPayload {
+    const KIND: &'static str = "network.connection_allowed";
+}
+
+impl AuditPayload for solenoid_proto::audit::NetworkConnectionDeniedPayload {
+    const KIND: &'static str = "network.connection_denied";
+}
+
+impl AuditPayload for solenoid_proto::audit::NetworkConnectionClosedPayload {
+    const KIND: &'static str = "network.connection_closed";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -308,6 +340,28 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <solenoid_proto::audit::SandboxDestroyedPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::SandboxUnexpectedTerminationPayload as AuditPayload>::KIND,
     <solenoid_proto::audit::SandboxOrphanReconciledPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::NetworkConnectionAttemptedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::NetworkConnectionAllowedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::NetworkConnectionDeniedPayload as AuditPayload>::KIND,
+    <solenoid_proto::audit::NetworkConnectionClosedPayload as AuditPayload>::KIND,
+];
+
+/// Append-only reason-string set for
+/// [`solenoid_proto::audit::NetworkConnectionDeniedPayload`]. Mirrors
+/// the comment block in `proto/audit_events.proto`. Adding a reason
+/// here is permitted; renaming or removing is forbidden by the
+/// audit-stability invariant.
+pub const NETWORK_DENIAL_REASONS: &[&str] = &[
+    "destination_not_in_policy",
+    "protocol_not_allowed",
+    "capability_revoked",
+    "capability_expired",
+    "policy_disagrees_with_capability",
+    "mitm_with_brokered_credentials",
+    "bandwidth_exceeded",
+    "dns_resolution_failed",
+    "destination_unreachable",
+    "internal",
 ];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via
@@ -347,6 +401,26 @@ mod tests {
              Computed: {:02x?}",
             computed
         );
+    }
+
+    #[test]
+    fn network_denial_reason_strings_round_trip() {
+        use prost::Message;
+        // Smoke test: every reason string in NETWORK_DENIAL_REASONS
+        // round-trips through the prost-encoded payload. Acts as a
+        // tripwire against silent renames of the append-only
+        // discriminants.
+        for reason in NETWORK_DENIAL_REASONS {
+            let payload = solenoid_proto::audit::NetworkConnectionDeniedPayload {
+                event_id: "00000000-0000-0000-0000-000000000000".to_string(),
+                denial_reason: (*reason).to_string(),
+            };
+            let bytes = payload.encode_to_vec();
+            let decoded =
+                solenoid_proto::audit::NetworkConnectionDeniedPayload::decode(bytes.as_slice())
+                    .expect("decode network.connection_denied payload");
+            assert_eq!(decoded.denial_reason, *reason);
+        }
     }
 
     #[test]

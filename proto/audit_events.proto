@@ -222,3 +222,67 @@ message SandboxOrphanReconciledPayload {
   string sandbox_id = 1;
   string reason = 2;                     // 'pid_dead' (4.4) | 'daemon_restart' (4.5c, macOS — AVF VMs don't survive daemon restart) | 'metadata_inconsistent' (4.7) | 'backend_unreachable' (4.7)
 }
+
+// =============================================================================
+// v1.0/phase-3 — Network policy egress
+// =============================================================================
+//
+// Four kinds covering the lifecycle of a single sandbox-egress
+// connection. `event_id` is a UUIDv4 generated at the
+// network.connection_attempted moment and carried through every
+// subsequent event for that connection so they can be correlated.
+
+// AUDITED: kind = "network.connection_attempted"
+// Emitted when the daemon-side egress proxy accepts a new connection
+// from a sandbox. The proxy reads the destination from the first
+// CONNECT request line (HTTPS) or Host: header (HTTP) or
+// SO_ORIGINAL_DST (raw TCP / SSH) before the policy check.
+message NetworkConnectionAttemptedPayload {
+  string sandbox_id = 1;
+  string recipe_id = 2;                  // empty if the sandbox didn't come from a recipe
+  string destination_host = 3;
+  uint32 destination_port = 4;
+  string protocol = 5;                   // 'https' | 'http' | 'ssh' | 'tcp'
+  string event_id = 6;                   // UUIDv4 carried across the connection's lifecycle
+}
+
+// AUDITED: kind = "network.connection_allowed"
+// Emitted after the proxy verifies the destination is in the policy
+// AND the NetworkPolicy capability is still valid (per-connection
+// re-check; no caching in v1.0).
+message NetworkConnectionAllowedPayload {
+  string event_id = 1;
+  string policy_capability_id = 2;       // capability that authorized the connection
+}
+
+// AUDITED: kind = "network.connection_denied"
+// Emitted when the proxy rejects the connection. The reason
+// discriminant strings are append-only:
+//   destination_not_in_policy
+//   protocol_not_allowed
+//   capability_revoked
+//   capability_expired
+//   policy_disagrees_with_capability
+//   mitm_with_brokered_credentials
+//   bandwidth_exceeded            (reserved; v1.0 doesn't enforce)
+//   dns_resolution_failed
+//   destination_unreachable
+//   internal
+message NetworkConnectionDeniedPayload {
+  string event_id = 1;
+  string denial_reason = 2;
+}
+
+// AUDITED: kind = "network.connection_closed"
+// Emitted on clean or error close. Byte counters reflect bytes that
+// crossed the proxy's bidirectional copy loop (not on-wire bytes
+// after TLS framing, since the proxy doesn't terminate TLS by
+// default). `duration_ms` measures from the
+// network.connection_attempted moment.
+message NetworkConnectionClosedPayload {
+  string event_id = 1;
+  uint64 bytes_uploaded = 2;
+  uint64 bytes_downloaded = 3;
+  uint64 duration_ms = 4;
+  bool clean_close = 5;
+}

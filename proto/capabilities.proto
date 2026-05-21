@@ -50,6 +50,9 @@ message CapabilityGrantProto {
     MemoryNamespaceGrant memory_read = 19;
     MemoryNamespaceGrant memory_write = 20;
     MemoryNamespaceGrant memory_attest = 21;
+
+    // ---- v1.0/phase-3 (network policy framework) ----
+    NetworkPolicyGrant network_policy = 22;
   }
 }
 
@@ -114,4 +117,58 @@ message A2ATaskGrant {
 
 message MemoryNamespaceGrant {
   string namespace_prefix = 1;
+}
+
+// =============================================================================
+// v1.0/phase-3 — Network policy
+// =============================================================================
+
+// Authority to launch a sandbox with the given network policy. The
+// resulting sandbox's NetworkingMode::DnsAllowList(policy) must be
+// at-most-as-permissive-as the grant's policy. The proxy re-checks
+// this grant on every connection (no caching in v1.0).
+message NetworkPolicyGrant {
+  NetworkPolicyProto policy = 1;
+}
+
+// The declarative egress policy carried inside
+// NetworkingMode::DnsAllowList and inside NetworkPolicyGrant. Single
+// source of truth: sandbox.proto and audit/ipc surfaces import this
+// message. Tag numbers are append-only.
+message NetworkPolicyProto {
+  repeated AllowedDestinationProto allowed_destinations = 1;
+  bool allow_http = 2;
+  bool mitm_enabled = 3;
+  // 0 = unset (proto3 default). Maps to Rust `Option::<u64>::None`.
+  // A construction-time validator rejects `Some(0)` to avoid the
+  // collision between "no cap" and "block all bandwidth".
+  uint64 bandwidth_cap_bps = 4;
+  // Reserved for future bandwidth burst params, MITM options,
+  // per-direction caps. Adding a field here is append-only.
+  reserved 5 to 9;
+}
+
+message AllowedDestinationProto {
+  oneof host_pattern {
+    // Fully-qualified hostname; case-normalized at construction.
+    string exact = 1;
+    // The bare suffix domain. Matches any subdomain of the value but
+    // NOT the apex (e.g. subdomain_glob "github.com" matches
+    // "api.github.com" but NOT "github.com" itself). Declare both
+    // forms if both are needed.
+    string subdomain_glob = 2;
+  }
+  // Empty = default port for scheme (443 HTTPS, 80 HTTP if allow_http,
+  // 22 SSH). Non-empty must be an explicit list; no ranges in v1.0.
+  repeated uint32 ports = 3;
+  repeated ProtocolProto protocols = 4;
+}
+
+enum ProtocolProto {
+  PROTOCOL_UNSPECIFIED = 0;  // proto3 default; rejected on decode
+  PROTOCOL_HTTPS = 1;
+  PROTOCOL_HTTP = 2;
+  PROTOCOL_SSH = 3;
+  // Generic TCP passthrough — used for ssh tunnels and similar.
+  PROTOCOL_TCP = 4;
 }

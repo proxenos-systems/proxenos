@@ -102,6 +102,10 @@ pub use spec::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
     WasiFeatures,
 };
+// Re-exports for callers constructing `NetworkingMode::DnsAllowList`
+// so they don't need a separate `use solenoid_capabilities::...`.
+// Authoritative definitions live in `solenoid-capabilities`.
+pub use solenoid_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 pub use store::SandboxStore;
 pub use supervisor::{SandboxControlHello, SandboxSupervisor};
 pub use wasm::{DaemonBridge, InstanceHandle, RuntimeCapabilities, WasmError, WasmRuntime};

@@ -8,7 +8,8 @@
 use proptest::collection::vec;
 use proptest::prelude::*;
 use solenoid_capabilities::{
-    Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, PathGlob,
+    AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation, DnsHostPattern,
+    HostPattern, HttpMethodSet, NetworkPolicy, PathGlob, Protocol,
 };
 use solenoid_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -454,6 +455,22 @@ fn anchor_set() -> Vec<CapabilityGrant> {
         CapabilityGrant::MemoryAttest {
             namespace_prefix: "user".into(),
         },
+        CapabilityGrant::NetworkPolicy(
+            NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("api.github.com").unwrap(),
+                        vec![443],
+                        vec![Protocol::Https],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap(),
+        ),
     ]
 }
 
@@ -514,5 +531,177 @@ proptest! {
         prop_assert!(a.is_at_most_as_permissive_as(&b));
         prop_assert!(b.is_at_most_as_permissive_as(&c));
         prop_assert!(a.is_at_most_as_permissive_as(&c));
+    }
+}
+
+// =============================================================================
+// NetworkPolicy lattice (v1.0/phase-3 N.1)
+// =============================================================================
+
+fn dns_host_strategy() -> impl Strategy<Value = DnsHostPattern> {
+    // Small fixed alphabet so the search space is tractable while
+    // still covering the apex-vs-glob asymmetry and unrelated-host
+    // non-comparability.
+    prop_oneof![
+        Just(DnsHostPattern::parse("github.com").unwrap()),
+        Just(DnsHostPattern::parse("api.github.com").unwrap()),
+        Just(DnsHostPattern::parse("raw.githubusercontent.com").unwrap()),
+        Just(DnsHostPattern::parse("gitlab.com").unwrap()),
+        Just(DnsHostPattern::parse("api.openai.com").unwrap()),
+        Just(DnsHostPattern::parse("*.github.com").unwrap()),
+        Just(DnsHostPattern::parse("*.openai.com").unwrap()),
+    ]
+}
+
+fn protocol_strategy() -> impl Strategy<Value = Protocol> {
+    prop_oneof![
+        Just(Protocol::Https),
+        Just(Protocol::Http),
+        Just(Protocol::Ssh),
+        Just(Protocol::Tcp),
+    ]
+}
+
+fn protocol_key(p: Protocol) -> u8 {
+    // Stable ordering for sort/dedup. Protocol is `non_exhaustive`,
+    // so future variants get a new key; the wildcard arm is the
+    // tripwire for "did we update this when adding a variant?".
+    match p {
+        Protocol::Https => 0,
+        Protocol::Http => 1,
+        Protocol::Ssh => 2,
+        Protocol::Tcp => 3,
+        _ => 99,
+    }
+}
+
+fn protocols_strategy() -> impl Strategy<Value = Vec<Protocol>> {
+    // 1-4 protocols. Duplicates would be fine semantically (subset
+    // checks use `contains`) but dedup is friendlier to read.
+    vec(protocol_strategy(), 1..5).prop_map(|mut v| {
+        v.sort_by_key(|p| protocol_key(*p));
+        v.dedup();
+        v
+    })
+}
+
+fn ports_strategy() -> impl Strategy<Value = Vec<u16>> {
+    // Empty (= scheme default) is the common case; otherwise 1-3
+    // ports from a small set.
+    prop_oneof![
+        Just(Vec::<u16>::new()),
+        vec(
+            prop_oneof![Just(443u16), Just(80), Just(22), Just(8443)],
+            1..4,
+        )
+        .prop_map(|mut v| {
+            v.sort();
+            v.dedup();
+            v
+        }),
+    ]
+}
+
+fn destination_strategy() -> impl Strategy<Value = AllowedDestination> {
+    (dns_host_strategy(), ports_strategy(), protocols_strategy()).prop_map(|(h, p, pr)| {
+        AllowedDestination::new(h, p, pr).expect("destination from strategy is valid")
+    })
+}
+
+fn policy_strategy() -> impl Strategy<Value = NetworkPolicy> {
+    (
+        vec(destination_strategy(), 1..4),
+        any::<bool>(),
+        any::<bool>(),
+        // bandwidth: None or Some(n) where n > 0. Use a small-ish
+        // range so cap ordering is exercised on both sides.
+        prop_oneof![Just(None), (1u64..=10_000_000u64).prop_map(Some)],
+    )
+        .prop_map(|(d, allow_http, mitm_enabled, bw)| {
+            NetworkPolicy::new(d, allow_http, mitm_enabled, bw)
+                .expect("policy from strategy is valid")
+        })
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// Reflexivity: every policy generated is ≤ itself.
+    #[test]
+    fn network_policy_reflexive(p in policy_strategy()) {
+        let g = CapabilityGrant::NetworkPolicy(p);
+        prop_assert!(g.is_at_most_as_permissive_as(&g));
+    }
+
+    /// Narrowing: a policy that strictly removes a destination is
+    /// still ≤ the wider parent. Construct child = parent minus one
+    /// destination (preserving at least one entry); assert subset.
+    #[test]
+    fn network_policy_narrowing_drops_destination(
+        parent in policy_strategy().prop_filter(
+            "needs at least 2 destinations to drop one",
+            |p| p.allowed_destinations.len() >= 2,
+        ),
+        drop_idx in any::<u8>(),
+    ) {
+        let drop = (drop_idx as usize) % parent.allowed_destinations.len();
+        let mut child_dests = parent.allowed_destinations.clone();
+        child_dests.remove(drop);
+        let child = NetworkPolicy::new(
+            child_dests,
+            parent.allow_http,
+            parent.mitm_enabled,
+            parent.bandwidth_cap_bps,
+        ).unwrap();
+        let cp = CapabilityGrant::NetworkPolicy(parent);
+        let cc = CapabilityGrant::NetworkPolicy(child);
+        prop_assert!(cc.is_at_most_as_permissive_as(&cp));
+    }
+
+    /// Widening rejection: adding a brand-new destination that the
+    /// parent doesn't subsume rejects the subset relation.
+    #[test]
+    fn network_policy_widening_rejected(parent in policy_strategy()) {
+        // Pick an "obviously unrelated" destination — the parent
+        // strategy doesn't generate `example.invalid`.
+        let widened_dest = AllowedDestination::new(
+            DnsHostPattern::parse("example.invalid").unwrap(),
+            vec![443],
+            vec![Protocol::Https],
+        ).unwrap();
+
+        // If the parent already happens to allow this destination
+        // (it shouldn't given the strategy alphabet), the property is
+        // vacuously satisfied — skip.
+        let already_subsumes = parent.allowed_destinations.iter().any(|d| {
+            // Reuse the AllowedDestination subset semantics via
+            // policy-level subset on a one-element child.
+            let child = NetworkPolicy::new(
+                vec![widened_dest.clone()],
+                parent.allow_http,
+                parent.mitm_enabled,
+                parent.bandwidth_cap_bps,
+            ).unwrap();
+            let one_parent = NetworkPolicy::new(
+                vec![d.clone()],
+                parent.allow_http,
+                parent.mitm_enabled,
+                parent.bandwidth_cap_bps,
+            ).unwrap();
+            child.is_subset_of(&one_parent)
+        });
+        prop_assume!(!already_subsumes);
+
+        let mut child_dests = parent.allowed_destinations.clone();
+        child_dests.push(widened_dest);
+        let child = NetworkPolicy::new(
+            child_dests,
+            parent.allow_http,
+            parent.mitm_enabled,
+            parent.bandwidth_cap_bps,
+        ).unwrap();
+        let cp = CapabilityGrant::NetworkPolicy(parent);
+        let cc = CapabilityGrant::NetworkPolicy(child);
+        prop_assert!(!cc.is_at_most_as_permissive_as(&cp));
     }
 }
