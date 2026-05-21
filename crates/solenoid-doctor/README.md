@@ -58,4 +58,4 @@ Walk through the [Phase 3 verification sequence][verify] to
 confirm the doctor + clean-test paths work end-to-end on your
 machine. The whole sequence runs in under 10 seconds.
 
-[verify]: ../../docs/phase-3-credential-broker.md
+[verify]: ../../docs/foundation/phase-3-credential-broker.md

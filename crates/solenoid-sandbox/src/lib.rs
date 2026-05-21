@@ -8,7 +8,7 @@
 //! launches a VM, or instantiates a WASM module — those land in 4.4
 //! (Linux native), 4.5 (macOS VM), 4.6 (Wasmtime), and 4.7 (registry
 //! composition). The shapes here are normative per
-//! `docs/phase-4-sandboxing-substrate.md`.
+//! `docs/foundation/phase-4-sandboxing-substrate.md`.
 //!
 //! # Crate layout
 //!

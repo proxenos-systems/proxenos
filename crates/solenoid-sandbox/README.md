@@ -18,7 +18,7 @@ architecture deep-dive lands in milestone 4.10 at
 `docs/architecture/sandboxing.md`.
 
 The PRD is the normative spec:
-[`docs/phase-4-sandboxing-substrate.md`](../../docs/phase-4-sandboxing-substrate.md).
+[`docs/foundation/phase-4-sandboxing-substrate.md`](../../docs/foundation/phase-4-sandboxing-substrate.md).
 
 ## What lives here
 
@@ -101,7 +101,7 @@ its own right.
 ## Reviewer rules
 
 1. **PRD-normative type shapes.** Field names, enum variants, and
-   trait method signatures match `docs/phase-4-sandboxing-substrate.md`
+   trait method signatures match `docs/foundation/phase-4-sandboxing-substrate.md`
    verbatim. PRs renaming or reshaping a public type must cite a
    PRD amendment.
 2. **`#[non_exhaustive]` discipline.** Every public enum that may

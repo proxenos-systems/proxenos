@@ -3,7 +3,7 @@
 //! for a new sandbox.
 //!
 //! All shapes are normative per
-//! `docs/phase-4-sandboxing-substrate.md`. Field semantics map
+//! `docs/foundation/phase-4-sandboxing-substrate.md`. Field semantics map
 //! directly to backend primitives (cgroup v2 limits, OCI mount
 //! entries, WASI preopens) and the engine attenuation rules that
 //! Phase 2 introduced.

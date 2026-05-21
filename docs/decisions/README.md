@@ -1,0 +1,43 @@
+# docs/decisions/
+
+Architectural Decision Records (ADRs). Each ADR captures a specific decision and the reasoning behind it.
+
+## Format
+
+Each ADR is a markdown file named `NNNN-<short-slug>.md` where `NNNN` is a zero-padded sequence number (`0001`, `0002`, etc.). The slug is a few words describing the decision.
+
+Standard sections:
+- **Status:** `Proposed | Accepted | Superseded | Deprecated`
+- **Date:** when the decision was made
+- **Context:** what problem we're solving
+- **Decision:** what we decided
+- **Consequences:** what follows from this decision
+- **Alternatives considered:** what else we looked at and why we rejected it
+- **Related / Supersedes / Superseded by:** pointers to related ADRs and amendments
+
+## ADRs vs. amendments vs. PRDs
+
+- **ADRs** are tactical: a single decision with a clear rationale.
+- **Amendments** (`docs/architecture/amendments/`) are strategic: they refine the principles that govern the system.
+- **PRDs** (`docs/prds/` and `docs/foundation/`) are constructive: they specify what to build.
+
+When the same change touches all three, write the ADR first (decision + rationale), then update the principles via amendment if needed, then update affected PRDs.
+
+## Index
+
+| # | Title | Status |
+|---|---|---|
+| [0001](./0001-language-rust.md) | Language choice: Rust | Accepted |
+| [0002](./0002-no-local-tcp-boundary.md) | No local TCP boundary, ever | Accepted |
+| [0003](./0003-inference-backends.md) | Inference backend selection: oMLX, Lemonade, vLLM | Accepted |
+| [0004](./0004-v1-product-pivot-fleet-orchestration.md) | v1 product pivot: fleet orchestration | Accepted |
+| [0005](./0005-defer-mesh-to-v2.md) | Defer mesh to v2 (v1 single-machine) | Accepted |
+| [0006](./0006-platform-with-sandboxed-harnesses.md) | Platform with sandboxed harnesses; agent-OS as continuous evolution | Accepted |
+
+ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
+
+## Numbering policy
+
+ADR numbers are append-only; once assigned, an ADR's number doesn't change. Superseded ADRs keep their original number with the status header updated to `Superseded` and a `Superseded by:` pointer.
+
+A future ADR-0007 may emerge from v1.0/phase-4 (harness recipes) to document the Service-style harness exposure exception to ADR-0002 — that ADR will be authored during the phase-4 design milestone if the exception is accepted.

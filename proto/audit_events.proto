@@ -144,7 +144,7 @@ message HandleUseDeniedPayload {
 //
 // 9 of the 10 Phase-4 sandbox kinds land here. `sandbox.connection_attributed`
 // is deferred to milestone 4.8 alongside the IPC session-attribution wiring.
-// See `docs/phase-4-sandboxing-substrate.md` "Audit events (Phase 4)" for the
+// See `docs/foundation/phase-4-sandboxing-substrate.md` "Audit events (Phase 4)" for the
 // PRD's normative table.
 //
 // Reason strings used in `*_failed` payloads are append-only — a downstream

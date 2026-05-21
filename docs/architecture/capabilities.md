@@ -293,7 +293,7 @@ dollar cap, time window, allowed-callers). Phase 3 will refine
 - **Tests**: `crates/solenoid-capabilities/tests/`,
   `crates/solenoid-daemon/tests/capabilities_e2e.rs`,
   `crates/solenoid-kernel/tests/handshake.rs`.
-- **PRDs**: `docs/phase-2-capability-system.md` (normative),
+- **PRDs**: `docs/foundation/phase-2-capability-system.md` (normative),
   `docs/phase-2-capability-amendment.md` (informs Phase 3+).
 - **Per-crate README**: `crates/solenoid-capabilities/README.md`.
 

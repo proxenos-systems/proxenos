@@ -60,7 +60,7 @@ re-verify the audit chain in the post-shutdown state directory.
 
 ## Specs
 
-- `docs/phase-1-identity-and-foundation.md` — normative PRD.
+- `docs/foundation/phase-1-identity-and-foundation.md` — normative PRD.
 - `docs/architecture/identity.md` — cross-crate identity architecture.
 - `proto/ipc.proto`, `proto/audit_events.proto` — wire schemas.
 

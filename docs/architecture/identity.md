@@ -189,6 +189,6 @@ Phase 1:
 - **Schema**: `crates/solenoid-store/migrations/0001_*.sql`,
   `crates/solenoid-store/migrations/0002_*.sql`.
 - **Wire**: `proto/ipc.proto`, `proto/audit_events.proto`.
-- **PRD**: `docs/phase-1-identity-and-foundation.md` (normative).
+- **PRD**: `docs/foundation/phase-1-identity-and-foundation.md` (normative).
 - **Per-crate READMEs**: `crates/solenoid-daemon/README.md`,
   `crates/solenoid-identity/README.md`.

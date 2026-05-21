@@ -1,0 +1,40 @@
+# docs/prds/
+
+Product PRDs for the platform's release tracks.
+
+## Structure
+
+```
+prds/
+├── README.md            (this file)
+├── v1.0/                v1.0 single-machine platform
+│   ├── README.md        v1.0 phase plan + dependency graph
+│   └── phase-N-*.md     per-phase PRDs (lands as each is written)
+├── v1.1/                v1.1 Lemonade backend addition (forthcoming)
+├── v1.2/                v1.2 vLLM backend addition (forthcoming)
+└── v2.0/                v2.0 mesh + paid tiers (forthcoming)
+```
+
+## How this relates to `docs/foundation/`
+
+`docs/foundation/` contains per-phase PRDs and summaries for the **shipped substrate** (code Phases 1–4.5e: identity, capabilities, credentials, sandboxing). Those PRDs describe what was built and the normative invariants.
+
+`docs/prds/` contains per-phase PRDs for **product work built on top of the substrate**. The boundary is: anything that consumes the foundation as a dependency rather than extending it.
+
+The split exists because foundation PRDs are stable (they describe shipped behavior) while product PRDs are forward-looking (they describe what to build next). Treating them as separate makes navigation easier and reduces the temptation to retrofit foundation PRDs as product specs.
+
+## How this relates to `docs/architecture/`
+
+`docs/architecture/principles.md` and `docs/architecture/amendments/*.md` define the system's structural commitments at the principle level. Product PRDs *implement* those commitments; they don't redefine them. If a PRD finds itself adding a new principle or modifying an existing one, that's a sign the PRD should pause and an amendment should land first.
+
+## Order of consumption
+
+When reading a v1.0 phase PRD, the recommended prior-context loadout:
+
+1. The phase's parent README (`docs/prds/v1.0/README.md`) for the dependency graph.
+2. `docs/architecture/principles.md` and any amendments that the phase explicitly references.
+3. Relevant `docs/decisions/*.md` ADRs.
+4. The relevant `docs/foundation/phase-N-*.md` PRDs for any substrate the phase consumes.
+5. The phase PRD itself.
+
+This is the order CLAUDE.md should also imply, and the order in which most cross-references will compose well.

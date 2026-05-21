@@ -1,0 +1,162 @@
+# v1.0 — Single-machine platform phase plan
+
+> **Status:** Active.
+> **Related:** [decisions/0004-v1-product-pivot-fleet-orchestration.md](../../decisions/0004-v1-product-pivot-fleet-orchestration.md), [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md), [decisions/0006-platform-with-sandboxed-harnesses.md](../../decisions/0006-platform-with-sandboxed-harnesses.md), [architecture/amendments/03-fleet-product-v1.md](../../architecture/amendments/03-fleet-product-v1.md), [architecture/amendments/06-platform-with-sandboxed-harnesses.md](../../architecture/amendments/06-platform-with-sandboxed-harnesses.md)
+
+The v1.0 product is the single-machine, free, capability-gated platform for agentic harnesses described in [ADR-0006](../../decisions/0006-platform-with-sandboxed-harnesses.md). v1.0 is built on the foundation that shipped in code Phases 1–4.5e (see [`docs/foundation/`](../../foundation/)).
+
+This README is the canonical phase plan for v1.0. The fleet README in the prior docs workspace was a staging document; this is the in-repo source of truth going forward.
+
+## Phase plan
+
+```
+            ┌─────────────────────────────────────┐
+            │ foundation/phase-1..4.5e (shipped)   │
+            └───────────────────┬─────────────────┘
+                                │
+            ┌───────────────────┴─────────────────┐
+            │ foundation close-out (4.7-4.10)      │
+            │  prerequisite; 4.6 Wasmtime deferred │
+            └───────────────────┬─────────────────┘
+                                │
+        ┌───────────────────────┼───────────────────────┐
+        │                       │                       │
+        ▼                       ▼                       ▼
+  ┌───────────────┐     ┌───────────────┐     ┌───────────────┐
+  │ v1.0/phase-1   │     │ v1.0/phase-2   │     │ v1.0/phase-3   │
+  │ pool registry  │     │ oMLX backend   │     │ network policy │
+  │ (single-mach.) │     │ adapter        │     │ framework      │
+  └───────┬───────┘     └───────┬───────┘     └───────┬───────┘
+          │                     │                     │
+          └─────────────────────┼─────────────────────┘
+                                │
+            ┌───────────────────┴─────────────────┐
+            │ v1.0/phase-4 harness recipes +       │
+            │ macOS guest image extensions         │
+            │ (depends on phase-3)                 │
+            └───────────────────┬─────────────────┘
+                                │
+            ┌───────────────────┴─────────────────┐
+            │ v1.0/phase-5 hosted-provider         │
+            │ adapters (Anthropic, OpenAI, etc.)   │
+            └───────────────────┬─────────────────┘
+                                │
+            ┌───────────────────┴─────────────────┐
+            │ v1.0/phase-6 routing engine + policy │
+            │ (depends on phases 1, 2, 4, 5)       │
+            └───────────────────┬─────────────────┘
+                                │
+            ┌───────────────────┴─────────────────┐
+            │ v1.0/phase-7 unified OpenAI-          │
+            │ compatible endpoint                   │
+            └───────────────────┬─────────────────┘
+                                │
+            ┌───────────────────┴─────────────────┐
+            │ v1.0/phase-8 Mac control plane app   │
+            │ + signed/notarized DMG distribution  │
+            └─────────────────────────────────────┘
+```
+
+Phases 1, 2, and 3 can run in parallel after foundation close-out lands. Phase 4 depends on phase-3. Phase 5 depends on the capability framework (already shipped) but not on phases 1-4. Phase 6 depends on phases 1, 2, 4, and 5. Phase 7 depends on phase 6. Phase 8 can be sketched in parallel with 6-7 but cannot ship until they exist.
+
+## Phase sketches
+
+### foundation close-out (prerequisite)
+
+Per [`docs/foundation/phase-4-summary.md`](../../foundation/phase-4-summary.md): the substrate is shipped through 4.5e and needs 4.7 (registry composition), 4.8 (IPC RPCs for sandbox management), 4.9 (e2e demo), and 4.10 (docs pass) to close. **4.6 (Wasmtime backend) is recommended for deferral to v1.x or v3+** because the v1.0 platform-with-sandboxed-harnesses framing makes WASM execution less urgent — harnesses run in native containers/VMs, not WASM. This close-out unblocks the v1.0 product phases.
+
+### v1.0/phase-1 — Pool registry (single-machine)
+
+The data structure that drives routing. A pool descriptor is `(host × model × backend)` per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md) and [Amendment 02](../../architecture/amendments/02-inference-backends.md), with attributes for cost vector, sovereignty class, batch behavior, concurrency profile, effective throughput, acceleration features, endpoint URL, endpoint concurrency limit, and trust-class isolation. In v1.0, all pools have `host = local`; the multi-host generalization arrives at v2.0 mesh. Registry is durable (SQLite migration `0003`) and observable in the Mac app. Capability-gated via a new `PoolManage` grant for the management surface; the registry's *read* surface (which the routing engine consumes) is internal.
+
+### v1.0/phase-2 — oMLX backend adapter
+
+The first backend adapter, implementing the OpenAI-compatible-adapter pattern from [Amendment 02](../../architecture/amendments/02-inference-backends.md). Discovers a running oMLX instance via its OpenAI-compatible endpoint, queries `/v1/models`, runs a calibration prompt for effective-throughput measurement, populates pool descriptors, health-checks periodically, forwards inference requests. Includes documentation on installing and configuring oMLX as a v1.0 prerequisite for users. Lemonade (`v1.1/phase-1`) and vLLM (`v1.2/phase-1`) ship as additional crates with the same shape.
+
+### v1.0/phase-3 — Network policy framework
+
+The substrate that v1.0/phase-4 (harness recipes) depends on for any harness needing more than `NetworkingMode::DaemonOnly`. Scope:
+
+- `NetworkingMode::DnsAllowList(Vec<String>)` variant on `SandboxSpec`.
+- Seccomp profile changes to allow DNS resolution but not arbitrary network.
+- Outbound HTTPS handling: CONNECT-proxy or transparent-MITM decision (PRD investigates both).
+- Per-connection audit attribution (sandbox ID, recipe ID, destination).
+- New `NetworkPolicy` capability grant gating recipe-declared egress.
+- Updates to the Linux backend (libcontainer networking) and macOS AVF backend (vsock-mediated egress).
+
+This phase is genuinely complex enough to warrant its own PRD rather than being folded into phase-4. See `docs/prds/v1.0/phase-3-network-policy.md` (forthcoming) for the full spec.
+
+### v1.0/phase-4 — Harness recipes + macOS guest image extensions
+
+The harness integration story. Three pieces:
+
+1. **Recipe data model.** A `HarnessRecipe` declares: harness name and version, binary or invocation, network policy (from phase-3), mount set (project directory, work directory), credential handles to issue at sandbox-create, sandbox lifetime hint (`Session` vs `OneShot`), OpenAI-compatible endpoint configuration. Recipes persisted in SQLite, registered by user action or shipped as v1.0 defaults.
+2. **Three first-class recipes:** Claude Code, OpenCode, Open WebUI. Each pinned to a tested version; CI runs an integration test matrix per recipe per release; bugs treated as P0.
+3. **Guest image extensions.** Base image (`assets/base-image/Containerfile`) and macOS guest image (`assets/macos-guest/Containerfile`) extended to include Node.js (the runtime all three first-class harnesses depend on) and supporting userland. Multi-stage builds keep production image lean. Base image stays under PRD's 200MB ceiling.
+
+Capability-gated via a new `HarnessRun { recipe_patterns }` grant that the dispatch layer checks before invoking `SandboxRegistry::create`. See `docs/prds/v1.0/phase-4-harness-recipes.md` (forthcoming) for the full spec.
+
+### v1.0/phase-5 — Hosted-provider adapters
+
+Per-provider adapters for hosted LLM providers per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): `solenoid-adapter-anthropic`, `solenoid-adapter-openai`, plus the OpenAI-compatible-aggregator adapter that fronts Google/Cerebras/Groq/Together/OpenRouter. Each consumes credentials from the foundation/phase-3 broker via a new `LlmInference { providers, model_classes }` capability grant and the existing `CredentialUse { credential_ids, operations }` grant chain. Pool descriptors for hosted providers populated from provider-published model lists and cost data. Enables v1.0's "unified local + hosted routing" value proposition.
+
+### v1.0/phase-6 — Routing engine + policy
+
+The decision layer. Given an inbound request and current pool registry state, pick a target pool. Routing dimensions per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): capability class, prefill/decode ratio, latency requirement, cost ceiling, current load. Policy table user-configurable in the Mac app; v1.0 ships defaults: prefer-local, prefer-fastest, prefer-cheapest, prefer-largest-model, route-hosted-only-when-flagged. Fallback chains explicit per-policy. Decisions audited with full requestor attribution ([Principle 14](../../architecture/principles.md)).
+
+### v1.0/phase-7 — Unified OpenAI-compatible endpoint
+
+The harness-facing interface. The daemon exposes `http://<canonical>/v1/{chat/completions,embeddings,models}` for any OpenAI-compatible harness. Inside a v1.0 sandbox, the canonical name is resolvable via the daemon socket bind-mount (likely a `daemon.solenoid.local` alias or similar). Outside a sandbox (for non-sandboxed-harness users who opt in), the endpoint is `http://127.0.0.1:<port>/v1`. Requests annotated with requestor, routed via phase-6 engine, streamed back with normal OpenAI streaming semantics.
+
+### v1.0/phase-8 — Mac control plane app + distribution
+
+The flagship UX surface. Native macOS app (SwiftUI). Surfaces:
+
+- **Onboarding** — install, optionally configure oMLX or hosted providers, configure a harness recipe, first request — under 10 minutes for a user with oMLX already installed.
+- **Credential management** — enroll, rotate, revoke; per-credential capability/handle visibility; audit of recent uses.
+- **Routing policy configuration** — visual policy editor; live preview of routing decisions for sample requests.
+- **Pool overview** — model availability, current load, effective throughput, last-used timestamps; per-host status (single host in v1.0).
+- **Harness recipes** — enrolled recipes, edit/disable/run; per-recipe sandbox status; one-click "Run Claude Code in sandbox" launcher; per-recipe audit view.
+- **Audit/telemetry view** — chronological view of consequential events filtered by harness, sandbox, capability, credential.
+- **Backend status** — oMLX connectivity, hosted-provider reachability, sandbox runtime health.
+
+**Distribution and updates:**
+
+- **Signed and notarized DMG** as primary distribution. Apple Developer signing identity handles code signing; `notarytool` handles notarization; one-time CI setup makes the release process automatic.
+- **Homebrew Cask** as secondary channel.
+- **Sparkle** for in-app updates. Static signed appcast hosted on a CDN. Daemon ships inside the Mac app bundle as a helper binary registered with launchd; daemon updates piggyback on Mac app updates.
+- **No hosted update server.** Zero per-user infrastructure cost.
+
+## v1.0 acceptance — soft public availability gate
+
+v1.0 ships to soft public availability when:
+- All eight v1.0 phases above are feature-complete and tested.
+- The success metrics from the product brief (in the prior docs workspace; will land at `docs/prds/v1.0/product-brief.md` as a follow-up) are met.
+- Quality bar passes (defined at feature-complete).
+- Update mechanism end-to-end verified.
+
+## v1.1 and v1.2
+
+Incremental backend additions:
+
+- **v1.1** adds Lemonade backend (`v1.1/phase-1` — `solenoid-backend-lemonade` crate; same shape as the oMLX adapter).
+- **v1.2** adds vLLM-CUDA backend (`v1.2/phase-1` — `solenoid-backend-vllm` crate).
+
+No other phases planned in v1.1 or v1.2.
+
+## v2.0 (sketch only)
+
+v2.0 adds multi-machine inference distribution over a direct mesh; paid tiers tied to mesh infrastructure costs. Phase plan lives in `docs/prds/v2.0/README.md` when that work is in scope. Brief shape:
+
+- v2.0/phase-1: mesh transport (WireGuard vs Noise decision)
+- v2.0/phase-2: fleet coordination + hosted control plane
+- v2.0/phase-3: cross-machine identity and audit
+- v2.0/phase-4: fleet-aware routing
+- v2.0/phase-5: fleet Mac UI
+- v2.0/phase-6: billing and subscription
+
+## Open questions specific to v1.0
+
+- **Mac control plane: SwiftUI assumed.** Tauri/Electron is a path to cross-platform parity faster but compromises Mac-native feel. Confirm at v1.0/phase-8 PRD time.
+- **Whether to ship 4.6 (Wasmtime) in v1.0 substrate close-out.** Recommended deferral; final call at foundation close-out planning.
+- **DNS resolution path in phase-3.** CONNECT proxy vs transparent MITM — phase-3 PRD investigates both.

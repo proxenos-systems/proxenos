@@ -2,7 +2,7 @@
 //! runtime-resolved discriminant), and [`TerminationReason`].
 //!
 //! These shapes are normative per
-//! `docs/phase-4-sandboxing-substrate.md` and are referenced by the
+//! `docs/foundation/phase-4-sandboxing-substrate.md` and are referenced by the
 //! supervisor surface in [`crate::registry`] and the persistence
 //! schema that lands in milestone 4.2.
 

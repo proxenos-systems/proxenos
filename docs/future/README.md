@@ -1,0 +1,31 @@
+# docs/future/
+
+Minor issues, optimizations, and tightenings that are not blocking any planned release but should be tracked so they don't get lost.
+
+## Naming and severity
+
+`NNNN-<slug>.md` where `NNNN` is a zero-padded sequence number.
+
+Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things that would be blocking for v1 or v2 belong in active PRDs (`docs/prds/`), not here.
+
+## Index
+
+| # | Slug | Severity | Blocking |
+|---|---|---|---|
+| 0001 | `oci-spec-env-zeroization` | Minor | Not blocking any release; addressed by v1.0/prelim-housekeeping if Claude Code can land it cleanly |
+| 0002 | `secret-double-copy-dispatch` | Trivial | Not blocking any release; optionally bundled with v1.0/prelim-housekeeping |
+| 0003 | `vsock-kernel-precompile` | Optimization | Not blocking any release; only worth doing if guest image is being rebuilt for other reasons |
+
+## When to add a note here
+
+- A code review surfaces a minor concern that's not worth addressing immediately.
+- A design discussion notes a future optimization that should be remembered.
+- An existing v1/v2 PRD deliberately defers something — record the deferral here so the deferral itself doesn't get lost.
+
+## When to *not* add a note here
+
+- The issue is blocking a planned release → it goes in a PRD, not here.
+- The issue is a security incident → it goes in `SECURITY.md` and the audit log.
+- The issue is a build/CI failure → it goes in an issue tracker (GitHub Issues, JIRA, etc.), not here.
+
+This directory is for "small, slow-decay improvements." Not for tactical work.

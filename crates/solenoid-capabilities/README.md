@@ -112,7 +112,7 @@ audit payloads.
 
 ## Specs
 
-- `docs/phase-2-capability-system.md` — normative PRD.
+- `docs/foundation/phase-2-capability-system.md` — normative PRD.
 - `docs/phase-2-capability-amendment.md` — orchestration-layer
   amendment that informs Phase 3+ work; not binding on Phase 2.
 - `docs/architecture/capabilities.md` — cross-crate architecture

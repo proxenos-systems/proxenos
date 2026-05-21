@@ -161,7 +161,7 @@ invariant.
 
 ## Spec pointers
 
-- `docs/phase-3-credential-broker.md` — normative PRD.
+- `docs/foundation/phase-3-credential-broker.md` — normative PRD.
 - `docs/architecture/credentials.md` — cross-crate architecture
   deep-dive.
 - `docs/user/credentials-wsl.md` — Secret Service setup for WSL

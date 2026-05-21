@@ -14,7 +14,7 @@
 //! arrive in 4.4b; daemon-socket bind-mount and credential env
 //! injection arrive in 4.4c.
 //!
-//! Reference: PRD lines 305–321 (`docs/phase-4-sandboxing-substrate.md`).
+//! Reference: PRD lines 305–321 (`docs/foundation/phase-4-sandboxing-substrate.md`).
 
 use crate::backend::landlock as landlock_paths;
 use crate::backend::seccomp;

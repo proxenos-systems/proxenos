@@ -56,7 +56,7 @@ layer does not.
 
 ## Specs
 
-- `docs/phase-1-identity-and-foundation.md` — normative PRD,
+- `docs/foundation/phase-1-identity-and-foundation.md` — normative PRD,
   particularly §"Data model" and §"Session establishment".
 - `docs/architecture/identity.md` — end-to-end identity architecture
   including peer-cred verification, session lifecycle, audit events,

@@ -83,7 +83,7 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
         // Phase 3 (workspace 0.0.2): owner gains the right to
         // manage credentials. CredentialUse is intentionally NOT
         // template-seeded -- it is issued explicitly per handle
-        // (see `docs/phase-3-credential-broker.md`
+        // (see `docs/foundation/phase-3-credential-broker.md`
         // §"Phase 3 capability templates").
         template(
             "owner",

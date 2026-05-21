@@ -167,7 +167,7 @@ These exist in the architecture but are deliberately deferred. The nine phases h
 
 If you are starting implementation:
 
-1. Read `docs/phase-1-identity-and-foundation.md`.
+1. Read `docs/foundation/phase-1-identity-and-foundation.md`.
 2. Verify the prerequisites on your development platform; see [Building from source](#building-from-source) for system-level deps. `cargo install cargo-nextest` recommended.
 3. Begin with Milestone 1.1 (Cargo workspace skeleton). Each milestone's acceptance criteria is stated explicitly in the PRD.
 4. When in doubt about a design choice not covered in the PRD, ask before implementing. Persisted-data decisions especially: schema, IPC wire format, file layouts.
