@@ -759,7 +759,10 @@ Goal: land all the type definitions before any runtime code.
 - Update `proto/ipc.proto` with the new RPC types.
 - Acceptance gate: build, test, clippy, doc all green.
 
-### Milestone N.2 — Architectural decisions (1-2 days; use max reasoning)
+### Milestone N.2 — Architectural decisions (1-2 days; use max reasoning) — **SHIPPED 2026-05-21**
+
+> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `solenoid-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for M.3-M.9.
+
 
 Goal: lock in the outbound-HTTPS architecture before writing the proxy.
 
@@ -771,7 +774,7 @@ This is the milestone where Claude Code should bump reasoning to max. Decisions 
 4. **macOS guest-side shim.** Approach 1 from the architecture section needs a shim that translates loopback HTTP/HTTPS traffic to vsock frames. Write a brief design for the shim — is it part of the agent entrypoint? A separate userspace daemon inside the guest? How does it advertise the proxy at `daemon.local`? Document the design in a short addendum to this PRD before implementing.
 5. **MITM mode in v1.0 or deferred to v1.x?** If the budget gets tight, defer. The CONNECT-style passthrough is the v1.0 hard requirement.
 
-Output of this milestone: a short design note (markdown, 1-2 pages) in `docs/prds/v1.0/phase-3-design-notes.md` capturing the decisions with brief rationale. This is the document Claude Code will reference during implementation; subsequent milestones consume it.
+Output of this milestone: a short design note (markdown, 1-2 pages) in [`docs/prds/v1.0/phase-3-design-notes.md`](phase-3-design-notes.md) capturing the decisions with brief rationale. This is the document Claude Code will reference during implementation; subsequent milestones consume it.
 
 ### Milestone N.3 — Egress proxy implementation (5-7 days)
 
