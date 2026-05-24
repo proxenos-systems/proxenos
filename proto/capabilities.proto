@@ -1,9 +1,9 @@
 syntax = "proto3";
 
-package solenoid.capabilities.v1;
+package proxenos.capabilities.v1;
 
 // CapabilityGrantProto is the on-disk encoding of a Rust
-// `solenoid_capabilities::CapabilityGrant`. It is stored in the
+// `proxenos_capabilities::CapabilityGrant`. It is stored in the
 // `capabilities.grant_payload` and `capability_templates.grant_payload`
 // BLOB columns, accompanied by a `grant_kind` TEXT discriminant that
 // indexes the variant.

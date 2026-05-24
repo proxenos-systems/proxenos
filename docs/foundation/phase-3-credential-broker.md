@@ -76,18 +76,18 @@ Every code path that touches a secret value must:
 4. Never include the value in any `Debug`, `Display`, `Serialize`, or `tracing` output. Implement custom `Debug` for any struct containing a secret that prints `<redacted>`.
 5. Never write the value to a file the daemon owns. The only persistent home for a secret is the OS keychain.
 
-The `solenoid-credentials` crate is the one place in the codebase where this discipline is enforced strictly. It uses `#![deny(missing_debug_implementations)]` and requires redaction-aware `Debug` impls for any type with secret material. The CI lane runs a `cargo semver-checks` comparable test to verify no public item exposes secret bytes through `Serialize`, `Display`, or equivalent traits.
+The `proxenos-credentials` crate is the one place in the codebase where this discipline is enforced strictly. It uses `#![deny(missing_debug_implementations)]` and requires redaction-aware `Debug` impls for any type with secret material. The CI lane runs a `cargo semver-checks` comparable test to verify no public item exposes secret bytes through `Serialize`, `Display`, or equivalent traits.
 
 ### Sandbox-aware fetch semantics (Phase 4 forward-compatibility note)
 
 Phase 4's sandbox substrate will need to inject environment-variable credentials into containers at spawn time. The naive approach — sandbox supervisor fetches the secret and sets it via the container's env before exec — means the supervisor process sees the secret briefly. The better approach, implemented in Phase 4 but enabled here in Phase 3, is that the sandbox supervisor passes the handle ID and the env var name to a one-shot credential injection helper: a tiny dedicated process or kernel thread that fetches the secret, builds the syscall buffer for the container setup, and exits. The broker's `use_handle_from_sandbox` method is the entry point for this pattern.
 
-Phase 3 ships the method with the same contract as `use_handle` but an additional `sandbox_id: SandboxId` parameter for audit attribution. Phase 4 will wire the sandbox supervisor to call it. v1 keeps the supervisor process and the broker in-process in the same daemon, so the secret briefly exists in daemon memory — this is the same trust boundary as any other broker operation. A future out-of-process broker architecture (separate `solenoid-broker` process reachable only by the daemon) is a v2 consideration; the API shape here does not preclude it.
+Phase 3 ships the method with the same contract as `use_handle` but an additional `sandbox_id: SandboxId` parameter for audit attribution. Phase 4 will wire the sandbox supervisor to call it. v1 keeps the supervisor process and the broker in-process in the same daemon, so the secret briefly exists in daemon memory — this is the same trust boundary as any other broker operation. A future out-of-process broker architecture (separate `proxenos-broker` process reachable only by the daemon) is a v2 consideration; the API shape here does not preclude it.
 
 ### Crate structure
 
 ```
-solenoid-credentials/
+proxenos-credentials/
 ├── src/
 │   ├── lib.rs              — public API and Broker trait
 │   ├── store.rs            — SQLite-backed metadata store
@@ -171,11 +171,11 @@ INSERT INTO capability_templates (...) VALUES
 
 ## API surface
 
-### Rust types (`solenoid-credentials`)
+### Rust types (`proxenos-credentials`)
 
 ```rust
-use solenoid_types::{CredentialId, HandleId, UserId, SessionId, TaskId, CapabilityId, SandboxId};
-use solenoid_capabilities::{CapabilityCheckPass, CapabilityEngine};
+use proxenos_types::{CredentialId, HandleId, UserId, SessionId, TaskId, CapabilityId, SandboxId};
+use proxenos_capabilities::{CapabilityCheckPass, CapabilityEngine};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
@@ -205,9 +205,9 @@ pub enum CredentialKind {
 }
 
 /// Operations a handle may authorize. The `CredentialOperation` enum is already
-/// defined in solenoid-capabilities (for use in CapabilityGrant::CredentialUse);
+/// defined in proxenos-capabilities (for use in CapabilityGrant::CredentialUse);
 /// this crate re-exports it for API ergonomics.
-pub use solenoid_capabilities::CredentialOperation;
+pub use proxenos_capabilities::CredentialOperation;
 
 #[derive(Debug, Clone)]
 pub struct CredentialHandle {
@@ -384,7 +384,7 @@ pub enum BackendError {
 
 ### Keyring backend
 
-The default backend wraps the `keyring` crate. Service name is `"solenoid"`, account for each item is `"cred-${credential_id}"`.
+The default backend wraps the `keyring` crate. Service name is `"proxenos"`, account for each item is `"cred-${credential_id}"`.
 
 ```rust
 pub struct KeyringBackend;
@@ -393,7 +393,7 @@ pub struct KeyringBackend;
 impl StorageBackend for KeyringBackend {
     async fn put(&self, ref_hint: &str, secret: &Secret) -> Result<String, BackendError> {
         let account = format!("cred-{}", ref_hint);
-        let entry = keyring::Entry::new("solenoid", &account)
+        let entry = keyring::Entry::new("proxenos", &account)
             .map_err(|e| BackendError::Unavailable(e.to_string()))?;
         let secret_bytes = secret.as_bytes().to_vec();
         let acct_clone = account.clone();
@@ -407,7 +407,7 @@ impl StorageBackend for KeyringBackend {
     }
 
     async fn get(&self, reference: &str) -> Result<Secret, BackendError> {
-        let entry = keyring::Entry::new("solenoid", reference)
+        let entry = keyring::Entry::new("proxenos", reference)
             .map_err(|e| BackendError::Unavailable(e.to_string()))?;
         let bytes = tokio::task::spawn_blocking(move || {
             entry.get_secret().map_err(map_keyring_err)
@@ -418,7 +418,7 @@ impl StorageBackend for KeyringBackend {
     }
 
     async fn delete(&self, reference: &str) -> Result<(), BackendError> {
-        let entry = keyring::Entry::new("solenoid", reference)
+        let entry = keyring::Entry::new("proxenos", reference)
             .map_err(|e| BackendError::Unavailable(e.to_string()))?;
         tokio::task::spawn_blocking(move || {
             match entry.delete_credential() {
@@ -550,9 +550,9 @@ Each payload is a protobuf message defined in `proto/audit_events.proto`. The `c
 
 ### Milestone 3.1 — Crate skeleton and types (1–2 days)
 
-- Create `solenoid-credentials` crate.
-- Define `CredentialId`, `HandleId` (import from `solenoid-types`), `Credential`, `CredentialKind`, `CredentialHandle`, `Secret`, `CredentialError`, `BackendError`.
-- Re-export `CredentialOperation` from `solenoid-capabilities`.
+- Create `proxenos-credentials` crate.
+- Define `CredentialId`, `HandleId` (import from `proxenos-types`), `Credential`, `CredentialKind`, `CredentialHandle`, `Secret`, `CredentialError`, `BackendError`.
+- Re-export `CredentialOperation` from `proxenos-capabilities`.
 - Implement `Secret` with `Zeroizing` and custom redacted `Debug`.
 - Unit test: `format!("{:?}", secret)` does not contain the secret bytes.
 - `trybuild` compile-fail test: external code cannot serialize a `Secret` (no `Serialize` impl), cannot `Display` it (no `Display` impl), cannot compare two `Secret`s for equality.
@@ -624,7 +624,7 @@ Each payload is a protobuf message defined in `proto/audit_events.proto`. The `c
 
 - Extend session handler to dispatch new request types. For each, extract the capability ID from the request, call `engine.check(...)` to produce a `CapabilityCheckPass`, pass to the broker.
 - **Zeroize inbound secret bytes** from `EnrollCredentialRequest` and `RotateCredentialRequest` immediately after the broker call returns. Use `Zeroizing<Vec<u8>>` to wrap the inbound buffer at the deserialization boundary so prost's generated `bytes` field becomes a zeroized buffer.
-- Extend `solenoid-test-client` with `cred enroll`, `cred list`, `cred revoke`, `cred rotate`, `cred get`, `handle issue`, `handle revoke`. `cred enroll` and `cred rotate` prompt for the secret on stdin via `rpassword`, never as CLI arguments.
+- Extend `proxenos-test-client` with `cred enroll`, `cred list`, `cred revoke`, `cred rotate`, `cred get`, `handle issue`, `handle revoke`. `cred enroll` and `cred rotate` prompt for the secret on stdin via `rpassword`, never as CLI arguments.
 
 **Acceptance**: Test client drives the full credential lifecycle. Audit log shows expected entries with correct actor and capability attribution. Memory inspection via debug hook (test-only) confirms no secret bytes persist in request buffers after the RPC completes.
 
@@ -648,7 +648,7 @@ Each payload is a protobuf message defined in `proto/audit_events.proto`. The `c
 
 ### Milestone 3.9 — Documentation pass (1 day)
 
-- `crates/solenoid-credentials/README.md`: broker, secret hygiene, backend selection, sandbox-aware fetch.
+- `crates/proxenos-credentials/README.md`: broker, secret hygiene, backend selection, sandbox-aware fetch.
 - `docs/architecture/credentials.md`: threat model, v2 expansion (refresh tokens, OAuth flows, additional backends, out-of-process broker).
 - `docs/user/credentials-wsl.md`: how to set up Secret Service in WSL (GNOME Keyring or KeePassXC guide, which to pick when).
 - Doc comments on every public item.

@@ -2174,6 +2174,268 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-agent-entrypoint"
+version = "0.0.3"
+dependencies = [
+ "landlock",
+ "libc",
+ "prost",
+ "proxenos-proto",
+]
+
+[[package]]
+name = "proxenos-audit"
+version = "0.0.3"
+dependencies = [
+ "async-trait",
+ "proptest",
+ "prost",
+ "proxenos-proto",
+ "proxenos-store",
+ "proxenos-types",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "proxenos-capabilities"
+version = "0.0.3"
+dependencies = [
+ "async-trait",
+ "proptest",
+ "prost",
+ "proxenos-audit",
+ "proxenos-proto",
+ "proxenos-store",
+ "proxenos-types",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "proxenos-credentials"
+version = "0.0.3"
+dependencies = [
+ "async-trait",
+ "keyring",
+ "prost",
+ "proxenos-audit",
+ "proxenos-capabilities",
+ "proxenos-credentials",
+ "proxenos-proto",
+ "proxenos-store",
+ "proxenos-types",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "proxenos-daemon"
+version = "0.0.3"
+dependencies = [
+ "anyhow",
+ "clap",
+ "prost",
+ "proxenos-audit",
+ "proxenos-capabilities",
+ "proxenos-credentials",
+ "proxenos-identity",
+ "proxenos-ipc",
+ "proxenos-kernel",
+ "proxenos-proto",
+ "proxenos-sandbox",
+ "proxenos-store",
+ "proxenos-types",
+ "rustix 1.1.4",
+ "sqlx",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "proxenos-doctor"
+version = "0.0.3"
+dependencies = [
+ "anyhow",
+ "clap",
+ "proxenos-credentials",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "proxenos-identity"
+version = "0.0.3"
+dependencies = [
+ "async-trait",
+ "prost",
+ "proxenos-audit",
+ "proxenos-proto",
+ "proxenos-store",
+ "proxenos-types",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "proxenos-ipc"
+version = "0.0.3"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "libc",
+ "prost",
+ "proxenos-proto",
+ "rustix 1.1.4",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "vsock",
+]
+
+[[package]]
+name = "proxenos-kernel"
+version = "0.0.3"
+dependencies = [
+ "prost",
+ "proxenos-audit",
+ "proxenos-capabilities",
+ "proxenos-credentials",
+ "proxenos-identity",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-sandbox",
+ "proxenos-store",
+ "proxenos-types",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "proxenos-proto"
+version = "0.0.3"
+dependencies = [
+ "prost",
+ "prost-build",
+]
+
+[[package]]
+name = "proxenos-sandbox"
+version = "0.0.3"
+dependencies = [
+ "arcbox-vz",
+ "async-trait",
+ "getrandom 0.4.2",
+ "landlock",
+ "libc",
+ "libcgroups",
+ "libcontainer",
+ "oci-spec",
+ "prost",
+ "proxenos-audit",
+ "proxenos-capabilities",
+ "proxenos-credentials",
+ "proxenos-identity",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-store",
+ "proxenos-types",
+ "rustix 1.1.4",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "proxenos-store"
+version = "0.0.3"
+dependencies = [
+ "rustix 1.1.4",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "proxenos-test-client"
+version = "0.0.3"
+dependencies = [
+ "anyhow",
+ "base64",
+ "clap",
+ "prost",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-store",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
+name = "proxenos-types"
+version = "0.0.3"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2694,268 +2956,6 @@ checksum = "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "solenoid-agent-entrypoint"
-version = "0.0.3"
-dependencies = [
- "landlock",
- "libc",
- "prost",
- "solenoid-proto",
-]
-
-[[package]]
-name = "solenoid-audit"
-version = "0.0.3"
-dependencies = [
- "async-trait",
- "proptest",
- "prost",
- "sha2",
- "solenoid-proto",
- "solenoid-store",
- "solenoid-types",
- "sqlx",
- "tempfile",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "solenoid-capabilities"
-version = "0.0.3"
-dependencies = [
- "async-trait",
- "proptest",
- "prost",
- "serde",
- "serde_json",
- "solenoid-audit",
- "solenoid-proto",
- "solenoid-store",
- "solenoid-types",
- "sqlx",
- "tempfile",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "solenoid-credentials"
-version = "0.0.3"
-dependencies = [
- "async-trait",
- "keyring",
- "prost",
- "serde",
- "serde_json",
- "solenoid-audit",
- "solenoid-capabilities",
- "solenoid-credentials",
- "solenoid-proto",
- "solenoid-store",
- "solenoid-types",
- "sqlx",
- "tempfile",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "solenoid-daemon"
-version = "0.0.3"
-dependencies = [
- "anyhow",
- "clap",
- "prost",
- "rustix 1.1.4",
- "solenoid-audit",
- "solenoid-capabilities",
- "solenoid-credentials",
- "solenoid-identity",
- "solenoid-ipc",
- "solenoid-kernel",
- "solenoid-proto",
- "solenoid-sandbox",
- "solenoid-store",
- "solenoid-types",
- "sqlx",
- "tempfile",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "solenoid-doctor"
-version = "0.0.3"
-dependencies = [
- "anyhow",
- "clap",
- "solenoid-credentials",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "solenoid-identity"
-version = "0.0.3"
-dependencies = [
- "async-trait",
- "prost",
- "serde_json",
- "solenoid-audit",
- "solenoid-proto",
- "solenoid-store",
- "solenoid-types",
- "sqlx",
- "tempfile",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "solenoid-ipc"
-version = "0.0.3"
-dependencies = [
- "bytes",
- "futures-util",
- "libc",
- "prost",
- "rustix 1.1.4",
- "solenoid-proto",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "vsock",
-]
-
-[[package]]
-name = "solenoid-kernel"
-version = "0.0.3"
-dependencies = [
- "prost",
- "solenoid-audit",
- "solenoid-capabilities",
- "solenoid-credentials",
- "solenoid-identity",
- "solenoid-ipc",
- "solenoid-proto",
- "solenoid-sandbox",
- "solenoid-store",
- "solenoid-types",
- "tempfile",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "solenoid-proto"
-version = "0.0.3"
-dependencies = [
- "prost",
- "prost-build",
-]
-
-[[package]]
-name = "solenoid-sandbox"
-version = "0.0.3"
-dependencies = [
- "arcbox-vz",
- "async-trait",
- "getrandom 0.4.2",
- "landlock",
- "libc",
- "libcgroups",
- "libcontainer",
- "oci-spec",
- "prost",
- "rustix 1.1.4",
- "serde",
- "serde_json",
- "sha2",
- "solenoid-audit",
- "solenoid-capabilities",
- "solenoid-credentials",
- "solenoid-identity",
- "solenoid-ipc",
- "solenoid-proto",
- "solenoid-store",
- "solenoid-types",
- "sqlx",
- "tar",
- "tempfile",
- "thiserror 2.0.18",
- "time",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "solenoid-store"
-version = "0.0.3"
-dependencies = [
- "rustix 1.1.4",
- "sqlx",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
-name = "solenoid-test-client"
-version = "0.0.3"
-dependencies = [
- "anyhow",
- "base64",
- "clap",
- "prost",
- "rpassword",
- "serde",
- "serde_json",
- "solenoid-ipc",
- "solenoid-proto",
- "solenoid-store",
- "tokio",
- "zeroize",
-]
-
-[[package]]
-name = "solenoid-types"
-version = "0.0.3"
-dependencies = [
- "serde",
- "serde_json",
- "uuid",
 ]
 
 [[package]]

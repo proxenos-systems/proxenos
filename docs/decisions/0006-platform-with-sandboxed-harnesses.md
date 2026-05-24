@@ -3,13 +3,13 @@
 > **Status:** Accepted
 > **Date:** 2026-05-20
 > **Supersedes (in part):** [ADR-0004](./0004-v1-product-pivot-fleet-orchestration.md) and [ADR-0005](./0005-defer-mesh-to-v2.md) — the v1.0 / v2.0 split stands; the v1.0 *surface* is broader than ADR-0005 described.
-> **Related:** [architecture/principles.md](../architecture/principles.md). (Product brief — covering market opportunity, positioning, and pricing — lands at `docs/prds/v1.0/product-brief.md` as part of v1.0/phase-8 documentation. Until then, refer to `prds/fleet/product-brief.md` in the project-solenoid docs workspace.)
+> **Related:** [architecture/principles.md](../architecture/principles.md). (Product brief — covering market opportunity, positioning, and pricing — lands at `docs/prds/v1.0/product-brief.md` as part of v1.0/phase-8 documentation. Until then, refer to `prds/fleet/product-brief.md` in the project-proxenos docs workspace.)
 
 ## Context
 
 A code review of the actual codebase (60 commits, ~30k LOC, 14 crates, Phases 1–4.5e shipped) revealed three things the prior docs workspace had misframed:
 
-1. **The capability system is foundational, not absent.** `solenoid-capabilities` is 4,675 LOC implementing an unforgeable, attenuable capability lattice with structural defense (`CapabilityCheckPass`), role-bound templates, append-only proto encoding, proptest-verified attenuation, and 5 distinct test suites. Every credential broker method takes a `CapabilityCheckPass` parameter. The system is the architectural keystone the prior docs didn't represent.
+1. **The capability system is foundational, not absent.** `proxenos-capabilities` is 4,675 LOC implementing an unforgeable, attenuable capability lattice with structural defense (`CapabilityCheckPass`), role-bound templates, append-only proto encoding, proptest-verified attenuation, and 5 distinct test suites. Every credential broker method takes a `CapabilityCheckPass` parameter. The system is the architectural keystone the prior docs didn't represent.
 
 2. **The credential broker is capability-gated, not budget-gated.** The broker shipped in Phase 3 has no `allowed_models`, no `allowed_caller_class`, no budget enforcement. Instead: every handle carries an `authorizing_capability: CapabilityId` re-validated on every `use_handle` via `engine.check()`. This catches post-issuance capability revocation. The prior docs workspace's rewrite of the credential broker invented v2 work that the code doesn't have and the v1.0 product doesn't need.
 

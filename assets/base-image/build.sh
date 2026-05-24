@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Reproducibly build solenoid-base-image.tar.zst.
+# Reproducibly build proxenos-base-image.tar.zst.
 #
-# Invoked by crates/solenoid-sandbox/build.rs at compile time.
+# Invoked by crates/proxenos-sandbox/build.rs at compile time.
 # Inputs (env vars):
 #   OUT_DIR          -- where to drop the artifact (cargo build dir)
 #   WORKSPACE_DIR    -- workspace root (the dir holding `Cargo.toml`)
 #
 # Outputs:
-#   $OUT_DIR/solenoid-base-image.tar.zst
+#   $OUT_DIR/proxenos-base-image.tar.zst
 #
 # Pipeline:
-#   1. Build solenoid-agent-entrypoint statically against musl.
+#   1. Build proxenos-agent-entrypoint statically against musl.
 #   2. Build the OCI image via podman (or docker).
 #   3. Export the rootfs as an uncompressed tar.
 #   4. Re-tar deterministically (sorted, fixed mtime/owner, no atime).
@@ -46,16 +46,16 @@ export SOURCE_DATE_EPOCH
 # 1. Build the entrypoint statically. Use a separate target dir so
 # we don't conflict with the parent cargo invocation that called us.
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
-echo "build-base-image: compiling solenoid-agent-entrypoint (musl, release)" >&2
+echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
 cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
-    -p solenoid-agent-entrypoint \
+    -p proxenos-agent-entrypoint \
     --target x86_64-unknown-linux-musl \
     --release \
     --target-dir "$ENTRYPOINT_TARGET_DIR" \
     --quiet
 
-ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/x86_64-unknown-linux-musl/release/solenoid-agent-entrypoint"
+ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/x86_64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
     echo "build-base-image: entrypoint binary missing at $ENTRYPOINT_BIN" >&2
     exit 1
@@ -65,7 +65,7 @@ fi
 BUILD_CONTEXT="$OUT_DIR/build-context"
 rm -rf "$BUILD_CONTEXT"
 mkdir -p "$BUILD_CONTEXT"
-cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/solenoid-agent-entrypoint"
+cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 
 # 2. Build the OCI image. Prefer podman (rootless on Fedora hosts);
@@ -82,7 +82,7 @@ fi
 echo "build-base-image: container engine = $ENGINE" >&2
 
 # Tag is per-build (random suffix) so concurrent builds don't collide.
-TAG="solenoid-base-image-build-$$"
+TAG="proxenos-base-image-build-$$"
 trap '"$ENGINE" rmi -f "$TAG" >/dev/null 2>&1 || true; "$ENGINE" rm -f "${TAG}-tmp" >/dev/null 2>&1 || true' EXIT
 
 "$ENGINE" build \
@@ -123,10 +123,10 @@ tar --sort=name \
 echo "build-base-image: zstd --ultra -22 --long=27" >&2
 zstd --ultra -22 --long=27 -q -f \
      "$OUT_DIR/rootfs.tar" \
-     -o "$OUT_DIR/solenoid-base-image.tar.zst"
+     -o "$OUT_DIR/proxenos-base-image.tar.zst"
 
 # Cleanup intermediates. The artifact stays at the cargo-cached path.
 rm -rf "$ROOTFS_STAGE" "$OUT_DIR/rootfs.tar" "$BUILD_CONTEXT" "$ENTRYPOINT_TARGET_DIR"
 
-ARTIFACT_SIZE=$(stat -c %s "$OUT_DIR/solenoid-base-image.tar.zst")
+ARTIFACT_SIZE=$(stat -c %s "$OUT_DIR/proxenos-base-image.tar.zst")
 echo "build-base-image: ok ($ARTIFACT_SIZE bytes)" >&2

@@ -1,0 +1,223 @@
+//! Codec round-trip tests: every variant of `SandboxSpec` /
+//! `Mount` / `EnvValue` / `NetworkingMode` / `SandboxKindRequest`
+//! plus the discriminant-string helpers for `SandboxKind` and
+//! `TerminationReason`.
+//!
+//! The proto encoding (`proto/sandbox.proto`) and the
+//! discriminant strings are append-only invariants — these tests
+//! defend against a regression that would silently re-tag, drop,
+//! or rename a variant between milestones.
+
+use proxenos_capabilities::CredentialOperation;
+use proxenos_sandbox::codec::{
+    decode_features, decode_limits, decode_spec, encode_features, encode_limits, encode_spec,
+    kind_from_str, kind_str, termination_reason_from_str, termination_reason_str,
+};
+use proxenos_sandbox::{
+    EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKind, SandboxKindRequest,
+    SandboxSpec, TerminationReason, WasiFeatures,
+};
+use proxenos_types::{HandleId, WasmModuleId};
+use std::path::PathBuf;
+use std::time::Duration;
+use uuid::Uuid;
+
+fn populated_spec() -> SandboxSpec {
+    SandboxSpec {
+        kind_requested: SandboxKindRequest::Wasm,
+        limits: ResourceLimits {
+            memory_bytes: 128 * 1024 * 1024,
+            cpu_millicores: 250,
+            pids_max: Some(50),
+            wall_time: Duration::from_millis(7500),
+            wasm_fuel: Some(1_000_000),
+            wasm_epoch_deadline_ms: Some(100),
+        },
+        mounts: vec![
+            Mount::Bind {
+                host: PathBuf::from("/host/path"),
+                guest: PathBuf::from("/guest/path"),
+                readonly: true,
+            },
+            Mount::Tmpfs {
+                guest: PathBuf::from("/scratch"),
+                size_bytes: 1024 * 1024,
+            },
+            Mount::DaemonSocket,
+        ],
+        env: vec![
+            EnvEntry {
+                name: "RUST_LOG".into(),
+                value: EnvValue::Literal("debug".into()),
+            },
+            EnvEntry {
+                name: "TOKEN".into(),
+                value: EnvValue::Credential {
+                    handle_id: HandleId(Uuid::nil()),
+                    operation: CredentialOperation::HttpAuthBearer,
+                },
+            },
+            EnvEntry {
+                name: "EI".into(),
+                value: EnvValue::Credential {
+                    handle_id: HandleId(Uuid::new_v4()),
+                    operation: CredentialOperation::EnvInject("EI".into()),
+                },
+            },
+        ],
+        networking: NetworkingMode::Host,
+        wasm_module: Some(WasmModuleId(Uuid::new_v4())),
+        wasi_features: WasiFeatures {
+            preopened_dirs: vec![(PathBuf::from("/h"), PathBuf::from("/g"))],
+            env_vars: vec![("K".into(), "V".into())],
+            allow_wasi_threads: true,
+            allow_network: false,
+            daemon_host_functions: true,
+        },
+        label: "round-trip".into(),
+        name_hint: "hint".into(),
+    }
+}
+
+#[test]
+fn spec_round_trip_preserves_every_field() {
+    let spec = populated_spec();
+    let bytes = encode_spec(&spec);
+    let back = decode_spec(&bytes).unwrap();
+
+    assert_eq!(back.kind_requested, spec.kind_requested);
+    assert_eq!(back.label, spec.label);
+    assert_eq!(back.name_hint, spec.name_hint);
+    assert_eq!(back.networking, spec.networking);
+    assert_eq!(back.wasm_module, spec.wasm_module);
+    assert_eq!(back.mounts.len(), spec.mounts.len());
+    for (a, b) in back.mounts.iter().zip(&spec.mounts) {
+        assert_eq!(a, b);
+    }
+    assert_eq!(back.env.len(), spec.env.len());
+    for (a, b) in back.env.iter().zip(&spec.env) {
+        assert_eq!(a.name, b.name);
+        assert_eq!(a.value, b.value);
+    }
+    assert_eq!(
+        back.wasi_features.preopened_dirs,
+        spec.wasi_features.preopened_dirs
+    );
+    assert_eq!(back.wasi_features.env_vars, spec.wasi_features.env_vars);
+    assert_eq!(
+        back.wasi_features.allow_wasi_threads,
+        spec.wasi_features.allow_wasi_threads
+    );
+    assert_eq!(
+        back.wasi_features.daemon_host_functions,
+        spec.wasi_features.daemon_host_functions
+    );
+}
+
+#[test]
+fn limits_zero_means_none_for_optional_fields() {
+    let unset = ResourceLimits {
+        memory_bytes: 0,
+        cpu_millicores: 0,
+        pids_max: None,
+        wall_time: Duration::ZERO,
+        wasm_fuel: None,
+        wasm_epoch_deadline_ms: None,
+    };
+    let bytes = encode_limits(&unset);
+    let back = decode_limits(&bytes).unwrap();
+    assert_eq!(back.pids_max, None);
+    assert_eq!(back.wasm_fuel, None);
+    assert_eq!(back.wasm_epoch_deadline_ms, None);
+}
+
+#[test]
+fn limits_some_value_round_trips_through_proto_zero_sentinel() {
+    let set = ResourceLimits {
+        memory_bytes: 1,
+        cpu_millicores: 1,
+        pids_max: Some(1),
+        wall_time: Duration::from_millis(1),
+        wasm_fuel: Some(1),
+        wasm_epoch_deadline_ms: Some(1),
+    };
+    let back = decode_limits(&encode_limits(&set)).unwrap();
+    assert_eq!(back.pids_max, Some(1));
+    assert_eq!(back.wasm_fuel, Some(1));
+    assert_eq!(back.wasm_epoch_deadline_ms, Some(1));
+}
+
+#[test]
+fn features_round_trip() {
+    let f = WasiFeatures {
+        preopened_dirs: vec![
+            (PathBuf::from("/a"), PathBuf::from("/b")),
+            (PathBuf::from("/c"), PathBuf::from("/d")),
+        ],
+        env_vars: vec![("X".into(), "1".into()), ("Y".into(), "2".into())],
+        allow_wasi_threads: true,
+        allow_network: true,
+        daemon_host_functions: false,
+    };
+    let back = decode_features(&encode_features(&f)).unwrap();
+    assert_eq!(back.preopened_dirs, f.preopened_dirs);
+    assert_eq!(back.env_vars, f.env_vars);
+    assert!(back.allow_wasi_threads);
+    assert!(back.allow_network);
+    assert!(!back.daemon_host_functions);
+}
+
+#[test]
+fn kind_str_round_trips_for_every_variant() {
+    for k in [
+        SandboxKind::NativeLinux,
+        SandboxKind::NativeMacOsVm,
+        SandboxKind::WasmInstance,
+    ] {
+        assert_eq!(kind_from_str(kind_str(k)), Some(k), "round-trip {k:?}");
+    }
+}
+
+#[test]
+fn kind_str_known_strings() {
+    // Append-only: these strings appear in stored data and audit
+    // payloads; reviewers must reject any rename.
+    assert_eq!(kind_str(SandboxKind::NativeLinux), "native_linux");
+    assert_eq!(kind_str(SandboxKind::NativeMacOsVm), "native_macos_vm");
+    assert_eq!(kind_str(SandboxKind::WasmInstance), "wasm_instance");
+}
+
+#[test]
+fn kind_from_str_unknown_returns_none() {
+    assert_eq!(kind_from_str("native_freebsd"), None);
+    assert_eq!(kind_from_str(""), None);
+}
+
+#[test]
+fn termination_reason_round_trips_for_every_variant() {
+    let cases = [
+        TerminationReason::Graceful,
+        TerminationReason::Killed { signal: 9 },
+        TerminationReason::Killed { signal: 15 },
+        TerminationReason::MemoryLimitExceeded,
+        TerminationReason::CpuLimitExceeded,
+        TerminationReason::WallClockExceeded,
+        TerminationReason::FuelExhausted,
+        TerminationReason::Epoch,
+        TerminationReason::BackendError("youki: ENOENT".into()),
+        TerminationReason::DaemonShutdown,
+        TerminationReason::Orphaned,
+    ];
+    for r in cases {
+        let s = termination_reason_str(&r);
+        let back = termination_reason_from_str(&s).expect(&s);
+        assert_eq!(back, r, "round-trip {r:?} via {s:?}");
+    }
+}
+
+#[test]
+fn termination_reason_unknown_string_returns_none() {
+    assert_eq!(termination_reason_from_str("future_reason"), None);
+    assert_eq!(termination_reason_from_str("killed:not-a-number"), None);
+    assert_eq!(termination_reason_from_str(""), None);
+}

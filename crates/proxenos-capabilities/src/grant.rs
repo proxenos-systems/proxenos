@@ -1,0 +1,631 @@
+//! [`CapabilityGrant`] and the helper types each variant uses to express
+//! its scope, plus the [`Attenuable`] trait that defines the partial
+//! order on grants.
+//!
+//! Attenuation is the foundation of the capability model: a child grant
+//! may authorize strictly fewer operations than its parent, never more.
+//! The trait's match-arm-per-variant body is the canonical statement of
+//! the lattice; later phases that add variants extend the match.
+
+use crate::policy::NetworkPolicy;
+use proxenos_types::{CredentialId, McpServerId};
+
+// =============================================================================
+// PathGlob
+// =============================================================================
+
+/// A path pattern supporting `*` (any segment), `**` (any path), and `?`
+/// (single character).
+///
+/// Canonicalized on construction: must be absolute (start with `/`),
+/// must not contain `..`, must not have a trailing `/` other than the
+/// root. Phase 2 uses string-level canonicalization only;
+/// platform-specific Unicode normalization (macOS NFD on
+/// case-insensitive HFS+/APFS) is deferred to Phase 5 when the glob is
+/// actually used to gate filesystem syscalls.
+//
+// TODO(phase-5): NFD canonicalization on macOS for HFS+/APFS volumes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PathGlob(String);
+
+/// Reasons [`PathGlob::new`] rejects an input.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PathGlobError {
+    /// The input was empty.
+    #[error("path glob cannot be empty")]
+    Empty,
+    /// The path was relative; only absolute paths (starting with `/`)
+    /// are accepted.
+    #[error("path glob must be absolute (start with `/`)")]
+    NotAbsolute,
+    /// The path contains a `..` segment, which is not canonical.
+    #[error("path glob must not contain `..` segments")]
+    ParentSegment,
+}
+
+impl PathGlob {
+    /// Construct a canonicalized [`PathGlob`].
+    pub fn new(s: impl Into<String>) -> Result<Self, PathGlobError> {
+        let s: String = s.into();
+        if s.is_empty() {
+            return Err(PathGlobError::Empty);
+        }
+        if !s.starts_with('/') {
+            return Err(PathGlobError::NotAbsolute);
+        }
+        if s.split('/').any(|seg| seg == "..") {
+            return Err(PathGlobError::ParentSegment);
+        }
+        // Strip a trailing slash unless the whole path is just "/".
+        let trimmed = if s.len() > 1 && s.ends_with('/') {
+            s.trim_end_matches('/').to_string()
+        } else {
+            s
+        };
+        Ok(PathGlob(trimmed))
+    }
+
+    /// Returns `true` iff every concrete path matched by `self` is also
+    /// matched by `other`. The comparison is over the textual glob
+    /// patterns, segment by segment, with `**` matching any number of
+    /// segments and `*`/`?` matching within a segment.
+    pub fn is_subset_of(&self, other: &Self) -> bool {
+        glob_pattern_is_subset(&self.0, &other.0)
+    }
+
+    /// The canonical glob string.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+// =============================================================================
+// HostPattern
+// =============================================================================
+
+/// A host-name pattern for [`CapabilityGrant::HttpRequest`] (Phase 5).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum HostPattern {
+    /// Exact-match hostname (e.g. `"api.example.com"`).
+    Exact(String),
+    /// Suffix match: `".example.com"` matches any subdomain of
+    /// `example.com` but not `example.com` itself.
+    SuffixMatch(String),
+    /// Matches any host. Only useful as a parent for narrowing.
+    Any,
+}
+
+impl HostPattern {
+    /// Returns `true` iff every concrete host matched by `self` is also
+    /// matched by `other`.
+    pub fn is_subset_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (_, HostPattern::Any) => true,
+            (HostPattern::Any, _) => false,
+            (HostPattern::Exact(c), HostPattern::Exact(p)) => c == p,
+            (HostPattern::Exact(c), HostPattern::SuffixMatch(p)) => c.ends_with(p.as_str()),
+            (HostPattern::SuffixMatch(c), HostPattern::SuffixMatch(p)) => c.ends_with(p.as_str()),
+            (HostPattern::SuffixMatch(_), HostPattern::Exact(_)) => false,
+        }
+    }
+}
+
+// =============================================================================
+// HttpMethod / HttpMethodSet
+// =============================================================================
+
+/// HTTP methods that [`CapabilityGrant::HttpRequest`] can authorize.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u16)]
+pub enum HttpMethod {
+    /// `GET`
+    Get = 1 << 0,
+    /// `HEAD`
+    Head = 1 << 1,
+    /// `POST`
+    Post = 1 << 2,
+    /// `PUT`
+    Put = 1 << 3,
+    /// `PATCH`
+    Patch = 1 << 4,
+    /// `DELETE`
+    Delete = 1 << 5,
+    /// `OPTIONS`
+    Options = 1 << 6,
+    /// `TRACE`
+    Trace = 1 << 7,
+    /// `CONNECT`
+    Connect = 1 << 8,
+}
+
+/// Bitmask set of [`HttpMethod`]. Subset comparison is bitwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct HttpMethodSet(u16);
+
+impl HttpMethodSet {
+    /// An empty set.
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    /// All methods set.
+    pub const fn all() -> Self {
+        Self(0x01FF)
+    }
+
+    /// Construct from a single method.
+    pub const fn from_method(m: HttpMethod) -> Self {
+        Self(m as u16)
+    }
+
+    /// Add a method to the set.
+    pub fn insert(&mut self, m: HttpMethod) {
+        self.0 |= m as u16;
+    }
+
+    /// Returns `true` iff `m` is in the set.
+    pub fn contains(&self, m: HttpMethod) -> bool {
+        self.0 & (m as u16) != 0
+    }
+
+    /// Returns `true` iff every method in `self` is in `other`.
+    pub fn is_subset_of(&self, other: &Self) -> bool {
+        (self.0 & other.0) == self.0
+    }
+
+    /// Raw bitmask, primarily for proto encoding.
+    pub fn bits(&self) -> u16 {
+        self.0
+    }
+
+    /// Construct from a raw bitmask.
+    pub fn from_bits_truncate(bits: u16) -> Self {
+        Self(bits & Self::all().0)
+    }
+}
+
+// =============================================================================
+// CredentialOperation
+// =============================================================================
+
+/// Operation kinds a credential capability can authorize against a
+/// credential. Phase 3 implements the semantics; Phase 2 holds the
+/// shape so the variant compiles and round-trips.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CredentialOperation {
+    /// Use as `Authorization: Bearer …`.
+    HttpAuthBearer,
+    /// Use as HTTP Basic auth.
+    HttpAuthBasic,
+    /// Use as HTTPS Git authentication.
+    GitHttpsAuth,
+    /// Use as SSH Git authentication.
+    GitSshAuth,
+    /// Inject as the named environment variable.
+    EnvInject(String),
+    /// Attach to an MCP stdio subprocess's environment (Phase 6).
+    McpServerStdio,
+    /// Generic / unspecified operation.
+    Generic,
+}
+
+// =============================================================================
+// CapabilityGrant
+// =============================================================================
+
+/// The lattice of capability grants. Every variant is paired with a rule
+/// in [`Attenuable::is_at_most_as_permissive_as`].
+///
+/// All variants for Phases 2–9 are declared here so the protobuf schema
+/// for `CapabilityGrant` is stable from Phase 2 onward; later phases
+/// extend the syscall handlers, not this enum. `#[non_exhaustive]`
+/// preserves room for variants not anticipated here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CapabilityGrant {
+    // ---- Phase 2 ----
+    /// Bootstrap grant for low-power read operations: query the audit
+    /// log, list own sessions, ping. Instantiated for every session.
+    SystemMetadata,
+
+    /// Manage tasks: create, pause, resume, cancel.
+    TaskManage,
+
+    /// Issue capabilities derived from templates. Held by the owner
+    /// role.
+    CapabilityIssue,
+
+    // ---- Phase 3 ----
+    /// Use a specific credential via a specific operation kind.
+    CredentialUse {
+        /// Credentials this grant authorizes use of.
+        credential_ids: Vec<CredentialId>,
+        /// Operation kinds this grant authorizes those credentials to
+        /// be used for.
+        operations: Vec<CredentialOperation>,
+    },
+
+    /// Enroll, rotate, and revoke credentials.
+    CredentialManage,
+
+    // ---- Phase 4 ----
+    /// Create, signal, and destroy sandboxes.
+    SandboxLifecycle,
+
+    /// Execute commands or write files inside sandboxes whose names
+    /// match one of the patterns.
+    SandboxExec {
+        /// Glob patterns applied to sandbox names.
+        sandbox_patterns: Vec<String>,
+    },
+
+    /// Load and unload WASM modules into the daemon's runtime.
+    WasmModuleManage,
+
+    /// Invoke functions exported by WASM modules whose names match one
+    /// of the patterns.
+    WasmModuleExec {
+        /// Glob patterns applied to module names.
+        module_patterns: Vec<String>,
+    },
+
+    // ---- Phase 5 ----
+    /// Read files within the listed path globs.
+    FilesystemRead {
+        /// Path globs the grant authorizes reads under.
+        paths: Vec<PathGlob>,
+    },
+
+    /// Write files within the listed path globs.
+    FilesystemWrite {
+        /// Path globs the grant authorizes writes under.
+        paths: Vec<PathGlob>,
+    },
+
+    /// Pin and unpin context blocks for a task.
+    ContextPin,
+
+    /// Issue HTTP requests to the listed hosts using the listed methods.
+    HttpRequest {
+        /// Host patterns the grant authorizes requests to.
+        hosts: Vec<HostPattern>,
+        /// Method sets allowed at those hosts.
+        methods: Vec<HttpMethodSet>,
+    },
+
+    // ---- Phase 6 ----
+    /// Call MCP tools on a specific server, restricted to the named or
+    /// glob-matched tools.
+    McpTool {
+        /// MCP server the grant authorizes tool calls against.
+        server_id: McpServerId,
+        /// Glob patterns applied to tool names (e.g. `"github.get_*"`).
+        tool_patterns: Vec<String>,
+    },
+
+    /// Configure MCP servers (add, remove, enable, disable).
+    McpServerManage,
+
+    // ---- Phase 7 ----
+    /// Delegate tasks to A2A peers, restricted to the listed peer and
+    /// skill patterns.
+    A2ATask {
+        /// Glob patterns applied to peer identifiers.
+        peer_patterns: Vec<String>,
+        /// Glob patterns applied to skill identifiers.
+        skill_patterns: Vec<String>,
+    },
+
+    /// Configure A2A peers (add, remove, trust, distrust).
+    A2APeerManage,
+
+    // ---- Phase 8 ----
+    /// Create, list, inspect, rewind, hydrate, and delete checkpoints.
+    Checkpoint,
+
+    // ---- Phase 9 ----
+    /// Read memory entries under a namespace prefix.
+    MemoryRead {
+        /// Namespace prefix the grant authorizes reads under (no
+        /// trailing `/`).
+        namespace_prefix: String,
+    },
+
+    /// Write memory entries under a namespace prefix.
+    MemoryWrite {
+        /// Namespace prefix the grant authorizes writes under.
+        namespace_prefix: String,
+    },
+
+    /// Attest to memory entries under a namespace prefix; requires
+    /// session binding.
+    MemoryAttest {
+        /// Namespace prefix the grant authorizes attestations under.
+        namespace_prefix: String,
+    },
+
+    // ---- v1.0/phase-3 (network policy framework) ----
+    /// Authority to launch a sandbox with the given network policy.
+    /// Checked at sandbox-create time AND re-checked by the egress
+    /// proxy on every connection; the resulting sandbox's policy
+    /// must be at-most-as-permissive-as this grant.
+    NetworkPolicy(NetworkPolicy),
+}
+
+// =============================================================================
+// Attenuable
+// =============================================================================
+
+/// Partial order on grants: `child.is_at_most_as_permissive_as(&parent)`
+/// is `true` iff every operation `child` authorizes is also authorized
+/// by `parent`. Reflexive (`g ≤ g`); cross-variant pairs are never
+/// comparable.
+pub trait Attenuable {
+    /// Returns `true` iff `self` authorizes a subset of `parent`'s
+    /// operations.
+    fn is_at_most_as_permissive_as(&self, parent: &Self) -> bool;
+}
+
+impl Attenuable for CapabilityGrant {
+    fn is_at_most_as_permissive_as(&self, parent: &Self) -> bool {
+        use CapabilityGrant::*;
+        match (self, parent) {
+            // ---- Phase 2 ----
+            (SystemMetadata, SystemMetadata) => true,
+            (TaskManage, TaskManage) => true,
+            (CapabilityIssue, CapabilityIssue) => true,
+
+            // ---- Phase 3 ----
+            (
+                CredentialUse {
+                    credential_ids: ci,
+                    operations: co,
+                },
+                CredentialUse {
+                    credential_ids: pi,
+                    operations: po,
+                },
+            ) => ci.iter().all(|id| pi.contains(id)) && co.iter().all(|op| po.contains(op)),
+            (CredentialManage, CredentialManage) => true,
+
+            // ---- Phase 4 ----
+            (SandboxLifecycle, SandboxLifecycle) => true,
+            (
+                SandboxExec {
+                    sandbox_patterns: c,
+                },
+                SandboxExec {
+                    sandbox_patterns: p,
+                },
+            ) => c
+                .iter()
+                .all(|cp| p.iter().any(|pp| pattern_is_subset(cp, pp))),
+            (WasmModuleManage, WasmModuleManage) => true,
+            (WasmModuleExec { module_patterns: c }, WasmModuleExec { module_patterns: p }) => c
+                .iter()
+                .all(|cp| p.iter().any(|pp| pattern_is_subset(cp, pp))),
+
+            // ---- Phase 5 ----
+            (FilesystemRead { paths: c }, FilesystemRead { paths: p }) => {
+                c.iter().all(|cp| p.iter().any(|pp| cp.is_subset_of(pp)))
+            }
+            (FilesystemWrite { paths: c }, FilesystemWrite { paths: p }) => {
+                c.iter().all(|cp| p.iter().any(|pp| cp.is_subset_of(pp)))
+            }
+            (ContextPin, ContextPin) => true,
+            (
+                HttpRequest {
+                    hosts: ch,
+                    methods: cm,
+                },
+                HttpRequest {
+                    hosts: ph,
+                    methods: pm,
+                },
+            ) => {
+                ch.iter().all(|c| ph.iter().any(|p| c.is_subset_of(p)))
+                    && cm.iter().all(|m| pm.iter().any(|pm| m.is_subset_of(pm)))
+            }
+
+            // ---- Phase 6 ----
+            (
+                McpTool {
+                    server_id: cs,
+                    tool_patterns: ct,
+                },
+                McpTool {
+                    server_id: ps,
+                    tool_patterns: pt,
+                },
+            ) => {
+                cs == ps
+                    && ct
+                        .iter()
+                        .all(|cp| pt.iter().any(|pp| pattern_is_subset(cp, pp)))
+            }
+            (McpServerManage, McpServerManage) => true,
+
+            // ---- Phase 7 ----
+            (
+                A2ATask {
+                    peer_patterns: cpp,
+                    skill_patterns: csp,
+                },
+                A2ATask {
+                    peer_patterns: ppp,
+                    skill_patterns: psp,
+                },
+            ) => {
+                cpp.iter()
+                    .all(|c| ppp.iter().any(|p| pattern_is_subset(c, p)))
+                    && csp
+                        .iter()
+                        .all(|c| psp.iter().any(|p| pattern_is_subset(c, p)))
+            }
+            (A2APeerManage, A2APeerManage) => true,
+
+            // ---- Phase 8 ----
+            (Checkpoint, Checkpoint) => true,
+
+            // ---- Phase 9 ----
+            (
+                MemoryRead {
+                    namespace_prefix: c,
+                },
+                MemoryRead {
+                    namespace_prefix: p,
+                },
+            ) => ns_is_subset(c, p),
+            (
+                MemoryWrite {
+                    namespace_prefix: c,
+                },
+                MemoryWrite {
+                    namespace_prefix: p,
+                },
+            ) => ns_is_subset(c, p),
+            (
+                MemoryAttest {
+                    namespace_prefix: c,
+                },
+                MemoryAttest {
+                    namespace_prefix: p,
+                },
+            ) => ns_is_subset(c, p),
+
+            // ---- v1.0/phase-3 (network policy framework) ----
+            (NetworkPolicy(c), NetworkPolicy(p)) => c.is_subset_of(p),
+
+            // Cross-variant pairs are never comparable.
+            _ => false,
+        }
+    }
+}
+
+// =============================================================================
+// Pattern subset helpers
+// =============================================================================
+
+/// Glob subset for non-path string patterns (sandbox names, tool names,
+/// peer identifiers). Supports `*` (any chars within a segment) and
+/// `**` (any chars including separators). The empty pattern matches
+/// only the empty string.
+pub(crate) fn pattern_is_subset(child: &str, parent: &str) -> bool {
+    glob_pattern_is_subset(child, parent)
+}
+
+/// Namespace prefix subset: `child` is a subset of `parent` iff `child`
+/// starts with `parent` and the next character is either end-of-string
+/// or `/`. Prevents `"user/al"` from being treated as a parent of
+/// `"user/alice"`.
+pub(crate) fn ns_is_subset(child: &str, parent: &str) -> bool {
+    if !child.starts_with(parent) {
+        return false;
+    }
+    let suffix = &child[parent.len()..];
+    suffix.is_empty() || suffix.starts_with('/')
+}
+
+/// Conservative glob subset checker.
+///
+/// Returns `true` when `parent` definitely covers every string `child`
+/// matches. Equal patterns are a subset of each other; `**` (and a bare
+/// `*` parent) covers anything; otherwise the patterns must match
+/// literally. The conservative answer for unrecognised forms is
+/// `false`, which is the safe default — the engine should refuse rather
+/// than over-grant.
+fn glob_pattern_is_subset(child: &str, parent: &str) -> bool {
+    if child == parent {
+        return true;
+    }
+    if parent == "**" || parent == "/**" || parent == "*" {
+        return true;
+    }
+    // Suffix-style "/foo/**" parent: any path under /foo/ is a subset.
+    if let Some(prefix) = parent.strip_suffix("/**") {
+        if !prefix.is_empty() && child.starts_with(prefix) {
+            // The next character must be `/` (so child is strictly
+            // under `prefix`) and `child` itself must be longer.
+            let suffix = &child[prefix.len()..];
+            return suffix.starts_with('/') && suffix.len() > 1;
+        }
+    }
+    // Otherwise: be conservative, refuse subset.
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pathglob_canonicalization_rejects_relative() {
+        assert!(matches!(
+            PathGlob::new("foo/bar"),
+            Err(PathGlobError::NotAbsolute)
+        ));
+    }
+
+    #[test]
+    fn pathglob_canonicalization_rejects_parent_segment() {
+        assert!(matches!(
+            PathGlob::new("/foo/../bar"),
+            Err(PathGlobError::ParentSegment)
+        ));
+    }
+
+    #[test]
+    fn pathglob_canonicalization_strips_trailing_slash() {
+        assert_eq!(PathGlob::new("/foo/").unwrap().as_str(), "/foo");
+        assert_eq!(PathGlob::new("/").unwrap().as_str(), "/");
+    }
+
+    #[test]
+    fn pathglob_subset_doublestar_parent() {
+        let child = PathGlob::new("/etc/passwd").unwrap();
+        let parent = PathGlob::new("/etc/**").unwrap();
+        assert!(child.is_subset_of(&parent));
+    }
+
+    #[test]
+    fn pathglob_subset_disjoint_returns_false() {
+        let child = PathGlob::new("/etc/passwd").unwrap();
+        let parent = PathGlob::new("/usr/**").unwrap();
+        assert!(!child.is_subset_of(&parent));
+    }
+
+    #[test]
+    fn host_subset_exact_under_suffix() {
+        let child = HostPattern::Exact("api.example.com".into());
+        let parent = HostPattern::SuffixMatch(".example.com".into());
+        assert!(child.is_subset_of(&parent));
+    }
+
+    #[test]
+    fn host_subset_any_is_top() {
+        let child = HostPattern::Exact("api.example.com".into());
+        assert!(child.is_subset_of(&HostPattern::Any));
+        assert!(!HostPattern::Any.is_subset_of(&child));
+    }
+
+    #[test]
+    fn http_method_set_subset() {
+        let mut child = HttpMethodSet::empty();
+        child.insert(HttpMethod::Get);
+        let mut parent = HttpMethodSet::empty();
+        parent.insert(HttpMethod::Get);
+        parent.insert(HttpMethod::Post);
+        assert!(child.is_subset_of(&parent));
+        assert!(!parent.is_subset_of(&child));
+    }
+
+    #[test]
+    fn ns_subset_boundary_check() {
+        // The boundary at `/` is load-bearing: `user/al` must NOT be
+        // treated as a parent of `user/alice`.
+        assert!(ns_is_subset("user/alice", "user"));
+        assert!(ns_is_subset("user/alice", "user/alice"));
+        assert!(!ns_is_subset("user/alice", "user/al"));
+    }
+}

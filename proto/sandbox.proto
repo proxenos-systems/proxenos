@@ -1,11 +1,11 @@
 syntax = "proto3";
 
-package solenoid.sandbox.v1;
+package proxenos.sandbox.v1;
 
 import "capabilities.proto";
 
 // SandboxSpecProto is the on-disk encoding of a Rust
-// `solenoid_sandbox::SandboxSpec`. It is stored in
+// `proxenos_sandbox::SandboxSpec`. It is stored in
 // `sandboxes.spec_payload` (BLOB), one per row.
 //
 // Tag numbers are append-only: never renumber, never reuse. New
@@ -26,7 +26,7 @@ message SandboxSpecProto {
   // decoder rejects mismatches as a typed codec error. The proto
   // message lives in `capabilities.proto` so the on-the-wire shape
   // is shared between sandbox specs and capability grants. v1.0/phase-3.
-  solenoid.capabilities.v1.NetworkPolicyProto policy = 10;
+  proxenos.capabilities.v1.NetworkPolicyProto policy = 10;
 }
 
 // ResourceLimitsProto is also stored in its own BLOB column
@@ -100,10 +100,10 @@ message EnvCredentialProto {
   // UUID string of the HandleId the supervisor resolves at spawn.
   string handle_id = 1;
   // Reuse the capability crate's already-stable encoding so the
-  // operation discriminants stay in lockstep across solenoid-sandbox
-  // and solenoid-capabilities. See `proto/capabilities.proto` for
+  // operation discriminants stay in lockstep across proxenos-sandbox
+  // and proxenos-capabilities. See `proto/capabilities.proto` for
   // tag numbers.
-  solenoid.capabilities.v1.CredentialOperationProto operation = 2;
+  proxenos.capabilities.v1.CredentialOperationProto operation = 2;
 }
 
 message WasiFeaturesProto {

@@ -8,10 +8,10 @@
 
 | Decision | Outcome |
 |---|---|
-| 1. Crate boundary | New submodule `crates/solenoid-sandbox/src/egress/` — **not** a separate `solenoid-egress` crate. Promote later if it exceeds ~2,000 LOC. |
+| 1. Crate boundary | New submodule `crates/proxenos-sandbox/src/egress/` — **not** a separate `proxenos-egress` crate. Promote later if it exceeds ~2,000 LOC. |
 | 2. Firewall tooling on Linux | **nftables**, shell-out via `Command::new("nft")`. No Rust crate dep. |
 | 3. DNS path | **Daemon-side resolver.** Linux: small UDP listener on the host-side veth IP. macOS: a vsock-tunnelled DNS path through the guest-side shim. **No seccomp delta required** — the existing allow-list already permits the relevant syscalls; iptables/nftables (Linux) or the vsock-only egress posture (macOS) provides the destination restriction. |
-| 4. macOS guest-side shim | **Fold into `solenoid-agent-entrypoint`** as a companion `std::thread`. v1.0 supports HTTPS (CONNECT-proxy semantics) and HTTP (when `allow_http = true`) on macOS. **SSH and raw TCP egress from macOS guests is deferred to v1.x** — Linux's `SO_ORIGINAL_DST` doesn't have a clean equivalent in the vsock-mediated path, and no first-class v1.0 harness needs SSH/raw-TCP egress from the macOS backend. |
+| 4. macOS guest-side shim | **Fold into `proxenos-agent-entrypoint`** as a companion `std::thread`. v1.0 supports HTTPS (CONNECT-proxy semantics) and HTTP (when `allow_http = true`) on macOS. **SSH and raw TCP egress from macOS guests is deferred to v1.x** — Linux's `SO_ORIGINAL_DST` doesn't have a clean equivalent in the vsock-mediated path, and no first-class v1.0 harness needs SSH/raw-TCP egress from the macOS backend. |
 | 5. MITM mode timing | **Defer to v1.x.** `NetworkPolicy.mitm_enabled` stays in the v1.0 wire format (already shipped at M.1), but sandbox-create in v1.0 rejects `mitm_enabled = true` with a typed `mitm_with_brokered_credentials` reason (overloaded discriminant — see §5). |
 
 The rest of this document is rationale.
@@ -40,20 +40,20 @@ The PRD's heuristic: ~2,000 LOC warrants a new crate.
 
 Subtotal: **~920 LOC** of production code, plus ~500–800 LOC of integration tests = **~1,500 LOC total**.
 
-That sits comfortably below the 2,000-LOC threshold and within the existing `solenoid-sandbox`'s scope (sandbox lifecycle + supporting infrastructure). Splitting into a new crate would pay for itself only if either (a) the proxy grows past the threshold during M.3-M.6 implementation, or (b) MITM mode lands in v1.0 (which §5 rules out).
+That sits comfortably below the 2,000-LOC threshold and within the existing `proxenos-sandbox`'s scope (sandbox lifecycle + supporting infrastructure). Splitting into a new crate would pay for itself only if either (a) the proxy grows past the threshold during M.3-M.6 implementation, or (b) MITM mode lands in v1.0 (which §5 rules out).
 
-**Decision:** new submodule `crates/solenoid-sandbox/src/egress/` with `mod.rs` + a small handful of files (`proxy.rs`, `resolver.rs`, `connect_parser.rs`, `policy_registry.rs`). Promote to a `solenoid-egress` crate at M.3 close **only** if the implementation comes in over the LOC budget by a meaningful margin. Reversible decision; no premature crate.
+**Decision:** new submodule `crates/proxenos-sandbox/src/egress/` with `mod.rs` + a small handful of files (`proxy.rs`, `resolver.rs`, `connect_parser.rs`, `policy_registry.rs`). Promote to a `proxenos-egress` crate at M.3 close **only** if the implementation comes in over the LOC budget by a meaningful margin. Reversible decision; no premature crate.
 
 ## 2. Firewall tooling on Linux: nftables, shell-out
 
-**libcontainer doesn't touch firewall rules.** Confirmed: `crates/solenoid-sandbox/src/backend/native_linux.rs` and `oci_spec.rs` don't reference `iptables` / `nftables` / `nft ` / `netfilter`, and there's zero precedent for either tool in the workspace. libcontainer 0.6.0 builds the network namespace; everything past that is ours.
+**libcontainer doesn't touch firewall rules.** Confirmed: `crates/proxenos-sandbox/src/backend/native_linux.rs` and `oci_spec.rs` don't reference `iptables` / `nftables` / `nft ` / `netfilter`, and there's zero precedent for either tool in the workspace. libcontainer 0.6.0 builds the network namespace; everything past that is ours.
 
 **Debian trixie defaults to nftables** (`assets/base-image/Containerfile` line 10 pins `debian:trixie-slim`). iptables is available through the `iptables-nft` compatibility shim, but nft is the native, modern, kernel-recommended path. Aurora (Fedora-Atomic) on one of the dev hosts is also nftables-native.
 
 **Shell-out via `Command::new("nft")` over a Rust crate:**
 
 - nftables CLI semantics are stable across debian releases; the few rules we set (DNAT outbound HTTPS/HTTP/SSH to the proxy IP; allow UDP/53 to the resolver IP; drop everything else) are short and one-shot at sandbox-create.
-- No additional Rust dep — the existing `solenoid-sandbox` crate stays lean.
+- No additional Rust dep — the existing `proxenos-sandbox` crate stays lean.
 - Operators can `nft list ruleset` inside the sandbox's namespace to debug; behavior is observable without daemon introspection.
 - An nftables Rust crate exists but isn't widely used; shell-out is the path of least surprise.
 
@@ -65,7 +65,7 @@ The nft script will look approximately like the PRD's outline at lines 338-358 �
 
 The PRD selected the daemon-side resolver approach. M.2 confirms it's workable and identifies no blocker.
 
-**Seccomp check** — `crates/solenoid-sandbox/src/backend/seccomp.rs` already permits `socket`, `bind`, `connect`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg` (line 321 onward). UDP socket creation inside the sandbox is allowed; the iptables/nftables layer is what restricts the *destination* to the daemon-side resolver IP. **No seccomp profile changes needed for the DNS path.**
+**Seccomp check** — `crates/proxenos-sandbox/src/backend/seccomp.rs` already permits `socket`, `bind`, `connect`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg` (line 321 onward). UDP socket creation inside the sandbox is allowed; the iptables/nftables layer is what restricts the *destination* to the daemon-side resolver IP. **No seccomp profile changes needed for the DNS path.**
 
 **Linux implementation:** small UDP listener bound to the host-side veth IP (e.g. `10.42.<sandbox-counter-high>.<sandbox-counter-low+2>:53`). Sandbox `/etc/resolv.conf` points at this IP via a bind mount written at create time. On each query:
 
@@ -81,7 +81,7 @@ The PRD selected the daemon-side resolver approach. M.2 confirms it's workable a
 
 ## 4. macOS guest-side shim: companion thread in the entrypoint
 
-**Where it lives.** The `solenoid-agent-entrypoint` binary is already PID 1 in the macOS AVF guest (`/sbin/solenoid-init` is a 2-line trampoline that `modprobe`s vsock and `exec`s the entrypoint). The entrypoint stays running for the lifetime of the VM, dispatching frames from the daemon. It already does std::thread-per-exec, has a vsock client path (`solenoid.transport=vsock` cmdline token), and runs without tokio. **The shim folds in as a companion `std::thread`** spawned at startup if the cmdline token `solenoid.egress_shim=on` (new in M.5) is set.
+**Where it lives.** The `proxenos-agent-entrypoint` binary is already PID 1 in the macOS AVF guest (`/sbin/proxenos-init` is a 2-line trampoline that `modprobe`s vsock and `exec`s the entrypoint). The entrypoint stays running for the lifetime of the VM, dispatching frames from the daemon. It already does std::thread-per-exec, has a vsock client path (`proxenos.transport=vsock` cmdline token), and runs without tokio. **The shim folds in as a companion `std::thread`** spawned at startup if the cmdline token `proxenos.egress_shim=on` (new in M.5) is set.
 
 **Binary-size budget.** Current entrypoint is ~873 KB (static-pie aarch64-musl). The shim adds: raw-socket loopback listener (~300 B), HTTP CONNECT line parser (hand-rolled, ~500 B), DNS responder (~600 B), vsock-frame forwarder (~300 B). Total: **~2 KB of additional code** — 0.2% overhead. Comfortable headroom. **No `hyper` / `httparse` / `tokio` introduction** — those would balloon the binary by 2-3 MB and complicate the static-pie build.
 
@@ -90,7 +90,7 @@ The PRD selected the daemon-side resolver approach. M.2 confirms it's workable a
 **How harness discovers the proxy.**
 
 - The entrypoint exports `http_proxy`, `https_proxy`, `HTTP_PROXY`, `HTTPS_PROXY` env vars before spawning the harness exec process. Values: `http://127.0.0.2:3128` (Squid's conventional port; chosen because most HTTP clients know it on sight, easing operator debugging).
-- The guest's `/etc/hosts` carries a single line `127.0.0.2 solenoid-egress.local` baked in at image-build time (`assets/macos-guest/Containerfile`). The shim binds `127.0.0.2:3128` and `127.0.0.2:53`.
+- The guest's `/etc/hosts` carries a single line `127.0.0.2 proxenos-egress.local` baked in at image-build time (`assets/macos-guest/Containerfile`). The shim binds `127.0.0.2:3128` and `127.0.0.2:53`.
 - The guest's `/etc/resolv.conf` is bind-mounted at create time to point at `nameserver 127.0.0.2`.
 
 **Protocol coverage on macOS:**
@@ -133,7 +133,7 @@ Realistic effort: **2-3 weeks** of focused work on top of the M.3-M.6 baseline. 
 
 **Decision: defer to v1.x.**
 
-**Wire stability.** `NetworkPolicy.mitm_enabled: bool` was shipped at M.1 — both the Rust type and the prost wire encoding (`proto/capabilities.proto::NetworkPolicyProto.mitm_enabled = 3`). Removing the field would be a wire-break; keeping it is free. **v1.0 rejects `mitm_enabled = true` at sandbox-create** with a typed `sandbox.create_failed` reason. The PRD's existing `mitm_with_brokered_credentials` denial-reason discriminant already covers this case (`solenoid_audit::NETWORK_DENIAL_REASONS`); the rejection is "MITM is in the type system but not implemented in v1.0" — semantically a "mitm requires features that haven't shipped" denial. To keep the discriminant set honest, **M.10 adds one new sandbox.create_failed reason `mitm_unsupported_in_v1`** rather than overloading the existing reason. (Adding a reason is append-only-safe; no schema change.)
+**Wire stability.** `NetworkPolicy.mitm_enabled: bool` was shipped at M.1 — both the Rust type and the prost wire encoding (`proto/capabilities.proto::NetworkPolicyProto.mitm_enabled = 3`). Removing the field would be a wire-break; keeping it is free. **v1.0 rejects `mitm_enabled = true` at sandbox-create** with a typed `sandbox.create_failed` reason. The PRD's existing `mitm_with_brokered_credentials` denial-reason discriminant already covers this case (`proxenos_audit::NETWORK_DENIAL_REASONS`); the rejection is "MITM is in the type system but not implemented in v1.0" — semantically a "mitm requires features that haven't shipped" denial. To keep the discriminant set honest, **M.10 adds one new sandbox.create_failed reason `mitm_unsupported_in_v1`** rather than overloading the existing reason. (Adding a reason is append-only-safe; no schema change.)
 
 **Forward-compat.** v1.x's MITM milestone is a clean add-on: the wire shape doesn't change; the lattice rule (`child.mitm_enabled implies parent.mitm_enabled`, already proptest-verified at M.1) doesn't change; the audit kinds don't change. Only the sandbox-create path and the proxy's TLS-termination machinery change.
 
@@ -141,7 +141,7 @@ Realistic effort: **2-3 weeks** of focused work on top of the M.3-M.6 baseline. 
 
 **Locked by M.2 (consumed by M.3 onward):**
 
-- Crate boundary: module in `solenoid-sandbox/src/egress/`.
+- Crate boundary: module in `proxenos-sandbox/src/egress/`.
 - Linux firewall tooling: nftables shell-out.
 - DNS path: daemon-side resolver, Linux UDP veth listener + macOS vsock frame.
 - macOS shim: companion `std::thread` in the entrypoint; vsock port 52001; HTTPS+HTTP only.
@@ -151,7 +151,7 @@ Realistic effort: **2-3 weeks** of focused work on top of the M.3-M.6 baseline. 
 
 - Exact veth IP-allocation scheme (the PRD sketches `10.42.<high>.<low>/30`; M.4 finalizes the counter source and reuse-after-destroy behavior).
 - How the daemon learns sandbox→policy mappings at restart time (currently `pending_nonces`-style in-memory is the precedent, but persistence-on-create vs reconstruct-from-DB is open).
-- Whether DNS lookups go to the host resolver verbatim or via a configured DoH endpoint (`solenoid.dns_upstream = doh://...` config knob? Defer to M.6).
+- Whether DNS lookups go to the host resolver verbatim or via a configured DoH endpoint (`proxenos.dns_upstream = doh://...` config knob? Defer to M.6).
 - Connection-rate limits per sandbox (defer; no PRD requirement).
 - Cleanup behavior on capability revocation mid-connection: drop in-flight connections immediately, or let them complete and just deny new ones? PRD line 442 hints at the former; M.3 implementation decides.
 

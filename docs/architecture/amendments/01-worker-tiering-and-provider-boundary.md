@@ -10,7 +10,7 @@
 ---
 
 
-This is an amendment to the `project-solenoid` design doc. It refines the orchestration layer in light of three things that were under-specified in the original principles:
+This is an amendment to the `project-proxenos` design doc. It refines the orchestration layer in light of three things that were under-specified in the original principles:
 
 - The original tier model (local-small / local-large / hosted-mid / hosted-frontier) collapses two genuinely orthogonal dimensions and routes badly when local hardware enters the picture.
 - The provider boundary (OpenAI, Anthropic, Google, Cerebras, Groq, Together, local backends) is a trust and cost surface that deserves a structural commitment, not just an adapter library.

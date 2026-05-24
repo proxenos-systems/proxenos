@@ -1,10 +1,12 @@
-# Project Solenoid
+# Proxenos
 
-> **Working title.** "Solenoid" is a placeholder chosen for development. A final public name will be selected before v1 ship. See `docs/naming.md` for candidates and context.
+> **Proxenos is not a proxy.** In Ancient Greece, a *proxenos* (πρόξενος) was a citizen of one polis who voluntarily hosted, represented, and advocated for visitors from another — a trusted broker between communities, vouching for character, mediating disputes, providing introduction to local institutions. The role was hereditary in many cities and (per Mackil & Pyzyk, *JEH* 2024) materially expanded inter-polis trade by reducing the cost of trust.
+>
+> The daemon makes the same structural commitment. It brokers credentials between long-term identities and the sandboxes that need them. It brokers inference traffic between harnesses and backends. It brokers network access between sandboxed agents and external services. It will broker context between trust domains. A proxenos is trusted by both parties and belongs to neither — the platform's first commitment is that the daemon is structurally that.
 
 ## What this is
 
-Project Solenoid is a local daemon that orchestrates AI coding agents the way an operating system orchestrates processes. It treats each agent invocation as a supervised process, gives it a capability-restricted view of the world through a structured syscall interface, runs untrusted code inside OS-enforced sandboxes (containers on Linux/WSL, virtual machines on macOS, WebAssembly instances for tools), and records every consequential action in a tamper-evident audit log.
+Proxenos is a local daemon that orchestrates AI coding agents the way an operating system orchestrates processes. It treats each agent invocation as a supervised process, gives it a capability-restricted view of the world through a structured syscall interface, runs untrusted code inside OS-enforced sandboxes (containers on Linux/WSL, virtual machines on macOS, WebAssembly instances for tools), and records every consequential action in a tamper-evident audit log.
 
 The v1 product is a developer tool that feels like a personal coding assistant but is structurally an orchestrator: a user authors task templates that decompose into DAGs of agent invocations, the daemon schedules and supervises them, and a TUI surfaces what's running, what needs approval, and what each agent has done.
 
@@ -32,38 +34,38 @@ These constraints exist to make v1 shippable. They will be relaxed in later vers
 A Rust workspace with one binary crate and several library crates:
 
 ```
-solenoid/
+proxenos/
 ├── Cargo.toml                       # workspace
 ├── crates/
-│   ├── solenoid-daemon/             # binary: the daemon process
-│   ├── solenoid-kernel/             # core: wires all subsystems together
+│   ├── proxenos-daemon/             # binary: the daemon process
+│   ├── proxenos-kernel/             # core: wires all subsystems together
 │   │
-│   ├── solenoid-identity/           # users, sessions, auth           (Phase 1)
-│   ├── solenoid-capabilities/       # capability engine               (Phase 2)
-│   ├── solenoid-credentials/        # credential broker               (Phase 3)
-│   ├── solenoid-sandbox/            # containers, VMs, WASM           (Phase 4)
-│   ├── solenoid-context/            # context blocks, trust, taint    (Phase 5)
-│   ├── solenoid-mcp/                # MCP host and server             (Phase 6)
-│   ├── solenoid-a2a/                # A2A protocol federation         (Phase 7)
-│   ├── solenoid-checkpoint/         # checkpointing and rewind        (Phase 8)
-│   ├── solenoid-memory/             # long-term memory + taint        (Phase 9)
+│   ├── proxenos-identity/           # users, sessions, auth           (Phase 1)
+│   ├── proxenos-capabilities/       # capability engine               (Phase 2)
+│   ├── proxenos-credentials/        # credential broker               (Phase 3)
+│   ├── proxenos-sandbox/            # containers, VMs, WASM           (Phase 4)
+│   ├── proxenos-context/            # context blocks, trust, taint    (Phase 5)
+│   ├── proxenos-mcp/                # MCP host and server             (Phase 6)
+│   ├── proxenos-a2a/                # A2A protocol federation         (Phase 7)
+│   ├── proxenos-checkpoint/         # checkpointing and rewind        (Phase 8)
+│   ├── proxenos-memory/             # long-term memory + taint        (Phase 9)
 │   │
-│   ├── solenoid-store/              # sqlx pool, migrations (shared)
-│   ├── solenoid-ipc/                # UDS IPC (shared)
-│   ├── solenoid-proto/              # protobuf definitions (shared)
-│   ├── solenoid-audit/              # audit log (shared)
-│   ├── solenoid-types/              # cross-phase identifiers (shared)
+│   ├── proxenos-store/              # sqlx pool, migrations (shared)
+│   ├── proxenos-ipc/                # UDS IPC (shared)
+│   ├── proxenos-proto/              # protobuf definitions (shared)
+│   ├── proxenos-audit/              # audit log (shared)
+│   ├── proxenos-types/              # cross-phase identifiers (shared)
 │   │
-│   ├── solenoid-adapter-claude/     # Claude Code adapter             (Phase 5)
-│   ├── solenoid-agent-entrypoint/   # binary: in-sandbox entry        (Phase 4)
-│   ├── solenoid-mcp-bridge/         # binary: daemon-as-MCP-server    (Phase 6)
-│   ├── solenoid-wasm-shim/          # helper crate for WASM tool authors (Phase 4)
-│   ├── solenoid-test-client/        # CLI test harness for the daemon
-│   └── solenoid-tui/                # default TUI client (later)
+│   ├── proxenos-adapter-claude/     # Claude Code adapter             (Phase 5)
+│   ├── proxenos-agent-entrypoint/   # binary: in-sandbox entry        (Phase 4)
+│   ├── proxenos-mcp-bridge/         # binary: daemon-as-MCP-server    (Phase 6)
+│   ├── proxenos-wasm-shim/          # helper crate for WASM tool authors (Phase 4)
+│   ├── proxenos-test-client/        # CLI test harness for the daemon
+│   └── proxenos-tui/                # default TUI client (later)
 └── proto/                           # .proto files
 ```
 
-`solenoid-kernel` is the only crate that depends on all of the subsystem crates. Library crates depend only on `solenoid-store`, `solenoid-proto`, `solenoid-audit`, `solenoid-types`, and earlier-phase crates. No circular dependencies.
+`proxenos-kernel` is the only crate that depends on all of the subsystem crates. Library crates depend only on `proxenos-store`, `proxenos-proto`, `proxenos-audit`, `proxenos-types`, and earlier-phase crates. No circular dependencies.
 
 ## Conventions
 
@@ -71,11 +73,11 @@ solenoid/
 
 - **Rust 2024 edition**, MSRV `1.85` (the edition-2024 floor) or current stable, whichever is higher.
 - **Async runtime: `tokio`** with `full` features.
-- **No `unsafe`** in any crate except the small set that genuinely needs it: `solenoid-ipc` (peer credential checks), `solenoid-credentials` (memory zeroization), `solenoid-sandbox` (OCI spec construction, vsock, AVF bindings). Every `unsafe` block must be gated behind `#[deny(unsafe_op_in_unsafe_fn)]` and individually justified with comments.
+- **No `unsafe`** in any crate except the small set that genuinely needs it: `proxenos-ipc` (peer credential checks), `proxenos-credentials` (memory zeroization), `proxenos-sandbox` (OCI spec construction, vsock, AVF bindings). Every `unsafe` block must be gated behind `#[deny(unsafe_op_in_unsafe_fn)]` and individually justified with comments.
 - **Errors**: `thiserror` for typed errors in libraries, `anyhow` only in the binary entry point.
 - **Logging**: `tracing` + `tracing-subscriber`. Every span carries `task_id`, `session_id`, `user_id`, and `sandbox_id` where applicable.
 - **Serialization**: `serde` for JSON in the control plane, `prost` for protobuf over IPC.
-- **SQLite**: `sqlx` with `runtime-tokio-rustls`, `sqlite`, `macros`, `migrate` features. Migrations live in `crates/solenoid-store/migrations/`.
+- **SQLite**: `sqlx` with `runtime-tokio-rustls`, `sqlite`, `macros`, `migrate` features. Migrations live in `crates/proxenos-store/migrations/`.
 - **UUIDs**: `uuid` crate with `v4` and `v7` features. Use `v7` for anything inserted into a sorted index (audit entries, checkpoints, blocks, memory entries); `v4` for opaque identifiers (users, credentials, capabilities, sandboxes).
 - **Time**: `time` crate, never `chrono`. All timestamps stored as TEXT in RFC 3339 via `time::OffsetDateTime`.
 - **Crypto**: `sha2` for hashing, `hmac` for MACs, `ed25519-dalek` for Phase 7's signed capabilities, `zeroize` for secret hygiene.
@@ -155,7 +157,7 @@ The following are referenced but not specified in detail and will get their own 
 - **The scheduler.** v1 runs one task at a time, started via IPC. Multi-task scheduling with priorities, resource limits, and preemption is subsequent work.
 - **Hierarchical multi-model orchestration.** The capability attenuation primitives (Phase 2) and sandbox substrate (Phase 4) are designed to support a planner-model-delegates-to-executor-models pattern; the orchestration design itself — dynamic sub-sandbox spawning, per-agent model routing, cost-aware delegation — is v2.
 - **Git worktree management.** Task workspaces are plain directories mounted into sandboxes in v1. Worktree-per-task with branch protection is subsequent work.
-- **The frontend gRPC server and TUI.** The test client (`solenoid-test-client`) is sufficient for v1 validation.
+- **The frontend gRPC server and TUI.** The test client (`proxenos-test-client`) is sufficient for v1 validation.
 - **Task templates and the package manager.** Tasks are constructed directly via the IPC API in v1; the template DSL and registry come later.
 - **Policy DSL and approval routing UI.** Phase 2 specifies capability checks structurally; a richer policy language for composing capabilities and an approval routing UI are later work.
 - **Native Windows support.** WSL2 is the Windows path in v1. Native Windows (AppContainer, possibly Hyper-V Containers for the sandbox substrate) is v2.
@@ -176,8 +178,8 @@ If you are starting implementation:
 
 `cargo build --workspace` works once two build-time prerequisites are present:
 
-- **`protoc`** for the `solenoid-proto` build script.
-- **`libdbus-1` development headers + `pkg-config`** for `solenoid-credentials`'s keyring backend on Linux. (Not needed on macOS; the keyring crate uses the `Security` framework directly.)
+- **`protoc`** for the `proxenos-proto` build script.
+- **`libdbus-1` development headers + `pkg-config`** for `proxenos-credentials`'s keyring backend on Linux. (Not needed on macOS; the keyring crate uses the `Security` framework directly.)
 
 | Distro | Install command |
 | --- | --- |

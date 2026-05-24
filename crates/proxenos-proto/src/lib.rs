@@ -1,0 +1,51 @@
+//! Generated protobuf types for Proxenos IPC frames and audit event payloads.
+//!
+//! This crate has no hand-written types in Phase 1. See `proto/ipc.proto`
+//! and `proto/audit_events.proto` for the schemas. Each generated message
+//! is documented by the comment above its definition in the corresponding
+//! `.proto` file.
+
+#![deny(missing_docs)]
+
+/// Wire frames exchanged between client and daemon over the IPC socket.
+/// Generated from `proto/ipc.proto`.
+#[allow(missing_docs)]
+pub mod ipc {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.ipc.v1.rs"));
+}
+
+/// Typed payloads embedded in `audit_entries.payload`. Each message
+/// corresponds to one `// AUDITED: kind = "..."` marker in
+/// `proto/audit_events.proto` and one `AuditPayload` impl in
+/// `proxenos-audit`.
+#[allow(missing_docs)]
+pub mod audit {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.audit.v1.rs"));
+}
+
+/// Capability-engine on-disk types. `CapabilityGrantProto` is the
+/// stable wire/storage encoding of a Rust
+/// `proxenos_capabilities::CapabilityGrant`; see `proto/capabilities.proto`.
+#[allow(missing_docs)]
+pub mod capabilities {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.capabilities.v1.rs"));
+}
+
+/// Sandbox-supervisor on-disk types. `SandboxSpecProto` and
+/// `ResourceLimitsProto` are the stable storage encodings written
+/// to `sandboxes.spec_payload` and `sandboxes.limits_payload`.
+/// `WasiFeaturesProto` is written to `wasm_modules.features_payload`.
+/// See `proto/sandbox.proto` for the schema.
+#[allow(missing_docs)]
+pub mod sandbox {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.sandbox.v1.rs"));
+}
+
+/// Sandbox control-channel post-handshake messages exchanged
+/// between the daemon and `proxenos-agent-entrypoint`. The
+/// pre-handshake `SandboxControlHello`/`Ready` types live in
+/// [`crate::ipc`] (tag 50). See `proto/sandbox_control.proto`.
+#[allow(missing_docs)]
+pub mod sandbox_control {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.sandbox_control.v1.rs"));
+}

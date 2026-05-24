@@ -7,7 +7,7 @@
 
 ## Overview
 
-Phase 1 establishes the daemon process, its persistence layer, its IPC surface, the identity primitives every later phase attributes operations to, and the shared `solenoid-types` crate whose forward declarations let later phases compile without circular dependencies.
+Phase 1 establishes the daemon process, its persistence layer, its IPC surface, the identity primitives every later phase attributes operations to, and the shared `proxenos-types` crate whose forward declarations let later phases compile without circular dependencies.
 
 By the end of Phase 1, the daemon can be started, a test client can connect over a Unix domain socket or named pipe, the connecting peer's OS user is verified via peer credentials, a session is established, and the session can make basic audit-logged calls. There are no agents, no capabilities, no credentials, no sandbox, and no context manager — those come in subsequent phases. What exists is the trustworthy foundation.
 
@@ -21,7 +21,7 @@ A secondary design property worth flagging up front: **Phase 1 makes the IPC soc
 2. Authenticate connecting clients via OS-level peer credentials.
 3. Define the persistent identity model: users, sessions, auth methods.
 4. Establish the audit log as a hash-chained, tamper-evident persistent object used by every later phase.
-5. Introduce the `solenoid-types` crate with forward-declared identifier types for `TaskId`, `CapabilityId`, `CredentialId`, `HandleId`, and the sandbox-related identifiers Phase 4 will introduce (`SandboxId`, `WasmModuleId`).
+5. Introduce the `proxenos-types` crate with forward-declared identifier types for `TaskId`, `CapabilityId`, `CredentialId`, `HandleId`, and the sandbox-related identifiers Phase 4 will introduce (`SandboxId`, `WasmModuleId`).
 6. Implement enough of the IPC and stub-syscall machinery that a test client can open a session, read its own identity, and produce audit entries.
 
 ## Non-goals
@@ -33,16 +33,16 @@ A secondary design property worth flagging up front: **Phase 1 makes the IPC soc
 - Network IPC. UDS and named pipes only.
 - Credential storage. Phase 3.
 - Context blocks or trust labels. Phase 5.
-- A real TUI. `solenoid-test-client` is sufficient.
+- A real TUI. `proxenos-test-client` is sufficient.
 - Multi-user runtime behavior, even though the schema supports it.
 
 ## Architecture
 
 ### Process model
 
-A single long-running process, `solenoid-daemon`, owns:
+A single long-running process, `proxenos-daemon`, owns:
 
-- The SQLite database (`~/.local/share/solenoid/state.db` on Linux, `~/Library/Application Support/solenoid/state.db` on macOS, `%LOCALAPPDATA%\solenoid\state.db` on Windows). One file, opened once at startup, used by all subsystems through `solenoid-store`.
+- The SQLite database (`~/.local/share/proxenos/state.db` on Linux, `~/Library/Application Support/proxenos/state.db` on macOS, `%LOCALAPPDATA%\proxenos\state.db` on Windows). One file, opened once at startup, used by all subsystems through `proxenos-store`.
 - One IPC listener (UDS path or named pipe name fixed at startup, communicated to clients via a discovery file).
 - A connection handler task per accepted client connection, each running an authenticated session.
 - A background task for housekeeping (session expiry, audit log fsync batching).
@@ -52,25 +52,25 @@ The daemon does not fork or spawn any other processes in Phase 1. Phase 4 will i
 ### Crate boundaries
 
 ```
-solenoid-daemon  (bin)
+proxenos-daemon  (bin)
    │
-   ├── solenoid-kernel        — kernel entry point, wires subsystems together
+   ├── proxenos-kernel        — kernel entry point, wires subsystems together
    │
-   ├── solenoid-types         — cross-phase identifier types (Phase 1+)
-   ├── solenoid-store         — sqlx pool, migrations, low-level SQL helpers
-   ├── solenoid-ipc           — UDS/named pipe listener, framing, peer cred check
-   ├── solenoid-proto         — protobuf-generated types for IPC envelopes
-   ├── solenoid-audit         — audit log writer with hash chaining
-   └── solenoid-identity      — users, sessions, auth methods
+   ├── proxenos-types         — cross-phase identifier types (Phase 1+)
+   ├── proxenos-store         — sqlx pool, migrations, low-level SQL helpers
+   ├── proxenos-ipc           — UDS/named pipe listener, framing, peer cred check
+   ├── proxenos-proto         — protobuf-generated types for IPC envelopes
+   ├── proxenos-audit         — audit log writer with hash chaining
+   └── proxenos-identity      — users, sessions, auth methods
 ```
 
-`solenoid-kernel` is the only crate that depends on all the others. Library crates depend only on `solenoid-types`, `solenoid-store`, `solenoid-proto`, and `solenoid-audit` as needed. No circular dependencies.
+`proxenos-kernel` is the only crate that depends on all the others. Library crates depend only on `proxenos-types`, `proxenos-store`, `proxenos-proto`, and `proxenos-audit` as needed. No circular dependencies.
 
 ### IPC transport
 
-**Unix (Linux, macOS): Unix domain socket** at `${XDG_RUNTIME_DIR:-/tmp}/solenoid-${uid}.sock`, mode `0600`, created by the daemon at startup, removed at shutdown. The socket path is also written to a discovery file at `${state_dir}/socket-path` for clients.
+**Unix (Linux, macOS): Unix domain socket** at `${XDG_RUNTIME_DIR:-/tmp}/proxenos-${uid}.sock`, mode `0600`, created by the daemon at startup, removed at shutdown. The socket path is also written to a discovery file at `${state_dir}/socket-path` for clients.
 
-**Windows: Named pipe** at `\\.\pipe\solenoid-${username}`, with a security descriptor that grants access only to the current user via `SECURITY_ATTRIBUTES`. Discovery file uses the same pattern.
+**Windows: Named pipe** at `\\.\pipe\proxenos-${username}`, with a security descriptor that grants access only to the current user via `SECURITY_ATTRIBUTES`. Discovery file uses the same pattern.
 
 All framing is **length-prefixed protobuf**: a 4-byte big-endian length followed by that many bytes of a `ClientFrame` or `ServerFrame` message defined in `proto/ipc.proto`. Maximum frame size is 16 MiB; frames larger than this are rejected. Use `tokio_util::codec::LengthDelimitedCodec`.
 
@@ -107,7 +107,7 @@ On first daemon startup, the `users` table is empty. The daemon detects this, lo
 
 ## Data model
 
-All schemas are SQLite. Migrations live in `crates/solenoid-store/migrations/` and are applied on daemon startup via `sqlx::migrate!`.
+All schemas are SQLite. Migrations live in `crates/proxenos-store/migrations/` and are applied on daemon startup via `sqlx::migrate!`.
 
 ### Migration 0001: identity core
 
@@ -221,7 +221,7 @@ The `actor_sandbox` column is forward-declared the same way `sandbox_id` is on `
 
 ## API surface
 
-### `solenoid-types`
+### `proxenos-types`
 
 This crate is shared by every other crate. Forward-declared types live here from day one even if their tables don't exist yet.
 
@@ -269,7 +269,7 @@ pub struct WasmModuleId(pub Uuid);
 
 ```protobuf
 syntax = "proto3";
-package solenoid.ipc.v1;
+package proxenos.ipc.v1;
 
 message ClientFrame {
   uint64 request_id = 1;
@@ -361,10 +361,10 @@ message Event {
 }
 ```
 
-### Rust traits (`solenoid-identity`)
+### Rust traits (`proxenos-identity`)
 
 ```rust
-use solenoid_types::{UserId, SessionId};
+use proxenos_types::{UserId, SessionId};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -395,7 +395,7 @@ pub struct Session {
     pub client_name: String,
     pub client_version: String,
     pub client_host: String,
-    pub sandbox_id: Option<solenoid_types::SandboxId>,    // populated by Phase 4
+    pub sandbox_id: Option<proxenos_types::SandboxId>,    // populated by Phase 4
     pub opened_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub closed_at: Option<OffsetDateTime>,
@@ -437,10 +437,10 @@ pub enum IdentityError {
 }
 ```
 
-### Rust traits (`solenoid-audit`)
+### Rust traits (`proxenos-audit`)
 
 ```rust
-use solenoid_types::{UserId, SessionId, TaskId, SandboxId};
+use proxenos_types::{UserId, SessionId, TaskId, SandboxId};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -519,11 +519,11 @@ pub enum AuditError {
 - Create the Cargo workspace and all crate skeletons listed in the layout.
 - Set up `cargo fmt`, `clippy`, and CI (GitHub Actions) running on Linux and macOS tier-one, Windows best-effort.
 - Add `proto/ipc.proto` with placeholder messages.
-- Add `prost-build` build script in `solenoid-proto`.
+- Add `prost-build` build script in `proxenos-proto`.
 
 **Acceptance**: `cargo build --workspace` and `cargo test --workspace` both succeed against empty crates.
 
-### Milestone 1.2 — `solenoid-types` (0.5 days)
+### Milestone 1.2 — `proxenos-types` (0.5 days)
 
 - Define `UserId`, `SessionId`, `TaskId`, `CapabilityId`, `CredentialId`, `HandleId`, `SandboxId`, `WasmModuleId` as newtype wrappers around `Uuid`.
 - Implement `Debug`, `Display`, `FromStr`, `Serialize`, `Deserialize`.
@@ -533,7 +533,7 @@ pub enum AuditError {
 
 ### Milestone 1.3 — Store and migrations (2–3 days)
 
-- Implement `solenoid-store` with a `Store` struct wrapping `sqlx::SqlitePool`.
+- Implement `proxenos-store` with a `Store` struct wrapping `sqlx::SqlitePool`.
 - Add migrations 0001 (identity) and 0002 (audit log) exactly as specified, including the forward-declared `sandbox_id` and `actor_sandbox` columns.
 - Startup logic resolves state directory per OS, creates it if missing with `0700`, opens DB with `journal_mode=WAL` and `synchronous=NORMAL`, runs migrations.
 - Lockfile-based mutual exclusion: `flock` on a file in `state_dir` on Unix; `LockFileEx` on Windows. Second daemon fails fast with a clear error.
@@ -542,7 +542,7 @@ pub enum AuditError {
 
 ### Milestone 1.4 — Identity store (2–3 days)
 
-- Implement `solenoid-identity::SqliteIdentityStore`.
+- Implement `proxenos-identity::SqliteIdentityStore`.
 - `get_or_create_local_user` is idempotent.
 - `open_session` writes the row and emits `session.opened`. Accepts an optional `sandbox_id` parameter (always `None` from Phase 1 callers; Phase 4 will pass real values).
 - `close_session` updates the row and emits `session.closed`.
@@ -554,7 +554,7 @@ pub enum AuditError {
 
 ### Milestone 1.5 — IPC transport and peer credential check (4–5 days)
 
-- Implement `solenoid-ipc::Listener` with backends for UDS (Linux/macOS) and named pipes (Windows) via `cfg`.
+- Implement `proxenos-ipc::Listener` with backends for UDS (Linux/macOS) and named pipes (Windows) via `cfg`.
 - `accept() -> (PeerInfo, Connection)` where peer verification happens inside `accept()` before the connection is yielded.
 - `PeerInfo` carries verified UID and PID on Unix, SID and PID on Windows. Phase 4 will use the PID to attribute connections to specific sandbox PIDs.
 - Framing layer uses `tokio_util::codec::LengthDelimitedCodec` with 16 MiB max.
@@ -565,7 +565,7 @@ pub enum AuditError {
 
 ### Milestone 1.6 — Daemon entry point and session handler (4–5 days)
 
-- `solenoid-daemon` binary. `main` parses CLI args (`--state-dir`, `--log-level`, `--fast-start`), initializes `tracing`, opens store, runs migrations, instantiates identity store and audit log, opens IPC listener, enters accept loop.
+- `proxenos-daemon` binary. `main` parses CLI args (`--state-dir`, `--log-level`, `--fast-start`), initializes `tracing`, opens store, runs migrations, instantiates identity store and audit log, opens IPC listener, enters accept loop.
 - Each accepted connection spawns `handle_client(peer_info, connection, kernel)`:
   1. Reads first frame, expects `OpenSessionRequest`.
   2. Calls `kernel.open_session(peer_info, client_info)`.
@@ -579,7 +579,7 @@ pub enum AuditError {
 
 ### Milestone 1.7 — Test client and end-to-end smoke test (2–3 days)
 
-- `solenoid-test-client` binary. CLI: `open-session`, `get-identity`, `query-audit --since 0`.
+- `proxenos-test-client` binary. CLI: `open-session`, `get-identity`, `query-audit --since 0`.
 - E2E integration test in `tests/e2e.rs`:
   1. Spawns daemon as child with temp state dir.
   2. Waits for discovery file.
@@ -593,7 +593,7 @@ pub enum AuditError {
 
 ### Milestone 1.8 — Documentation pass (1–2 days)
 
-- `crates/solenoid-daemon/README.md` and `crates/solenoid-identity/README.md` with usage and architecture.
+- `crates/proxenos-daemon/README.md` and `crates/proxenos-identity/README.md` with usage and architecture.
 - `docs/architecture/identity.md` covering the identity model and v2 expansion plan.
 - Doc comments on every public item.
 - `cargo doc --no-deps --workspace` builds clean.
@@ -602,7 +602,7 @@ pub enum AuditError {
 
 ## Testing strategy
 
-- **Unit tests** on every public function in `solenoid-identity` and `solenoid-audit`. 90%+ coverage on these crates.
+- **Unit tests** on every public function in `proxenos-identity` and `proxenos-audit`. 90%+ coverage on these crates.
 - **Integration tests** for IPC (paired client/server), daemon end-to-end flow, migration upgrades.
 - **Property tests** for the audit hash chain: random sequences of `(actor, kind, payload)` always produce a chain that `verify_chain` accepts.
 - **Snapshot tests** (`insta`) for JSON representation of audit entries to catch unintentional schema drift.
@@ -619,23 +619,23 @@ pub enum AuditError {
 6. A second daemon process started against the same state directory fails fast with a clear error.
 7. A connection attempt from a different OS user is rejected at the IPC layer, logged, and never reaches session logic.
 8. The `users`, `sessions`, `auth_methods`, `roles`, `role_bindings`, and `audit_entries` tables exist with exactly the schemas specified, including the forward-declared `sandbox_id` and `actor_sandbox` columns.
-9. No `unsafe` code outside the documented exceptions in `solenoid-ipc`.
+9. No `unsafe` code outside the documented exceptions in `proxenos-ipc`.
 10. The state directory has `0700` permissions on Unix, the database file has `0600`, the socket has `0600`, the discovery file has `0600`.
-11. `solenoid-types` compiles and is used by `solenoid-identity`, `solenoid-audit`, and `solenoid-daemon`.
+11. `proxenos-types` compiles and is used by `proxenos-identity`, `proxenos-audit`, and `proxenos-daemon`.
 
 ## Risks and open questions
 
 - **Windows named pipe peer credential check** is the trickiest part of this phase. Must be reviewed carefully and ideally tested on a Windows machine with a second user account. If time pressure forces a choice, ship Windows as `experimental` with a startup warning rather than skipping the check.
 - **SQLite WAL mode** with multiple readers and a single writer is fine for v1 but revisit if audit log write rate exceeds a few hundred entries per second (it won't in v1).
 - **Time handling** in audit timestamps: always `OffsetDateTime::now_utc()`, never local time. Format with `time::format_description::well_known::Rfc3339`.
-- **Discovery file location** on macOS could go in `~/Library/Application Support/solenoid/socket-path` or `${TMPDIR}/solenoid-${uid}.sock`. Pick the state-dir location for consistency.
+- **Discovery file location** on macOS could go in `~/Library/Application Support/proxenos/socket-path` or `${TMPDIR}/proxenos-${uid}.sock`. Pick the state-dir location for consistency.
 - **Sessions persisting across daemon restarts?** v1 answer: no. Closing the daemon closes all sessions. The schema supports persistent sessions if needed later.
 - **Socket bind-mountability for containers (Phase 4 forward concern).** The chosen UDS path under `XDG_RUNTIME_DIR` works on Linux for bind-mount-into-container with one caveat: `XDG_RUNTIME_DIR` is typically a `tmpfs` mount, and bind-mounting a socket out of `tmpfs` into a different mount namespace works on modern kernels but should be smoke-tested on the lowest-supported-kernel target before Phase 4 commits to this layout. If problems surface, an alternative path under `${state_dir}/sockets/daemon.sock` is also `0600`-able and lives on a regular filesystem.
 
 ## What Phase 2 expects from Phase 1
 
 - `IdentityStore` trait, fully functional.
-- `UserId`, `SessionId`, `TaskId`, `CapabilityId`, `CredentialId`, `HandleId`, `SandboxId`, `WasmModuleId` types stable in `solenoid-types`.
+- `UserId`, `SessionId`, `TaskId`, `CapabilityId`, `CredentialId`, `HandleId`, `SandboxId`, `WasmModuleId` types stable in `proxenos-types`.
 - `AuditLog` trait accepting arbitrary event kinds by string, with `actor_sandbox` field plumbed through (always `None` at Phase 2's call sites).
 - IPC framing layer reusable for additional request/response types.
 - The daemon's session-handler dispatch loop extensible to new request variants without restructuring.

@@ -1,0 +1,56 @@
+[package]
+name = "proxenos-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "proxd"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+proxenos-store.workspace = true
+proxenos-audit.workspace = true
+proxenos-identity.workspace = true
+proxenos-capabilities.workspace = true
+# TODO(post-release): gate `--backend memory` out of production
+# builds. Currently the daemon binary always links the memory
+# backend because `proxenos-credentials/test-memory-backend` is
+# enabled here, which is convenient for tests but undesirable for
+# release artifacts. Pre-1.0 we accept this; before the first
+# tagged release, split this into:
+#   1. Drop `features = ["test-memory-backend"]` here
+#   2. Add a `test-memory-backend` feature on proxenos-daemon
+#      itself that flows through to proxenos-credentials
+#   3. Have the daemon's e2e harness invoke
+#      `cargo test -p proxenos-daemon --features test-memory-backend`
+#      (or use a dev-dependency self-reference to force the feature
+#       on for tests)
+#   4. `--backend memory` then errors out at runtime in production
+#      builds with a clear "rebuild with --features ..." message
+# Tracked under the Phase 3 close-out items in CLAUDE.md.
+proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+proxenos-kernel.workspace = true
+proxenos-sandbox.workspace = true
+proxenos-ipc.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rustix.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+prost.workspace = true
+proxenos-proto.workspace = true
+proxenos-types.workspace = true
+sqlx.workspace = true
+time.workspace = true
+uuid.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }

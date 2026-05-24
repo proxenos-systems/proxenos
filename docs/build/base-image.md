@@ -1,6 +1,6 @@
 # Base image build
 
-How `solenoid-base-image.tar.zst` — the rootfs every native sandbox
+How `proxenos-base-image.tar.zst` — the rootfs every native sandbox
 bind-mounts read-only — is produced. Maintainers reach this doc when
 they need to:
 
@@ -9,18 +9,18 @@ they need to:
 - Bump the package set (e.g., add a tool that should always be in
   the rootfs).
 - Verify a rebuild produces the same hash that's currently embedded
-  in `solenoid-sandbox`.
+  in `proxenos-sandbox`.
 - Diagnose a base-image build failure on a new host.
 
 ## Where the pieces live
 
 | Path | Purpose |
 |---|---|
-| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; cleanup; entrypoint COPY; `mkdir /run/solenoid`. |
-| `assets/base-image/build.sh` | The build pipeline `solenoid-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
-| `crates/solenoid-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/solenoid-agent-entrypoint` inside the rootfs. Statically linked against musl. |
-| `crates/solenoid-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
-| `crates/solenoid-sandbox/src/base_image.rs` | Runtime side: `BASE_IMAGE_TARBALL` (the `include_bytes!` slot), `embedded_hash()`, `unpack_if_needed()`. |
+| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
+| `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
+| `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
+| `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
+| `crates/proxenos-sandbox/src/base_image.rs` | Runtime side: `BASE_IMAGE_TARBALL` (the `include_bytes!` slot), `embedded_hash()`, `unpack_if_needed()`. |
 
 ## What's in the rootfs
 
@@ -70,22 +70,22 @@ To bump:
 ```bash
 skopeo inspect docker://debian:trixie-slim | jq -r .Digest
 # Update the FROM line in Containerfile.
-# Re-run a build (next `cargo build` of solenoid-sandbox does this).
+# Re-run a build (next `cargo build` of proxenos-sandbox does this).
 # The artifact's hash changes -> the daemon's startup hash check
 # triggers a re-unpack. Document the new hash below.
 ```
 
 ## Building locally
 
-The build runs automatically as part of `cargo build -p solenoid-daemon`
-or `cargo build -p solenoid-sandbox`. Cargo caches the artifact in
-`target/<profile>/build/solenoid-sandbox-<hash>/out/` and only
+The build runs automatically as part of `cargo build -p proxenos-daemon`
+or `cargo build -p proxenos-sandbox`. Cargo caches the artifact in
+`target/<profile>/build/proxenos-sandbox-<hash>/out/` and only
 re-runs `build.sh` when one of these inputs changes:
 
 - `assets/base-image/Containerfile`
 - `assets/base-image/build.sh`
-- `crates/solenoid-agent-entrypoint/src/main.rs`
-- `crates/solenoid-agent-entrypoint/Cargo.toml`
+- `crates/proxenos-agent-entrypoint/src/main.rs`
+- `crates/proxenos-agent-entrypoint/Cargo.toml`
 
 Cold build (first time, or after touching one of those inputs):
 3–5 minutes. Every cached build after that: milliseconds.
@@ -111,20 +111,20 @@ To run the pipeline outside cargo:
 
 ```bash
 OUT_DIR=$(mktemp -d) \
-WORKSPACE_DIR=/path/to/project-solenoid \
+WORKSPACE_DIR=/path/to/project-proxenos \
 bash assets/base-image/build.sh
-ls -la $OUT_DIR/solenoid-base-image.tar.zst
-sha256sum $OUT_DIR/solenoid-base-image.tar.zst
+ls -la $OUT_DIR/proxenos-base-image.tar.zst
+sha256sum $OUT_DIR/proxenos-base-image.tar.zst
 ```
 
 To inspect the resulting rootfs:
 
 ```bash
-tar -I zstd -tvf $OUT_DIR/solenoid-base-image.tar.zst | head -20
-mkdir /tmp/rootfs && tar -I zstd -xf $OUT_DIR/solenoid-base-image.tar.zst -C /tmp/rootfs
+tar -I zstd -tvf $OUT_DIR/proxenos-base-image.tar.zst | head -20
+mkdir /tmp/rootfs && tar -I zstd -xf $OUT_DIR/proxenos-base-image.tar.zst -C /tmp/rootfs
 du -sh /tmp/rootfs
-ls -la /tmp/rootfs/usr/local/bin/solenoid-agent-entrypoint
-/tmp/rootfs/usr/local/bin/solenoid-agent-entrypoint /bin/echo it-runs
+ls -la /tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint
+/tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint /bin/echo it-runs
 ```
 
 ## Reproducibility
@@ -156,8 +156,8 @@ change):
 
 ```
 # Captured 2026-05-07 on Aurora:
-#   $ sha256sum target/debug/build/solenoid-sandbox-*/out/solenoid-base-image.tar.zst
-#   <pasted hash>  solenoid-base-image.tar.zst
+#   $ sha256sum target/debug/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst
+#   <pasted hash>  proxenos-base-image.tar.zst
 ```
 
 (The hash is regenerated on every input change; Phase 4.10 — the
@@ -187,7 +187,7 @@ only the `include_bytes!` source path changes.
 At each phase close (4.10, 5.10, etc.) and any time the rootfs
 recipe changes:
 
-1. Run `cargo build -p solenoid-sandbox` to materialize the
+1. Run `cargo build -p proxenos-sandbox` to materialize the
    artifact.
 2. `sha256sum` the artifact; record the hash and date in this doc
    under "Verifying a rebuild".

@@ -40,7 +40,7 @@ The defining properties:
 - Native Windows container support. Windows is WSL-only; the Linux backend runs inside WSL.
 - Nested sandboxes (a sandbox spawning its own sandboxes through the daemon). Agents inside sandboxes can call back to the daemon over IPC, but the daemon decides whether to issue `SandboxLifecycle` attenuations for that purpose. v1 policy: no attenuated `SandboxLifecycle`. Hierarchical orchestration in v2 may relax.
 - GPU or device passthrough. Phase 4's macOS AVF backend does not pass through GPUs; WASM has no concept of device access. Future work.
-- Distroless or custom-built rootfs images. Phase 4 ships with a single bundled base image (a minimal Debian userland plus a statically-linked `solenoid-agent-entrypoint` binary) that all native sandboxes use. Users can configure alternate base images in v2.
+- Distroless or custom-built rootfs images. Phase 4 ships with a single bundled base image (a minimal Debian userland plus a statically-linked `proxenos-agent-entrypoint` binary) that all native sandboxes use. Users can configure alternate base images in v2.
 - Live migration of running sandboxes. A sandbox is a local, ephemeral resource.
 - Support for running untrusted OCI images from public registries. v1 sandboxes run either the bundled base image or user-supplied content mounted into it; no arbitrary-image execution.
 - Support for Wasmer or other WASM runtimes. Wasmtime is the v1 engine; the `WasmSandboxBackend` trait is narrow enough that a Wasmer backend can be added later without changing the rest of the system.
@@ -50,7 +50,7 @@ The defining properties:
 ### The sandbox record
 
 ```rust
-use solenoid_types::{SandboxId, UserId, SessionId, TaskId, WasmModuleId, CapabilityId};
+use proxenos_types::{SandboxId, UserId, SessionId, TaskId, WasmModuleId, CapabilityId};
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone)]
@@ -181,7 +181,7 @@ pub struct WasiFeatures {
 ### The registry
 
 ```rust
-use solenoid_capabilities::CapabilityCheckPass;
+use proxenos_capabilities::CapabilityCheckPass;
 
 #[async_trait::async_trait]
 pub trait SandboxRegistry: Send + Sync {
@@ -275,7 +275,7 @@ pub enum SandboxError {
     #[error("sandbox not found")]
     NotFound,
     #[error("capability denied")]
-    CapabilityDenied(#[from] solenoid_capabilities::CapabilityError),
+    CapabilityDenied(#[from] proxenos_capabilities::CapabilityError),
     #[error("feature not supported on this platform: {0}")]
     FeatureUnsupported(String),
     #[error("resource limit configuration invalid: {0}")]
@@ -287,7 +287,7 @@ pub enum SandboxError {
     #[error("kind mismatch: operation {operation} requires {expected:?}, sandbox is {actual:?}")]
     KindMismatch { operation: &'static str, expected: SandboxKind, actual: SandboxKind },
     #[error("credential injection failed: {0}")]
-    CredentialInjection(#[from] solenoid_credentials::CredentialError),
+    CredentialInjection(#[from] proxenos_credentials::CredentialError),
     #[error("storage error: {0}")]
     Storage(#[from] sqlx::Error),
 }
@@ -295,7 +295,7 @@ pub enum SandboxError {
 
 ### Native sandbox backend (Linux / WSL)
 
-The Linux backend uses the `libcontainer` crate from the `youki` project as a library, not as a CLI. `libcontainer` is OCI-spec-compliant, covers namespaces + cgroups + seccomp + capabilities + landlock, and is actively maintained. It gives Solenoid the benefit of OCI correctness without carrying a runc/crun binary dependency.
+The Linux backend uses the `libcontainer` crate from the `youki` project as a library, not as a CLI. `libcontainer` is OCI-spec-compliant, covers namespaces + cgroups + seccomp + capabilities + landlock, and is actively maintained. It gives Proxenos the benefit of OCI correctness without carrying a runc/crun binary dependency.
 
 Sandbox lifecycle:
 
@@ -313,7 +313,7 @@ supervisor.create(spec)
   │     ◦ linux.resources.memory.limit = spec.limits.memory_bytes
   │     ◦ linux.resources.cpu.quota = spec.limits.cpu_millicores * period / 1000
   │     ◦ linux.resources.pids.limit = spec.limits.pids_max
-  │     ◦ linux.seccomp = Solenoid's default seccomp profile (allowlist)
+  │     ◦ linux.seccomp = Proxenos's default seccomp profile (allowlist)
   │     ◦ process.apparmorProfile / linux.selinuxLabel as applicable
   │     ◦ linux.maskedPaths for /proc/kcore, /proc/latency_stats, etc.
   │     ◦ linux.readonlyPaths for / (the rootfs)
@@ -344,11 +344,11 @@ Key Linux implementation choices:
 - **User namespaces on by default.** The container's init PID runs as UID 0 inside the namespace, mapped to the daemon's UID outside. This is the "rootless" pattern. Avoids requiring the daemon to run as root or have `CAP_SYS_ADMIN` on the host.
 - **Idmapped mounts where available.** If kernel 5.12+ is detected, idmapped mounts are used to project the daemon's UID as UID 0 inside the container without chowning the mount source. Falls back to standard bind mounts with the user namespace doing the remapping.
 - **Landlock for filesystem.** On kernel 5.13+ with landlock enabled. Layer on top of the mount namespace: even if a mount is bind-mounted, landlock can restrict the operations allowed against it. Redundant with mount-namespace restrictions but cheap defense-in-depth.
-- **seccomp-BPF default profile.** A conservative allowlist derived from Docker's default, minus features that don't make sense for Solenoid's workloads (block keyctl, add_key, request_key; block most namespace-manipulation syscalls so a compromised agent can't break out; block bpf; block ptrace).
+- **seccomp-BPF default profile.** A conservative allowlist derived from Docker's default, minus features that don't make sense for Proxenos's workloads (block keyctl, add_key, request_key; block most namespace-manipulation syscalls so a compromised agent can't break out; block bpf; block ptrace).
 - **No new privileges flag.** `prctl(PR_SET_NO_NEW_PRIVS, 1)` is set on every container init. Required for seccomp and for defense against setuid binaries.
 - **Network namespace is empty by default.** `NetworkingMode::DaemonOnly` gets only a lo interface and the daemon socket bind-mount; no veth to the host. `NetworkingMode::Host` shares the host's namespace and should be reserved for edge cases.
-- **Daemon socket mount.** The daemon's UDS at `$XDG_RUNTIME_DIR/solenoid-${uid}.sock` is bind-mounted into the container at `/run/solenoid/daemon.sock` (fixed path). Agents inside connect to this path. Phase 1's forward-compat note on bind-mounting from tmpfs becomes relevant here: smoke-test on the lowest supported kernel at Milestone 4.1.
-- **The bundled base image.** A minimal Debian slim rootfs with a statically-linked `solenoid-agent-entrypoint` binary that:
+- **Daemon socket mount.** The daemon's UDS at `$XDG_RUNTIME_DIR/proxenos-${uid}.sock` is bind-mounted into the container at `/run/proxenos/daemon.sock` (fixed path). Agents inside connect to this path. Phase 1's forward-compat note on bind-mounting from tmpfs becomes relevant here: smoke-test on the lowest supported kernel at Milestone 4.1.
+- **The bundled base image.** A minimal Debian slim rootfs with a statically-linked `proxenos-agent-entrypoint` binary that:
   - Reads a spec from stdin describing the actual command to run.
   - Connects back to the daemon socket to confirm sandbox identity.
   - Exec's the requested command.
@@ -357,7 +357,7 @@ Key Linux implementation choices:
 
 Exec-in semantics for long-lived native sandboxes:
 
-- The sandbox's init process is `solenoid-agent-entrypoint --daemon` which runs indefinitely, awaiting exec requests via the daemon socket.
+- The sandbox's init process is `proxenos-agent-entrypoint --daemon` which runs indefinitely, awaiting exec requests via the daemon socket.
 - `exec_in` connects to the entrypoint inside the sandbox, sends an `ExecRequest`, streams stdin, collects stdout/stderr. The command runs as a child of the entrypoint, inheriting the sandbox's namespaces and resource limits.
 - The entrypoint enforces that only the daemon can issue exec requests (peer credential check on the daemon socket).
 
@@ -367,17 +367,17 @@ For one-shot native sandboxes, `spec.argv_initial` is the actual command and the
 
 The macOS backend uses Apple Virtualization Framework (`VZVirtualMachine`) via the `vz` crate's Rust bindings (or the lower-level `objc2` bindings directly, with an internal wrapper). The isolation properties are stronger than any macOS process-level sandbox: a real VM with its own kernel, own memory, own everything.
 
-The tradeoff is latency: a VM boot is on the order of 1–2 seconds even with a minimal guest image. For comparison, a Linux container start via `libcontainer` is ~50ms. Solenoid's workloads — agent adapter subprocesses that typically run for minutes at a time, MCP servers that run for hours — tolerate this latency well; Solenoid is not a serverless-function runtime.
+The tradeoff is latency: a VM boot is on the order of 1–2 seconds even with a minimal guest image. For comparison, a Linux container start via `libcontainer` is ~50ms. Proxenos's workloads — agent adapter subprocesses that typically run for minutes at a time, MCP servers that run for hours — tolerate this latency well; Proxenos is not a serverless-function runtime.
 
 Guest image:
 
-- A pre-built Linux guest image (Debian-based, same userland as the bundled native-Linux rootfs, so the same `solenoid-agent-entrypoint` runs in both).
+- A pre-built Linux guest image (Debian-based, same userland as the bundled native-Linux rootfs, so the same `proxenos-agent-entrypoint` runs in both).
 - Distributed as a macOS-native `.dmg` or `.tar.zst` embedded in the daemon binary, extracted on first startup.
 - One image shared across all macOS sandboxes; each sandbox gets its own ephemeral VM with the image as read-only root and a tmpfs overlay for writes.
 
 Daemon IPC reachability:
 
-- Apple Virtualization Framework supports virtio-vsock. The daemon runs a vsock server alongside the UDS listener; inside the guest, `solenoid-agent-entrypoint` connects to the host's well-known vsock CID+port.
+- Apple Virtualization Framework supports virtio-vsock. The daemon runs a vsock server alongside the UDS listener; inside the guest, `proxenos-agent-entrypoint` connects to the host's well-known vsock CID+port.
 - Alternatively, for simplicity in v1, a virtio-net tap with a restricted subnet could be used, but vsock avoids the entire "assign an IP, route traffic, firewall everything else off" complexity for the trivial amount of traffic the daemon connection needs. Recommend vsock.
 
 Resource limits:
@@ -400,7 +400,7 @@ Module lifecycle:
 Resource enforcement:
 
 ```rust
-// In solenoid-sandbox::backend::wasm
+// In proxenos-sandbox::backend::wasm
 
 fn configure_store(store: &mut Store<StoreData>, limits: &ResourceLimits) {
     // Fuel metering: every wasm instruction costs fuel.
@@ -429,18 +429,18 @@ WASI features:
 - **Preopens**: any `preopened_dirs` in the spec are mounted into the WASI filesystem view. These are virtual — the module sees the preopen, but Wasmtime's host-side filesystem access goes through `cap-std`, which enforces the preopen restrictions structurally.
 - **Environment variables**: from the spec, plus any credential-derived values fetched at invoke time.
 - **Threads**: `allow_wasi_threads` enables the `wasi-threads` proposal. Off by default. Enabling it requires the module to have been compiled for `wasm32-wasip1-threads` and the `SandboxLifecycle` capability's grant to include the attenuation permitting threads.
-- **Network**: `allow_network` enables WASI sockets. Off by default; Solenoid's default pattern is that network-needing WASM tools call back to the daemon's syscall dispatcher for mediated network, not direct.
-- **Daemon host functions**: `daemon_host_functions = true` exposes a set of host functions (`solenoid_syscall`, `solenoid_audit`, `solenoid_get_handle`) that the WASM module can call to route requests back through the daemon's normal dispatcher. These calls are capability-checked (using the sandbox's task-bound capabilities).
+- **Network**: `allow_network` enables WASI sockets. Off by default; Proxenos's default pattern is that network-needing WASM tools call back to the daemon's syscall dispatcher for mediated network, not direct.
+- **Daemon host functions**: `daemon_host_functions = true` exposes a set of host functions (`proxenos_syscall`, `proxenos_audit`, `proxenos_get_handle`) that the WASM module can call to route requests back through the daemon's normal dispatcher. These calls are capability-checked (using the sandbox's task-bound capabilities).
 
 Credential handling for WASM:
 
-- WASM sandboxes do not carry long-lived secrets. Instead, the module calls `solenoid_get_handle(handle_id, operation_discriminator) -> (ptr, len)` which the daemon implements by calling `Broker::use_handle_from_sandbox` and writing the secret into freshly-allocated guest memory.
-- The module is expected to use the secret and then call `solenoid_zero_and_free(ptr, len)` (exported by the module's own code or by `solenoid-wasm-shim`, a small Rust crate we ship for module authors). The daemon does not trust the module to zeroize; the daemon also overwrites the guest memory region via `memory.data_mut()` after the call returns. Defense-in-depth.
+- WASM sandboxes do not carry long-lived secrets. Instead, the module calls `proxenos_get_handle(handle_id, operation_discriminator) -> (ptr, len)` which the daemon implements by calling `Broker::use_handle_from_sandbox` and writing the secret into freshly-allocated guest memory.
+- The module is expected to use the secret and then call `proxenos_zero_and_free(ptr, len)` (exported by the module's own code or by `proxenos-wasm-shim`, a small Rust crate we ship for module authors). The daemon does not trust the module to zeroize; the daemon also overwrites the guest memory region via `memory.data_mut()` after the call returns. Defense-in-depth.
 - Secrets never persist across WASM calls.
 
 ### The `WasmRuntime` trait abstraction
 
-Per the discussion on runtime choice, Phase 4 ships one implementation of this trait (Wasmtime) but structures the code so a second implementation (Wasmer) is a feature-gated addition. The trait lives in `solenoid-sandbox::wasm::runtime`:
+Per the discussion on runtime choice, Phase 4 ships one implementation of this trait (Wasmtime) but structures the code so a second implementation (Wasmer) is a feature-gated addition. The trait lives in `proxenos-sandbox::wasm::runtime`:
 
 ```rust
 #[async_trait::async_trait]
@@ -497,32 +497,32 @@ Loading `WasmtimeRuntime` is the default; a user wanting Wasmer opts in at build
 
 ### Daemon bridge from WASM
 
-When a WASM module wants to use daemon functionality (issue a syscall, fetch a credential, emit audit), it calls through a set of host functions defined in `solenoid-sandbox::wasm::bridge`:
+When a WASM module wants to use daemon functionality (issue a syscall, fetch a credential, emit audit), it calls through a set of host functions defined in `proxenos-sandbox::wasm::bridge`:
 
 ```rust
 // Host functions registered with Wasmtime's Linker:
 
 // Syscall dispatch from inside WASM. The syscall_payload is a protobuf-encoded
 // Syscall message; the result is a protobuf-encoded SyscallOutcome.
-fn solenoid_syscall(caller: Caller<'_, StoreData>,
+fn proxenos_syscall(caller: Caller<'_, StoreData>,
                     payload_ptr: i32, payload_len: i32,
                     result_ptr_ptr: i32, result_len_ptr: i32) -> i32;
 
 // Fetch a credential handle's secret. Writes (ptr, len) to guest memory;
 // the guest must immediately use and free.
-fn solenoid_get_handle(caller: Caller<'_, StoreData>,
+fn proxenos_get_handle(caller: Caller<'_, StoreData>,
                        handle_id_ptr: i32, handle_id_len: i32,
                        operation_discriminator: i32,
                        out_ptr_ptr: i32, out_len_ptr: i32) -> i32;
 
-// Zero and free memory previously returned by solenoid_get_handle.
+// Zero and free memory previously returned by proxenos_get_handle.
 // The daemon additionally scrubs this memory region server-side after the call.
-fn solenoid_zero_and_free(caller: Caller<'_, StoreData>,
+fn proxenos_zero_and_free(caller: Caller<'_, StoreData>,
                           ptr: i32, len: i32) -> i32;
 
 // Append an audit entry. Used by sophisticated WASM tools that want to record
 // internal events; the daemon attributes these to the calling sandbox.
-fn solenoid_audit(caller: Caller<'_, StoreData>,
+fn proxenos_audit(caller: Caller<'_, StoreData>,
                   event_kind_ptr: i32, event_kind_len: i32,
                   payload_ptr: i32, payload_len: i32) -> i32;
 ```
@@ -712,7 +712,7 @@ message WasmInvokeResponse {
 
 ### Milestone 4.1 — Crate skeleton, types, and tmpfs-socket smoke test (2–3 days)
 
-- Create `solenoid-sandbox` crate.
+- Create `proxenos-sandbox` crate.
 - Define `Sandbox`, `SandboxKind`, `SandboxSpec`, `ResourceLimits`, `Mount`, `EnvEntry`, `EnvValue`, `NetworkingMode`, `WasiFeatures`, `ExecCommand`, `ExecutionReport`, `Signal`, `TerminationReason`, `SandboxError`.
 - Define the `SandboxRegistry`, `NativeSandboxBackend`, `WasmSandboxBackend`, `WasmRuntime`, `DaemonBridge` traits.
 - Platform-conditional `cfg` gating: `NativeLinuxBackend` and `WasmtimeRuntime` always compile on Linux/macOS; `NativeMacOsVmBackend` on macOS.
@@ -730,8 +730,8 @@ message WasmInvokeResponse {
 
 ### Milestone 4.3 — Base image bundling (2 days)
 
-- Produce `solenoid-base-image.tar.zst` containing a minimal Debian rootfs plus a statically-linked `solenoid-agent-entrypoint` binary.
-- Embed the archive in `solenoid-sandbox` as a `const` byte slice via `include_bytes!`.
+- Produce `proxenos-base-image.tar.zst` containing a minimal Debian rootfs plus a statically-linked `proxenos-agent-entrypoint` binary.
+- Embed the archive in `proxenos-sandbox` as a `const` byte slice via `include_bytes!`.
 - At daemon startup: compare archive hash against `${state_dir}/base-image/.hash`; if mismatch, unpack fresh.
 - Document the image build in `docs/build/base-image.md` (Dockerfile + `skopeo` export or equivalent; reproducible build required).
 
@@ -743,7 +743,7 @@ message WasmInvokeResponse {
 - `create`: build OCI runtime spec, handle credential injection via `Broker::use_handle_from_sandbox`, call into libcontainer, register PID in the attribution map.
 - `exec_in`: connect to the sandbox's entrypoint over the daemon socket, send ExecRequest, stream I/O, collect report.
 - `signal`, `destroy`: libcontainer APIs; ensure resource cleanup and attribution-map cleanup on all exit paths.
-- Default seccomp profile: adapted from Docker's default, with Solenoid-specific tightening (deny `keyctl`, `add_key`, `request_key`, `bpf`, most namespace-manipulation syscalls, `ptrace` against other processes).
+- Default seccomp profile: adapted from Docker's default, with Proxenos-specific tightening (deny `keyctl`, `add_key`, `request_key`, `bpf`, most namespace-manipulation syscalls, `ptrace` against other processes).
 - Default landlock ruleset: filesystem restricted to the spec's mounts.
 - `no-new-privileges` always set.
 - User namespace mapping: UID 0 inside → daemon's UID outside. Idmapped mounts if kernel 5.12+.
@@ -755,7 +755,7 @@ message WasmInvokeResponse {
 ### Milestone 4.5 — Apple Virtualization Framework backend (6–8 days, macOS-only)
 
 - Implement `NativeMacOsVmBackend` using either the `vz` Rust crate or direct `objc2` bindings.
-- Guest image: produce a minimal Debian image with the same `solenoid-agent-entrypoint`; embed in the daemon binary.
+- Guest image: produce a minimal Debian image with the same `proxenos-agent-entrypoint`; embed in the daemon binary.
 - vsock server running alongside the daemon's UDS listener; integrate with the attribution map.
 - Resource limits: memory and CPU count directly; wall-clock via supervisor task; cpu_millicores rounding documented.
 - Boot-time optimization: pre-spawn a pool of warm VMs (configurable, default 0 for v1) to amortize boot latency. Out of scope for Phase 4 acceptance but the architecture doesn't preclude it.
@@ -770,9 +770,9 @@ message WasmInvokeResponse {
 - `unload_module`: mark unloaded, refuse if any active sandbox references it.
 - `instantiate`: create Store, configure fuel/epoch/memory limits, build WASI context from features, register host functions via Linker, instantiate module, return InstanceHandle.
 - `invoke`: copy input via exported `alloc`, call function, copy output via exported `dealloc`. On fuel exhaustion or epoch trap, mark sandbox terminated with appropriate reason and audit.
-- Host functions: `solenoid_syscall`, `solenoid_get_handle`, `solenoid_zero_and_free`, `solenoid_audit`. Each delegates to the `DaemonBridge` trait; capability checks happen in the bridge implementation.
+- Host functions: `proxenos_syscall`, `proxenos_get_handle`, `proxenos_zero_and_free`, `proxenos_audit`. Each delegates to the `DaemonBridge` trait; capability checks happen in the bridge implementation.
 - Epoch-bumping task: a tokio `interval` that ticks every 10ms and calls `engine.increment_epoch()`. Single task; modules opt in to epoch interruption per-Store.
-- Integration tests: load a test module that computes SHA-256, invoke it, verify output; load a module that runs forever, invoke with fuel limit, verify `FuelExhausted`; invoke with epoch deadline, verify `Epoch`; invoke a module that calls `solenoid_syscall` for a FilesystemRead, verify the capability check path works; invoke a module that tries to import a function not in the allowed set, verify rejection at load time.
+- Integration tests: load a test module that computes SHA-256, invoke it, verify output; load a module that runs forever, invoke with fuel limit, verify `FuelExhausted`; invoke with epoch deadline, verify `Epoch`; invoke a module that calls `proxenos_syscall` for a FilesystemRead, verify the capability check path works; invoke a module that tries to import a function not in the allowed set, verify rejection at load time.
 
 **Acceptance**: All WASM integration tests pass. The test module suite uses `wasm32-wasip1` targets; one test module uses `wasm32-wasip1-threads` to exercise the feature-flag gating.
 
@@ -793,7 +793,7 @@ message WasmInvokeResponse {
 - Integrate `SandboxRegistry::attribute_connection(pid)` into Phase 1's IPC listener: on accept, call into the registry, populate `PeerInfo.sandbox_id` on match.
 - Integrate with `IdentityStore::open_session` so the resulting session row has `sandbox_id` populated.
 - All audit events emitted from sandbox-attributed sessions carry `actor_sandbox`.
-- Extend `solenoid-test-client` with `sandbox create`, `sandbox exec`, `sandbox destroy`, `sandbox list`, `wasm load`, `wasm invoke`, `wasm list` subcommands.
+- Extend `proxenos-test-client` with `sandbox create`, `sandbox exec`, `sandbox destroy`, `sandbox list`, `wasm load`, `wasm invoke`, `wasm list` subcommands.
 
 **Acceptance**: End-to-end: create a native sandbox, exec a command that opens an IPC connection to the daemon, verify the daemon's audit log shows `session.opened` with `actor_sandbox` populated.
 
@@ -810,17 +810,17 @@ message WasmInvokeResponse {
   1. Load a test module (precompiled, shipped as a test fixture) that implements a hash-of-input function.
   2. Instantiate a WASM sandbox, invoke the function, verify output.
   3. Load a module that tries to infinite-loop; invoke with fuel limit; verify `FuelExhausted`.
-  4. Load a module that calls `solenoid_get_handle` for a credential it doesn't have a capability to use; verify the daemon-side capability check denies and the module sees an error code.
+  4. Load a module that calls `proxenos_get_handle` for a credential it doesn't have a capability to use; verify the daemon-side capability check denies and the module sees an error code.
 - **Cross-platform test matrix**: both e2e files run on Linux native, Linux WSL2, macOS.
 
 **Acceptance**: All e2e tests pass on the intended platforms. The landlock-escape test specifically fails gracefully with a clear audit trail.
 
 ### Milestone 4.10 — Documentation pass (2 days)
 
-- `crates/solenoid-sandbox/README.md`: high-level overview.
+- `crates/proxenos-sandbox/README.md`: high-level overview.
 - `docs/architecture/sandboxing.md`: the threat model, backend details, capability-attenuation patterns, hierarchical-orchestration implications.
 - `docs/architecture/wasm.md`: module structure, host functions, WASI feature flags, Wasmtime-specific configuration.
-- `docs/user/wasm-tool-authors.md`: how to write a WASM tool, the `solenoid-wasm-shim` crate, required exports, host function usage.
+- `docs/user/wasm-tool-authors.md`: how to write a WASM tool, the `proxenos-wasm-shim` crate, required exports, host function usage.
 - Doc comments on every public item.
 
 ## Testing strategy
@@ -852,14 +852,14 @@ message WasmInvokeResponse {
 ## Risks and open questions
 
 - **`libcontainer` API stability.** `youki` is actively developed; its library API has not hit 1.0 as of writing. Pin to a specific commit hash (not a version range) and document the pin. Revisit on each `youki` minor release. If API churn becomes a maintenance burden, consider either contributing upstream stability or writing a thin in-house wrapper with only the surface we need (~a few thousand lines) — both are tractable fallbacks.
-- **cgroup v2 availability.** On older WSL2 kernels, cgroup v2 is not the default and may not be mounted at the unified mount point libcontainer expects. `solenoid doctor` flags this on startup; remediation is a user-facing step to update WSL2 or their config. Document in the WSL setup guide.
+- **cgroup v2 availability.** On older WSL2 kernels, cgroup v2 is not the default and may not be mounted at the unified mount point libcontainer expects. `proxenos doctor` flags this on startup; remediation is a user-facing step to update WSL2 or their config. Document in the WSL setup guide.
 - **Idmapped mount support.** Required for efficient uid mapping on kernel 5.12+. Falls back to user-namespace-only mapping on older kernels, which works but is slightly slower for mount setup. Document the preference.
 - **macOS VM boot latency.** 1–2 seconds per sandbox start is visible in user-facing workflows. v1 accepts this. v2 considers a warm-VM pool (configurable size, N pre-booted VMs ready for use) to amortize. Architecture does not preclude.
 - **VM image size.** The embedded macOS guest image adds to the daemon binary. A minimal Debian image is ~200MB uncompressed, ~80MB compressed with zstd. Acceptable for v1. A more aggressive minification (Alpine-based, stripped userland) could get this to <50MB; worth a follow-up.
 - **Wasmtime fuel-metering overhead.** Fuel metering adds instrumentation to every WASM instruction, costing roughly 2x execution overhead. For security-critical WASM tools this is the right trade; for performance-critical ones, consider epoch-only (cheaper, coarser-grained) or unmetered (no protection, use only for internally-authored modules). Exposed as a per-module configuration flag.
 - **WASI Preview 2 vs Preview 1 module compatibility.** v1 supports both, but the Preview 2 toolchain is less mature. Most user-authored WASM tools in 2026 are still Preview 1 plus extensions. Document and prefer P1 in templates.
-- **The `solenoid-wasm-shim` crate** for WASM tool authors is a small but load-bearing ergonomic piece. If skipped or shipped late, third-party WASM tools are much harder to write. Schedule during Phase 4 even if it feels peripheral.
-- **`solenoid-agent-entrypoint` bugs are sandbox-wide.** Any bug in the entrypoint binary affects every native sandbox. Treat as security-critical; review every change; no dynamic linking, no network-reachable code paths.
+- **The `proxenos-wasm-shim` crate** for WASM tool authors is a small but load-bearing ergonomic piece. If skipped or shipped late, third-party WASM tools are much harder to write. Schedule during Phase 4 even if it feels peripheral.
+- **`proxenos-agent-entrypoint` bugs are sandbox-wide.** Any bug in the entrypoint binary affects every native sandbox. Treat as security-critical; review every change; no dynamic linking, no network-reachable code paths.
 - **Networking for MCP servers (Phase 6 forward concern).** Some MCP servers run over HTTP; if `NetworkingMode::Host` is disallowed by default, how do they work? Answer: the daemon-side HTTP request syscall (Phase 5) handles outbound HTTP on behalf of the MCP server. The MCP server connects to the daemon over the IPC socket, uses the syscall API. This is a more constrained but more auditable path than host networking. Document in Phase 6's PRD.
 - **Hierarchical orchestration v2 intersection.** A planner agent inside sandbox A delegating to an executor sandbox B requires the planner to have `SandboxLifecycle`, which v1 does not grant to task-bound sessions by default (the template exists but the planner's capabilities depend on how it was launched). Future policy work will define the hierarchical-orchestration capability attenuation pattern explicitly. Not blocking Phase 4.
 - **WASM module verification bypass via bytecode mutation in storage.** The `wasm_modules` table records a hash of the module at load time; at instantiate time, the daemon re-reads from disk and re-verifies the hash. An attacker with filesystem access to `${state_dir}/wasm-modules/` could modify a module, but they would need to also modify the hash, which is stored in SQLite with the audit chain referencing it. The forensic trail would show the tampering. v1 accepts this; v2 could sign modules with an Ed25519 daemon key for harder tamper-evidence.
@@ -867,7 +867,7 @@ message WasmInvokeResponse {
 ## What Phase 5 expects from Phase 4
 
 - `SandboxRegistry` trait, fully functional.
-- `SandboxKind::NativeLinux` or `::NativeMacOsVm` sandboxes can host an agent adapter subprocess (Claude Code as a child of `solenoid-agent-entrypoint`).
+- `SandboxKind::NativeLinux` or `::NativeMacOsVm` sandboxes can host an agent adapter subprocess (Claude Code as a child of `proxenos-agent-entrypoint`).
 - The daemon socket is reachable from inside the sandbox at the standardized path.
 - Credential injection works; adapters can receive API tokens without them ever entering adapter process memory outside of the specific exec.
 - Resource limits and audit events flow through correctly.

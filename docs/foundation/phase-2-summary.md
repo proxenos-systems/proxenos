@@ -3,7 +3,7 @@
 > **Status:** Shipped. Close commit: `fce954b` (milestone 2.9, doc pass + Phase 2 close-out).
 > **Source of truth:** `docs/foundation/phase-2-capability-system.md` in the code repo (46k).
 > **Companion:** `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md` (orchestration-layer addendum, 20k).
-> **Crate introduced:** `solenoid-capabilities` (4,675 LOC, 8 source files, 5 test suites).
+> **Crate introduced:** `proxenos-capabilities` (4,675 LOC, 8 source files, 5 test suites).
 
 ## What ships
 

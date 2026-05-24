@@ -1,9 +1,9 @@
 syntax = "proto3";
 
-package solenoid.sandbox_control.v1;
+package proxenos.sandbox_control.v1;
 
 // Post-handshake messages exchanged between the daemon and the
-// `solenoid-agent-entrypoint` binary running as PID 1 inside a
+// `proxenos-agent-entrypoint` binary running as PID 1 inside a
 // native sandbox. The handshake (over the daemon's main socket
 // at tag 50 in `proto/ipc.proto`) hands the connection off to
 // this protocol; from then on, `ClientFrame`/`ServerFrame`

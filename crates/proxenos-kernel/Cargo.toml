@@ -1,0 +1,30 @@
+[package]
+name = "proxenos-kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+proxenos-types.workspace = true
+proxenos-audit.workspace = true
+proxenos-identity.workspace = true
+proxenos-proto.workspace = true
+proxenos-ipc.workspace = true
+proxenos-capabilities.workspace = true
+proxenos-credentials.workspace = true
+proxenos-sandbox.workspace = true
+prost.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+time.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+proxenos-store.workspace = true
+proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+tempfile.workspace = true

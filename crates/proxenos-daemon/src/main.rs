@@ -1,0 +1,511 @@
+//! Proxenos daemon binary.
+//!
+//! Boots the store, audit log, and identity store; binds the IPC
+//! listener; and drives the per-connection accept loop. SIGINT or
+//! SIGTERM trigger a graceful shutdown: cancel the per-task
+//! cancellation token, drop the listener (which unlinks the socket
+//! and discovery file), drain in-flight handlers (with a 30 s
+//! timeout), then close the store pool to flush WAL.
+
+mod cli;
+
+use anyhow::Context;
+use clap::Parser;
+use cli::BackendChoice;
+use proxenos_audit::{AuditLog, SqliteAuditLog};
+use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
+use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
+use proxenos_credentials::{Broker, BrokerImpl};
+use proxenos_identity::{IdentityStore, SqliteIdentityStore};
+use proxenos_ipc::{Listener, default_socket_path};
+use proxenos_kernel::{Kernel, handle_connection};
+use proxenos_store::Store;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main(flavor = "multi_thread")]
+async fn main() -> anyhow::Result<()> {
+    let args = cli::Args::parse();
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_new(&args.log_level).unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+
+    let state_dir = match args.state_dir {
+        Some(p) => p,
+        None => proxenos_store::default_state_dir().context("resolve default state dir")?,
+    };
+
+    let store = Store::open(&state_dir)
+        .await
+        .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
+    // if the embedded archive's hash differs from the on-disk
+    // `.hash`. The native-Linux backend (4.4+) bind-mounts the
+    // resulting `${state_dir}/base-image/` tree read-only into
+    // every sandbox it spawns. On non-Linux daemons this is a
+    // no-op (the macOS AVF backend in 4.5 brings its own image).
+    let unpack =
+        proxenos_sandbox::unpack_if_needed(&state_dir).context("unpack bundled base image")?;
+    match &unpack {
+        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "base image unpacked");
+        }
+        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("base image up-to-date");
+        }
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!("base image: skipped on non-Linux target");
+        }
+    }
+
+    // Phase 4 / milestone 4.5d: unpack the bundled macOS AVF guest
+    // image (kernel + initrd + rootdisk) if the embedded archive's
+    // hash differs from the on-disk `.hash`. The macOS AVF backend
+    // (4.5+) wires the resulting three files into every VM it
+    // spawns. On non-macOS daemons this is a no-op.
+    let macos_unpack = proxenos_sandbox::macos_guest_image::unpack_if_needed(&state_dir)
+        .context("unpack bundled macOS guest image")?;
+    match &macos_unpack {
+        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "macOS guest image unpacked");
+        }
+        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("macOS guest image up-to-date");
+        }
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!("macOS guest image: skipped on non-macOS target");
+        }
+    }
+
+    let audit: Arc<dyn AuditLog> = Arc::new(
+        SqliteAuditLog::open(store.pool().clone())
+            .await
+            .context("open audit log")?,
+    );
+    let chain = audit
+        .verify_chain(args.fast_start)
+        .await
+        .context("verify audit chain on startup")?;
+    if !chain.valid {
+        anyhow::bail!(
+            "audit chain invalid at sequence {:?}",
+            chain.first_invalid_sequence
+        );
+    }
+    tracing::info!(
+        entries_checked = chain.entries_checked,
+        fast_start = args.fast_start,
+        "audit chain verified"
+    );
+
+    let identity: Arc<dyn IdentityStore> = Arc::new(SqliteIdentityStore::new(
+        store.pool().clone(),
+        audit.clone(),
+    ));
+
+    // Construct the concrete engine first so we can call the inherent
+    // seeder (idempotent — re-runs are no-ops); then erase to a trait
+    // object for the kernel.
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), audit.clone());
+    let inserted = engine
+        .seed_default_templates(default_templates())
+        .await
+        .context("seed default capability templates")?;
+    tracing::info!(templates_inserted = inserted, "capability templates seeded");
+    let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
+
+    // Credential broker (Phase 3 / workspace 0.0.2).
+    //
+    // Backend selection follows --backend. `--backend memory` is
+    // intended for tests and is always available at our current
+    // pre-release maturity (the daemon links proxenos-credentials
+    // with `test-memory-backend` enabled). Production deployments
+    // should always use `--backend keyring` (the default).
+    //
+    // TODO(post-release): gate the memory backend out of release
+    // builds. See the comment in this crate's Cargo.toml for the
+    // concrete plan; tracked in CLAUDE.md's Phase 3 close-out
+    // items.
+    let backend: Box<dyn StorageBackend> = match args.backend {
+        BackendChoice::Keyring => Box::new(KeyringBackend::new()),
+        BackendChoice::Memory => {
+            tracing::warn!(
+                "starting daemon with --backend memory: secrets will not \
+                 persist across restart, intended for tests only"
+            );
+            Box::new(proxenos_credentials::backend::MemoryBackend::new())
+        }
+    };
+    let broker_impl = BrokerImpl::new(
+        store.pool().clone(),
+        backend,
+        Arc::clone(&capabilities),
+        audit.clone(),
+    );
+
+    // Doctor: synthetic put/get/delete probe. Refuses to start the
+    // daemon if the configured backend is not reachable. The probe
+    // uses a UUID-suffixed account so it can never collide with a
+    // real entry. Honors PROXENOS_SKIP_BACKEND_DOCTOR=1 for headless
+    // CI without a Secret Service implementation.
+    if std::env::var("PROXENOS_SKIP_BACKEND_DOCTOR").is_err() {
+        run_backend_doctor(&broker_impl).await.context(
+            "backend doctor probe failed; \
+             check that the keychain (macOS) or Secret Service \
+             (Linux/WSL) is reachable, or set \
+             PROXENOS_SKIP_BACKEND_DOCTOR=1 if intentional",
+        )?;
+    } else {
+        tracing::warn!("PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe");
+    }
+
+    // Reconcile: walk active credentials, mark any orphans (metadata
+    // present, backend missing) as revoked. Logs the result.
+    let reconcile_report = broker_impl
+        .reconcile()
+        .await
+        .context("reconcile credential backend on startup")?;
+    tracing::info!(
+        probed = reconcile_report.probed,
+        orphaned_revoked = reconcile_report.orphaned_revoked,
+        "credential reconcile complete"
+    );
+
+    let broker: Arc<dyn Broker> = Arc::new(broker_impl);
+
+    // macOS unsigned-build awareness. Detection of code-signing
+    // status is non-trivial from inside a binary; for v1 we emit a
+    // single advisory line and trust the operator to know whether
+    // they're running a release build. Release-engineering work
+    // tracked separately.
+    #[cfg(target_os = "macos")]
+    tracing::info!(
+        "macOS dev build: keychain access prompts may appear on first reads of \
+         items written by other binaries (Always-Allow once per build)"
+    );
+
+    // Compute the daemon's listen path here (before constructing
+    // the native-Linux backend) so the backend can record it for
+    // the bind-mount into every sandbox at
+    // `/run/proxenos/daemon.sock` (4.4c-1).
+    let uid = rustix::process::getuid().as_raw();
+    let socket_path = default_socket_path(uid);
+
+    // Phase 4 / milestone 4.4a: native Linux sandbox backend.
+    // Plumbed into the kernel as of 4.4c-1 via
+    // `Kernel::sandbox_supervisor` so the dispatch layer can hand
+    // accepted `SandboxControlHello` frames here for handshake
+    // completion. On non-Linux daemons the supervisor is `None`;
+    // the macOS AVF backend in 4.5 fills the slot.
+    #[cfg(target_os = "linux")]
+    let native_linux_backend = {
+        use proxenos_sandbox::SandboxStore;
+        use proxenos_sandbox::attribution::Attribution;
+        use proxenos_sandbox::backend::NativeLinuxBackend;
+        use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
+        use proxenos_sandbox::base_image::rootfs_path;
+
+        let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+        let attribution = Arc::new(Attribution::new());
+        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+            state_dir: state_dir.clone(),
+            rootfs_path: rootfs_path(&state_dir),
+            host_uid: rustix::process::getuid().as_raw(),
+            host_gid: rustix::process::getgid().as_raw(),
+            daemon_socket_path: socket_path.clone(),
+            store: sandbox_store,
+            audit: audit.clone(),
+            attribution,
+            broker: broker.clone(),
+        }));
+        let report = backend
+            .reconcile_at_startup()
+            .await
+            .context("reconcile native sandbox backend on startup")?;
+        tracing::info!(
+            probed = report.probed,
+            orphaned_terminated = report.orphaned_terminated,
+            "native sandbox backend reconcile complete"
+        );
+        backend
+    };
+
+    #[cfg(target_os = "linux")]
+    let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> =
+        Some(native_linux_backend.clone());
+
+    // Phase 4 / milestone 4.5a-d: native macOS AVF backend. Plumbed
+    // into the kernel so the dispatch layer accepts the
+    // `SandboxControlHello` handshake on macOS hosts. 4.5b added the
+    // per-VM vsock listener wiring; 4.5c filled in the AVF VM
+    // lifecycle; 4.5d swapped the dev-only `--macos-guest-*` CLI
+    // flags for the embedded guest image (`macos_guest_image`).
+    //
+    // If the embedded guest image is empty (placeholder ahead of the
+    // build pipeline being wired, or build host without Colima/
+    // Docker Desktop), `unpack_if_needed` returns `NotApplicable`.
+    // The daemon still starts — the macOS AVF backend just refuses
+    // to handle `SandboxControlHello` until a real image lands.
+    #[cfg(target_os = "macos")]
+    let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> =
+        match macos_unpack {
+            proxenos_sandbox::UnpackOutcome::NotApplicable => {
+                tracing::warn!(
+                    "macOS AVF backend disabled: embedded guest image is empty (no \
+                     vmlinuz/initrd/rootdisk in OUT_DIR). Sandbox create() calls will \
+                     return 'unavailable' until the image build pipeline produces a \
+                     non-empty proxenos-macos-guest.tar.zst — see \
+                     assets/macos-guest/build.sh."
+                );
+                None
+            }
+            proxenos_sandbox::UnpackOutcome::Unpacked { .. }
+            | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+                use proxenos_sandbox::SandboxStore;
+                use proxenos_sandbox::attribution::Attribution;
+                use proxenos_sandbox::backend::NativeMacOsVmBackend;
+                use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
+                use proxenos_sandbox::macos_guest_image::guest_image_paths;
+
+                let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+                let attribution = Arc::new(Attribution::new());
+                let paths = guest_image_paths(&state_dir);
+                let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+                    state_dir: state_dir.clone(),
+                    store: sandbox_store,
+                    audit: audit.clone(),
+                    attribution,
+                    broker: broker.clone(),
+                    guest_kernel: paths.kernel,
+                    guest_initrd: paths.initrd,
+                    guest_rootdisk: paths.rootdisk,
+                }));
+                let report = backend
+                    .reconcile_at_startup()
+                    .await
+                    .context("reconcile macOS sandbox backend on startup")?;
+                tracing::info!(
+                    probed = report.probed,
+                    orphaned_terminated = report.orphaned_terminated,
+                    "macOS sandbox backend reconcile complete"
+                );
+                Some(backend)
+            }
+        };
+
+    // Fallback for hypothetical future ports (e.g., FreeBSD jail
+    // backend). Unsupported platforms get a None supervisor; the
+    // dispatch layer's first-frame switch returns "unavailable"
+    // for SandboxControlHello on such hosts.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> = None;
+
+    let kernel = Arc::new(Kernel::new(
+        identity,
+        audit,
+        capabilities,
+        broker,
+        sandbox_supervisor,
+        env!("CARGO_PKG_VERSION"),
+    ));
+
+    let discovery_path = state_dir.join("socket-path");
+    let listener = Listener::bind(socket_path, discovery_path)
+        .await
+        .context("bind IPC listener")?;
+
+    // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
+    // the correct pattern on Linux (where vsock is a generic kernel
+    // socket type and a host process can pre-bind CID=2:port=52000
+    // for future guests to dial in). On macOS the same pattern
+    // structurally cannot work: vsock is not a generic AF_VSOCK
+    // socket — it is per-VM, mediated by the Virtualization framework
+    // (AVF). The host-side endpoint exists only as a
+    // `VZVirtioSocketListener` installed on a specific running VM's
+    // `VZVirtioSocketDevice`; no entitlement or codesign config
+    // changes that. So the bind below returns ENODEV every time on
+    // macOS, regardless of build profile. We keep the attempt + the
+    // explanatory WARN for forensic clarity; the real listeners are
+    // installed per-VM in `NativeMacOsVmBackend::create()` (4.5c).
+    //
+    // On Linux this stays None for now — the Linux entrypoint
+    // connects via the bind-mounted UDS, not vsock; QEMU-based
+    // sandboxes (future milestone) would flip this to a real bind.
+    #[cfg(target_os = "macos")]
+    let vsock_listener = match Listener::bind_vsock(2, 52000).await {
+        Ok(l) => {
+            tracing::info!(
+                cid = 2,
+                port = 52000,
+                "vsock listener bound (unexpected on macOS — see main.rs comment; per-VM listeners still install in create())"
+            );
+            Some(l)
+        }
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "macOS vsock generic-bind unavailable as expected; \
+                 per-VM VZVirtioSocketListener installs at VM start time. \
+                 This WARN is informational, not an operational failure."
+            );
+            None
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let vsock_listener: Option<Listener> = None;
+
+    let shutdown = CancellationToken::new();
+    let mut tasks: JoinSet<()> = JoinSet::new();
+
+    let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
+    let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+
+    tracing::info!(
+        state_dir = %state_dir.display(),
+        socket = %listener.socket_path().display(),
+        version = env!("CARGO_PKG_VERSION"),
+        "ready"
+    );
+
+    loop {
+        tokio::select! {
+            biased;
+            _ = sigint.recv() => {
+                tracing::info!("SIGINT received");
+                break;
+            }
+            _ = sigterm.recv() => {
+                tracing::info!("SIGTERM received");
+                break;
+            }
+            res = listener.accept() => {
+                spawn_accept(res, &kernel, &shutdown, &mut tasks);
+            }
+            // Vsock listener arm: when `vsock_listener` is None
+            // (Linux daemons), this future is never-ready
+            // (`pending()`), so the select! biases away from it
+            // and the arm is effectively absent. On macOS it
+            // accepts AVF guest connections.
+            res = async {
+                match &vsock_listener {
+                    Some(l) => l.accept().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                spawn_accept(res, &kernel, &shutdown, &mut tasks);
+            }
+        }
+    }
+
+    tracing::info!("shutdown requested");
+    shutdown.cancel();
+    drop(listener);
+    drop(vsock_listener);
+
+    let drained = tokio::time::timeout(Duration::from_secs(30), async {
+        while let Some(res) = tasks.join_next().await {
+            if let Err(e) = res {
+                tracing::warn!(error = %e, "task panicked or was cancelled");
+            }
+        }
+    })
+    .await;
+    if drained.is_err() {
+        tracing::warn!("drain timeout; aborting remaining tasks");
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+    }
+
+    drop(kernel);
+    store.close().await;
+    tracing::info!("shutdown complete");
+    Ok(())
+}
+
+/// Spawn a connection-handler task for a freshly-accepted
+/// peer. Extracted from the daemon's accept loop so the same
+/// path serves both UDS (Linux + macOS) and vsock (macOS only)
+/// listeners — see 4.5b.
+fn spawn_accept(
+    res: Result<(proxenos_ipc::PeerInfo, proxenos_ipc::Connection), proxenos_ipc::IpcError>,
+    kernel: &Arc<Kernel>,
+    shutdown: &CancellationToken,
+    tasks: &mut JoinSet<()>,
+) {
+    match res {
+        Ok((peer, conn)) => {
+            let k = kernel.clone();
+            let s = shutdown.clone();
+            tracing::debug!(
+                peer_uid = peer.uid,
+                peer_pid = ?peer.pid,
+                peer_cid = ?peer.cid,
+                "accepted"
+            );
+            tasks.spawn(async move {
+                if let Err(e) = handle_connection(k, conn, s).await {
+                    tracing::warn!(error = %e, "connection handler error");
+                }
+            });
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "accept failed; continuing");
+        }
+    }
+}
+
+/// Synthetic probe of the configured storage backend: write a fresh
+/// UUID-suffixed entry, read it back, delete it. Used at daemon
+/// boot to refuse-to-start when the backend is unreachable. The
+/// `proxenos-doctor` CLI runs the same logic against the user's
+/// keychain.
+async fn run_backend_doctor(broker: &BrokerImpl) -> anyhow::Result<()> {
+    use proxenos_credentials::Secret;
+
+    let probe_id = format!("doctor-probe-{}", uuid::Uuid::new_v4());
+    let payload = b"proxd-startup-probe";
+
+    let backend = broker.backend_for_doctor();
+    let stored = backend
+        .put(&probe_id, &Secret::new(payload.to_vec()))
+        .await
+        .with_context(|| {
+            format!(
+                "backend doctor put failed (backend kind: {})",
+                broker.backend_kind()
+            )
+        })?;
+    let got = backend.get(&stored).await.with_context(|| {
+        format!(
+            "backend doctor get failed (backend kind: {})",
+            broker.backend_kind()
+        )
+    })?;
+    if got.as_bytes() != payload {
+        // Best-effort cleanup before bailing.
+        let _ = backend.delete(&stored).await;
+        anyhow::bail!(
+            "backend doctor read returned mismatched bytes (backend kind: {})",
+            broker.backend_kind()
+        );
+    }
+    backend.delete(&stored).await.with_context(|| {
+        format!(
+            "backend doctor delete failed (backend kind: {})",
+            broker.backend_kind()
+        )
+    })?;
+    tracing::info!(
+        backend_kind = broker.backend_kind(),
+        "backend doctor probe ok"
+    );
+    Ok(())
+}

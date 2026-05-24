@@ -1,11 +1,11 @@
 syntax = "proto3";
 
-package solenoid.audit.v1;
+package proxenos.audit.v1;
 
 // Convention: every message in this file is the payload for exactly one
 // audit event kind. The `// AUDITED: kind = "..."` marker on a message
 // line is load-bearing — milestone 1.4 introduces a registry in
-// solenoid-audit that links each emitted event_kind string to its payload
+// proxenos-audit that links each emitted event_kind string to its payload
 // type, and a build-time check rejects drift. Do not strip these markers;
 // they are not noise.
 
@@ -213,7 +213,7 @@ message SandboxDestroyedPayload {
 // AUDITED: kind = "sandbox.unexpected_termination"
 message SandboxUnexpectedTerminationPayload {
   string sandbox_id = 1;
-  string termination_reason = 2;         // discriminant string from solenoid_sandbox::codec::termination_reason_str
+  string termination_reason = 2;         // discriminant string from proxenos_sandbox::codec::termination_reason_str
   int32 exit_code = 3;                   // -1 when killed by signal or no exit code recorded
 }
 

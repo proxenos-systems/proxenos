@@ -1,0 +1,27 @@
+//! Build-time housekeeping for `proxd`.
+//!
+//! The macOS daemon binds a vsock listener on (CID=2, port=52000)
+//! for AVF guest VMs (milestone 4.5b/c). That bind succeeds only on
+//! a binary codesigned with `com.apple.security.virtualization`.
+//! Cargo has no native post-build hook, so we cannot run `codesign`
+//! against the final artifact from here — by the time `build.rs`
+//! returns, the linker hasn't run yet. Instead we surface a
+//! `cargo:warning` reminding the developer to run
+//! `scripts/codesign-proxd-macos.sh` after the build. The script is
+//! idempotent so re-runs are cheap.
+//!
+//! Skipped on non-macOS targets and on debug builds — dev iteration
+//! over UDS doesn't need the entitlement (the vsock bind WARN is
+//! benign on an unsigned daemon).
+
+fn main() {
+    println!("cargo:rerun-if-changed=proxd.entitlements");
+
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let profile = std::env::var("PROFILE").unwrap_or_default();
+    if target_os == "macos" && profile == "release" {
+        println!(
+            "cargo:warning=After build: run scripts/codesign-proxd-macos.sh to apply the com.apple.security.virtualization entitlement (required for vsock bind on CID=2 port=52000)."
+        );
+    }
+}

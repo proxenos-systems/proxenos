@@ -8,7 +8,7 @@
 
 ## Summary
 
-The macOS AVF guest image uses `linux-image-cloud-arm64` from Debian. This kernel does not auto-load vsock modules; the daemon's `/sbin/solenoid-init` trampoline must `modprobe -q vsock` and `modprobe -q vmw_vsock_virtio_transport` before exec'ing the agent entrypoint (per commit `9b94706`'s body).
+The macOS AVF guest image uses `linux-image-cloud-arm64` from Debian. This kernel does not auto-load vsock modules; the daemon's `/sbin/proxenos-init` trampoline must `modprobe -q vsock` and `modprobe -q vmw_vsock_virtio_transport` before exec'ing the agent entrypoint (per commit `9b94706`'s body).
 
 The trampoline works reliably (~440ms vsock handshake completion after `vm.start()` returns, well under the PRD's 3-second deadline). The only "cost" is the modprobe steps themselves, which add a small amount of time and an extra layer of indirection in the boot sequence.
 
@@ -31,12 +31,12 @@ Instead of relying on modprobe at boot, build the guest kernel with vsock suppor
 ## What "addressed" looks like
 
 - macOS guest image built with `CONFIG_VSOCKETS=y` and `CONFIG_VIRTIO_VSOCKETS=y` (not `=m`).
-- `/sbin/solenoid-init` simplified to just exec the entrypoint (no modprobe).
+- `/sbin/proxenos-init` simplified to just exec the entrypoint (no modprobe).
 - Boot time measurements confirm the optimization landed.
 - Supply-chain story updated to reflect the custom kernel — security-update process documented.
 
 ## Cross-references
 
 - Commit `9b94706` (HEAD at code review): "Fix AVF vsock handshake: modprobe trampoline + guest console capture"
-- `crates/solenoid-sandbox/src/backend/native_macos_vm.rs` — vsock-related code
+- `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` — vsock-related code
 - `assets/macos-guest/Containerfile` — guest image build pipeline

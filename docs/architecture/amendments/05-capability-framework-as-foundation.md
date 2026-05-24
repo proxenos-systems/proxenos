@@ -5,11 +5,11 @@
 > **Amends:** [architecture/principles.md](../principles.md) — adds Principle 16; updates Principle 3 framing; updates Principle 7 framing.
 > **Related:** [decisions/0006-platform-with-sandboxed-harnesses.md](../../decisions/0006-platform-with-sandboxed-harnesses.md)
 
-The capability system implemented in `solenoid-capabilities` is the architectural keystone of the v1.0 platform. The prior principles document mentioned "capability-based security with attenuation" as Principle 3 — accurate but insufficient. Capabilities aren't a property the system respects; they are the mediation layer the system is built on. This amendment lifts the capability framework to a load-bearing Principle 16 and updates Principle 3 and Principle 7 framings to reflect the broader role capabilities play.
+The capability system implemented in `proxenos-capabilities` is the architectural keystone of the v1.0 platform. The prior principles document mentioned "capability-based security with attenuation" as Principle 3 — accurate but insufficient. Capabilities aren't a property the system respects; they are the mediation layer the system is built on. This amendment lifts the capability framework to a load-bearing Principle 16 and updates Principle 3 and Principle 7 framings to reflect the broader role capabilities play.
 
 ## Principle 16 — Capabilities mediate every consequential operation
 
-Every consequential operation in the Solenoid daemon — credential enrollment, credential use, sandbox creation, sandbox execution, inference routing (v1.0), fleet membership (v2.0), agent task execution (v3+) — is mediated by an unforgeable, attenuable, audit-attributed capability.
+Every consequential operation in the Proxenos daemon — credential enrollment, credential use, sandbox creation, sandbox execution, inference routing (v1.0), fleet membership (v2.0), agent task execution (v3+) — is mediated by an unforgeable, attenuable, audit-attributed capability.
 
 The mechanism:
 
@@ -38,9 +38,9 @@ This matters more, not less, as the platform extends. In v1.0, capabilities gate
 
 ## Cross-references
 
-- `solenoid-capabilities` crate (~4,675 LOC, 8 source files, 5 test suites including proptest at 1024 cases default)
-- `crates/solenoid-capabilities/src/pass.rs` — `CapabilityCheckPass` definition with `compile_fail` doctest
-- `crates/solenoid-capabilities/src/grant.rs` — `CapabilityGrant` enum with variants for all 9 planned phases; `#[non_exhaustive]`
-- `crates/solenoid-capabilities/src/engine.rs::check` — the single authoritative check path
-- `crates/solenoid-capabilities/tests/attenuation_proptest.rs` — lattice property tests
+- `proxenos-capabilities` crate (~4,675 LOC, 8 source files, 5 test suites including proptest at 1024 cases default)
+- `crates/proxenos-capabilities/src/pass.rs` — `CapabilityCheckPass` definition with `compile_fail` doctest
+- `crates/proxenos-capabilities/src/grant.rs` — `CapabilityGrant` enum with variants for all 9 planned phases; `#[non_exhaustive]`
+- `crates/proxenos-capabilities/src/engine.rs::check` — the single authoritative check path
+- `crates/proxenos-capabilities/tests/attenuation_proptest.rs` — lattice property tests
 - `proto/capabilities.proto` — wire encoding, append-only tag numbers

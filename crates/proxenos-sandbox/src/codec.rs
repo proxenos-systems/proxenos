@@ -1,0 +1,468 @@
+//! `prost` encode/decode for `SandboxSpec`, `ResourceLimits`, and
+//! `WasiFeatures`, plus discriminant-string helpers for the
+//! `sandboxes.kind` and `sandboxes.termination_reason` TEXT
+//! columns.
+//!
+//! Tag numbers in `proto/sandbox.proto` are **append-only forever**
+//! (per CLAUDE.md normative-invariant). The discriminant strings
+//! emitted by `kind_str` / `termination_reason_str` are also
+//! append-only — they appear in row data and audit payloads.
+//!
+//! Reuses [`proxenos_capabilities::cred_op_to_proto`] /
+//! [`proto_to_cred_op`](proxenos_capabilities::proto_to_cred_op) so
+//! the operation discriminants stay in lockstep across both crates.
+
+use crate::error::SandboxError;
+use crate::sandbox::{SandboxKind, TerminationReason};
+use crate::spec::{
+    EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
+    WasiFeatures,
+};
+use prost::Message;
+use proxenos_proto::sandbox as proto;
+use proxenos_types::{HandleId, WasmModuleId};
+use std::path::PathBuf;
+use std::time::Duration;
+use uuid::Uuid;
+
+// =============================================================================
+// Public encode/decode entry points
+// =============================================================================
+
+/// Encode a [`SandboxSpec`] to the prost wire form persisted in
+/// `sandboxes.spec_payload`.
+pub fn encode_spec(spec: &SandboxSpec) -> Vec<u8> {
+    spec_to_proto(spec).encode_to_vec()
+}
+
+/// Decode a [`SandboxSpec`] from the prost wire form persisted in
+/// `sandboxes.spec_payload`.
+pub fn decode_spec(bytes: &[u8]) -> Result<SandboxSpec, SandboxError> {
+    let p = proto::SandboxSpecProto::decode(bytes)
+        .map_err(|e| SandboxError::Backend(format!("decode SandboxSpec: {e}")))?;
+    proto_to_spec(p)
+}
+
+/// Encode a [`ResourceLimits`] separately into `sandboxes.limits_payload`.
+/// (Also embedded inside `spec_payload`; the schema duplicates for
+/// cheap query-by-limit access without decoding the full spec.)
+pub fn encode_limits(limits: &ResourceLimits) -> Vec<u8> {
+    limits_to_proto(limits).encode_to_vec()
+}
+
+/// Decode a [`ResourceLimits`] from `sandboxes.limits_payload`.
+pub fn decode_limits(bytes: &[u8]) -> Result<ResourceLimits, SandboxError> {
+    let p = proto::ResourceLimitsProto::decode(bytes)
+        .map_err(|e| SandboxError::Backend(format!("decode ResourceLimits: {e}")))?;
+    Ok(proto_to_limits(&p))
+}
+
+/// Encode a [`WasiFeatures`] to the prost wire form persisted in
+/// `wasm_modules.features_payload`.
+pub fn encode_features(features: &WasiFeatures) -> Vec<u8> {
+    features_to_proto(features).encode_to_vec()
+}
+
+/// Decode a [`WasiFeatures`] from `wasm_modules.features_payload`.
+pub fn decode_features(bytes: &[u8]) -> Result<WasiFeatures, SandboxError> {
+    let p = proto::WasiFeaturesProto::decode(bytes)
+        .map_err(|e| SandboxError::Backend(format!("decode WasiFeatures: {e}")))?;
+    Ok(proto_to_features(p))
+}
+
+// =============================================================================
+// Discriminant strings (TEXT columns)
+// =============================================================================
+
+/// Stable string representation of a [`SandboxKind`] for the
+/// `sandboxes.kind` TEXT column. **Append-only**; the strings
+/// appear in stored data and audit payloads.
+pub fn kind_str(kind: SandboxKind) -> &'static str {
+    // Inside the producing crate the compiler treats this match as
+    // exhaustive even though `SandboxKind` is `#[non_exhaustive]`.
+    // That's intentional: adding a new kind in a later milestone
+    // must touch this match (and its `kind_from_str` partner) so
+    // the discriminant strings stay append-only.
+    match kind {
+        SandboxKind::NativeLinux => "native_linux",
+        SandboxKind::NativeMacOsVm => "native_macos_vm",
+        SandboxKind::WasmInstance => "wasm_instance",
+    }
+}
+
+/// Reverse of [`kind_str`]. Returns `None` for strings that no
+/// shipped milestone has recorded.
+pub fn kind_from_str(s: &str) -> Option<SandboxKind> {
+    match s {
+        "native_linux" => Some(SandboxKind::NativeLinux),
+        "native_macos_vm" => Some(SandboxKind::NativeMacOsVm),
+        "wasm_instance" => Some(SandboxKind::WasmInstance),
+        _ => None,
+    }
+}
+
+/// Encode a [`TerminationReason`] to its TEXT-column form for
+/// `sandboxes.termination_reason`. The variants without payload
+/// produce a bare discriminant; `Killed { signal }` and
+/// `BackendError(String)` produce `"killed:<n>"` and
+/// `"backend_error:<msg>"` respectively. **Append-only**.
+pub fn termination_reason_str(reason: &TerminationReason) -> String {
+    // Exhaustive within the producing crate (see `kind_str`); adding
+    // a new variant must extend this match and its string-decode
+    // partner in lockstep.
+    match reason {
+        TerminationReason::Graceful => "graceful".into(),
+        TerminationReason::Killed { signal } => format!("killed:{signal}"),
+        TerminationReason::MemoryLimitExceeded => "memory_limit_exceeded".into(),
+        TerminationReason::CpuLimitExceeded => "cpu_limit_exceeded".into(),
+        TerminationReason::WallClockExceeded => "wall_clock_exceeded".into(),
+        TerminationReason::FuelExhausted => "fuel_exhausted".into(),
+        TerminationReason::Epoch => "epoch".into(),
+        TerminationReason::BackendError(msg) => format!("backend_error:{msg}"),
+        TerminationReason::DaemonShutdown => "daemon_shutdown".into(),
+        TerminationReason::Orphaned => "orphaned".into(),
+    }
+}
+
+/// Reverse of [`termination_reason_str`].
+pub fn termination_reason_from_str(s: &str) -> Option<TerminationReason> {
+    match s {
+        "graceful" => Some(TerminationReason::Graceful),
+        "memory_limit_exceeded" => Some(TerminationReason::MemoryLimitExceeded),
+        "cpu_limit_exceeded" => Some(TerminationReason::CpuLimitExceeded),
+        "wall_clock_exceeded" => Some(TerminationReason::WallClockExceeded),
+        "fuel_exhausted" => Some(TerminationReason::FuelExhausted),
+        "epoch" => Some(TerminationReason::Epoch),
+        "daemon_shutdown" => Some(TerminationReason::DaemonShutdown),
+        "orphaned" => Some(TerminationReason::Orphaned),
+        other => other
+            .strip_prefix("killed:")
+            .and_then(|rest| rest.parse::<i32>().ok())
+            .map(|signal| TerminationReason::Killed { signal })
+            .or_else(|| {
+                other
+                    .strip_prefix("backend_error:")
+                    .map(|msg| TerminationReason::BackendError(msg.to_string()))
+            }),
+    }
+}
+
+// =============================================================================
+// Internal proto <-> Rust converters
+// =============================================================================
+
+fn spec_to_proto(spec: &SandboxSpec) -> proto::SandboxSpecProto {
+    let (networking_tag, policy) = networking_to_proto(&spec.networking);
+    proto::SandboxSpecProto {
+        kind_requested: kind_request_to_proto(spec.kind_requested) as i32,
+        limits: Some(limits_to_proto(&spec.limits)),
+        mounts: spec.mounts.iter().map(mount_to_proto).collect(),
+        env: spec.env.iter().map(env_entry_to_proto).collect(),
+        networking: networking_tag as i32,
+        wasm_module_id: spec
+            .wasm_module
+            .map(|id| id.0.to_string())
+            .unwrap_or_default(),
+        wasi_features: Some(features_to_proto(&spec.wasi_features)),
+        label: spec.label.clone(),
+        name_hint: spec.name_hint.clone(),
+        policy,
+    }
+}
+
+fn proto_to_spec(p: proto::SandboxSpecProto) -> Result<SandboxSpec, SandboxError> {
+    let kind_requested = proto_to_kind_request(p.kind_requested);
+    let limits = match p.limits {
+        Some(l) => proto_to_limits(&l),
+        None => return Err(SandboxError::Backend("SandboxSpec.limits missing".into())),
+    };
+    let mounts = p
+        .mounts
+        .into_iter()
+        .map(proto_to_mount)
+        .collect::<Result<Vec<_>, _>>()?;
+    let env = p
+        .env
+        .into_iter()
+        .map(proto_to_env_entry)
+        .collect::<Result<Vec<_>, _>>()?;
+    let networking = proto_to_networking(p.networking, p.policy)?;
+    let wasm_module = if p.wasm_module_id.is_empty() {
+        None
+    } else {
+        Some(WasmModuleId(parse_uuid(
+            &p.wasm_module_id,
+            "wasm_module_id",
+        )?))
+    };
+    let wasi_features = match p.wasi_features {
+        Some(f) => proto_to_features(f),
+        None => WasiFeatures {
+            preopened_dirs: Vec::new(),
+            env_vars: Vec::new(),
+            allow_wasi_threads: false,
+            allow_network: false,
+            daemon_host_functions: false,
+        },
+    };
+    Ok(SandboxSpec {
+        kind_requested,
+        limits,
+        mounts,
+        env,
+        networking,
+        wasm_module,
+        wasi_features,
+        label: p.label,
+        name_hint: p.name_hint,
+    })
+}
+
+fn limits_to_proto(l: &ResourceLimits) -> proto::ResourceLimitsProto {
+    proto::ResourceLimitsProto {
+        memory_bytes: l.memory_bytes,
+        cpu_millicores: l.cpu_millicores,
+        pids_max: l.pids_max.unwrap_or(0),
+        wall_time_ms: u64::try_from(l.wall_time.as_millis()).unwrap_or(u64::MAX),
+        wasm_fuel: l.wasm_fuel.unwrap_or(0),
+        wasm_epoch_deadline_ms: l.wasm_epoch_deadline_ms.unwrap_or(0),
+    }
+}
+
+fn proto_to_limits(p: &proto::ResourceLimitsProto) -> ResourceLimits {
+    ResourceLimits {
+        memory_bytes: p.memory_bytes,
+        cpu_millicores: p.cpu_millicores,
+        pids_max: if p.pids_max == 0 {
+            None
+        } else {
+            Some(p.pids_max)
+        },
+        wall_time: Duration::from_millis(p.wall_time_ms),
+        wasm_fuel: if p.wasm_fuel == 0 {
+            None
+        } else {
+            Some(p.wasm_fuel)
+        },
+        wasm_epoch_deadline_ms: if p.wasm_epoch_deadline_ms == 0 {
+            None
+        } else {
+            Some(p.wasm_epoch_deadline_ms)
+        },
+    }
+}
+
+fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequestProto {
+    use proto::SandboxKindRequestProto as P;
+    match k {
+        SandboxKindRequest::Native => P::SandboxKindRequestNative,
+        SandboxKindRequest::Wasm => P::SandboxKindRequestWasm,
+    }
+}
+
+fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
+    use proto::SandboxKindRequestProto as P;
+    match P::try_from(i).unwrap_or(P::SandboxKindRequestUnspecified) {
+        P::SandboxKindRequestWasm => SandboxKindRequest::Wasm,
+        // UNSPECIFIED and NATIVE both decode to Native per the
+        // proto comment.
+        _ => SandboxKindRequest::Native,
+    }
+}
+
+/// Encode the networking mode and (for `DnsAllowList`) the sidecar
+/// policy. The two pieces travel together on the wire — the enum
+/// tag lives in `SandboxSpecProto.networking` and the policy in
+/// `SandboxSpecProto.policy` (tag 10, added in v1.0/phase-3 M.1).
+fn networking_to_proto(
+    n: &NetworkingMode,
+) -> (
+    proto::NetworkingModeProto,
+    Option<proxenos_proto::capabilities::NetworkPolicyProto>,
+) {
+    use proto::NetworkingModeProto as P;
+    match n {
+        NetworkingMode::None => (P::NetworkingModeNone, None),
+        NetworkingMode::DaemonOnly => (P::NetworkingModeDaemonOnly, None),
+        NetworkingMode::Host => (P::NetworkingModeHost, None),
+        NetworkingMode::DnsAllowList(policy) => (
+            P::NetworkingModeDnsAllowList,
+            Some(proxenos_capabilities::network_policy_to_proto(policy)),
+        ),
+    }
+}
+
+/// Decode the (mode, policy) pair. Rejects mismatches:
+/// - `DnsAllowList` without a sidecar policy.
+/// - Non-`DnsAllowList` with a sidecar policy present.
+///
+/// UNSPECIFIED + NONE both map to `NetworkingMode::None`, preserving
+/// the existing decode behavior for older callers.
+fn proto_to_networking(
+    i: i32,
+    policy: Option<proxenos_proto::capabilities::NetworkPolicyProto>,
+) -> Result<NetworkingMode, SandboxError> {
+    use proto::NetworkingModeProto as P;
+    let mode = P::try_from(i).unwrap_or(P::NetworkingModeUnspecified);
+    match mode {
+        P::NetworkingModeDnsAllowList => {
+            let policy = policy.ok_or_else(|| {
+                SandboxError::Backend(
+                    "NETWORKING_MODE_DNS_ALLOW_LIST decoded without sidecar policy".into(),
+                )
+            })?;
+            let policy = proxenos_capabilities::proto_to_network_policy(policy)
+                .map_err(|e| SandboxError::Backend(format!("decode NetworkPolicy: {e}")))?;
+            Ok(NetworkingMode::DnsAllowList(policy))
+        }
+        other if policy.is_some() => Err(SandboxError::Backend(format!(
+            "{other:?} decoded with unexpected sidecar policy"
+        ))),
+        P::NetworkingModeDaemonOnly => Ok(NetworkingMode::DaemonOnly),
+        P::NetworkingModeHost => Ok(NetworkingMode::Host),
+        // UNSPECIFIED and NONE both decode to NetworkingMode::None.
+        P::NetworkingModeUnspecified | P::NetworkingModeNone => Ok(NetworkingMode::None),
+    }
+}
+
+fn mount_to_proto(m: &Mount) -> proto::MountProto {
+    use proto::mount_proto::Mount as M;
+    let inner = match m {
+        Mount::Bind {
+            host,
+            guest,
+            readonly,
+        } => M::Bind(proto::BindMountProto {
+            host: host.to_string_lossy().into_owned(),
+            guest: guest.to_string_lossy().into_owned(),
+            readonly: *readonly,
+        }),
+        Mount::Tmpfs { guest, size_bytes } => M::Tmpfs(proto::TmpfsMountProto {
+            guest: guest.to_string_lossy().into_owned(),
+            size_bytes: *size_bytes,
+        }),
+        Mount::DaemonSocket => M::DaemonSocket(proto::DaemonSocketMountProto {}),
+    };
+    proto::MountProto { mount: Some(inner) }
+}
+
+fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
+    use proto::mount_proto::Mount as M;
+    match p.mount {
+        Some(M::Bind(b)) => Ok(Mount::Bind {
+            host: PathBuf::from(b.host),
+            guest: PathBuf::from(b.guest),
+            readonly: b.readonly,
+        }),
+        Some(M::Tmpfs(t)) => Ok(Mount::Tmpfs {
+            guest: PathBuf::from(t.guest),
+            size_bytes: t.size_bytes,
+        }),
+        Some(M::DaemonSocket(_)) => Ok(Mount::DaemonSocket),
+        None => Err(SandboxError::Backend("MountProto.mount missing".into())),
+    }
+}
+
+fn env_entry_to_proto(e: &EnvEntry) -> proto::EnvEntryProto {
+    proto::EnvEntryProto {
+        name: e.name.clone(),
+        value: Some(env_value_to_proto(&e.value)),
+    }
+}
+
+fn proto_to_env_entry(p: proto::EnvEntryProto) -> Result<EnvEntry, SandboxError> {
+    let value = match p.value {
+        Some(v) => proto_to_env_value(v)?,
+        None => return Err(SandboxError::Backend("EnvEntry.value missing".into())),
+    };
+    Ok(EnvEntry {
+        name: p.name,
+        value,
+    })
+}
+
+fn env_value_to_proto(v: &EnvValue) -> proto::EnvValueProto {
+    use proto::env_value_proto::Value as V;
+    let inner = match v {
+        EnvValue::Literal(s) => V::Literal(s.clone()),
+        EnvValue::Credential {
+            handle_id,
+            operation,
+        } => V::Credential(proto::EnvCredentialProto {
+            handle_id: handle_id.0.to_string(),
+            operation: Some(proxenos_capabilities::cred_op_to_proto(operation)),
+        }),
+    };
+    proto::EnvValueProto { value: Some(inner) }
+}
+
+fn proto_to_env_value(p: proto::EnvValueProto) -> Result<EnvValue, SandboxError> {
+    use proto::env_value_proto::Value as V;
+    match p.value {
+        Some(V::Literal(s)) => Ok(EnvValue::Literal(s)),
+        Some(V::Credential(c)) => {
+            let handle_id = HandleId(parse_uuid(&c.handle_id, "EnvCredential.handle_id")?);
+            let operation = match c.operation {
+                Some(op) => proxenos_capabilities::proto_to_cred_op(op).map_err(|e| {
+                    SandboxError::Backend(format!("decode EnvCredential.operation: {e}"))
+                })?,
+                None => {
+                    return Err(SandboxError::Backend(
+                        "EnvCredential.operation missing".into(),
+                    ));
+                }
+            };
+            Ok(EnvValue::Credential {
+                handle_id,
+                operation,
+            })
+        }
+        None => Err(SandboxError::Backend("EnvValue.value missing".into())),
+    }
+}
+
+fn features_to_proto(f: &WasiFeatures) -> proto::WasiFeaturesProto {
+    proto::WasiFeaturesProto {
+        preopened_dirs: f
+            .preopened_dirs
+            .iter()
+            .map(|(host, guest)| proto::PreopenedDirProto {
+                host: host.to_string_lossy().into_owned(),
+                guest: guest.to_string_lossy().into_owned(),
+            })
+            .collect(),
+        env_vars: f
+            .env_vars
+            .iter()
+            .map(|(k, v)| proto::EnvVarProto {
+                key: k.clone(),
+                value: v.clone(),
+            })
+            .collect(),
+        allow_wasi_threads: f.allow_wasi_threads,
+        allow_network: f.allow_network,
+        daemon_host_functions: f.daemon_host_functions,
+    }
+}
+
+fn proto_to_features(p: proto::WasiFeaturesProto) -> WasiFeatures {
+    WasiFeatures {
+        preopened_dirs: p
+            .preopened_dirs
+            .into_iter()
+            .map(|d| (PathBuf::from(d.host), PathBuf::from(d.guest)))
+            .collect(),
+        env_vars: p
+            .env_vars
+            .into_iter()
+            .map(|kv| (kv.key, kv.value))
+            .collect(),
+        allow_wasi_threads: p.allow_wasi_threads,
+        allow_network: p.allow_network,
+        daemon_host_functions: p.daemon_host_functions,
+    }
+}
+
+fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
+    Uuid::parse_str(s).map_err(|_| SandboxError::Backend(format!("malformed UUID in {ctx}: {s}")))
+}

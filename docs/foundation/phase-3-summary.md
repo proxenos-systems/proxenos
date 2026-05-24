@@ -3,7 +3,7 @@
 > **Status:** Shipped. Close commits: `4e0c5d4` (3.10 macOS close), `7c38315` (3.11 Linux validation), `82326f1` (3.12 WSL validation).
 > **Source of truth:** `docs/foundation/phase-3-credential-broker.md` in the code repo (40k).
 > **Architecture deep-dive:** `docs/architecture/credentials.md` in the code repo.
-> **Crates introduced:** `solenoid-credentials` (5,252 LOC, 14 source files, 6 test suites), `solenoid-doctor` (222 LOC).
+> **Crates introduced:** `proxenos-credentials` (5,252 LOC, 14 source files, 6 test suites), `proxenos-doctor` (222 LOC).
 
 ## What ships
 
@@ -16,7 +16,7 @@ The credential broker. Secrets live in the OS keychain, never in agent memory; a
 - `Secret` type: `Zeroizing<Vec<u8>>` inner, redaction-aware `Debug`, no `Display` / `Serialize` / `PartialEq` (four `compile_fail` doctests catch regressions at compile time).
 - `StorageBackend` trait with two implementations: `KeyringBackend` (production; uses `keyring` crate v3 with `apple-native` + `sync-secret-service` + `crypto-rust` features) and `MemoryBackend` (test-only, gated behind `test-memory-backend` feature, used by the daemon for `--backend memory` E2E tests).
 - `CredentialStore` — SQLite-backed metadata: credentials table, credential_handles table with `authorizing_capability` FK to capabilities table.
-- `solenoid-doctor` standalone CLI: keychain diagnostics + test-cruft cleanup against the `solenoid-test` service name (production uses `solenoid`).
+- `proxenos-doctor` standalone CLI: keychain diagnostics + test-cruft cleanup against the `proxenos-test` service name (production uses `proxenos`).
 - 7 audit kinds: `credential.{enrolled, rotated, revoked}`, `handle.{issued, revoked, used, use_denied}`. The `handle.use_denied` reason strings (`not_found`, `expired`, `revoked`, `binding_mismatch`, `operation_not_permitted`, `use_limit_exceeded`, `authorizing_capability_invalid`, `credential_revoked`, `credential_not_found`, `internal`) are append-only.
 - 7 IPC RPCs at oneof tags 30–36 (`enroll_credential`, `list_credentials`, `revoke_credential`, `rotate_credential`, `issue_handle`, `revoke_handle`, `get_credential_metadata`). No `UseHandle` RPC by design — handle use is kernel-internal only.
 
@@ -38,10 +38,10 @@ The load-bearing 10-step sequence in `BrokerImpl::use_handle_inner` (re-verified
 ## Normative invariants that landed
 
 - **`Secret` has no `Display`, `Serialize`, `PartialEq`, or public field access.** Four `compile_fail` doctests enforce at compile time.
-- **Inbound IPC `bytes` fields carrying secret material are zeroized at the dispatch boundary.** `EnrollCredentialRequest.secret` and `RotateCredentialRequest.new_secret` are moved via `std::mem::take` into `Zeroizing<Vec<u8>>` immediately after decode in `solenoid-kernel/src/dispatch.rs`.
+- **Inbound IPC `bytes` fields carrying secret material are zeroized at the dispatch boundary.** `EnrollCredentialRequest.secret` and `RotateCredentialRequest.new_secret` are moved via `std::mem::take` into `Zeroizing<Vec<u8>>` immediately after decode in `proxenos-kernel/src/dispatch.rs`.
 - **Backend-first ordering for enroll/rotate.** Backend `put` happens before metadata insert/update. Failed metadata triggers a compensating backend `delete`; if that fails too, startup reconciliation cleans up the orphan.
 - **`use_handle` re-validates `authorizing_capability` on every call.** The validation order (load handle → binding → operation → engine.check → atomic increment → backend get) is load-bearing.
-- **Service-name segregation.** Production uses keyring service name `solenoid`; `#[ignore]`-gated tests use `solenoid-test`. `solenoid-doctor clean-test` operates only on `solenoid-test`.
+- **Service-name segregation.** Production uses keyring service name `proxenos`; `#[ignore]`-gated tests use `proxenos-test`. `proxenos-doctor clean-test` operates only on `proxenos-test`.
 
 ## Platform validation status
 
@@ -59,7 +59,7 @@ Of the three Secret Service implementations verified, only GNOME Keyring round-t
 
 - **None at the API level.** The PRD shipped as written.
 - **Migration squash:** the pre-0.0.2 four-migration sequence (identity, audit, capabilities, credentials) was squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary while still pre-release. The append-only invariant resets there; future schema changes ship as new migrations on top.
-- **Documented v1 zeroization gap (closed 2026-05-21 in v1-prelim-housekeeping H.3):** at Phase 3 close, the heap-scrub test required by PRD line 833 was *deferred* — `oci_spec::Spec.process.env` is `Vec<String>` (no Zeroizing), `serde_json::to_string` allocates a non-Zeroizing String, and the resulting `config.json` lives on tmpfs. Phase 4.4d's post-start `remove_file(config.json)` shrank the on-disk window from sandbox-lifetime to microseconds, but heap copies in oci-spec's internal `Vec<String>` survived until `create()`'s frame dropped. v1-prelim-housekeeping H.3 closed this by deferring credential resolution out of `create()` and onto a post-handshake `CredentialEnv` control-channel frame at tag 12 of `proto/sandbox_control.proto::SandboxControlFrame.body`; the heap-scrub test (`credential_bytes_not_added_to_daemon_heap_by_create` in `crates/solenoid-sandbox/tests/native_linux.rs`) now enforces a create-time differential invariant. See [`docs/future/0001-oci-spec-env-zeroization.md`](../future/0001-oci-spec-env-zeroization.md) for the option trade-offs and residual-window documentation.
+- **Documented v1 zeroization gap (closed 2026-05-21 in v1-prelim-housekeeping H.3):** at Phase 3 close, the heap-scrub test required by PRD line 833 was *deferred* — `oci_spec::Spec.process.env` is `Vec<String>` (no Zeroizing), `serde_json::to_string` allocates a non-Zeroizing String, and the resulting `config.json` lives on tmpfs. Phase 4.4d's post-start `remove_file(config.json)` shrank the on-disk window from sandbox-lifetime to microseconds, but heap copies in oci-spec's internal `Vec<String>` survived until `create()`'s frame dropped. v1-prelim-housekeeping H.3 closed this by deferring credential resolution out of `create()` and onto a post-handshake `CredentialEnv` control-channel frame at tag 12 of `proto/sandbox_control.proto::SandboxControlFrame.body`; the heap-scrub test (`credential_bytes_not_added_to_daemon_heap_by_create` in `crates/proxenos-sandbox/tests/native_linux.rs`) now enforces a create-time differential invariant. See [`docs/future/0001-oci-spec-env-zeroization.md`](../future/0001-oci-spec-env-zeroization.md) for the option trade-offs and residual-window documentation.
 
 ## Testing
 
@@ -69,7 +69,7 @@ Of the three Secret Service implementations verified, only GNOME Keyring round-t
 - `reconcile.rs` — orphan reconciliation.
 - `backend_memory.rs` — memory backend.
 - `keyring_smoke.rs` — `#[ignore]`-gated, runs against the user's actual keychain.
-- `credentials_e2e.rs` in `solenoid-daemon/tests/` — end-to-end through IPC against a real daemon subprocess with `--backend memory`, including multi-user isolation check.
+- `credentials_e2e.rs` in `proxenos-daemon/tests/` — end-to-end through IPC against a real daemon subprocess with `--backend memory`, including multi-user isolation check.
 
 ## What this enables for v1.0
 

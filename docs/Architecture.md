@@ -56,6 +56,6 @@ material. The docs tree was reorganized in v1-prelim-docs-update
 ## Per-crate documentation
 
 Each crate under [`crates/`](../crates) has a `README.md`. The
-`solenoid-daemon`, `-identity`, `-capabilities`, `-credentials`,
+`proxenos-daemon`, `-identity`, `-capabilities`, `-credentials`,
 `-doctor`, and `-sandbox` READMEs are the most useful starting
 points; the others are short stubs.

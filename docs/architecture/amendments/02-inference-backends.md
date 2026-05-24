@@ -21,8 +21,8 @@ This amendment makes three commitments concrete: which local inference engines t
 
 Amendment 01 anticipated per-provider direct adapters for each LLM provider, listing seven of them. With local backends unified behind OpenAI-compatible HTTP, the count collapses. The v1 adapter layer is:
 
-- Three hosted-frontier adapters: `solenoid-adapter-anthropic`, `solenoid-adapter-openai`, `solenoid-adapter-google` — each speaking its provider's native API because tool-use semantics, reasoning-token billing, and prompt-cache behavior differ meaningfully across them and matter most at the planner.
-- One OpenAI-compatible adapter: `solenoid-adapter-openai-compatible` — the same code fronts oMLX, Lemonade, vLLM, and any hosted provider that exposes an OpenAI-compatible endpoint (Cerebras, Groq, Together, OpenRouter, and similar). Backend identity becomes a pool descriptor field, not an adapter-layer concern.
+- Three hosted-frontier adapters: `proxenos-adapter-anthropic`, `proxenos-adapter-openai`, `proxenos-adapter-google` — each speaking its provider's native API because tool-use semantics, reasoning-token billing, and prompt-cache behavior differ meaningfully across them and matter most at the planner.
+- One OpenAI-compatible adapter: `proxenos-adapter-openai-compatible` — the same code fronts oMLX, Lemonade, vLLM, and any hosted provider that exposes an OpenAI-compatible endpoint (Cerebras, Groq, Together, OpenRouter, and similar). Backend identity becomes a pool descriptor field, not an adapter-layer concern.
 
 The OpenAI-compatible adapter is the workhorse for both local inference and most hosted fast-inference providers. The three native adapters exist only because their providers' native protocols carry semantics that the OpenAI-compatible wire format cannot represent.
 

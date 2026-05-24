@@ -1,0 +1,458 @@
+//! Hash-chained, tamper-evident audit log.
+//!
+//! This crate defines the [`AuditLog`] trait, the persistence-agnostic
+//! [`AuditEntry`] / [`AuditEvent`] / [`AuditQuery`] / [`ChainVerification`]
+//! types, and the single concrete implementation [`SqliteAuditLog`].
+//!
+//! The canonical byte serialization that turns an entry into a hash input
+//! is documented in the [`hash`] module. It is permanent — changing it
+//! would invalidate every existing chain, including the genesis row
+//! pre-hashed into migration 0002. [`GENESIS_HASH`] is the SHA-256 of that
+//! genesis row under the current format; the daemon refuses to start if
+//! the stored genesis row does not match.
+
+#![deny(missing_docs)]
+
+pub mod hash;
+mod sqlite;
+
+pub use sqlite::SqliteAuditLog;
+
+use async_trait::async_trait;
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// Canonical RFC 3339 timestamp stored in the genesis (sequence 0) row.
+pub const GENESIS_TIMESTAMP: &str = "1970-01-01T00:00:00Z";
+
+/// Canonical `event_kind` of the genesis row.
+pub const GENESIS_EVENT_KIND: &str = "genesis";
+
+/// SHA-256 of the genesis row under the canonical byte serialization in
+/// [`hash`]. Mirrored by the hex literal in migration 0002
+/// (`X'1b6b...c98b'`). If this constant and the migration literal diverge,
+/// the daemon will panic on startup.
+///
+/// The accompanying unit test `genesis_hash_matches_computation` verifies
+/// that `compute_entry_hash(&genesis_hash_input())` equals this constant,
+/// so any change to the hash format fails CI before it can ship.
+pub const GENESIS_HASH: [u8; 32] = [
+    0x1b, 0x6b, 0xc2, 0x17, 0xc9, 0xba, 0x1c, 0xc1, 0x12, 0xcb, 0x50, 0xcb, 0x9f, 0x83, 0x66, 0xd8,
+    0x4c, 0x7b, 0x54, 0xe8, 0xe8, 0x04, 0x6f, 0xc3, 0x53, 0xa4, 0x7f, 0xf2, 0xd9, 0x9b, 0xc9, 0x8b,
+];
+
+/// Build the [`hash::HashInput`] representing the genesis row.
+pub fn genesis_hash_input() -> hash::HashInput<'static> {
+    hash::HashInput {
+        sequence: 0,
+        timestamp: GENESIS_TIMESTAMP,
+        event_kind: GENESIS_EVENT_KIND,
+        actor_user: None,
+        actor_session: None,
+        actor_task: None,
+        actor_sandbox: None,
+        payload: &[],
+        prev_hash: [0u8; 32],
+    }
+}
+
+/// A persisted audit entry.
+#[derive(Debug, Clone)]
+pub struct AuditEntry {
+    /// Row identifier (UUID v7, time-ordered).
+    pub id: Uuid,
+    /// Monotonic sequence assigned at append time. Genesis is 0.
+    pub sequence: u64,
+    /// RFC 3339 UTC timestamp; the same UTF-8 bytes are committed to the
+    /// hash input — see [`hash`].
+    pub timestamp: OffsetDateTime,
+    /// Free-form event kind string (e.g. `"session.opened"`); for kinds
+    /// in [`REGISTERED_AUDIT_KINDS`], `payload` decodes as the
+    /// corresponding [`AuditPayload`] type.
+    pub event_kind: String,
+    /// User responsible for the event, when applicable.
+    pub actor_user: Option<UserId>,
+    /// Session in which the event occurred, when applicable.
+    pub actor_session: Option<SessionId>,
+    /// Task that produced the event (forward-declared; Phase 5).
+    pub actor_task: Option<TaskId>,
+    /// Sandbox the actor was running in (forward-declared; Phase 4).
+    pub actor_sandbox: Option<SandboxId>,
+    /// Event-specific payload bytes; typically protobuf-encoded.
+    pub payload: Vec<u8>,
+}
+
+/// An event to be appended. The log fills in `id`, `sequence`, `timestamp`,
+/// `prev_hash`, and `entry_hash`.
+#[derive(Debug, Clone)]
+pub struct AuditEvent {
+    /// Event kind string. Use [`build_event`] to derive this from the
+    /// payload type's [`AuditPayload::KIND`] and avoid drift.
+    pub kind: String,
+    /// User responsible for the event, when applicable.
+    pub actor_user: Option<UserId>,
+    /// Session in which the event occurred, when applicable.
+    pub actor_session: Option<SessionId>,
+    /// Task that produced the event (forward-declared; Phase 5).
+    pub actor_task: Option<TaskId>,
+    /// Sandbox the actor was running in (forward-declared; Phase 4).
+    pub actor_sandbox: Option<SandboxId>,
+    /// Event-specific payload bytes; typically protobuf-encoded.
+    pub payload: Vec<u8>,
+}
+
+/// Filter criteria for [`AuditLog::query`]. Each field is AND-combined.
+#[derive(Debug, Clone, Default)]
+pub struct AuditQuery {
+    /// Return entries with `sequence > since_sequence`. `None` means no
+    /// lower bound.
+    pub since_sequence: Option<u64>,
+    /// Cap on the number of entries returned. Implementations may also
+    /// apply a server-side ceiling.
+    pub limit: Option<u32>,
+    /// Restrict to entries with this `event_kind`. `None` means any.
+    pub event_kind: Option<String>,
+    /// Restrict to entries attributed to this user.
+    pub actor_user: Option<UserId>,
+    /// Restrict to entries attributed to this session.
+    pub actor_session: Option<SessionId>,
+    /// Restrict to entries attributed to this task.
+    pub actor_task: Option<TaskId>,
+    /// Restrict to entries attributed to this sandbox.
+    pub actor_sandbox: Option<SandboxId>,
+}
+
+/// Outcome of [`AuditLog::verify_chain`].
+#[derive(Debug, Clone)]
+pub struct ChainVerification {
+    /// `true` iff every entry walked has a hash consistent with its
+    /// stored `prev_hash` and the canonical byte layout.
+    pub valid: bool,
+    /// Number of entries actually walked. With `fast = true`, this is
+    /// bounded by the fast-start window.
+    pub entries_checked: u64,
+    /// Sequence of the first entry that failed verification, or `None`
+    /// when the chain is intact.
+    pub first_invalid_sequence: Option<u64>,
+}
+
+/// Errors produced by this crate.
+#[derive(Debug, thiserror::Error)]
+pub enum AuditError {
+    /// Underlying SQLite / sqlx error.
+    #[error("storage error: {0}")]
+    Storage(#[from] sqlx::Error),
+    /// A row's contents are inconsistent with the chain (malformed UUID,
+    /// malformed timestamp, wrong-sized hash column, etc.).
+    #[error("chain integrity violation at sequence {0}")]
+    ChainBroken(u64),
+}
+
+/// Hash-chained, tamper-evident audit log.
+#[async_trait]
+pub trait AuditLog: Send + Sync {
+    /// Append `event` to the log, computing the new entry's hash.
+    async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError>;
+    /// Query entries with the given filter.
+    async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError>;
+    /// Walk the chain and confirm every entry's `prev_hash` and
+    /// `entry_hash` are consistent. With `fast = true`, only the last
+    /// 1000 entries are checked (plus the boundary entry before them).
+    async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError>;
+}
+
+/// Binding between an audit event kind string and its canonical
+/// protobuf payload type.
+///
+/// Each kind that can appear in `audit_entries.event_kind` must have
+/// exactly one `AuditPayload` impl: the type that a consumer should
+/// `prost::Message::decode` the row's payload bytes as. The `// AUDITED:
+/// kind = "..."` marker in `proto/audit_events.proto` is the other half
+/// of the registration; the test
+/// `proto_audited_markers_match_registered_kinds` asserts the two lists
+/// agree, so drifting one out of sync fails CI before it ships.
+pub trait AuditPayload: prost::Message {
+    /// The `event_kind` string used for entries carrying this payload.
+    const KIND: &'static str;
+}
+
+impl AuditPayload for proxenos_proto::audit::SessionOpenedPayload {
+    const KIND: &'static str = "session.opened";
+}
+
+impl AuditPayload for proxenos_proto::audit::SessionClosedPayload {
+    const KIND: &'static str = "session.closed";
+}
+
+impl AuditPayload for proxenos_proto::audit::SessionExpiredPayload {
+    const KIND: &'static str = "session.expired";
+}
+
+impl AuditPayload for proxenos_proto::audit::UserCreatedPayload {
+    const KIND: &'static str = "user.created";
+}
+
+impl AuditPayload for proxenos_proto::audit::CapabilityIssuedPayload {
+    const KIND: &'static str = "capability.issued";
+}
+
+impl AuditPayload for proxenos_proto::audit::CapabilityAttenuatedPayload {
+    const KIND: &'static str = "capability.attenuated";
+}
+
+impl AuditPayload for proxenos_proto::audit::CapabilityRevokedPayload {
+    const KIND: &'static str = "capability.revoked";
+}
+
+impl AuditPayload for proxenos_proto::audit::CapabilityCheckedPayload {
+    const KIND: &'static str = "capability.checked";
+}
+
+impl AuditPayload for proxenos_proto::audit::CapabilityDeniedPayload {
+    const KIND: &'static str = "capability.denied";
+}
+
+impl AuditPayload for proxenos_proto::audit::CredentialEnrolledPayload {
+    const KIND: &'static str = "credential.enrolled";
+}
+
+impl AuditPayload for proxenos_proto::audit::CredentialRotatedPayload {
+    const KIND: &'static str = "credential.rotated";
+}
+
+impl AuditPayload for proxenos_proto::audit::CredentialRevokedPayload {
+    const KIND: &'static str = "credential.revoked";
+}
+
+impl AuditPayload for proxenos_proto::audit::HandleIssuedPayload {
+    const KIND: &'static str = "handle.issued";
+}
+
+impl AuditPayload for proxenos_proto::audit::HandleRevokedPayload {
+    const KIND: &'static str = "handle.revoked";
+}
+
+impl AuditPayload for proxenos_proto::audit::HandleUsedPayload {
+    const KIND: &'static str = "handle.used";
+}
+
+impl AuditPayload for proxenos_proto::audit::HandleUseDeniedPayload {
+    const KIND: &'static str = "handle.use_denied";
+}
+
+// Phase 4 sandbox lifecycle (milestone 4.4).
+impl AuditPayload for proxenos_proto::audit::SandboxCreatedPayload {
+    const KIND: &'static str = "sandbox.created";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxCreateFailedPayload {
+    const KIND: &'static str = "sandbox.create_failed";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxExecStartedPayload {
+    const KIND: &'static str = "sandbox.exec_started";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxExecCompletedPayload {
+    const KIND: &'static str = "sandbox.exec_completed";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxExecFailedPayload {
+    const KIND: &'static str = "sandbox.exec_failed";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxSignalSentPayload {
+    const KIND: &'static str = "sandbox.signal_sent";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxDestroyedPayload {
+    const KIND: &'static str = "sandbox.destroyed";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxUnexpectedTerminationPayload {
+    const KIND: &'static str = "sandbox.unexpected_termination";
+}
+
+impl AuditPayload for proxenos_proto::audit::SandboxOrphanReconciledPayload {
+    const KIND: &'static str = "sandbox.orphan_reconciled";
+}
+
+// v1.0/phase-3 network policy egress (milestone N.1).
+//
+// Reason-string discriminants for NetworkConnectionDeniedPayload are
+// append-only:
+//   destination_not_in_policy
+//   protocol_not_allowed
+//   capability_revoked
+//   capability_expired
+//   policy_disagrees_with_capability
+//   mitm_with_brokered_credentials
+//   bandwidth_exceeded             (reserved; v1.0 doesn't enforce)
+//   dns_resolution_failed
+//   destination_unreachable
+//   internal
+// The set is documented in `proto/audit_events.proto` and exercised
+// by the smoke test `network_denial_reason_strings_round_trip`.
+impl AuditPayload for proxenos_proto::audit::NetworkConnectionAttemptedPayload {
+    const KIND: &'static str = "network.connection_attempted";
+}
+
+impl AuditPayload for proxenos_proto::audit::NetworkConnectionAllowedPayload {
+    const KIND: &'static str = "network.connection_allowed";
+}
+
+impl AuditPayload for proxenos_proto::audit::NetworkConnectionDeniedPayload {
+    const KIND: &'static str = "network.connection_denied";
+}
+
+impl AuditPayload for proxenos_proto::audit::NetworkConnectionClosedPayload {
+    const KIND: &'static str = "network.connection_closed";
+}
+
+/// All audit event kinds that have a registered [`AuditPayload`] type
+/// at compile time. Kept in lockstep with the `// AUDITED` markers in
+/// `proto/audit_events.proto`; see
+/// `proto_audited_markers_match_registered_kinds`.
+pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
+    <proxenos_proto::audit::SessionOpenedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SessionClosedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SessionExpiredPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::UserCreatedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CapabilityIssuedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CapabilityAttenuatedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CapabilityRevokedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CapabilityCheckedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CapabilityDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CredentialEnrolledPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CredentialRotatedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CredentialRevokedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::HandleIssuedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::HandleRevokedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::HandleUsedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::HandleUseDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxCreatedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxCreateFailedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxExecStartedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxExecCompletedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxExecFailedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxSignalSentPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxDestroyedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxUnexpectedTerminationPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::SandboxOrphanReconciledPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::NetworkConnectionAttemptedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::NetworkConnectionAllowedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::NetworkConnectionDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::NetworkConnectionClosedPayload as AuditPayload>::KIND,
+];
+
+/// Append-only reason-string set for
+/// [`proxenos_proto::audit::NetworkConnectionDeniedPayload`]. Mirrors
+/// the comment block in `proto/audit_events.proto`. Adding a reason
+/// here is permitted; renaming or removing is forbidden by the
+/// audit-stability invariant.
+pub const NETWORK_DENIAL_REASONS: &[&str] = &[
+    "destination_not_in_policy",
+    "protocol_not_allowed",
+    "capability_revoked",
+    "capability_expired",
+    "policy_disagrees_with_capability",
+    "mitm_with_brokered_credentials",
+    "bandwidth_exceeded",
+    "dns_resolution_failed",
+    "destination_unreachable",
+    "internal",
+];
+
+/// Build an [`AuditEvent`] from a typed payload. Encodes the payload via
+/// `prost::Message::encode_to_vec` and stamps the event kind from
+/// `P::KIND`, making it impossible to emit a mismatched
+/// `(kind, payload)` pair.
+pub fn build_event<P: AuditPayload>(
+    payload: P,
+    actor_user: Option<UserId>,
+    actor_session: Option<SessionId>,
+    actor_task: Option<TaskId>,
+    actor_sandbox: Option<SandboxId>,
+) -> AuditEvent {
+    AuditEvent {
+        kind: P::KIND.to_string(),
+        actor_user,
+        actor_session,
+        actor_task,
+        actor_sandbox,
+        payload: payload.encode_to_vec(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hash::compute_entry_hash;
+
+    #[test]
+    fn genesis_hash_matches_computation() {
+        let computed = compute_entry_hash(&genesis_hash_input());
+        assert_eq!(
+            computed, GENESIS_HASH,
+            "GENESIS_HASH is out of sync with the current compute_entry_hash output. \
+             Either the hash format changed (update GENESIS_HASH *and* migration 0002's \
+             entry_hash hex literal, in lockstep) or GENESIS_HASH is wrong. \
+             Computed: {:02x?}",
+            computed
+        );
+    }
+
+    #[test]
+    fn network_denial_reason_strings_round_trip() {
+        use prost::Message;
+        // Smoke test: every reason string in NETWORK_DENIAL_REASONS
+        // round-trips through the prost-encoded payload. Acts as a
+        // tripwire against silent renames of the append-only
+        // discriminants.
+        for reason in NETWORK_DENIAL_REASONS {
+            let payload = proxenos_proto::audit::NetworkConnectionDeniedPayload {
+                event_id: "00000000-0000-0000-0000-000000000000".to_string(),
+                denial_reason: (*reason).to_string(),
+            };
+            let bytes = payload.encode_to_vec();
+            let decoded =
+                proxenos_proto::audit::NetworkConnectionDeniedPayload::decode(bytes.as_slice())
+                    .expect("decode network.connection_denied payload");
+            assert_eq!(decoded.denial_reason, *reason);
+        }
+    }
+
+    #[test]
+    fn proto_audited_markers_match_registered_kinds() {
+        let proto_path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../proto/audit_events.proto"
+        );
+        let proto = std::fs::read_to_string(proto_path)
+            .expect("read proto/audit_events.proto for drift check");
+
+        let mut proto_kinds: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for line in proto.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("// AUDITED: kind = \"") {
+                if let Some(end) = rest.find('"') {
+                    proto_kinds.insert(rest[..end].to_string());
+                }
+            }
+        }
+
+        let registered: std::collections::BTreeSet<String> = REGISTERED_AUDIT_KINDS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+
+        assert_eq!(
+            proto_kinds, registered,
+            "// AUDITED markers in proto/audit_events.proto do not match \
+             REGISTERED_AUDIT_KINDS. Every `// AUDITED: kind = \"X\"` in the proto \
+             file must have a corresponding `impl AuditPayload for ... {{ const KIND = \"X\" }}` \
+             in proxenos-audit, and vice versa."
+        );
+    }
+}

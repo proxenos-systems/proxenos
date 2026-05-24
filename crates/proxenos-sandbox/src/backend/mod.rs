@@ -1,0 +1,74 @@
+//! Backend marker traits and the native-Linux concrete backend.
+//!
+//! Both [`NativeSandboxBackend`] and [`WasmSandboxBackend`] are
+//! deliberately *empty* in milestone 4.1 — the surfaces that
+//! implementers (Linux/youki in 4.4, macOS/AVF in 4.5, Wasmtime in
+//! 4.6) actually need are not yet decided. Placing the names here
+//! lets the [`SandboxRegistry`](crate::SandboxRegistry) composition
+//! that lands in 4.7 reference them by trait object today, without
+//! committing to method shapes the implementer hasn't yet
+//! discovered.
+//!
+//! This is the only "trait before a second implementer" exception
+//! in the crate, and it is justified by the PRD listing the trait
+//! names as a 4.1 deliverable. Method bodies arrive with their
+//! implementers; reviewers should reject any speculative method
+//! added here ahead of a concrete need.
+//!
+//! Milestone 4.4 lands the concrete native-Linux backend in
+//! `native_linux::NativeLinuxBackend` — a struct with inherent
+//! async methods, *not* a trait expansion. Future-shape concerns
+//! (registry composition, capability checks, audit emission) are
+//! handled by 4.7's `SandboxRegistry` impl wrapping the concrete
+//! backend. The `native_linux` module is `cfg(target_os = "linux")`,
+//! so this reference is plain text rather than an intra-doc link
+//! to keep `cargo doc` green on darwin hosts.
+
+// 4.5b: control_channel becomes cross-platform. Both
+// `NativeLinuxBackend` and `NativeMacOsVmBackend` install a
+// `LiveControlChannel` per active sandbox after the
+// SandboxControlHello handshake; the module's contents
+// (`proxenos_proto::sandbox_control::*`, `proxenos_ipc::Connection`,
+// tokio mpsc) are transport-agnostic.
+pub mod control_channel;
+pub mod gate;
+#[cfg(target_os = "linux")]
+pub mod kernel_features;
+#[cfg(target_os = "linux")]
+pub mod landlock;
+#[cfg(target_os = "linux")]
+pub mod native_linux;
+#[cfg(target_os = "macos")]
+pub mod native_macos_vm;
+#[cfg(target_os = "linux")]
+pub mod oci_spec;
+#[cfg(target_os = "linux")]
+pub mod seccomp;
+#[cfg(target_os = "linux")]
+pub mod supervisor_task;
+#[cfg(target_os = "macos")]
+pub mod vm_supervisor_task;
+
+#[cfg(target_os = "linux")]
+pub use native_linux::{NativeLinuxBackend, ReconcileReport};
+#[cfg(target_os = "macos")]
+pub use native_macos_vm::{NativeMacOsVmBackend, ReconcileReport};
+
+/// Marker trait for a native (kernel container or VM) sandbox
+/// backend. Method surface finalized in milestone 4.4 (Linux native
+/// via `youki`) and milestone 4.5 (macOS native via Apple
+/// Virtualization Framework).
+pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
+    /// Stable identifier for the backend, surfaced in the audit
+    /// trail's `backend_kind` column. Examples: `"native_linux"`,
+    /// `"native_macos_vm"`.
+    fn name(&self) -> &'static str;
+}
+
+/// Marker trait for a WASM sandbox backend that wraps a
+/// [`WasmRuntime`](crate::WasmRuntime). Method surface finalized in
+/// milestone 4.6 (Wasmtime).
+pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
+    /// Stable identifier for the backend. Example: `"wasmtime"`.
+    fn name(&self) -> &'static str;
+}

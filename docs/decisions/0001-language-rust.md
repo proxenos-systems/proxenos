@@ -53,12 +53,12 @@ Inference backends are external processes the daemon talks to over OpenAI-compat
 
 - **Type-driven correctness.** The `CapabilityCheckPass` structural defense (Amendment 05) is a Rust-specific pattern that compiles to E0451 errors when violated. Equivalent enforcement in Go or Python would be runtime-only.
 - **Memory hygiene as structural property.** `Zeroizing<Vec<u8>>` and the `Secret` type's compile-fail doctests against `Display`/`Serialize`/`PartialEq` make secret leakage prevention enforceable at compile time. Foundational to the credential broker's threat model.
-- **Single-binary distribution.** The `solenoid-daemon` and `solenoid-agent-entrypoint` binaries ship as static-pie musl builds; the agent entrypoint specifically benefits from being a 873KB statically-linked binary that drops into any Linux container or AVF VM with no runtime dependencies.
+- **Single-binary distribution.** The `proxenos-daemon` and `proxenos-agent-entrypoint` binaries ship as static-pie musl builds; the agent entrypoint specifically benefits from being a 873KB statically-linked binary that drops into any Linux container or AVF VM with no runtime dependencies.
 - **libcontainer/youki ecosystem maturity.** Phase 4's sandbox substrate is built on `libcontainer = "=0.6.0"` and `libcgroups`, both first-class Rust crates. Equivalent integrations in other languages would have required FFI or shell-out, neither of which is appropriate for security-critical container lifecycle management.
 
 **Constraints this creates downstream.**
 
-- **All future workspace crates use the `solenoid-*` prefix.** Some older docs reference `aios-*` — see naming note in [architecture/principles.md](../architecture/principles.md).
+- **All future workspace crates use the `proxenos-*` prefix.** Some older docs reference `aios-*` — see naming note in [architecture/principles.md](../architecture/principles.md).
 - **Cargo workspace is the unit of distribution.** Multi-language repositories (e.g. a Python sidecar for early inference experimentation) are kept in separate repos with HTTP IPC, never as cargo workspace members.
 - **MSRV discipline.** Per CLAUDE.md, the project pins specific versions of security-sensitive dependencies (`libcontainer = "=0.6.0"`, `arcbox-vz = "=0.1.6"`) and treats bumps as security-sensitive review events.
 

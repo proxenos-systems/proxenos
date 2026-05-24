@@ -8,10 +8,10 @@ The code uses Phase 1 → Phase 4 numbering (visible in commit messages and CLAU
 
 | Phase | Subsystem | Crate(s) | Status | PRD |
 |---|---|---|---|---|
-| 1 | Identity, sessions, daemon, audit, IPC, store | `solenoid-types`, `solenoid-store`, `solenoid-audit`, `solenoid-ipc`, `solenoid-identity`, `solenoid-kernel`, `solenoid-proto` | Shipped (close 1.8) | `phase-1-identity-and-foundation.md` |
-| 2 | Capability system | `solenoid-capabilities` | Shipped (close 2.9) | `phase-2-capability-system.md` |
-| 3 | Credential broker | `solenoid-credentials`, `solenoid-doctor` | Shipped (close 3.12) | `phase-3-credential-broker.md` |
-| 4 | Sandboxing substrate | `solenoid-sandbox`, `solenoid-agent-entrypoint` | Substantially shipped (4.1–4.5e at HEAD); Wasmtime backend (4.6) and integration glue (4.7–4.10) remain | `phase-4-sandboxing-substrate.md` |
+| 1 | Identity, sessions, daemon, audit, IPC, store | `proxenos-types`, `proxenos-store`, `proxenos-audit`, `proxenos-ipc`, `proxenos-identity`, `proxenos-kernel`, `proxenos-proto` | Shipped (close 1.8) | `phase-1-identity-and-foundation.md` |
+| 2 | Capability system | `proxenos-capabilities` | Shipped (close 2.9) | `phase-2-capability-system.md` |
+| 3 | Credential broker | `proxenos-credentials`, `proxenos-doctor` | Shipped (close 3.12) | `phase-3-credential-broker.md` |
+| 4 | Sandboxing substrate | `proxenos-sandbox`, `proxenos-agent-entrypoint` | Substantially shipped (4.1–4.5e at HEAD); Wasmtime backend (4.6) and integration glue (4.7–4.10) remain | `phase-4-sandboxing-substrate.md` |
 
 The PRDs themselves live alongside this README at `docs/foundation/phase-N-*.md` — they are the source of truth for what was built. The summaries (`phase-N-summary.md`) link to the in-repo PRDs and summarize the current implementation state for cross-track readers.
 

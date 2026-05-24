@@ -13,7 +13,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          # solenoid-sandbox's build.rs cross-compiles the
+          # proxenos-sandbox's build.rs cross-compiles the
           # entrypoint to static-pie musl as part of the
           # base-image rootfs build. Without the rust-std
           # for this target, build.rs panics at line 112.
@@ -25,7 +25,7 @@ jobs:
         # libcontainer; without it the daemon binary won't run).
         # libdbus-1-dev is required by libdbus-sys, transitively
         # pulled in via secret-service -> keyring for the Linux
-        # credential backend (solenoid-credentials Phase 3).
+        # credential backend (proxenos-credentials Phase 3).
         # pkg-config is needed for both link probes.
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev pkg-config
       - name: Allow unprivileged user namespaces

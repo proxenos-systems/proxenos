@@ -12,7 +12,7 @@
 > "**(as shipped, M.1)**" markers — and surface in the commit body
 > of `2e8a14e`. Highest-impact items: `host_pattern` is the typed
 > `DnsHostPattern` (not `String`); the types live in
-> `solenoid-capabilities/src/policy.rs` (not `solenoid-sandbox`);
+> `proxenos-capabilities/src/policy.rs` (not `proxenos-sandbox`);
 > the migration is `0003_network_policy.sql`; and the sidecar
 > policy on `SandboxSpecProto` rides tag `10` (alongside
 > `NETWORKING_MODE_DNS_ALLOW_LIST = 4` on the enum, with the
@@ -27,7 +27,7 @@ The substrate phase-4 (harness recipes) needs is a third mode that allows specif
 Concretely, this phase ships:
 
 1. A new `NetworkingMode::DnsAllowList(NetworkPolicy)` variant on `SandboxSpec` carrying a declarative policy of allowed egress destinations.
-2. A new `NetworkPolicy` capability grant in `solenoid-capabilities` gating which recipes can declare which policies.
+2. A new `NetworkPolicy` capability grant in `proxenos-capabilities` gating which recipes can declare which policies.
 3. Updated seccomp profile that permits the syscalls DNS resolution and TCP/TLS need, but only those.
 4. A daemon-side outbound-HTTPS proxy that mediates harness traffic to declared destinations, providing per-connection audit attribution, capability re-checks, and (optionally) bandwidth accounting.
 5. Linux backend changes: a network namespace per sandbox with the proxy reachable via a deterministic IP/port, plus iptables (or nftables) rules that DROP non-proxy egress and DNAT proxy-bound traffic transparently.
@@ -84,7 +84,7 @@ Three options were considered:
 
 **Option C — eBPF-based filtering + audit.** Use eBPF to filter and log at the kernel level. Rejected for v1.0 because:
 - eBPF tooling is Linux-only; macOS would need a different mechanism anyway.
-- eBPF in `solenoid-sandbox` would significantly expand the security-sensitive surface (eBPF is one of the categories the existing seccomp profile *blocks*).
+- eBPF in `proxenos-sandbox` would significantly expand the security-sensitive surface (eBPF is one of the categories the existing seccomp profile *blocks*).
 - Maintenance burden is high; eBPF programs are sensitive to kernel version.
 
 Option B is the right v1.0 choice. eBPF (Option C) remains an option for v2.0 if scale demands or if a future use case wants kernel-level enforcement *in addition to* daemon-mediated enforcement.
@@ -112,30 +112,30 @@ Recipes can declare `allow_http: true` in their network policy as an explicit op
 ### Existing infrastructure this phase builds on
 
 - **`SandboxSpec.networking_mode`** — currently `DaemonOnly` | `Host`. This phase adds `DnsAllowList(NetworkPolicy)`.
-- **`solenoid-capabilities`** — capability engine. This phase adds the `NetworkPolicy` grant variant.
-- **`solenoid-sandbox/backend/native_linux.rs`** — libcontainer-backed Linux backend with existing network namespace setup. This phase extends the namespace setup with proxy reachability + iptables/nftables rules.
-- **`solenoid-sandbox/backend/native_macos_vm.rs`** — AVF backend with existing vsock control channel. This phase adds a vsock-based egress channel separate from the control channel.
+- **`proxenos-capabilities`** — capability engine. This phase adds the `NetworkPolicy` grant variant.
+- **`proxenos-sandbox/backend/native_linux.rs`** — libcontainer-backed Linux backend with existing network namespace setup. This phase extends the namespace setup with proxy reachability + iptables/nftables rules.
+- **`proxenos-sandbox/backend/native_macos_vm.rs`** — AVF backend with existing vsock control channel. This phase adds a vsock-based egress channel separate from the control channel.
 - **`proto/sandbox_control.proto`** — frame definitions for the daemon↔sandbox control channel. This phase reserves new tags for network-policy-related frames (audit events from sandbox; not strictly required since the daemon-side proxy generates audit entries directly, but useful for observability).
-- **`solenoid-audit`** — hash-chained audit log. This phase adds three new audit kinds.
+- **`proxenos-audit`** — hash-chained audit log. This phase adds three new audit kinds.
 
 ## Architecture
 
 ### Data model
 
 **(as shipped, M.1)** — the types live in
-`crates/solenoid-capabilities/src/policy.rs`, NOT in
-`solenoid-sandbox`. The dep arrow is `solenoid-sandbox →
-solenoid-capabilities`; placing the types in sandbox and
+`crates/proxenos-capabilities/src/policy.rs`, NOT in
+`proxenos-sandbox`. The dep arrow is `proxenos-sandbox →
+proxenos-capabilities`; placing the types in sandbox and
 re-exporting from capabilities would have cycled. Capabilities is
 also the natural home for the `Attenuable` impl, which sits next to
-its sibling impls. `solenoid-sandbox` re-exports
+its sibling impls. `proxenos-sandbox` re-exports
 [`NetworkPolicy`, `AllowedDestination`, `Protocol`,
 `DnsHostPattern`] for ergonomics so callers constructing
 `NetworkingMode::DnsAllowList(...)` don't need a second `use`.
 
 `host_pattern` is the typed enum `DnsHostPattern` rather than a
 `String` — apex-exclusion is enforced at construction. The existing
-`solenoid_capabilities::HostPattern::SuffixMatch` (used by Phase 5's
+`proxenos_capabilities::HostPattern::SuffixMatch` (used by Phase 5's
 `HttpRequest` grant) uses `ends_with` semantics that include the
 apex (`"github.com".ends_with("github.com")` → true); the DNS rule
 from PRD lines 140-143 explicitly excludes it. Parallel types
@@ -143,8 +143,8 @@ because of parallel semantics; unifying them would conflate
 apex-inclusive and apex-exclusive matching.
 
 ```rust
-// In crates/solenoid-capabilities/src/policy.rs
-// (re-exported from solenoid-sandbox::{NetworkPolicy, ...} for
+// In crates/proxenos-capabilities/src/policy.rs
+// (re-exported from proxenos-sandbox::{NetworkPolicy, ...} for
 // callers constructing NetworkingMode::DnsAllowList).
 
 /// Network policy declared by a sandbox or harness recipe.
@@ -217,7 +217,7 @@ pub struct AllowedDestination {
 ///   infinitely many hosts; exact matches one).
 ///
 /// Why this type isn't a variant of the existing
-/// `solenoid_capabilities::HostPattern`: that enum's `SuffixMatch`
+/// `proxenos_capabilities::HostPattern`: that enum's `SuffixMatch`
 /// uses `ends_with` semantics that include the apex
 /// (`"github.com".ends_with("github.com")` → true), which is the
 /// opposite of the DNS rule here. Different scope semantics →
@@ -244,8 +244,8 @@ pub enum Protocol {
 }
 
 /// Updated NetworkingMode variant. Definition lives in
-/// `solenoid-sandbox::spec` (unchanged crate); the carried
-/// `NetworkPolicy` is re-exported from `solenoid-capabilities`.
+/// `proxenos-sandbox::spec` (unchanged crate); the carried
+/// `NetworkPolicy` is re-exported from `proxenos-capabilities`.
 ///
 /// `Copy` was dropped at M.1 (forced by the `Vec` payload on
 /// `NetworkPolicy`). The pre-shipped variants (`None`,
@@ -272,7 +272,7 @@ pub enum NetworkingMode {
 ### Capability grant
 
 ```rust
-// In solenoid-capabilities/src/grant.rs - extends existing CapabilityGrant enum
+// In proxenos-capabilities/src/grant.rs - extends existing CapabilityGrant enum
 
 pub enum CapabilityGrant {
     // ... existing variants ...
@@ -425,7 +425,7 @@ Four new kinds **(as shipped, M.1 — the "optional fourth kind" landed in N.1 w
 | `network.connection_allowed` | Proxy verifies policy + capability, accepts connection | event_id (correlates with attempt), policy_capability_id |
 | `network.connection_denied` | Proxy verifies policy + capability, rejects | event_id, denial_reason ("destination_not_in_policy" \| "capability_revoked" \| "protocol_not_allowed" \| "policy_disagrees_with_capability" \| "bandwidth_exceeded" \| ...) |
 
-Reason strings are append-only (per the CLAUDE.md invariant). The canonical set lives in `solenoid_audit::NETWORK_DENIAL_REASONS` and is exercised by the smoke test `network_denial_reason_strings_round_trip`.
+Reason strings are append-only (per the CLAUDE.md invariant). The canonical set lives in `proxenos_audit::NETWORK_DENIAL_REASONS` and is exercised by the smoke test `network_denial_reason_strings_round_trip`.
 
 | `network.connection_closed` | Connection terminates | event_id, bytes_uploaded, bytes_downloaded, duration_ms |
 
@@ -511,11 +511,11 @@ Performance consideration: vsock has lower throughput than veth-based loopback. 
 
 ```
                                 ┌──────────────────────────┐
-                                │       solenoid-daemon     │
+                                │       proxenos-daemon     │
                                 │                          │
    ┌─────────────┐     UDS      │   ┌──────────────────┐    │     TCP/TLS    ┌─────────────┐
    │  Linux      │◄────────────►│   │  Egress Proxy    │◄───┼───────────────►│ destination │
-   │  sandbox    │ /run/solenoid│   │                  │    │                │ (e.g. api.  │
+   │  sandbox    │ /run/proxenos│   │                  │    │                │ (e.g. api.  │
    │             │   /egress    │   │  - policy check  │    │                │  github.com)│
    └─────────────┘              │   │  - cap re-check  │    │                └─────────────┘
                                 │   │  - audit emit    │    │
@@ -528,7 +528,7 @@ Performance consideration: vsock has lower throughput than veth-based loopback. 
 
 Proxy implementation:
 
-- A new module `solenoid-sandbox/src/egress.rs` or a new crate `solenoid-egress` (boundary TBD during implementation; if it's >2000 LOC it probably wants its own crate).
+- A new module `proxenos-sandbox/src/egress.rs` or a new crate `proxenos-egress` (boundary TBD during implementation; if it's >2000 LOC it probably wants its own crate).
 - One listener per backend type (UDS for Linux, vsock for macOS AVF). Both listeners share the same accept-loop logic.
 - For each accepted connection:
   1. Identify the originating sandbox (from peer credentials on UDS, or from the per-VM vsock listener identity on macOS).
@@ -559,7 +559,7 @@ For users who want deeper audit of harness traffic (e.g., security teams reviewi
 
 When enabled:
 - The proxy generates a CA certificate at first use (stored in the daemon's state dir, used for all subsequent MITM operations).
-- The CA cert is injected into the sandbox at create time (mounted at `/etc/ssl/certs/solenoid-mitm-ca.crt` and added to the trust store).
+- The CA cert is injected into the sandbox at create time (mounted at `/etc/ssl/certs/proxenos-mitm-ca.crt` and added to the trust store).
 - The proxy terminates TLS using a per-host generated certificate signed by the CA.
 - Decrypted HTTP requests/responses are inspected, audited (with bodies *not* recorded by default; opt-in for body recording is a separate flag), and re-encrypted to the destination.
 
@@ -628,7 +628,7 @@ The `network_connections` table is informational (useful for the `list_recent_ne
 
 ## API surface
 
-The new public types in `solenoid-sandbox`:
+The new public types in `proxenos-sandbox`:
 
 ```rust
 pub struct NetworkPolicy { /* as above */ }
@@ -641,7 +641,7 @@ pub enum NetworkingMode {
 }
 ```
 
-The new public types in `solenoid-capabilities`:
+The new public types in `proxenos-capabilities`:
 
 ```rust
 pub enum CapabilityGrant {
@@ -650,7 +650,7 @@ pub enum CapabilityGrant {
 }
 ```
 
-The new module in `solenoid-sandbox` (or new crate `solenoid-egress`):
+The new module in `proxenos-sandbox` (or new crate `proxenos-egress`):
 
 ```rust
 pub struct EgressProxy { /* impl */ }
@@ -747,9 +747,9 @@ Goal: land all the type definitions before any runtime code.
 > Acceptance gate (fmt + clippy + test + doc) is green at HEAD; total
 > registered audit kinds rose from 25 to 29.
 
-- **(as shipped)** Define `NetworkPolicy`, `AllowedDestination`, `Protocol`, and `DnsHostPattern` in `crates/solenoid-capabilities/src/policy.rs` (not `solenoid-sandbox` — see deviation note in §"Data model"). Re-export from `solenoid-sandbox::*` for callers constructing `NetworkingMode::DnsAllowList`.
+- **(as shipped)** Define `NetworkPolicy`, `AllowedDestination`, `Protocol`, and `DnsHostPattern` in `crates/proxenos-capabilities/src/policy.rs` (not `proxenos-sandbox` — see deviation note in §"Data model"). Re-export from `proxenos-sandbox::*` for callers constructing `NetworkingMode::DnsAllowList`.
 - Extend `NetworkingMode` with `DnsAllowList(NetworkPolicy)` (mark `#[non_exhaustive]` if not already).
-- Extend `CapabilityGrant` in `solenoid-capabilities` with `NetworkPolicy(NetworkPolicy)`.
+- Extend `CapabilityGrant` in `proxenos-capabilities` with `NetworkPolicy(NetworkPolicy)`.
 - Implement the `Attenuable` impl for `NetworkPolicy` and `AllowedDestination`.
 - Add proptest cases for the lattice (per existing Phase 2 invariants: reflexivity, transitivity, antisymmetry within the variant; never comparable across variants).
 - Add table-driven unit tests covering host-pattern matching (apex vs subdomain, glob semantics).
@@ -761,14 +761,14 @@ Goal: land all the type definitions before any runtime code.
 
 ### Milestone N.2 — Architectural decisions (1-2 days; use max reasoning) — **SHIPPED 2026-05-21**
 
-> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `solenoid-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for M.3-M.9.
+> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `proxenos-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for M.3-M.9.
 
 
 Goal: lock in the outbound-HTTPS architecture before writing the proxy.
 
 This is the milestone where Claude Code should bump reasoning to max. Decisions to make:
 
-1. **Crate boundary.** Is the proxy a new module in `solenoid-sandbox` or a new crate `solenoid-egress`? Heuristic: if the proxy exceeds ~2000 LOC, it warrants its own crate (cleaner test boundary, faster recompile, easier review). Estimate during this milestone based on the architectural sketches below.
+1. **Crate boundary.** Is the proxy a new module in `proxenos-sandbox` or a new crate `proxenos-egress`? Heuristic: if the proxy exceeds ~2000 LOC, it warrants its own crate (cleaner test boundary, faster recompile, easier review). Estimate during this milestone based on the architectural sketches below.
 2. **iptables vs nftables on Linux.** Check libcontainer's existing network setup; align with its choice to avoid mixing rule systems.
 3. **DNS path implementation.** Confirm the daemon-side resolver approach is workable; assess complexity. Alternative: a guest-side shim that translates DNS to vsock/UDS frames. Decision affects seccomp profile and the namespace setup.
 4. **macOS guest-side shim.** Approach 1 from the architecture section needs a shim that translates loopback HTTP/HTTPS traffic to vsock frames. Write a brief design for the shim — is it part of the agent entrypoint? A separate userspace daemon inside the guest? How does it advertise the proxy at `daemon.local`? Document the design in a short addendum to this PRD before implementing.
@@ -797,7 +797,7 @@ Goal: a Linux sandbox with `DnsAllowList` mode actually works end-to-end.
 - Extend `native_linux.rs::create` to handle `DnsAllowList(policy)`.
 - Network namespace setup: create veth pair, assign IPs, bring up.
 - iptables/nftables rules per the policy.
-- Mount `/run/solenoid/egress.sock` into the sandbox; configure it as the proxy endpoint.
+- Mount `/run/proxenos/egress.sock` into the sandbox; configure it as the proxy endpoint.
 - Resolver setup: daemon-side resolver listening on the host-side veth IP; sandbox `/etc/resolv.conf` points at it.
 - Sandbox-destroy: tear down the namespace, remove iptables rules.
 - Integration test: create a sandbox with a real policy, exec a curl command inside, verify allowed destination succeeds and denied destination fails. Run inside the existing `tests/native_linux.rs` framework.
@@ -833,8 +833,8 @@ Goal: the management surface and capability gating work.
 
 - Implement the two new IPC RPCs (`get_network_policy_for_recipe`, `list_recent_network_events`).
 - Capability gate on sandbox-create: verify the requested policy is at-most-as-permissive-as the caller's `NetworkPolicy` grant.
-- Capability template additions for the `NetworkPolicy` grant (per the existing template machinery in `solenoid-capabilities`).
-- Extend `solenoid-test-client` with subcommands: `network policy show <recipe-id>`, `network events --sandbox <id> --limit 50`.
+- Capability template additions for the `NetworkPolicy` grant (per the existing template machinery in `proxenos-capabilities`).
+- Extend `proxenos-test-client` with subcommands: `network policy show <recipe-id>`, `network events --sandbox <id> --limit 50`.
 - Integration test through IPC against a real daemon.
 - Acceptance gate: all green.
 
@@ -842,7 +842,7 @@ Goal: the management surface and capability gating work.
 
 Goal: confidence that the system works for the next phase's recipes.
 
-- E2E test: create a sandbox with a policy allowing `*.github.com:443`, run a real `git clone https://github.com/IdealSolenoid/project-solenoid.git` inside, verify success. Run against a real GitHub clone (in CI, possibly cached).
+- E2E test: create a sandbox with a policy allowing `*.github.com:443`, run a real `git clone https://github.com/proxenos-systems/proxenos.git` inside, verify success. Run against a real GitHub clone (in CI, possibly cached).
 - E2E test: same policy, attempt to clone from `gitlab.com` (not in allow-list), verify failure with audit entry showing denial.
 - E2E test: capability revocation mid-connection — start a long-poll request, revoke the capability, verify the next connection fails immediately.
 - E2E test on macOS AVF: equivalent to the Linux tests, gated to Apple Silicon.
@@ -868,7 +868,7 @@ Defer to v1.x if the budget is tight. v1.0 hard requirement is the CONNECT-style
 
 Goal: docs match implementation; nothing dangling.
 
-- Per-crate README updates for `solenoid-sandbox` (or `solenoid-egress` if new crate).
+- Per-crate README updates for `proxenos-sandbox` (or `proxenos-egress` if new crate).
 - Update CLAUDE.md with the new normative invariants (the audit kind list, the proxy architecture, the no-MITM-with-brokered-credentials rule, the policy attenuation rule).
 - Update `docs/architecture/credentials.md` to note the proxy's CONNECT-style default (no Authorization header exposure).
 - Add a new `docs/architecture/network-policy.md` deep-dive.
@@ -910,7 +910,7 @@ These land in CLAUDE.md as part of milestone N.10:
 6. Linux and macOS AVF backends both work.
 7. DNS allow-listing rejects non-matching hostnames at the resolver.
 8. The IPC management surface (`get_network_policy_for_recipe`, `list_recent_network_events`) works end-to-end.
-9. `solenoid-test-client` supports the new subcommands.
+9. `proxenos-test-client` supports the new subcommands.
 10. CLAUDE.md updated with normative invariants from §"Normative invariants".
 11. `docs/architecture/network-policy.md` exists.
 12. Standard acceptance gate (cargo fmt + clippy -D warnings + test + doc -D warnings) is green at HEAD.

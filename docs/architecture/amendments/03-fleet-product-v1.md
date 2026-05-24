@@ -13,7 +13,7 @@ ADR-0004 records the pivot from "agent OS" as v1 to fleet orchestration as v1. A
 
 **v2.0 — Mesh and fleet.** Adds cross-machine inference distribution over a direct WireGuard or Noise-based mesh (decision deferred to the mesh phase PRD). Hosted coordination layer for fleet membership, account management, and software updates. NAT traversal in-house, with TURN relays for users behind CG-NAT. Paid tiers tied to mesh infrastructure costs: LAN-only or direct-peer cheap or free, hosted-relayed more expensive or metered.
 
-**v3+ — Agent OS resumption.** The original agent-OS vision (context manager with trust labels, checkpoint/rewind, memory with attestation, sandboxing, planner). Becomes "Solenoid's own first-party harness, built on the Solenoid platform" — one harness among many, per Amendment 04.
+**v3+ — Agent OS resumption.** The original agent-OS vision (context manager with trust labels, checkpoint/rewind, memory with attestation, sandboxing, planner). Becomes "Proxenos's own first-party harness, built on the Proxenos platform" — one harness among many, per Amendment 04.
 
 ## What v1.0 is not
 
@@ -96,4 +96,4 @@ The hosted layer is designed as a self-hostable container image: organizations w
 - It does not introduce new threat models beyond the principles. v1.0's threat surface is a subset of the original; v2.0 adds the mesh boundary, handled by the mesh protocol.
 - It does not specify the v1.0 phases. Those live in `prds/fleet/` (which despite the name covers single-machine v1.0 phases as well as v2.0 mesh phases).
 - It does not specify the v2.0 mesh design (WireGuard vs Noise, NAT traversal strategy, TURN relay deployment). Those are decisions for the v2.0 mesh phase PRD.
-- It does not change codebase organization or crate naming (`solenoid-*`).
+- It does not change codebase organization or crate naming (`proxenos-*`).

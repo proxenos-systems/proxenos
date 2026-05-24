@@ -14,7 +14,7 @@ version = "0.0.3"
 edition = "2024"
 rust-version = "1.85"
 license-file = "LICENSE"
-repository = "https://github.com/IdealSolenoid/project-solenoid"
+repository = "https://github.com/proxenos-systems/proxenos"
 
 [workspace.dependencies]
 anyhow = "1"
@@ -70,7 +70,7 @@ getrandom = "0.4"
 # its target-specific module while macOS uses the same socket
 # family with AVF-specific CIDs. Sync API — wrap with
 # `tokio::io::unix::AsyncFd` for tokio integration in
-# `solenoid-ipc::Listener::bind_vsock` / `Connection::connect_vsock`.
+# `proxenos-ipc::Listener::bind_vsock` / `Connection::connect_vsock`.
 #
 # Note (4.5c finding): on macOS the `bind()` syscall returns ENODEV
 # at daemon startup because macOS does not expose AF_VSOCK as a
@@ -96,14 +96,14 @@ vsock = "0.5"
 # `VirtualMachineState` enum. Treat each bump as a security-
 # sensitive review — same discipline as libcontainer above.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
-solenoid-types = { path = "crates/solenoid-types" }
-solenoid-store = { path = "crates/solenoid-store" }
-solenoid-audit = { path = "crates/solenoid-audit" }
-solenoid-proto = { path = "crates/solenoid-proto" }
-solenoid-ipc = { path = "crates/solenoid-ipc" }
-solenoid-identity = { path = "crates/solenoid-identity" }
-solenoid-kernel = { path = "crates/solenoid-kernel" }
-solenoid-capabilities = { path = "crates/solenoid-capabilities" }
-solenoid-credentials = { path = "crates/solenoid-credentials" }
-solenoid-doctor = { path = "crates/solenoid-doctor" }
-solenoid-sandbox = { path = "crates/solenoid-sandbox" }
+proxenos-types = { path = "crates/proxenos-types" }
+proxenos-store = { path = "crates/proxenos-store" }
+proxenos-audit = { path = "crates/proxenos-audit" }
+proxenos-proto = { path = "crates/proxenos-proto" }
+proxenos-ipc = { path = "crates/proxenos-ipc" }
+proxenos-identity = { path = "crates/proxenos-identity" }
+proxenos-kernel = { path = "crates/proxenos-kernel" }
+proxenos-capabilities = { path = "crates/proxenos-capabilities" }
+proxenos-credentials = { path = "crates/proxenos-credentials" }
+proxenos-doctor = { path = "crates/proxenos-doctor" }
+proxenos-sandbox = { path = "crates/proxenos-sandbox" }

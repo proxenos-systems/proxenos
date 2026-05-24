@@ -1,0 +1,30 @@
+[package]
+name = "proxenos-ipc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+prost.workspace = true
+proxenos-proto.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+libc.workspace = true
+# Phase 4.5b: vsock transport for the daemon's macOS AVF
+# control-channel listener. Cross-platform unix-only; the crate's
+# internals cfg-gate Linux-vs-macOS socket flag handling.
+vsock.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tracing-subscriber.workspace = true

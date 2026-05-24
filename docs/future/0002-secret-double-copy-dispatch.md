@@ -8,7 +8,7 @@
 
 ## Summary (historical)
 
-In `solenoid-kernel/src/dispatch.rs`, both the enroll and rotate
+In `proxenos-kernel/src/dispatch.rs`, both the enroll and rotate
 credential handlers did:
 
 ```rust
@@ -28,7 +28,7 @@ allocation during the clone.
 ## Resolution
 
 H.4 added `impl From<zeroize::Zeroizing<Vec<u8>>> for Secret` in
-`crates/solenoid-credentials/src/secret.rs`. The dispatch handlers
+`crates/proxenos-credentials/src/secret.rs`. The dispatch handlers
 now use:
 
 ```rust
@@ -61,7 +61,7 @@ by adding `From` — different trait, no information leak.
 
 ## Cross-references
 
-- `crates/solenoid-credentials/src/secret.rs` — `Secret` type +
+- `crates/proxenos-credentials/src/secret.rs` — `Secret` type +
   `From<Zeroizing<Vec<u8>>>` impl.
-- `crates/solenoid-kernel/src/dispatch.rs` — enroll / rotate handlers.
+- `crates/proxenos-kernel/src/dispatch.rs` — enroll / rotate handlers.
 - `prds/v1-prelim-housekeeping.md` H.4 — work item.

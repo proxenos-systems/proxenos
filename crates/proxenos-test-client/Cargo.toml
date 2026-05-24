@@ -1,0 +1,25 @@
+[package]
+name = "proxenos-test-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "proxenos-test-client"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+clap.workspace = true
+prost.workspace = true
+rpassword.workspace = true
+serde = { workspace = true }
+serde_json.workspace = true
+proxenos-ipc.workspace = true
+proxenos-proto.workspace = true
+proxenos-store.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+zeroize.workspace = true

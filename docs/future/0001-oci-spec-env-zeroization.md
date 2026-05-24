@@ -57,7 +57,7 @@ The flow:
      this point.
 2. libcontainer / AVF starts the sandbox. The OCI spec and config.json
    contain only literal env vars. The kernel cmdline (macOS) contains
-   only literal env vars plus the `solenoid.{sandbox_id,nonce,transport}`
+   only literal env vars plus the `proxenos.{sandbox_id,nonce,transport}`
    tokens.
 3. The entrypoint inside the sandbox completes the
    `SandboxControlHello` handshake (IPC tag 50). The daemon installs a
@@ -68,7 +68,7 @@ The flow:
    frame, and pushes the frame onto the LiveControlChannel's outgoing
    mpsc.
 5. The control-channel owner task
-   (`crates/solenoid-sandbox/src/backend/control_channel.rs::owner_task`)
+   (`crates/proxenos-sandbox/src/backend/control_channel.rs::owner_task`)
    calls `conn.send(&frame)`, then `String::zeroize()` on each entry's
    `value` field. Volatile-write zeroization that the optimizer cannot
    elide.
@@ -133,7 +133,7 @@ accepted.
   `String::zeroize()` after `conn.send` returns.
 - ✅ Heap-scrub test
   `credential_bytes_not_added_to_daemon_heap_by_create` in
-  `crates/solenoid-sandbox/tests/native_linux.rs` enforces the
+  `crates/proxenos-sandbox/tests/native_linux.rs` enforces the
   create-time differential invariant.
 - ✅ CLAUDE.md's credential-zeroization invariant rewritten to describe
   the closure (was: "documented, not fixed"; now: "do not flow through
@@ -143,13 +143,13 @@ accepted.
 
 - CLAUDE.md — credential-zeroization invariant (post-H.3 wording).
 - `proto/sandbox_control.proto` — `CredentialEnv credential_env = 12`.
-- `crates/solenoid-sandbox/src/backend/native_linux.rs` — Linux backend's
+- `crates/proxenos-sandbox/src/backend/native_linux.rs` — Linux backend's
   `send_credential_env` helper + pending-credentials wiring.
-- `crates/solenoid-sandbox/src/backend/native_macos_vm.rs` — macOS AVF
+- `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` — macOS AVF
   backend's symmetric path.
-- `crates/solenoid-sandbox/src/backend/control_channel.rs` — the
+- `crates/proxenos-sandbox/src/backend/control_channel.rs` — the
   scrub-after-send hook in the owner task.
-- `crates/solenoid-agent-entrypoint/src/linux.rs` — entrypoint-side
+- `crates/proxenos-agent-entrypoint/src/linux.rs` — entrypoint-side
   `CredentialEnv` handler.
 - `docs/foundation/phase-3-credential-broker.md` line 833 — original
   heap-scrub test reference; now implemented in `tests/native_linux.rs`.

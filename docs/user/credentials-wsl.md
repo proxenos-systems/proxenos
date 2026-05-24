@@ -1,6 +1,6 @@
 # WSL setup for the credential broker
 
-The Solenoid daemon's credential broker uses
+The Proxenos daemon's credential broker uses
 [D-Bus Secret Service](https://specifications.freedesktop.org/secret-service/latest/)
 to store secrets on Linux. Inside WSL, that means you need a
 Secret Service implementation running and reachable on the
@@ -36,7 +36,7 @@ WSL environment.
   eval "$(dbus-launch --sh-syntax)"
   ```
 
-- The build prerequisites for the Solenoid workspace (matches
+- The build prerequisites for the Proxenos workspace (matches
   `README.md` "Building from source"):
   ```bash
   sudo apt install -y protobuf-compiler libdbus-1-dev pkg-config
@@ -83,7 +83,7 @@ gnome-keyring-daemon --start --components=secrets,pkcs11,ssh
 ```
 
 Without step 2, the on-disk file exists but no `login` collection
-is registered, and `solenoid-doctor probe` fails with `Object does
+is registered, and `proxenos-doctor probe` fails with `Object does
 not exist at path "/org/freedesktop/secrets/collection/login"`.
 
 If `dbus-user-session` is configured (true on Ubuntu 24.04), an
@@ -102,16 +102,16 @@ dbus-send --session --print-reply --dest=org.freedesktop.DBus \
 
 The reply should include `boolean true`.
 
-Verify the Solenoid backend probe passes:
+Verify the Proxenos backend probe passes:
 
 ```bash
-cargo run -p solenoid-doctor -- probe --service solenoid-test
+cargo run -p proxenos-doctor -- probe --service proxenos-test
 ```
 
 You should see:
 
 ```
-OK: keyring backend round-trip succeeded under service `solenoid-test` ...
+OK: keyring backend round-trip succeeded under service `proxenos-test` ...
 ```
 
 The probe writes a fresh UUID-suffixed entry, reads it back, and
@@ -151,7 +151,7 @@ shell startup.
 ## Path B: KeePassXC (recommended if you already use KeePassXC)
 
 If you already keep your secrets in a KeePassXC database, you
-can expose that database to the Solenoid broker by enabling
+can expose that database to the Proxenos broker by enabling
 KeePassXC's built-in Secret Service integration.
 
 Install KeePassXC inside WSL — note that this assumes you have
@@ -173,7 +173,7 @@ directly):
 - Enable **"KeePassXC Freedesktop.org Secret Service
   integration"**.
 - Optional: uncheck "Confirm before access" if you don't want
-  a GUI dialog on every Solenoid read; otherwise the daemon's
+  a GUI dialog on every Proxenos read; otherwise the daemon's
   background reads will block on the prompt.
 
 ```ini
@@ -188,7 +188,7 @@ unlocked):
 
 - Tick **"Expose entries under this database to Secret Service"**.
 - Pick a group to expose (e.g. a top-level group named
-  `Solenoid`). The Solenoid broker writes under the `"solenoid"`
+  `Proxenos`). The Proxenos broker writes under the `"proxenos"`
   account-key prefix regardless of the group's name.
 
 Per-database settings are stored inside the `.kdbx` file itself
@@ -211,10 +211,10 @@ dbus-send --session --print-reply --dest=org.freedesktop.DBus \
     string:org.freedesktop.secrets
 ```
 
-Verify the Solenoid backend probe:
+Verify the Proxenos backend probe:
 
 ```bash
-cargo run -p solenoid-doctor -- probe --service solenoid-test
+cargo run -p proxenos-doctor -- probe --service proxenos-test
 ```
 
 ### Caveats for the KeePassXC path
@@ -236,7 +236,7 @@ cargo run -p solenoid-doctor -- probe --service solenoid-test
   replaces them with U+FFFD (`0xEF 0xBF 0xBD`). ASCII content
   (`api_key`, `oauth_token`, base64-wrapped data) round-trips
   fine; raw binary blobs (e.g. X.509 DER, raw key bytes) get
-  corrupted. Solenoid's `binary_round_trip_handles_non_utf8_bytes`
+  corrupted. Proxenos's `binary_round_trip_handles_non_utf8_bytes`
   smoke test detects this and skips its full-range assertion
   with a notice. Same caveat as KDE's `secretservicecompat` shim
   documented in `docs/architecture/credentials.md`.
@@ -259,7 +259,7 @@ cargo run -p solenoid-doctor -- probe --service solenoid-test
 
 ## Troubleshooting
 
-**`solenoid-doctor probe` reports
+**`proxenos-doctor probe` reports
 `backend unavailable`.** No Secret Service implementation is
 running, or it's not reachable on the session bus. Check
 `dbus-send --print-reply ... string:org.freedesktop.secrets`
@@ -267,12 +267,12 @@ returns `boolean true`. If GNOME Keyring is running but the
 probe still fails, confirm `XDG_RUNTIME_DIR` is set and points
 at `/run/user/$UID`.
 
-**`solenoid-doctor probe` reports `permission denied`.** The
+**`proxenos-doctor probe` reports `permission denied`.** The
 keyring is locked. For GNOME Keyring, unlock it with the
 `gnome-keyring-daemon --unlock` invocation above. For KeePassXC,
 unlock the database in the GUI.
 
-**`solenoid-doctor probe` reports
+**`proxenos-doctor probe` reports
 `Object does not exist at path "/org/freedesktop/secrets/collection/login"`.**
 A Secret Service implementation is on the bus but no `login`
 collection has been registered. The most common cause on a fresh
@@ -284,7 +284,7 @@ order, per the Path A first-run recipe.
 `backend doctor probe failed`.** Same root causes as the doctor
 CLI. As a last-resort escape hatch — useful in headless CI lanes
 where Secret Service is genuinely unavailable — set
-`SOLENOID_SKIP_BACKEND_DOCTOR=1` in the environment. The daemon
+`PROXENOS_SKIP_BACKEND_DOCTOR=1` in the environment. The daemon
 will skip the probe and start, but any `cred enroll` /
 `cred rotate` call will fail at the backend layer. This flag is
 not a fix; it's a way to get the daemon up so you can inspect
@@ -297,7 +297,7 @@ running daemon does not. Re-unlock the keyring after each
 `wsl --shutdown` (the rc-script pattern above automates this).
 KeePassXC databases persist trivially — they're regular files.
 
-**The probe passes from `solenoid-doctor` but the daemon's
+**The probe passes from `proxenos-doctor` but the daemon's
 startup probe fails.** Most likely the daemon is being launched
 under a different `XDG_RUNTIME_DIR` / D-Bus session than your
 shell. If you're launching the daemon from systemd, the user
@@ -306,24 +306,24 @@ dbus` may need to run before the daemon service.
 
 ## What the broker writes
 
-Service name: `"solenoid"` for production daemon entries,
-`"solenoid-test"` for the `#[ignore]`-gated test suite. Account
+Service name: `"proxenos"` for production daemon entries,
+`"proxenos-test"` for the `#[ignore]`-gated test suite. Account
 name format: `"cred-{credential_id}"` where `credential_id` is a
 UUID v4. Each enrolled credential corresponds to one entry under
 this service/account pair.
 
-To inspect what Solenoid has written:
+To inspect what Proxenos has written:
 
 ```bash
-secret-tool search service solenoid
+secret-tool search service proxenos
 ```
 
-To clean up `"solenoid-test"` cruft (after running the
+To clean up `"proxenos-test"` cruft (after running the
 `#[ignore]`-gated tests):
 
 ```bash
-cargo run -p solenoid-doctor -- clean-test
+cargo run -p proxenos-doctor -- clean-test
 ```
 
 This wipes the four documented smoke-test accounts under
-`"solenoid-test"`. It never touches `"solenoid"` entries.
+`"proxenos-test"`. It never touches `"proxenos"` entries.

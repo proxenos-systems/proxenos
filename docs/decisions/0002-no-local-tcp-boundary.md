@@ -26,7 +26,7 @@ Concretely:
 1. **IPC over Unix domain sockets (macOS, Linux, WSL) and named pipes (Windows).** Browsers structurally cannot open these. The auth surface is OS-level filesystem permissions and peer-credential verification, both enforced by the kernel.
 2. **Peer-credential verification on accept.** `SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS, equivalent on Windows. Any connection not from the daemon's own UID is rejected before any application-level logic runs.
 3. **Tight filesystem permissions on the socket file.** `0600` on the socket, `0700` on the directory containing it.
-4. **No `127.0.0.1` listener for development, debugging, convenience, or any other reason.** This is enforced structurally: the IPC server type in `solenoid-ipc` does not accept a TCP bind address. The capability simply does not exist in the codebase.
+4. **No `127.0.0.1` listener for development, debugging, convenience, or any other reason.** This is enforced structurally: the IPC server type in `proxenos-ipc` does not accept a TCP bind address. The capability simply does not exist in the codebase.
 5. **If remote access is ever needed, it goes through a tunnel** — SSH, tailnet (Tailscale), WireGuard. The daemon never opens its own TCP listener. The tunnel transport authenticates the remote peer; the daemon's UDS / named-pipe IPC handles application-level authorization.
 
 ## Rationale
@@ -41,7 +41,7 @@ Concretely:
 
 ## Consequences
 
-**Structural enforcement, not policy.** The rule is enforced by the IPC layer's type signatures: `solenoid_ipc::Listener::bind()` accepts a `&Path`, not a `SocketAddr`. There is no code path in the daemon that produces a TCP listener. A future contributor cannot accidentally introduce a `127.0.0.1` API because the relevant types do not exist.
+**Structural enforcement, not policy.** The rule is enforced by the IPC layer's type signatures: `proxenos_ipc::Listener::bind()` accepts a `&Path`, not a `SocketAddr`. There is no code path in the daemon that produces a TCP listener. A future contributor cannot accidentally introduce a `127.0.0.1` API because the relevant types do not exist.
 
 **Browser-based UIs require a proxy process.** If a future GUI is browser-hosted (web app embedded in Tauri, Electron, or a true browser tab), the architecture is: the GUI runs as a separate process that authenticates to the daemon over UDS, and the browser talks to the GUI's HTTP server, not to the daemon. The GUI's HTTP server has its own CSRF / origin / auth story; the daemon does not.
 
@@ -49,7 +49,7 @@ Concretely:
 
 **Auth token machinery is still present for some clients.** Adapter processes that the daemon spawns (the test client subprocess, harness sandboxes' control channels) receive a one-time auth token via env var or inherited file descriptor. The token is rotated on every daemon start and treated as a secret of the same class as an API key. This is belt-and-suspenders on top of peer-credential verification, useful for distinguishing different *kinds* of caller within the same UID.
 
-**Debugging tools shipped.** `solenoid-test-client` provides CLI access to every IPC operation; it speaks UDS and is the canonical way to drive the daemon by hand. No `curl`-equivalent for the daemon's surface is shipped; `socat` works if absolutely needed.
+**Debugging tools shipped.** `proxenos-test-client` provides CLI access to every IPC operation; it speaks UDS and is the canonical way to drive the daemon by hand. No `curl`-equivalent for the daemon's surface is shipped; `socat` works if absolutely needed.
 
 **v2.0 mesh extension.** Per [Amendment 03](../architecture/amendments/03-fleet-product-v1.md), v2.0 adds cross-machine traffic over a direct mesh. The daemon's *mesh* listener binds to the mesh interface only (Tailscale's interface, or equivalent), never to loopback or external interfaces. This preserves the structural commitment: an attacker who lands a process on the user's machine without mesh credentials cannot reach the daemon over the network, only over the local IPC where peer-credential verification still applies.
 

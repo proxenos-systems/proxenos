@@ -98,7 +98,7 @@ Capability-gated via a new `HarnessRun { recipe_patterns }` grant that the dispa
 
 ### v1.0/phase-5 — Hosted-provider adapters
 
-Per-provider adapters for hosted LLM providers per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): `solenoid-adapter-anthropic`, `solenoid-adapter-openai`, plus the OpenAI-compatible-aggregator adapter that fronts Google/Cerebras/Groq/Together/OpenRouter. Each consumes credentials from the foundation/phase-3 broker via a new `LlmInference { providers, model_classes }` capability grant and the existing `CredentialUse { credential_ids, operations }` grant chain. Pool descriptors for hosted providers populated from provider-published model lists and cost data. Enables v1.0's "unified local + hosted routing" value proposition.
+Per-provider adapters for hosted LLM providers per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): `proxenos-adapter-anthropic`, `proxenos-adapter-openai`, plus the OpenAI-compatible-aggregator adapter that fronts Google/Cerebras/Groq/Together/OpenRouter. Each consumes credentials from the foundation/phase-3 broker via a new `LlmInference { providers, model_classes }` capability grant and the existing `CredentialUse { credential_ids, operations }` grant chain. Pool descriptors for hosted providers populated from provider-published model lists and cost data. Enables v1.0's "unified local + hosted routing" value proposition.
 
 ### v1.0/phase-6 — Routing engine + policy
 
@@ -106,7 +106,7 @@ The decision layer. Given an inbound request and current pool registry state, pi
 
 ### v1.0/phase-7 — Unified OpenAI-compatible endpoint
 
-The harness-facing interface. The daemon exposes `http://<canonical>/v1/{chat/completions,embeddings,models}` for any OpenAI-compatible harness. Inside a v1.0 sandbox, the canonical name is resolvable via the daemon socket bind-mount (likely a `daemon.solenoid.local` alias or similar). Outside a sandbox (for non-sandboxed-harness users who opt in), the endpoint is `http://127.0.0.1:<port>/v1`. Requests annotated with requestor, routed via phase-6 engine, streamed back with normal OpenAI streaming semantics.
+The harness-facing interface. The daemon exposes `http://<canonical>/v1/{chat/completions,embeddings,models}` for any OpenAI-compatible harness. Inside a v1.0 sandbox, the canonical name is resolvable via the daemon socket bind-mount (likely a `daemon.proxenos.local` alias or similar). Outside a sandbox (for non-sandboxed-harness users who opt in), the endpoint is `http://127.0.0.1:<port>/v1`. Requests annotated with requestor, routed via phase-6 engine, streamed back with normal OpenAI streaming semantics.
 
 ### v1.0/phase-8 — Mac control plane app + distribution
 
@@ -139,8 +139,8 @@ v1.0 ships to soft public availability when:
 
 Incremental backend additions:
 
-- **v1.1** adds Lemonade backend (`v1.1/phase-1` — `solenoid-backend-lemonade` crate; same shape as the oMLX adapter).
-- **v1.2** adds vLLM-CUDA backend (`v1.2/phase-1` — `solenoid-backend-vllm` crate).
+- **v1.1** adds Lemonade backend (`v1.1/phase-1` — `proxenos-backend-lemonade` crate; same shape as the oMLX adapter).
+- **v1.2** adds vLLM-CUDA backend (`v1.2/phase-1` — `proxenos-backend-vllm` crate).
 
 No other phases planned in v1.1 or v1.2.
 

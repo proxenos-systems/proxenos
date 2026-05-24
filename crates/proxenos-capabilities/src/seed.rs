@@ -1,0 +1,209 @@
+//! Default capability templates seeded by the daemon on every startup.
+//!
+//! Templates are role-bound, parameter-free descriptions that the
+//! engine instantiates into concrete capabilities at session/task
+//! creation. Each template carries `introduced_in_version` — the
+//! workspace version at which the template was first defined in
+//! code.
+//!
+//! Seeding is idempotent: the engine's
+//! [`crate::CapabilityEngineImpl::seed_default_templates`] checks the
+//! existing template rows for an exact `(role_id, grant_kind,
+//! binding_kind, encoded grant payload)` match before inserting.
+//! Future daemon versions extend the set; older versions never delete
+//! or update rows they don't recognise.
+
+use crate::grant::CapabilityGrant;
+use crate::{BindingKind, CapabilityTemplate};
+use proxenos_types::CapabilityTemplateId;
+use uuid::Uuid;
+
+/// Workspace version under which the pre-0.0.2 template set
+/// (originally introduced across Phase 1 and Phase 2 PRDs) was
+/// defined. The full set is stamped with this version retroactively
+/// because the workspace did not previously track per-template
+/// versioning. Future daemons that bump the workspace version
+/// continue to skip these rows on idempotent re-seed.
+const PRE_VERSIONED_BASELINE: &str = "0.0.1";
+
+/// Workspace version that introduced the credential broker's
+/// templates (Phase 3 close). The owner role gains
+/// `CredentialManage` here.
+const CREDENTIALS_BASELINE: &str = "0.0.2";
+
+/// Build the default template set. The returned list is passed to
+/// [`crate::CapabilityEngineImpl::seed_default_templates`].
+///
+/// The template `id` is freshly generated on each call: the seeder
+/// matches on payload-content equality (role, grant kind, binding,
+/// encoded grant), not on the id. Two daemons calling this function
+/// against the same database will see each other's rows as duplicates
+/// and skip them.
+///
+/// `agent_admin` is intentionally absent — it is reserved for the
+/// hierarchical-orchestration follow-on and ships no templates yet.
+pub fn default_templates() -> Vec<CapabilityTemplate> {
+    owner_templates()
+        .into_iter()
+        .chain(operator_templates())
+        .chain(observer_templates())
+        .collect()
+}
+
+fn owner_templates() -> Vec<CapabilityTemplate> {
+    vec![
+        template(
+            "owner",
+            CapabilityGrant::SystemMetadata,
+            BindingKind::SessionBound,
+            "owner.system_metadata.session.",
+            PRE_VERSIONED_BASELINE,
+        ),
+        template(
+            "owner",
+            CapabilityGrant::SystemMetadata,
+            BindingKind::TaskBound,
+            "owner.system_metadata.task.",
+            PRE_VERSIONED_BASELINE,
+        ),
+        template(
+            "owner",
+            CapabilityGrant::CapabilityIssue,
+            BindingKind::SessionBound,
+            "owner.capability_issue.session.",
+            PRE_VERSIONED_BASELINE,
+        ),
+        template(
+            "owner",
+            CapabilityGrant::TaskManage,
+            BindingKind::SessionBound,
+            "owner.task_manage.session.",
+            PRE_VERSIONED_BASELINE,
+        ),
+        // Phase 3 (workspace 0.0.2): owner gains the right to
+        // manage credentials. CredentialUse is intentionally NOT
+        // template-seeded -- it is issued explicitly per handle
+        // (see `docs/foundation/phase-3-credential-broker.md`
+        // §"Phase 3 capability templates").
+        template(
+            "owner",
+            CapabilityGrant::CredentialManage,
+            BindingKind::SessionBound,
+            "owner.credential_manage.session.",
+            CREDENTIALS_BASELINE,
+        ),
+    ]
+}
+
+fn operator_templates() -> Vec<CapabilityTemplate> {
+    vec![
+        template(
+            "operator",
+            CapabilityGrant::SystemMetadata,
+            BindingKind::SessionBound,
+            "operator.system_metadata.session.",
+            PRE_VERSIONED_BASELINE,
+        ),
+        template(
+            "operator",
+            CapabilityGrant::TaskManage,
+            BindingKind::SessionBound,
+            "operator.task_manage.session.",
+            PRE_VERSIONED_BASELINE,
+        ),
+    ]
+}
+
+fn observer_templates() -> Vec<CapabilityTemplate> {
+    vec![template(
+        "observer",
+        CapabilityGrant::SystemMetadata,
+        BindingKind::SessionBound,
+        "observer.system_metadata.session.",
+        PRE_VERSIONED_BASELINE,
+    )]
+}
+
+fn template(
+    role_id: &str,
+    grant: CapabilityGrant,
+    binding_kind: BindingKind,
+    label_prefix: &str,
+    introduced_in_version: &str,
+) -> CapabilityTemplate {
+    CapabilityTemplate {
+        id: CapabilityTemplateId(Uuid::new_v4()),
+        role_id: role_id.to_string(),
+        grant,
+        binding_kind,
+        label_prefix: label_prefix.to_string(),
+        introduced_in_version: introduced_in_version.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn baseline_set_has_expected_per_role_counts() {
+        let templates = default_templates();
+        let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
+        // owner gains CredentialManage in 0.0.2 -> 5 total.
+        assert_eq!(count_for("owner"), 5);
+        assert_eq!(count_for("operator"), 2);
+        assert_eq!(count_for("observer"), 1);
+        assert_eq!(count_for("agent_admin"), 0);
+    }
+
+    #[test]
+    fn owner_has_both_session_and_task_system_metadata() {
+        let templates = default_templates();
+        let owner_sysmeta: Vec<_> = templates
+            .iter()
+            .filter(|t| t.role_id == "owner")
+            .filter(|t| matches!(t.grant, CapabilityGrant::SystemMetadata))
+            .map(|t| t.binding_kind)
+            .collect();
+        assert!(owner_sysmeta.contains(&BindingKind::SessionBound));
+        assert!(owner_sysmeta.contains(&BindingKind::TaskBound));
+    }
+
+    #[test]
+    fn pre_versioned_templates_carry_baseline_version() {
+        // Every template that's not the 0.0.2 CredentialManage should
+        // carry the PRE_VERSIONED_BASELINE stamp.
+        let templates = default_templates();
+        for t in &templates {
+            if matches!(t.grant, CapabilityGrant::CredentialManage) {
+                continue;
+            }
+            assert_eq!(
+                t.introduced_in_version, PRE_VERSIONED_BASELINE,
+                "template {} ({}, {:?}) should be stamped {PRE_VERSIONED_BASELINE}",
+                t.label_prefix, t.role_id, t.binding_kind
+            );
+        }
+    }
+
+    #[test]
+    fn credential_manage_carries_0_0_2_version() {
+        let templates = default_templates();
+        let cred_manage: Vec<_> = templates
+            .iter()
+            .filter(|t| matches!(t.grant, CapabilityGrant::CredentialManage))
+            .collect();
+        assert_eq!(
+            cred_manage.len(),
+            1,
+            "expected exactly one CredentialManage template (owner)"
+        );
+        assert_eq!(cred_manage[0].role_id, "owner");
+        assert_eq!(cred_manage[0].binding_kind, BindingKind::SessionBound);
+        assert_eq!(cred_manage[0].introduced_in_version, CREDENTIALS_BASELINE);
+        assert_eq!(
+            cred_manage[0].label_prefix,
+            "owner.credential_manage.session."
+        );
+    }
+}

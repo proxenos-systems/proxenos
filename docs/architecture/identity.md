@@ -33,7 +33,7 @@ What identity explicitly **does not** do in v1:
 
 The first decision a daemon makes about a new connection is whether
 the peer is the daemon's own OS user. This happens inside
-`solenoid-ipc::Listener::accept` *before* the connection is yielded
+`proxenos-ipc::Listener::accept` *before* the connection is yielded
 to higher layers:
 
 ```
@@ -51,7 +51,7 @@ to higher layers:
 `PeerInfo { uid, pid }` is exposed on the `Connection` so later
 phases can layer additional attribution on top (Phase 4 will use
 the PID to recognise sandbox-originating connections). The
-verification itself is in `solenoid-ipc/src/peer.rs`; it's one of
+verification itself is in `proxenos-ipc/src/peer.rs`; it's one of
 the three crates allowed to use `unsafe` per the README.
 
 ## Schema (migration 0001)
@@ -114,7 +114,7 @@ invariant — see CLAUDE.md §"Normative invariants".
    any exit path  ─►  IdentityStore::close_session  ─►  audit: session.closed
 ```
 
-The dispatch loop lives in `solenoid-kernel/src/dispatch.rs`. It is
+The dispatch loop lives in `proxenos-kernel/src/dispatch.rs`. It is
 biased on the cancellation token so a daemon shutdown wins over an
 in-flight `recv()`. The six wire error codes
 (`unauthenticated`, `bad_request`, `session_expired`, `not_found`,
@@ -133,7 +133,7 @@ Phase 1 registers four payload kinds:
 
 Each kind has a `// AUDITED: kind = "..."` marker in
 `proto/audit_events.proto` and an `AuditPayload` impl in
-`solenoid-audit/src/lib.rs`. The test
+`proxenos-audit/src/lib.rs`. The test
 `proto_audited_markers_match_registered_kinds` enforces that the two
 sides stay in lockstep at compile time. Adding a new kind requires
 both sides; removing one is forbidden (audit history would lose
@@ -143,7 +143,7 @@ typed decoding).
 
 On first daemon startup, the `users` table is empty. The daemon
 calls `get_or_create_local_user` with the OS user info derived from
-its own process (`solenoid-ipc::lookup_local_user`). The store:
+its own process (`proxenos-ipc::lookup_local_user`). The store:
 
 1. Inserts a `users` row.
 2. Inserts an `auth_methods` row with `kind = 'local_os'` and the
@@ -184,11 +184,11 @@ Phase 1:
 
 ## Where to look
 
-- **Code**: `crates/solenoid-identity/`, `crates/solenoid-ipc/src/peer.rs`,
-  `crates/solenoid-kernel/src/dispatch.rs`.
-- **Schema**: `crates/solenoid-store/migrations/0001_*.sql`,
-  `crates/solenoid-store/migrations/0002_*.sql`.
+- **Code**: `crates/proxenos-identity/`, `crates/proxenos-ipc/src/peer.rs`,
+  `crates/proxenos-kernel/src/dispatch.rs`.
+- **Schema**: `crates/proxenos-store/migrations/0001_*.sql`,
+  `crates/proxenos-store/migrations/0002_*.sql`.
 - **Wire**: `proto/ipc.proto`, `proto/audit_events.proto`.
 - **PRD**: `docs/foundation/phase-1-identity-and-foundation.md` (normative).
-- **Per-crate READMEs**: `crates/solenoid-daemon/README.md`,
-  `crates/solenoid-identity/README.md`.
+- **Per-crate READMEs**: `crates/proxenos-daemon/README.md`,
+  `crates/proxenos-identity/README.md`.

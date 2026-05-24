@@ -1,6 +1,6 @@
 syntax = "proto3";
 
-package solenoid.ipc.v1;
+package proxenos.ipc.v1;
 
 import "capabilities.proto";
 
@@ -25,7 +25,7 @@ message ClientFrame {
     RevokeHandleRequest revoke_handle = 35;
     GetCredentialMetadataRequest get_credential_metadata = 36;
     // Phase 4 / 4.4c: sandbox control-channel handshake. The
-    // `solenoid-agent-entrypoint` binary inside a sandbox sends
+    // `proxenos-agent-entrypoint` binary inside a sandbox sends
     // this as its first frame on the bind-mounted daemon socket.
     // Tag 50 is reserved permanently; do not renumber.
     SandboxControlHello sandbox_control_hello = 50;
@@ -320,7 +320,7 @@ message RevokeHandleResponse {}
 // Phase 4 / 4.4c: sandbox control-channel handshake
 // =============================================================================
 
-// Sent by `solenoid-agent-entrypoint` as the first frame on a fresh
+// Sent by `proxenos-agent-entrypoint` as the first frame on a fresh
 // connection to the bind-mounted daemon socket. The daemon verifies
 // the nonce against the per-sandbox table populated by
 // `NativeLinuxBackend::create`, and verifies the connection's
@@ -330,7 +330,7 @@ message RevokeHandleResponse {}
 // `SandboxControlFrame` protocol (in `proto/sandbox_control.proto`).
 //
 // `sandbox_id_bytes` is the 16-byte UUID; `nonce` is 32 bytes from
-// `getrandom` injected as `SOLENOID_SANDBOX_NONCE` env var at
+// `getrandom` injected as `PROXENOS_SANDBOX_NONCE` env var at
 // create-time. The daemon NEVER persists the nonce — a daemon
 // crash mid-sandbox lets reconciliation tear the orphan down.
 message SandboxControlHello {
@@ -362,7 +362,7 @@ message GetNetworkPolicyForRecipeRequest {
   string recipe_id = 1;
 }
 message GetNetworkPolicyForRecipeResponse {
-  solenoid.capabilities.v1.NetworkPolicyProto policy = 1;
+  proxenos.capabilities.v1.NetworkPolicyProto policy = 1;
 }
 
 // Lists recent egress events filtered by sandbox. `sandbox_id`

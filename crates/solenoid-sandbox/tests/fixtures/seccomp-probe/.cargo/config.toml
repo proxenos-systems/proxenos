@@ -1,5 +1,0 @@
-# Static-pie musl build: same as solenoid-agent-entrypoint.
-# Produces an executable with no dynamic-linker dependency,
-# bind-mountable into any sandbox rootfs.
-[target.x86_64-unknown-linux-musl]
-rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,0 +1,857 @@
+//! Proxenos agent entrypoint: PID 1 of every native sandbox.
+//!
+//! Two run modes:
+//!
+//! 1. `proxenos-agent-entrypoint --daemon` — connect to the daemon
+//!    and serve `exec_in` requests over the control channel.
+//! 2. `proxenos-agent-entrypoint <cmd> [args...]` — `exec`s the
+//!    requested command, replacing the entrypoint's process image.
+//!    Used by the OCI spec's one-shot path that the native-Linux
+//!    backend wires up in 4.4.
+//!
+//! Two transports / identity sources (one per backend):
+//!
+//! - **Linux container path** (4.4): identity from env
+//!   (`PROXENOS_SANDBOX_ID` + `PROXENOS_SANDBOX_NONCE`), daemon
+//!   socket is a bind-mounted Unix socket at
+//!   `/run/proxenos/daemon.sock`. The native-Linux backend's
+//!   libcontainer spec passes these env vars and the bind mount.
+//! - **macOS AVF VM path** (4.5d): identity from `/proc/cmdline`
+//!   tokens (`proxenos.sandbox_id=` + `proxenos.nonce=`), daemon
+//!   socket is vsock CID=2 port=52000. Dispatched by the presence
+//!   of `proxenos.transport=vsock` in `/proc/cmdline`. The AVF
+//!   backend bakes these tokens into the kernel command line at
+//!   VM-create time.
+//!
+//! No-args dispatch: if invoked with no argv (the kernel's
+//! `init=/sbin/proxenos-agent-entrypoint` path, which calls init
+//! with empty argv) AND `/proc/cmdline` carries
+//! `proxenos.transport=vsock`, default to `--daemon` mode. This
+//! is how the macOS AVF VM enters the daemon loop without the
+//! kernel needing to pass argv via the `--` separator.
+//!
+//! Milestone 4.4b: BEFORE either dispatch, the entrypoint applies
+//! a landlock ruleset derived from two env vars:
+//! `PROXENOS_LANDLOCK_RO_PATHS` (colon-separated; granted
+//! `Read|Execute`) and `PROXENOS_LANDLOCK_RW_PATHS` (granted
+//! `from_all(V2)`). Empty / unset env => no restriction. Errors
+//! abort with exit 64. The macOS VM path leaves both env vars
+//! unset (the VM boundary is the isolation; landlock would be
+//! redundant inside the guest), so the landlock pass becomes a
+//! no-op there.
+//!
+//! Statically linked via `--target {x86_64,aarch64}-unknown-linux-musl`
+//! plus the `+crt-static` rustflag in this crate's `.cargo/config.toml`.
+//! That gives us a position-independent ELF with no dynamic-linker
+//! dependency, runnable inside any kernel 3.2+ regardless of host
+//! libc. The `landlock` crate is pure-Rust over `libc::syscall`;
+//! the vsock connect uses raw libc; the static-pie build is
+//! preserved.
+
+#![cfg(target_os = "linux")]
+
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::process::Command;
+
+pub fn run() {
+    if let Err(e) = apply_landlock_from_env() {
+        eprintln!("proxenos-agent-entrypoint: landlock setup failed: {e}");
+        std::process::exit(64);
+    }
+    let args: Vec<String> = std::env::args().collect();
+    let explicit = args.get(1).map(String::as_str);
+    match explicit {
+        Some("--daemon") => run_daemon(),
+        Some(cmd) => run_argv(cmd, &args[2..]),
+        None => {
+            // No argv: the kernel's `init=...` path lands here.
+            // If /proc/cmdline says we're in an AVF VM, default to
+            // --daemon. Otherwise treat as a usage error.
+            let cmdline = read_proc_cmdline();
+            if parse_cmdline(&cmdline).get("proxenos.transport").copied() == Some("vsock") {
+                run_daemon();
+            } else {
+                eprintln!(
+                    "usage: proxenos-agent-entrypoint --daemon\n\
+                     usage: proxenos-agent-entrypoint <cmd> [args...]"
+                );
+                std::process::exit(2);
+            }
+        }
+    }
+}
+
+/// Apply the landlock ruleset derived from env vars.
+///
+/// Reads `PROXENOS_LANDLOCK_RO_PATHS` and
+/// `PROXENOS_LANDLOCK_RW_PATHS` (each colon-separated); empty/unset
+/// vars produce no restriction (permits dev paths that don't set
+/// them, and the macOS AVF VM path where the VM boundary is the
+/// isolation). Both vars present and non-empty triggers a landlock
+/// ruleset that grants `Read|Execute` on RO paths,
+/// `from_all(V2)` on RW paths, and rejects everything else.
+///
+/// Verifies `PR_GET_NO_NEW_PRIVS` is set first — the kernel
+/// requires NNP to call `landlock_restrict_self`, and Proxenos
+/// always sets NNP via the OCI spec
+/// (`crates/proxenos-sandbox/src/backend/oci_spec.rs:109`). If NNP
+/// is somehow unset, abort: a libcontainer regression that
+/// silently dropped NNP would catastrophically widen the sandbox
+/// boundary.
+fn apply_landlock_from_env() -> Result<(), String> {
+    use landlock::{
+        ABI, Access, AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr,
+    };
+
+    let ro = std::env::var("PROXENOS_LANDLOCK_RO_PATHS").unwrap_or_default();
+    let rw = std::env::var("PROXENOS_LANDLOCK_RW_PATHS").unwrap_or_default();
+    if ro.is_empty() && rw.is_empty() {
+        // No env => caller opts out (development / non-sandboxed
+        // direct runs, and the macOS AVF VM path). The seccomp
+        // profile + masked paths still apply via libcontainer on
+        // the Linux path; the VM boundary applies on the macOS path.
+        return Ok(());
+    }
+
+    // SAFETY: prctl(PR_GET_NO_NEW_PRIVS) takes no pointer arguments
+    // and returns 1 if NNP is set, 0 otherwise. No invariants to
+    // uphold beyond passing valid constants.
+    let nnp = unsafe { libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) };
+    if nnp != 1 {
+        return Err(format!(
+            "PR_GET_NO_NEW_PRIVS expected 1 (NNP set), got {nnp}; \
+             refusing to apply landlock"
+        ));
+    }
+
+    let abi = ABI::V2;
+    let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
+    let rw_access = AccessFs::from_all(abi);
+    let mut rs = Ruleset::default()
+        .handle_access(AccessFs::from_all(abi))
+        .map_err(|e| format!("handle_access: {e}"))?
+        .create()
+        .map_err(|e| format!("create: {e}"))?;
+    for p in ro.split(':').filter(|s| !s.is_empty()) {
+        rs = rs
+            .add_rule(PathBeneath::new(
+                PathFd::new(p).map_err(|e| format!("PathFd ro {p}: {e}"))?,
+                ro_access,
+            ))
+            .map_err(|e| format!("add_rule ro {p}: {e}"))?;
+    }
+    for p in rw.split(':').filter(|s| !s.is_empty()) {
+        rs = rs
+            .add_rule(PathBeneath::new(
+                PathFd::new(p).map_err(|e| format!("PathFd rw {p}: {e}"))?,
+                rw_access,
+            ))
+            .map_err(|e| format!("add_rule rw {p}: {e}"))?;
+    }
+    rs.restrict_self()
+        .map_err(|e| format!("restrict_self: {e}"))?;
+    Ok(())
+}
+
+fn run_daemon() -> ! {
+    match daemon_main() {
+        Ok(()) => std::process::exit(0),
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: --daemon: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Real `--daemon` body: discover identity, connect, handshake,
+/// dispatch frames. Transport-agnostic over [`DaemonStream`].
+fn daemon_main() -> Result<(), String> {
+    let identity = discover_identity()?;
+    let mut stream = DaemonStream::connect(identity.transport)?;
+
+    // Send SandboxControlHello as a ClientFrame at tag 50.
+    let hello = build_hello_frame(identity.sandbox_id, identity.nonce);
+    send_framed(&mut stream, &hello)?;
+
+    // Expect SandboxControlReady. Anything else (Error or other
+    // body) means rejection.
+    let ready: proxenos_proto::ipc::ServerFrame = recv_framed(&mut stream)?;
+    match ready.body {
+        Some(proxenos_proto::ipc::server_frame::Body::SandboxControlReady(_)) => {}
+        Some(proxenos_proto::ipc::server_frame::Body::Error(err)) => {
+            return Err(format!("handshake rejected: {} {}", err.code, err.message));
+        }
+        other => {
+            return Err(format!(
+                "handshake rejected: unexpected ServerFrame body: {other:?}"
+            ));
+        }
+    }
+
+    // Switch to SandboxControlFrame protocol. Send EntrypointHello
+    // first, then enter the dispatch loop.
+    let writer = std::sync::Arc::new(std::sync::Mutex::new(
+        stream
+            .try_clone()
+            .map_err(|e| format!("clone daemon stream: {e}"))?,
+    ));
+    send_control_frame(
+        &writer,
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(
+                proxenos_proto::sandbox_control::sandbox_control_frame::Body::EntrypointHello(
+                    proxenos_proto::sandbox_control::EntrypointHello {
+                        entrypoint_version: env!("CARGO_PKG_VERSION").to_string(),
+                        libc: "musl".to_string(),
+                    },
+                ),
+            ),
+        },
+    )?;
+
+    // Main inbound loop. Sequential reads from `stream`; per-exec
+    // workers handle children + outbound writes via the shared
+    // writer mutex.
+    loop {
+        let frame: proxenos_proto::sandbox_control::SandboxControlFrame =
+            match recv_framed(&mut stream) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("proxenos-agent-entrypoint: peer closed or recv error: {e}");
+                    return Ok(());
+                }
+            };
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+        match frame.body {
+            Some(ScfBody::ExecRequest(req)) => {
+                let writer = writer.clone();
+                std::thread::spawn(move || {
+                    if let Err(e) = handle_exec_request(req, writer) {
+                        eprintln!("proxenos-agent-entrypoint: exec_request error: {e}");
+                    }
+                });
+            }
+            Some(ScfBody::SignalRequest(req)) => {
+                // exec_id == 0 means "signal the entrypoint
+                // (and propagate to children)". For 4.4c-1 we
+                // forward to all known children by signaling
+                // process group. Per-exec_id signaling lives in
+                // a future milestone if we add a child registry.
+                if req.exec_id == 0 {
+                    // SAFETY: kill(0, signal) signals the calling
+                    // process group; safe FFI.
+                    unsafe {
+                        libc::kill(0, req.signal);
+                    }
+                }
+            }
+            Some(ScfBody::ShutdownRequest(_)) => {
+                return Ok(());
+            }
+            Some(ScfBody::CredentialEnv(ce)) => {
+                // H.3 of v1-prelim-housekeeping: the daemon ships
+                // credential-derived env vars on the control channel
+                // instead of baking them into the OCI spec / kernel
+                // cmdline. Apply each entry via `setenv` so children
+                // spawned through subsequent `ExecRequest` frames
+                // inherit the credentials. The entrypoint
+                // process and its setenv-resident bytes live inside
+                // the sandbox boundary — the daemon-side scrub
+                // discipline is the load-bearing protection.
+                for entry in ce.entries {
+                    // SAFETY: std::env::set_var is unsafe on Unix
+                    // because it mutates a process-global table that
+                    // is not thread-safe. The entrypoint's main loop
+                    // is single-threaded with respect to env
+                    // mutation; per-exec workers spawn AFTER the
+                    // env is in place. The frame arrives before any
+                    // ExecRequest by construction (the daemon
+                    // serializes credential delivery on the same
+                    // mpsc, ahead of any exec_in calls).
+                    unsafe {
+                        std::env::set_var(&entry.name, &entry.value);
+                    }
+                }
+            }
+            other => {
+                eprintln!("proxenos-agent-entrypoint: unexpected inbound frame: {other:?}");
+            }
+        }
+    }
+}
+
+// ============================================================
+// Identity discovery + transport selection (4.5d)
+// ============================================================
+
+#[derive(Debug)]
+struct Identity {
+    sandbox_id: [u8; 16],
+    nonce: [u8; 32],
+    transport: Transport,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Transport {
+    /// Bind-mounted Unix socket at `DAEMON_UDS_PATH`. Linux
+    /// container backend (4.4).
+    Uds,
+    /// AF_VSOCK connect to `(cid, port)`. macOS AVF VM backend
+    /// (4.5d).
+    Vsock { cid: u32, port: u32 },
+}
+
+const DAEMON_UDS_PATH: &str = "/run/proxenos/daemon.sock";
+/// AVF host-side default CID. The host (macOS daemon) listens
+/// here per `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`.
+const DAEMON_VSOCK_CID: u32 = 2;
+/// Normative invariant: the per-VM control vsock listener is on
+/// port 52000. Mirrors `NativeMacOsVmBackend::CONTROL_VSOCK_PORT`.
+const DAEMON_VSOCK_PORT: u32 = 52000;
+
+fn discover_identity() -> Result<Identity, String> {
+    let cmdline = read_proc_cmdline();
+    let toks = parse_cmdline(&cmdline);
+    match toks.get("proxenos.transport").copied() {
+        Some("vsock") => identity_from_cmdline(&toks),
+        Some(other) => Err(format!(
+            "unsupported proxenos.transport={other:?}; only \"vsock\" or unset is accepted"
+        )),
+        None => identity_from_env(),
+    }
+}
+
+fn identity_from_cmdline(toks: &HashMap<&str, &str>) -> Result<Identity, String> {
+    let sid = toks.get("proxenos.sandbox_id").copied().ok_or_else(|| {
+        "proxenos.sandbox_id missing from /proc/cmdline (required when proxenos.transport=vsock)"
+            .to_string()
+    })?;
+    let nonce = toks.get("proxenos.nonce").copied().ok_or_else(|| {
+        "proxenos.nonce missing from /proc/cmdline (required when proxenos.transport=vsock)"
+            .to_string()
+    })?;
+    Ok(Identity {
+        sandbox_id: parse_sandbox_id(sid)?,
+        nonce: parse_nonce_hex(nonce)?,
+        transport: Transport::Vsock {
+            cid: DAEMON_VSOCK_CID,
+            port: DAEMON_VSOCK_PORT,
+        },
+    })
+}
+
+fn identity_from_env() -> Result<Identity, String> {
+    let sid = std::env::var("PROXENOS_SANDBOX_ID").map_err(|_| {
+        "neither /proc/cmdline (proxenos.transport=vsock) nor PROXENOS_SANDBOX_ID env var \
+         provided sandbox identity"
+            .to_string()
+    })?;
+    let nonce = std::env::var("PROXENOS_SANDBOX_NONCE").map_err(|_| {
+        "PROXENOS_SANDBOX_NONCE env var not set (paired with PROXENOS_SANDBOX_ID)".to_string()
+    })?;
+    Ok(Identity {
+        sandbox_id: parse_sandbox_id(&sid)?,
+        nonce: parse_nonce_hex(&nonce)?,
+        transport: Transport::Uds,
+    })
+}
+
+fn read_proc_cmdline() -> String {
+    std::fs::read_to_string("/proc/cmdline").unwrap_or_default()
+}
+
+/// Parse a kernel command line into key/value pairs.
+///
+/// Tokens are whitespace-separated. Each token is split on its
+/// first `=`; a token with no `=` yields an empty value. Repeated
+/// keys: last write wins (matches the kernel's own boolean-flag
+/// override semantics).
+fn parse_cmdline(s: &str) -> HashMap<&str, &str> {
+    s.split_whitespace()
+        .filter_map(|tok| {
+            let mut split = tok.splitn(2, '=');
+            let k = split.next()?;
+            let v = split.next().unwrap_or("");
+            Some((k, v))
+        })
+        .collect()
+}
+
+// ============================================================
+// Transport abstraction (4.5d)
+// ============================================================
+
+/// Post-handshake byte stream between the entrypoint and the
+/// daemon. Constructed by [`DaemonStream::connect`] based on the
+/// discovered [`Transport`]; thereafter exposed only via
+/// [`Read`] + [`Write`] so the rest of the entrypoint is
+/// transport-agnostic.
+enum DaemonStream {
+    /// Bind-mounted Unix socket (Linux container backend).
+    Unix(UnixStream),
+    /// AF_VSOCK SOCK_STREAM fd wrapped in [`std::fs::File`]
+    /// (macOS AVF VM backend). `File` is just the most convenient
+    /// owning fd wrapper that already implements `Read`/`Write`
+    /// over the raw read(2)/write(2) syscalls; nothing about the
+    /// underlying fd is filesystem-related.
+    Vsock(std::fs::File),
+}
+
+impl DaemonStream {
+    fn connect(transport: Transport) -> Result<Self, String> {
+        match transport {
+            Transport::Uds => {
+                let s = UnixStream::connect(DAEMON_UDS_PATH)
+                    .map_err(|e| format!("connect {DAEMON_UDS_PATH}: {e}"))?;
+                Ok(Self::Unix(s))
+            }
+            Transport::Vsock { cid, port } => Ok(Self::Vsock(connect_vsock(cid, port)?)),
+        }
+    }
+
+    fn try_clone(&self) -> Result<Self, String> {
+        match self {
+            Self::Unix(s) => s
+                .try_clone()
+                .map(Self::Unix)
+                .map_err(|e| format!("try_clone uds: {e}")),
+            Self::Vsock(f) => f
+                .try_clone()
+                .map(Self::Vsock)
+                .map_err(|e| format!("try_clone vsock: {e}")),
+        }
+    }
+}
+
+impl Read for DaemonStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(s) => s.read(buf),
+            Self::Vsock(f) => f.read(buf),
+        }
+    }
+}
+
+impl Write for DaemonStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Unix(s) => s.write(buf),
+            Self::Vsock(f) => f.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Unix(s) => s.flush(),
+            Self::Vsock(f) => f.flush(),
+        }
+    }
+}
+
+/// Open an `AF_VSOCK` `SOCK_STREAM` socket and connect to
+/// `(cid, port)`. Returns an owning [`std::fs::File`] so the fd
+/// is closed on drop without us having to manage it manually.
+///
+/// Uses raw libc to avoid adding a vsock-specific dep — the
+/// entrypoint must remain static-pie musl with no dynamic
+/// linker requirement.
+fn connect_vsock(cid: u32, port: u32) -> Result<std::fs::File, String> {
+    // Linux AF_VSOCK family. Hardcoded so the entrypoint compiles
+    // cleanly regardless of whether the workspace `libc` version
+    // exports the constant.
+    const AF_VSOCK: libc::c_int = 40;
+
+    // SAFETY: socket(2) is a no-pointer-arg syscall returning a
+    // non-negative fd or -1 on error.
+    let fd = unsafe { libc::socket(AF_VSOCK, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(format!("socket(AF_VSOCK): {}", io::Error::last_os_error()));
+    }
+
+    // Layout matches `struct sockaddr_vm` from Linux's
+    // `uapi/linux/vm_sockets.h`:
+    //   __kernel_sa_family_t svm_family;   // u16
+    //   unsigned short        svm_reserved1; // u16
+    //   __u32                 svm_port;
+    //   __u32                 svm_cid;
+    //   unsigned char         svm_zero[4];
+    // Total 16 bytes; matches sizeof(sockaddr_vm).
+    #[repr(C)]
+    struct SockaddrVm {
+        svm_family: libc::sa_family_t,
+        svm_reserved1: u16,
+        svm_port: u32,
+        svm_cid: u32,
+        svm_zero: [u8; 4],
+    }
+    let addr = SockaddrVm {
+        svm_family: AF_VSOCK as libc::sa_family_t,
+        svm_reserved1: 0,
+        svm_port: port,
+        svm_cid: cid,
+        svm_zero: [0; 4],
+    };
+
+    // SAFETY: connect(2) reads (sockaddr*, socklen_t) bytes from
+    // its address argument. We pass a properly-aligned,
+    // fully-initialized SockaddrVm and its size in bytes.
+    let rc = unsafe {
+        libc::connect(
+            fd,
+            &addr as *const SockaddrVm as *const libc::sockaddr,
+            std::mem::size_of::<SockaddrVm>() as libc::socklen_t,
+        )
+    };
+    if rc < 0 {
+        let err = io::Error::last_os_error();
+        // SAFETY: closing an fd we just successfully opened. No
+        // aliasing concerns; the fd has not been transferred yet.
+        unsafe {
+            libc::close(fd);
+        }
+        return Err(format!("connect vsock cid={cid} port={port}: {err}"));
+    }
+    // SAFETY: fd is freshly opened and not held elsewhere; we
+    // transfer ownership to File. File::drop closes it.
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+}
+
+// ============================================================
+// Existing handshake / exec_in plumbing (unchanged from 4.4c)
+// except for transport generalization via DaemonStream.
+// ============================================================
+
+fn parse_sandbox_id(s: &str) -> Result<[u8; 16], String> {
+    // SandboxId Display impl is the UUID string form. Parse hex
+    // groups separated by dashes.
+    let raw: String = s.chars().filter(|c| *c != '-').collect();
+    if raw.len() != 32 {
+        return Err(format!(
+            "sandbox id expected 32 hex chars (no dashes), got {}",
+            raw.len()
+        ));
+    }
+    let mut out = [0u8; 16];
+    for i in 0..16 {
+        let pair = &raw[i * 2..i * 2 + 2];
+        out[i] = u8::from_str_radix(pair, 16).map_err(|e| format!("hex parse: {e}"))?;
+    }
+    Ok(out)
+}
+
+fn parse_nonce_hex(s: &str) -> Result<[u8; 32], String> {
+    if s.len() != 64 {
+        return Err(format!("nonce expected 64 hex chars, got {}", s.len()));
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        let pair = &s[i * 2..i * 2 + 2];
+        out[i] = u8::from_str_radix(pair, 16).map_err(|e| format!("hex parse: {e}"))?;
+    }
+    Ok(out)
+}
+
+fn build_hello_frame(
+    sandbox_id_bytes: [u8; 16],
+    nonce_bytes: [u8; 32],
+) -> proxenos_proto::ipc::ClientFrame {
+    proxenos_proto::ipc::ClientFrame {
+        request_id: 1,
+        body: Some(
+            proxenos_proto::ipc::client_frame::Body::SandboxControlHello(
+                proxenos_proto::ipc::SandboxControlHello {
+                    sandbox_id_bytes: sandbox_id_bytes.to_vec(),
+                    nonce: nonce_bytes.to_vec(),
+                },
+            ),
+        ),
+    }
+}
+
+/// Length-prefixed prost write: 4-byte big-endian length + bytes.
+/// Matches the framing the daemon's `Connection` uses.
+fn send_framed<W: Write, M: prost::Message>(w: &mut W, msg: &M) -> Result<(), String> {
+    let len = msg.encoded_len();
+    if len > u32::MAX as usize {
+        return Err(format!("frame too large: {len} bytes"));
+    }
+    let mut buf = Vec::with_capacity(len);
+    msg.encode(&mut buf).map_err(|e| format!("encode: {e}"))?;
+    let len_be = (len as u32).to_be_bytes();
+    w.write_all(&len_be)
+        .map_err(|e| format!("write length: {e}"))?;
+    w.write_all(&buf).map_err(|e| format!("write body: {e}"))?;
+    w.flush().map_err(|e| format!("flush: {e}"))?;
+    Ok(())
+}
+
+fn recv_framed<R: Read, M: prost::Message + Default>(r: &mut R) -> Result<M, String> {
+    let mut len_buf = [0u8; 4];
+    r.read_exact(&mut len_buf)
+        .map_err(|e| format!("read length: {e}"))?;
+    let len = u32::from_be_bytes(len_buf) as usize;
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf)
+        .map_err(|e| format!("read body: {e}"))?;
+    M::decode(&buf[..]).map_err(|e| format!("decode: {e}"))
+}
+
+fn send_control_frame(
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    frame: proxenos_proto::sandbox_control::SandboxControlFrame,
+) -> Result<(), String> {
+    let mut guard = writer
+        .lock()
+        .map_err(|_| "writer mutex poisoned".to_string())?;
+    send_framed(&mut *guard, &frame)
+}
+
+fn handle_exec_request(
+    req: proxenos_proto::sandbox_control::ExecRequest,
+    writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    if req.argv.is_empty() {
+        return send_exit(&writer, req.exec_id, -1, 0);
+    }
+
+    let mut cmd = Command::new(&req.argv[0]);
+    cmd.args(&req.argv[1..]);
+    cmd.envs(parse_kv_env(&req.env));
+    if !req.working_dir.is_empty() {
+        cmd.current_dir(&req.working_dir);
+    }
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("spawn {}: {e}", req.argv[0]))?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    // Two reader threads forward stdout/stderr chunks back to the
+    // daemon. They exit on EOF.
+    let exec_id = req.exec_id;
+    let stdout_writer = writer.clone();
+    let stdout_handle = std::thread::spawn(move || {
+        if let Some(s) = stdout {
+            forward_pipe(
+                s,
+                exec_id,
+                proxenos_proto::sandbox_control::exec_output::Stream::Stdout,
+                stdout_writer,
+            );
+        }
+    });
+    let stderr_writer = writer.clone();
+    let stderr_handle = std::thread::spawn(move || {
+        if let Some(s) = stderr {
+            forward_pipe(
+                s,
+                exec_id,
+                proxenos_proto::sandbox_control::exec_output::Stream::Stderr,
+                stderr_writer,
+            );
+        }
+    });
+
+    let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    let _ = stdout_handle.join();
+    let _ = stderr_handle.join();
+
+    let (exit_code, signal) = match status.code() {
+        Some(c) => (c, 0),
+        None => {
+            use std::os::unix::process::ExitStatusExt;
+            (-1, status.signal().unwrap_or(0))
+        }
+    };
+    send_exit(&writer, exec_id, exit_code, signal)
+}
+
+fn parse_kv_env(env: &[String]) -> Vec<(String, String)> {
+    env.iter()
+        .filter_map(|s| {
+            let mut split = s.splitn(2, '=');
+            Some((split.next()?.to_string(), split.next()?.to_string()))
+        })
+        .collect()
+}
+
+fn forward_pipe<R: Read>(
+    mut r: R,
+    exec_id: i64,
+    stream: proxenos_proto::sandbox_control::exec_output::Stream,
+    writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+) {
+    let mut buf = [0u8; 4096];
+    loop {
+        match r.read(&mut buf) {
+            Ok(0) => return,
+            Ok(n) => {
+                let frame = proxenos_proto::sandbox_control::SandboxControlFrame {
+                    body: Some(
+                        proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExecOutput(
+                            proxenos_proto::sandbox_control::ExecOutput {
+                                exec_id,
+                                stream: stream as i32,
+                                chunk: buf[..n].to_vec(),
+                            },
+                        ),
+                    ),
+                };
+                if send_control_frame(&writer, frame).is_err() {
+                    return;
+                }
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+fn send_exit(
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    exec_id: i64,
+    exit_code: i32,
+    signal: i32,
+) -> Result<(), String> {
+    let frame = proxenos_proto::sandbox_control::SandboxControlFrame {
+        body: Some(
+            proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExitFrame(
+                proxenos_proto::sandbox_control::ExitFrame {
+                    exec_id,
+                    exit_code,
+                    signal,
+                },
+            ),
+        ),
+    };
+    send_control_frame(writer, frame)
+}
+
+fn run_argv(cmd: &str, args: &[String]) -> ! {
+    // CommandExt::exec replaces the current process image; on
+    // success it does not return. The Err arm fires only when
+    // the requested binary cannot be loaded (ENOENT, EACCES, etc.).
+    let err = Command::new(cmd).args(args).exec();
+    eprintln!("proxenos-agent-entrypoint: exec {cmd}: {err}");
+    std::process::exit(127);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_cmdline_empty_string() {
+        let m = parse_cmdline("");
+        assert!(m.is_empty());
+    }
+
+    #[test]
+    fn parse_cmdline_whitespace_only() {
+        let m = parse_cmdline("   \t  \n  ");
+        assert!(m.is_empty());
+    }
+
+    #[test]
+    fn parse_cmdline_single_token() {
+        let m = parse_cmdline("foo=bar");
+        assert_eq!(m.get("foo"), Some(&"bar"));
+    }
+
+    #[test]
+    fn parse_cmdline_flag_without_value() {
+        let m = parse_cmdline("quiet ro foo=bar");
+        assert_eq!(m.get("quiet"), Some(&""));
+        assert_eq!(m.get("ro"), Some(&""));
+        assert_eq!(m.get("foo"), Some(&"bar"));
+    }
+
+    #[test]
+    fn parse_cmdline_repeated_key_last_wins() {
+        let m = parse_cmdline("foo=a foo=b foo=c");
+        assert_eq!(m.get("foo"), Some(&"c"));
+    }
+
+    #[test]
+    fn parse_cmdline_value_contains_equals() {
+        // splitn(2, '=') keeps everything after the first '='.
+        let m = parse_cmdline("env=KEY=VALUE");
+        assert_eq!(m.get("env"), Some(&"KEY=VALUE"));
+    }
+
+    #[test]
+    fn parse_cmdline_macos_avf_shape() {
+        // Mirrors the cmdline shape produced by the macOS AVF
+        // backend's `create()` path (see
+        // crates/proxenos-sandbox/src/backend/native_macos_vm.rs).
+        let cmd = "proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                   proxenos.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                   proxenos.transport=vsock \
+                   console=hvc0 root=/dev/vda ro \
+                   init=/sbin/proxenos-agent-entrypoint \
+                   FOO=bar BAZ=qux";
+        let m = parse_cmdline(cmd);
+        assert_eq!(
+            m.get("proxenos.sandbox_id"),
+            Some(&"11111111-2222-3333-4444-555555555555")
+        );
+        assert_eq!(m.get("proxenos.transport"), Some(&"vsock"));
+        assert_eq!(m.get("console"), Some(&"hvc0"));
+        assert_eq!(m.get("FOO"), Some(&"bar"));
+    }
+
+    #[test]
+    fn identity_from_cmdline_happy_path() {
+        let cmd = "proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                   proxenos.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                   proxenos.transport=vsock";
+        let toks = parse_cmdline(cmd);
+        let id = identity_from_cmdline(&toks).expect("happy-path identity");
+        assert_eq!(id.sandbox_id[0], 0x11);
+        assert_eq!(id.sandbox_id[15], 0x55);
+        assert_eq!(id.nonce[0], 0x00);
+        assert_eq!(id.nonce[31], 0xff);
+        assert!(matches!(
+            id.transport,
+            Transport::Vsock {
+                cid: DAEMON_VSOCK_CID,
+                port: DAEMON_VSOCK_PORT
+            }
+        ));
+    }
+
+    #[test]
+    fn identity_from_cmdline_missing_sandbox_id() {
+        let toks = parse_cmdline("proxenos.transport=vsock proxenos.nonce=00");
+        let err = identity_from_cmdline(&toks).unwrap_err();
+        assert!(err.contains("proxenos.sandbox_id missing"), "got: {err}");
+    }
+
+    #[test]
+    fn identity_from_cmdline_missing_nonce() {
+        let toks = parse_cmdline(
+            "proxenos.transport=vsock proxenos.sandbox_id=11111111-2222-3333-4444-555555555555",
+        );
+        let err = identity_from_cmdline(&toks).unwrap_err();
+        assert!(err.contains("proxenos.nonce missing"), "got: {err}");
+    }
+
+    #[test]
+    fn identity_from_cmdline_short_nonce() {
+        let toks = parse_cmdline(
+            "proxenos.transport=vsock \
+             proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
+             proxenos.nonce=deadbeef",
+        );
+        let err = identity_from_cmdline(&toks).unwrap_err();
+        assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
+    }
+}

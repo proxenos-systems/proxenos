@@ -1,4 +1,4 @@
-# Project Solenoid — agent guide
+# Project Proxenos — agent guide
 
 This file is loaded automatically into every agent session in this repo.
 It captures the operational rules and the current state of work; the
@@ -42,10 +42,10 @@ the AVF arc shipped and the next work is v1.0 product PRDs, ahead
 of any 4.6+ close-out). Per CLAUDE.md "Versioning conventions".
 
 - Phase 3 macOS-side (3.1–3.10): credential broker reachable
-  end-to-end through IPC. New `solenoid-credentials` crate
+  end-to-end through IPC. New `proxenos-credentials` crate
   (broker, secret type with 4-arm `compile_fail` defense, store,
   backend trait + KeyringBackend + MemoryBackend, audit
-  emission). New `solenoid-doctor` standalone CLI for keyring
+  emission). New `proxenos-doctor` standalone CLI for keyring
   diagnostics + test-cruft cleanup. Migrations squashed into
   `0001_initial.sql` while pre-release; `capability_templates.
   introduced_in_version TEXT` replaces the dev-internal phase
@@ -57,8 +57,8 @@ of any 4.6+ close-out). Per CLAUDE.md "Versioning conventions".
   (`credentials_e2e.rs`) walks the full lifecycle through IPC
   against a real daemon subprocess with `--backend memory`.
   Multi-user isolation enforced at the dispatch layer.
-  Documentation pass: `crates/solenoid-credentials/README.md`,
-  `crates/solenoid-doctor/README.md`,
+  Documentation pass: `crates/proxenos-credentials/README.md`,
+  `crates/proxenos-doctor/README.md`,
   `docs/architecture/credentials.md`,
   `docs/user/credentials-wsl.md`.
 
@@ -87,14 +87,14 @@ of any 4.6+ close-out). Per CLAUDE.md "Versioning conventions".
   verification, daemon entry point + per-connection dispatch + six
   APPEND-ONLY wire error codes, test client + E2E, doc pass.
 - 2.1 capability types + structural defense (new
-  `solenoid-capabilities` crate, full `CapabilityGrant` enum +
+  `proxenos-capabilities` crate, full `CapabilityGrant` enum +
   `Attenuable` lattice + helper types, `CapabilityCheckPass` with
   private constructor + `compile_fail` doctest enforcing it).
   2.2 attenuation property tests (proptest at 1024 cases default,
   10K via `PROPTEST_CASES`). 2.3 migration 0003 + internal store
   (capabilities + capability_templates tables, recursive-CTE
   cascade, prost-encoded grant payloads via
-  `proto/capabilities.proto`; also added `solenoid-store/build.rs`
+  `proto/capabilities.proto`; also added `proxenos-store/build.rs`
   to fix sqlx-migrate cache invalidation when adding new
   migrations). 2.4 `CapabilityEngine` impl + 5 audit payloads
   (capability.{issued,attenuated,revoked,checked,denied} appended
@@ -110,7 +110,7 @@ of any 4.6+ close-out). Per CLAUDE.md "Versioning conventions".
   client). 2.8 capabilities E2E (full lifecycle through IPC
   including multi-user isolation; dispatch-layer denial path now
   emits its own `capability.denied` audit). 2.9 doc pass
-  (`crates/solenoid-capabilities/README.md`,
+  (`crates/proxenos-capabilities/README.md`,
   `docs/architecture/capabilities.md`).
 
 Each commit's body documents the milestone, tests added, and any
@@ -123,16 +123,16 @@ These are deliberate compromises taken during 0.0.x to keep dev
 ergonomics smooth. Before a tagged release they need to be
 revisited.
 
-- **Memory backend gating**: `solenoid-daemon` currently links
-  `solenoid-credentials` with `test-memory-backend` enabled, which
+- **Memory backend gating**: `proxenos-daemon` currently links
+  `proxenos-credentials` with `test-memory-backend` enabled, which
   means `--backend memory` is always usable in the daemon binary.
   Pre-1.0, we accept this for test-spawning convenience. Before
   release, split into a daemon-level `test-memory-backend` feature
-  that flows through to solenoid-credentials, drop the unconditional
+  that flows through to proxenos-credentials, drop the unconditional
   `features = ["test-memory-backend"]` on the dep, and have
   `--backend memory` error out at runtime in release builds. See
-  TODO comments in `crates/solenoid-daemon/Cargo.toml` and
-  `crates/solenoid-daemon/src/main.rs` for the concrete steps.
+  TODO comments in `crates/proxenos-daemon/Cargo.toml` and
+  `crates/proxenos-daemon/src/main.rs` for the concrete steps.
 - **macOS code-sign detection**: the daemon emits an unconditional
   "dev build keychain prompts may appear" advisory at startup
   (Phase 3.8). Detection of code-signing status from inside the
@@ -147,9 +147,37 @@ revisited.
   every `cargo test` run, which is sufficient for now. Before
   release, install `cargo install cargo-semver-checks`, capture a
   baseline against the Phase 3 close commit, and add a CI lane on
-  PRs touching `solenoid-credentials`. The compile_fail doctests
+  PRs touching `proxenos-credentials`. The compile_fail doctests
   stay as the primary defense; semver-checks is the
   belt-and-suspenders.
+
+## Naming conventions
+
+The project is **Proxenos** (Greek πρόξενος — citizen of one polis who
+brokers for visitors from another). The metaphor encodes the platform's
+structural commitment. See [`docs/naming.md`](docs/naming.md) for the
+longer story; the rules an agent must apply:
+
+- **`Proxenos`** — prose, headers, narrative. Title-case.
+- **`proxenos`** — code identifiers, paths, crate names; lower-case.
+- **`PROXENOS_`** — environment-variable prefix.
+- **`proxd`** — daemon binary specifically (Unix-daemon convention).
+  Also `proxd-*` for daemon-bootstrap helpers (e.g.
+  `/sbin/proxd-init`).
+- **`proxenos-*`** — every workspace crate; all other binaries
+  (`proxenos-test-client`, `proxenos-doctor`,
+  `proxenos-agent-entrypoint`); in-guest system components the daemon
+  launches (e.g. `/sbin/proxenos-agent-entrypoint`).
+- **`πρόξενος`** — acceptable in doc flavor; not in normative spec
+  text.
+- NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`. The spelling is
+  fixed.
+
+The project was renamed from `project-solenoid` to `proxenos` on
+2026-05-24 between v1.0/phase-3 M.2 and M.3. Old commits and
+pre-rename audit-log entries still reference `solenoid-*`; those are
+historical and intentionally not rewritten. New code, new audit
+entries, and new documentation use the names above.
 
 ## Versioning conventions
 
@@ -207,21 +235,21 @@ and ask before changing it.
   `docs/phase-*.md` are **normative**. Implementation details (helper
   types, error-conversion traits, internal module shape) are at the
   agent's discretion.
-- Migrations under `crates/solenoid-store/migrations/` are
+- Migrations under `crates/proxenos-store/migrations/` are
   **append-only**. Never edit a committed migration. Add a new one.
-- The hash format in `crates/solenoid-audit/src/hash.rs` is
+- The hash format in `crates/proxenos-audit/src/hash.rs` is
   **permanent**. The doc comment above `compute_entry_hash` is the sole
   source of truth for the byte layout. If a new format is ever needed,
   introduce an `audit_entries_v2` table — never modify this function.
-- `solenoid_audit::GENESIS_HASH` and the hex literal in migration 0002
+- `proxenos_audit::GENESIS_HASH` and the hex literal in migration 0002
   (`X'1b6b...c98b'`) must stay in lockstep. The unit test
   `genesis_hash_matches_computation` enforces it at build time; the
   startup check in `SqliteAuditLog::open` panics on mismatch.
 - Every `// AUDITED: kind = "..."` marker in
   `proto/audit_events.proto` must have a matching `AuditPayload` impl
-  in `solenoid-audit`, and vice versa. The test
+  in `proxenos-audit`, and vice versa. The test
   `proto_audited_markers_match_registered_kinds` enforces it.
-- IPC error code strings (in `solenoid_proto::ipc::Error.code`) are
+- IPC error code strings (in `proxenos_proto::ipc::Error.code`) are
   **append-only** — never rename one after it ships. The current set
   is eight strings: `unauthenticated`, `bad_request`,
   `session_expired`, `not_found`, `unavailable`, `internal`
@@ -278,7 +306,7 @@ and ask before changing it.
   match arms requires updated property tests AND the table-driven
   unit tests in lockstep.
 - Every `// AUDITED:` marker added to `proto/audit_events.proto`
-  must have a matching `AuditPayload` impl in `solenoid-audit`,
+  must have a matching `AuditPayload` impl in `proxenos-audit`,
   and the `proto_audited_markers_match_registered_kinds` test
   enforces this. Phase 2 added five new kinds
   (`capability.issued`, `capability.attenuated`,
@@ -307,7 +335,7 @@ and ask before changing it.
   parameter.
 - **`Secret` has no `Display`, `Serialize`, `PartialEq`, or
   public field access.** Four independent `compile_fail` doctests
-  in `solenoid-credentials/src/secret.rs` enforce this at compile
+  in `proxenos-credentials/src/secret.rs` enforce this at compile
   time. The inner `Zeroizing<Vec<u8>>` is private; `Debug`
   redacts as `Secret(<redacted, N bytes>)`. Reviewers must
   reject any PR that adds a leaking trait impl or makes the
@@ -317,7 +345,7 @@ and ask before changing it.
   `Vec<u8>` type has no allocator hook; `EnrollCredentialRequest.
   secret` and `RotateCredentialRequest.new_secret` are *moved*
   via `std::mem::take` into `Zeroizing<Vec<u8>>` immediately
-  after decode in `solenoid-kernel/src/dispatch.rs`. Reversing
+  after decode in `proxenos-kernel/src/dispatch.rs`. Reversing
   this discipline silently leaves secret bytes in process memory
   for as long as the prost buffer survives.
 - **Backend-first ordering for `enroll`/`rotate`.** The backend
@@ -334,16 +362,16 @@ and ask before changing it.
   (load handle → binding check → operation check → engine.check
   on the cap → atomic increment → backend get) is load-bearing.
 - **Service-name segregation.** Production code uses keyring
-  service name `"solenoid"`. The `#[ignore]`-gated test suite
-  uses `"solenoid-test"`. `solenoid-doctor clean-test` operates
-  only on `"solenoid-test"`. Both constants live in
-  `solenoid-credentials/src/backend/keyring.rs` as
+  service name `"proxenos"`. The `#[ignore]`-gated test suite
+  uses `"proxenos-test"`. `proxenos-doctor clean-test` operates
+  only on `"proxenos-test"`. Both constants live in
+  `proxenos-credentials/src/backend/keyring.rs` as
   `PRODUCTION_SERVICE` and `TEST_SERVICE`.
 - **No new wire error codes in Phase 3.** The 8 strings remain
   unchanged: `unauthenticated`, `bad_request`, `session_expired`,
   `not_found`, `unavailable`, `internal`, `permission_denied`,
   `revoked`. Every `CredentialError` variant maps to one of these
-  via `solenoid-kernel/src/dispatch.rs::map_credential_error_to_wire`.
+  via `proxenos-kernel/src/dispatch.rs::map_credential_error_to_wire`.
 - **Migrations were squashed into `0001_initial.sql` at the 0.0.1
   → 0.0.2 boundary.** Append-only invariant resets there. Future
   schema changes (Phase 4+) ship as new migrations on top of
@@ -368,10 +396,10 @@ and ask before changing it.
   post-handshake credential-derived env vars; see the
   credential-zeroization invariant above). New variants extend
   the oneof with new tag numbers from 13+; never renumber.
-- **The Solenoid seccomp profile is allow-list, not
+- **The Proxenos seccomp profile is allow-list, not
   deny-list.** `default_action = SCMP_ACT_ERRNO(EPERM)`; only
   the syscalls in
-  `crates/solenoid-sandbox/src/backend/seccomp.rs::allowed_syscalls()`
+  `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()`
   are permitted. Adding a syscall to the allow-list is a
   security-sensitive change; reviewers must verify the addition
   does not enable any of the documented denied categories
@@ -379,11 +407,11 @@ and ask before changing it.
   attachment, kernel-module loading, swap/reboot/kexec,
   mount-namespace manipulation, io_uring). Removing a syscall
   is always safe.
-- **Solenoid's cgroup path is `/solenoid/<sandbox_id>`.** Set
+- **Proxenos's cgroup path is `/proxenos/<sandbox_id>`.** Set
   in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b).
   Distinct from libcontainer's `:youki:<id>` default. The
   supervisor reads
-  `/sys/fs/cgroup/solenoid/<id>/memory.events` to detect
+  `/sys/fs/cgroup/proxenos/<id>/memory.events` to detect
   OOM-kill (4.4b decision tree).
 - **`TerminationReason` inference is observation-based, NOT
   exit-code-based.** With libcontainer's `with_detach(true)`,
@@ -465,7 +493,7 @@ and ask before changing it.
   tmpfs + libcontainer-internal `Vec<String>` copies). The
   heap-scrub test
   `credential_bytes_not_added_to_daemon_heap_by_create` in
-  `crates/solenoid-sandbox/tests/native_linux.rs` enforces the
+  `crates/proxenos-sandbox/tests/native_linux.rs` enforces the
   create-time differential: scanning `/proc/self/maps` for the
   unique credential pattern must NOT show an increase between the
   pre-create baseline and the post-create count.
@@ -512,14 +540,14 @@ and ask before changing it.
   Reason: macOS sandboxes are identified by allocated guest CID,
   not by a host PID — the AVF VM is detached and the host has
   no useful pid for it.
-- **`solenoid.transport=vsock` is the canonical macOS-path
+- **`proxenos.transport=vsock` is the canonical macOS-path
   cmdline token.** The daemon's `NativeMacOsVmBackend::create`
   bakes this into the kernel command line for every AVF VM it
-  spawns (4.5d), alongside `solenoid.sandbox_id=` and
-  `solenoid.nonce=`. The entrypoint dispatches on it: token
+  spawns (4.5d), alongside `proxenos.sandbox_id=` and
+  `proxenos.nonce=`. The entrypoint dispatches on it: token
   present → AF_VSOCK connect to (CID=2, port=52000) with
   identity from cmdline; token absent → env-driven UDS connect
-  to `/run/solenoid/daemon.sock` (Linux container path). Any
+  to `/run/proxenos/daemon.sock` (Linux container path). Any
   value other than `vsock` is reserved for future use and
   causes the entrypoint to error at startup. New transports
   extend the token's enum domain rather than introducing
@@ -542,12 +570,12 @@ and ask before changing it.
   polls. Mirrors the libcontainer pin discipline. Treat each
   bump as a security-sensitive review.
 - **Embedded macOS guest image is hash-validated at unpack.**
-  `solenoid-macos-guest.tar.zst` (Debian-trixie arm64 rootfs +
+  `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs +
   vmlinuz + initrd.img, ~64MB compressed) embeds via
   `include_bytes!`. `${state_dir}/macos-guest/.hash` holds the
   SHA-256 of the embedded archive bytes; mismatch → wipe +
   re-unpack. Empty archive (reachable only when
-  `SOLENOID_PREBUILT_MACOS_GUEST_IMAGE` points at an empty file,
+  `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` points at an empty file,
   or on a non-macOS daemon binary where the const is `&[]`) →
   daemon starts with the macOS AVF backend disabled and a clear
   warn. A configured macOS build always produces a non-empty
@@ -564,7 +592,7 @@ and ask before changing it.
   `assets/base-image/`, "same userland in both backends" per
   PRD line 374). The two stages: `rootfs` (production —
   trixie-slim + `linux-image-cloud-arm64` + the static-pie
-  aarch64-musl `solenoid-agent-entrypoint`) and `builder`
+  aarch64-musl `proxenos-agent-entrypoint`) and `builder`
   (rootfs + e2fsprogs, used only at build time for
   `mkfs.ext4 -d`; never reaches the packaged image). Pinning
   by index digest is load-bearing for reproducibility — bumps
@@ -616,7 +644,7 @@ and ask before changing it.
   `sqlx::QueryBuilder`). The `sqlx::migrate!` macro IS used and works
   without a live database — it reads the migrations directory at
   compile time.
-- `Store::open` (in `solenoid-store`) is the only path that takes a
+- `Store::open` (in `proxenos-store`) is the only path that takes a
   Sqlite lock and runs migrations. Tests in any crate use `Store::open`
   via a `tempfile::TempDir`.
 - `SqliteAuditLog::open` does the genesis-hash startup check; never
@@ -628,7 +656,7 @@ and ask before changing it.
   preserve reproducibility:
   - Default case count is set in code (`ProptestConfig::cases`) so PR
     runs sample a known-size space. The currently-shipping default
-    is 1024 cases (in `solenoid-capabilities/tests/attenuation_proptest.rs`).
+    is 1024 cases (in `proxenos-capabilities/tests/attenuation_proptest.rs`).
   - On failure, proptest writes a `proptest-regressions/<test>.txt`
     file with the failing seed; commit it. Future runs replay the
     seed deterministically, turning a one-time finding into a
@@ -668,12 +696,12 @@ and ask before changing it.
 - `docs/user/credentials-wsl.md` — WSL Secret Service setup guide
   (GNOME Keyring + KeePassXC paths). Walked end-to-end in 3.12 on
   Ubuntu 24.04 / WSL2; both paths verified.
-- `crates/solenoid-daemon/README.md`,
-  `crates/solenoid-identity/README.md`,
-  `crates/solenoid-capabilities/README.md`,
-  `crates/solenoid-credentials/README.md`,
-  `crates/solenoid-doctor/README.md`,
-  `crates/solenoid-sandbox/README.md` — per-crate usage docs.
+- `crates/proxenos-daemon/README.md`,
+  `crates/proxenos-identity/README.md`,
+  `crates/proxenos-capabilities/README.md`,
+  `crates/proxenos-credentials/README.md`,
+  `crates/proxenos-doctor/README.md`,
+  `crates/proxenos-sandbox/README.md` — per-crate usage docs.
 
 ### New structure (2026-05-21)
 

@@ -54,7 +54,7 @@ This matters even more once Phase 4 (sandboxing) and the eventual hierarchical-o
 ### The capability record
 
 ```rust
-use solenoid_types::{CapabilityId, UserId, SessionId, TaskId};
+use proxenos_types::{CapabilityId, UserId, SessionId, TaskId};
 use time::OffsetDateTime;
 
 #[derive(Debug, Clone)]
@@ -350,9 +350,9 @@ pub struct CapabilityTemplateId(pub Uuid);
 3. For each template, it calls `engine.issue_from_template(template, binding)` which creates a new `Capability` row with `parent_id = None`, the appropriate binding fields populated, and `grant` copied from the template.
 4. The new capabilities are registered in the `capabilities` table and can be queried by `list_capabilities_for_session(s)` or `list_capabilities_for_task(t)`.
 
-**Parameter substitution.** Phase 9's `MemoryRead { namespace_prefix: "user/<self>/" }` template substitutes `<self>` for the user's handle at instantiation time. v1 supports only this single substitution token; broader parameterization is policy-engine work for v2. The substitution helper lives in `solenoid-capabilities::template::substitute_user_handle`.
+**Parameter substitution.** Phase 9's `MemoryRead { namespace_prefix: "user/<self>/" }` template substitutes `<self>` for the user's handle at instantiation time. v1 supports only this single substitution token; broader parameterization is policy-engine work for v2. The substitution helper lives in `proxenos-capabilities::template::substitute_user_handle`.
 
-**No template modification at runtime.** Templates are seeded in code and migrations and cannot be modified at runtime in v1. The seed code lives in `solenoid-capabilities::seed::default_templates()` for the Phase 2 set; later phases extend via their own migrations that append to `capability_templates`.
+**No template modification at runtime.** Templates are seeded in code and migrations and cannot be modified at runtime in v1. The seed code lives in `proxenos-capabilities::seed::default_templates()` for the Phase 2 set; later phases extend via their own migrations that append to `capability_templates`.
 
 ### The engine
 
@@ -434,12 +434,12 @@ pub enum CapabilityBinding {
 pub struct CheckContext {
     pub calling_task: Option<TaskId>,
     pub calling_session: SessionId,
-    pub calling_sandbox: Option<solenoid_types::SandboxId>,  // populated by Phase 4
+    pub calling_sandbox: Option<proxenos_types::SandboxId>,  // populated by Phase 4
     pub operation_summary: String,                            // for the audit entry
 }
 
 /// Opaque proof that a capability check passed. Construction is private to
-/// `solenoid-capabilities`. The syscall dispatcher takes this as a parameter
+/// `proxenos-capabilities`. The syscall dispatcher takes this as a parameter
 /// rather than re-checking.
 #[derive(Debug, Clone)]
 pub struct CapabilityCheckPass {
@@ -478,7 +478,7 @@ pub enum CapabilityError {
 }
 ```
 
-The `CapabilityCheckPass` token is the load-bearing structural defense: because every syscall handler accepts a `CapabilityCheckPass` by value and the only way to construct one is through `CapabilityEngine::check`, it is impossible to forget the check. The struct's fields are `pub(crate)` — only `solenoid-capabilities` can construct it. Reviewers must watch for any `pub fn new` or `From<...>` impls being added and reject them. A `#[deny(missing_docs)]` plus a doc comment on the struct that explicitly states "construction is private; do not add a public constructor" serves as a tripwire.
+The `CapabilityCheckPass` token is the load-bearing structural defense: because every syscall handler accepts a `CapabilityCheckPass` by value and the only way to construct one is through `CapabilityEngine::check`, it is impossible to forget the check. The struct's fields are `pub(crate)` — only `proxenos-capabilities` can construct it. Reviewers must watch for any `pub fn new` or `From<...>` impls being added and reject them. A `#[deny(missing_docs)]` plus a doc comment on the struct that explicitly states "construction is private; do not add a public constructor" serves as a tripwire.
 
 ## Data model
 
@@ -648,7 +648,7 @@ The `QueryAuditLogRequest` handler from Phase 1 is **modified** in Phase 2 to pe
 
 ### Milestone 2.1 — Crate skeleton and types (2 days)
 
-- Create `solenoid-capabilities` crate.
+- Create `proxenos-capabilities` crate.
 - Define `Capability`, `CapabilityGrant` (all variants for Phases 2–9), `CapabilityTemplate`, `CapabilityBinding`, `CheckContext`, `CapabilityCheckPass`, `CapabilityError`, `BindingKind`.
 - Implement `PathGlob`, `HostPattern`, `HttpMethodSet` with `is_subset_of`. Implement `pattern_is_subset` and `ns_is_subset` helpers.
 - Unit tests for each grant kind's attenuation logic (table-driven).
@@ -689,7 +689,7 @@ The `QueryAuditLogRequest` handler from Phase 1 is **modified** in Phase 2 to pe
 
 ### Milestone 2.5 — Template seeding (1 day)
 
-- Implement `solenoid-capabilities::seed::default_templates()` returning the Phase 2 template set.
+- Implement `proxenos-capabilities::seed::default_templates()` returning the Phase 2 template set.
 - Seeding runs idempotently at daemon startup: for each template in the seed list, check existence by `(role_id, grant_kind, sha256(grant_payload), binding_kind)` and insert if missing.
 - A daemon binary downgrade (running an older version against a database with newer templates) is harmless: the older daemon uses only the templates it understands.
 
@@ -712,7 +712,7 @@ The `QueryAuditLogRequest` handler from Phase 1 is **modified** in Phase 2 to pe
 - Extend `proto/ipc.proto` with the five new request types.
 - Wire the session handler to dispatch them to the engine, with capability checks where required (`IssueCapability` and `AttenuateCapability` require `CapabilityIssue`).
 - The `QueryAuditLogRequest` handler now performs a `SystemMetadata` capability check before returning entries.
-- Extend `solenoid-test-client` with `cap list`, `cap get`, `cap issue`, `cap attenuate`, `cap revoke` subcommands.
+- Extend `proxenos-test-client` with `cap list`, `cap get`, `cap issue`, `cap attenuate`, `cap revoke` subcommands.
 
 **Acceptance**: Test client can list its session's capabilities, issue a new capability (given `CapabilityIssue`), attenuate it, revoke it, and observe `capability.denied` errors when an operation's required grant isn't satisfied.
 
@@ -732,7 +732,7 @@ The `QueryAuditLogRequest` handler from Phase 1 is **modified** in Phase 2 to pe
 
 ### Milestone 2.9 — Documentation pass (1–2 days)
 
-- `crates/solenoid-capabilities/README.md` describing the engine, attenuation, the template seeding mechanism, and the `CapabilityCheckPass` structural defense.
+- `crates/proxenos-capabilities/README.md` describing the engine, attenuation, the template seeding mechanism, and the `CapabilityCheckPass` structural defense.
 - `docs/architecture/capabilities.md` covering the threat model, the lattice semantics, the relationship to hierarchical multi-model orchestration (planner attenuates → executor inherits), and the v2 policy-engine evolution path.
 - Doc comments on every public item.
 - A short note in the README warning reviewers to reject any PR that adds a public constructor or `From` impl for `CapabilityCheckPass`.
@@ -762,7 +762,7 @@ The `QueryAuditLogRequest` handler from Phase 1 is **modified** in Phase 2 to pe
 6. Every IPC operation in Phase 1+2 that requires authorization performs a capability check and is audited (no exceptions; the original Phase 1 `QueryAuditLog` is re-routed through `SystemMetadata`).
 7. Opening a session instantiates session-bound capabilities from templates; closing a session revokes them.
 8. The template seeding mechanism is idempotent and append-only across daemon versions.
-9. The `CapabilityCheckPass` token cannot be constructed from outside `solenoid-capabilities`; the `trybuild` test enforces this.
+9. The `CapabilityCheckPass` token cannot be constructed from outside `proxenos-capabilities`; the `trybuild` test enforces this.
 10. `cargo clippy --workspace --all-targets -- -D warnings` is clean.
 11. The multi-user schema test confirms capability isolation between users.
 

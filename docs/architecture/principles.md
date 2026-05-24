@@ -1,4 +1,4 @@
-# solenoid — Architecture & Design Principles
+# proxenos — Architecture & Design Principles
 
 > **Status:** Living document. Authoritative for the v1.0 / v2.0 platform and the v3+ agent-task evolution.
 > **Amendments applying to this doc (read in order):**
@@ -9,11 +9,11 @@
 > - [amendments/05-capability-framework-as-foundation.md](amendments/05-capability-framework-as-foundation.md) — capabilities as **Principle 16**; updates Principle 3 and Principle 7 framings; lifts the capability system to architectural keystone
 > - [amendments/06-platform-with-sandboxed-harnesses.md](amendments/06-platform-with-sandboxed-harnesses.md) — sandboxed harness execution as core to v1.0; **extends** Principle 17 with the sandbox commitment
 >
-> **Naming note:** Older content references `aios`; the project is now `solenoid`. References are equivalent. Crate names use `solenoid-*`.
+> **Naming note:** Older content references `aios`; the project is now `proxenos`. References are equivalent. Crate names use `proxenos-*`.
 
 ## What we're building
 
-Solenoid is a local AI platform that agentic harnesses run on. A daemon, kernel-mediated, runs on the user's machine. It provides a unified OpenAI-compatible inference endpoint, brokers credentials to external services so harnesses never see secret bytes, and optionally runs the harnesses themselves inside OS-enforced sandboxes. v1.0 ships single-machine, free, with no hosted infrastructure (see [decisions/0006-platform-with-sandboxed-harnesses.md](../decisions/0006-platform-with-sandboxed-harnesses.md)). v2.0 adds heterogeneous multi-machine fleets over a direct mesh, with paid tiers tied to mesh infrastructure costs. v3+ adds agent-task primitives — planner/leaf decomposition, trust labels, checkpoint/rewind, memory with attestation — built on the platform that v1.0 and v2.0 shipped, framed as continuous evolution rather than a separate track.
+Proxenos is a local AI platform that agentic harnesses run on. A daemon, kernel-mediated, runs on the user's machine. It provides a unified OpenAI-compatible inference endpoint, brokers credentials to external services so harnesses never see secret bytes, and optionally runs the harnesses themselves inside OS-enforced sandboxes. v1.0 ships single-machine, free, with no hosted infrastructure (see [decisions/0006-platform-with-sandboxed-harnesses.md](../decisions/0006-platform-with-sandboxed-harnesses.md)). v2.0 adds heterogeneous multi-machine fleets over a direct mesh, with paid tiers tied to mesh infrastructure costs. v3+ adds agent-task primitives — planner/leaf decomposition, trust labels, checkpoint/rewind, memory with attestation — built on the platform that v1.0 and v2.0 shipped, framed as continuous evolution rather than a separate track.
 
 The OS analogy that originally framed the project remains the long-term aspirational shape (see "What the OS analogy gives us — and where it stops" below); the v1.0 platform is the substrate the OS-shaped agent-task layer will be built on. The daemon plays the role of kernel — mediating access to resources, isolating failures, and providing the introspection surface that makes the whole thing reviewable.
 

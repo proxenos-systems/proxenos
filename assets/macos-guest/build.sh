@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Reproducibly build solenoid-macos-guest.tar.zst (kernel + initrd
+# Reproducibly build proxenos-macos-guest.tar.zst (kernel + initrd
 # + rootdisk) for the macOS AVF backend.
 #
-# Invoked by crates/solenoid-sandbox/build.rs at compile time on
+# Invoked by crates/proxenos-sandbox/build.rs at compile time on
 # macOS hosts.
 #
 # Inputs (env vars set by build.rs):
@@ -10,7 +10,7 @@
 #   WORKSPACE_DIR  -- workspace root
 #
 # Outputs:
-#   $OUT_DIR/solenoid-macos-guest.tar.zst   -- the embedded archive
+#   $OUT_DIR/proxenos-macos-guest.tar.zst   -- the embedded archive
 #
 # ## Pipeline
 #
@@ -24,7 +24,7 @@
 # matters more than parallelism). Only the final ~64MB cross
 # the boundary.
 #
-#   1. Cross-compile solenoid-agent-entrypoint to
+#   1. Cross-compile proxenos-agent-entrypoint to
 #      aarch64-unknown-linux-musl (rust-lld; no external
 #      cross-toolchain).
 #   2. Build both Containerfile stages: `rootfs` (production
@@ -74,7 +74,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DATE_EPOCH=1
 export SOURCE_DATE_EPOCH
 
-ARTIFACT="$OUT_DIR/solenoid-macos-guest.tar.zst"
+ARTIFACT="$OUT_DIR/proxenos-macos-guest.tar.zst"
 
 log() { echo "build-macos-guest: $*" >&2; }
 
@@ -96,9 +96,9 @@ fi
 log "container engine = $ENGINE"
 
 # ---- Per-build resources (cleaned up on exit) ----
-ROOTFS_TAG="solenoid-macos-guest-rootfs-$$"
-BUILDER_TAG="solenoid-macos-guest-builder-$$"
-VOLUME="solenoid-macos-guest-build-$$"
+ROOTFS_TAG="proxenos-macos-guest-rootfs-$$"
+BUILDER_TAG="proxenos-macos-guest-builder-$$"
+VOLUME="proxenos-macos-guest-build-$$"
 
 cleanup() {
     "$ENGINE" volume rm -f "$VOLUME" >/dev/null 2>&1 || true
@@ -113,19 +113,19 @@ trap cleanup EXIT
 # linker=rust-lld) isn't found from here. Set the linker
 # explicitly via env var instead.
 T_STEP=$(date +%s)
-log "[1/7] compiling solenoid-agent-entrypoint (aarch64-musl, release)"
+log "[1/7] compiling proxenos-agent-entrypoint (aarch64-musl, release)"
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
 RUSTFLAGS="-C target-feature=+crt-static" \
 cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
-    -p solenoid-agent-entrypoint \
+    -p proxenos-agent-entrypoint \
     --target aarch64-unknown-linux-musl \
     --release \
     --target-dir "$ENTRYPOINT_TARGET_DIR" \
     --quiet
 
-ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/aarch64-unknown-linux-musl/release/solenoid-agent-entrypoint"
+ENTRYPOINT_BIN="$ENTRYPOINT_TARGET_DIR/aarch64-unknown-linux-musl/release/proxenos-agent-entrypoint"
 if [[ ! -f "$ENTRYPOINT_BIN" ]]; then
     log "entrypoint binary missing at $ENTRYPOINT_BIN"
     exit 1
@@ -138,7 +138,7 @@ log "[2/7] building rootfs + builder images (linux/arm64)"
 BUILD_CONTEXT="$OUT_DIR/build-context"
 rm -rf "$BUILD_CONTEXT"
 mkdir -p "$BUILD_CONTEXT"
-cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/solenoid-agent-entrypoint"
+cp "$ENTRYPOINT_BIN" "$BUILD_CONTEXT/proxenos-agent-entrypoint"
 cp "$SCRIPT_DIR/Containerfile" "$BUILD_CONTEXT/Containerfile"
 
 "$ENGINE" build \
@@ -220,7 +220,7 @@ log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
         truncate -s '${DISK_KB}K' /work/stage/rootdisk.raw
         /usr/sbin/mkfs.ext4 \
             -F -q \
-            -L solenoid-rootfs \
+            -L proxenos-rootfs \
             -U clear \
             -E hash_seed=00000000-0000-0000-0000-000000000000 \
             -d /work/rootfs \

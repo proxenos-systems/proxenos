@@ -70,7 +70,7 @@ Phase 2 variants and their narrowing rules:
 | `MemoryRead/Write/Attest { namespace_prefix }` | Child prefix starts with parent + `/` boundary check (so `user/al` is **not** a parent of `user/alice`). |
 
 The trait `Attenuable` and its impl in
-`crates/solenoid-capabilities/src/grant.rs` are the canonical
+`crates/proxenos-capabilities/src/grant.rs` are the canonical
 statement. Cross-variant pairs are never comparable (`_ => false`).
 Both table-driven (`tests/attenuation_table.rs`) and proptest
 (`tests/attenuation_proptest.rs`) test suites cover every variant;
@@ -106,7 +106,7 @@ Templates are role-bound, parameter-free grants that the engine
 instantiates into concrete capabilities at session-open or task-
 creation time. They live in `capability_templates` (introduced by
 migration 0003). The Phase 2 default set is shipped in code via
-`solenoid_capabilities::seed::default_templates()` and seeded by
+`proxenos_capabilities::seed::default_templates()` and seeded by
 `CapabilityEngineImpl::seed_default_templates` during daemon boot.
 
 Seeding is idempotent. The collision check matches on
@@ -229,7 +229,7 @@ inherits SystemMetadata from the `owner` template, so existing
 callers see no behaviour change beyond an additional
 `capability.checked` audit per call.
 
-Wire error code mapping (in `solenoid-kernel/src/dispatch.rs`):
+Wire error code mapping (in `proxenos-kernel/src/dispatch.rs`):
 
 | Engine error                           | Wire code             |
 | -------------------------------------- | --------------------- |
@@ -283,21 +283,21 @@ variant is `#[non_exhaustive]` so the change is forward-compatible.
 
 ## Where to look
 
-- **Code**: `crates/solenoid-capabilities/`,
-  `crates/solenoid-kernel/src/dispatch.rs`,
-  `crates/solenoid-daemon/src/main.rs`.
-- **Schema**: `crates/solenoid-store/migrations/0003_capabilities.sql`.
+- **Code**: `crates/proxenos-capabilities/`,
+  `crates/proxenos-kernel/src/dispatch.rs`,
+  `crates/proxenos-daemon/src/main.rs`.
+- **Schema**: `crates/proxenos-store/migrations/0003_capabilities.sql`.
 - **Wire**: `proto/capabilities.proto`,
   `proto/ipc.proto` (tags 20–24),
   `proto/audit_events.proto` (capability.* payloads).
-- **Tests**: `crates/solenoid-capabilities/tests/`,
-  `crates/solenoid-daemon/tests/capabilities_e2e.rs`,
-  `crates/solenoid-kernel/tests/handshake.rs`.
+- **Tests**: `crates/proxenos-capabilities/tests/`,
+  `crates/proxenos-daemon/tests/capabilities_e2e.rs`,
+  `crates/proxenos-kernel/tests/handshake.rs`.
 - **PRDs**: `docs/foundation/phase-2-capability-system.md` (normative),
   `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md`
   (informs Phase 3+).
-- **Per-crate README**: `crates/solenoid-capabilities/README.md`.
+- **Per-crate README**: `crates/proxenos-capabilities/README.md`.
 
-[bindingkind]: ../../crates/solenoid-capabilities/src/lib.rs
-[capid]: ../../crates/solenoid-types/src/lib.rs
-[pass]: ../../crates/solenoid-capabilities/src/pass.rs
+[bindingkind]: ../../crates/proxenos-capabilities/src/lib.rs
+[capid]: ../../crates/proxenos-types/src/lib.rs
+[pass]: ../../crates/proxenos-capabilities/src/pass.rs

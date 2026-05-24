@@ -46,7 +46,7 @@ trait StorageBackend {
 ```
 
 Production daemons construct `KeyringBackend` (service name
-`"solenoid"`); tests use `MemoryBackend` behind the
+`"proxenos"`); tests use `MemoryBackend` behind the
 `test-memory-backend` feature.
 
 ## Secret hygiene
@@ -178,7 +178,7 @@ doctor passes:
 
 Backend-without-metadata orphans are *not* detectable from the
 metadata side because the `keyring` crate doesn't expose
-enumeration. The unique `"solenoid"` service name limits the
+enumeration. The unique `"proxenos"` service name limits the
 practical risk of cross-app collisions; if it becomes a concern,
 v2 can ship a platform-native sweep.
 
@@ -197,7 +197,7 @@ Phase 3 grows the audit registry from 9 to 16 kinds:
 
 Every kind has a matching `// AUDITED:` marker in
 `proto/audit_events.proto` and an `impl AuditPayload` in
-`solenoid-audit`. The `proto_audited_markers_match_registered_kinds`
+`proxenos-audit`. The `proto_audited_markers_match_registered_kinds`
 test enforces lockstep at compile time.
 
 ## Wire layer
@@ -241,9 +241,9 @@ What was validated:
 - Four-check acceptance gate (`fmt`, `clippy -D warnings`, `test`,
   `doc -D warnings`) all green: 243 unit/integration tests + 5
   ignored.
-- `solenoid-doctor probe` round-trips the ASCII probe sentinel
-  cleanly under both the `solenoid` and `solenoid-test` services.
-- `solenoid-daemon` boot sequence runs end-to-end (`audit chain
+- `proxenos-doctor probe` round-trips the ASCII probe sentinel
+  cleanly under both the `proxenos` and `proxenos-test` services.
+- `proxenos-daemon` boot sequence runs end-to-end (`audit chain
   verified` → `capability templates seeded` → `backend doctor probe
   ok` → `credential reconcile complete` → `ready`) and shuts down
   cleanly on SIGINT.
@@ -251,11 +251,11 @@ What was validated:
   - A bogus `DBUS_SESSION_BUS_ADDRESS` produces a clear
     `backend doctor probe failed; check that the keychain
     (macOS) or Secret Service (Linux/WSL) is reachable, or set
-    SOLENOID_SKIP_BACKEND_DOCTOR=1 if intentional` error with the
+    PROXENOS_SKIP_BACKEND_DOCTOR=1 if intentional` error with the
     underlying D-Bus connect failure in the cause chain. The
     daemon exits before reaching `ready`.
-  - `SOLENOID_SKIP_BACKEND_DOCTOR=1` is a working escape hatch:
-    the daemon logs `SOLENOID_SKIP_BACKEND_DOCTOR set; skipping
+  - `PROXENOS_SKIP_BACKEND_DOCTOR=1` is a working escape hatch:
+    the daemon logs `PROXENOS_SKIP_BACKEND_DOCTOR set; skipping
     backend probe` at WARN level, skips the probe, runs
     reconciliation, and reaches `ready`.
 
@@ -278,7 +278,7 @@ For Phase 3 v1, the documented credential kinds (`api_key`,
 `generic`) are ASCII or base64 in normal use, so this limitation is
 not user-impacting in v1. The
 `binary_round_trip_handles_non_utf8_bytes` smoke test in
-`crates/solenoid-credentials/tests/keyring_smoke.rs` now probes
+`crates/proxenos-credentials/tests/keyring_smoke.rs` now probes
 binary-safety with a single `0xFF` byte at the start and skips its
 full-range assertion (with an `eprintln!` notice) when the backend
 isn't binary-safe.
@@ -311,9 +311,9 @@ What was validated on both paths:
 - Four-check acceptance gate (`fmt`, `clippy -D warnings`, `test`,
   `doc -D warnings`) green: 243 unit/integration tests + 5
   ignored.
-- `solenoid-doctor probe` round-trips cleanly under both the
-  `solenoid` and `solenoid-test` services.
-- `solenoid-daemon` boot sequence runs end-to-end (`audit chain
+- `proxenos-doctor probe` round-trips cleanly under both the
+  `proxenos` and `proxenos-test` services.
+- `proxenos-daemon` boot sequence runs end-to-end (`audit chain
   verified` → `capability templates seeded` → `backend doctor
   probe ok` → `credential reconcile complete` → `ready`) and
   shuts down cleanly on SIGINT.
@@ -340,7 +340,7 @@ gnome-keyring-daemon --start --components=secrets,pkcs11,ssh
 
 `--unlock` alone creates `~/.local/share/keyrings/login.keyring`
 on disk with the chosen password but does not register the `login`
-collection on D-Bus. Running `solenoid-doctor probe` against that
+collection on D-Bus. Running `proxenos-doctor probe` against that
 state fails with `Object does not exist at path
 "/org/freedesktop/secrets/collection/login"`. The `--start`
 invocation is what surfaces the collection on the session bus.
@@ -453,7 +453,7 @@ Per the orchestration addendum, Phase 3 makes these structural
 commitments to keep later phases additive:
 
 - `CredentialKind` is `#[non_exhaustive]` — code outside the
-  `solenoid-credentials` crate must not match exhaustively on it.
+  `proxenos-credentials` crate must not match exhaustively on it.
   Future variants (cloud-provider key pairs, GPG keys, etc.) extend
   the enum without breaking downstream consumers.
 - `Kernel` carries `Arc<dyn Broker>` from milestone 3.8 onward,

@@ -9,7 +9,7 @@ Amendment 04 introduced the harness-neutral platform commitment as Principle 17 
 
 ## Principle 17 (extended) — Harness-neutral platform with sandboxed execution
 
-Solenoid does not implement an agent loop, does not maintain conversational context for end users, does not render chat UI, does not orchestrate tool use, does not present prompts to users. Those are the responsibilities of agentic harnesses (Claude Code, OpenCode, Open WebUI, Pi, Cursor, Aider, Continue, and others). Solenoid provides:
+Proxenos does not implement an agent loop, does not maintain conversational context for end users, does not render chat UI, does not orchestrate tool use, does not present prompts to users. Those are the responsibilities of agentic harnesses (Claude Code, OpenCode, Open WebUI, Pi, Cursor, Aider, Continue, and others). Proxenos provides:
 
 1. **A unified OpenAI-compatible inference endpoint** the harness configures as its model provider.
 2. **Brokered credentials** the harness requests via opaque handles, never possessing the secret bytes.
@@ -57,11 +57,11 @@ The structural commitments:
 
 ## Cross-references
 
-- `solenoid-sandbox` crate (~10,279 LOC, native Linux + macOS AVF backends shipped)
-- `crates/solenoid-sandbox/src/spec.rs` — `SandboxSpec`, `NetworkingMode`, `Mount`, `EnvValue`
-- `crates/solenoid-sandbox/src/backend/native_linux.rs` — libcontainer-driven Linux backend
-- `crates/solenoid-sandbox/src/backend/native_macos_vm.rs` — Apple Virtualization Framework backend
-- `crates/solenoid-credentials/src/broker.rs::use_handle_from_sandbox` — credential-injection path from sandbox
+- `proxenos-sandbox` crate (~10,279 LOC, native Linux + macOS AVF backends shipped)
+- `crates/proxenos-sandbox/src/spec.rs` — `SandboxSpec`, `NetworkingMode`, `Mount`, `EnvValue`
+- `crates/proxenos-sandbox/src/backend/native_linux.rs` — libcontainer-driven Linux backend
+- `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` — Apple Virtualization Framework backend
+- `crates/proxenos-credentials/src/broker.rs::use_handle_from_sandbox` — credential-injection path from sandbox
 - `assets/base-image/Containerfile` — Linux base image
 - `assets/macos-guest/Containerfile` — macOS AVF guest image
 - v1.0/phase-3-harness-recipes (forthcoming PRD)
