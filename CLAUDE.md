@@ -209,7 +209,16 @@ entries, and new documentation use the names above.
     `rpm-ostree`'s reboot)
   - Fedora: `dnf install protobuf-compiler`
   - Debian / Ubuntu: `apt install protobuf-compiler`
-- `cargo build --workspace` should pass with zero further setup.
+- **System Z3** (`libz3`) for `proxenos-prover`, which links the system
+  solver (the `z3` crate's `bundled` feature is deliberately *not*
+  enabled). This is a considered exception to "zero further setup",
+  parallel to `protoc`:
+  - macOS: `brew install z3`
+  - Fedora Atomic / Aurora: `brew install z3`
+  - Fedora: `dnf install z3-devel`
+  - Debian / Ubuntu: `apt install libz3-dev`
+- `cargo build --workspace` should pass with the two system packages
+  above (`protoc`, `libz3`) and no further setup.
 
 ## Acceptance gate
 

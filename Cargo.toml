@@ -40,6 +40,14 @@ sha2 = "0.10"
 async-trait = "0.1"
 base64 = "0.22"
 proptest = "1"
+# proxenos-prover (Integration Brief, Work Item B): high-level bindings
+# for the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature
+# is deliberately NOT enabled — see crates/proxenos-prover/README.md and
+# the "Prerequisites" section of CLAUDE.md). This is a deliberate
+# exception to the "zero further setup" build rule, documented alongside
+# the existing `protoc` requirement: `brew install z3` /
+# `apt install libz3-dev` / `dnf install z3-devel`.
+z3 = "0.20"
 keyring = { version = "3", default-features = false, features = ["apple-native", "sync-secret-service", "crypto-rust"] }
 zeroize = { version = "1", features = ["derive", "zeroize_derive"] }
 rpassword = "7"

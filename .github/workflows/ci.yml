@@ -19,15 +19,17 @@ jobs:
           # for this target, build.rs panics at line 112.
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
-      - name: Install protoc + libseccomp-dev + libdbus-1-dev
+      - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
         # libseccomp-dev provides the shared object the daemon
         # links against (4.4b enabled the libseccomp feature on
         # libcontainer; without it the daemon binary won't run).
         # libdbus-1-dev is required by libdbus-sys, transitively
         # pulled in via secret-service -> keyring for the Linux
         # credential backend (proxenos-credentials Phase 3).
+        # libz3-dev provides the system Z3 that proxenos-prover links
+        # (the z3 crate's `bundled` feature is intentionally off).
         # pkg-config is needed for both link probes.
-        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler libseccomp-dev libdbus-1-dev libz3-dev pkg-config
       - name: Allow unprivileged user namespaces
         # Ubuntu 24.04 ships
         # kernel.apparmor_restrict_unprivileged_userns=1 which
@@ -54,8 +56,11 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install protoc
-        run: brew install protobuf
+      - name: Install protoc + z3
+        # z3 provides the system libz3 that proxenos-prover links
+        # against (the z3 crate's `bundled` feature is intentionally
+        # off).
+        run: brew install protobuf z3
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy

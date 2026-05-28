@@ -1,0 +1,17 @@
+[package]
+name = "proxenos-prover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+repository.workspace = true
+
+[dependencies]
+proxenos-capabilities.workspace = true
+proxenos-types.workspace = true
+# Links the SYSTEM libz3 (no `bundled` feature). System z3 is a build
+# prerequisite for this crate — see README.md and CLAUDE.md.
+z3.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

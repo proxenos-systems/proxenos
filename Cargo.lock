@@ -2361,6 +2361,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-prover"
+version = "0.0.3"
+dependencies = [
+ "proptest",
+ "proxenos-capabilities",
+ "proxenos-types",
+ "z3",
+]
+
+[[package]]
 name = "proxenos-sandbox"
 version = "0.0.3"
 dependencies = [
@@ -4164,6 +4174,25 @@ dependencies = [
  "quote",
  "syn",
  "synstructure",
+]
+
+[[package]]
+name = "z3"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9fc44c9d6bb9fe84c03dfff211cf4c9c8cfefa2de8b803facf7305067d21a23"
+dependencies = [
+ "log",
+ "z3-sys",
+]
+
+[[package]]
+name = "z3-sys"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c18b0a91a13522d21b3414847667de2b2056a721a3edcb5b6ee6858352d58db4"
+dependencies = [
+ "pkg-config",
 ]
 
 [[package]]
