@@ -15,6 +15,7 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0001 | `oci-spec-env-zeroization` | Minor | Not blocking any release; addressed by v1.0/prelim-housekeeping if Claude Code can land it cleanly |
 | 0002 | `secret-double-copy-dispatch` | Trivial | Not blocking any release; optionally bundled with v1.0/prelim-housekeeping |
 | 0003 | `vsock-kernel-precompile` | Optimization | Not blocking any release; only worth doing if guest image is being rebuilt for other reasons |
+| 0004 | `audit-sequence-reservation` | Optimization | Not blocking; implement with the v1.0 network-policy / egress-proxy work. The fail-closed deny contract it carried landed early (commit `19f7508`) |
 
 ## When to add a note here
 
