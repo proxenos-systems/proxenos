@@ -327,32 +327,32 @@ impl CapabilityEngine for CapabilityEngineImpl {
         let cap = match self.store.get_capability(id).await? {
             Some(c) => c,
             None => {
-                self.emit_denied(id, &required_kind, "not_found", &context, false)
-                    .await?;
+                self.emit_denied_fail_closed(id, &required_kind, "not_found", &context, false)
+                    .await;
                 return Err(CapabilityError::NotFound);
             }
         };
 
         if cap.revoked_at.is_some() {
-            self.emit_denied(id, &required_kind, "revoked", &context, true)
-                .await?;
+            self.emit_denied_fail_closed(id, &required_kind, "revoked", &context, true)
+                .await;
             return Err(CapabilityError::Revoked);
         }
         if let Some(exp) = cap.expires_at {
             if exp <= OffsetDateTime::now_utc() {
-                self.emit_denied(id, &required_kind, "expired", &context, true)
-                    .await?;
+                self.emit_denied_fail_closed(id, &required_kind, "expired", &context, true)
+                    .await;
                 return Err(CapabilityError::Expired);
             }
         }
         if let Err(reason) = check_binding(&cap, &context) {
-            self.emit_denied(id, &required_kind, reason, &context, true)
-                .await?;
+            self.emit_denied_fail_closed(id, &required_kind, reason, &context, true)
+                .await;
             return Err(CapabilityError::BindingMismatch);
         }
         if !required.is_at_most_as_permissive_as(&cap.grant) {
-            self.emit_denied(id, &required_kind, "grant_exceeded", &context, true)
-                .await?;
+            self.emit_denied_fail_closed(id, &required_kind, "grant_exceeded", &context, true)
+                .await;
             return Err(CapabilityError::GrantExceeded);
         }
 
@@ -570,6 +570,39 @@ impl CapabilityEngineImpl {
             ))
             .await?;
         Ok(())
+    }
+
+    /// Emit a `capability.denied` event, failing **closed**: if the audit
+    /// append itself fails we log loudly but do NOT propagate the audit
+    /// error, so the caller still returns the substantive denial.
+    ///
+    /// Letting an audit-write failure escape from a deny path (the old
+    /// `emit_denied(...).await?`) collapsed the denial into
+    /// `CapabilityError::AuditWrite`, which the dispatch layer maps to the
+    /// retryable wire code `internal` — a caller could then retry past a
+    /// deny it was never told about. The decision must survive even when
+    /// we cannot record it. The lost audit *record* is surfaced via the
+    /// error log; a structured health-degraded alarm is deferred (see
+    /// `docs/future/0004-audit-sequence-reservation.md`).
+    async fn emit_denied_fail_closed(
+        &self,
+        id: CapabilityId,
+        required_kind: &str,
+        reason: &str,
+        context: &CheckContext,
+        capability_existed: bool,
+    ) {
+        if let Err(audit_err) = self
+            .emit_denied(id, required_kind, reason, context, capability_existed)
+            .await
+        {
+            tracing::error!(
+                error = %audit_err,
+                capability_id = %id.0,
+                reason,
+                "audit append FAILED during capability denial — failing closed, deny record lost"
+            );
+        }
     }
 }
 

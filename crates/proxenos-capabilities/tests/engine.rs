@@ -5,7 +5,9 @@
 //! Verifies the full lifecycle (issue / attenuate / revoke / check),
 //! every error path, and that the audit chain is intact afterwards.
 
-use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
+use proxenos_audit::{
+    AuditEntry, AuditError, AuditEvent, AuditLog, AuditQuery, ChainVerification, SqliteAuditLog,
+};
 use proxenos_capabilities::engine::{CapabilityEngine, CapabilityEngineImpl};
 use proxenos_capabilities::{
     CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext, PathGlob,
@@ -14,6 +16,7 @@ use proxenos_store::Store;
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -563,4 +566,89 @@ async fn list_for_task_filters_correctly() {
     let task_caps = engine.list_for_task(task).await.unwrap();
     assert_eq!(task_caps.len(), 1);
     assert_eq!(task_caps[0].label, "task-bound");
+}
+
+// =============================================================================
+// fail-closed deny contract (Integration Brief, Work Item A)
+// =============================================================================
+
+/// Audit decorator that injects an `append` failure on demand. Wraps a real
+/// audit log; while `fail` is set, `append` returns an error instead of
+/// delegating, simulating a wedged disk / closed pool. `query` and
+/// `verify_chain` always delegate so test setup (issue/revoke) works with
+/// the fault disarmed.
+struct FaultInjectingAuditLog {
+    inner: Arc<dyn AuditLog>,
+    fail: Arc<AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl AuditLog for FaultInjectingAuditLog {
+    async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(AuditError::Storage(sqlx::Error::PoolClosed));
+        }
+        self.inner.append(event).await
+    }
+
+    async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError> {
+        self.inner.query(filter).await
+    }
+
+    async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError> {
+        self.inner.verify_chain(fast).await
+    }
+}
+
+/// A denial whose audit append fails must STILL surface as a denial — never
+/// as a retryable audit-transport error a caller could retry past. Before the
+/// fail-closed fix in `check`, the deny path's `emit_denied(...).await?`
+/// collapsed an audit-write failure into `CapabilityError::AuditWrite`
+/// (→ wire `internal`, retryable), losing the denial. This pins the contract:
+/// with the audit log wedged, checking a revoked capability returns
+/// `Revoked`, not `AuditWrite`.
+#[tokio::test]
+async fn denial_fails_closed_when_audit_append_fails() {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let (user, session) = seed_user_session(store.pool()).await;
+
+    let inner =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    let fail = Arc::new(AtomicBool::new(false));
+    let audit = Arc::new(FaultInjectingAuditLog {
+        inner,
+        fail: fail.clone(),
+    }) as Arc<dyn AuditLog>;
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), audit);
+
+    // Set up a revoked capability while the audit log is healthy.
+    let cap = engine
+        .issue(
+            CapabilityGrant::SystemMetadata,
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "fail-closed".into(),
+        )
+        .await
+        .unwrap();
+    engine.revoke(cap.id, "test".into(), session).await.unwrap();
+
+    // Wedge the audit log: the deny path's `append` now fails.
+    fail.store(true, Ordering::SeqCst);
+
+    let result = engine
+        .check(
+            cap.id,
+            &CapabilityGrant::SystemMetadata,
+            ctx_from_session(session),
+        )
+        .await;
+
+    assert!(
+        matches!(result, Err(CapabilityError::Revoked)),
+        "denial must fail closed even when the audit append fails; got {result:?}"
+    );
 }
