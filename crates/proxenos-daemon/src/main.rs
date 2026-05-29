@@ -212,9 +212,29 @@ async fn main() -> anyhow::Result<()> {
         use proxenos_sandbox::backend::NativeLinuxBackend;
         use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
         use proxenos_sandbox::base_image::rootfs_path;
+        use proxenos_sandbox::egress::EgressProxy;
 
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
+
+        // Egress proxy (v1.0/phase-3 N.4). Construct over the shared
+        // capability engine + audit log and the SAME Attribution the
+        // backend uses, so peer-PID attribution on the egress socket
+        // resolves to the originating sandbox. Bind before the backend
+        // so create() registers policies into a live proxy. The
+        // accept-loop JoinHandle is detached on drop — tokio keeps the
+        // task running for the daemon's lifetime.
+        let egress_socket_path = state_dir.join("egress.sock");
+        let egress = Arc::new(EgressProxy::new(
+            capabilities.clone(),
+            audit.clone(),
+            attribution.clone(),
+        ));
+        egress
+            .bind_uds(&egress_socket_path)
+            .await
+            .context("bind egress proxy socket")?;
+
         let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
             state_dir: state_dir.clone(),
             rootfs_path: rootfs_path(&state_dir),
@@ -225,6 +245,8 @@ async fn main() -> anyhow::Result<()> {
             audit: audit.clone(),
             attribution,
             broker: broker.clone(),
+            egress: Some(egress),
+            egress_socket_path: Some(egress_socket_path),
         }));
         let report = backend
             .reconcile_at_startup()

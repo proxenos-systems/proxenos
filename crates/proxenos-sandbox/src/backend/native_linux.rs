@@ -20,11 +20,12 @@ use crate::backend::control_channel::{ActiveExec, LiveControlChannel};
 use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext};
+use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvValue, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -141,6 +142,16 @@ pub struct NativeLinuxBackendDeps {
     /// Credential broker. Used by 4.4c's credential injection
     /// path; held now so the wiring is in place.
     pub broker: Arc<dyn Broker>,
+    /// Daemon-side egress proxy (v1.0/phase-3 N.4). `Some` registers
+    /// each `DnsAllowList` sandbox's policy at create and unregisters
+    /// it at destroy; `None` disables egress (non-egress builds,
+    /// tests). Shares the same [`Attribution`] instance as this
+    /// backend so peer-PID attribution on the egress socket resolves.
+    pub egress: Option<Arc<EgressProxy>>,
+    /// Host path the egress proxy is bound to, bind-mounted into
+    /// `DnsAllowList` sandboxes at `/run/proxenos/egress.sock`. Should
+    /// be `Some` iff `egress` is `Some`.
+    pub egress_socket_path: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -168,6 +179,8 @@ pub struct NativeLinuxBackend {
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
     broker: Arc<dyn Broker>,
+    egress: Option<Arc<EgressProxy>>,
+    egress_socket_path: Option<PathBuf>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// Pending-nonce table: `create()` populates an entry here
     /// before libcontainer's start; `accept_control_handshake`
@@ -222,6 +235,8 @@ impl NativeLinuxBackend {
             audit: deps.audit,
             attribution: deps.attribution,
             broker: deps.broker,
+            egress: deps.egress,
+            egress_socket_path: deps.egress_socket_path,
             active: Arc::new(RwLock::new(HashMap::new())),
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
             pending_credentials: Arc::new(RwLock::new(HashMap::new())),
@@ -338,6 +353,7 @@ impl NativeLinuxBackend {
                 bundle_path: &bundle_path,
                 daemon_socket_path: &self.daemon_socket_path,
                 nonce_hex: &nonce_hex,
+                egress_socket_path: self.egress_socket_path.as_deref(),
             },
             &env_resolved,
         )?;
@@ -483,6 +499,36 @@ impl NativeLinuxBackend {
             gate: gate.clone(),
         };
         self.active.write().await.insert(sandbox_id, active);
+
+        // Register the sandbox's egress policy with the proxy
+        // (v1.0/phase-3 N.4) so the proxy resolves it per connection.
+        // Only `DnsAllowList` carries a policy. The `sandboxes` row
+        // inserted above satisfies the `audit_entries.actor_sandbox` FK
+        // that connection-time `network.*` audits depend on.
+        //
+        // NOTE: the authorizing capability registered here is the
+        // sandbox-create capability (`pass`). The proxy's per-connection
+        // re-check validates it as a `NetworkPolicy` grant — which a
+        // SandboxLifecycle-kind capability is not — so until N.7 threads
+        // a real `NetworkPolicy` capability into create (and persists it
+        // in `sandboxes.network_policy_capability_id` per migration
+        // 0003), the egress path is plumbed but per-connection checks
+        // fail closed. N.4 lands the mount/env/relay/registration; N.7
+        // lands the capability gating, the create-RPC, and the live
+        // traffic E2E.
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
+            (&self.egress, &spec.networking)
+        {
+            egress
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    pass.capability_id(),
+                    by_session,
+                    None,
+                )
+                .await;
+        }
 
         // Supervisor task.
         supervisor_task::spawn(SupervisorContext {
@@ -835,6 +881,18 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        // Unregister the egress policy up front (idempotent) so it
+        // happens even when the supervisor already reaped the `active`
+        // entry on an unobserved exit and we early-return below. Keeps
+        // the proxy's in-memory registry from leaking a dead sandbox's
+        // policy. (The unobserved-exit path itself does not yet
+        // unregister — harmless, since attribution drops the dead pid's
+        // connections; a follow-up may thread egress into the
+        // supervisor for parity with `attribution.unregister_pid`.)
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+
         let active = match self.active.write().await.remove(&sandbox_id) {
             Some(a) => a,
             None => {

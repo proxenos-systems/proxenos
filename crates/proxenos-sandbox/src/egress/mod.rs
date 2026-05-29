@@ -124,6 +124,13 @@ impl EgressProxy {
         self.registry.unregister(sandbox_id).await;
     }
 
+    /// Whether `sandbox_id` currently has a registered egress policy.
+    /// For diagnostics and tests (the create/destroy paths register
+    /// and unregister; this lets a caller confirm the lifecycle).
+    pub async fn is_registered(&self, sandbox_id: SandboxId) -> bool {
+        self.registry.get(sandbox_id).await.is_some()
+    }
+
     /// Bind the Linux UDS listener at `path` and spawn the accept loop.
     ///
     /// The socket is created `0600` (owner-only). Each accepted

@@ -157,7 +157,8 @@ impl SandboxStore {
     }
 
     /// Native-macOS analog of [`Self::list_active_native`]. Used by
-    /// [`crate::backend::native_macos_vm::NativeMacOsVmBackend::reconcile_at_startup`]
+    /// `NativeMacOsVmBackend::reconcile_at_startup` (macOS-only; not an
+    /// intra-doc link because that backend is `cfg`-gated off on Linux)
     /// to enumerate any `terminated_at IS NULL` rows surviving from a
     /// previous daemon process. AVF VMs don't survive daemon
     /// restart, so every row this query returns is, by definition,

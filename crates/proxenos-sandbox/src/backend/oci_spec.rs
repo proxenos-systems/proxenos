@@ -30,6 +30,19 @@ use proxenos_types::SandboxId;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// In-sandbox address the entrypoint's egress relay binds, and the
+/// value the harness's `http(s)_proxy` env vars point at. Loopback
+/// inside the sandbox's network namespace (which has only `lo` and no
+/// route off-box); `127.0.0.2` avoids colliding with a harness's own
+/// `127.0.0.1:3128`. Mirrors the macOS guest shim convention
+/// (`docs/prds/v1.0/phase-3-design-notes.md` §4).
+const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
+
+/// Canonical in-sandbox path the daemon's egress proxy socket is
+/// bind-mounted to (parallel to the daemon socket at
+/// `/run/proxenos/daemon.sock`). The in-sandbox relay dials this.
+const EGRESS_SOCKET_GUEST_PATH: &str = "/run/proxenos/egress.sock";
+
 /// Per-sandbox parameters [`build_spec`] doesn't read from the
 /// public [`SandboxSpec`].
 #[derive(Debug, Clone)]
@@ -59,6 +72,13 @@ pub struct BuildContext<'a> {
     /// in `process.env`. The entrypoint reads this on
     /// `--daemon` startup; 4.4c-1 verifies it during the handshake.
     pub nonce_hex: &'a str,
+    /// Host path to the daemon's egress-proxy Unix socket, bind-mounted
+    /// into the sandbox at `/run/proxenos/egress.sock` for
+    /// `DnsAllowList` networking (v1.0/phase-3 N.4). `None` when no
+    /// egress proxy is wired (tests, non-egress builds); a
+    /// `DnsAllowList` sandbox built with `None` gets no egress path
+    /// (fail-closed).
+    pub egress_socket_path: Option<&'a Path>,
 }
 
 /// Build the OCI runtime [`Spec`] for a native-Linux sandbox.
@@ -95,9 +115,26 @@ pub fn build_spec(
         join_paths_colon(&rw_paths)
     ));
 
+    // Egress proxy env (v1.0/phase-3 N.4): for `DnsAllowList`, point
+    // the harness's HTTP clients at the in-sandbox relay the entrypoint
+    // starts on `PROXENOS_EGRESS_PROXY`, which forwards to the
+    // bind-mounted daemon egress socket. Gated on the egress socket
+    // being wired so env and the bind-mount (below) land together; a
+    // DnsAllowList sandbox built without a wired proxy gets no egress
+    // path (fail-closed).
+    if matches!(spec.networking, NetworkingMode::DnsAllowList(_))
+        && ctx.egress_socket_path.is_some()
+    {
+        env_with_landlock.push(format!("PROXENOS_EGRESS_PROXY={EGRESS_RELAY_ADDR}"));
+        let proxy_url = format!("http://{EGRESS_RELAY_ADDR}");
+        for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+            env_with_landlock.push(format!("{key}={proxy_url}"));
+        }
+    }
+
     let process = build_process(spec, &ctx, &env_with_landlock)?;
     let root = build_root(ctx.rootfs_path)?;
-    let mounts = build_mounts(spec, ctx.daemon_socket_path)?;
+    let mounts = build_mounts(spec, ctx.daemon_socket_path, ctx.egress_socket_path)?;
     let linux = build_linux(spec, &ctx)?;
 
     SpecBuilder::default()
@@ -193,6 +230,7 @@ fn build_root(rootfs: &Path) -> Result<Root, SandboxError> {
 fn build_mounts(
     spec: &SandboxSpec,
     daemon_socket_path: &Path,
+    egress_socket_path: Option<&Path>,
 ) -> Result<Vec<OciMount>, SandboxError> {
     let mut mounts: Vec<OciMount> = vec![
         simple_mount("/proc", "proc", "proc", &["nosuid", "noexec", "nodev"])?,
@@ -224,6 +262,30 @@ fn build_mounts(
 
     for m in &spec.mounts {
         mounts.push(translate_mount(m, daemon_socket_path)?);
+    }
+
+    // Egress proxy socket bind-mount for DnsAllowList (v1.0/phase-3
+    // N.4). Mirrors the `DaemonSocket` arm in `translate_mount`; the
+    // `/run/proxenos` tmpfs created above is the parent. Gated on the
+    // egress path being wired so env (`PROXENOS_EGRESS_PROXY`, set in
+    // `build_spec`) and this mount land together.
+    if matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+        if let Some(egress) = egress_socket_path {
+            mounts.push(
+                MountBuilder::default()
+                    .destination(PathBuf::from(EGRESS_SOCKET_GUEST_PATH))
+                    .source(egress.to_path_buf())
+                    .typ("bind".to_string())
+                    .options(
+                        ["bind", "rprivate", "rw"]
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect::<Vec<_>>(),
+                    )
+                    .build()
+                    .map_err(|e| SandboxError::Backend(format!("egress socket bind-mount: {e}")))?,
+            );
+        }
     }
 
     Ok(mounts)
@@ -456,6 +518,7 @@ fn join_paths_colon(paths: &[PathBuf]) -> String {
 mod tests {
     use super::*;
     use crate::spec::{ResourceLimits, SandboxKindRequest, WasiFeatures};
+    use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
     use std::time::Duration;
     use uuid::Uuid;
 
@@ -487,6 +550,15 @@ mod tests {
     }
 
     fn fixture_ctx<'a>(rootfs: &'a Path, bundle: &'a Path, nonce: &'a str) -> BuildContext<'a> {
+        fixture_ctx_egress(rootfs, bundle, nonce, None)
+    }
+
+    fn fixture_ctx_egress<'a>(
+        rootfs: &'a Path,
+        bundle: &'a Path,
+        nonce: &'a str,
+        egress_socket_path: Option<&'a Path>,
+    ) -> BuildContext<'a> {
         BuildContext {
             sandbox_id: SandboxId(Uuid::nil()),
             host_uid: 1000,
@@ -495,6 +567,7 @@ mod tests {
             bundle_path: bundle,
             daemon_socket_path: Path::new("/var/run/proxenos-test.sock"),
             nonce_hex: nonce,
+            egress_socket_path,
         }
     }
 
@@ -621,5 +694,106 @@ mod tests {
             .find(|e| e.starts_with("PROXENOS_LANDLOCK_RW_PATHS="))
             .expect("RW_PATHS env present");
         assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=");
+    }
+
+    // -- v1.0/phase-3 N.4: egress mount + proxy-env injection --
+
+    fn dns_allow_list_mode() -> NetworkingMode {
+        NetworkingMode::DnsAllowList(
+            NetworkPolicy::new(
+                vec![
+                    AllowedDestination::new(
+                        DnsHostPattern::parse("api.github.com").unwrap(),
+                        vec![],
+                        vec![Protocol::Https],
+                    )
+                    .unwrap(),
+                ],
+                false,
+                false,
+                None,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn env_has(oci: &Spec, needle: &str) -> bool {
+        oci.process()
+            .as_ref()
+            .and_then(|p| p.env().as_ref())
+            .map(|env| env.iter().any(|e| e == needle))
+            .unwrap_or(false)
+    }
+
+    fn has_mount(oci: &Spec, dest: &str) -> bool {
+        oci.mounts()
+            .as_ref()
+            .map(|ms| ms.iter().any(|m| m.destination().to_str() == Some(dest)))
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn dns_allow_list_with_egress_injects_mount_and_proxy_env() {
+        let mut spec = fixture_spec();
+        spec.networking = dns_allow_list_mode();
+        let egress = Path::new("/run/proxenos-host/egress.sock");
+        let oci = build_spec(
+            &spec,
+            fixture_ctx_egress(
+                Path::new("/x"),
+                Path::new("/y"),
+                &"0".repeat(64),
+                Some(egress),
+            ),
+            &[],
+        )
+        .unwrap();
+        assert!(
+            has_mount(&oci, "/run/proxenos/egress.sock"),
+            "egress socket bind-mount missing"
+        );
+        assert!(env_has(&oci, "PROXENOS_EGRESS_PROXY=127.0.0.2:3128"));
+        assert!(env_has(&oci, "http_proxy=http://127.0.0.2:3128"));
+        assert!(env_has(&oci, "https_proxy=http://127.0.0.2:3128"));
+        assert!(env_has(&oci, "HTTP_PROXY=http://127.0.0.2:3128"));
+        assert!(env_has(&oci, "HTTPS_PROXY=http://127.0.0.2:3128"));
+    }
+
+    #[test]
+    fn dns_allow_list_without_wired_egress_injects_nothing() {
+        // No egress socket wired (None) -> fail-closed: neither the
+        // bind-mount nor the proxy env is injected.
+        let mut spec = fixture_spec();
+        spec.networking = dns_allow_list_mode();
+        let oci = build_spec(
+            &spec,
+            fixture_ctx_egress(Path::new("/x"), Path::new("/y"), &"0".repeat(64), None),
+            &[],
+        )
+        .unwrap();
+        assert!(!has_mount(&oci, "/run/proxenos/egress.sock"));
+        assert!(!env_has(&oci, "PROXENOS_EGRESS_PROXY=127.0.0.2:3128"));
+    }
+
+    #[test]
+    fn non_dns_modes_never_inject_egress() {
+        let egress = Path::new("/run/proxenos-host/egress.sock");
+        for mode in [NetworkingMode::None, NetworkingMode::DaemonOnly] {
+            let mut spec = fixture_spec();
+            spec.networking = mode;
+            let oci = build_spec(
+                &spec,
+                fixture_ctx_egress(
+                    Path::new("/x"),
+                    Path::new("/y"),
+                    &"0".repeat(64),
+                    Some(egress),
+                ),
+                &[],
+            )
+            .unwrap();
+            assert!(!has_mount(&oci, "/run/proxenos/egress.sock"));
+            assert!(!env_has(&oci, "PROXENOS_EGRESS_PROXY=127.0.0.2:3128"));
+        }
     }
 }

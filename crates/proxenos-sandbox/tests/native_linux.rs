@@ -23,7 +23,8 @@
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+    AllowedDestination, CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+    CheckContext, DnsHostPattern, NetworkPolicy, Protocol,
 };
 use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
@@ -33,6 +34,7 @@ use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeLinuxBackend;
 use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
+use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::spec::{
     EnvEntry, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
@@ -118,9 +120,22 @@ struct Harness {
     capabilities: Arc<dyn CapabilityEngine>,
     broker: Arc<proxenos_credentials::BrokerImpl>,
     backend: Arc<NativeLinuxBackend>,
+    egress: Option<Arc<EgressProxy>>,
 }
 
 async fn build_harness() -> Option<Harness> {
+    build_harness_inner(false).await
+}
+
+/// Like [`build_harness`] but wires a live [`EgressProxy`] that shares
+/// the backend's [`Attribution`], so a `DnsAllowList` sandbox's policy
+/// is registered at create and unregistered at destroy (v1.0/phase-3
+/// N.4).
+async fn build_egress_harness() -> Option<Harness> {
+    build_harness_inner(true).await
+}
+
+async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
     let tarball = locate_rootfs_tarball()?;
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
@@ -149,6 +164,22 @@ async fn build_harness() -> Option<Harness> {
 
     let sandbox_store = Arc::new(SandboxStore::new(pool));
     let attribution = Arc::new(Attribution::new());
+
+    // Optionally wire a live egress proxy sharing `attribution` so the
+    // backend's create/destroy register/unregister the sandbox policy.
+    let (egress, egress_socket_path) = if with_egress {
+        let path = state_dir.join("egress.sock");
+        let proxy = Arc::new(EgressProxy::new(
+            capabilities.clone(),
+            audit.clone(),
+            attribution.clone(),
+        ));
+        proxy.bind_uds(&path).await.unwrap();
+        (Some(proxy), Some(path))
+    } else {
+        (None, None)
+    };
+
     let host_uid = rustix::process::getuid().as_raw();
     let host_gid = rustix::process::getgid().as_raw();
     // The integration tests don't actually run the entrypoint's
@@ -169,6 +200,8 @@ async fn build_harness() -> Option<Harness> {
         audit: audit.clone(),
         attribution,
         broker: broker.clone(),
+        egress: egress.clone(),
+        egress_socket_path,
     }));
 
     Some(Harness {
@@ -180,6 +213,7 @@ async fn build_harness() -> Option<Harness> {
         capabilities,
         broker,
         backend,
+        egress,
     })
 }
 
@@ -273,6 +307,84 @@ fn fixture_spec() -> SandboxSpec {
         label: "native_linux integration test".into(),
         name_hint: "test-sandbox".into(),
     }
+}
+
+fn dns_policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("127.0.0.1").unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// v1.0/phase-3 N.4: `create()` registers a `DnsAllowList` sandbox's
+/// egress policy with the proxy, and `destroy()` unregisters it. The
+/// assertions are timing-independent: `create` registers before
+/// returning, nothing unregisters in between (the supervisor's
+/// unobserved-exit path leaves the registry alone), and `destroy`
+/// unregisters up front.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn egress_policy_registered_on_create_unregistered_on_destroy() {
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping egress_policy_registered_on_create_unregistered_on_destroy: {reason}");
+        return;
+    }
+    let Some(harness) = build_egress_harness().await else {
+        eprintln!(
+            "skipping egress_policy_registered_on_create_unregistered_on_destroy: \
+             no prebuilt rootfs available"
+        );
+        return;
+    };
+    let egress = harness
+        .egress
+        .clone()
+        .expect("egress harness wires a proxy");
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let mut spec = fixture_spec();
+    spec.networking = NetworkingMode::DnsAllowList(dns_policy());
+
+    let sandbox = match harness
+        .backend
+        .create(pass, spec, user_id, None, session_id)
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "skipping egress_policy_registered_on_create_unregistered_on_destroy: \
+                 backend.create failed: {e}"
+            );
+            return;
+        }
+    };
+
+    assert!(
+        egress.is_registered(sandbox.id).await,
+        "egress policy should be registered immediately after create"
+    );
+
+    let (_u, _s, pass_destroy) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass_destroy, sandbox.id, "test cleanup".into())
+        .await
+        .unwrap();
+
+    assert!(
+        !egress.is_registered(sandbox.id).await,
+        "egress policy should be unregistered after destroy"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -553,6 +665,8 @@ async fn reconcile_recovers_orphaned_sandbox() {
         audit: audit.clone(),
         attribution,
         broker,
+        egress: None,
+        egress_socket_path: None,
     }));
 
     // Issue a real SandboxLifecycle capability so the

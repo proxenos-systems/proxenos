@@ -170,6 +170,13 @@ fn run_daemon() -> ! {
 /// Real `--daemon` body: discover identity, connect, handshake,
 /// dispatch frames. Transport-agnostic over [`DaemonStream`].
 fn daemon_main() -> Result<(), String> {
+    // Start the in-sandbox egress relay if the daemon wired one
+    // (v1.0/phase-3 N.4). Independent of the control connection below:
+    // it forwards to the bind-mounted egress socket, not the daemon
+    // socket. Long-lived (`--daemon`) sandboxes only; one-shot exec
+    // never reaches here.
+    start_egress_relay();
+
     let identity = discover_identity()?;
     let mut stream = DaemonStream::connect(identity.transport)?;
 
@@ -306,6 +313,11 @@ enum Transport {
 }
 
 const DAEMON_UDS_PATH: &str = "/run/proxenos/daemon.sock";
+/// Bind-mounted daemon egress-proxy socket (v1.0/phase-3 N.4). The
+/// in-sandbox relay forwards harness HTTP-proxy connections here; the
+/// daemon-side proxy parses `CONNECT`, checks policy + capability, and
+/// tunnels to the real destination.
+const EGRESS_SOCKET_PATH: &str = "/run/proxenos/egress.sock";
 /// AVF host-side default CID. The host (macOS daemon) listens
 /// here per `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`.
 const DAEMON_VSOCK_CID: u32 = 2;
@@ -744,6 +756,96 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
     std::process::exit(127);
 }
 
+// ============================================================
+// In-sandbox egress relay (v1.0/phase-3 N.4)
+// ============================================================
+
+/// Start the in-sandbox egress relay if the daemon wired one.
+///
+/// `PROXENOS_EGRESS_PROXY` carries the loopback address the entrypoint
+/// binds (e.g. `127.0.0.2:3128`); the daemon injects it alongside the
+/// harness's `http(s)_proxy` env vars, so any HTTP client the harness
+/// runs dials this address. The relay is a **dumb byte pump**: it
+/// splices each accepted TCP connection to the bind-mounted daemon
+/// egress socket (`/run/proxenos/egress.sock`) and never parses
+/// `CONNECT` —
+/// the daemon-side proxy does that, checks the policy + capability, and
+/// tunnels. Funnelling egress through this init-owned relay means every
+/// proxied connection presents the entrypoint's PID to the daemon,
+/// which is the PID the backend registered in its attribution map.
+///
+/// Best-effort: a missing env var (no egress wired) or a bind failure
+/// returns quietly — the harness then has no egress path (fail-closed).
+/// The accept loop runs on a detached thread for the process lifetime.
+fn start_egress_relay() {
+    let Ok(addr) = std::env::var("PROXENOS_EGRESS_PROXY") else {
+        return;
+    };
+    let listener = match std::net::TcpListener::bind(&addr) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: egress relay bind {addr}: {e}");
+            return;
+        }
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(client) => {
+                    std::thread::spawn(move || relay_one(client, EGRESS_SOCKET_PATH));
+                }
+                Err(e) => {
+                    eprintln!("proxenos-agent-entrypoint: egress accept: {e}");
+                }
+            }
+        }
+    });
+}
+
+/// Splice one accepted TCP client to the daemon egress UDS, copying
+/// bytes in both directions until either side closes. Each direction
+/// owns an independent `try_clone`d fd so the two copy loops don't
+/// contend on a single handle.
+fn relay_one(client: std::net::TcpStream, upstream_path: &str) {
+    let upstream = match UnixStream::connect(upstream_path) {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: egress connect {upstream_path}: {e}");
+            return;
+        }
+    };
+    let client_to_up = match client.try_clone() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: egress client clone: {e}");
+            return;
+        }
+    };
+    let up_to_client = match upstream.try_clone() {
+        Ok(u) => u,
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: egress upstream clone: {e}");
+            return;
+        }
+    };
+
+    // client -> upstream on a worker thread.
+    let pump = std::thread::spawn(move || {
+        let mut src = client_to_up;
+        let mut dst = upstream;
+        let _ = io::copy(&mut src, &mut dst);
+        let _ = dst.shutdown(std::net::Shutdown::Write);
+    });
+
+    // upstream -> client on this thread.
+    let mut src = up_to_client;
+    let mut dst = client;
+    let _ = io::copy(&mut src, &mut dst);
+    let _ = dst.shutdown(std::net::Shutdown::Write);
+
+    let _ = pump.join();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -853,5 +955,55 @@ mod tests {
         );
         let err = identity_from_cmdline(&toks).unwrap_err();
         assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
+    }
+
+    // v1.0/phase-3 N.4: the egress relay byte-pump. Hermetic — loopback
+    // TCP + a tempdir UDS echo server stand in for the harness client
+    // and the daemon egress socket; no root, no sandbox.
+    #[test]
+    fn relay_forwards_bytes_both_directions() {
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        use std::os::unix::net::UnixListener;
+
+        let sock = std::env::temp_dir().join(format!("proxenos-relay-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock);
+        let uds = UnixListener::bind(&sock).unwrap();
+
+        // Upstream "daemon egress socket": echo bytes until EOF.
+        let uds_thread = std::thread::spawn(move || {
+            let (mut conn, _) = uds.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            loop {
+                let n = match conn.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                if conn.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Relay the accepted TCP connection to the UDS.
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        let upstream_path = sock.to_string_lossy().into_owned();
+        let relay_thread = std::thread::spawn(move || {
+            let (server_side, _) = tcp.accept().unwrap();
+            relay_one(server_side, &upstream_path);
+        });
+
+        // Harness side: connect, send, half-close, read the echo back.
+        let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let msg = b"egress relay round trip";
+        client.write_all(msg).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).unwrap();
+        assert_eq!(&got, msg, "relay did not round-trip bytes");
+
+        let _ = relay_thread.join();
+        let _ = uds_thread.join();
+        let _ = std::fs::remove_file(&sock);
     }
 }
