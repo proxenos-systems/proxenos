@@ -1,0 +1,351 @@
+//! Per-connection egress handling: identify the sandbox, parse the
+//! `CONNECT`, match the policy, re-check the capability, audit, and (on
+//! allow) byte-copy a TLS tunnel through to the real destination.
+//!
+//! The proxy is **CONNECT-style passthrough** (locked in the N.2 design
+//! note): it reads the destination from the `CONNECT` request line but
+//! never sees the TLS bytes that follow — credentials brokered into
+//! `Authorization` headers stay end-to-end encrypted.
+
+use std::time::Instant;
+
+use proxenos_audit::build_event;
+use proxenos_capabilities::{CapabilityError, CapabilityGrant, CheckContext, Protocol};
+use proxenos_ipc::read_peer_info;
+use proxenos_proto::audit as audit_proto;
+use proxenos_types::SandboxId;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::net::{TcpStream, UnixStream};
+use uuid::Uuid;
+
+use super::EgressProxy;
+use super::connect_parser::parse_connect;
+use super::policy_registry::RegisteredPolicy;
+
+/// Upper bound on the `CONNECT` header block we will buffer before
+/// giving up. A well-formed CONNECT is a few hundred bytes; anything
+/// larger is malformed or hostile.
+const MAX_HEAD_BYTES: usize = 8 * 1024;
+
+/// Handle a single accepted egress connection end to end. Errors are
+/// logged and the connection dropped; this function never propagates —
+/// one bad connection must not take down the accept loop.
+pub(super) async fn handle_connection(proxy: &EgressProxy, mut client: UnixStream) {
+    // 1. Identify the originating sandbox from the peer's PID. A
+    //    connection we cannot attribute is dropped silently (no policy
+    //    to check it against, no sandbox to attribute an audit row to).
+    let pid = match read_peer_info(&client) {
+        Ok(info) => match info.pid {
+            Some(pid) => pid,
+            None => {
+                tracing::warn!("egress connection with no peer pid; dropping");
+                return;
+            }
+        },
+        Err(e) => {
+            tracing::warn!(error = %e, "failed to read egress peer credentials; dropping");
+            return;
+        }
+    };
+    let sandbox_id = match proxy.attribution.lookup_pid(pid).await {
+        Some(id) => id,
+        None => {
+            tracing::warn!(pid, "egress connection from unattributed pid; dropping");
+            return;
+        }
+    };
+
+    // 2. Load the sandbox's registered egress policy.
+    let reg = match proxy.registry.get(sandbox_id).await {
+        Some(reg) => reg,
+        None => {
+            tracing::warn!(
+                sandbox_id = %sandbox_id.0,
+                "egress connection from sandbox with no registered policy; dropping"
+            );
+            return;
+        }
+    };
+
+    // 3. Read and parse the CONNECT request line.
+    let head = match read_head(&mut client).await {
+        Ok(head) => head,
+        Err(e) => {
+            tracing::warn!(error = %e, sandbox_id = %sandbox_id.0, "failed to read CONNECT head");
+            return;
+        }
+    };
+    let target = match parse_connect(&head) {
+        Ok(target) => target,
+        Err(e) => {
+            tracing::warn!(error = %e, sandbox_id = %sandbox_id.0, "malformed CONNECT request");
+            let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
+            return;
+        }
+    };
+
+    let event_id = Uuid::new_v4().to_string();
+
+    // 4. The connection has a recognizable target: record the attempt.
+    emit_attempted(
+        proxy,
+        sandbox_id,
+        &reg,
+        &target.host,
+        target.port,
+        &event_id,
+    )
+    .await;
+
+    // 5. Policy match. v1.0 CONNECT is HTTPS-only.
+    if !reg
+        .policy
+        .permits(&target.host, target.port, Protocol::Https)
+    {
+        emit_denied(
+            proxy,
+            sandbox_id,
+            &reg,
+            &event_id,
+            "destination_not_in_policy",
+        )
+        .await;
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        return;
+    }
+
+    // 6. Per-connection capability re-check (catches revoke/expiry/
+    //    attenuation since sandbox-create — never cached, per Principle
+    //    16).
+    let ctx = CheckContext {
+        calling_task: None,
+        calling_session: reg.session,
+        calling_sandbox: Some(sandbox_id),
+        operation_summary: format!("egress CONNECT {}:{}", target.host, target.port),
+    };
+    if let Err(e) = proxy
+        .capabilities
+        .check(
+            reg.capability_id,
+            &CapabilityGrant::NetworkPolicy(reg.policy.clone()),
+            ctx,
+        )
+        .await
+    {
+        emit_denied(proxy, sandbox_id, &reg, &event_id, denial_reason(&e)).await;
+        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        return;
+    }
+
+    // 7. Allowed.
+    emit_allowed(proxy, sandbox_id, &reg, &event_id).await;
+
+    // 8. Open the outbound connection to the real destination.
+    let started = Instant::now();
+    let mut upstream = match TcpStream::connect((target.host.as_str(), target.port)).await {
+        Ok(stream) => stream,
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                host = %target.host,
+                port = target.port,
+                "egress upstream connect failed"
+            );
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+            emit_closed(
+                proxy,
+                sandbox_id,
+                &reg,
+                &event_id,
+                0,
+                0,
+                started.elapsed(),
+                false,
+            )
+            .await;
+            return;
+        }
+    };
+
+    // 9. Tell the client the tunnel is up, then splice the two sockets.
+    if client
+        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        .await
+        .is_err()
+    {
+        emit_closed(
+            proxy,
+            sandbox_id,
+            &reg,
+            &event_id,
+            0,
+            0,
+            started.elapsed(),
+            false,
+        )
+        .await;
+        return;
+    }
+
+    // `copy_bidirectional` returns (client→upstream, upstream→client):
+    // the first is bytes uploaded, the second bytes downloaded. On an
+    // I/O error mid-stream the counts are not recoverable from this
+    // primitive; we report a non-clean close with zeroed counters. A
+    // counting splice that survives errors is a later refinement.
+    let (uploaded, downloaded, clean) = match copy_bidirectional(&mut client, &mut upstream).await {
+        Ok((up, down)) => (up, down, true),
+        Err(e) => {
+            tracing::warn!(error = %e, "egress tunnel copy error");
+            (0, 0, false)
+        }
+    };
+    emit_closed(
+        proxy,
+        sandbox_id,
+        &reg,
+        &event_id,
+        uploaded,
+        downloaded,
+        started.elapsed(),
+        clean,
+    )
+    .await;
+}
+
+/// Read the request head up to and including the terminating
+/// `\r\n\r\n`. Reads one byte at a time so we never consume any tunnel
+/// bytes that follow the header block.
+async fn read_head(client: &mut UnixStream) -> std::io::Result<String> {
+    let mut buf = Vec::with_capacity(256);
+    let mut byte = [0u8; 1];
+    loop {
+        let n = client.read(&mut byte).await?;
+        if n == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "connection closed before CONNECT head completed",
+            ));
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            break;
+        }
+        if buf.len() > MAX_HEAD_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "CONNECT head exceeded maximum size",
+            ));
+        }
+    }
+    String::from_utf8(buf)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "CONNECT head not UTF-8"))
+}
+
+/// Map a capability-check failure to its append-only network denial
+/// reason string (see `proxenos_audit::NETWORK_DENIAL_REASONS`).
+fn denial_reason(err: &CapabilityError) -> &'static str {
+    match err {
+        CapabilityError::Revoked => "capability_revoked",
+        CapabilityError::Expired => "capability_expired",
+        CapabilityError::NotFound
+        | CapabilityError::GrantExceeded
+        | CapabilityError::BindingMismatch => "policy_disagrees_with_capability",
+        _ => "internal",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Audit emission. Each helper fails **closed**: if the append errors we
+// log loudly but still complete the connection's decision — mirroring
+// the engine's `emit_denied_fail_closed` discipline (commit 19f7508).
+// ---------------------------------------------------------------------------
+
+async fn append_or_log(proxy: &EgressProxy, event: proxenos_audit::AuditEvent) {
+    let kind = event.kind.clone();
+    if let Err(e) = proxy.audit.append(event).await {
+        tracing::error!(error = %e, kind = %kind, "egress audit append FAILED; record lost");
+    }
+}
+
+async fn emit_attempted(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    host: &str,
+    port: u16,
+    event_id: &str,
+) {
+    let payload = audit_proto::NetworkConnectionAttemptedPayload {
+        sandbox_id: sandbox_id.0.to_string(),
+        recipe_id: reg.recipe_id.clone().unwrap_or_default(),
+        destination_host: host.to_string(),
+        destination_port: u32::from(port),
+        protocol: "https".to_string(),
+        event_id: event_id.to_string(),
+    };
+    append_or_log(
+        proxy,
+        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
+    )
+    .await;
+}
+
+async fn emit_allowed(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+) {
+    let payload = audit_proto::NetworkConnectionAllowedPayload {
+        event_id: event_id.to_string(),
+        policy_capability_id: reg.capability_id.0.to_string(),
+    };
+    append_or_log(
+        proxy,
+        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
+    )
+    .await;
+}
+
+async fn emit_denied(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+    reason: &str,
+) {
+    let payload = audit_proto::NetworkConnectionDeniedPayload {
+        event_id: event_id.to_string(),
+        denial_reason: reason.to_string(),
+    };
+    append_or_log(
+        proxy,
+        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn emit_closed(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    event_id: &str,
+    bytes_uploaded: u64,
+    bytes_downloaded: u64,
+    duration: std::time::Duration,
+    clean_close: bool,
+) {
+    let payload = audit_proto::NetworkConnectionClosedPayload {
+        event_id: event_id.to_string(),
+        bytes_uploaded,
+        bytes_downloaded,
+        duration_ms: duration.as_millis() as u64,
+        clean_close,
+    };
+    append_or_log(
+        proxy,
+        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
+    )
+    .await;
+}

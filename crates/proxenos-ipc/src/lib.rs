@@ -34,6 +34,6 @@ pub use connection::Connection;
 #[cfg(unix)]
 pub use listener::{Listener, default_socket_path};
 #[cfg(unix)]
-pub use peer::PeerInfo;
+pub use peer::{PeerInfo, read_peer_info};
 #[cfg(unix)]
 pub use user_lookup::{OsUserName, lookup_local_user};

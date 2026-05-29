@@ -51,8 +51,15 @@ pub(crate) fn verify_uid(peer: u32, daemon: u32) -> Result<(), IpcError> {
     }
 }
 
+/// Read the connected peer's credentials from a UDS stream.
+///
+/// Linux reads `SO_PEERCRED` via `rustix`; macOS reads `getpeereid`
+/// plus best-effort `LOCAL_PEERPID` via `libc`. The daemon's IPC
+/// listener uses this for UID verification; the egress proxy
+/// (v1.0/phase-3) uses the returned `pid` to attribute a connection to
+/// its originating sandbox via [`crate`]-external `Attribution`.
 #[cfg(target_os = "linux")]
-pub(crate) fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcError> {
+pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcError> {
     use std::os::fd::AsFd;
     let ucred = rustix::net::sockopt::socket_peercred(stream.as_fd())
         .map_err(|e| IpcError::PeerCred(io::Error::from(e)))?;
@@ -63,8 +70,10 @@ pub(crate) fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo
     })
 }
 
+/// macOS counterpart of the Linux `read_peer_info`. See the Linux
+/// variant's docs.
 #[cfg(target_os = "macos")]
-pub(crate) fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcError> {
+pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcError> {
     use std::os::fd::AsRawFd;
 
     let fd = stream.as_raw_fd();

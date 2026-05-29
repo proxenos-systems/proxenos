@@ -140,6 +140,48 @@ impl DnsHostPattern {
             (DnsHostPattern::SubdomainGlob(_), DnsHostPattern::Exact(_)) => false,
         }
     }
+
+    /// Returns `true` iff the concrete hostname `host` is matched by
+    /// this pattern. Used by the egress proxy (and the M.6 DNS
+    /// resolver) to decide whether a connection target is in policy.
+    ///
+    /// `host` is normalized the same way [`Self::parse`] normalizes a
+    /// pattern (lowercased, trailing `.` stripped) so a CONNECT line
+    /// carrying `"API.GitHub.COM."` matches `Exact("api.github.com")`.
+    ///
+    /// Matching mirrors the subsumption rules:
+    /// - `Exact(a)` matches `host` iff `host == a`.
+    /// - `SubdomainGlob(b)` matches `host` iff `host` is a proper
+    ///   subdomain of `b` (apex-excluded — `*.github.com` matches
+    ///   `api.github.com` but NOT `github.com`).
+    pub fn matches(&self, host: &str) -> bool {
+        let host = {
+            let mut h = host.to_ascii_lowercase();
+            if h.ends_with('.') {
+                h.pop();
+            }
+            h
+        };
+        match self {
+            DnsHostPattern::Exact(a) => *a == host,
+            DnsHostPattern::SubdomainGlob(b) => is_subdomain_of(&host, b),
+        }
+    }
+}
+
+/// The scheme-default port for a protocol, or `None` for protocols
+/// that have no well-known default (generic `Tcp`). An
+/// [`AllowedDestination`] with an empty `ports` list admits only this
+/// default; `Tcp` therefore requires an explicit port list.
+fn default_port(protocol: Protocol) -> Option<u16> {
+    match protocol {
+        Protocol::Https => Some(443),
+        Protocol::Http => Some(80),
+        Protocol::Ssh => Some(22),
+        // `Tcp` has no scheme default; a future protocol added to this
+        // `#[non_exhaustive]` enum must declare its default here.
+        Protocol::Tcp => None,
+    }
 }
 
 /// `true` iff `child` is a proper subdomain of `parent` (i.e. `child
@@ -223,6 +265,29 @@ impl AllowedDestination {
             ports,
             protocols,
         })
+    }
+
+    /// Returns `true` iff this destination admits the concrete
+    /// `(host, port, protocol)` triple.
+    ///
+    /// - `host` must be matched by [`Self::host_pattern`].
+    /// - `protocol` must appear in [`Self::protocols`].
+    /// - `port`: when [`Self::ports`] is empty the destination admits
+    ///   only the protocol's scheme default (443/80/22); a `Tcp`
+    ///   destination with no explicit ports admits nothing. When
+    ///   `ports` is non-empty, `port` must be listed.
+    pub fn admits(&self, host: &str, port: u16, protocol: Protocol) -> bool {
+        if !self.protocols.contains(&protocol) {
+            return false;
+        }
+        if !self.host_pattern.matches(host) {
+            return false;
+        }
+        if self.ports.is_empty() {
+            default_port(protocol) == Some(port)
+        } else {
+            self.ports.contains(&port)
+        }
     }
 
     /// Returns `true` iff every concrete (host, port, protocol)
@@ -344,6 +409,24 @@ impl NetworkPolicy {
             (None, Some(_)) => false,
             (Some(c), Some(p)) => c <= p,
         }
+    }
+
+    /// Returns `true` iff this policy admits a connection to the
+    /// concrete `(host, port, protocol)` triple — i.e. some
+    /// [`AllowedDestination`] [`admits`](AllowedDestination::admits)
+    /// it. A `Protocol::Http` connection additionally requires
+    /// [`Self::allow_http`].
+    ///
+    /// This is the per-connection gate the egress proxy applies after
+    /// parsing a `CONNECT` line; it is the matching counterpart to the
+    /// [`Self::is_subset_of`] lattice rule.
+    pub fn permits(&self, host: &str, port: u16, protocol: Protocol) -> bool {
+        if protocol == Protocol::Http && !self.allow_http {
+            return false;
+        }
+        self.allowed_destinations
+            .iter()
+            .any(|d| d.admits(host, port, protocol))
     }
 }
 
@@ -558,5 +641,88 @@ mod tests {
         let larger = NetworkPolicy::new(vec![d], false, false, Some(2_000)).unwrap();
         assert!(smaller.is_subset_of(&parent));
         assert!(!larger.is_subset_of(&parent));
+    }
+
+    // ---- DnsHostPattern::matches concrete-host matching ----
+
+    #[test]
+    fn matches_exact_is_case_and_trailing_dot_insensitive() {
+        let p = exact("api.github.com");
+        assert!(p.matches("api.github.com"));
+        assert!(p.matches("API.GitHub.COM"));
+        assert!(p.matches("api.github.com."));
+        assert!(!p.matches("www.github.com"));
+    }
+
+    #[test]
+    fn matches_glob_excludes_apex_includes_subdomain() {
+        let p = glob("github.com");
+        assert!(p.matches("api.github.com"));
+        assert!(p.matches("raw.api.github.com"));
+        // Apex is excluded (PRD lines 140-143).
+        assert!(!p.matches("github.com"));
+        // A different domain that merely ends in the same letters is
+        // not a subdomain.
+        assert!(!p.matches("notgithub.com"));
+    }
+
+    // ---- AllowedDestination::admits / NetworkPolicy::permits ----
+
+    #[test]
+    fn admits_empty_ports_uses_scheme_default() {
+        let d = dest(exact("api.github.com"), &[], &[Protocol::Https]);
+        assert!(d.admits("api.github.com", 443, Protocol::Https));
+        assert!(!d.admits("api.github.com", 8443, Protocol::Https));
+    }
+
+    #[test]
+    fn admits_explicit_ports_only() {
+        let d = dest(exact("api.github.com"), &[8443], &[Protocol::Https]);
+        assert!(d.admits("api.github.com", 8443, Protocol::Https));
+        // 443 is the default but not in the explicit list.
+        assert!(!d.admits("api.github.com", 443, Protocol::Https));
+    }
+
+    #[test]
+    fn admits_requires_protocol_membership() {
+        let d = dest(exact("api.github.com"), &[443], &[Protocol::Https]);
+        assert!(!d.admits("api.github.com", 443, Protocol::Ssh));
+    }
+
+    #[test]
+    fn admits_tcp_with_empty_ports_admits_nothing() {
+        // Tcp has no scheme default; an empty port list cannot resolve.
+        let d = dest(exact("git.example.com"), &[], &[Protocol::Tcp]);
+        assert!(!d.admits("git.example.com", 9418, Protocol::Tcp));
+        let explicit = dest(exact("git.example.com"), &[9418], &[Protocol::Tcp]);
+        assert!(explicit.admits("git.example.com", 9418, Protocol::Tcp));
+    }
+
+    #[test]
+    fn permits_matches_any_allowed_destination() {
+        let policy = NetworkPolicy::new(
+            vec![
+                dest(glob("github.com"), &[443], &[Protocol::Https]),
+                dest(exact("registry.npmjs.org"), &[], &[Protocol::Https]),
+            ],
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(policy.permits("api.github.com", 443, Protocol::Https));
+        assert!(policy.permits("registry.npmjs.org", 443, Protocol::Https));
+        assert!(!policy.permits("gitlab.com", 443, Protocol::Https));
+        // Apex of the glob is not a subdomain.
+        assert!(!policy.permits("github.com", 443, Protocol::Https));
+    }
+
+    #[test]
+    fn permits_gates_http_on_allow_http_flag() {
+        let d = dest(exact("plain.example.com"), &[80], &[Protocol::Http]);
+        let off = NetworkPolicy::new(vec![d.clone()], false, false, None).unwrap();
+        let on = NetworkPolicy::new(vec![d], true, false, None).unwrap();
+        assert!(!off.permits("plain.example.com", 80, Protocol::Http));
+        assert!(on.permits("plain.example.com", 80, Protocol::Http));
     }
 }

@@ -1,0 +1,66 @@
+//! In-memory map of sandbox → registered egress policy.
+//!
+//! The egress proxy holds the policy for each live sandbox in memory:
+//! the create-time path (milestone N.4 on Linux, N.5 on macOS) calls
+//! [`super::EgressProxy::register_sandbox_policy`] when a sandbox with
+//! `NetworkingMode::DnsAllowList` starts, and
+//! [`super::EgressProxy::unregister_sandbox_policy`] when it is
+//! destroyed. The map is volatile — like [`crate::Attribution`], a
+//! daemon restart rebuilds it from the create path / reconciliation.
+
+use std::collections::HashMap;
+
+use proxenos_capabilities::NetworkPolicy;
+use proxenos_types::{CapabilityId, SandboxId, SessionId};
+use tokio::sync::RwLock;
+
+/// A sandbox's registered egress policy plus everything the proxy needs
+/// to re-check authority on every connection.
+#[derive(Debug, Clone)]
+pub struct RegisteredPolicy {
+    /// The declarative policy the proxy matches connection targets
+    /// against.
+    pub policy: NetworkPolicy,
+    /// The `NetworkPolicy` capability the proxy re-checks per
+    /// connection (catches mid-lifetime revocation / expiry).
+    pub capability_id: CapabilityId,
+    /// The session the capability is bound to. Supplied to
+    /// `CapabilityEngine::check` so its binding check passes; the
+    /// connection is denied once this session closes (which cascades
+    /// the capability to revoked).
+    pub session: SessionId,
+    /// Originating recipe, recorded for audit attribution. `None` for
+    /// sandboxes not launched from a recipe.
+    pub recipe_id: Option<String>,
+}
+
+/// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets
+/// the accept loop's per-connection reads proceed in parallel while the
+/// rare create/destroy writes serialize.
+#[derive(Debug, Default)]
+pub struct PolicyRegistry {
+    inner: RwLock<HashMap<SandboxId, RegisteredPolicy>>,
+}
+
+impl PolicyRegistry {
+    /// Create an empty registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register (or replace) the policy for `sandbox`.
+    pub async fn register(&self, sandbox: SandboxId, entry: RegisteredPolicy) {
+        self.inner.write().await.insert(sandbox, entry);
+    }
+
+    /// Drop the policy for `sandbox`. Idempotent on absent entries.
+    pub async fn unregister(&self, sandbox: SandboxId) {
+        self.inner.write().await.remove(&sandbox);
+    }
+
+    /// Fetch a clone of the policy for `sandbox`, or `None` if the
+    /// sandbox has no registered egress policy.
+    pub async fn get(&self, sandbox: SandboxId) -> Option<RegisteredPolicy> {
+        self.inner.read().await.get(&sandbox).cloned()
+    }
+}

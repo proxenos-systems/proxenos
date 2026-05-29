@@ -77,6 +77,7 @@ pub mod attribution;
 pub mod backend;
 pub mod base_image;
 pub mod codec;
+pub mod egress;
 pub mod error;
 pub mod exec;
 pub mod macos_guest_image;
@@ -93,6 +94,7 @@ pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
 pub use base_image::{
     BASE_IMAGE_TARBALL, UnpackOutcome, embedded_hash, rootfs_path, unpack_if_needed,
 };
+pub use egress::{EgressError, EgressProxy};
 pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
