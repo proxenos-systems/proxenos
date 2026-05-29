@@ -9,14 +9,30 @@
 # reproducibility hash documented in docs/build/base-image.md.
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 
-# ca-certificates is the only package we install at base-image
-# build time. Tenants can `apt install` whatever else their workload
-# needs at sandbox runtime; the rootfs ships with apt + dpkg working.
-# `--no-install-recommends` keeps recommends from inflating the image.
-# DEBIAN_FRONTEND=noninteractive avoids tzdata's interactive prompt.
+# Base userland installed at build time. Tenants can `apt install`
+# whatever else their workload needs at sandbox runtime; the rootfs
+# ships with apt + dpkg working. `--no-install-recommends` keeps
+# recommends from inflating the image. DEBIAN_FRONTEND=noninteractive
+# avoids tzdata's interactive prompt.
+#
+# Packages:
+#   ca-certificates -- TLS trust roots (curl/git HTTPS validation).
+#   curl, wget       -- HTTP(S) clients. v1.0/phase-3 N.4 routes them
+#                       through the daemon egress proxy via the
+#                       http(s)_proxy env vars; also the in-sandbox
+#                       client the egress integration test drives.
+#   git              -- git-over-HTTPS (libcurl transport) is a
+#                       first-class harness flow; N.8's acceptance is
+#                       `git clone https://...`.
+#   bash             -- harness shell-script compatibility (trixie-slim
+#                       ships only dash as /bin/sh). Priority: required,
+#                       so usually already present; listed for intent.
+# Node.js is deliberately NOT here: it is large and harness-coupled,
+# and per Amendment 06 belongs in a per-harness image layer added at
+# the recipes phase, not the common slim base.
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
+ && apt-get install -y --no-install-recommends ca-certificates curl git wget bash \
  && apt-get clean
 
 # Aggressive cleanup. The savings: ~10-15 MB compressed depending on
