@@ -25,7 +25,7 @@ use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvEntry, EnvValue, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -92,6 +92,45 @@ struct PendingCredentialEntry {
 struct PendingCredentials {
     owning_task: Option<TaskId>,
     entries: Vec<PendingCredentialEntry>,
+}
+
+/// Split a sandbox spec's env into (a) the literal `KEY=VALUE` strings
+/// that go into the OCI spec and (b) the credential entries that are
+/// DEFERRED to post-handshake delivery.
+///
+/// This is the load-bearing enforcement point for the H.3 invariant
+/// "credential bytes do not flow through the OCI spec / kernel cmdline":
+/// an `EnvValue::Credential` MUST NEVER produce an entry in the returned
+/// env vector. The broker is not called here, so the resolved bytes do
+/// not even exist at create time — only literals reach the OCI spec
+/// (and from there config.json on tmpfs + libcontainer's copies);
+/// credentials are handed back for `pending_credentials` and resolved +
+/// zeroized only after the entrypoint handshake.
+///
+/// Pure and deterministic — unit-tested in the `tests` module below.
+/// (This replaced a heap-byte-scan test that was non-deterministic in a
+/// loaded process; see the v1.0/phase-3-n4-egress verification.)
+fn split_env(env: &[EnvEntry]) -> (Vec<String>, Vec<PendingCredentialEntry>) {
+    let mut env_resolved: Vec<String> = Vec::with_capacity(env.len());
+    let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
+    for entry in env {
+        match &entry.value {
+            EnvValue::Literal(v) => {
+                env_resolved.push(format!("{}={v}", entry.name));
+            }
+            EnvValue::Credential {
+                handle_id,
+                operation,
+            } => {
+                pending_creds.push(PendingCredentialEntry {
+                    name: entry.name.clone(),
+                    handle_id: *handle_id,
+                    operation: operation.clone(),
+                });
+            }
+        }
+    }
+    (env_resolved, pending_creds)
 }
 
 /// Per-sandbox runtime state held by the backend after `create`.
@@ -323,25 +362,7 @@ impl NativeLinuxBackend {
         // in `pending_credentials` and delivered post-handshake via
         // a `CredentialEnv` control-channel frame (see
         // `accept_control_handshake`).
-        let mut env_resolved: Vec<String> = Vec::with_capacity(spec.env.len());
-        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
-        for entry in &spec.env {
-            match &entry.value {
-                EnvValue::Literal(v) => {
-                    env_resolved.push(format!("{}={v}", entry.name));
-                }
-                EnvValue::Credential {
-                    handle_id,
-                    operation,
-                } => {
-                    pending_creds.push(PendingCredentialEntry {
-                        name: entry.name.clone(),
-                        handle_id: *handle_id,
-                        operation: operation.clone(),
-                    });
-                }
-            }
-        }
+        let (env_resolved, pending_creds) = split_env(&spec.env);
 
         let oci = build_spec(
             &spec,
@@ -1315,5 +1336,80 @@ fn signal_str(s: Signal) -> &'static str {
         Signal::Hup => "hup",
         Signal::Usr1 => "usr1",
         Signal::Usr2 => "usr2",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a_handle_id() -> HandleId {
+        "11111111-1111-1111-1111-111111111111".parse().unwrap()
+    }
+
+    /// H.3 invariant: an `EnvValue::Credential` is deferred to
+    /// `pending_credentials` and is NEVER turned into an OCI-spec env
+    /// entry. This is the deterministic replacement for the former
+    /// heap-byte-scan test, which counted the credential pattern across
+    /// the whole process heap (including freed, unzeroed memory) and was
+    /// therefore non-deterministic in a loaded process — see the
+    /// v1.0/phase-3-n4-egress verification.
+    #[test]
+    fn split_env_defers_credentials_out_of_the_oci_env() {
+        let hid = a_handle_id();
+        let env = vec![
+            EnvEntry {
+                name: "PLAIN".into(),
+                value: EnvValue::Literal("visible".into()),
+            },
+            EnvEntry {
+                name: "API_TOKEN".into(),
+                value: EnvValue::Credential {
+                    handle_id: hid,
+                    operation: CredentialOperation::EnvInject("API_TOKEN".into()),
+                },
+            },
+        ];
+
+        let (oci_env, pending) = split_env(&env);
+
+        // The literal flows into the OCI spec env...
+        assert_eq!(oci_env, vec!["PLAIN=visible".to_string()]);
+        // ...the credential does NOT. No OCI env entry references it at
+        // all: the broker is never called here, so the resolved bytes
+        // can't reach the OCI spec / config.json / kernel cmdline.
+        assert!(
+            oci_env.iter().all(|e| !e.starts_with("API_TOKEN")),
+            "credential env leaked into the OCI spec env: {oci_env:?}"
+        );
+        // It is deferred to pending_credentials for post-handshake
+        // delivery, carrying only the handle id (never bytes).
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].name.as_str(), "API_TOKEN");
+        assert_eq!(pending[0].handle_id, hid);
+    }
+
+    #[test]
+    fn split_env_all_literals_leaves_no_pending() {
+        let env = vec![
+            EnvEntry {
+                name: "A".into(),
+                value: EnvValue::Literal("1".into()),
+            },
+            EnvEntry {
+                name: "B".into(),
+                value: EnvValue::Literal("2".into()),
+            },
+        ];
+        let (oci_env, pending) = split_env(&env);
+        assert_eq!(oci_env, vec!["A=1".to_string(), "B=2".to_string()]);
+        assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn split_env_empty_env_is_empty() {
+        let (oci_env, pending) = split_env(&[]);
+        assert!(oci_env.is_empty());
+        assert!(pending.is_empty());
     }
 }

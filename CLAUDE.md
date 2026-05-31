@@ -500,12 +500,23 @@ and ask before changing it.
   fundamentally narrower than the previous OCI / config.json
   window (microseconds inside a write buffer vs. seconds on
   tmpfs + libcontainer-internal `Vec<String>` copies). The
-  heap-scrub test
-  `credential_bytes_not_added_to_daemon_heap_by_create` in
-  `crates/proxenos-sandbox/tests/native_linux.rs` enforces the
-  create-time differential: scanning `/proc/self/maps` for the
-  unique credential pattern must NOT show an increase between the
-  pre-create baseline and the post-create count.
+  create-time invariant — that an `EnvValue::Credential` never
+  reaches the OCI spec env (and from there config.json / the
+  kernel cmdline) — is enforced deterministically by the
+  `split_env` unit tests in
+  `crates/proxenos-sandbox/src/backend/native_linux.rs`:
+  `split_env` is the pure function `create()` calls to route
+  `Literal` entries into the OCI env and `Credential` entries
+  into `pending_credentials` (resolved + zeroized post-handshake),
+  and the tests assert a `Credential` produces no OCI env entry.
+  (This replaced an earlier heap-byte-scan test,
+  `credential_bytes_not_added_to_daemon_heap_by_create`, which
+  counted the credential pattern across the whole process heap;
+  the v1.0/phase-3-n4-egress verification proved that metric
+  non-deterministic — it also tallied freed/unzeroed transient
+  copies and the scan's own buffers, so consecutive no-op scans
+  varied ~30×, and it could not open `/proc/self/mem` once a
+  prior sandbox-create left the process non-dumpable.)
 - **Daemon runtime requires `libseccomp.so.2`.** The daemon
   binary statically links the `libseccomp` crate (4.4b enabled
   the `libseccomp` feature on `libcontainer`); without
