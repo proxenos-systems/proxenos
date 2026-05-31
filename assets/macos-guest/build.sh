@@ -42,12 +42,21 @@
 # ## Reproducibility
 #
 #   - Trixie-slim pinned by sha256 digest in Containerfile.
-#   - The entrypoint binary is reproducible given identical
-#     sources (rust release builds with crt-static).
-#   - SOURCE_DATE_EPOCH=1 fixes mtimes in the deterministic
-#     re-tar.
-#   - mkfs.ext4 -U clear + fixed hash_seed zeros the otherwise-
-#     random filesystem UUID + directory hash seed.
+#   - The entrypoint is built with -Ccodegen-units=1 +
+#     --remap-path-prefix under `env -u CARGO_ENCODED_RUSTFLAGS ...`
+#     so its bytes don't depend on codegen scheduling, build paths,
+#     or whether build.sh ran under cargo build/test/clippy (mirrors
+#     assets/base-image/build.sh).
+#   - Non-deterministic runtime artifacts (apt/dpkg/ldconfig logs +
+#     caches) are scrubbed and every rootfs mtime is normalized to
+#     SOURCE_DATE_EPOCH before mkfs, so the ext4 inodes are stable.
+#   - mkfs.ext4 -U clear zeros the otherwise-random filesystem UUID;
+#     a fixed NON-ZERO hash_seed pins the directory hash seed (an
+#     all-zero seed is treated as unset -> random); SOURCE_DATE_EPOCH
+#     (passed into the build container) fixes the superblock
+#     mkfs/check time.
+#   - SOURCE_DATE_EPOCH=1 also fixes mtimes in the deterministic
+#     re-tar of {vmlinuz, initrd.img, rootdisk.raw}.
 #   - zstd runs `-T0` (multi-threaded) on the host. zstd's
 #     multi-threaded output is deterministic given the same
 #     thread count, but thread count varies with the host CPU.
@@ -115,9 +124,43 @@ trap cleanup EXIT
 T_STEP=$(date +%s)
 log "[1/7] compiling proxenos-agent-entrypoint (aarch64-musl, release)"
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
-CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
-RUSTFLAGS="-C target-feature=+crt-static" \
-cargo build \
+mkdir -p "$ENTRYPOINT_TARGET_DIR"
+# Deterministic entrypoint build (mirrors assets/base-image/build.sh).
+# Without this the musl binary varies build-to-build (parallel codegen,
+# leaked absolute build paths, a fresh GNU build-id), which alone makes
+# the embedded guest image non-reproducible. Three requirements:
+#   1. -Ccodegen-units=1        -- removes parallel-codegen ordering.
+#   2. --remap-path-prefix (x2) -- scrub absolute build paths (workspace,
+#      cargo home, rustc sysroot, per-OUT_DIR target dir), each in literal
+#      AND resolved form: on macOS OUT_DIR is under /var/folders ->
+#      /private/var (a symlink), so a single-form remap misses half.
+#   3. env -u of the outer cargo's rustc-invocation vars -- when build.sh
+#      runs as a cargo build script the OUTER command leaks env that
+#      changes the inner build: CARGO_ENCODED_RUSTFLAGS overrides RUSTFLAGS
+#      (silently dropping every flag above), and RUSTC_WORKSPACE_WRAPPER /
+#      RUSTC_WRAPPER (cargo clippy, sccache) swap rustc for a wrapper that
+#      emits a different binary. Clearing them makes the entrypoint
+#      identical whether built under cargo build/test/clippy.
+# Uses `cd && pwd -P` for the resolved form rather than GNU `realpath -m`
+# (absent on macOS); all remap targets are existing directories.
+_realpath() { (cd "$1" 2>/dev/null && pwd -P) || echo "$1"; }
+ENTRYPOINT_RUSTFLAGS="-C target-feature=+crt-static -Ccodegen-units=1"
+_add_remap() {  # remap $1 -> $2 in both literal and resolved form
+    ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
+    local real; real="$(_realpath "$1")"
+    if [[ "$real" != "$1" ]]; then
+        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
+    fi
+}
+_add_remap "$WORKSPACE_DIR" /proxenos-src
+_add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
+_add_remap "$HOME/.cargo" /cargo-home
+_add_remap "$(rustc --print sysroot)" /rustc-sysroot
+_add_remap "$ENTRYPOINT_TARGET_DIR" /build  # listed last so it wins
+env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+    RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" \
+    cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
     -p proxenos-agent-entrypoint \
     --target aarch64-unknown-linux-musl \
@@ -166,6 +209,7 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
 "$ENGINE" volume create "$VOLUME" >/dev/null
 "$ENGINE" run --rm \
     --platform linux/arm64 \
+    -e SOURCE_DATE_EPOCH \
     -v "$VOLUME:/work" \
     "$ROOTFS_TAG" \
     bash -c '
@@ -188,6 +232,38 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
             --exclude=./work \
             . | tar -C /work/rootfs -xf -
 
+        # Reproducibility (mirrors assets/base-image/build.sh):
+        #   (B) scrub/normalize non-deterministic artifacts the
+        #       Containerfile cleanup misses.
+        #
+        #   Docker bind-mounts a runtime /etc/hostname (the random 12-hex
+        #   container ID), /etc/hosts and /etc/resolv.conf into the
+        #   running container; because we tar from INSIDE it (for speed),
+        #   those get baked into the image and vary every build. Replace
+        #   them with deterministic placeholders -- the guest sets its
+        #   real hostname/network at boot via the entrypoint + kernel
+        #   cmdline, so these are only sane defaults. (The Linux base
+        #   image sidesteps this by exporting a *created*, never-run
+        #   container; we trade that for build speed inside the volume.)
+        printf "proxenos-guest\n" > /work/rootfs/etc/hostname
+        printf "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n" \
+            > /work/rootfs/etc/hosts
+        : > /work/rootfs/etc/resolv.conf
+        rm -f /work/rootfs/.dockerenv
+        #
+        #   apt/dpkg logs carry install timestamps (the /var/log/*.log
+        #   glob does not recurse into var/log/apt/); ldconfig aux-cache
+        #   encodes mtimes + scan order. Files only; the dirs stay so the
+        #   tools recreate logs at runtime.
+        find /work/rootfs/var/log -type f -delete 2>/dev/null || true
+        rm -f /work/rootfs/var/cache/ldconfig/aux-cache
+        #   (C) normalize every rootfs mtime to SOURCE_DATE_EPOCH. Unlike
+        #       the base image (which re-tars with --mtime), here
+        #       mkfs.ext4 -d copies source mtimes straight into the ext4
+        #       inodes, so the disk image would otherwise embed wall-clock
+        #       times. -h also covers symlinks.
+        find /work/rootfs -depth -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+
         # Kernel + initrd ship as separate files alongside the
         # rootdisk (AVF`LinuxBootLoader` takes them by path).
         KERNEL=$(ls /boot/vmlinuz-* | grep -v rescue | head -1)
@@ -202,27 +278,47 @@ SIZES=$("$ENGINE" run --rm --platform linux/arm64 -v "$VOLUME:/work" "$BUILDER_T
     bash -c '
         echo "vmlinuz=$(du -h /work/stage/vmlinuz | cut -f1)"
         echo "initrd=$(du -h /work/stage/initrd.img | cut -f1)"
-        echo "rootfs_kb=$(du -sk /work/rootfs | cut -f1)"
+        echo "rootfs_kb=$(du -sk --apparent-size /work/rootfs | cut -f1)"
     ')
 eval "$SIZES"
 log "  vmlinuz=$vmlinuz initrd=$initrd rootfs=${rootfs_kb}KB ($(elapsed "$T_STEP")s)"
 
 # ---- 4. Build rootdisk.raw via mkfs.ext4 -d (inside builder) ----
 T_STEP=$(date +%s)
-DISK_KB=$(( rootfs_kb + 65536 ))   # 64MB headroom for ext4 metadata
+# Reproducible disk size. Plain `du -sk` (block usage) is NOT
+# deterministic -- the volume filesystem can pack the same files into a
+# slightly different block count run-to-run, shifting rootfs_kb by a few
+# KB and therefore the whole rootdisk.raw size (mkfs.ext4 -d output
+# depends on the target size). Two levers make it stable: the SIZES step
+# uses `du --apparent-size` (sum of file bytes, not allocated blocks),
+# and we round the +64MB-headroom total up to a 16MB boundary so any
+# residual KB-level jitter can't change it. Empty ext4 space compresses
+# to ~nothing under zstd, so the rounding is effectively free.
+DISK_KB=$(( ((rootfs_kb + 65536 + 16383) / 16384) * 16384 ))
 log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
 "$ENGINE" run --rm \
     --platform linux/arm64 \
+    -e SOURCE_DATE_EPOCH \
     -v "$VOLUME:/work" \
     "$BUILDER_TAG" \
     bash -c "
         set -euo pipefail
         truncate -s '${DISK_KB}K' /work/stage/rootdisk.raw
+        # SOURCE_DATE_EPOCH (passed via -e) makes e2fsprogs write a fixed
+        # superblock mkfs/check time instead of wall-clock; combined with
+        # -U clear + fixed hash_seed and the normalized rootfs mtimes
+        # above, rootdisk.raw is byte-stable.
+        # hash_seed must be a FIXED NON-ZERO UUID: mke2fs treats an
+        # all-zero hash_seed as 'unset' and falls back to a random seed
+        # (verified by byte-diffing two builds -- it was the sole
+        # remaining source of rootdisk.raw non-reproducibility after the
+        # timestamp fixes; s_hash_seed varied in the primary + every
+        # backup superblock). Any fixed non-zero value works.
         /usr/sbin/mkfs.ext4 \
             -F -q \
             -L proxenos-rootfs \
             -U clear \
-            -E hash_seed=00000000-0000-0000-0000-000000000000 \
+            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
             -d /work/rootfs \
             /work/stage/rootdisk.raw
     " >&2
