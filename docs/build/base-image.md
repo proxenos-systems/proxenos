@@ -129,12 +129,27 @@ ls -la /tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint
 
 ## Reproducibility
 
-The pipeline produces byte-identical output across machines as long
-as: same Containerfile (same digest pin), same `build.sh`, same
-entrypoint sources. Reproducibility levers:
+The pipeline produces byte-identical output on the same machine, and
+across machines as long as: same Containerfile (same digest pin), same
+`build.sh`, same entrypoint sources, **and** the same rustc / musl-target
+/ tar / zstd versions. Reproducibility levers:
 
 - **Pinned base digest** — `debian:trixie-slim@sha256:...` resolves
   to the same image regardless of when you pull.
+- **Deterministic entrypoint** — built with `-Ccodegen-units=1` and
+  `--remap-path-prefix` (workspace, cargo home, rustc sysroot, and the
+  per-`OUT_DIR` target dir, each in both literal and realpath form), with
+  the outer cargo's rustc env cleared (`env -u CARGO_ENCODED_RUSTFLAGS
+  RUSTC_WORKSPACE_WRAPPER RUSTC_WRAPPER`) so a wrapping `cargo clippy`/
+  sccache can't change the binary. Without these the musl binary varies
+  build-to-build (parallel-codegen ordering + leaked absolute paths) and
+  by itself defeats reproducibility. The comment block in `build.sh`
+  explains why each piece is needed.
+- **Artifact scrub** — `/var/log/**` and `/var/cache/ldconfig/aux-cache`
+  are removed from the staged rootfs before the re-tar; they carry apt
+  install timestamps and host-specific scan ordering. (The Containerfile's
+  `/var/log/*.log` glob does not recurse into the `apt/` subdir, so those
+  logs would otherwise leak through.)
 - **`SOURCE_DATE_EPOCH=1`** — fixes mtimes in the deterministic
   re-tar step.
 - **`tar --sort=name --owner=0 --group=0 --numeric-owner`** —
@@ -155,14 +170,19 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# Captured 2026-05-07 on Aurora:
+# Captured 2026-05-31 on x86_64 Aurora. Image: trixie-slim +
+# ca-certificates curl git wget bash. Verified byte-reproducible: two
+# independent `build.sh` runs and a cargo rebuild of both proxenos-sandbox
+# build configs all produced this hash.
 #   $ sha256sum target/debug/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst
-#   <pasted hash>  proxenos-base-image.tar.zst
+#   ec85ee13afa073bebebd175cef2e45572998835450a6aab16bd6fad50f5509fd  proxenos-base-image.tar.zst
 ```
 
-(The hash is regenerated on every input change; Phase 4.10 — the
-documentation pass — locks in a known-good baseline for future
-PRs to compare against.)
+The hash is regenerated on every input change. Now that the build is
+byte-reproducible (see the levers above), this value is a stable baseline
+future PRs can diff against — a different hash means one of the inputs
+(Containerfile digest, entrypoint sources, package set, or a toolchain
+version) changed.
 
 ## Why this isn't committed to the repo
 

@@ -18,15 +18,19 @@
 #
 # Reproducibility:
 #   - The base image is pinned by sha256 in Containerfile.
+#   - The entrypoint is built with -Ccodegen-units=1 + --remap-path-prefix
+#     so its bytes don't depend on codegen scheduling or build paths.
+#   - Non-deterministic runtime artifacts (apt/dpkg/ldconfig logs and
+#     caches) are scrubbed from the rootfs before the re-tar.
 #   - SOURCE_DATE_EPOCH=1 fixes timestamps in the re-tar step.
 #   - --sort=name + --owner=0 + --group=0 + --numeric-owner + the
 #     PAX header tweak strip every host-specific bit from tar headers.
 #   - zstd is deterministic given identical input.
 #
-# Two distinct rebuilds on different machines produce byte-identical
-# output as long as: same musl entrypoint sources, same Containerfile
-# digest pin, same script revision. Drift in the daemon's embedded
-# hash means somebody edited one of those.
+# Two rebuilds on the SAME machine produce byte-identical output. Two
+# rebuilds on DIFFERENT machines additionally require the same rustc,
+# musl-target, tar and zstd versions plus the same pinned Debian digest.
+# Drift in the daemon's embedded hash means one of those inputs changed.
 
 set -euo pipefail
 
@@ -47,7 +51,51 @@ export SOURCE_DATE_EPOCH
 # we don't conflict with the parent cargo invocation that called us.
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
 echo "build-base-image: compiling proxenos-agent-entrypoint (musl, release)" >&2
-cargo build \
+# Deterministic entrypoint build. Without this, two builds of the same
+# sources produce byte-different binaries (same size, ~86% of bytes differ
+# + a fresh GNU build-id), which alone makes the embedded image
+# non-reproducible. Three things are required:
+#
+#   1. -Ccodegen-units=1 -- removes parallel-codegen ordering nondeterminism.
+#   2. --remap-path-prefix -- scrub absolute build paths so the binary does
+#      not depend on where it was built: the workspace, the cargo home, the
+#      rustc sysroot, and the per-OUT_DIR target dir (which embeds the cargo
+#      build-script fingerprint, so it differs between the two proxenos-
+#      sandbox build configs produced by one `cargo build --workspace`).
+#      Each prefix is remapped in BOTH its literal and realpath form: on
+#      distros where /home is a symlink to /var/home (Fedora Atomic), cargo
+#      and rustc disagree on which form they embed, so a single-form remap
+#      misses half the paths.
+#   3. env -u of the outer cargo's rustc-invocation vars. When build.sh runs
+#      as a cargo build script, the OUTER command leaks environment that
+#      changes the inner build: CARGO_ENCODED_RUSTFLAGS takes precedence over
+#      RUSTFLAGS (silently dropping every flag above), and
+#      RUSTC_WORKSPACE_WRAPPER / RUSTC_WRAPPER (set by `cargo clippy`,
+#      sccache, etc.) swap rustc for a wrapper that emits a byte-different
+#      binary. Clearing all three makes the entrypoint identical whether
+#      build.sh was invoked under `cargo build`, `cargo test`, or
+#      `cargo clippy`.
+#
+# Verified: two builds to different fingerprint target dirs yield an
+# identical SHA-256 and build-id, with no host path or fingerprint leaking
+# into the binary. (Cross-machine reproducibility additionally requires the
+# same rustc/musl/zstd/tar versions and the same pinned Debian digest.)
+ENTRYPOINT_RUSTFLAGS="-Ccodegen-units=1"
+_add_remap() {  # remap $1 -> $2 in both literal and realpath form
+    ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$1=$2"
+    local real
+    real="$(realpath -m "$1" 2>/dev/null || echo "$1")"
+    if [[ "$real" != "$1" ]]; then
+        ENTRYPOINT_RUSTFLAGS+=" --remap-path-prefix=$real=$2"
+    fi
+}
+_add_remap "$WORKSPACE_DIR" /proxenos-src
+_add_remap "${CARGO_HOME:-$HOME/.cargo}" /cargo-home
+_add_remap "$HOME/.cargo" /cargo-home
+_add_remap "$(rustc --print sysroot)" /rustc-sysroot
+_add_remap "$ENTRYPOINT_TARGET_DIR" /build  # under the workspace; listed last so it wins
+env -u CARGO_ENCODED_RUSTFLAGS -u RUSTC_WORKSPACE_WRAPPER -u RUSTC_WRAPPER \
+    RUSTFLAGS="$ENTRYPOINT_RUSTFLAGS" cargo build \
     --manifest-path "$WORKSPACE_DIR/Cargo.toml" \
     -p proxenos-agent-entrypoint \
     --target x86_64-unknown-linux-musl \
@@ -102,6 +150,22 @@ rm -rf "$ROOTFS_STAGE"
 mkdir -p "$ROOTFS_STAGE"
 tar -xf "$OUT_DIR/rootfs-raw.tar" -C "$ROOTFS_STAGE"
 rm -f "$OUT_DIR/rootfs-raw.tar"
+
+# Scrub non-deterministic runtime artifacts that survive the
+# Containerfile cleanup. Each varies run-to-run by wall-clock time or
+# host-specific ordering and would otherwise break byte-reproducibility:
+#   /var/log/**           -- apt's history.log/term.log carry install
+#                            timestamps; the Containerfile's
+#                            `/var/log/*.log` glob does not recurse into
+#                            the apt/ subdir, so they leak through. dpkg
+#                            and alternatives logs are timestamped too.
+#                            A base image ships empty logs; apt/dpkg
+#                            recreate them on first use in the sandbox.
+#   /var/cache/ldconfig/aux-cache -- ldconfig's cache encodes mtimes and
+#                            scan order; regenerated on demand at runtime.
+echo "build-base-image: scrub non-deterministic artifacts" >&2
+find "$ROOTFS_STAGE/var/log" -type f -delete 2>/dev/null || true
+rm -f "$ROOTFS_STAGE/var/cache/ldconfig/aux-cache"
 
 echo "build-base-image: deterministic re-tar" >&2
 # `tar` flags chosen for byte-stable output:
