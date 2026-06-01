@@ -996,27 +996,35 @@ impl NativeLinuxBackend {
     }
 
     /// Walk the `sandboxes` table for native-Linux rows where
-    /// `terminated_at IS NULL`, probe each row's `backend_handle`
-    /// (init PID) for `/proc/<pid>` existence, and tear down any
-    /// row whose PID is no longer alive (4.4d).
+    /// `terminated_at IS NULL` and orphan every survivor (4.7
+    /// "orphan-all" policy). A daemon restart leaves any surviving
+    /// container with a dead control channel, no supervisor task,
+    /// and no wall-clock enforcement — and v1 has no control-channel
+    /// re-attach, so a survivor is unmanageable and is torn down
+    /// rather than kept. This is symmetric with the macOS AVF
+    /// backend, which orphans all survivors (VMs don't outlive the
+    /// daemon).
     ///
-    /// Cleanup per orphan:
-    /// 1. `Container::load(container_root).delete(force=true)` —
-    ///    cleans cgroups + libcontainer state. Best-effort: missing
-    ///    state is logged + treated as already-clean.
-    /// 2. `remove_dir_all(container_root)` — clean the state dir.
-    /// 3. `remove_file(bundle/config.json)` then
-    ///    `remove_dir_all(bundle)` — clean the bundle dir.
-    /// 4. `mark_sandbox_terminated(id, now, Orphaned)`.
-    /// 5. Emit `sandbox.orphan_reconciled` with reason `"pid_dead"`.
+    /// Per row, the audit reason records what was found:
+    /// - init PID dead (`/proc/<pid>` absent) → `"pid_dead"`.
+    /// - init PID alive and libcontainer state loads → cgroup-scoped
+    ///   SIGKILL (`Container::kill(.., all = true)`) + `delete` →
+    ///   `"daemon_restart"`.
+    /// - init PID alive but libcontainer state is unreadable/absent
+    ///   (crash mid-create, or a recycled PID that is not our
+    ///   container) → best-effort cgroup-scoped kill via the
+    ///   cgroup's `cgroup.kill` → `"backend_unreachable"`.
+    ///
+    /// Kills are ALWAYS cgroup-scoped, never a raw `kill(pid)`, so a
+    /// recycled PID now owned by an unrelated process can never be
+    /// signalled. Every row is marked `TerminationReason::Orphaned`
+    /// regardless of reason; the three strings above are
+    /// `SandboxOrphanReconciledPayload.reason` audit values, not
+    /// termination reasons.
     ///
     /// Daemon's main.rs calls this immediately after store + audit
-    /// open and BEFORE the IPC listener binds, so any orphans are
+    /// open and BEFORE the IPC listener binds, so any survivors are
     /// reaped before the daemon accepts new work.
-    ///
-    /// Alive-but-stale reconciliation (PID recycled to a different
-    /// process; metadata-inconsistent with libcontainer state) is
-    /// deferred to milestone 4.7.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native().await?;
         let mut report = ReconcileReport {
@@ -1026,6 +1034,8 @@ impl NativeLinuxBackend {
         for record in active {
             let sandbox_id = record.sandbox.id;
             let owner = record.sandbox.owner_user;
+            let container_root = self.container_root(sandbox_id);
+
             let pid_alive = match &record.backend_handle {
                 Some(s) => match s.parse::<i32>() {
                     Ok(pid) => PathBuf::from(format!("/proc/{pid}")).exists(),
@@ -1033,7 +1043,7 @@ impl NativeLinuxBackend {
                         tracing::warn!(
                             sandbox_id = %sandbox_id,
                             backend_handle = %s,
-                            "reconcile: backend_handle is not a parseable PID; treating as orphan"
+                            "reconcile: backend_handle is not a parseable PID; treating as dead orphan"
                         );
                         false
                     }
@@ -1041,27 +1051,42 @@ impl NativeLinuxBackend {
                 None => {
                     tracing::warn!(
                         sandbox_id = %sandbox_id,
-                        "reconcile: backend_handle is None (row predates 4.4d, or daemon crashed mid-create); treating as orphan"
+                        "reconcile: backend_handle is None (row predates 4.4d, or daemon crashed mid-create); treating as dead orphan"
                     );
                     false
                 }
             };
-            if pid_alive {
-                tracing::info!(
-                    sandbox_id = %sandbox_id,
-                    backend_handle = ?record.backend_handle,
-                    "reconcile: PID still alive, leaving as-is (alive-but-stale handling deferred to 4.7)"
-                );
-                continue;
-            }
-            // Dead PID: tear down libcontainer state + bundle + mark orphaned.
-            let container_root = self.container_root(sandbox_id);
-            if container_root.exists() {
-                if let Ok(mut c) = Container::load(container_root.clone()) {
+
+            // Load libcontainer state once and classify. The match
+            // consumes `loaded` exactly once. Kills are cgroup-scoped
+            // (`all = true`, or a write to the cgroup's `cgroup.kill`)
+            // so a recycled PID outside our cgroup is never signalled.
+            let loaded = Container::load(container_root.clone());
+            let reason = match (pid_alive, loaded) {
+                (false, Ok(mut c)) => {
                     let _ = c.delete(true);
+                    "pid_dead"
                 }
-                let _ = std::fs::remove_dir_all(&container_root);
-            }
+                (false, Err(_)) => "pid_dead",
+                (true, Ok(mut c)) => {
+                    let _ = c.kill(
+                        libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                        true,
+                    );
+                    let _ = c.delete(true);
+                    "daemon_restart"
+                }
+                (true, Err(_)) => {
+                    let cgroup_kill =
+                        PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}/cgroup.kill"));
+                    let _ = std::fs::write(&cgroup_kill, "1");
+                    "backend_unreachable"
+                }
+            };
+
+            // Common teardown: remove state + bundle dirs, mark
+            // Orphaned, emit sandbox.orphan_reconciled.
+            let _ = std::fs::remove_dir_all(&container_root);
             let bundle = self.bundle_path(sandbox_id);
             let _ = std::fs::remove_file(bundle.join("config.json"));
             let _ = std::fs::remove_dir_all(&bundle);
@@ -1073,7 +1098,7 @@ impl NativeLinuxBackend {
                 .await;
             let payload = proxenos_proto::audit::SandboxOrphanReconciledPayload {
                 sandbox_id: sandbox_id.to_string(),
-                reason: "pid_dead".to_string(),
+                reason: reason.to_string(),
             };
             let event =
                 proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));

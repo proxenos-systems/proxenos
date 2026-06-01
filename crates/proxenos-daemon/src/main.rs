@@ -206,13 +206,12 @@ async fn main() -> anyhow::Result<()> {
     // completion. On non-Linux daemons the supervisor is `None`;
     // the macOS AVF backend in 4.5 fills the slot.
     #[cfg(target_os = "linux")]
-    let native_linux_backend = {
-        use proxenos_sandbox::SandboxStore;
-        use proxenos_sandbox::attribution::Attribution;
+    let (native_linux_backend, native_linux_registry) = {
         use proxenos_sandbox::backend::NativeLinuxBackend;
         use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
         use proxenos_sandbox::base_image::rootfs_path;
         use proxenos_sandbox::egress::EgressProxy;
+        use proxenos_sandbox::{Attribution, SandboxRegistry, SandboxRegistryImpl, SandboxStore};
 
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
@@ -243,7 +242,7 @@ async fn main() -> anyhow::Result<()> {
             daemon_socket_path: socket_path.clone(),
             store: sandbox_store,
             audit: audit.clone(),
-            attribution,
+            attribution: attribution.clone(),
             broker: broker.clone(),
             egress: Some(egress),
             egress_socket_path: Some(egress_socket_path),
@@ -257,12 +256,24 @@ async fn main() -> anyhow::Result<()> {
             orphaned_terminated = report.orphaned_terminated,
             "native sandbox backend reconcile complete"
         );
-        backend
+        // 4.7: compose the registry over the same backend, a store on
+        // the shared pool, and the SAME attribution the backend
+        // registers PIDs into. The sandbox-management IPC RPCs (4.8)
+        // are its only consumer; nothing dispatches to it yet.
+        let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
+            backend.clone(),
+            SandboxStore::new(store.pool().clone()),
+            attribution,
+        ));
+        (backend, registry)
     };
 
     #[cfg(target_os = "linux")]
     let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> =
         Some(native_linux_backend.clone());
+    #[cfg(target_os = "linux")]
+    let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> =
+        Some(native_linux_registry);
 
     // Phase 4 / milestone 4.5a-d: native macOS AVF backend. Plumbed
     // into the kernel so the dispatch layer accepts the
@@ -276,59 +287,76 @@ async fn main() -> anyhow::Result<()> {
     // Docker Desktop), `unpack_if_needed` returns `NotApplicable`.
     // The daemon still starts — the macOS AVF backend just refuses
     // to handle `SandboxControlHello` until a real image lands.
+    // Single named type so the tuple `let` below doesn't trip
+    // clippy::type_complexity.
     #[cfg(target_os = "macos")]
-    let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> =
-        match macos_unpack {
-            proxenos_sandbox::UnpackOutcome::NotApplicable => {
-                tracing::warn!(
-                    "macOS AVF backend disabled: embedded guest image is empty (no \
-                     vmlinuz/initrd/rootdisk in OUT_DIR). Sandbox create() calls will \
-                     return 'unavailable' until the image build pipeline produces a \
-                     non-empty proxenos-macos-guest.tar.zst — see \
-                     assets/macos-guest/build.sh."
-                );
-                None
-            }
-            proxenos_sandbox::UnpackOutcome::Unpacked { .. }
-            | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
-                use proxenos_sandbox::SandboxStore;
-                use proxenos_sandbox::attribution::Attribution;
-                use proxenos_sandbox::backend::NativeMacOsVmBackend;
-                use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
-                use proxenos_sandbox::macos_guest_image::guest_image_paths;
+    type MacSandboxSlots = (
+        Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>>,
+        Option<Arc<dyn proxenos_sandbox::SandboxRegistry>>,
+    );
+    #[cfg(target_os = "macos")]
+    let (sandbox_supervisor, sandbox_registry): MacSandboxSlots = match macos_unpack {
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::warn!(
+                "macOS AVF backend disabled: embedded guest image is empty (no \
+                 vmlinuz/initrd/rootdisk in OUT_DIR). Sandbox create() calls will \
+                 return 'unavailable' until the image build pipeline produces a \
+                 non-empty proxenos-macos-guest.tar.zst — see \
+                 assets/macos-guest/build.sh."
+            );
+            (None, None)
+        }
+        proxenos_sandbox::UnpackOutcome::Unpacked { .. }
+        | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            use proxenos_sandbox::backend::NativeMacOsVmBackend;
+            use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
+            use proxenos_sandbox::macos_guest_image::guest_image_paths;
+            use proxenos_sandbox::{
+                Attribution, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
+            };
 
-                let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
-                let attribution = Arc::new(Attribution::new());
-                let paths = guest_image_paths(&state_dir);
-                let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
-                    state_dir: state_dir.clone(),
-                    store: sandbox_store,
-                    audit: audit.clone(),
-                    attribution,
-                    broker: broker.clone(),
-                    guest_kernel: paths.kernel,
-                    guest_initrd: paths.initrd,
-                    guest_rootdisk: paths.rootdisk,
-                }));
-                let report = backend
-                    .reconcile_at_startup()
-                    .await
-                    .context("reconcile macOS sandbox backend on startup")?;
-                tracing::info!(
-                    probed = report.probed,
-                    orphaned_terminated = report.orphaned_terminated,
-                    "macOS sandbox backend reconcile complete"
-                );
-                Some(backend)
-            }
-        };
+            let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+            let attribution = Arc::new(Attribution::new());
+            let paths = guest_image_paths(&state_dir);
+            let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+                state_dir: state_dir.clone(),
+                store: sandbox_store,
+                audit: audit.clone(),
+                attribution: attribution.clone(),
+                broker: broker.clone(),
+                guest_kernel: paths.kernel,
+                guest_initrd: paths.initrd,
+                guest_rootdisk: paths.rootdisk,
+            }));
+            let report = backend
+                .reconcile_at_startup()
+                .await
+                .context("reconcile macOS sandbox backend on startup")?;
+            tracing::info!(
+                probed = report.probed,
+                orphaned_terminated = report.orphaned_terminated,
+                "macOS sandbox backend reconcile complete"
+            );
+            // 4.7: compose the registry over the same backend + shared
+            // attribution (consumed by the 4.8 sandbox-management RPCs).
+            let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
+                backend.clone(),
+                SandboxStore::new(store.pool().clone()),
+                attribution,
+            ));
+            let supervisor: Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor> = backend;
+            (Some(supervisor), Some(registry))
+        }
+    };
 
     // Fallback for hypothetical future ports (e.g., FreeBSD jail
-    // backend). Unsupported platforms get a None supervisor; the
-    // dispatch layer's first-frame switch returns "unavailable"
+    // backend). Unsupported platforms get a None supervisor + registry;
+    // the dispatch layer's first-frame switch returns "unavailable"
     // for SandboxControlHello on such hosts.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> = None;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = None;
 
     let kernel = Arc::new(Kernel::new(
         identity,
@@ -336,6 +364,7 @@ async fn main() -> anyhow::Result<()> {
         capabilities,
         broker,
         sandbox_supervisor,
+        sandbox_registry,
         env!("CARGO_PKG_VERSION"),
     ));
 

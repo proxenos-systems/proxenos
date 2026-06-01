@@ -21,7 +21,7 @@
 
 #![cfg(target_os = "linux")]
 
-use proxenos_audit::{AuditLog, SqliteAuditLog};
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
     AllowedDestination, CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
     CheckContext, DnsHostPattern, NetworkPolicy, Protocol,
@@ -35,10 +35,13 @@ use proxenos_sandbox::backend::NativeLinuxBackend;
 use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
 use proxenos_sandbox::egress::EgressProxy;
+use proxenos_sandbox::record::SandboxRecord;
+use proxenos_sandbox::sandbox::{Sandbox, SandboxKind};
 use proxenos_sandbox::spec::{
     EnvEntry, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
 use proxenos_store::Store;
+use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -595,35 +598,31 @@ async fn signal_sent_audited() {
     let _ = harness.audit.clone();
 }
 
-/// 4.4d: insert a SandboxRecord with a backend_handle pointing
-/// to a PID that doesn't exist; call `reconcile_at_startup`;
-/// verify the row gets marked terminated as `Orphaned` and a
-/// `sandbox.orphan_reconciled` audit fires.
-///
-/// This test is deliberately store-fixture-based, NOT
-/// daemon-subprocess-based. The reconcile logic operates on
-/// SQLite rows + `/proc/<pid>` checks; bypassing the full
-/// daemon spawn-then-kill cycle keeps the test fast and
-/// reliable. Real daemon-restart simulation is deferred to a
-/// future hardening pass; this test covers the load-bearing
-/// code path.
-#[tokio::test(flavor = "multi_thread")]
-async fn reconcile_recovers_orphaned_sandbox() {
-    use proxenos_sandbox::SandboxKind;
-    use proxenos_sandbox::record::SandboxRecord;
-    use proxenos_sandbox::sandbox::Sandbox;
+/// Shared harness for the reconcile tests: real store + audit +
+/// identity + capability engine + a `NativeLinuxBackend`, plus a live
+/// user/session and an issued `SandboxLifecycle` capability so inserted
+/// `sandboxes` rows satisfy their FKs.
+struct ReconcileFixture {
+    _tmp: TempDir,
+    backend: Arc<NativeLinuxBackend>,
+    sandbox_store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    user: UserId,
+    session: SessionId,
+    cap: CapabilityId,
+}
 
+async fn reconcile_fixture() -> ReconcileFixture {
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
     let store = Store::open(&state_dir).await.unwrap();
     let pool = store.pool().clone();
-    let audit_log = SqliteAuditLog::open(pool.clone()).await.unwrap();
-    let audit: Arc<dyn AuditLog> = Arc::new(audit_log);
+    let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
     let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
     let attribution = Arc::new(Attribution::new());
 
-    let identity_impl = SqliteIdentityStore::new(pool.clone(), audit.clone());
-    let identity: Arc<dyn IdentityStore> = Arc::new(identity_impl);
+    let identity: Arc<dyn IdentityStore> =
+        Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
     let user = identity
         .get_or_create_local_user(OsUserInfo {
             uid_or_sid: "1000".into(),
@@ -644,16 +643,26 @@ async fn reconcile_recovers_orphaned_sandbox() {
         .await
         .unwrap();
 
-    let engine = CapabilityEngineImpl::new(pool.clone(), audit.clone());
-    let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
-    let memory_backend = Box::new(MemoryBackend::new());
-    let broker_impl = BrokerImpl::new(
+    let capabilities: Arc<dyn CapabilityEngine> =
+        Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+    let broker: Arc<dyn proxenos_credentials::Broker> = Arc::new(BrokerImpl::new(
         pool.clone(),
-        memory_backend,
+        Box::new(MemoryBackend::new()),
         capabilities.clone(),
         audit.clone(),
-    );
-    let broker: Arc<dyn proxenos_credentials::Broker> = Arc::new(broker_impl);
+    ));
+
+    let cap = capabilities
+        .issue(
+            CapabilityGrant::SandboxLifecycle,
+            CapabilityBinding::Session(session.id),
+            user.id,
+            session.id,
+            None,
+            "test.sandbox_lifecycle".into(),
+        )
+        .await
+        .unwrap();
 
     let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
         state_dir: state_dir.clone(),
@@ -669,28 +678,21 @@ async fn reconcile_recovers_orphaned_sandbox() {
         egress_socket_path: None,
     }));
 
-    // Issue a real SandboxLifecycle capability so the
-    // authorizing_capability FK on the sandboxes row is
-    // satisfiable.
-    let cap = capabilities
-        .issue(
-            proxenos_capabilities::CapabilityGrant::SandboxLifecycle,
-            proxenos_capabilities::CapabilityBinding::Session(session.id),
-            user.id,
-            session.id,
-            None,
-            "test.sandbox_lifecycle".into(),
-        )
-        .await
-        .unwrap();
+    ReconcileFixture {
+        _tmp: tmp,
+        backend,
+        sandbox_store,
+        audit,
+        user: user.id,
+        session: session.id,
+        cap: cap.id,
+    }
+}
 
-    // i32::MAX is above any realistic /proc/sys/kernel/pid_max
-    // ceiling (default 4_194_304 ≈ 2^22; i32::MAX ≈ 2^31), so
-    // /proc/<i32::MAX> always returns ENOENT. More robust than
-    // adding an offset to the test process's PID, which could
-    // theoretically collide on a high-pid_max host.
-    let dead_pid = i32::MAX.to_string();
-    let id = proxenos_types::SandboxId(uuid::Uuid::new_v4());
+/// Insert an active `native_linux` row with the given `backend_handle`
+/// and return its id.
+async fn insert_active_sandbox(fx: &ReconcileFixture, backend_handle: Option<String>) -> SandboxId {
+    let id = SandboxId(uuid::Uuid::new_v4());
     let now = time::OffsetDateTime::now_utc();
     let limits = ResourceLimits {
         memory_bytes: 64 * 1024 * 1024,
@@ -705,10 +707,10 @@ async fn reconcile_recovers_orphaned_sandbox() {
             id,
             kind: SandboxKind::NativeLinux,
             name: "orphan-test".into(),
-            owner_user: user.id,
+            owner_user: fx.user,
             owning_task: None,
-            created_by_session: session.id,
-            authorizing_capability: cap.id,
+            created_by_session: fx.session,
+            authorizing_capability: fx.cap,
             created_at: now,
             terminated_at: None,
             termination_reason: None,
@@ -717,37 +719,85 @@ async fn reconcile_recovers_orphaned_sandbox() {
         spec_payload: vec![],
         limits_payload: vec![],
         wasm_module_id: None,
-        backend_handle: Some(dead_pid),
+        backend_handle,
         effective_cpu_millicores: 500,
         label: "orphan".into(),
     };
-    sandbox_store.insert_sandbox(&record).await.unwrap();
+    fx.sandbox_store.insert_sandbox(&record).await.unwrap();
+    id
+}
 
-    let report = backend.reconcile_at_startup().await.unwrap();
-    assert!(
-        report.probed >= 1,
-        "expected probed >= 1, got {}",
-        report.probed
-    );
-    assert!(
-        report.orphaned_terminated >= 1,
-        "expected orphaned_terminated >= 1, got {}",
-        report.orphaned_terminated
-    );
+/// The `sandbox.orphan_reconciled` reason string recorded for `id`, if
+/// any — decoded from the audit payload BLOB.
+async fn orphan_reason(audit: &Arc<dyn AuditLog>, id: SandboxId) -> Option<String> {
+    use prost::Message;
+    let entries = audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.orphan_reconciled".to_string()),
+            actor_sandbox: Some(id),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let entry = entries.last()?;
+    let payload =
+        proxenos_proto::audit::SandboxOrphanReconciledPayload::decode(entry.payload.as_slice())
+            .unwrap();
+    Some(payload.reason)
+}
 
-    let row = sandbox_store.get_sandbox(id).await.unwrap().unwrap();
-    assert!(
-        row.sandbox.terminated_at.is_some(),
-        "expected terminated_at populated"
+/// 4.4d / 4.7: a row whose init PID is dead reconciles as `Orphaned`
+/// with audit reason `pid_dead`.
+#[tokio::test(flavor = "multi_thread")]
+async fn reconcile_orphans_dead_pid_as_pid_dead() {
+    let fx = reconcile_fixture().await;
+    // i32::MAX is above any realistic /proc/sys/kernel/pid_max ceiling
+    // (default 4_194_304 ≈ 2^22; i32::MAX ≈ 2^31), so /proc/<i32::MAX>
+    // always returns ENOENT.
+    let id = insert_active_sandbox(&fx, Some(i32::MAX.to_string())).await;
+
+    let report = fx.backend.reconcile_at_startup().await.unwrap();
+    assert!(report.probed >= 1, "expected probed >= 1");
+    assert!(report.orphaned_terminated >= 1, "expected >= 1 orphaned");
+
+    let row = fx.sandbox_store.get_sandbox(id).await.unwrap().unwrap();
+    assert!(row.sandbox.terminated_at.is_some());
+    assert!(matches!(
+        row.sandbox.termination_reason,
+        Some(proxenos_sandbox::sandbox::TerminationReason::Orphaned)
+    ));
+    assert_eq!(
+        orphan_reason(&fx.audit, id).await.as_deref(),
+        Some("pid_dead")
     );
-    assert!(
-        matches!(
-            row.sandbox.termination_reason,
-            Some(proxenos_sandbox::sandbox::TerminationReason::Orphaned)
-        ),
-        "expected Orphaned, got {:?}",
-        row.sandbox.termination_reason
+}
+
+/// 4.7 orphan-all: a survivor whose init PID is alive but whose
+/// libcontainer state is absent (no real container backs the row)
+/// reconciles as `Orphaned` with audit reason `backend_unreachable`.
+/// The cgroup-scoped `cgroup.kill` write is a no-op (no such cgroup),
+/// so the unrelated process named by the PID — here the test process
+/// itself — is never signalled.
+#[tokio::test(flavor = "multi_thread")]
+async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
+    let fx = reconcile_fixture().await;
+    let my_pid = std::process::id() as i32;
+    let id = insert_active_sandbox(&fx, Some(my_pid.to_string())).await;
+
+    let report = fx.backend.reconcile_at_startup().await.unwrap();
+    assert!(report.orphaned_terminated >= 1);
+
+    let row = fx.sandbox_store.get_sandbox(id).await.unwrap().unwrap();
+    assert!(matches!(
+        row.sandbox.termination_reason,
+        Some(proxenos_sandbox::sandbox::TerminationReason::Orphaned)
+    ));
+    assert_eq!(
+        orphan_reason(&fx.audit, id).await.as_deref(),
+        Some("backend_unreachable")
     );
+    // We did not kill the unrelated (alive) process.
+    assert!(PathBuf::from(format!("/proc/{my_pid}")).exists());
 }
 
 /// 4.4d: replaces the no-op `credential_injection_smoke` from

@@ -1,0 +1,194 @@
+//! [`SandboxRegistryImpl`] — milestone 4.7 composition of the host-OS
+//! native backend behind the [`SandboxRegistry`] trait.
+//!
+//! The two native backends are `cfg`-mutually-exclusive
+//! (`NativeLinuxBackend` on Linux, `NativeMacOsVmBackend` on macOS —
+//! plain text since each type exists only on its own target), so the
+//! registry holds the single host-OS backend behind a per-target type
+//! alias rather than a
+//! `dyn` operations trait — the backends never coexist in one binary,
+//! so trait-object dispatch would buy nothing and would force the
+//! macOS backend off its `self: &Arc<Self>` `create` receiver. Per
+//! CLAUDE.md "no premature abstraction".
+//!
+//! This module is gated to `any(target_os = "linux", target_os =
+//! "macos")`; a hypothetical port without a native backend gets no
+//! registry (the daemon holds `None`, mirroring `sandbox_supervisor`).
+//! The WASM backend (4.6) is deferred: `invoke_wasm` and a `Wasm`
+//! create request both return [`SandboxError::FeatureUnsupported`].
+
+use crate::attribution::Attribution;
+use crate::error::SandboxError;
+use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::registry::SandboxRegistry;
+use crate::sandbox::{Sandbox, SandboxKind};
+use crate::spec::{SandboxKindRequest, SandboxSpec};
+use crate::store::SandboxStore;
+use async_trait::async_trait;
+use proxenos_capabilities::CapabilityCheckPass;
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
+use std::sync::Arc;
+
+#[cfg(target_os = "linux")]
+use crate::backend::NativeLinuxBackend as NativeBackend;
+#[cfg(target_os = "macos")]
+use crate::backend::NativeMacOsVmBackend as NativeBackend;
+
+/// The concrete [`SandboxKind`] this daemon resolves
+/// [`SandboxKindRequest::Native`] to, used for the
+/// [`SandboxError::KindMismatch`] `expected` field.
+#[cfg(target_os = "linux")]
+const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeLinux;
+#[cfg(target_os = "macos")]
+const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeMacOsVm;
+
+/// The single [`SandboxRegistry`] implementation: kind-based dispatch
+/// over the host-OS native backend, `get`/`list` over the shared
+/// [`SandboxStore`], and peer attribution over the shared
+/// [`Attribution`] (the same instance the backend registers PIDs
+/// into).
+///
+/// Startup reconciliation is **not** on this surface — the daemon
+/// calls the backend's `reconcile_at_startup` directly before the
+/// registry is consulted (the orphan-all logic lives in the backend).
+#[derive(Debug)]
+pub struct SandboxRegistryImpl {
+    native: Arc<NativeBackend>,
+    store: SandboxStore,
+    attribution: Arc<Attribution>,
+}
+
+impl SandboxRegistryImpl {
+    /// Compose a registry over the host-OS `native` backend, a
+    /// `store` cloned from the same pool the backend uses, and the
+    /// **same** `attribution` the backend registers sandbox PIDs into.
+    pub fn new(
+        native: Arc<NativeBackend>,
+        store: SandboxStore,
+        attribution: Arc<Attribution>,
+    ) -> Self {
+        Self {
+            native,
+            store,
+            attribution,
+        }
+    }
+
+    /// Honor the trait's documented `KindMismatch` contract before
+    /// delegating to a native backend that only knows native
+    /// sandboxes: look the row up, return [`SandboxError::NotFound`]
+    /// for unknown ids and [`SandboxError::KindMismatch`] for WASM
+    /// sandboxes. (Unreachable until 4.6 can create WASM rows; wired
+    /// now so the registry is the layer that discriminates kind.)
+    async fn ensure_native(
+        &self,
+        sandbox_id: SandboxId,
+        operation: &'static str,
+    ) -> Result<(), SandboxError> {
+        match self.store.get_sandbox(sandbox_id).await? {
+            None => Err(SandboxError::NotFound),
+            Some(record) => match record.sandbox.kind {
+                SandboxKind::NativeLinux | SandboxKind::NativeMacOsVm => Ok(()),
+                SandboxKind::WasmInstance => Err(SandboxError::KindMismatch {
+                    operation,
+                    expected: HOST_NATIVE_KIND,
+                    actual: SandboxKind::WasmInstance,
+                }),
+            },
+        }
+    }
+}
+
+#[async_trait]
+impl SandboxRegistry for SandboxRegistryImpl {
+    async fn create(
+        &self,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+    ) -> Result<Sandbox, SandboxError> {
+        match spec.kind_requested {
+            SandboxKindRequest::Native => {
+                self.native
+                    .create(pass, spec, owner, owning_task, by_session)
+                    .await
+            }
+            SandboxKindRequest::Wasm => Err(SandboxError::FeatureUnsupported(
+                "wasm sandbox backend is deferred to milestone 4.6".into(),
+            )),
+        }
+    }
+
+    async fn exec_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.ensure_native(sandbox_id, "exec_in").await?;
+        self.native.exec_in(pass, sandbox_id, command).await
+    }
+
+    async fn invoke_wasm(
+        &self,
+        _pass: CapabilityCheckPass,
+        _sandbox_id: SandboxId,
+        _function: &str,
+        _input: &[u8],
+    ) -> Result<Vec<u8>, SandboxError> {
+        Err(SandboxError::FeatureUnsupported(
+            "wasm sandbox backend is deferred to milestone 4.6".into(),
+        ))
+    }
+
+    async fn signal(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        signal: Signal,
+    ) -> Result<(), SandboxError> {
+        self.ensure_native(sandbox_id, "signal").await?;
+        self.native.signal(pass, sandbox_id, signal).await
+    }
+
+    async fn destroy(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        reason: String,
+    ) -> Result<(), SandboxError> {
+        // Kind-agnostic + idempotent per the trait contract; delegate
+        // directly (the backend no-ops on an already-gone sandbox).
+        self.native.destroy(pass, sandbox_id, reason).await
+    }
+
+    async fn get(&self, id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
+        Ok(self.store.get_sandbox(id).await?.map(|r| r.sandbox))
+    }
+
+    async fn list(
+        &self,
+        owner: UserId,
+        include_terminated: bool,
+    ) -> Result<Vec<Sandbox>, SandboxError> {
+        Ok(self
+            .store
+            .list_sandboxes(owner, include_terminated)
+            .await?
+            .into_iter()
+            .map(|r| r.sandbox)
+            .collect())
+    }
+
+    async fn attribute_connection(&self, pid: i32) -> Option<SandboxId> {
+        self.attribution.lookup_pid(pid).await
+    }
+
+    async fn attribute_connection_vsock(&self, cid: u32) -> Option<SandboxId> {
+        // On Linux the vsock map is never populated (the Linux backend
+        // attributes by PID), so this returns `None` there naturally.
+        self.attribution.lookup_vsock(cid).await
+    }
+}
