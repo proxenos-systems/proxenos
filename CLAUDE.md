@@ -26,14 +26,24 @@ standalone seccomp-probe test fixture for runtime security-
 boundary tests; PID-based orphan reconciliation at daemon
 startup. New audit kinds: 9 sandbox.* (created, create_failed,
 exec_started, exec_completed, exec_failed, signal_sent,
-destroyed, unexpected_termination, orphan_reconciled),
+destroyed, unexpected_termination, orphan_reconciled — the last
+extended to orphan-all restart survivors in 4.7),
 bringing the registered total to **25** (was 16 at Phase 3
 close). **Phase 3 closed** earlier (all twelve 3.1–3.12
 milestones shipped: ten macOS-side, 3.11 Linux against KDE
 `secretservicecompat`, 3.12 WSL against GNOME Keyring 46.1 +
-KeePassXC 2.7.6). Phase 4.5–4.10 (macOS AVF backend, WASM
-backend, registry composition, IPC RPCs at tags 40–49,
-orchestration glue, phase close) remain.
+KeePassXC 2.7.6). **Phase 4.5 (macOS AVF backend) and 4.7
+(registry composition) shipped**: `SandboxRegistryImpl` composes
+the host-OS native backend behind the `SandboxRegistry` trait
+(kind dispatch — `Wasm`/`invoke_wasm` → `FeatureUnsupported`;
+`KindMismatch`/`NotFound` exec/signal pre-check; `get`/`list`;
+peer attribution), threaded onto the kernel as
+`Kernel::sandbox_registry` ahead of its 4.8 IPC consumer. Startup
+reconciliation now orphans ALL Linux daemon-restart survivors
+(cgroup-scoped kill, never a raw `kill(pid)`), symmetric with the
+macOS AVF backend. Remaining: 4.6 (WASM backend, deferred), 4.8
+(sandbox IPC RPCs at tags 40–49), 4.9 (e2e demo), 4.10 (phase
+close).
 
 Workspace version: **0.0.3** (bumped from 0.0.1 in 3.7a, stayed at
 0.0.2 through Phase 4.5e close, bumped to 0.0.3 in
@@ -436,14 +446,32 @@ and ask before changing it.
   daemon restart forfeits any pending sandbox's nonce, and
   `reconcile_at_startup` cleans up the orphan on the next
   boot.
-- **`reconcile_at_startup` is PID-liveness-only in v1.** Walks
-  `sandboxes` rows where `terminated_at IS NULL AND kind =
-  'native_linux'`, parses `backend_handle` as a PID, checks
-  `/proc/<pid>` existence; absent → marks `Orphaned` + cleans
-  cgroup/bundle/container_root state + emits
-  `sandbox.orphan_reconciled` with reason `"pid_dead"`.
-  Alive-but-stale reconciliation (PID recycled,
-  metadata-inconsistent) is deferred to milestone 4.7.
+- **`reconcile_at_startup` orphans ALL Linux daemon-restart
+  survivors (4.7 "orphan-all" policy).** A daemon restart leaves
+  any surviving container with a dead control channel, no
+  supervisor task, and no wall-clock enforcement, and v1 has no
+  control-channel re-attach — so a survivor is unmanageable and is
+  torn down rather than kept. Symmetric with the macOS AVF backend
+  (VMs never outlive the daemon). Walks `sandboxes` rows where
+  `terminated_at IS NULL AND kind = 'native_linux'`, parses
+  `backend_handle` as a PID, and per row: init PID dead → clean
+  state, reason `"pid_dead"`; init PID alive + `Container::load`
+  ok → cgroup-scoped SIGKILL (`Container::kill(.., all = true)`) +
+  `delete`, reason `"daemon_restart"`; init PID alive +
+  `Container::load` fails (crash mid-create, or a recycled PID
+  that is not our container) → best-effort cgroup-scoped kill via
+  `cgroup.kill`, reason `"backend_unreachable"`. Kills are ALWAYS
+  cgroup-scoped, never a raw `kill(pid)`, so a recycled PID owned
+  by an unrelated process can never be signalled. Every row is
+  marked `TerminationReason::Orphaned` regardless of reason (the
+  three strings are `SandboxOrphanReconciledPayload.reason` audit
+  values, not termination reasons). This deliberately deviates
+  from the phase-4 PRD's "alive + healthy → keep" acceptance: a
+  kept survivor would be unmanageable in v1; see the PRD's 4.7
+  acceptance annotation. The "keep-healthy" cgroup-membership
+  classifier and its `metadata_inconsistent` reason were NOT
+  adopted; that reason stays reserved for a future re-attach
+  milestone.
 - **The 9 sandbox.* audit kinds + their reason strings are
   append-only.** New kinds extend the registry; new reason
   strings extend the documented sets.
@@ -460,8 +488,12 @@ and ask before changing it.
   `memory_limit_exceeded`, `cpu_limit_exceeded`,
   `wall_clock_exceeded`, `fuel_exhausted`, `epoch`,
   `backend_error:<msg>`, `daemon_shutdown`, `orphaned`.
-  `sandbox.orphan_reconciled` reasons: `pid_dead` (4.4) plus
-  future `metadata_inconsistent` and `backend_unreachable` (4.7).
+  `sandbox.orphan_reconciled` reasons: `pid_dead` (4.4),
+  `daemon_restart` (4.5 macOS; Linux survivors as of 4.7),
+  `backend_unreachable` (4.7, Linux survivor whose libcontainer
+  state is unreadable). `metadata_inconsistent` remains RESERVED
+  (the keep-healthy classifier that would emit it was not adopted
+  under the 4.7 orphan-all policy).
   `audit.exit_code = -1` is the documented sentinel (cannot
   reap grandchild — see TerminationReason rule above).
 - **v1.0 ships harnesses in sandboxes by default.** Per

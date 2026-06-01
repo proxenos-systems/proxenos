@@ -83,6 +83,11 @@ pub mod exec;
 pub mod macos_guest_image;
 pub mod record;
 pub mod registry;
+/// Concrete [`SandboxRegistry`](registry::SandboxRegistry)
+/// implementation (milestone 4.7). Gated to platforms with a native
+/// backend; ports without one get no registry.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod registry_impl;
 pub mod sandbox;
 pub mod spec;
 pub mod store;
@@ -99,6 +104,8 @@ pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::SandboxRegistry;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use registry_impl::SandboxRegistryImpl;
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,

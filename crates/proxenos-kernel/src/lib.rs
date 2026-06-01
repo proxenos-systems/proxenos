@@ -23,6 +23,7 @@ use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityEngine;
 use proxenos_credentials::Broker;
 use proxenos_identity::IdentityStore;
+use proxenos_sandbox::SandboxRegistry;
 use proxenos_sandbox::supervisor::SandboxSupervisor;
 use std::sync::Arc;
 
@@ -52,6 +53,14 @@ pub struct Kernel {
     /// first-frame branch hands `SandboxControlHello` connections
     /// here for nonce verification + handshake completion.
     pub sandbox_supervisor: Option<Arc<dyn SandboxSupervisor>>,
+    /// Sandbox registry (Phase 4 / 4.7 onward). The single supervisor
+    /// surface for sandbox create/exec/signal/destroy/list and peer
+    /// attribution. `None` on platforms without a native backend
+    /// (same condition as `sandbox_supervisor`). Wired through the
+    /// kernel ahead of its consumer — the sandbox-management IPC RPCs
+    /// land at 4.8 — per the "additive-not-refactor" forward-compat
+    /// rule the broker already follows.
+    pub sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
 }
@@ -64,6 +73,7 @@ impl Kernel {
         capabilities: Arc<dyn CapabilityEngine>,
         broker: Arc<dyn Broker>,
         sandbox_supervisor: Option<Arc<dyn SandboxSupervisor>>,
+        sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
         daemon_version: &'static str,
     ) -> Self {
         Self {
@@ -72,6 +82,7 @@ impl Kernel {
             capabilities,
             broker,
             sandbox_supervisor,
+            sandbox_registry,
             daemon_version,
         }
     }

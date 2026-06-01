@@ -39,7 +39,21 @@ The PRD is the normative spec:
   `exec_in` invocations and the `Signal` enum used by `signal()`.
 - `registry.rs` — `SandboxRegistry`, the `#[async_trait]` supervisor
   surface every kernel/dispatch caller reaches through.
-  Implementations land in milestone 4.7.
+- `registry_impl.rs` — `SandboxRegistryImpl` (milestone 4.7), the
+  concrete `SandboxRegistry`. Composes the host-OS native backend
+  (held behind a per-target type alias — the two backends are
+  `cfg`-mutually-exclusive, so no `dyn` operations trait), the shared
+  `SandboxStore`, and the shared `Attribution`. `create` resolves
+  `SandboxKindRequest::Native` to the host backend and returns
+  `FeatureUnsupported` for `Wasm` (and from `invoke_wasm`) until the
+  4.6 WASM backend lands; `exec_in`/`signal` do a `KindMismatch`/
+  `NotFound` pre-check before delegating; `get`/`list` project store
+  records; `attribute_connection[_vsock]` consult the attribution
+  maps. Gated to `any(target_os = "linux", target_os = "macos")`;
+  the daemon threads it onto the kernel as `Kernel::sandbox_registry`
+  (consumed by the 4.8 IPC RPCs). Startup reconciliation is NOT on
+  this surface — the daemon calls the backend's `reconcile_at_startup`
+  directly (orphan-all of daemon-restart survivors).
 - `backend.rs` — `NativeSandboxBackend` and `WasmSandboxBackend` as
   marker traits. Method surfaces are deliberately empty in 4.1;
   finalized by their concrete implementers in 4.4 / 4.6.

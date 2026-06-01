@@ -1,6 +1,6 @@
 # Phase 4 — Sandboxing substrate (substantially shipped)
 
-> **Status:** 4.1–4.5e shipped at HEAD (~16 commits). 4.6 (Wasmtime backend) and 4.7–4.10 (integration glue) remain.
+> **Status:** 4.1–4.5e + 4.7 shipped at HEAD. 4.6 (Wasmtime backend, deferred) and 4.8–4.10 (IPC RPCs, e2e, close-out) remain.
 > **Source of truth:** `docs/foundation/phase-4-sandboxing-substrate.md` in the code repo (58k).
 > **Crates introduced:** `proxenos-sandbox` (10,279 LOC, 26 source files, 7 test suites), `proxenos-agent-entrypoint` (866 LOC, Linux-only).
 
@@ -43,7 +43,7 @@ Apple Virtualization Framework backend via `arcbox-vz = "=0.1.6"`. Apple Silicon
 - **Proxenos's cgroup path is `/proxenos/<sandbox_id>`.** Distinct from libcontainer's default. Supervisor reads `/sys/fs/cgroup/proxenos/<id>/memory.events` to detect OOM.
 - **`TerminationReason` inference is observation-based, NOT exit-code-based.** Init pid is reparented away from the daemon; `waitid(P_PIDFD)` returns `ECHILD`. `SandboxUnexpectedTerminationPayload.exit_code` is the documented sentinel `-1`.
 - **`SandboxControlHello.nonce` is never persisted to disk.** In-memory `pending_nonces` table only; daemon restart forfeits pending nonces, reconciliation cleans up on next boot.
-- **`reconcile_at_startup` is PID-liveness-only in v1.** Alive-but-stale reconciliation deferred to 4.7.
+- **`reconcile_at_startup` orphans ALL Linux daemon-restart survivors (4.7 "orphan-all").** Dead PID → `pid_dead`; alive + `Container::load` ok → cgroup-scoped SIGKILL + `delete` → `daemon_restart`; alive + state unreadable → best-effort `cgroup.kill` → `backend_unreachable`. Always cgroup-scoped (never a raw `kill(pid)`). Symmetric with the macOS backend; deliberate deviation from the PRD's "keep healthy" (no v1 control-channel re-attach). `metadata_inconsistent` stays reserved.
 - **The 9 `sandbox.*` audit kinds + their reason strings are append-only.**
 - **Daemon runtime requires `libseccomp.so.2`.** Static link to `libseccomp` crate; CI installs `libseccomp-dev`; production hosts need the runtime package.
 - **`libcontainer` and `libcgroups` pinned to exactly `=0.6.0`.** Bumping requires deliberate review of `libseccomp` feature spelling, `with_systemd` behavior, `with_detach` reparenting, container API, cgroup-path handling.
@@ -56,10 +56,10 @@ Apple Virtualization Framework backend via `arcbox-vz = "=0.1.6"`. Apple Silicon
 
 ## What remains (Wasmtime + integration)
 
-The Phase 4 PRD enumerates 10 milestones; 4.1–4.5e are shipped. Outstanding:
+The Phase 4 PRD enumerates 10 milestones; 4.1–4.5e and 4.7 are shipped. Outstanding:
 
 - **4.6 — Wasmtime WASM backend.** `wasm32-wasip1` / `wasm32-wasip2` modules in a Wasmtime engine with fuel metering, epoch interruption, memory limits, and curated WASI imports. The original v1 vision included this; the v1.0 platform-with-sandboxed-harnesses framing makes it less urgent because harnesses run in native containers/VMs, not WASM. **Decision pending:** ship 4.6 as part of v1.0 substrate completeness, or defer to v1.x / v3+ when WASM tool execution becomes a use case (likely v3+ agent-task work).
-- **4.7 — Registry composition.** `SandboxRegistry` wrapping both backends with kind-based dispatch. Alive-but-stale reconciliation (metadata-inconsistent, backend-unreachable). Audit reasons `metadata_inconsistent` and `backend_unreachable` reserved.
+- **4.7 — Registry composition. ✅ SHIPPED.** `SandboxRegistryImpl` composes the host-OS native backend behind the `SandboxRegistry` trait (kind dispatch — `Wasm`/`invoke_wasm` → `FeatureUnsupported`; `KindMismatch`/`NotFound` exec/signal pre-check; `get`/`list`; peer attribution), threaded onto the kernel as `Kernel::sandbox_registry` ahead of its 4.8 IPC consumer. No `dyn` operations trait — the two backends are `cfg`-mutually-exclusive, so the registry holds the host backend behind a per-target type alias. Startup reconciliation became orphan-all (`daemon_restart` / `backend_unreachable`); the keep-healthy classifier and its `metadata_inconsistent` reason were not adopted (reason stays reserved).
 - **4.8 — IPC RPCs.** `SandboxCreate`, `SandboxExec`, `SandboxDestroy`, `WasmModuleLoad`, `WasmModuleUnload`, `WasmModuleInvoke` at IPC tags 40–49. Capability checks at each.
 - **4.9 — End-to-end / flagship demo.** Lifecycle through IPC against a real daemon; multi-user isolation check.
 - **4.10 — Documentation pass + Phase 4 close-out.** Per-crate README, `docs/architecture/sandbox.md`, normative invariants update in CLAUDE.md.
@@ -88,6 +88,5 @@ If you want to keep 4.6 in the v1.0 close-out, the case for it is: it completes 
 ## What's *not* in Phase 4
 
 - **WASM backend** (4.6, deferred per recommendation above).
-- **Registry composition** (4.7) — the kernel still talks directly to backend implementations; the trait-object composition layer is anticipated when a second native implementer (a hypothetical FreeBSD jail backend) drives the need.
-- **Sandbox-IPC RPCs at tags 40–49** (4.8) — sandbox lifecycle is daemon-internal in 4.5e; the IPC surface for external sandbox management lands at 4.8.
+- **Sandbox-IPC RPCs at tags 40–49** (4.8) — the 4.7 `SandboxRegistry` is composed and threaded onto the kernel, but nothing dispatches to it yet; the IPC surface for external sandbox management lands at 4.8.
 - **The full close-out doc pass** (4.10).

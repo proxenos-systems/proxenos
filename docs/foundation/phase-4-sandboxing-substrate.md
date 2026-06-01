@@ -786,6 +786,25 @@ message WasmInvokeResponse {
 
 **Acceptance**: Registry tests pass. Startup reconciliation handles three cases: sandbox process alive and healthy (keep); sandbox process dead (mark terminated + audit); sandbox process alive but metadata inconsistent (kill + mark terminated + audit).
 
+> **Implementation note (4.7, as shipped — deliberate deviation).** The
+> reconcile policy adopted is **orphan-all survivors**, not "keep healthy".
+> A daemon restart leaves any surviving Linux container with a dead control
+> channel, no supervisor task, and no wall-clock enforcement, and v1 has no
+> control-channel re-attach — so a "kept" survivor is a container the daemon
+> can never talk to, signal, or bound again. Reconcile therefore tears down
+> **every** survivor (symmetric with the macOS AVF backend, which orphans all
+> survivors because VMs never outlive the daemon). The three audit reasons
+> map as: dead init PID → `pid_dead`; alive + libcontainer state loads →
+> cgroup-scoped SIGKILL + `delete` → `daemon_restart`; alive + libcontainer
+> state unreadable → best-effort cgroup-scoped `cgroup.kill` →
+> `backend_unreachable`. Kills are always cgroup-scoped (never a raw
+> `kill(pid)`), so a recycled PID owned by an unrelated process is never
+> signalled — which is precisely the safety hole that made the "kill"
+> wording above unsafe to take literally and was why 4.4 deferred this. The
+> "keep-healthy" cgroup-membership classifier and its `metadata_inconsistent`
+> reason were not built; that reason stays reserved for a future re-attach
+> milestone.
+
 ### Milestone 4.8 — IPC and session attribution (2–3 days)
 
 - Extend `proto/ipc.proto` with Phase 4 messages.
