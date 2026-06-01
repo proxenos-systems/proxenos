@@ -28,11 +28,19 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
     let state_dir = TempDir::new().context("create tempdir")?;
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
 
+    // --backend memory so the test never touches the OS keychain /
+    // Secret Service: this test exercises the session lifecycle, not
+    // the credential backend, and the memory backend's startup doctor
+    // probe is a no-op (a put/get/delete on a fresh in-memory map). On a
+    // headless host the default keyring backend's probe would fail and
+    // the daemon would exit before writing its discovery file.
     let mut child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
         .arg("--log-level")
         .arg("info")
+        .arg("--backend")
+        .arg("memory")
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()

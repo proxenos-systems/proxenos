@@ -31,12 +31,20 @@ async fn capability_lifecycle_through_ipc() -> Result<()> {
     // first connection. We pre-seed user B via a side-channel sqlx
     // connection AFTER the daemon is up — going through Store::open
     // again would deadlock on daemon.lock.
+    // --backend memory so the test never touches the OS keychain /
+    // Secret Service: this test exercises the capability lifecycle, not
+    // the credential backend, and the memory backend's startup doctor
+    // probe is a no-op (a put/get/delete on a fresh in-memory map). On a
+    // headless host the default keyring backend's probe would fail and
+    // the daemon would exit before writing its discovery file.
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
     let mut child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
         .arg("--log-level")
         .arg("info")
+        .arg("--backend")
+        .arg("memory")
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()

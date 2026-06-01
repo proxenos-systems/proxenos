@@ -9,7 +9,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -51,7 +51,7 @@ jobs:
   macos:
     runs-on: macos-14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -61,6 +61,23 @@ jobs:
         # against (the z3 crate's `bundled` feature is intentionally
         # off).
         run: brew install protobuf z3
+      - name: Provide empty prebuilt macOS guest image
+        # Hosted macOS runners have no container engine (docker/podman/
+        # colima), so proxenos-sandbox's build.rs cannot materialize the
+        # AVF guest image and would panic. Point the documented prebuilt
+        # escape hatch at an empty file: build.rs copies it instead of
+        # building, include_bytes! yields `&[]`, and the daemon starts
+        # with the macOS AVF backend disabled (which CI can't exercise
+        # anyway — no virtualization entitlement on hosted runners). The
+        # guest-image build and its byte-reproducibility stay a
+        # devbox/manual concern. Exported via $GITHUB_ENV so the later
+        # cargo steps (clippy/test/doc) see it. $RUNNER_TEMP is a default
+        # runner env var; the `runner` context is NOT available in a
+        # job-level `env:` block, which is why this is set in a step.
+        run: |
+          img="$RUNNER_TEMP/empty-macos-guest.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_MACOS_GUEST_IMAGE=$img" >> "$GITHUB_ENV"
       - name: rustfmt
         run: cargo fmt --all -- --check
       - name: clippy
