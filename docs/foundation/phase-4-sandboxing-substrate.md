@@ -816,6 +816,29 @@ message WasmInvokeResponse {
 
 **Acceptance**: End-to-end: create a native sandbox, exec a command that opens an IPC connection to the daemon, verify the daemon's audit log shows `session.opened` with `actor_sandbox` populated.
 
+> **Implementation note (revised by [ADR 0007](../decisions/0007-sandbox-session-authority-hardening.md); shipped):**
+> The **session-attribution** half of this milestone is **superseded**. ADR
+> 0007 D1 gives each sandbox a per-sandbox, control-channel-only listener, so a
+> sandbox can no longer open a daemon session at all — there is no
+> sandbox-attributed session to populate (`sessions.sandbox_id` /
+> `PeerInfo.sandbox_id` / `actor_sandbox` stay `NULL` in v1, reserved for a v2
+> reduced-authority sandbox-session design). Sandbox-originated *operations* are
+> still attributed: the backend emits the `sandbox.*` audit events directly.
+> So the original acceptance (an in-sandbox session with `actor_sandbox`
+> populated) is intentionally not met; it is not a regression.
+>
+> What **shipped** in 4.8: the six host-facing RPCs at tags **40–45** (not all
+> 10 — the four WASM RPCs at 46–49 are reserved, deferred to 4.6);
+> `ExecCommandProto`/`ExecutionReportProto` + codec; `map_sandbox_error_to_wire`
+> (no new wire codes); `SandboxLifecycle` seeded to owner (0.0.3, `SandboxExec`
+> minted per-sandbox via `IssueCapability`); capability gating + ownership
+> opacity in dispatch; `proxenos-test-client sandbox {create,exec,signal,
+> destroy,list,get}`; a **hermetic** `tests/sandbox_e2e.rs` (the
+> capability/error/ownership layer). The **full** `create → exec → destroy`
+> lifecycle against a live container — including a command that opens an IPC
+> connection — is deferred to 4.9 / the privileged x86_64 devbox (`create`
+> needs cgroups, `exec` a completed control handshake).
+
 ### Milestone 4.9 — End-to-end test and flagship scenarios (3–4 days)
 
 - Write `tests/sandbox_e2e.rs`:

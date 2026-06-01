@@ -16,6 +16,7 @@ use prost::Message;
 use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
+use proxenos_proto::sandbox as sbx;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -37,6 +38,7 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Cap(cmd) => cap_dispatch(&mut conn, cmd).await?,
         cli::Command::Cred(cmd) => cred_dispatch(&mut conn, cmd).await?,
         cli::Command::Handle(cmd) => handle_dispatch(&mut conn, cmd).await?,
+        cli::Command::Sandbox(cmd) => sandbox_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -664,5 +666,288 @@ fn credential_to_json(m: &proto::CredentialMetadata) -> Value {
         "last_used_at": opt_string(&m.last_used_at),
         "expires_at": opt_string(&m.expires_at),
         "revoked": m.revoked,
+    })
+}
+
+// =============================================================================
+// Sandbox-management dispatch (Phase 4 / 4.8)
+// =============================================================================
+
+async fn sandbox_dispatch(
+    conn: &mut Connection,
+    cmd: &cli::SandboxCommand,
+) -> anyhow::Result<Value> {
+    match cmd {
+        cli::SandboxCommand::Create {
+            lifecycle_cap,
+            kind,
+            task,
+            memory_bytes,
+            cpu_millicores,
+            wall_time_ms,
+            label,
+            name_hint,
+        } => {
+            let spec_payload = build_spec_payload(
+                kind,
+                *memory_bytes,
+                *cpu_millicores,
+                *wall_time_ms,
+                label,
+                name_hint,
+            );
+            sandbox_create(conn, spec_payload, task, lifecycle_cap).await
+        }
+        cli::SandboxCommand::Exec {
+            sandbox_id,
+            exec_cap,
+            argv,
+            wall_time_ms,
+        } => {
+            let command_payload = build_exec_command_payload(argv.clone(), *wall_time_ms);
+            sandbox_exec(conn, sandbox_id, command_payload, exec_cap).await
+        }
+        cli::SandboxCommand::Signal {
+            sandbox_id,
+            signal,
+            lifecycle_cap,
+        } => sandbox_signal(conn, sandbox_id, signal, lifecycle_cap).await,
+        cli::SandboxCommand::Destroy {
+            sandbox_id,
+            reason,
+            lifecycle_cap,
+        } => sandbox_destroy(conn, sandbox_id, reason, lifecycle_cap).await,
+        cli::SandboxCommand::List { include_terminated } => {
+            sandbox_list(conn, *include_terminated).await
+        }
+        cli::SandboxCommand::Get { sandbox_id } => sandbox_get(conn, sandbox_id).await,
+    }
+}
+
+/// Build a minimal `SandboxSpecProto` payload. Mounts/env/networking
+/// are left at their inert defaults — enough to exercise the create
+/// RPC end-to-end; richer specs are a daemon-side concern.
+fn build_spec_payload(
+    kind: &str,
+    memory_bytes: u64,
+    cpu_millicores: u32,
+    wall_time_ms: u64,
+    label: &str,
+    name_hint: &str,
+) -> Vec<u8> {
+    let kind_requested = if kind == "wasm" {
+        sbx::SandboxKindRequestProto::SandboxKindRequestWasm
+    } else {
+        sbx::SandboxKindRequestProto::SandboxKindRequestNative
+    };
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: kind_requested as i32,
+        limits: Some(sbx::ResourceLimitsProto {
+            memory_bytes,
+            cpu_millicores,
+            pids_max: 0,
+            wall_time_ms,
+            wasm_fuel: 0,
+            wasm_epoch_deadline_ms: 0,
+        }),
+        mounts: vec![],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: label.to_string(),
+        name_hint: name_hint.to_string(),
+        policy: None,
+    };
+    spec.encode_to_vec()
+}
+
+fn build_exec_command_payload(argv: Vec<String>, wall_time_ms: u64) -> Vec<u8> {
+    let command = sbx::ExecCommandProto {
+        argv,
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms,
+    };
+    command.encode_to_vec()
+}
+
+async fn sandbox_create(
+    conn: &mut Connection,
+    spec_payload: Vec<u8>,
+    owning_task: &str,
+    lifecycle_capability_id: &str,
+) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 40,
+        body: Some(proto::client_frame::Body::SandboxCreate(
+            proto::SandboxCreateRequest {
+                spec_payload,
+                owning_task: owning_task.to_string(),
+                lifecycle_capability_id: lifecycle_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxCreate")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxCreate").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxCreate(r)) => Ok(json!({
+            "sandbox_id": r.sandbox_id,
+            "kind": r.kind,
+            "effective_cpu_millicores": r.effective_cpu_millicores,
+        })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SandboxCreate: {other:?}")),
+    }
+}
+
+async fn sandbox_exec(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    command_payload: Vec<u8>,
+    exec_capability_id: &str,
+) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 45,
+        body: Some(proto::client_frame::Body::SandboxExec(
+            proto::SandboxExecRequest {
+                sandbox_id: sandbox_id.to_string(),
+                command_payload,
+                exec_capability_id: exec_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxExec")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxExec").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxExec(r)) => {
+            let report = sbx::ExecutionReportProto::decode(r.report_payload.as_slice())
+                .context("decode ExecutionReport")?;
+            Ok(execution_report_to_json(&report))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SandboxExec: {other:?}")),
+    }
+}
+
+async fn sandbox_signal(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    signal: &str,
+    lifecycle_capability_id: &str,
+) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 42,
+        body: Some(proto::client_frame::Body::SandboxSignal(
+            proto::SandboxSignalRequest {
+                sandbox_id: sandbox_id.to_string(),
+                signal: signal.to_string(),
+                lifecycle_capability_id: lifecycle_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxSignal")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxSignal").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxSignal(_)) => Ok(json!({"ok": true})),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SandboxSignal: {other:?}")),
+    }
+}
+
+async fn sandbox_destroy(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    reason: &str,
+    lifecycle_capability_id: &str,
+) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 41,
+        body: Some(proto::client_frame::Body::SandboxDestroy(
+            proto::SandboxDestroyRequest {
+                sandbox_id: sandbox_id.to_string(),
+                reason: reason.to_string(),
+                lifecycle_capability_id: lifecycle_capability_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxDestroy")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxDestroy").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxDestroy(_)) => Ok(json!({"ok": true})),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SandboxDestroy: {other:?}")),
+    }
+}
+
+async fn sandbox_list(conn: &mut Connection, include_terminated: bool) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 43,
+        body: Some(proto::client_frame::Body::SandboxList(
+            proto::SandboxListRequest { include_terminated },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxList")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxList").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxList(r)) => Ok(Value::Array(
+            r.sandboxes.iter().map(sandbox_summary_to_json).collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SandboxList: {other:?}")),
+    }
+}
+
+async fn sandbox_get(conn: &mut Connection, sandbox_id: &str) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 44,
+        body: Some(proto::client_frame::Body::SandboxGet(
+            proto::SandboxGetRequest {
+                sandbox_id: sandbox_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxGet")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxGet").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxGet(r)) => Ok(r
+            .sandbox
+            .as_ref()
+            .map(sandbox_summary_to_json)
+            .unwrap_or(Value::Null)),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SandboxGet: {other:?}")),
+    }
+}
+
+fn sandbox_summary_to_json(s: &proto::SandboxSummary) -> Value {
+    json!({
+        "id": s.id,
+        "kind": s.kind,
+        "name": s.name,
+        "owner_user": s.owner_user,
+        "owning_task": opt_string(&s.owning_task),
+        "created_by_session": s.created_by_session,
+        "authorizing_capability": s.authorizing_capability,
+        "created_at": s.created_at,
+        "terminated_at": opt_string(&s.terminated_at),
+        "termination_reason": opt_string(&s.termination_reason),
+        "memory_bytes": s.memory_bytes,
+        "cpu_millicores": s.cpu_millicores,
+    })
+}
+
+fn execution_report_to_json(r: &sbx::ExecutionReportProto) -> Value {
+    json!({
+        "exit_code": if r.has_exit_code { Value::from(r.exit_code) } else { Value::Null },
+        "termination_reason": opt_string(&r.termination_reason),
+        "stdout_base64": if r.has_stdout { Value::String(B64.encode(&r.stdout)) } else { Value::Null },
+        "stderr_base64": if r.has_stderr { Value::String(B64.encode(&r.stderr)) } else { Value::Null },
+        "wall_time_elapsed_ms": r.wall_time_elapsed_ms,
+        "peak_memory_bytes": r.peak_memory_bytes,
     })
 }

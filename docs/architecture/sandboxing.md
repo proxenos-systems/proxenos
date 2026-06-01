@@ -108,6 +108,46 @@ needs a real delegation model and is deferred — see
 [capabilities.md](capabilities.md) and
 [docs/future/0006-issuance-authority-bounding.md](../future/0006-issuance-authority-bounding.md).
 
+## Host-facing sandbox-management RPCs (4.8)
+
+The `SandboxRegistry` is exposed over IPC to a **host** client (the owner's
+CLI / harness manager) by six RPCs at `proto/ipc.proto` oneof tags **40–45**:
+`SandboxCreate`, `SandboxDestroy`, `SandboxSignal`, `SandboxList`, `SandboxGet`,
+`SandboxExec`. Tags 46–49 are reserved for the milestone 4.6 WASM RPCs. A
+*sandboxed* process never reaches these — its only daemon byte-path is the
+control-channel-only listener above, which cannot carry an `OpenSession`.
+
+- **Capability gating.** `create` / `destroy` / `signal` require a
+  `SandboxLifecycle` capability (supplied as `lifecycle_capability_id`); `exec`
+  requires a `SandboxExec` capability whose name patterns cover the target
+  (supplied as `exec_capability_id`). `SandboxLifecycle` is seeded to the owner
+  role at workspace `0.0.3`; `SandboxExec` is **never** seeded — it is minted
+  per-sandbox via `IssueCapability` (you name the patterns), the same scoped
+  per-resource minting `CredentialUse` uses (see the issuance section above).
+  `get` / `list` need no capability: they are owner-scoped, so a caller only
+  ever enumerates their own sandboxes.
+- **Ownership opacity.** Every per-sandbox op loads the row and checks
+  `owner_user`; a sandbox owned by another user is reported `not_found`,
+  indistinguishable from one that never existed. The registry itself does not
+  enforce ownership — dispatch does, before delegating.
+- **Authorize-before-reveal ordering.** `create` checks the capability *before*
+  the backend-availability guard, so an unauthorized caller gets
+  `permission_denied` on every host, never a leak of whether this host has a
+  native backend.
+- **Errors.** `map_sandbox_error_to_wire` folds every `SandboxError` onto the
+  eight existing wire codes (no new codes): `NotFound`/`AlreadyTerminated` →
+  `not_found`, `FeatureUnsupported`/`InvalidLimits`/`KindMismatch` →
+  `bad_request`, `CapabilityDenied` → the capability mapper, everything internal
+  → `internal`; a `None` registry → `unavailable`.
+
+The full `create → exec → destroy` lifecycle against a live container is **not**
+part of 4.8: `create` needs cgroup access and `exec` needs a completed
+control-channel handshake, neither available unprivileged. It is deferred to
+milestone 4.9 / the privileged x86_64 devbox. 4.8's e2e
+(`crates/proxenos-daemon/tests/sandbox_e2e.rs`) covers the dispatch →
+capability → ownership → error layer hermetically, self-skipping the
+registry-dependent assertions on a host with no native backend.
+
 ## Deferred
 
 - **Attenuated sandbox sessions (v2).** v1 forbids sandbox-originated sessions

@@ -25,7 +25,9 @@ The PRD is the normative spec:
 - `error.rs` — `SandboxError` (`#[non_exhaustive]`). Single error
   type returned by every trait surface in the crate. Wraps
   `CapabilityError`, `CredentialError`, `sqlx::Error` via `#[from]`.
-  Wire-code mapping is added in milestone 4.8.
+  Wire-code mapping ships in milestone 4.8 as
+  `map_sandbox_error_to_wire` in `proxenos-kernel::dispatch` (folds
+  every variant onto the eight existing wire codes; no new codes).
 - `sandbox.rs` — `Sandbox` (the persisted record), `SandboxKind`
   (the runtime-resolved discriminant: `NativeLinux`,
   `NativeMacOsVm`, `WasmInstance`), `TerminationReason`.
@@ -37,6 +39,11 @@ The PRD is the normative spec:
   `Broker::use_handle_from_sandbox` and zeroize before exec.
 - `exec.rs` — `ExecCommand` / `ExecutionReport` for one-shot
   `exec_in` invocations and the `Signal` enum used by `signal()`.
+  Their prost wire forms (`ExecCommandProto` / `ExecutionReportProto`)
+  and `codec::{encode,decode}_exec_command` /
+  `{encode,decode}_execution_report` are added in 4.8 — they travel as
+  the `command_payload` / `report_payload` bytes of the `SandboxExec`
+  IPC RPC.
 - `registry.rs` — `SandboxRegistry`, the `#[async_trait]` supervisor
   surface every kernel/dispatch caller reaches through.
 - `registry_impl.rs` — `SandboxRegistryImpl` (milestone 4.7), the
@@ -147,6 +154,10 @@ its own right.
 `proxenos-types` from Phase 1; this crate uses them directly. The
 `sessions.sandbox_id` column (Phase 1) and the
 `actor_sandbox` / `calling_sandbox` audit-payload fields (Phases 2
-and 3) stay `NULL` through milestones 4.1–4.7; population lands in
-milestone 4.8 when IPC wiring populates `Session::sandbox_id` from
-peer-credential attribution.
+and 3) stay `NULL` in v1: **ADR 0007 superseded the 4.8
+session-attribution deliverable.** A sandbox can no longer open a
+daemon session (its only byte-path is a control-channel-only
+listener), so there is no sandbox session to attribute — the fields
+stay reserved for a v2 reduced-authority sandbox-session design.
+Sandbox-originated *operations* are still attributed: the backend
+emits the `sandbox.*` audit events directly.

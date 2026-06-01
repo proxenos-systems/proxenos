@@ -51,6 +51,9 @@ pub enum Command {
     /// Credential-handle operations (issue / revoke).
     #[command(subcommand)]
     Handle(HandleCommand),
+    /// Sandbox operations (create / exec / signal / destroy / list / get).
+    #[command(subcommand)]
+    Sandbox(SandboxCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -189,6 +192,80 @@ pub enum HandleCommand {
         #[arg(long, default_value = "client_requested")]
         reason: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SandboxCommand {
+    /// Create a sandbox from a minimal generated spec.
+    Create {
+        /// CapabilityId of the `SandboxLifecycle` cap authorizing the
+        /// create.
+        #[arg(long)]
+        lifecycle_cap: String,
+        /// Requested kind: "native" | "wasm". (wasm is rejected until
+        /// milestone 4.6 — useful for exercising the FeatureUnsupported
+        /// path.)
+        #[arg(long, default_value = "native")]
+        kind: String,
+        /// Optional owning-task UUID; empty = session-scoped.
+        #[arg(long, default_value = "")]
+        task: String,
+        /// Memory limit in bytes.
+        #[arg(long, default_value_t = 256 * 1024 * 1024)]
+        memory_bytes: u64,
+        /// CPU limit in millicores.
+        #[arg(long, default_value_t = 1000)]
+        cpu_millicores: u32,
+        /// Wall-clock limit in milliseconds.
+        #[arg(long, default_value_t = 30_000)]
+        wall_time_ms: u64,
+        /// Human-readable label.
+        #[arg(long, default_value = "")]
+        label: String,
+        /// Name hint for the sandbox (informs the generated name).
+        #[arg(long, default_value = "")]
+        name_hint: String,
+    },
+    /// Run a one-shot command inside an existing sandbox.
+    Exec {
+        sandbox_id: String,
+        /// CapabilityId of the `SandboxExec` cap covering the sandbox.
+        #[arg(long)]
+        exec_cap: String,
+        /// argv; pass repeatedly. The first entry is the program.
+        #[arg(long = "arg", required = true)]
+        argv: Vec<String>,
+        /// Wall-clock limit for this exec, in milliseconds.
+        #[arg(long, default_value_t = 30_000)]
+        wall_time_ms: u64,
+    },
+    /// Send a signal to a sandbox.
+    Signal {
+        sandbox_id: String,
+        /// One of: term | kill | int | hup | usr1 | usr2.
+        #[arg(long)]
+        signal: String,
+        /// CapabilityId of the `SandboxLifecycle` cap.
+        #[arg(long)]
+        lifecycle_cap: String,
+    },
+    /// Destroy a sandbox.
+    Destroy {
+        sandbox_id: String,
+        #[arg(long, default_value = "client_requested")]
+        reason: String,
+        /// CapabilityId of the `SandboxLifecycle` cap.
+        #[arg(long)]
+        lifecycle_cap: String,
+    },
+    /// List the calling user's sandboxes.
+    List {
+        /// Include terminated sandboxes in the listing.
+        #[arg(long, default_value_t = false)]
+        include_terminated: bool,
+    },
+    /// Fetch a single sandbox by id.
+    Get { sandbox_id: String },
 }
 
 #[cfg(test)]
@@ -364,6 +441,64 @@ mod tests {
                 assert_eq!(use_cap, "00000000-0000-0000-0000-000000000002");
             }
             other => panic!("expected Handle Issue, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_sandbox_create_defaults() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "sandbox",
+            "create",
+            "--lifecycle-cap",
+            "00000000-0000-0000-0000-000000000001",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Sandbox(SandboxCommand::Create {
+                lifecycle_cap,
+                kind,
+                task,
+                cpu_millicores,
+                ..
+            }) => {
+                assert_eq!(lifecycle_cap, "00000000-0000-0000-0000-000000000001");
+                assert_eq!(kind, "native");
+                assert_eq!(task, "");
+                assert_eq!(cpu_millicores, 1000);
+            }
+            other => panic!("expected Sandbox Create, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_sandbox_exec_with_args() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "sandbox",
+            "exec",
+            "00000000-0000-0000-0000-000000000009",
+            "--exec-cap",
+            "00000000-0000-0000-0000-000000000002",
+            "--arg",
+            "/bin/echo",
+            "--arg",
+            "hi",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Sandbox(SandboxCommand::Exec {
+                sandbox_id,
+                exec_cap,
+                argv,
+                wall_time_ms,
+            }) => {
+                assert_eq!(sandbox_id, "00000000-0000-0000-0000-000000000009");
+                assert_eq!(exec_cap, "00000000-0000-0000-0000-000000000002");
+                assert_eq!(argv, vec!["/bin/echo".to_string(), "hi".to_string()]);
+                assert_eq!(wall_time_ms, 30_000);
+            }
+            other => panic!("expected Sandbox Exec, got {other:?}"),
         }
     }
 

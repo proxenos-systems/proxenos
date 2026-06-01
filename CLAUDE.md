@@ -52,9 +52,25 @@ can no longer open a daemon session (D1) — the kernel's
 owner-admin primitive (D2); a strict delegation bound was
 implemented and reverted as incompatible with scoped per-resource
 minting (`CredentialUse`, `SandboxExec`) and unnecessary in v1
-given D1. Remaining: 4.6 (WASM backend, deferred), 4.8 (sandbox IPC
-RPCs at tags 40–49 — its session-attribution deliverable is
-superseded by D1), 4.9 (e2e demo), 4.10 (phase close).
+given D1. **Phase 4.8 (host-facing sandbox-management IPC RPCs)
+shipped**: six RPCs at `proto/ipc.proto` oneof tags 40–45
+(`SandboxCreate`/`Destroy`/`Signal`/`List`/`Get`/`Exec`), 46–49
+reserved for the 4.6 WASM RPCs; `ExecCommandProto`/
+`ExecutionReportProto` + codec for the exec `command_payload`/
+`report_payload`; `map_sandbox_error_to_wire` (every `SandboxError`
+onto the existing eight codes, none added); dispatch enforces
+capability gating (create/destroy/signal → `SandboxLifecycle`; exec
+→ a `SandboxExec` covering the target's name) AND ownership opacity
+(another user's sandbox reads `not_found`); create authorizes BEFORE
+the backend-availability guard. New owner template `SandboxLifecycle`
+(session-bound, `introduced_in_version` 0.0.3) — owner
+`capabilities_issued` is now **5** (`SandboxExec` stays unseeded,
+minted per-sandbox via `IssueCapability`). 4.8's session-attribution
+deliverable is superseded by D1 (no sandbox session to attribute).
+`proxenos-test-client` gains a `sandbox` subcommand group; hermetic
+e2e at `crates/proxenos-daemon/tests/sandbox_e2e.rs`. Remaining:
+4.6 (WASM backend, deferred), 4.9 (full create→exec→destroy demo on
+the privileged devbox), 4.10 (phase close).
 
 Workspace version: **0.0.3** (bumped from 0.0.1 in 3.7a, stayed at
 0.0.2 through Phase 4.5e close, bumped to 0.0.3 in
@@ -311,7 +327,14 @@ and ask before changing it.
   append-only forever; later phases extend the enum and add
   variants but never renumber. Same rule for the wire-side
   `oneof body` slots in `proto/ipc.proto` — the Phase 2 RPCs
-  occupy tags 20–24 permanently.
+  occupy tags 20–24 permanently. Phase 3 credential RPCs occupy
+  30–36; **Phase 4.8 sandbox-management RPCs occupy 40–45**
+  (`SandboxCreate`=40, `Destroy`=41, `Signal`=42, `List`=43,
+  `Get`=44, `Exec`=45); **tags 46–49 are RESERVED for the 4.6 WASM
+  RPCs** (`WasmModuleLoad`/`Unload`/`List`, `WasmInvoke`) and must
+  not be reused for anything else. The `ExecCommandProto` /
+  `ExecutionReportProto` tags in `proto/sandbox.proto` are likewise
+  append-only.
 - **`grant_kind_str` and `binding_kind_str` discriminants are
   append-only** — they appear in row data
   (`capabilities.grant_kind`, `capability_templates.binding_kind`)
@@ -322,6 +345,12 @@ and ask before changing it.
   binding_kind, encoded grant_payload)`; it never updates or
   deletes. A future daemon writing into the same database leaves
   older rows alone, and an older daemon leaves newer rows alone.
+  The owner-role set grew to **6** templates at 4.8 (added
+  `SandboxLifecycle`, session-bound, `introduced_in_version` 0.0.3);
+  5 are session-bound, so a fresh owner session's
+  `capabilities_issued` is **5**. `SandboxExec` is deliberately NOT
+  seeded — like `CredentialUse`, it is minted per-resource via
+  `IssueCapability`.
 - **The capability framework is the architectural keystone.** Per
   `docs/architecture/amendments/05-capability-framework-as-foundation.md`
   (Principle 16), every consequential operation in the daemon must
