@@ -200,13 +200,12 @@ async fn main() -> anyhow::Result<()> {
     let socket_path = default_socket_path(uid);
 
     // Phase 4 / milestone 4.4a: native Linux sandbox backend.
-    // Plumbed into the kernel as of 4.4c-1 via
-    // `Kernel::sandbox_supervisor` so the dispatch layer can hand
-    // accepted `SandboxControlHello` frames here for handshake
-    // completion. On non-Linux daemons the supervisor is `None`;
-    // the macOS AVF backend in 4.5 fills the slot.
+    // Composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
+    // sandbox-management RPCs. Its control-channel handshake is served
+    // by a per-sandbox, control-channel-only listener the backend owns
+    // (ADR 0007), not via the shared host socket.
     #[cfg(target_os = "linux")]
-    let (native_linux_backend, native_linux_registry) = {
+    let native_linux_registry = {
         use proxenos_sandbox::backend::NativeLinuxBackend;
         use proxenos_sandbox::backend::native_linux::NativeLinuxBackendDeps;
         use proxenos_sandbox::base_image::rootfs_path;
@@ -239,7 +238,7 @@ async fn main() -> anyhow::Result<()> {
             rootfs_path: rootfs_path(&state_dir),
             host_uid: rustix::process::getuid().as_raw(),
             host_gid: rustix::process::getgid().as_raw(),
-            daemon_socket_path: socket_path.clone(),
+            sandbox_socket_dir: state_dir.join("sandbox-sockets"),
             store: sandbox_store,
             audit: audit.clone(),
             attribution: attribution.clone(),
@@ -265,37 +264,27 @@ async fn main() -> anyhow::Result<()> {
             SandboxStore::new(store.pool().clone()),
             attribution,
         ));
-        (backend, registry)
+        registry
     };
 
-    #[cfg(target_os = "linux")]
-    let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> =
-        Some(native_linux_backend.clone());
     #[cfg(target_os = "linux")]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> =
         Some(native_linux_registry);
 
-    // Phase 4 / milestone 4.5a-d: native macOS AVF backend. Plumbed
-    // into the kernel so the dispatch layer accepts the
-    // `SandboxControlHello` handshake on macOS hosts. 4.5b added the
-    // per-VM vsock listener wiring; 4.5c filled in the AVF VM
-    // lifecycle; 4.5d swapped the dev-only `--macos-guest-*` CLI
-    // flags for the embedded guest image (`macos_guest_image`).
+    // Phase 4 / milestone 4.5a-d: native macOS AVF backend. Composed
+    // behind `Kernel::sandbox_registry` (4.7). Each VM's control
+    // handshake is served by a per-VM vsock listener the backend owns
+    // (4.5b/4.5c) — the structural analogue of the Linux per-sandbox
+    // listener (ADR 0007). 4.5d swapped the dev-only `--macos-guest-*`
+    // CLI flags for the embedded guest image (`macos_guest_image`).
     //
     // If the embedded guest image is empty (placeholder ahead of the
     // build pipeline being wired, or build host without Colima/
     // Docker Desktop), `unpack_if_needed` returns `NotApplicable`.
     // The daemon still starts — the macOS AVF backend just refuses
     // to handle `SandboxControlHello` until a real image lands.
-    // Single named type so the tuple `let` below doesn't trip
-    // clippy::type_complexity.
     #[cfg(target_os = "macos")]
-    type MacSandboxSlots = (
-        Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>>,
-        Option<Arc<dyn proxenos_sandbox::SandboxRegistry>>,
-    );
-    #[cfg(target_os = "macos")]
-    let (sandbox_supervisor, sandbox_registry): MacSandboxSlots = match macos_unpack {
+    let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = match macos_unpack {
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
             tracing::warn!(
                 "macOS AVF backend disabled: embedded guest image is empty (no \
@@ -304,7 +293,7 @@ async fn main() -> anyhow::Result<()> {
                  non-empty proxenos-macos-guest.tar.zst — see \
                  assets/macos-guest/build.sh."
             );
-            (None, None)
+            None
         }
         proxenos_sandbox::UnpackOutcome::Unpacked { .. }
         | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
@@ -340,21 +329,17 @@ async fn main() -> anyhow::Result<()> {
             // 4.7: compose the registry over the same backend + shared
             // attribution (consumed by the 4.8 sandbox-management RPCs).
             let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
-                backend.clone(),
+                backend,
                 SandboxStore::new(store.pool().clone()),
                 attribution,
             ));
-            let supervisor: Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor> = backend;
-            (Some(supervisor), Some(registry))
+            Some(registry)
         }
     };
 
     // Fallback for hypothetical future ports (e.g., FreeBSD jail
-    // backend). Unsupported platforms get a None supervisor + registry;
-    // the dispatch layer's first-frame switch returns "unavailable"
-    // for SandboxControlHello on such hosts.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    let sandbox_supervisor: Option<Arc<dyn proxenos_sandbox::supervisor::SandboxSupervisor>> = None;
+    // backend). Unsupported platforms get a `None` registry; sandboxes
+    // — and thus any control handshake — cannot be created there.
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = None;
 
@@ -363,7 +348,6 @@ async fn main() -> anyhow::Result<()> {
         audit,
         capabilities,
         broker,
-        sandbox_supervisor,
         sandbox_registry,
         env!("CARGO_PKG_VERSION"),
     ));

@@ -52,14 +52,21 @@ pub async fn handle_connection(
     };
     let (request_id, open_req) = match first.body {
         Some(proto::client_frame::Body::OpenSession(req)) => (first.request_id, req),
-        // 4.4c-1: a sandbox's `proxenos-agent-entrypoint --daemon`
-        // process opens a control channel with a SandboxControlHello
-        // as its first frame. Hand the connection off to the kernel's
-        // sandbox supervisor and return — the supervisor owns the
-        // connection from here.
-        Some(proto::client_frame::Body::SandboxControlHello(hello)) => {
-            crate::control::handle_control_connection(&kernel, conn, first.request_id, hello)
-                .await?;
+        // Sandbox-session authority hardening (ADR 0007): a sandbox's
+        // only daemon byte-path is its own per-sandbox,
+        // control-channel-only listener (owned by the backend) — the
+        // shared host socket is never bind-mounted into a sandbox. A
+        // SandboxControlHello arriving on THIS (host) socket is
+        // therefore not from a managed sandbox; reject it. The handshake
+        // is handled by the backend's per-sandbox listener, never here.
+        Some(proto::client_frame::Body::SandboxControlHello(_)) => {
+            send_error(
+                &mut conn,
+                first.request_id,
+                error_codes::UNAUTHENTICATED,
+                "control handshakes are not accepted on the host socket",
+            )
+            .await?;
             return Ok(());
         }
         _ => {

@@ -109,7 +109,7 @@ async fn build_fixture() -> Fixture {
         rootfs_path: state_dir.join("base-image"),
         host_uid: 1000,
         host_gid: 1000,
-        daemon_socket_path: state_dir.join("daemon.sock"),
+        sandbox_socket_dir: state_dir.join("sandbox-sockets"),
         store: sandbox_store.clone(),
         audit: audit.clone(),
         attribution: attribution.clone(),

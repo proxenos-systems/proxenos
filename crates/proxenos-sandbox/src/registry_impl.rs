@@ -13,7 +13,7 @@
 //!
 //! This module is gated to `any(target_os = "linux", target_os =
 //! "macos")`; a hypothetical port without a native backend gets no
-//! registry (the daemon holds `None`, mirroring `sandbox_supervisor`).
+//! registry (the daemon holds `None` for it on such ports).
 //! The WASM backend (4.6) is deferred: `invoke_wasm` and a `Wasm`
 //! create request both return [`SandboxError::FeatureUnsupported`].
 

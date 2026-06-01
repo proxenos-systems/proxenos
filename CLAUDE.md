@@ -584,6 +584,27 @@ and ask before changing it.
   listener is already per-VM). Phase-4 PRD line 432's
   "syscall dispatcher" forward declaration is load-bearing
   for this decision.
+- **A sandbox's only daemon byte-path is a control-channel-only
+  listener; the shared host socket is NEVER bind-mounted into a
+  sandbox (ADR 0007).** On Linux the backend binds a per-sandbox
+  Unix socket at `${state_dir}/sandbox-sockets/<sandbox_id>.sock`,
+  owns its accept loop (`run_uds_control_listener_loop` in
+  `backend/native_linux.rs`), and bind-mounts THAT socket into the
+  one sandbox at `/run/proxenos/daemon.sock` — the structural
+  analogue of the macOS per-VM vsock listener. The accept loop
+  hands a first-frame `SandboxControlHello` to
+  `accept_control_handshake` and rejects every other first frame
+  (notably `OpenSession`), so in-sandbox code can never reach an
+  `OpenSession`-speaking listener and thus cannot obtain a daemon
+  session — which on Linux would otherwise resolve to the owner via
+  the container-uid-0 → daemon-UID namespace map. The kernel no
+  longer holds a `sandbox_supervisor`: each backend calls its own
+  `accept_control_handshake` from its own listener, and the shared
+  `handle_connection` rejects a `SandboxControlHello` with
+  `unauthenticated`. `destroy()` aborts the listener task + unlinks
+  the socket; `reconcile_at_startup` wipes the sockets dir (no
+  listener survives a daemon restart). `create()` switches to a
+  `self: &Arc<Self>` receiver so it can spawn the loop.
 - **`vm_<cid>` is the canonical `backend_handle` format for
   macOS AVF sandboxes.** Set in `NativeMacOsVmBackend::create`
   per 4.5c (e.g. `vm_3`, `vm_4`, …). The `reconcile_at_startup`
