@@ -229,6 +229,20 @@ inherits SystemMetadata from the `owner` template, so existing
 callers see no behaviour change beyond an additional
 `capability.checked` audit per call.
 
+**Issuance is unbounded by design (v1); `CapabilityIssue` is an
+owner-admin primitive.** `IssueCapability` mints a fresh **root** cap
+carrying any grant — with no check that the issuer holds subsuming
+authority — because that is how *scoped, per-resource* capabilities the
+issuer does not hold are created: the credential broker mints a
+`CredentialUse` per handle (`CredentialUse` is never seeded; the owner
+holds `CredentialManage`), and 4.8 mints a `SandboxExec` per sandbox.
+v1 safety rests on `CapabilityIssue` being seeded owner-only and on
+ADR 0007 D1 (sandboxes cannot open a session), so the only holder is
+the host owner = trust root. `attenuate`, by contrast, **is** bounded —
+a child must be `≤` its parent. Bounding issue-authority for the
+non-root principals of v2/v3 is a real delegation-model problem,
+deferred — see `docs/future/0006-issuance-authority-bounding.md`.
+
 Wire error code mapping (in `proxenos-kernel/src/dispatch.rs`):
 
 | Engine error                           | Wire code             |
@@ -255,6 +269,16 @@ shape of that DSL is deliberately not pinned in Phase 2.
 delegation needs an Ed25519-signed wrapper format (peer audience +
 issuance metadata); Phase 2's `Capability` struct is serialisable
 enough for that, the wrapper lands in Phase 7.
+
+**Issue-authority bounding deferred.** `CapabilityIssue` is unbounded
+in v1 (see Wire layer): a holder can mint any grant, by design, to
+support scoped per-resource minting (`CredentialUse`, `SandboxExec`).
+Safe in v1 because the only holder is the host owner = root and
+sandboxes cannot open sessions (ADR 0007 D1). Once v2 fleet peers /
+v3+ sub-agents can hold issue authority, issuance needs a real
+delegation model — delegate-only-what-you-hold **plus** scoped
+minting — tracked in
+`docs/future/0006-issuance-authority-bounding.md`.
 
 **Sandbox-bound binding deferred.** Capabilities are task-bound,
 not sandbox-bound. A task can run across multiple sandboxes

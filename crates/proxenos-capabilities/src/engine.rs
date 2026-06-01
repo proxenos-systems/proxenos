@@ -194,6 +194,17 @@ impl CapabilityEngineImpl {
 
 #[async_trait]
 impl CapabilityEngine for CapabilityEngineImpl {
+    // CONTRACT (ADR 0007): this mints `grant` as a fresh ROOT capability
+    // (`parent_id = None`) with NO check that the issuer holds subsuming
+    // authority -- by design: it is how SCOPED, per-resource capabilities
+    // the issuer does not itself hold are minted (e.g. a `CredentialUse`
+    // per credential handle; a `SandboxExec` per sandbox in 4.8). v1 does
+    // NOT bound issue-authority at the wire (the IPC `IssueCapability` RPC
+    // reaches this directly); v1 safety rests on `CapabilityIssue` being
+    // seeded owner-only and on sandboxes being unable to open a session
+    // (ADR 0007 D1), so the only holder is the host owner = trust root. A
+    // real delegation bound for the non-root principals of v2/v3 is
+    // deferred -- see docs/architecture/capabilities.md and docs/future.
     async fn issue(
         &self,
         grant: CapabilityGrant,

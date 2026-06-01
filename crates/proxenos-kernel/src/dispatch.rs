@@ -739,6 +739,21 @@ async fn handle_issue_capability(
             return Ok(());
         }
     };
+
+    // ADR 0007: issuance is intentionally NOT delegation-bounded in v1.
+    // `CapabilityIssue` is the deliberate primitive for minting SCOPED,
+    // per-resource capabilities the issuer does not itself hold: the
+    // credential broker mints a `CredentialUse` per handle, and 4.8 mints
+    // a `SandboxExec` per sandbox, this way. v1 safety rests on (a)
+    // `CapabilityIssue` being seeded owner-only and (b) sandboxes being
+    // unable to open a session at all (the per-sandbox
+    // control-channel-only listener, ADR 0007 D1) -- so the only holder
+    // is the host owner = trust root, for whom self-issuance is not an
+    // escalation. Bounding issue-authority for the non-root principals of
+    // v2/v3 (fleet peers, sub-agents) needs a real delegation model
+    // (delegate-only-what-you-hold PLUS scoped minting) and is deferred;
+    // see docs/architecture/capabilities.md and docs/future.
+
     let binding = match parse_binding_string(&req.binding, session_id, user_id) {
         Some(b) => b,
         None => {
