@@ -11,10 +11,15 @@ normative specs).
 | [identity.md]        | Users, sessions, auth, audit attribution               | 1     |
 | [capabilities.md]    | Capability lattice, templates, lifecycle, IPC mapping  | 2     |
 | [credentials.md]     | Credential broker, secret hygiene, handles, backends   | 3     |
+| [sandboxing.md]      | Sandbox backends, isolation, control channel, RPCs     | 4     |
+| [invariants.md]      | Consolidated normative "do-not-break" rules (all subsystems) | — |
 
-Future phases will add documents here: `sandbox.md` (Phase 4),
-`context.md` (Phase 5), and so on.
+`invariants.md` is the complete normative-invariants reference; `CLAUDE.md`
+carries a one-line checklist that points into it. See its "How to maintain this
+file" preamble before adding or changing an invariant.
 
 [identity.md]: ./identity.md
 [capabilities.md]: ./capabilities.md
 [credentials.md]: ./credentials.md
+[sandboxing.md]: ./sandboxing.md
+[invariants.md]: ./invariants.md

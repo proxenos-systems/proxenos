@@ -1,0 +1,416 @@
+# Normative invariants
+
+These are the load-bearing "do not quietly change this" rules for Proxenos. They
+cannot be altered without a deliberate review; if a normative spec looks wrong,
+**stop and ask before changing it.**
+
+## How to maintain this file
+
+- This doc is the **complete** normative-invariants reference. `CLAUDE.md` carries
+  only a **one-line rule per invariant** under its "Normative invariants
+  (checklist)" section, plus a pointer here.
+- When you add or change an invariant: write it **here, in full** (rule +
+  rationale + enforcement/where), and add (or update) **exactly one line** in the
+  CLAUDE.md checklist. Never grow a multi-paragraph invariant block back into
+  CLAUDE.md — that is the bloat this split exists to prevent.
+- Keep the checklist order in CLAUDE.md aligned with the subsystem grouping below.
+- Each subsystem cross-links to its narrative architecture doc; the narrative docs
+  explain the *design*, this doc fixes the *rules*.
+
+---
+
+## Audit & identity
+
+See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
+`docs/foundation/phase-1-summary.md`.
+
+- **Normative specs are normative.** SQL schemas, Rust public type signatures, and
+  `.proto` definitions in `docs/foundation/phase-*.md` are normative.
+  Implementation details (helper types, error-conversion traits, internal module
+  shape) are at the agent's discretion.
+- **Migrations are append-only.** Migrations under
+  `crates/proxenos-store/migrations/` are append-only. Never edit a committed
+  migration. Add a new one.
+- **Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2
+  boundary.** The append-only invariant resets there. Future schema changes
+  (Phase 4+) ship as new migrations on top of `0001_initial.sql`. Existing dev
+  `state.db` files (only on the dev mac; no prod state existed pre-release) need to
+  be wiped and re-created — daemons re-seed from scratch.
+- **The audit hash format is permanent.** The hash format in
+  `crates/proxenos-audit/src/hash.rs` is permanent. The doc comment above
+  `compute_entry_hash` is the sole source of truth for the byte layout. If a new
+  format is ever needed, introduce an `audit_entries_v2` table — never modify this
+  function.
+- **GENESIS_HASH stays in lockstep with migration 0002.** `proxenos_audit::
+  GENESIS_HASH` and the hex literal in migration 0002 (`X'1b6b...c98b'`) must stay
+  in lockstep. The unit test `genesis_hash_matches_computation` enforces it at
+  build time; the startup check in `SqliteAuditLog::open` panics on mismatch.
+- **Every `// AUDITED: kind = "..."` marker has a matching `AuditPayload` impl,
+  and vice versa.** In `proto/audit_events.proto` ↔ `proxenos-audit`. The test
+  `proto_audited_markers_match_registered_kinds` enforces it. The registered total
+  grew 9 (Phase 1+2) → 16 (Phase 3, +`credential.*`/`handle.*`) → **25** (Phase 4,
+  +9 `sandbox.*`). New kinds extend the registry; they never rename or renumber.
+- **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
+  — never rename one after it ships. The current set is eight strings:
+  `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,
+  `internal` (Phase 1) plus `permission_denied`, `revoked` (Phase 2). No new wire
+  codes were added in Phase 3 or Phase 4; every `CredentialError`/`SandboxError`
+  variant maps onto these eight via the `map_*_error_to_wire` functions in
+  `proxenos-kernel/src/dispatch.rs`.
+- **`auth_methods.parameters` is canonical JSON** serialized from a
+  `BTreeMap<&str, &str>` for byte-stable `UNIQUE(kind, parameters)` matching.
+  Don't change the producer.
+- **Every consequential audit event carries a requestor.** Per
+  `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
+  path produces a consequential audit event without recording who the immediate
+  requestor was. v1.0 supports `Session` and `Kernel` requestor kinds; the
+  `Requestor` enum is `#[non_exhaustive]` so v2.0's `FleetPeer` and v3+'s `Task` /
+  `Sandbox` variants can be added without breakage. The IPC, broker, and
+  (forthcoming) routing surfaces must all accept and propagate `Requestor` as a
+  non-optional parameter.
+
+---
+
+## Capabilities
+
+See also `docs/architecture/capabilities.md`,
+`docs/architecture/amendments/05-capability-framework-as-foundation.md`,
+`docs/decisions/0007-sandbox-session-authority-hardening.md`.
+
+- **The capability framework is the architectural keystone.** Per Amendment 05
+  (Principle 16), every consequential operation in the daemon must be mediated by
+  an unforgeable, attenuable, audit-attributed capability. Adding a new operation
+  without a capability check is a structural violation, not a missing feature. New
+  PRDs that add consequential operations must specify the capability grant that
+  gates them.
+- **`CapabilityCheckPass` has no public constructor.** The fields are
+  `pub(crate)`. No `pub fn new`, no `From` impl, no `#[derive(Default)]` ever. The
+  only constructor lives inside `CapabilityEngineImpl::check`. A `compile_fail`
+  doctest on the type catches the most common regression (E0451 when an external
+  struct literal is attempted). Reviewers must reject any PR that adds a public
+  constructor or a `From` impl — the structural defense is the only guarantee the
+  type provides.
+- **The `Attenuable` partial order is canonical.** Reflexivity and transitivity
+  are proptest-verified per grant kind; cross-variant pairs are never comparable.
+  Any change to the match arms requires updated property tests AND the
+  table-driven unit tests in lockstep. (`attenuate` IS bounded — child `≤` parent —
+  and stays so.)
+- **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
+  `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
+  phases extend the enum and add variants but never renumber. Same rule for the
+  wire-side `oneof body` slots in `proto/ipc.proto`: Phase 2 RPCs occupy tags
+  20–24 permanently; Phase 3 credential RPCs occupy 30–36; **Phase 4.8
+  sandbox-management RPCs occupy 40–45** (`SandboxCreate`=40, `Destroy`=41,
+  `Signal`=42, `List`=43, `Get`=44, `Exec`=45); **tags 46–49 are RESERVED for the
+  4.6 WASM RPCs** (`WasmModuleLoad`/`Unload`/`List`, `WasmInvoke`) and must not be
+  reused for anything else. The `ExecCommandProto` / `ExecutionReportProto` tags in
+  `proto/sandbox.proto` are likewise append-only.
+- **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
+  appear in row data (`capabilities.grant_kind`,
+  `capability_templates.binding_kind`) and in audit payload BLOBs that consumers
+  may pattern-match.
+- **Capability templates are append-only across daemon versions.** The seeder
+  (`CapabilityEngineImpl::seed_default_templates`) inserts only when no row matches
+  `(role_id, grant_kind, binding_kind, encoded grant_payload)`; it never updates or
+  deletes. A future daemon writing into the same database leaves older rows alone,
+  and an older daemon leaves newer rows alone. The owner-role set grew to **6**
+  templates at 4.8 (added `SandboxLifecycle`, session-bound, `introduced_in_version`
+  0.0.3); 5 are session-bound, so a fresh owner session's `capabilities_issued` is
+  **5**. `SandboxExec` is deliberately NOT seeded — like `CredentialUse`, it is
+  minted per-resource via `IssueCapability`.
+- **`CapabilityIssue` issuance is intentionally UNBOUNDED in v1 (ADR 0007 D2); it
+  is an owner-admin primitive.** The IPC `IssueCapability` RPC (and
+  `CapabilityEngineImpl::issue`) mints a fresh ROOT capability carrying any grant,
+  with NO check that the issuer holds subsuming authority — by design, because that
+  is how *scoped, per-resource* capabilities the issuer does not hold are created
+  (the credential broker mints a `CredentialUse` per handle; 4.8 mints a
+  `SandboxExec` per sandbox). Do NOT add a delegation bound to the wire RPC in v1:
+  it breaks those flows (a strict "issue only ⊑ what you hold" check was implemented
+  and reverted — the owner holds `CredentialManage`/`SandboxLifecycle`, not
+  `CredentialUse`/`SandboxExec`). v1 safety rests on `CapabilityIssue` being seeded
+  owner-only and on the per-sandbox control-channel-only listener (D1) preventing
+  sandboxes from opening a session, so the only holder is the host owner = trust
+  root. Bounding issue-authority for v2/v3 non-root principals (fleet peers,
+  sub-agents) is deferred to `docs/future/0006-issuance-authority-bounding.md`.
+- **The `capability.*` audit kinds and their reason strings are append-only.**
+  Phase 2 added five kinds (`capability.issued`, `capability.attenuated`,
+  `capability.revoked`, `capability.checked`, `capability.denied`) bringing the
+  registered total to nine; the `reason` strings used in `capability.denied`
+  payloads (`not_found`, `revoked`, `expired`, `binding_mismatch`,
+  `grant_exceeded`, `not_held`) are also append-only.
+- **No daemon code path assumes a specific harness is the caller.** Per
+  `docs/architecture/amendments/04-platform-for-harnesses.md` (Principle 17,
+  extended by Amendment 06), the daemon serves any caller that speaks the
+  OpenAI-compatible protocol correctly. Harness-specific behavior — if any is ever
+  needed — lives in optional adapter shims, not in the request-handling path. The
+  recipe data model (v1.0/phase-4) captures per-harness configuration
+  declaratively; runtime dispatch stays harness-neutral. `match recipe_id { ... }`
+  in the routing engine, the credential broker, or the audit attribution code is a
+  structural violation, not a special case.
+
+---
+
+## Credentials
+
+See also `docs/architecture/credentials.md`,
+`docs/foundation/phase-3-summary.md`.
+
+- **`Secret` has no `Display`, `Serialize`, `PartialEq`, or public field access.**
+  Four independent `compile_fail` doctests in `proxenos-credentials/src/secret.rs`
+  enforce this at compile time. The inner `Zeroizing<Vec<u8>>` is private; `Debug`
+  redacts as `Secret(<redacted, N bytes>)`. Reviewers must reject any PR that adds
+  a leaking trait impl or makes the field public.
+- **Inbound IPC `bytes` fields carrying secret material are zeroized at the
+  dispatch boundary.** The prost-generated `Vec<u8>` type has no allocator hook;
+  `EnrollCredentialRequest.secret` and `RotateCredentialRequest.new_secret` are
+  *moved* via `std::mem::take` into `Zeroizing<Vec<u8>>` immediately after decode in
+  `proxenos-kernel/src/dispatch.rs`. Reversing this discipline silently leaves
+  secret bytes in process memory for as long as the prost buffer survives.
+- **Backend-first ordering for `enroll`/`rotate`.** The backend write happens
+  before the metadata insert/update. If metadata fails after a successful backend
+  write, the broker attempts a compensating backend delete; if that also fails,
+  startup reconciliation cleans up the orphan. Reversing this order creates a
+  window where metadata says a credential exists but the backend has no entry —
+  exactly the orphan that reconciliation has to clean up.
+- **`use_handle` re-validates `authorizing_capability` on every call.** Catches
+  post-issuance revocation/expiry/attenuation of the underlying `CredentialUse`
+  capability. The validation order (load handle → binding check → operation check →
+  engine.check on the cap → atomic increment → backend get) is load-bearing.
+- **Service-name segregation.** Production code uses keyring service name
+  `"proxenos"`. The `#[ignore]`-gated test suite uses `"proxenos-test"`.
+  `proxenos-doctor clean-test` operates only on `"proxenos-test"`. Both constants
+  live in `proxenos-credentials/src/backend/keyring.rs` as `PRODUCTION_SERVICE` and
+  `TEST_SERVICE`.
+- **The `credential.*` / `handle.*` audit kinds and their reason strings are
+  append-only.** Phase 3 added seven kinds (`credential.{enrolled,rotated,revoked}`
+  and `handle.{issued,revoked,used,use_denied}`) bringing the registered total to
+  sixteen; the `reason` strings used in `handle.use_denied` payloads (`not_found`,
+  `expired`, `revoked`, `binding_mismatch`, `operation_not_permitted`,
+  `use_limit_exceeded`, `authorizing_capability_invalid`, `credential_revoked`,
+  `credential_not_found`, `internal`) are also append-only.
+- **Credential bytes do not flow through the OCI spec / kernel cmdline.**
+  v1-prelim-housekeeping H.3 closed the previously documented `oci_spec` env
+  zeroization gap by deferring credential resolution out of `create()` and onto a
+  post-handshake `CredentialEnv` control-channel frame (see
+  `docs/future/0001-oci-spec-env-zeroization.md` for the option trade-off). The
+  create-time discipline: backends iterate `spec.env` once, dispatch each entry by
+  variant — `Literal` entries flow into the OCI spec env (Linux) or the kernel
+  cmdline string (macOS AVF), `Credential` entries are stashed in a per-sandbox
+  `pending_credentials` map keyed by `SandboxId`. The broker is NOT called from
+  `create()`. After the entrypoint completes its handshake, the backend pops the
+  pending entry, resolves each via `Broker::use_handle_from_sandbox`, packs the
+  resolved bytes into a `CredentialEnv` frame, and ships it through the
+  LiveControlChannel. The control-channel owner task
+  (`backend/control_channel.rs::owner_task`) calls `String::zeroize()` on each
+  entry's `value` field IMMEDIATELY after `conn.send` returns, overwriting the
+  heap-resident bytes via volatile writes the optimizer cannot elide. The only
+  remaining non-Zeroizing window on the daemon side is the short-lived `BytesMut` ->
+  `Bytes` chain inside tokio's `Framed::send`; it is documented in
+  `docs/future/0001-oci-spec-env-zeroization.md` and is fundamentally narrower than
+  the previous OCI / config.json window (microseconds inside a write buffer vs.
+  seconds on tmpfs + libcontainer-internal `Vec<String>` copies). The create-time
+  invariant — that an `EnvValue::Credential` never reaches the OCI spec env (and
+  from there config.json / the kernel cmdline) — is enforced deterministically by
+  the `split_env` unit tests in
+  `crates/proxenos-sandbox/src/backend/native_linux.rs`: `split_env` is the pure
+  function `create()` calls to route `Literal` entries into the OCI env and
+  `Credential` entries into `pending_credentials` (resolved + zeroized
+  post-handshake), and the tests assert a `Credential` produces no OCI env entry.
+  (This replaced an earlier heap-byte-scan test,
+  `credential_bytes_not_added_to_daemon_heap_by_create`, which counted the
+  credential pattern across the whole process heap; the v1.0/phase-3-n4-egress
+  verification proved that metric non-deterministic — it also tallied
+  freed/unzeroed transient copies and the scan's own buffers, so consecutive no-op
+  scans varied ~30×, and it could not open `/proc/self/mem` once a prior
+  sandbox-create left the process non-dumpable.)
+
+---
+
+## Sandboxing
+
+See also `docs/architecture/sandboxing.md`,
+`docs/architecture/amendments/06-platform-with-sandboxed-harnesses.md`,
+`docs/decisions/0007-sandbox-session-authority-hardening.md`,
+`docs/foundation/phase-4-summary.md`.
+
+- **v1.0 ships harnesses in sandboxes by default.** Per Amendment 06 (extends
+  Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
+  libcontainer-managed Linux containers or Apple Virtualization Framework VMs, with
+  the daemon socket bind-mounted in as the only outbound surface. The
+  harness-neutral platform commitment from Amendment 04 (Principle 17) stays
+  intact: recipes describe what a specific harness needs, but no daemon code path
+  assumes a specific harness is the caller.
+- **A sandbox's only daemon byte-path is a control-channel-only listener; the
+  shared host socket is NEVER bind-mounted into a sandbox (ADR 0007 D1).** On Linux
+  the backend binds a per-sandbox Unix socket at
+  `${state_dir}/sandbox-sockets/<sandbox_id>.sock`, owns its accept loop
+  (`run_uds_control_listener_loop` in `backend/native_linux.rs`), and bind-mounts
+  THAT socket into the one sandbox at `/run/proxenos/daemon.sock` — the structural
+  analogue of the macOS per-VM vsock listener. The accept loop hands a first-frame
+  `SandboxControlHello` to `accept_control_handshake` and rejects every other first
+  frame (notably `OpenSession`), so in-sandbox code can never reach an
+  `OpenSession`-speaking listener and thus cannot obtain a daemon session — which on
+  Linux would otherwise resolve to the owner via the container-uid-0 → daemon-UID
+  namespace map. The kernel no longer holds a `sandbox_supervisor`: each backend
+  calls its own `accept_control_handshake` from its own listener, and the shared
+  `handle_connection` rejects a `SandboxControlHello` with `unauthenticated`.
+  `destroy()` aborts the listener task + unlinks the socket; `reconcile_at_startup`
+  wipes the sockets dir (no listener survives a daemon restart). `create()` uses a
+  `self: &Arc<Self>` receiver so it can spawn the loop.
+- **Tag 50 is reserved permanently for the sandbox control handshake.** Tag 50 in
+  `proto/ipc.proto::ClientFrame.body` is `SandboxControlHello`; tag 50 in
+  `ServerFrame.body` is `SandboxControlReady`. Both reservations survive
+  deprecation: any deployed sandbox's entrypoint binary sends/expects tag 50 to
+  handshake. Future variants extend additively elsewhere in the oneofs.
+- **`proto/sandbox_control.proto::SandboxControlFrame.body` oneof tags are
+  append-only forever.** Phase 4.4c-1 set: `entrypoint_hello = 1`,
+  `entrypoint_ready = 2`, `exec_request = 3`, `exec_output = 4`, `exit_frame = 5`,
+  `signal_request = 6`, `shutdown_request = 7`. Tags 8–11 are reserved for the
+  Phase 5 syscall dispatcher (`syscall_request`, `syscall_response`,
+  `syscall_cancel`, `syscall_progress`). v1-prelim-housekeeping H.3 added
+  `credential_env = 12` (daemon → entrypoint; carries post-handshake
+  credential-derived env vars; see the credential-bytes invariant above). New
+  variants extend the oneof with new tag numbers from 13+; never renumber.
+- **The Proxenos seccomp profile is allow-list, not deny-list.**
+  `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
+  `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
+  permitted. Adding a syscall to the allow-list is a security-sensitive change;
+  reviewers must verify the addition does not enable any of the documented denied
+  categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
+  kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
+  io_uring). Removing a syscall is always safe.
+- **Proxenos's cgroup path is `/proxenos/<sandbox_id>`.** Set in
+  `oci_spec::build_linux` as `linux.cgroups_path` (4.4b). Distinct from
+  libcontainer's `:youki:<id>` default. The supervisor reads
+  `/sys/fs/cgroup/proxenos/<id>/memory.events` to detect OOM-kill (4.4b decision
+  tree).
+- **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
+  libcontainer's `with_detach(true)`, the init pid is reparented away from the
+  daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from
+  {wall-clock-arm-fired, gate.destroy_owns_cleanup, cgroup oom_kill counter}; the
+  `Killed { signal: <n> }` branch is unreachable for grandchild processes from the
+  daemon's vantage. `SandboxUnexpectedTerminationPayload.exit_code` is the
+  documented sentinel value `-1` (4.4b).
+- **`SandboxControlHello.nonce` is never persisted to disk.** The daemon's
+  `pending_nonces` table is in-memory only; a daemon restart forfeits any pending
+  sandbox's nonce, and `reconcile_at_startup` cleans up the orphan on the next
+  boot.
+- **`reconcile_at_startup` orphans ALL Linux daemon-restart survivors (4.7
+  "orphan-all" policy).** A daemon restart leaves any surviving container with a
+  dead control channel, no supervisor task, and no wall-clock enforcement, and v1
+  has no control-channel re-attach — so a survivor is unmanageable and is torn down
+  rather than kept. Symmetric with the macOS AVF backend (VMs never outlive the
+  daemon). Walks `sandboxes` rows where `terminated_at IS NULL AND kind =
+  'native_linux'`, parses `backend_handle` as a PID, and per row: init PID dead →
+  clean state, reason `"pid_dead"`; init PID alive + `Container::load` ok →
+  cgroup-scoped SIGKILL (`Container::kill(.., all = true)`) + `delete`, reason
+  `"daemon_restart"`; init PID alive + `Container::load` fails (crash mid-create, or
+  a recycled PID that is not our container) → best-effort cgroup-scoped kill via
+  `cgroup.kill`, reason `"backend_unreachable"`. Kills are ALWAYS cgroup-scoped,
+  never a raw `kill(pid)`, so a recycled PID owned by an unrelated process can never
+  be signalled. Every row is marked `TerminationReason::Orphaned` regardless of
+  reason (the three strings are `SandboxOrphanReconciledPayload.reason` audit
+  values, not termination reasons). This deliberately deviates from the phase-4
+  PRD's "alive + healthy → keep" acceptance: a kept survivor would be unmanageable
+  in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
+  cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
+  adopted; that reason stays reserved for a future re-attach milestone.
+- **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
+  kinds extend the registry; new reason strings extend the documented sets.
+  `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
+  `libcontainer_start`, `credential_injection`, `mount_setup`, `nonce_collision`,
+  `nonce_mismatch`. `sandbox.exec_failed` reasons: `wall_clock`,
+  `entrypoint_disconnected`, `child_spawn`, `internal`. `sandbox.signal_sent`
+  discriminants: `term`, `kill`, `int`, `hup`, `usr1`, `usr2`.
+  `sandbox.unexpected_termination` reason strings come from
+  `codec::termination_reason_str`: `graceful`, `killed:<signal>`,
+  `memory_limit_exceeded`, `cpu_limit_exceeded`, `wall_clock_exceeded`,
+  `fuel_exhausted`, `epoch`, `backend_error:<msg>`, `daemon_shutdown`, `orphaned`.
+  `sandbox.orphan_reconciled` reasons: `pid_dead` (4.4), `daemon_restart` (4.5
+  macOS; Linux survivors as of 4.7), `backend_unreachable` (4.7, Linux survivor
+  whose libcontainer state is unreadable). `metadata_inconsistent` remains RESERVED
+  (the keep-healthy classifier that would emit it was not adopted under the 4.7
+  orphan-all policy). `audit.exit_code = -1` is the documented sentinel (cannot
+  reap grandchild — see the `TerminationReason` rule above).
+- **Daemon runtime requires `libseccomp.so.2`.** The daemon binary statically links
+  the `libseccomp` crate (4.4b enabled the `libseccomp` feature on `libcontainer`);
+  without `libseccomp.so.2` reachable, the dynamic linker fails before `main()`
+  runs. CI installs `libseccomp-dev` (provides the shared object on Ubuntu);
+  production hosts need the runtime package (typically `libseccomp` on Fedora,
+  `libseccomp2` on Debian).
+- **`libcontainer` and `libcgroups` are pinned to exactly `=0.6.0`.** Per PRD line
+  854. Both crates ship from `youki` and their pre-1.0 API may break across minor
+  versions. Workspace `Cargo.toml` uses `version = "=0.6.0"` (note the leading
+  `=`). Bumping the pin requires a deliberate review of: the `libseccomp` feature
+  spelling, the `with_systemd` behavior, the `with_detach` reparenting semantics,
+  the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.
+  Treat each youki minor bump as a security-sensitive review.
+- **Vsock port 52000 is the sole daemon↔sandbox byte path on macOS.** The AVF
+  backend installs exactly one per-VM `VZVirtioSocketListener` on this port (4.5c);
+  future host-mediated operations (the Phase 5 syscall dispatcher, HTTP proxy, host
+  LLM-inference proxy for oMLX et al.) extend
+  `proto/sandbox_control.proto::SandboxControlFrame.body` with new oneof tags —
+  they do NOT open additional vsock ports. Reason: AVF gives us per-VM listeners
+  cheaply, but the entrypoint's single control connection already multiplexes typed
+  frames; adding ports complicates attribution, supervision, and teardown without
+  buying isolation we don't otherwise have (the listener is already per-VM).
+  Phase-4 PRD line 432's "syscall dispatcher" forward declaration is load-bearing
+  for this decision.
+- **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
+  Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
+  `reconcile_at_startup` path parses this format to walk the sandboxes table.
+  Distinct from the Linux backend's `backend_handle = "<pid>"` shape. Reason: macOS
+  sandboxes are identified by allocated guest CID, not by a host PID — the AVF VM is
+  detached and the host has no useful pid for it.
+- **`proxenos.transport=vsock` is the canonical macOS-path cmdline token.** The
+  daemon's `NativeMacOsVmBackend::create` bakes this into the kernel command line
+  for every AVF VM it spawns (4.5d), alongside `proxenos.sandbox_id=` and
+  `proxenos.nonce=`. The entrypoint dispatches on it: token present → AF_VSOCK
+  connect to (CID=2, port=52000) with identity from cmdline; token absent →
+  env-driven UDS connect to `/run/proxenos/daemon.sock` (Linux container path). Any
+  value other than `vsock` is reserved for future use and causes the entrypoint to
+  error at startup. New transports extend the token's enum domain rather than
+  introducing implicit-fallback inference.
+- **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
+  `arcbox-vz` + AVF's Linux boot-loader path are practical only on arm64 macOS; the
+  `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only
+  boots on arm64 hosts. Intel macs running the daemon emit the W2-stub warning and
+  operate with the macOS AVF backend disabled. No code yet enforces a `target_arch
+  = "aarch64"` gate at construction; the disable path is image-driven, not
+  architecture-driven.
+- **`arcbox-vz` is pinned to exactly `=0.1.6`.** Pre-1.0 macOS AVF binding;
+  minor-version bumps may break the `VirtualMachine` Send assertion (currently
+  load-bearing for the `SendFuture` wrapper around `vm.start()` / `vm.stop()`), the
+  `LinuxBootLoader` API, socket-device construction, or the `VirtualMachineState`
+  discriminants the supervisor task polls. Mirrors the libcontainer pin discipline.
+  Treat each bump as a security-sensitive review.
+- **Embedded macOS guest image is hash-validated at unpack.**
+  `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
+  initrd.img, ~64MB compressed) embeds via `include_bytes!`.
+  `${state_dir}/macos-guest/.hash` holds the SHA-256 of the embedded archive bytes;
+  mismatch → wipe + re-unpack. Empty archive (reachable only when
+  `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE` points at an empty file, or on a non-macOS
+  daemon binary where the const is `&[]`) → daemon starts with the macOS AVF backend
+  disabled and a clear warn. A configured macOS build always produces a non-empty
+  archive: `build.rs` invokes `assets/macos-guest/build.sh` and panics if no
+  container engine is reachable. Future hash-mismatch-after-reunpack failures will
+  surface as a new `sandbox.create_failed` reason `avf_guest_image_corrupted` —
+  append-only, added when the code that emits it lands.
+
+---
+
+## Build, image & versioning
+
+See also `docs/build/base-image.md`, `README.md` (Building from source),
+and the "Versioning conventions" section of `CLAUDE.md`.
+
+- **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
+  `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
+  convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
+  `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
+  stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
+  static-pie aarch64-musl `proxenos-agent-entrypoint`) and `builder` (rootfs +
+  e2fsprogs, used only at build time for `mkfs.ext4 -d`; never reaches the packaged
+  image). Pinning by index digest is load-bearing for reproducibility — bumps to a
+  newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
+  lockstep.
