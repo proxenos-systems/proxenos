@@ -31,6 +31,14 @@ const PRE_VERSIONED_BASELINE: &str = "0.0.1";
 /// `CredentialManage` here.
 const CREDENTIALS_BASELINE: &str = "0.0.2";
 
+/// Workspace version that introduced the sandbox-management
+/// templates (foundation phase-4 / milestone 4.8). The owner role
+/// gains `SandboxLifecycle` here. `SandboxExec` is intentionally NOT
+/// seeded — it is minted per-sandbox via `IssueCapability` (you name
+/// the sandbox patterns), the same way `CredentialUse` is minted per
+/// handle.
+const SANDBOX_BASELINE: &str = "0.0.3";
+
 /// Build the default template set. The returned list is passed to
 /// [`crate::CapabilityEngineImpl::seed_default_templates`].
 ///
@@ -92,6 +100,17 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
             "owner.credential_manage.session.",
             CREDENTIALS_BASELINE,
         ),
+        // Phase 4 (workspace 0.0.3 / milestone 4.8): owner gains the
+        // right to create, signal, and destroy sandboxes.
+        // SandboxExec is intentionally NOT seeded (minted per-sandbox;
+        // see SANDBOX_BASELINE).
+        template(
+            "owner",
+            CapabilityGrant::SandboxLifecycle,
+            BindingKind::SessionBound,
+            "owner.sandbox_lifecycle.session.",
+            SANDBOX_BASELINE,
+        ),
     ]
 }
 
@@ -149,8 +168,10 @@ mod tests {
     fn baseline_set_has_expected_per_role_counts() {
         let templates = default_templates();
         let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
-        // owner gains CredentialManage in 0.0.2 -> 5 total.
-        assert_eq!(count_for("owner"), 5);
+        // owner: 4 pre-versioned + CredentialManage (0.0.2) +
+        // SandboxLifecycle (0.0.3) = 6 total (5 session-bound, 1
+        // task-bound SystemMetadata).
+        assert_eq!(count_for("owner"), 6);
         assert_eq!(count_for("operator"), 2);
         assert_eq!(count_for("observer"), 1);
         assert_eq!(count_for("agent_admin"), 0);
@@ -171,11 +192,15 @@ mod tests {
 
     #[test]
     fn pre_versioned_templates_carry_baseline_version() {
-        // Every template that's not the 0.0.2 CredentialManage should
-        // carry the PRE_VERSIONED_BASELINE stamp.
+        // Every template that's not a post-0.0.1 addition
+        // (CredentialManage in 0.0.2, SandboxLifecycle in 0.0.3)
+        // should carry the PRE_VERSIONED_BASELINE stamp.
         let templates = default_templates();
         for t in &templates {
-            if matches!(t.grant, CapabilityGrant::CredentialManage) {
+            if matches!(
+                t.grant,
+                CapabilityGrant::CredentialManage | CapabilityGrant::SandboxLifecycle
+            ) {
                 continue;
             }
             assert_eq!(
@@ -204,6 +229,31 @@ mod tests {
         assert_eq!(
             cred_manage[0].label_prefix,
             "owner.credential_manage.session."
+        );
+    }
+
+    #[test]
+    fn sandbox_lifecycle_seeded_owner_only_at_0_0_3() {
+        let templates = default_templates();
+        let sandbox: Vec<_> = templates
+            .iter()
+            .filter(|t| matches!(t.grant, CapabilityGrant::SandboxLifecycle))
+            .collect();
+        assert_eq!(
+            sandbox.len(),
+            1,
+            "expected exactly one SandboxLifecycle template (owner, session-bound)"
+        );
+        assert_eq!(sandbox[0].role_id, "owner");
+        assert_eq!(sandbox[0].binding_kind, BindingKind::SessionBound);
+        assert_eq!(sandbox[0].introduced_in_version, SANDBOX_BASELINE);
+        assert_eq!(sandbox[0].label_prefix, "owner.sandbox_lifecycle.session.");
+        // SandboxExec is never template-seeded (minted per-sandbox).
+        assert!(
+            !templates
+                .iter()
+                .any(|t| matches!(t.grant, CapabilityGrant::SandboxExec { .. })),
+            "SandboxExec must not be seeded as a template"
         );
     }
 }

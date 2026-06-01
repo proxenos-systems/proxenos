@@ -13,6 +13,7 @@
 //! the operation discriminants stay in lockstep across both crates.
 
 use crate::error::SandboxError;
+use crate::exec::{ExecCommand, ExecutionReport};
 use crate::sandbox::{SandboxKind, TerminationReason};
 use crate::spec::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec,
@@ -55,6 +56,32 @@ pub fn decode_limits(bytes: &[u8]) -> Result<ResourceLimits, SandboxError> {
     let p = proto::ResourceLimitsProto::decode(bytes)
         .map_err(|e| SandboxError::Backend(format!("decode ResourceLimits: {e}")))?;
     Ok(proto_to_limits(&p))
+}
+
+/// Encode an [`ExecCommand`] to the prost wire form carried by the
+/// `SandboxExec` IPC RPC's `command_payload` (4.8).
+pub fn encode_exec_command(command: &ExecCommand) -> Vec<u8> {
+    exec_command_to_proto(command).encode_to_vec()
+}
+
+/// Decode an [`ExecCommand`] from a `SandboxExec` `command_payload`.
+pub fn decode_exec_command(bytes: &[u8]) -> Result<ExecCommand, SandboxError> {
+    let p = proto::ExecCommandProto::decode(bytes)
+        .map_err(|e| SandboxError::Backend(format!("decode ExecCommand: {e}")))?;
+    proto_to_exec_command(p)
+}
+
+/// Encode an [`ExecutionReport`] to the prost wire form carried by the
+/// `SandboxExec` IPC RPC's `report_payload` (4.8).
+pub fn encode_execution_report(report: &ExecutionReport) -> Vec<u8> {
+    execution_report_to_proto(report).encode_to_vec()
+}
+
+/// Decode an [`ExecutionReport`] from a `SandboxExec` `report_payload`.
+pub fn decode_execution_report(bytes: &[u8]) -> Result<ExecutionReport, SandboxError> {
+    let p = proto::ExecutionReportProto::decode(bytes)
+        .map_err(|e| SandboxError::Backend(format!("decode ExecutionReport: {e}")))?;
+    proto_to_execution_report(p)
 }
 
 /// Encode a [`WasiFeatures`] to the prost wire form persisted in
@@ -421,6 +448,91 @@ fn proto_to_env_value(p: proto::EnvValueProto) -> Result<EnvValue, SandboxError>
     }
 }
 
+fn exec_command_to_proto(c: &ExecCommand) -> proto::ExecCommandProto {
+    proto::ExecCommandProto {
+        argv: c.argv.clone(),
+        env: c.env.iter().map(env_entry_to_proto).collect(),
+        cwd: c
+            .cwd
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        stdin: c.stdin.clone().unwrap_or_default(),
+        has_stdin: c.stdin.is_some(),
+        capture_stdout: c.capture_stdout,
+        capture_stderr: c.capture_stderr,
+        wall_time_ms: u64::try_from(c.wall_time.as_millis()).unwrap_or(u64::MAX),
+    }
+}
+
+fn proto_to_exec_command(p: proto::ExecCommandProto) -> Result<ExecCommand, SandboxError> {
+    let env = p
+        .env
+        .into_iter()
+        .map(proto_to_env_entry)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ExecCommand {
+        argv: p.argv,
+        env,
+        cwd: if p.cwd.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(p.cwd))
+        },
+        stdin: if p.has_stdin { Some(p.stdin) } else { None },
+        capture_stdout: p.capture_stdout,
+        capture_stderr: p.capture_stderr,
+        wall_time: Duration::from_millis(p.wall_time_ms),
+    })
+}
+
+fn execution_report_to_proto(r: &ExecutionReport) -> proto::ExecutionReportProto {
+    proto::ExecutionReportProto {
+        exit_code: r.exit_code.unwrap_or(0),
+        has_exit_code: r.exit_code.is_some(),
+        termination_reason: r
+            .termination
+            .as_ref()
+            .map(termination_reason_str)
+            .unwrap_or_default(),
+        stdout: r.stdout.clone().unwrap_or_default(),
+        has_stdout: r.stdout.is_some(),
+        stderr: r.stderr.clone().unwrap_or_default(),
+        has_stderr: r.stderr.is_some(),
+        wall_time_elapsed_ms: u64::try_from(r.wall_time_elapsed.as_millis()).unwrap_or(u64::MAX),
+        peak_memory_bytes: r.peak_memory_bytes,
+    }
+}
+
+fn proto_to_execution_report(
+    p: proto::ExecutionReportProto,
+) -> Result<ExecutionReport, SandboxError> {
+    let termination = if p.termination_reason.is_empty() {
+        None
+    } else {
+        Some(
+            termination_reason_from_str(&p.termination_reason).ok_or_else(|| {
+                SandboxError::Backend(format!(
+                    "unknown termination_reason: {}",
+                    p.termination_reason
+                ))
+            })?,
+        )
+    };
+    Ok(ExecutionReport {
+        exit_code: if p.has_exit_code {
+            Some(p.exit_code)
+        } else {
+            None
+        },
+        termination,
+        stdout: if p.has_stdout { Some(p.stdout) } else { None },
+        stderr: if p.has_stderr { Some(p.stderr) } else { None },
+        wall_time_elapsed: Duration::from_millis(p.wall_time_elapsed_ms),
+        peak_memory_bytes: p.peak_memory_bytes,
+    })
+}
+
 fn features_to_proto(f: &WasiFeatures) -> proto::WasiFeaturesProto {
     proto::WasiFeaturesProto {
         preopened_dirs: f
@@ -465,4 +577,103 @@ fn proto_to_features(p: proto::WasiFeaturesProto) -> WasiFeatures {
 
 fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
     Uuid::parse_str(s).map_err(|_| SandboxError::Backend(format!("malformed UUID in {ctx}: {s}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::EnvValue;
+
+    #[test]
+    fn exec_command_round_trips_with_all_fields() {
+        let cmd = ExecCommand {
+            argv: vec!["/bin/echo".into(), "hello".into()],
+            env: vec![EnvEntry {
+                name: "FOO".into(),
+                value: EnvValue::Literal("bar".into()),
+            }],
+            cwd: Some(PathBuf::from("/work")),
+            stdin: Some(b"input".to_vec()),
+            capture_stdout: true,
+            capture_stderr: false,
+            wall_time: Duration::from_millis(12_345),
+        };
+        let decoded = decode_exec_command(&encode_exec_command(&cmd)).expect("decode");
+        assert_eq!(decoded.argv, cmd.argv);
+        assert_eq!(decoded.env.len(), 1);
+        assert_eq!(decoded.env[0].name, "FOO");
+        assert_eq!(decoded.cwd, cmd.cwd);
+        assert_eq!(decoded.stdin, cmd.stdin);
+        assert!(decoded.capture_stdout);
+        assert!(!decoded.capture_stderr);
+        assert_eq!(decoded.wall_time, Duration::from_millis(12_345));
+    }
+
+    #[test]
+    fn exec_command_distinguishes_empty_stdin_from_absent() {
+        let absent = ExecCommand {
+            argv: vec!["x".into()],
+            env: vec![],
+            cwd: None,
+            stdin: None,
+            capture_stdout: false,
+            capture_stderr: false,
+            wall_time: Duration::ZERO,
+        };
+        let empty = ExecCommand {
+            stdin: Some(Vec::new()),
+            ..absent.clone()
+        };
+        assert_eq!(
+            decode_exec_command(&encode_exec_command(&absent))
+                .unwrap()
+                .stdin,
+            None
+        );
+        assert_eq!(
+            decode_exec_command(&encode_exec_command(&empty))
+                .unwrap()
+                .stdin,
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn execution_report_round_trips_exited_normally() {
+        let report = ExecutionReport {
+            exit_code: Some(0),
+            termination: None,
+            stdout: Some(b"out".to_vec()),
+            stderr: Some(Vec::new()),
+            wall_time_elapsed: Duration::from_millis(7),
+            peak_memory_bytes: 4096,
+        };
+        let decoded = decode_execution_report(&encode_execution_report(&report)).expect("decode");
+        assert_eq!(decoded.exit_code, Some(0));
+        assert_eq!(decoded.termination, None);
+        assert_eq!(decoded.stdout, Some(b"out".to_vec()));
+        assert_eq!(decoded.stderr, Some(Vec::new()));
+        assert_eq!(decoded.wall_time_elapsed, Duration::from_millis(7));
+        assert_eq!(decoded.peak_memory_bytes, 4096);
+    }
+
+    #[test]
+    fn execution_report_round_trips_killed_by_wall_clock() {
+        let report = ExecutionReport {
+            exit_code: None,
+            termination: Some(TerminationReason::WallClockExceeded),
+            stdout: None,
+            stderr: None,
+            wall_time_elapsed: Duration::from_secs(30),
+            peak_memory_bytes: 0,
+        };
+        let decoded = decode_execution_report(&encode_execution_report(&report)).expect("decode");
+        assert_eq!(decoded.exit_code, None);
+        assert_eq!(
+            decoded.termination,
+            Some(TerminationReason::WallClockExceeded)
+        );
+        assert_eq!(decoded.stdout, None);
+        assert_eq!(decoded.stderr, None);
+    }
 }

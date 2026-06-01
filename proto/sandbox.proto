@@ -123,3 +123,43 @@ message EnvVarProto {
   string key = 1;
   string value = 2;
 }
+
+// =============================================================================
+// 4.8: exec wire forms
+// =============================================================================
+//
+// Wire encodings of the Rust `proxenos_sandbox::exec::ExecCommand` and
+// `ExecutionReport`. They travel as the `bytes command_payload` /
+// `bytes report_payload` of the `SandboxExec` IPC RPC (ipc.proto tag
+// 45) so ipc.proto stays free of sandbox-internal shapes. Tag numbers
+// are append-only like the rest of this file.
+//
+// `Option<T>` fields use a `has_*` companion bool (the codebase's
+// explicit-presence idiom, same spirit as "0 means unset") so that
+// Some(empty) round-trips distinctly from None: `stdin`/`stdout`/
+// `stderr` (Option<Vec<u8>>) and `exit_code` (Option<i32>). `cwd`
+// (Option<PathBuf>) and `termination_reason` (Option<...>) use the
+// empty string for None since no meaningful value is empty.
+
+message ExecCommandProto {
+  repeated string argv = 1;
+  repeated EnvEntryProto env = 2;
+  string cwd = 3;                        // empty = None
+  bytes stdin = 4;                       // see has_stdin
+  bool has_stdin = 5;
+  bool capture_stdout = 6;
+  bool capture_stderr = 7;
+  uint64 wall_time_ms = 8;
+}
+
+message ExecutionReportProto {
+  int32 exit_code = 1;                   // see has_exit_code
+  bool has_exit_code = 2;
+  string termination_reason = 3;         // empty = None; termination_reason_str otherwise
+  bytes stdout = 4;                      // see has_stdout
+  bool has_stdout = 5;
+  bytes stderr = 6;                      // see has_stderr
+  bool has_stderr = 7;
+  uint64 wall_time_elapsed_ms = 8;
+  uint64 peak_memory_bytes = 9;
+}

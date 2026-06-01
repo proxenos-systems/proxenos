@@ -23,7 +23,8 @@ use proxenos_credentials::{
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
 use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
 use proxenos_proto::ipc as proto;
-use proxenos_types::{CapabilityId, CredentialId, HandleId, SessionId, TaskId, UserId};
+use proxenos_sandbox::{Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec};
+use proxenos_types::{CapabilityId, CredentialId, HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -342,6 +343,24 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::RevokeHandle(req)) => {
                 handle_revoke_handle(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxCreate(req)) => {
+                handle_sandbox_create(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxDestroy(req)) => {
+                handle_sandbox_destroy(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxSignal(req)) => {
+                handle_sandbox_signal(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxList(req)) => {
+                handle_sandbox_list(kernel, conn, request_id, user.id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxGet(req)) => {
+                handle_sandbox_get(kernel, conn, request_id, user.id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxExec(req)) => {
+                handle_sandbox_exec(kernel, conn, request_id, user.id, session_id, req).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
@@ -1683,4 +1702,516 @@ fn audit_entry_to_proto(entry: proxenos_audit::AuditEntry) -> proto::AuditEntry 
             .unwrap_or_default(),
         payload: entry.payload,
     }
+}
+
+// =============================================================================
+// Phase 4 / 4.8: sandbox-management RPCs
+// =============================================================================
+//
+// These expose the kernel's `sandbox_registry` (composed in 4.7) to a
+// HOST client. A sandboxed process cannot reach them: per ADR 0007 its
+// only daemon byte-path is a control-channel-only listener that never
+// admits an OpenSession. Capability gating mirrors the credential
+// handlers (caller supplies an explicit `*_capability_id`); ownership
+// is enforced separately so another user's sandbox reads as
+// `not_found`.
+
+fn parse_sandbox_id(s: &str) -> Option<SandboxId> {
+    Uuid::parse_str(s).ok().map(SandboxId)
+}
+
+/// Parse the `owning_task` field: empty = session-scoped (`None`), a
+/// UUID = task-bound, anything else = malformed.
+fn parse_optional_task(s: &str) -> Result<Option<TaskId>, ()> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    Uuid::parse_str(s).map(|u| Some(TaskId(u))).map_err(|_| ())
+}
+
+fn signal_from_str(s: &str) -> Option<Signal> {
+    match s {
+        "term" => Some(Signal::Term),
+        "kill" => Some(Signal::Kill),
+        "int" => Some(Signal::Int),
+        "hup" => Some(Signal::Hup),
+        "usr1" => Some(Signal::Usr1),
+        "usr2" => Some(Signal::Usr2),
+        _ => None,
+    }
+}
+
+/// Load a sandbox and enforce ownership. Returns `Ok(None)` (after
+/// sending `not_found`) for ids that don't exist OR belong to another
+/// user — the two are indistinguishable on the wire (opacity), so a
+/// caller can never probe for another user's sandboxes.
+async fn load_owned_sandbox(
+    registry: &Arc<dyn SandboxRegistry>,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    sandbox_id: SandboxId,
+) -> Result<Option<Sandbox>, KernelError> {
+    match registry.get(sandbox_id).await {
+        Ok(Some(s)) if s.owner_user == user_id => Ok(Some(s)),
+        Ok(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "sandbox not found",
+            )
+            .await?;
+            Ok(None)
+        }
+        Err(e) => {
+            map_sandbox_error_to_wire(conn, request_id, e).await?;
+            Ok(None)
+        }
+    }
+}
+
+fn sandbox_to_summary(s: &Sandbox) -> proto::SandboxSummary {
+    proto::SandboxSummary {
+        id: s.id.0.to_string(),
+        kind: sandbox_codec::kind_str(s.kind).to_string(),
+        name: s.name.clone(),
+        owner_user: s.owner_user.0.to_string(),
+        owning_task: s.owning_task.map(|t| t.0.to_string()).unwrap_or_default(),
+        created_by_session: s.created_by_session.0.to_string(),
+        authorizing_capability: s.authorizing_capability.0.to_string(),
+        created_at: s.created_at.format(&Rfc3339).unwrap_or_default(),
+        terminated_at: s
+            .terminated_at
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default(),
+        termination_reason: s
+            .termination_reason
+            .as_ref()
+            .map(sandbox_codec::termination_reason_str)
+            .unwrap_or_default(),
+        memory_bytes: s.limits.memory_bytes,
+        cpu_millicores: s.limits.cpu_millicores,
+    }
+}
+
+async fn handle_sandbox_create(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SandboxCreateRequest,
+) -> Result<(), KernelError> {
+    let spec = match sandbox_codec::decode_spec(&req.spec_payload) {
+        Ok(s) => s,
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "spec_payload could not be decoded",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    let owning_task = match parse_optional_task(&req.owning_task) {
+        Ok(t) => t,
+        Err(()) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "owning_task must be a task UUID or empty",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    // Authorize BEFORE the backend-availability guard: an unauthorized
+    // caller gets `permission_denied` on every host, never a leak of
+    // whether this host has a sandbox backend.
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.lifecycle_capability_id,
+        &CapabilityGrant::SandboxLifecycle,
+        "sandbox_create",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry
+        .create(pass, spec, user_id, owning_task, session_id)
+        .await
+    {
+        Ok(sandbox) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::SandboxCreate(
+                    proto::SandboxCreateResponse {
+                        sandbox_id: sandbox.id.0.to_string(),
+                        kind: sandbox_codec::kind_str(sandbox.kind).to_string(),
+                        effective_cpu_millicores: sandbox.limits.cpu_millicores,
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_sandbox_destroy(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SandboxDestroyRequest,
+) -> Result<(), KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "sandbox_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    if load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.lifecycle_capability_id,
+        &CapabilityGrant::SandboxLifecycle,
+        "sandbox_destroy",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    match registry.destroy(pass, sandbox_id, req.reason).await {
+        Ok(()) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::SandboxDestroy(
+                    proto::SandboxDestroyResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_sandbox_signal(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SandboxSignalRequest,
+) -> Result<(), KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "sandbox_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    if load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let Some(signal) = signal_from_str(&req.signal) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "signal must be one of: term | kill | int | hup | usr1 | usr2",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.lifecycle_capability_id,
+        &CapabilityGrant::SandboxLifecycle,
+        "sandbox_signal",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    match registry.signal(pass, sandbox_id, signal).await {
+        Ok(()) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::SandboxSignal(
+                    proto::SandboxSignalResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_sandbox_list(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    req: proto::SandboxListRequest,
+) -> Result<(), KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    // No capability gate: listing is owner-scoped at the store layer,
+    // so a caller only ever sees their own sandboxes (consistent with
+    // ListCapabilities / ListCredentials).
+    match registry.list(user_id, req.include_terminated).await {
+        Ok(sandboxes) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::SandboxList(
+                    proto::SandboxListResponse {
+                        sandboxes: sandboxes.iter().map(sandbox_to_summary).collect(),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_sandbox_get(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    req: proto::SandboxGetRequest,
+) -> Result<(), KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "sandbox_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(sandbox) = load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id).await?
+    else {
+        return Ok(());
+    };
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SandboxGet(
+            proto::SandboxGetResponse {
+                sandbox: Some(sandbox_to_summary(&sandbox)),
+            },
+        )),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn handle_sandbox_exec(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SandboxExecRequest,
+) -> Result<(), KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "sandbox_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Some(sandbox) = load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id).await?
+    else {
+        return Ok(());
+    };
+    // The exec capability is scoped to sandbox *names* (glob patterns);
+    // build the required grant from the resolved name so a held
+    // `SandboxExec{["*"]}` or `{[name]}` subsumes it via the lattice.
+    let required = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![sandbox.name.clone()],
+    };
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.exec_capability_id,
+        &required,
+        "sandbox_exec",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let command = match sandbox_codec::decode_exec_command(&req.command_payload) {
+        Ok(c) => c,
+        Err(_) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "command_payload could not be decoded",
+            )
+            .await?;
+            return Ok(());
+        }
+    };
+    match registry.exec_in(pass, sandbox_id, command).await {
+        Ok(report) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::SandboxExec(
+                    proto::SandboxExecResponse {
+                        report_payload: sandbox_codec::encode_execution_report(&report),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+/// Map a [`SandboxError`] onto one of the eight append-only wire
+/// codes. `CapabilityDenied` delegates to the capability mapper for a
+/// precise code; everything internal collapses to `internal`.
+async fn map_sandbox_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: SandboxError,
+) -> Result<(), KernelError> {
+    let (code, message) = match err {
+        SandboxError::CapabilityDenied(ce) => {
+            return map_capability_error_to_wire(conn, request_id, ce).await;
+        }
+        SandboxError::NotFound => (error_codes::NOT_FOUND, "sandbox not found".to_string()),
+        SandboxError::AlreadyTerminated => (
+            error_codes::NOT_FOUND,
+            "sandbox already terminated".to_string(),
+        ),
+        SandboxError::FeatureUnsupported(m) => (
+            error_codes::BAD_REQUEST,
+            format!("feature not supported: {m}"),
+        ),
+        SandboxError::InvalidLimits(m) => (
+            error_codes::BAD_REQUEST,
+            format!("invalid resource limits: {m}"),
+        ),
+        SandboxError::KindMismatch { .. } => (
+            error_codes::BAD_REQUEST,
+            "operation does not apply to this sandbox kind".to_string(),
+        ),
+        // Backend / CredentialInjection / Storage + future
+        // #[non_exhaustive] variants are internal failures.
+        other => {
+            tracing::warn!(error = %other, "internal sandbox error");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
 }

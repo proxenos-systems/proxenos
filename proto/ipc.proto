@@ -24,6 +24,19 @@ message ClientFrame {
     IssueHandleRequest issue_handle = 34;
     RevokeHandleRequest revoke_handle = 35;
     GetCredentialMetadataRequest get_credential_metadata = 36;
+    // ---- Phase 4 / 4.8: host-facing sandbox-management RPCs ----
+    // Tags 40-45 are the PRD-normative assignment (phase-4 §"IPC
+    // additions"). 46-49 are RESERVED for the milestone 4.6 WASM
+    // RPCs (WasmModuleLoad/Unload/List, WasmInvoke); their shapes
+    // are not committed until 4.6 lands, so the tags stay unused
+    // here rather than being defined speculatively.
+    SandboxCreateRequest sandbox_create = 40;
+    SandboxDestroyRequest sandbox_destroy = 41;
+    SandboxSignalRequest sandbox_signal = 42;
+    SandboxListRequest sandbox_list = 43;
+    SandboxGetRequest sandbox_get = 44;
+    SandboxExecRequest sandbox_exec = 45;
+    // 46-49 reserved for the 4.6 WASM RPCs (shapes TBD).
     // Phase 4 / 4.4c: sandbox control-channel handshake. The
     // `proxenos-agent-entrypoint` binary inside a sandbox sends
     // this as its first frame on the bind-mounted daemon socket.
@@ -59,6 +72,14 @@ message ServerFrame {
     IssueHandleResponse issue_handle = 34;
     RevokeHandleResponse revoke_handle = 35;
     GetCredentialMetadataResponse get_credential_metadata = 36;
+    // ---- Phase 4 / 4.8: host-facing sandbox-management RPCs ----
+    // Mirror the request tags above; 46-49 reserved for 4.6 WASM.
+    SandboxCreateResponse sandbox_create = 40;
+    SandboxDestroyResponse sandbox_destroy = 41;
+    SandboxSignalResponse sandbox_signal = 42;
+    SandboxListResponse sandbox_list = 43;
+    SandboxGetResponse sandbox_get = 44;
+    SandboxExecResponse sandbox_exec = 45;
     SandboxControlReady sandbox_control_ready = 50;
     // ---- v1.0/phase-3 (network policy management) ----
     GetNetworkPolicyForRecipeResponse get_network_policy_for_recipe = 60;
@@ -393,4 +414,100 @@ message NetworkEvent {
   uint64 bytes_downloaded = 10;
   string started_at = 11;                // RFC 3339 'Z'
   string ended_at = 12;                  // empty when in-flight
+}
+
+// =============================================================================
+// Phase 4 / 4.8: host-facing sandbox-management RPCs
+// =============================================================================
+//
+// These expose the `SandboxRegistry` (composed in 4.7, threaded onto
+// the kernel) to a HOST client (the owner's CLI / harness manager).
+// A *sandboxed* process never reaches these: ADR 0007 gives each
+// sandbox a per-sandbox, control-channel-only listener, so its only
+// daemon byte-path cannot carry an OpenSession (let alone these).
+//
+// Capability gating (dispatch enforces): create/destroy/signal require
+// a `SandboxLifecycle` capability; exec requires a `SandboxExec`
+// capability whose name patterns cover the target sandbox. get/list
+// are owner-scoped and need no capability (you may always enumerate
+// your own sandboxes). Every per-sandbox op also enforces ownership:
+// a sandbox owned by another user is reported `not_found` (opacity).
+
+// Create a new sandbox from a prost-encoded SandboxSpecProto. The
+// resolved kind and effective cpu allocation are echoed back (the
+// backend may round cpu to whole cores on macOS).
+message SandboxCreateRequest {
+  bytes spec_payload = 1;                // prost-encoded proxenos.sandbox.v1.SandboxSpecProto
+  string owning_task = 2;                // empty = session-scoped; else a task UUID
+  string lifecycle_capability_id = 3;
+}
+message SandboxCreateResponse {
+  string sandbox_id = 1;
+  string kind = 2;                       // kind_str: native_linux | native_macos_vm | wasm_instance
+  uint32 effective_cpu_millicores = 3;
+}
+
+// Destroy a sandbox (graceful shutdown then SIGKILL after grace, or
+// VM stop). Idempotent on already-terminated sandboxes.
+message SandboxDestroyRequest {
+  string sandbox_id = 1;
+  string reason = 2;
+  string lifecycle_capability_id = 3;
+}
+message SandboxDestroyResponse {}
+
+// Send a signal to a native sandbox.
+message SandboxSignalRequest {
+  string sandbox_id = 1;
+  string signal = 2;                     // discriminant: term | kill | int | hup | usr1 | usr2
+  string lifecycle_capability_id = 3;
+}
+message SandboxSignalResponse {}
+
+// Enumerate the calling user's sandboxes (owner-scoped server-side).
+message SandboxListRequest {
+  bool include_terminated = 1;           // false = live only
+}
+message SandboxListResponse {
+  repeated SandboxSummary sandboxes = 1;
+}
+
+// Look up a single sandbox by id. Returns `not_found` for ids owned
+// by another user (opacity) and for ids that never existed.
+message SandboxGetRequest {
+  string sandbox_id = 1;
+}
+message SandboxGetResponse {
+  SandboxSummary sandbox = 1;
+}
+
+// Run a one-shot command inside an existing native sandbox. The
+// command and report travel as separately-encoded prost payloads
+// (proxenos.sandbox.v1.ExecCommandProto / ExecutionReportProto) so
+// the sandbox crate owns their shape without ipc.proto importing it.
+message SandboxExecRequest {
+  string sandbox_id = 1;
+  bytes command_payload = 2;             // prost-encoded ExecCommandProto
+  string exec_capability_id = 3;
+}
+message SandboxExecResponse {
+  bytes report_payload = 1;              // prost-encoded ExecutionReportProto
+}
+
+// Compact projection of a `sandboxes` row for List/Get. The full
+// spec stays in the BLOB columns; this view carries the forensic
+// identity + lifecycle fields a management surface needs.
+message SandboxSummary {
+  string id = 1;
+  string kind = 2;                       // kind_str discriminant
+  string name = 3;
+  string owner_user = 4;
+  string owning_task = 5;                // empty = session-bound
+  string created_by_session = 6;
+  string authorizing_capability = 7;
+  string created_at = 8;                 // RFC 3339 'Z'
+  string terminated_at = 9;              // empty while live
+  string termination_reason = 10;        // empty while live; termination_reason_str otherwise
+  uint64 memory_bytes = 11;              // limits projection
+  uint32 cpu_millicores = 12;            // effective cpu allocation
 }

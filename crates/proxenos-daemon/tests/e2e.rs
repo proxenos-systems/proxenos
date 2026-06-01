@@ -78,12 +78,12 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     assert_eq!(open_resp.bindings[0].role_id, "owner");
     // 0.0.2 (Phase 3): opening a session as `owner` instantiates
     // the session-bound templates: SystemMetadata + CapabilityIssue
-    // + TaskManage + CredentialManage = 4. The owner.SystemMetadata.task
-    // template is task-bound and not instantiated at session-open
-    // time.
+    // + TaskManage + CredentialManage + SandboxLifecycle = 5. The
+    // owner.SystemMetadata.task template is task-bound and not
+    // instantiated at session-open time.
     assert_eq!(
-        open_resp.capabilities_issued, 4,
-        "expected 4 session-bound caps for owner; got {}",
+        open_resp.capabilities_issued, 5,
+        "expected 5 session-bound caps for owner; got {}",
         open_resp.capabilities_issued
     );
 
@@ -110,14 +110,14 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
         kinds.contains(&"session.opened"),
         "missing session.opened: {kinds:?}"
     );
-    // 0.0.2: each instantiated session-bound capability emits its
-    // own capability.issued audit entry. Owner gets 4 session-bound
-    // caps at session open (SystemMetadata, CapabilityIssue,
-    // TaskManage, CredentialManage).
+    // Each instantiated session-bound capability emits its own
+    // capability.issued audit entry. Owner gets 5 session-bound caps
+    // at session open (SystemMetadata, CapabilityIssue, TaskManage,
+    // CredentialManage, SandboxLifecycle).
     let issued_count = kinds.iter().filter(|k| **k == "capability.issued").count();
     assert_eq!(
-        issued_count, 4,
-        "expected 4 capability.issued entries for owner session; got {issued_count} in {kinds:?}"
+        issued_count, 5,
+        "expected 5 capability.issued entries for owner session; got {issued_count} in {kinds:?}"
     );
     // Phase 2.7: QueryAudit now requires SystemMetadata, so the call
     // we just made emitted exactly one capability.checked audit
