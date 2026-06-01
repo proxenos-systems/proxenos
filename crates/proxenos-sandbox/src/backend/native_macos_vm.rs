@@ -10,8 +10,8 @@
 //! ## Milestone status (4.5)
 //!
 //! - **4.5a (`482a589`):** struct + stubbed methods returning
-//!   [`SandboxError::FeatureUnsupported`]; daemon wires it as
-//!   `Kernel::sandbox_supervisor` on macOS hosts. No AVF deps;
+//!   [`SandboxError::FeatureUnsupported`]; daemon wires it into
+//!   the kernel on macOS hosts. No AVF deps;
 //!   no actual VM lifecycle.
 //! - **4.5b (this commit):** `accept_control_handshake` real
 //!   impl over vsock — verifies the connecting guest's CID

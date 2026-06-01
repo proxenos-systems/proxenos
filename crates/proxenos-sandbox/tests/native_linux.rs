@@ -185,20 +185,15 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
 
     let host_uid = rustix::process::getuid().as_raw();
     let host_gid = rustix::process::getgid().as_raw();
-    // The integration tests don't actually run the entrypoint's
-    // --daemon control-channel handshake (that's exercised in
-    // 4.4c-1+ unit tests with a mock daemon); use a dummy path
-    // that the kernel still accepts for bind-mount source.
-    let daemon_socket_path = state_dir.join("daemon.sock");
-    // Touch the file so the bind-mount source exists; it's never
-    // actually connected to in these tests.
-    std::fs::write(&daemon_socket_path, b"").unwrap();
+    // ADR 0007: the backend binds a real per-sandbox control-channel
+    // listener under this dir at create() (the dir is created by the
+    // backend); a real container's entrypoint connects to it.
     let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
         state_dir: state_dir.clone(),
         rootfs_path: rootfs_path.clone(),
         host_uid,
         host_gid,
-        daemon_socket_path,
+        sandbox_socket_dir: state_dir.join("sandbox-sockets"),
         store: sandbox_store,
         audit: audit.clone(),
         attribution,
@@ -669,7 +664,7 @@ async fn reconcile_fixture() -> ReconcileFixture {
         rootfs_path: state_dir.join("base-image"),
         host_uid: 1000,
         host_gid: 1000,
-        daemon_socket_path: state_dir.join("daemon.sock"),
+        sandbox_socket_dir: state_dir.join("sandbox-sockets"),
         store: sandbox_store.clone(),
         audit: audit.clone(),
         attribution,

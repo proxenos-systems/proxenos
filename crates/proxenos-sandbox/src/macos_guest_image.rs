@@ -122,7 +122,7 @@ pub fn unpack_if_needed(_state_dir: &Path) -> Result<UnpackOutcome, SandboxError
 /// daemon still come up on a host where someone supplied an empty
 /// `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`, or where the embedded
 /// const ended up as `&[]` for any other reason. The caller emits
-/// a user-facing warn when wiring `sandbox_supervisor`.
+/// a user-facing warn when wiring the macOS sandbox backend.
 #[cfg(target_os = "macos")]
 pub fn unpack_if_needed(state_dir: &Path) -> Result<UnpackOutcome, SandboxError> {
     if MACOS_GUEST_IMAGE_TARBALL.is_empty() {

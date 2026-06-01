@@ -49,11 +49,14 @@ use proxenos_types::{HandleId, SandboxId, SessionId, TaskId, UserId};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
-use std::path::PathBuf;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use time::OffsetDateTime;
+use tokio::net::UnixListener;
 use tokio::sync::{RwLock, mpsc, oneshot};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 /// Result of [`NativeLinuxBackend::reconcile_at_startup`].
@@ -143,6 +146,12 @@ struct ActiveSandbox {
     container_root: PathBuf,
     init_pid: i32,
     gate: Arc<ExitGate>,
+    /// Per-sandbox control-channel listener accept task (ADR 0007).
+    /// `destroy()` aborts it; the task also returns on its own once
+    /// the entrypoint's handshake completes.
+    listener_task: JoinHandle<()>,
+    /// Path of this sandbox's control socket, unlinked by `destroy()`.
+    control_socket_path: PathBuf,
 }
 
 /// Constructor inputs for [`NativeLinuxBackend::new`]. Bundled
@@ -163,12 +172,13 @@ pub struct NativeLinuxBackendDeps {
     pub host_uid: u32,
     /// Daemon's GID on the host. Same mapping shape as `host_uid`.
     pub host_gid: u32,
-    /// Path to the daemon's listening Unix socket. Bind-mounted
-    /// into every sandbox at `/run/proxenos/daemon.sock` (4.4c-1)
-    /// so the entrypoint can complete its handshake. Typically
-    /// `$XDG_RUNTIME_DIR/proxenos-${uid}.sock` on the daemon's
-    /// host.
-    pub daemon_socket_path: PathBuf,
+    /// Directory under which the backend binds a per-sandbox,
+    /// control-channel-only Unix socket (`<sandbox_id>.sock`),
+    /// bind-mounted into that one sandbox at
+    /// `/run/proxenos/daemon.sock` (ADR 0007). Each sandbox reaches
+    /// only its own socket; the shared host socket is never mounted
+    /// into a sandbox. Typically `${state_dir}/sandbox-sockets`.
+    pub sandbox_socket_dir: PathBuf,
     /// Persistence layer for the `sandboxes` and `wasm_modules`
     /// tables.
     pub store: Arc<SandboxStore>,
@@ -213,7 +223,7 @@ pub struct NativeLinuxBackend {
     rootfs_path: PathBuf,
     host_uid: u32,
     host_gid: u32,
-    daemon_socket_path: PathBuf,
+    sandbox_socket_dir: PathBuf,
     store: Arc<SandboxStore>,
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
@@ -269,7 +279,7 @@ impl NativeLinuxBackend {
             rootfs_path: deps.rootfs_path,
             host_uid: deps.host_uid,
             host_gid: deps.host_gid,
-            daemon_socket_path: deps.daemon_socket_path,
+            sandbox_socket_dir: deps.sandbox_socket_dir,
             store: deps.store,
             audit: deps.audit,
             attribution: deps.attribution,
@@ -324,7 +334,7 @@ impl NativeLinuxBackend {
     /// configuration (4.4b) extend the OCI spec inside `build_spec`
     /// — the create path's shape stays the same.
     pub async fn create(
-        &self,
+        self: &Arc<Self>,
         pass: CapabilityCheckPass,
         spec: SandboxSpec,
         owner: UserId,
@@ -344,6 +354,9 @@ impl NativeLinuxBackend {
         let sandbox_id = SandboxId(Uuid::new_v4());
         let bundle_path = self.bundle_path(sandbox_id);
         let container_root = self.container_root(sandbox_id);
+        // ADR 0007: this sandbox's dedicated control-channel socket,
+        // bind-mounted into it as /run/proxenos/daemon.sock.
+        let control_socket_path = self.sandbox_socket_dir.join(format!("{sandbox_id}.sock"));
         std::fs::create_dir_all(&bundle_path)
             .map_err(|e| SandboxError::Backend(format!("create bundle: {e}")))?;
         std::fs::create_dir_all(&container_root)
@@ -372,7 +385,7 @@ impl NativeLinuxBackend {
                 host_gid: self.host_gid,
                 rootfs_path: &self.rootfs_path,
                 bundle_path: &bundle_path,
-                daemon_socket_path: &self.daemon_socket_path,
+                daemon_socket_path: &control_socket_path,
                 nonce_hex: &nonce_hex,
                 egress_socket_path: self.egress_socket_path.as_deref(),
             },
@@ -385,6 +398,26 @@ impl NativeLinuxBackend {
             .map_err(|e| SandboxError::Backend(format!("serialize spec: {e}")))?;
         std::fs::write(&config_path, &json)
             .map_err(|e| SandboxError::Backend(format!("write config.json: {e}")))?;
+
+        // ADR 0007: bind this sandbox's dedicated control-channel
+        // listener BEFORE start_container (so the socket exists for
+        // libcontainer's bind-mount) and before the pending-nonce
+        // insert (so a bind failure unwinds with the least state). The
+        // listener speaks ONLY the SandboxControlHello handshake (see
+        // `run_uds_control_listener_loop`); it is the sandbox's sole
+        // daemon byte-path. The shared host socket is never mounted into
+        // a sandbox, so in-sandbox code cannot reach an
+        // OpenSession-speaking listener and therefore cannot obtain a
+        // daemon session.
+        let control_listener =
+            match bind_control_socket(&self.sandbox_socket_dir, &control_socket_path) {
+                Ok(l) => l,
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    return Err(err);
+                }
+            };
 
         let now = OffsetDateTime::now_utc();
 
@@ -433,6 +466,7 @@ impl NativeLinuxBackend {
             Err(err) => {
                 let _ = std::fs::remove_dir_all(&bundle_path);
                 let _ = std::fs::remove_dir_all(&container_root);
+                let _ = std::fs::remove_file(&control_socket_path);
                 self.pending_nonces.write().await.remove(&sandbox_id);
                 self.pending_credentials.write().await.remove(&sandbox_id);
                 return Err(err);
@@ -476,6 +510,7 @@ impl NativeLinuxBackend {
             }
             let _ = std::fs::remove_dir_all(&bundle_path);
             let _ = std::fs::remove_dir_all(&container_root);
+            let _ = std::fs::remove_file(&control_socket_path);
             self.pending_nonces.write().await.remove(&sandbox_id);
             self.pending_credentials.write().await.remove(&sandbox_id);
             return Err(insert_err);
@@ -512,12 +547,24 @@ impl NativeLinuxBackend {
 
         // Attribution + active-sandbox state.
         self.attribution.register_pid(init_pid, sandbox_id).await;
+        // ADR 0007: spawn the per-sandbox control-channel accept loop
+        // now that the init pid is registered (the handshake's peer-PID
+        // attribution check consults it). The loop owns the listener and
+        // returns once the entrypoint's handshake completes; `destroy()`
+        // aborts it otherwise.
+        let listener_task = tokio::spawn(run_uds_control_listener_loop(
+            control_listener,
+            Arc::clone(self),
+            sandbox_id,
+        ));
         let gate = Arc::new(ExitGate::default());
         let active = ActiveSandbox {
             bundle_path: bundle_path.clone(),
             container_root: container_root.clone(),
             init_pid,
             gate: gate.clone(),
+            listener_task,
+            control_socket_path: control_socket_path.clone(),
         };
         self.active.write().await.insert(sandbox_id, active);
 
@@ -962,6 +1009,11 @@ impl NativeLinuxBackend {
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await?;
         self.attribution.unregister_pid(active.init_pid).await;
+        // ADR 0007: stop the per-sandbox control listener + unlink its
+        // socket. The task may already have returned after the
+        // handshake; abort() is then a no-op.
+        active.listener_task.abort();
+        let _ = std::fs::remove_file(&active.control_socket_path);
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
 
@@ -1026,6 +1078,11 @@ impl NativeLinuxBackend {
     /// open and BEFORE the IPC listener binds, so any survivors are
     /// reaped before the daemon accepts new work.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
+        // ADR 0007: a daemon restart forfeits all per-sandbox control
+        // listeners; their sockets are stale (no survivor's listener
+        // task outlives the daemon). Wipe the directory — the create
+        // path recreates it per sandbox.
+        let _ = std::fs::remove_dir_all(&self.sandbox_socket_dir);
         let active = self.store.list_active_native().await?;
         let mut report = ReconcileReport {
             probed: active.len(),
@@ -1299,6 +1356,146 @@ impl NativeLinuxBackend {
     }
 }
 
+/// Bind a per-sandbox control-channel UDS at `socket_path` (creating
+/// `dir` first), clearing any stale socket and chmodding to 0600 — only
+/// the daemon UID, which the container's uid-0 maps to, may connect
+/// (ADR 0007).
+fn bind_control_socket(dir: &Path, socket_path: &Path) -> Result<UnixListener, SandboxError> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| SandboxError::Backend(format!("create sandbox-sockets dir: {e}")))?;
+    let _ = std::fs::remove_file(socket_path);
+    let listener = UnixListener::bind(socket_path)
+        .map_err(|e| SandboxError::Backend(format!("bind control socket: {e}")))?;
+    std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| SandboxError::Backend(format!("chmod control socket: {e}")))?;
+    Ok(listener)
+}
+
+/// Per-sandbox control-channel UDS accept loop (ADR 0007) — the Linux
+/// analogue of the macOS per-VM `run_vsock_listener_loop`. The socket is
+/// bind-mounted into exactly one sandbox, so every dial-in is from that
+/// sandbox. Each first frame MUST be a `SandboxControlHello`; anything
+/// else (notably an `OpenSession`) is rejected. The loop keeps accepting
+/// until one connection completes the handshake, then returns — v1 has
+/// no control-channel re-attach, so no further connection is expected.
+/// `destroy()` aborts the task if it is still running.
+async fn run_uds_control_listener_loop(
+    listener: UnixListener,
+    backend: Arc<NativeLinuxBackend>,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let (stream, _addr) = match listener.accept().await {
+            Ok(x) => x,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "per-sandbox control listener accept loop ending"
+                );
+                return;
+            }
+        };
+        let conn = match Connection::from_uds_server(stream) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "per-sandbox control: failed to wrap accepted stream"
+                );
+                continue;
+            }
+        };
+        match handshake_one_uds(&backend, sandbox_id, conn).await {
+            Ok(()) => return,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "per-sandbox control handshake attempt rejected; awaiting entrypoint"
+                );
+            }
+        }
+    }
+}
+
+/// Read the first frame off `conn`, require a `SandboxControlHello`
+/// bound to THIS listener's `sandbox_id`, decode it, and hand the
+/// connection to `accept_control_handshake` (which re-checks the nonce +
+/// peer-PID and installs the `LiveControlChannel`). Mirrors the macOS
+/// `handshake_one_conn`.
+async fn handshake_one_uds(
+    backend: &Arc<NativeLinuxBackend>,
+    sandbox_id: SandboxId,
+    mut conn: Connection,
+) -> Result<(), SandboxError> {
+    let frame: ipc::ClientFrame = match conn.recv().await {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            return Err(SandboxError::Backend(
+                "peer closed before first frame".into(),
+            ));
+        }
+        Err(e) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
+    };
+    let hello = match frame.body {
+        Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
+        _ => {
+            let _ = send_handshake_error(
+                &mut conn,
+                frame.request_id,
+                "expected SandboxControlHello as first frame",
+            )
+            .await;
+            return Err(SandboxError::Backend(
+                "first frame was not SandboxControlHello".into(),
+            ));
+        }
+    };
+    let claimed = match Uuid::from_slice(&hello.sandbox_id_bytes) {
+        Ok(u) => SandboxId(u),
+        Err(_) => {
+            let _ = send_handshake_error(
+                &mut conn,
+                frame.request_id,
+                "sandbox_id_bytes must be a 16-byte UUID",
+            )
+            .await;
+            return Err(SandboxError::Backend("bad sandbox_id_bytes".into()));
+        }
+    };
+    if claimed != sandbox_id {
+        let _ = send_handshake_error(
+            &mut conn,
+            frame.request_id,
+            "claimed sandbox_id does not match this listener",
+        )
+        .await;
+        return Err(SandboxError::Backend(
+            "sandbox_id mismatch on per-sandbox listener".into(),
+        ));
+    }
+    let nonce: [u8; 32] = match hello.nonce.as_slice().try_into() {
+        Ok(n) => n,
+        Err(_) => {
+            let _ =
+                send_handshake_error(&mut conn, frame.request_id, "nonce must be 32 bytes").await;
+            return Err(SandboxError::Backend("bad nonce length".into()));
+        }
+    };
+    backend
+        .accept_control_handshake(
+            conn,
+            SandboxControlHello {
+                sandbox_id: claimed,
+                nonce,
+                request_id: frame.request_id,
+            },
+        )
+        .await
+}
+
 async fn send_handshake_error(
     conn: &mut Connection,
     request_id: u64,
@@ -1436,5 +1633,156 @@ mod tests {
         let (oci_env, pending) = split_env(&[]);
         assert!(oci_env.is_empty());
         assert!(pending.is_empty());
+    }
+
+    /// Build a minimal real backend (in-memory broker, sqlite store +
+    /// audit) for hermetic listener tests. The returned `TempDir` and
+    /// `Store` must be kept alive so the backend's pool stays open.
+    async fn test_backend() -> (
+        Arc<NativeLinuxBackend>,
+        tempfile::TempDir,
+        proxenos_store::Store,
+    ) {
+        use proxenos_audit::SqliteAuditLog;
+        use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
+        use proxenos_credentials::{Broker, BrokerImpl, backend::MemoryBackend};
+        use proxenos_store::Store;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities,
+            audit.clone(),
+        ));
+        let backend = Arc::new(NativeLinuxBackend::new(NativeLinuxBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            rootfs_path: tmp.path().join("base-image"),
+            host_uid: 1000,
+            host_gid: 1000,
+            sandbox_socket_dir: tmp.path().join("sandbox-sockets"),
+            store: Arc::new(SandboxStore::new(pool)),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            egress: None,
+            egress_socket_path: None,
+        }));
+        (backend, tmp, store)
+    }
+
+    /// ADR 0007 security property: the per-sandbox control listener
+    /// accepts ONLY the `SandboxControlHello` handshake. An
+    /// `OpenSession` first frame is rejected and installs no live
+    /// control channel; a valid hello completes the handshake. This is
+    /// what makes in-sandbox code structurally unable to obtain a daemon
+    /// session over its bind-mounted socket — it can never reach an
+    /// `OpenSession`-speaking listener.
+    #[tokio::test]
+    async fn per_sandbox_listener_is_control_channel_only() {
+        let (backend, _tmp, _store) = test_backend().await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let socket_path = backend
+            .sandbox_socket_dir
+            .join(format!("{sandbox_id}.sock"));
+
+        // The test process is the "entrypoint": SO_PEERCRED on the
+        // loopback connection reports this pid, so register it (and the
+        // nonce) for the handshake's two checks.
+        let nonce = [0x5au8; 32];
+        backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        backend
+            .attribution
+            .register_pid(std::process::id() as i32, sandbox_id)
+            .await;
+
+        let listener = bind_control_socket(&backend.sandbox_socket_dir, &socket_path).unwrap();
+        let task = tokio::spawn(run_uds_control_listener_loop(
+            listener,
+            backend.clone(),
+            sandbox_id,
+        ));
+
+        // 1. OpenSession on the per-sandbox socket is rejected; no live
+        //    control channel is installed (the security property).
+        {
+            let mut conn = Connection::connect(&socket_path).await.unwrap();
+            conn.send(&ipc::ClientFrame {
+                request_id: 1,
+                body: Some(ipc::client_frame::Body::OpenSession(
+                    ipc::OpenSessionRequest {
+                        client_name: "in-sandbox".into(),
+                        client_version: "0".into(),
+                        client_host: "sbx".into(),
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+            let resp: ipc::ServerFrame = conn.recv().await.unwrap().unwrap();
+            assert!(
+                matches!(resp.body, Some(ipc::server_frame::Body::Error(_))),
+                "OpenSession should be rejected with an Error, got {:?}",
+                resp.body
+            );
+            assert!(
+                backend
+                    .live_control_channels
+                    .read()
+                    .await
+                    .get(&sandbox_id)
+                    .is_none(),
+                "a rejected OpenSession must not install a control channel"
+            );
+        }
+
+        // 2. A valid SandboxControlHello completes the handshake — the
+        //    loop returns and a live control channel is installed.
+        {
+            let mut conn = Connection::connect(&socket_path).await.unwrap();
+            conn.send(&ipc::ClientFrame {
+                request_id: 2,
+                body: Some(ipc::client_frame::Body::SandboxControlHello(
+                    ipc::SandboxControlHello {
+                        sandbox_id_bytes: sandbox_id.0.as_bytes().to_vec(),
+                        nonce: nonce.to_vec(),
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+            let resp: ipc::ServerFrame = conn.recv().await.unwrap().unwrap();
+            assert!(
+                matches!(
+                    resp.body,
+                    Some(ipc::server_frame::Body::SandboxControlReady(_))
+                ),
+                "valid hello should get SandboxControlReady, got {:?}",
+                resp.body
+            );
+            // Await the loop's return so the channel-install (which the
+            // backend does after sending Ready) is deterministically
+            // visible before we assert on it.
+            let joined = tokio::time::timeout(std::time::Duration::from_secs(2), task).await;
+            assert!(joined.is_ok(), "listener loop should exit after handshake");
+            assert!(
+                backend
+                    .live_control_channels
+                    .read()
+                    .await
+                    .get(&sandbox_id)
+                    .is_some(),
+                "successful handshake must install a control channel"
+            );
+        }
     }
 }
