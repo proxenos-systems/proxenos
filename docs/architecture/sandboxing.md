@@ -93,16 +93,20 @@ every entry point. The shared host listener stays host-client-only and rejects a
 authenticated: an in-memory per-sandbox nonce plus a `SO_PEERCRED` peer-PID
 attribution check.
 
-## Issuance is delegation-bounded
+## Issuance: `CapabilityIssue` is an owner-admin primitive (v1)
 
-The companion hardening (ADR 0007 D2): the IPC `IssueCapability` RPC may only
-mint a grant that is at-most-as-permissive-as a capability the caller already
-holds (other than `CapabilityIssue` itself). Holding `CapabilityIssue`
-authorizes the *act* of issuing; *what* may be issued is bounded by held
-authority — the same no-amplification rule the `Attenuable` lattice enforces for
-`attenuate`. The unbounded `engine.issue` primitive stays internal/admin-only
-and is never reachable over any sandbox-facing socket. See
-[capabilities.md](capabilities.md) for the lattice and the IPC mapping.
+The IPC `IssueCapability` RPC is **intentionally not** delegation-bounded in v1
+(ADR 0007 D2). `CapabilityIssue` is the deliberate mechanism for minting
+*scoped, per-resource* capabilities the issuer does not itself hold — the
+credential broker mints a `CredentialUse` per handle, and 4.8 mints a
+`SandboxExec` per sandbox, this way. v1 safety rests on `CapabilityIssue` being
+seeded owner-only and on D1's guarantee that sandboxes cannot open a session, so
+the only holder is the host owner = trust root (for whom self-issuance is not an
+escalation — unlike AWS IAM, where the principal is not root). Bounding
+issue-authority for the non-root principals of v2/v3 (fleet peers, sub-agents)
+needs a real delegation model and is deferred — see
+[capabilities.md](capabilities.md) and
+[docs/future/0006-issuance-authority-bounding.md](../future/0006-issuance-authority-bounding.md).
 
 ## Deferred
 
@@ -112,6 +116,7 @@ and is never reachable over any sandbox-facing socket. See
   sandbox delegating an attenuated subset to an executor sandbox), would
   introduce *reduced-authority* sandbox sessions — designed deliberately when
   that need is real, not back-doored through the shared socket.
-- **Engine-level issuance bound.** The delegation bound lives at the dispatch
-  boundary (where untrusted wire input enters); moving it into `engine.issue`
-  itself is a future hardening if a second caller of that primitive appears.
+- **Issuance-bounding (v2/v3).** `CapabilityIssue` is unbounded in v1 (above);
+  bounding issue-authority once non-root principals can hold it is deferred to
+  the v2/v3 delegation model
+  ([`docs/future/0006-issuance-authority-bounding.md`](../future/0006-issuance-authority-bounding.md)).

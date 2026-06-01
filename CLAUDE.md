@@ -41,9 +41,20 @@ peer attribution), threaded onto the kernel as
 `Kernel::sandbox_registry` ahead of its 4.8 IPC consumer. Startup
 reconciliation now orphans ALL Linux daemon-restart survivors
 (cgroup-scoped kill, never a raw `kill(pid)`), symmetric with the
-macOS AVF backend. Remaining: 4.6 (WASM backend, deferred), 4.8
-(sandbox IPC RPCs at tags 40–49), 4.9 (e2e demo), 4.10 (phase
-close).
+macOS AVF backend. **A sandbox-session authority hardening
+milestone (ADR 0007) then landed before 4.8**: each Linux sandbox
+now reaches the daemon only over a per-sandbox,
+control-channel-only listener the backend owns (the structural
+analogue of the macOS per-VM vsock listener), so in-sandbox code
+can no longer open a daemon session (D1) — the kernel's
+`sandbox_supervisor` field + `control.rs` were retired with it.
+`CapabilityIssue` issuance was confirmed an intentionally-unbounded
+owner-admin primitive (D2); a strict delegation bound was
+implemented and reverted as incompatible with scoped per-resource
+minting (`CredentialUse`, `SandboxExec`) and unnecessary in v1
+given D1. Remaining: 4.6 (WASM backend, deferred), 4.8 (sandbox IPC
+RPCs at tags 40–49 — its session-attribution deliverable is
+superseded by D1), 4.9 (e2e demo), 4.10 (phase close).
 
 Workspace version: **0.0.3** (bumped from 0.0.1 in 3.7a, stayed at
 0.0.2 through Phase 4.5e close, bumped to 0.0.3 in
@@ -324,6 +335,25 @@ and ask before changing it.
   cross-variant pairs are never comparable. Any change to the
   match arms requires updated property tests AND the table-driven
   unit tests in lockstep.
+- **`CapabilityIssue` issuance is intentionally UNBOUNDED in v1
+  (ADR 0007 D2); it is an owner-admin primitive.** The IPC
+  `IssueCapability` RPC (and `CapabilityEngineImpl::issue`) mints a
+  fresh ROOT capability carrying any grant, with NO check that the
+  issuer holds subsuming authority — by design, because that is how
+  *scoped, per-resource* capabilities the issuer does not hold are
+  created (the credential broker mints a `CredentialUse` per handle;
+  4.8 mints a `SandboxExec` per sandbox). Do NOT add a delegation
+  bound to the wire RPC in v1: it breaks those flows (a strict "issue
+  only ⊑ what you hold" check was implemented and reverted — the owner
+  holds `CredentialManage`/`SandboxLifecycle`, not
+  `CredentialUse`/`SandboxExec`). v1 safety rests on `CapabilityIssue`
+  being seeded owner-only and on the per-sandbox control-channel-only
+  listener (D1) preventing sandboxes from opening a session, so the
+  only holder is the host owner = trust root. Bounding issue-authority
+  for v2/v3 non-root principals (fleet peers, sub-agents) is a real
+  delegation-model problem, deferred to
+  `docs/future/0006-issuance-authority-bounding.md`. (`attenuate` IS
+  bounded — child `≤` parent — and stays so.)
 - Every `// AUDITED:` marker added to `proto/audit_events.proto`
   must have a matching `AuditPayload` impl in `proxenos-audit`,
   and the `proto_audited_markers_match_registered_kinds` test

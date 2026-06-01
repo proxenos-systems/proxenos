@@ -17,6 +17,7 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0003 | `vsock-kernel-precompile` | Optimization | Not blocking any release; only worth doing if guest image is being rebuilt for other reasons |
 | 0004 | `audit-sequence-reservation` | Optimization | Not blocking; implement with the v1.0 network-policy / egress-proxy work. The fail-closed deny contract it carried landed early (commit `19f7508`) |
 | 0005 | `rootless-linux-cgroups` | Minor | Not blocking any release (prod `proxd` runs privileged); dev/test ergonomics. Proper fix (rootless → systemd user-slice) is its own milestone |
+| 0006 | `issuance-authority-bounding` | Minor | Not blocking v1 (ADR 0007 D1 closes the reachable escalation; only the host owner=root holds `CapabilityIssue`). Load-bearing once v2/v3 non-root principals can hold issue authority |
 
 ## When to add a note here
 
