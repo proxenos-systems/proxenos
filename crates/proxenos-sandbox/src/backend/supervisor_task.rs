@@ -179,6 +179,11 @@ async fn run(ctx: SupervisorContext) {
         actor_user,
     };
 
+    let outcome_str = match outcome {
+        WaitOutcome::Exited => "exited",
+        WaitOutcome::WallClock => "wall_clock",
+    };
+    tracing::info!(sandbox_id = %sandbox_id, init_pid, outcome = outcome_str, "supervisor: wait outcome");
     match outcome {
         WaitOutcome::Exited => handle_exited(&cleanup).await,
         WaitOutcome::WallClock => handle_wall_clock(&cleanup).await,
@@ -240,7 +245,9 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
 
     // SIGTERM the whole cgroup. Container::load can fail if the
-    // libcontainer state is partially gone; treat as best-effort.
+    // libcontainer state is partially gone; treat as best-effort. The
+    // entrypoint installs a SIGTERM handler (it is the PID-namespace
+    // init, which otherwise ignores un-handled signals) and exits.
     if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
         let _ = container.kill(
             libcontainer::signal::Signal::try_from("SIGTERM").unwrap(),
@@ -248,17 +255,19 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
         );
     }
 
-    // Grace race: 5s for the process to exit cleanly. Polls
-    // /proc/<pid> rather than re-using the pidfd (which we've
-    // moved into AsyncFd above).
-    let proc_path = PathBuf::from(format!("/proc/{}", ctx.init_pid));
+    // Grace race: 5s for the process to exit cleanly. Uses a
+    // zombie-aware liveness check rather than `/proc/<pid>` existence:
+    // with `with_detach(true)` the init is reparented and lingers as a
+    // zombie after it exits, so the `/proc` entry persists and a bare
+    // existence check would never observe the exit. (We can't re-use the
+    // pidfd — it was moved into the AsyncFd select! above.)
     let grace_deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while proc_path.exists() && std::time::Instant::now() < grace_deadline {
+    while pid_alive(ctx.init_pid) && std::time::Instant::now() < grace_deadline {
         sleep(Duration::from_millis(50)).await;
     }
 
-    // Escalate to SIGKILL if init is still alive.
-    if proc_path.exists() {
+    // Escalate to SIGKILL if init is still alive (not merely zombied).
+    if pid_alive(ctx.init_pid) {
         if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
             let _ = container.kill(
                 libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
@@ -267,7 +276,7 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
         }
         // Second wait, equally bounded.
         let kill_deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while proc_path.exists() && std::time::Instant::now() < kill_deadline {
+        while pid_alive(ctx.init_pid) && std::time::Instant::now() < kill_deadline {
             sleep(Duration::from_millis(50)).await;
         }
     }
@@ -320,6 +329,28 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
 /// oom_group_kill 0
 /// ```
 ///
+/// True only if `pid` names a process that is still running — NOT one
+/// that has exited but lingers as a zombie. `/proc/<pid>` (and so a bare
+/// `Path::exists`) persists for a zombie, so liveness polling must read
+/// `/proc/<pid>/stat` and exclude state `Z`. This matters because
+/// `with_detach(true)` reparents the sandbox init away from the daemon,
+/// which therefore never reaps it; after the init exits it sits as a
+/// zombie until its new reaper collects it.
+///
+/// The `stat` layout is `pid (comm) STATE ...`; `comm` may itself contain
+/// spaces or `)`, so we split on the LAST `)` and take the next token.
+/// A missing/unreadable file means the pid is gone → not alive.
+fn pid_alive(pid: i32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .map(|state| state != "Z")
+            .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
 /// Defensive parser: missing file or unparseable line returns 0.
 /// A nonzero count at exit means the cgroup OOM killer fired at
 /// least once during the sandbox's lifetime — we treat that as

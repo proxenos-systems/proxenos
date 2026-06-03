@@ -133,7 +133,15 @@ pub fn build_spec(
     }
 
     let process = build_process(spec, &ctx, &env_with_landlock)?;
-    let root = build_root(ctx.rootfs_path)?;
+    // Mount-level read-only rootfs only for a root daemon. youki 0.6.0's
+    // root remount (`MS_RDONLY | MS_REMOUNT | MS_BIND`) drops the source
+    // mount's `nosuid`/`nodev`/atime flags, which the kernel locks into
+    // a user namespace — so the remount EPERMs rootless. A rootless
+    // daemon instead relies on landlock (the entrypoint applies RO on
+    // `/` before any user code runs; the flagship landlock-escape test
+    // proves writes get EACCES). Production runs as root and keeps both
+    // layers. See docs/future/0005.
+    let root = build_root(ctx.rootfs_path, ctx.host_uid == 0)?;
     let mounts = build_mounts(spec, ctx.daemon_socket_path, ctx.egress_socket_path)?;
     let linux = build_linux(spec, &ctx)?;
 
@@ -214,11 +222,13 @@ fn empty_capabilities() -> LinuxCapabilities {
         .expect("LinuxCapabilities builder with empty sets cannot fail")
 }
 
-/// Root: the bundled base image, read-only.
-fn build_root(rootfs: &Path) -> Result<Root, SandboxError> {
+/// Root: the bundled base image. Mounted read-only for a root daemon;
+/// writable-at-mount-level but landlock-RO for a rootless daemon (see
+/// the call site and docs/future/0005).
+fn build_root(rootfs: &Path, readonly: bool) -> Result<Root, SandboxError> {
     RootBuilder::default()
         .path(rootfs.to_path_buf())
-        .readonly(true)
+        .readonly(readonly)
         .build()
         .map_err(|e| SandboxError::Backend(format!("root spec: {e}")))
 }
@@ -247,17 +257,13 @@ fn build_mounts(
             &["nosuid", "strictatime", "mode=755", "size=65536k"],
         )?,
         simple_mount("/tmp", "tmpfs", "tmpfs", &["nosuid", "nodev", "mode=1777"])?,
-        // `/run/proxenos` parent tmpfs MUST exist before the
-        // daemon-socket bind-mount drops a file inside it. Mount
-        // it unconditionally — even sandboxes without a
-        // `Mount::DaemonSocket` entry get the empty directory, so
-        // the path shape is stable.
-        simple_mount(
-            "/run/proxenos",
-            "tmpfs",
-            "tmpfs",
-            &["nosuid", "nodev", "mode=755", "size=4k"],
-        )?,
+        // NB: `/run/proxenos` is NOT a tmpfs here. The `DaemonSocket`
+        // mount (translate_mount below) bind-mounts the per-sandbox
+        // control DIRECTORY onto `/run/proxenos`, which both creates the
+        // mountpoint and exposes `daemon.sock` inside it. A directory
+        // bind is used rather than a per-file socket bind because youki
+        // 0.6.0 cannot bind-mount a socket (EINVAL). One-shot sandboxes
+        // without a `DaemonSocket` mount simply have no `/run/proxenos`.
     ];
 
     for m in &spec.mounts {
@@ -340,22 +346,35 @@ fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, S
                 .map_err(|e| SandboxError::Backend(format!("tmpfs mount {}: {e}", guest.display())))
         }
         SbMount::DaemonSocket => {
-            // 4.4c-1: bind-mount the daemon's host socket at the
-            // canonical sandbox-internal path. The parent tmpfs at
-            // `/run/proxenos` is set up by `build_mounts` above, so
-            // the bind target dentry has a place to land.
+            // 4.4c-1: expose the daemon's per-sandbox control socket at
+            // the canonical `/run/proxenos/daemon.sock`. We bind-mount the
+            // socket's PARENT DIRECTORY (not the socket file) onto
+            // `/run/proxenos`: youki 0.6.0 routes a socket bind source to
+            // directory-creation and then bind-mounts the socket onto a
+            // dir, which the kernel rejects (EINVAL). A directory bind has
+            // no such problem and the `daemon.sock` inside surfaces at the
+            // canonical path. The bind both creates the `/run/proxenos`
+            // mountpoint and carries the socket in.
+            let dir = daemon_socket_path.parent().ok_or_else(|| {
+                SandboxError::Backend("daemon socket path has no parent directory".into())
+            })?;
             MountBuilder::default()
-                .destination(PathBuf::from("/run/proxenos/daemon.sock"))
-                .source(daemon_socket_path.to_path_buf())
+                .destination(PathBuf::from("/run/proxenos"))
+                .source(dir.to_path_buf())
                 .typ("bind".to_string())
+                // Read-only: in-sandbox code connects to daemon.sock (a
+                // socket op, not a filesystem write) but never needs to
+                // create or modify files in this directory. Defence in
+                // depth against a compromised harness dropping files into
+                // the host-side per-sandbox dir.
                 .options(
-                    ["bind", "rprivate", "rw"]
+                    ["rbind", "rprivate", "ro"]
                         .iter()
                         .map(|s| s.to_string())
                         .collect::<Vec<_>>(),
                 )
                 .build()
-                .map_err(|e| SandboxError::Backend(format!("daemon socket bind-mount: {e}")))
+                .map_err(|e| SandboxError::Backend(format!("daemon socket dir bind-mount: {e}")))
         }
     }
 }
@@ -388,13 +407,35 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
     let resources = build_resources(&spec.limits)?;
     let seccomp_profile = seccomp::default_profile()
         .map_err(|e| SandboxError::Backend(format!("seccomp profile build: {e}")))?;
-    // Proxenos-controlled cgroup path: `/sys/fs/cgroup/proxenos/<id>`
-    // on cgroup-v2 systems. The supervisor reads
-    // `${this}/memory.events` to detect OOM kills (4.4b Decision 2).
-    // Distinct from libcontainer's `:youki:<id>` default; switching
-    // here while pre-release because we have no production state to
-    // migrate.
-    let cgroups_path = PathBuf::from(format!("/proxenos/{}", ctx.sandbox_id));
+    // Proxenos cgroup placement. Two driver paths, selected by whether
+    // the daemon runs as root (4.4b Decision 2; rootless added per
+    // docs/future/0005):
+    //
+    // - **root** (`host_uid == 0`): an *absolute* path `/proxenos/<id>`.
+    //   `libcgroups::create_cgroup_manager` routes any absolute cgroup
+    //   path to the cgroup-v2 *cgroupfs* manager, which writes the root
+    //   cgroup's `subtree_control` to enable controllers — a root-only
+    //   operation. The supervisor reads `/sys/fs/cgroup/proxenos/<id>/
+    //   memory.events` to detect OOM. Distinct from libcontainer's
+    //   `:youki:<id>` default; switched while pre-release (no state to
+    //   migrate).
+    //
+    // - **rootless** (`host_uid != 0`): a *systemd* `slice:prefix:name`
+    //   path `user.slice:proxenos:<id>`. A rootless daemon cannot write
+    //   the root `subtree_control`, so the cgroupfs driver fails
+    //   (docs/future/0005). `create_cgroup_manager` routes any
+    //   *non-absolute* path to the systemd manager, which — over the
+    //   per-user session bus (`is_true_root() == false`) — asks
+    //   `systemd --user` to create a transient `proxenos-<id>.scope`
+    //   under the already-delegated user slice. The real fs path is then
+    //   nested under `user@<uid>.service` and is NOT `/proxenos/<id>`, so
+    //   the supervisor derives it from `/proc/<init_pid>/cgroup` rather
+    //   than assuming a fixed location.
+    let cgroups_path = if ctx.host_uid == 0 {
+        PathBuf::from(format!("/proxenos/{}", ctx.sandbox_id))
+    } else {
+        PathBuf::from(format!("user.slice:proxenos:{}", ctx.sandbox_id))
+    };
 
     LinuxBuilder::default()
         .namespaces(namespaces)
@@ -403,7 +444,15 @@ fn build_linux(spec: &SandboxSpec, ctx: &BuildContext<'_>) -> Result<Linux, Sand
         .resources(resources)
         .seccomp(seccomp_profile)
         .cgroups_path(cgroups_path)
-        .rootfs_propagation("rprivate")
+        // OCI `rootfsPropagation` is one of the BASE values
+        // {shared, slave, private, unbindable}; the recursive `r*`
+        // forms belong to per-mount options, not this field. youki
+        // 0.6.0 applies `MS_REC` to the root unconditionally and
+        // rejects an `r`-prefixed value here
+        // (`UnknownRootfsPropagation`), so `private` is the conformant
+        // spelling and still yields `MS_REC | MS_PRIVATE` (recursive
+        // private) — the intent of the original `rprivate`.
+        .rootfs_propagation("private")
         .masked_paths(masked_paths())
         .readonly_paths(readonly_paths())
         .build()
@@ -576,10 +625,18 @@ mod tests {
         let spec = fixture_spec();
         let rootfs = Path::new("/var/tmp/fake-rootfs");
         let bundle = Path::new("/var/tmp/fake-bundle");
-        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &"0".repeat(64)), &[]).unwrap();
+        let nonce = "0".repeat(64);
+        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &nonce), &[]).unwrap();
         // Root path matches.
         assert_eq!(oci.root().as_ref().unwrap().path(), rootfs);
-        assert!(oci.root().as_ref().unwrap().readonly().unwrap());
+        // Rootless fixture (host_uid 1000): rootfs is NOT mount-RO
+        // (landlock enforces RO instead; docs/future/0005). A root
+        // daemon keeps mount-level RO — checked below.
+        assert_eq!(oci.root().as_ref().unwrap().readonly(), Some(false));
+        let mut root_ctx = fixture_ctx(rootfs, bundle, &nonce);
+        root_ctx.host_uid = 0;
+        let oci_root = build_spec(&spec, root_ctx, &[]).unwrap();
+        assert_eq!(oci_root.root().as_ref().unwrap().readonly(), Some(true));
         // Process default argv is the entrypoint binary.
         let argv = oci.process().as_ref().unwrap().args().as_ref().unwrap();
         assert_eq!(argv[0], "/usr/local/bin/proxenos-agent-entrypoint");
@@ -655,7 +712,33 @@ mod tests {
         let spec = fixture_spec();
         let rootfs = Path::new("/x");
         let bundle = Path::new("/y");
-        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &"0".repeat(64)), &[]).unwrap();
+        let nonce = "0".repeat(64);
+
+        // Rootless daemon (host_uid != 0): a non-absolute systemd
+        // `slice:prefix:name` path, so `create_cgroup_manager` selects
+        // the systemd (session-bus) manager rather than the cgroupfs
+        // driver that can't write the root subtree_control
+        // (docs/future/0005).
+        let oci = build_spec(&spec, fixture_ctx(rootfs, bundle, &nonce), &[]).unwrap();
+        let path = oci
+            .linux()
+            .as_ref()
+            .unwrap()
+            .cgroups_path()
+            .as_ref()
+            .expect("cgroups_path set");
+        assert_eq!(
+            path.to_string_lossy(),
+            "user.slice:proxenos:00000000-0000-0000-0000-000000000000",
+            "rootless: expected a systemd slice path, got {}",
+            path.display()
+        );
+
+        // Root daemon (host_uid == 0): the absolute cgroupfs path
+        // `/proxenos/<id>` (unchanged from 4.4b).
+        let mut root_ctx = fixture_ctx(rootfs, bundle, &nonce);
+        root_ctx.host_uid = 0;
+        let oci = build_spec(&spec, root_ctx, &[]).unwrap();
         let path = oci
             .linux()
             .as_ref()
@@ -665,7 +748,7 @@ mod tests {
             .expect("cgroups_path set");
         assert!(
             path.to_string_lossy().starts_with("/proxenos/"),
-            "expected /proxenos/<id> prefix, got {}",
+            "root: expected /proxenos/<id> prefix, got {}",
             path.display()
         );
     }

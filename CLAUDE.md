@@ -173,8 +173,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - The seccomp profile is allow-list (`SCMP_ACT_ERRNO(EPERM)` default); the
   allow-list is `seccomp.rs::allowed_syscalls()` — adding a syscall is
   security-sensitive (must enable none of the denied categories).
-- Cgroup path is `/proxenos/<sandbox_id>`; the supervisor reads `.../memory.events`
-  to detect OOM.
+- Cgroup path: root daemon → cgroupfs `/proxenos/<sandbox_id>`; rootless daemon →
+  systemd `user.slice:proxenos:<id>` scope (supervisor derives the fs path from
+  `/proc/<pid>/cgroup` for `memory.events`). Root mounts the rootfs RO; rootless
+  relies on landlock alone (landlock-ABI-dependent: ≥6.2 for full parity). Both
+  modes work; the shipped-default posture (rootless-first vs root-first) is under
+  review — see the pending ADR `docs/decisions/0008`.
 - `TerminationReason` is observation-based, not exit-code-based; `exit_code = -1` is
   the documented sentinel.
 - `SandboxControlHello.nonce` is never persisted (in-memory `pending_nonces`).

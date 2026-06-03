@@ -354,13 +354,34 @@ impl NativeLinuxBackend {
         let sandbox_id = SandboxId(Uuid::new_v4());
         let bundle_path = self.bundle_path(sandbox_id);
         let container_root = self.container_root(sandbox_id);
-        // ADR 0007: this sandbox's dedicated control-channel socket,
-        // bind-mounted into it as /run/proxenos/daemon.sock.
-        let control_socket_path = self.sandbox_socket_dir.join(format!("{sandbox_id}.sock"));
+        // ADR 0007: this sandbox's dedicated control-channel socket. It
+        // lives in a PER-SANDBOX directory whose contents are bind-mounted
+        // into the sandbox at /run/proxenos, so the socket appears at
+        // /run/proxenos/daemon.sock. We bind the directory, not the socket
+        // file, because youki 0.6.0 cannot bind-mount a socket: its
+        // `is_file()` check routes a socket source down the
+        // directory-creation path and then bind-mounts the socket onto a
+        // dir, which the kernel rejects with EINVAL. A directory bind has
+        // no such problem.
+        let control_socket_dir = self.sandbox_socket_dir.join(sandbox_id.to_string());
+        let control_socket_path = control_socket_dir.join("daemon.sock");
         std::fs::create_dir_all(&bundle_path)
             .map_err(|e| SandboxError::Backend(format!("create bundle: {e}")))?;
-        std::fs::create_dir_all(&container_root)
-            .map_err(|e| SandboxError::Backend(format!("create container root: {e}")))?;
+        // Create the PARENT of `container_root` (the libcontainer "root
+        // path"), not `container_root` itself. youki nests the container
+        // state at `<root_path>/<id>/state.json` and ERRORS if that dir
+        // already exists (init_builder::create_container_dir). So we hand
+        // youki `${state_dir}/sandbox-state` as the root path and let it
+        // create `${state_dir}/sandbox-state/<id>/` — which is exactly the
+        // `container_root` every `Container::load`/`destroy`/reconcile path
+        // reads back. (Pre-creating `container_root` here is what caused
+        // the historical `<id>/<id>` double-nesting; state then landed
+        // where `Container::load` could not find it.)
+        let container_root_parent = container_root
+            .parent()
+            .ok_or_else(|| SandboxError::Backend("container_root has no parent".into()))?;
+        std::fs::create_dir_all(container_root_parent)
+            .map_err(|e| SandboxError::Backend(format!("create container-root parent: {e}")))?;
 
         let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
 
@@ -409,15 +430,15 @@ impl NativeLinuxBackend {
         // a sandbox, so in-sandbox code cannot reach an
         // OpenSession-speaking listener and therefore cannot obtain a
         // daemon session.
-        let control_listener =
-            match bind_control_socket(&self.sandbox_socket_dir, &control_socket_path) {
-                Ok(l) => l,
-                Err(err) => {
-                    let _ = std::fs::remove_dir_all(&bundle_path);
-                    let _ = std::fs::remove_dir_all(&container_root);
-                    return Err(err);
-                }
-            };
+        let control_listener = match bind_control_socket(&control_socket_dir, &control_socket_path)
+        {
+            Ok(l) => l,
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&bundle_path);
+                let _ = std::fs::remove_dir_all(&container_root);
+                return Err(err);
+            }
+        };
 
         let now = OffsetDateTime::now_utc();
 
@@ -461,17 +482,18 @@ impl NativeLinuxBackend {
         // daemon restart). Compensating cleanup on start failure is
         // simpler — no row to mark, just unwind filesystem state +
         // pending-nonce + pending-credentials.
-        let init_pid = match Self::start_container(sandbox_id, &bundle_path, &container_root) {
-            Ok(pid) => pid,
-            Err(err) => {
-                let _ = std::fs::remove_dir_all(&bundle_path);
-                let _ = std::fs::remove_dir_all(&container_root);
-                let _ = std::fs::remove_file(&control_socket_path);
-                self.pending_nonces.write().await.remove(&sandbox_id);
-                self.pending_credentials.write().await.remove(&sandbox_id);
-                return Err(err);
-            }
-        };
+        let init_pid =
+            match Self::start_container(sandbox_id, &bundle_path, &container_root, self.host_uid) {
+                Ok(pid) => pid,
+                Err(err) => {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    let _ = std::fs::remove_dir_all(&control_socket_dir);
+                    self.pending_nonces.write().await.remove(&sandbox_id);
+                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    return Err(err);
+                }
+            };
 
         // Persist the SandboxRecord with `backend_handle` populated
         // so `reconcile_at_startup` can find this PID after a
@@ -510,7 +532,7 @@ impl NativeLinuxBackend {
             }
             let _ = std::fs::remove_dir_all(&bundle_path);
             let _ = std::fs::remove_dir_all(&container_root);
-            let _ = std::fs::remove_file(&control_socket_path);
+            let _ = std::fs::remove_dir_all(&control_socket_dir);
             self.pending_nonces.write().await.remove(&sandbox_id);
             self.pending_credentials.write().await.remove(&sandbox_id);
             return Err(insert_err);
@@ -539,11 +561,14 @@ impl NativeLinuxBackend {
             .ok_or_else(|| SandboxError::Backend("init pid is zero".into()))?;
         let pidfd: OwnedFd = pidfd_open(pid_handle, PidfdFlags::NONBLOCK)
             .map_err(|e| SandboxError::Backend(format!("pidfd_open: {e}")))?;
-        // Cgroup path matches what `oci_spec::build_linux` set
-        // (`/proxenos/<sandbox_id>`), prefixed with the v2 mount
-        // root. The supervisor reads `${cgroup_path}/memory.events`
-        // to detect OOM kills.
-        let cgroup_path = PathBuf::from(format!("/sys/fs/cgroup/proxenos/{}", sandbox_id));
+        // Cgroup fs path for the supervisor's `memory.events` OOM read.
+        // Derived from `/proc/<init_pid>/cgroup` rather than assumed,
+        // because the rootless (systemd) path is nested under
+        // `user@<uid>.service` and is NOT `/proxenos/<id>`
+        // (docs/future/0005). For a root daemon this resolves to the
+        // familiar `/sys/fs/cgroup/proxenos/<id>`; the read happens now,
+        // while the just-started init pid is guaranteed alive.
+        let cgroup_path = cgroup_fs_path_for_pid(init_pid, sandbox_id);
 
         // Attribution + active-sandbox state.
         self.attribution.register_pid(init_pid, sandbox_id).await;
@@ -651,12 +676,34 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         bundle: &std::path::Path,
         container_root: &std::path::Path,
+        host_uid: u32,
     ) -> Result<i32, SandboxError> {
+        // Cgroup driver selection must match the cgroup path that
+        // `oci_spec::build_linux` wrote, AND be persisted into the
+        // container state so `Container::load` + delete/kill (here and
+        // in `reconcile_at_startup`) pick the SAME manager that create
+        // used. A root daemon uses the cgroupfs driver (absolute
+        // `/proxenos/<id>` path); a rootless daemon uses the systemd
+        // driver (`user.slice:proxenos:<id>` slice path) over the user
+        // session bus — see docs/future/0005. The state field is just
+        // `with_systemd(..)` (libcontainer additionally forces systemd
+        // at create when a user namespace is configured, but the
+        // persisted flag governs teardown, so it must be set
+        // explicitly).
+        let use_systemd = host_uid != 0;
+        // libcontainer's root path is the PARENT of the per-container dir:
+        // it writes state to `<root_path>/<sandbox_id>/state.json`, which is
+        // the `container_root` the rest of the backend loads back. Passing
+        // `container_root` itself would nest a second `<id>` and hide the
+        // state from `Container::load`.
+        let root_path = container_root
+            .parent()
+            .ok_or_else(|| SandboxError::Backend("container_root has no parent".into()))?;
         let mut container = ContainerBuilder::new(sandbox_id.to_string(), SyscallType::default())
-            .with_root_path(container_root.to_path_buf())
+            .with_root_path(root_path.to_path_buf())
             .map_err(|e| SandboxError::Backend(format!("libcontainer root: {e}")))?
             .as_init(bundle.to_path_buf())
-            .with_systemd(false)
+            .with_systemd(use_systemd)
             .with_detach(true)
             .build()
             .map_err(|e| SandboxError::Backend(format!("libcontainer create: {e}")))?;
@@ -1013,7 +1060,10 @@ impl NativeLinuxBackend {
         // socket. The task may already have returned after the
         // handshake; abort() is then a no-op.
         active.listener_task.abort();
-        let _ = std::fs::remove_file(&active.control_socket_path);
+        // Remove the per-sandbox control directory (holds daemon.sock).
+        if let Some(dir) = active.control_socket_path.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
         let _ = std::fs::remove_dir_all(&active.bundle_path);
         let _ = std::fs::remove_dir_all(&active.container_root);
 
@@ -1093,16 +1143,16 @@ impl NativeLinuxBackend {
             let owner = record.sandbox.owner_user;
             let container_root = self.container_root(sandbox_id);
 
-            let pid_alive = match &record.backend_handle {
+            let parsed_pid: Option<i32> = match &record.backend_handle {
                 Some(s) => match s.parse::<i32>() {
-                    Ok(pid) => PathBuf::from(format!("/proc/{pid}")).exists(),
+                    Ok(pid) => Some(pid),
                     Err(_) => {
                         tracing::warn!(
                             sandbox_id = %sandbox_id,
                             backend_handle = %s,
                             "reconcile: backend_handle is not a parseable PID; treating as dead orphan"
                         );
-                        false
+                        None
                     }
                 },
                 None => {
@@ -1110,9 +1160,12 @@ impl NativeLinuxBackend {
                         sandbox_id = %sandbox_id,
                         "reconcile: backend_handle is None (row predates 4.4d, or daemon crashed mid-create); treating as dead orphan"
                     );
-                    false
+                    None
                 }
             };
+            let pid_alive = parsed_pid
+                .map(|pid| PathBuf::from(format!("/proc/{pid}")).exists())
+                .unwrap_or(false);
 
             // Load libcontainer state once and classify. The match
             // consumes `loaded` exactly once. Kills are cgroup-scoped
@@ -1134,9 +1187,17 @@ impl NativeLinuxBackend {
                     "daemon_restart"
                 }
                 (true, Err(_)) => {
-                    let cgroup_kill =
-                        PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}/cgroup.kill"));
-                    let _ = std::fs::write(&cgroup_kill, "1");
+                    // pid_alive is true here, so `parsed_pid` is Some and
+                    // the process is still in its cgroup. Derive the real
+                    // cgroup fs path (root `/proxenos/<id>` or the rootless
+                    // systemd scope) from `/proc/<pid>/cgroup` and write
+                    // its `cgroup.kill`. Cgroup-scoped, so a recycled PID
+                    // outside our cgroup is never signalled.
+                    if let Some(pid) = parsed_pid {
+                        let cgroup_kill =
+                            cgroup_fs_path_for_pid(pid, sandbox_id).join("cgroup.kill");
+                        let _ = std::fs::write(&cgroup_kill, "1");
+                    }
                     "backend_unreachable"
                 }
             };
@@ -1513,6 +1574,29 @@ async fn send_handshake_error(
         .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
 }
 
+/// Resolve a live process's cgroup-v2 filesystem path from
+/// `/proc/<pid>/cgroup`, returning `/sys/fs/cgroup<path>`.
+///
+/// The cgroup-v2 line is `0::<path>` (the `0::` prefix marks the
+/// unified hierarchy). For a root daemon this resolves to
+/// `/sys/fs/cgroup/proxenos/<id>`; for a rootless daemon it resolves
+/// to the systemd scope nested under `user@<uid>.service` (which is
+/// NOT `/proxenos/<id>`) — see [`oci_spec::build_linux`] and
+/// docs/future/0005. Falls back to the root cgroupfs convention if
+/// `/proc/<pid>/cgroup` is unreadable or malformed (e.g. the pid
+/// already exited), keeping the OOM read defensive rather than
+/// fallible.
+fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
+    if let Ok(contents) = std::fs::read_to_string(format!("/proc/{init_pid}/cgroup")) {
+        for line in contents.lines() {
+            if let Some(rel) = line.strip_prefix("0::") {
+                return PathBuf::from(format!("/sys/fs/cgroup{}", rel.trim()));
+            }
+        }
+    }
+    PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}"))
+}
+
 /// SHA-256 of `argv[0..]` joined by 0x00, hex-encoded. Matches the
 /// `argv_hash` field semantics in `proto/audit_events.proto:177`.
 fn sha256_argv_hash(argv: &[String]) -> String {
@@ -1687,9 +1771,8 @@ mod tests {
     async fn per_sandbox_listener_is_control_channel_only() {
         let (backend, _tmp, _store) = test_backend().await;
         let sandbox_id = SandboxId(Uuid::new_v4());
-        let socket_path = backend
-            .sandbox_socket_dir
-            .join(format!("{sandbox_id}.sock"));
+        let socket_dir = backend.sandbox_socket_dir.join(sandbox_id.to_string());
+        let socket_path = socket_dir.join("daemon.sock");
 
         // The test process is the "entrypoint": SO_PEERCRED on the
         // loopback connection reports this pid, so register it (and the
@@ -1705,7 +1788,7 @@ mod tests {
             .register_pid(std::process::id() as i32, sandbox_id)
             .await;
 
-        let listener = bind_control_socket(&backend.sandbox_socket_dir, &socket_path).unwrap();
+        let listener = bind_control_socket(&socket_dir, &socket_path).unwrap();
         let task = tokio::spawn(run_uds_control_listener_loop(
             listener,
             backend.clone(),
