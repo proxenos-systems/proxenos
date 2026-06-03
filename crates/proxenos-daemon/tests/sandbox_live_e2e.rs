@@ -824,6 +824,75 @@ fn kernel_at_least(want_major: u32, want_minor: u32) -> bool {
 }
 
 // =============================================================================
+// clone3 / glibc-fork probe (seccomp `clone3` -> EPERM fallback watch-item)
+// =============================================================================
+
+/// Deliberate probe for the `clone3` seccomp watch-item. Proxenos's seccomp
+/// profile denies `clone3` with the profile default `EPERM` (not `ENOSYS`)
+/// and allows the legacy `clone`. glibc's `fork`/`posix_spawn` fall back to
+/// `clone` only on `ENOSYS`, NOT on `EPERM` — so a dynamically-linked
+/// (Debian-trixie glibc) process that forks its own subprocess could fail
+/// to spawn if its libc reaches for `clone3` first. The musl entrypoint
+/// (which uses `clone`) and a single non-forking `exec` like `echo` never
+/// surface this; it only appears when the spawned command ITSELF forks a
+/// grandchild. This runs exactly that path — a glibc shell pipeline
+/// (`sh -c 'ls / | wc -l'`, two real glibc binaries plus the shell's fork
+/// for the pipe) — and asserts it runs cleanly. A non-zero exit / spawn
+/// error here means the trixie glibc reaches for `clone3` and the profile
+/// must give `clone3` its own `ENOSYS` rule (see the seccomp profile).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_glibc_fork_pipeline_clone3: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount()],
+        vec![],
+        minimal_limits(),
+        "live-fork",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let cmd = sbx::ExecCommandProto {
+        argv: vec!["/bin/sh".into(), "-c".into(), "ls / | wc -l".into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: 15_000,
+    };
+    let report = sandbox_exec_when_ready(&mut d, &sandbox_id, &cmd, &exec_cap).await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    assert_eq!(
+        report.exit_code, 0,
+        "glibc fork pipeline failed (clone3 watch-item: seccomp denies clone3 \
+         with EPERM and glibc may not fall back to clone) — stderr: {stderr}"
+    );
+    // `wc -l` over a non-empty `/` is a positive integer; proves both the
+    // fork(s) and the two exec'd glibc binaries ran.
+    let count: u32 = stdout.trim().parse().unwrap_or(0);
+    assert!(
+        count > 0,
+        "expected a positive line count from `ls / | wc -l`, got stdout {stdout:?}"
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+    Ok(())
+}
+
+// =============================================================================
 // Test B — flagship security boundaries through the daemon (AC5, AC6)
 // =============================================================================
 
