@@ -1209,19 +1209,15 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
             return Err(SandboxError::Backend(format!("send ready: {e}")));
         }
 
-        // 4. Install the LiveControlChannel. Clone the outgoing
-        // sender before insert so we can ship the post-handshake
-        // `CredentialEnv` frame.
+        // 4. Spawn the LiveControlChannel (its owner task begins draining the
+        // outgoing mpsc immediately) and keep a clone of the outgoing sender.
+        // We do NOT insert it into `live_control_channels` yet: credentials
+        // must be enqueued first (step 5) so the `CredentialEnv` frame is
+        // ordered ahead of any exec. `exec_in` returns `not_found` until the
+        // insert in step 6, so the first exec a caller lands necessarily
+        // arrives after the credentials. (Mirrors the Linux backend fix.)
         let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
         let outgoing = channel.outgoing.clone();
-        self.live_control_channels
-            .write()
-            .await
-            .insert(hello.sandbox_id, channel);
-        tracing::info!(
-            sandbox_id = %hello.sandbox_id,
-            "macOS control channel established"
-        );
 
         // 5. H.3: deliver pending credentials. Mirrors the Linux
         // backend's flow. The control_channel owner task scrubs the
@@ -1244,6 +1240,17 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
                 );
             }
         }
+
+        // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv`
+        // frame is already enqueued ahead of any exec the caller can dispatch.
+        self.live_control_channels
+            .write()
+            .await
+            .insert(hello.sandbox_id, channel);
+        tracing::info!(
+            sandbox_id = %hello.sandbox_id,
+            "macOS control channel established"
+        );
 
         Ok(())
     }
