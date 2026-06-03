@@ -1307,20 +1307,15 @@ impl SandboxSupervisor for NativeLinuxBackend {
             return Err(SandboxError::Backend(format!("send ready: {e}")));
         }
 
-        // 4. Install the LiveControlChannel. Save a clone of the
-        // outgoing sender so we can ship a `CredentialEnv` frame
-        // through it for any pending credentials before letting
-        // exec_in callers compete for the channel.
+        // 4. Spawn the LiveControlChannel (its owner task begins draining the
+        // outgoing mpsc immediately) and keep a clone of the outgoing sender.
+        // We do NOT insert it into `live_control_channels` yet: credentials
+        // must be enqueued first (step 5) so the `CredentialEnv` frame is
+        // ordered ahead of any exec. `exec_in` returns `not_found` until the
+        // insert in step 6, so the first exec a caller lands necessarily
+        // arrives after the credentials.
         let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
         let outgoing = channel.outgoing.clone();
-        self.live_control_channels
-            .write()
-            .await
-            .insert(hello.sandbox_id, channel);
-        tracing::info!(
-            sandbox_id = %hello.sandbox_id,
-            "control channel established"
-        );
 
         // 5. H.3: deliver pending credentials. Pop the pending
         // entries (registered by `create()`), resolve each via the
@@ -1350,6 +1345,21 @@ impl SandboxSupervisor for NativeLinuxBackend {
                 );
             }
         }
+
+        // 6. Only NOW expose the channel to `exec_in`. The `CredentialEnv`
+        // frame is already enqueued ahead of any exec the caller can dispatch,
+        // so the entrypoint applies the injected env vars before running the
+        // first exec. Exposing the channel before step 5 would race: an exec
+        // arriving during the broker resolution above would be ordered ahead of
+        // the credentials and run with the env var unset.
+        self.live_control_channels
+            .write()
+            .await
+            .insert(hello.sandbox_id, channel);
+        tracing::info!(
+            sandbox_id = %hello.sandbox_id,
+            "control channel established"
+        );
 
         Ok(())
     }
