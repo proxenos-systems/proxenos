@@ -55,16 +55,17 @@ fn macos_skip_reason() -> Option<&'static str> {
     None
 }
 
-/// A macOS sandbox spec injecting a credential env var, with NO mounts: the
-/// AVF guest reaches the daemon over vsock (not a bind-mounted socket), and
-/// the credential arrives via the post-handshake `CredentialEnv` control frame
-/// — so this isolates the credential-ordering proof from the (separate)
-/// host→VM bind-mount question.
-fn macos_credential_spec(handle_id: &str) -> Vec<u8> {
+/// A macOS sandbox spec with a read-only `/workspace` bind mount (carried over
+/// virtio-fs) plus a credential env var resolved post-handshake. The AVF guest
+/// reaches the daemon over vsock (not a bind-mounted socket), so there is no
+/// `DaemonSocket` mount; the credential arrives via the post-handshake
+/// `CredentialEnv` control frame. Exercising both in one spec proves virtio-fs
+/// RO reads AND the credential-ordering fix in a single create→exec.
+fn macos_workspace_credential_spec(workspace: &std::path::Path, handle_id: &str) -> Vec<u8> {
     sbx::SandboxSpecProto {
         kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
         limits: Some(minimal_limits()),
-        mounts: vec![],
+        mounts: vec![bind_mount(workspace, "/workspace", true)],
         env: vec![sbx::EnvEntryProto {
             name: SECRET_ENV.into(),
             value: Some(sbx::EnvValueProto {
@@ -83,8 +84,8 @@ fn macos_credential_spec(handle_id: &str) -> Vec<u8> {
         networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
         wasm_module_id: String::new(),
         wasi_features: None,
-        label: "live-e2e macos credential".into(),
-        name_hint: "live-macos-cred".into(),
+        label: "live-e2e macos workspace+credential".into(),
+        name_hint: "live-macos-ws-cred".into(),
         policy: None,
     }
     .encode_to_vec()
@@ -100,6 +101,10 @@ fn macos_credential_spec(handle_id: &str) -> Vec<u8> {
 /// with `$SECRET` unset. The in-guest `/bin/sh` compares the EXACT value (via
 /// sha256, never echoing the secret) — exec at the ready-gate + exact-value, so
 /// a regression to expose-before-deliver would surface as `$SECRET` mismatch.
+///
+/// Also the runtime proof that virtio-fs RO bind mounts work: the script `cat`s
+/// a read-only `/workspace` file and the test asserts the exact bytes come back,
+/// so a regression that drops the bind mount surfaces as a failed read.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
     let _serial = serial_guard().await;
@@ -112,6 +117,12 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
     // without ever echoing it to stdout.
     let secret = b"s3cr3t-live-e2e-value";
     let secret_hash = sha256_hex(secret);
+
+    // A read-only workspace the guest reads back over virtio-fs.
+    let workspace = tempfile::tempdir().context("workspace tempdir")?;
+    let file_bytes = b"proxenos virtio-fs workspace payload\n";
+    std::fs::write(workspace.path().join("data.txt"), file_bytes)
+        .context("write workspace data.txt")?;
 
     let mut d = LiveDaemon::spawn().await?;
 
@@ -139,7 +150,7 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
         )
         .await?;
 
-        let spec = macos_credential_spec(&handle_id);
+        let spec = macos_workspace_credential_spec(workspace.path(), &handle_id);
         let created = match sandbox_create(&mut d, &spec, &lifecycle_cap).await {
             Ok(c) => c,
             Err(e) => {
@@ -163,9 +174,12 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
         };
         let exec_cap = issue_capability(&mut d, &encode_grant(&exec_grant), "live-exec").await?;
 
-        // Exec compares the credential's EXACT value (sha256), never echoing it.
+        // Read the RO workspace file (its bytes land on stdout), then compare the
+        // credential's EXACT value (sha256), never echoing the secret. Exit 0
+        // requires BOTH the virtio-fs read and the credential to be correct.
         let script = format!(
-            "test \"$(printf %s \"${SECRET_ENV}\" | sha256sum | cut -d' ' -f1)\" = \"{secret_hash}\""
+            "cat /workspace/data.txt && \
+             test \"$(printf %s \"${SECRET_ENV}\" | sha256sum | cut -d' ' -f1)\" = \"{secret_hash}\""
         );
         let cmd = sbx::ExecCommandProto {
             argv: vec!["/bin/sh".into(), "-c".into(), script],
@@ -185,7 +199,12 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
         let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
         assert_eq!(
             report.exit_code, 0,
-            "exec should succeed (injected $SECRET matches the exact value); stderr: {stderr}"
+            "exec should succeed (workspace read + injected $SECRET matches); stderr: {stderr}"
+        );
+        assert_eq!(
+            &report.stdout[..],
+            &file_bytes[..],
+            "stdout should be the workspace file bytes (virtio-fs RO read)"
         );
 
         sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
@@ -235,43 +254,50 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
 }
 
 // =============================================================================
-// Rootfs-RO confinement (the AVF analogue of the Linux landlock-escape test).
+// Mount enforcement — RO rootfs + RO virtio-fs bind (the AVF analogue of the
+// Linux landlock-escape test).
 // =============================================================================
 
-/// On AVF the guest boots its rootdisk read-only (`root=/dev/vda ro`) and the
-/// entrypoint mounts no writable tmpfs, so the guest filesystem is ENTIRELY
-/// read-only — writes are denied with EROFS everywhere, in the rootfs and at
-/// `/tmp` alike. On AVF the VM boundary + a read-only guest fs are the
-/// isolation, replacing Linux's shared-kernel landlock/seccomp. (Probe-based
-/// seccomp/landlock/OOM parity AND a writable guest scratch fs are follow-up
-/// work — AVF has no virtiofs / tmpfs yet; see
-/// `docs/future/0011-macos-security-probe-parity.md`.)
+/// The AVF guest is read-only EVERYWHERE except declared writable mounts. This
+/// proves the read-only surfaces: the rootdisk (`root=/dev/vda ro`) denies a
+/// write to `/etc` with EROFS, and a read-only `/workspace` bind (a virtio-fs
+/// share created `read_only`) denies a write with EROFS while still serving
+/// reads. On AVF the VM boundary + RO rootdisk + RO virtio-fs shares are the
+/// enforcement (EROFS at the mount/device layer), in place of Linux's
+/// shared-kernel landlock/seccomp (which would deny with EACCES) — landlock is
+/// deliberately not applied in the guest (redundant behind the RO mounts; see
+/// `docs/architecture/sandboxing.md`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_macos_rootfs_readonly() -> Result<()> {
+async fn live_macos_mount_enforcement() -> Result<()> {
     let _serial = serial_guard().await;
     if let Some(reason) = macos_skip_reason() {
-        eprintln!("skipping live_macos_rootfs_readonly: {reason}");
+        eprintln!("skipping live_macos_mount_enforcement: {reason}");
         return Ok(());
     }
+    let workspace = tempfile::tempdir().context("workspace tempdir")?;
+    let file_bytes = b"read-only workspace payload\n";
+    std::fs::write(workspace.path().join("data.txt"), file_bytes)
+        .context("write workspace data.txt")?;
+
     let mut d = LiveDaemon::spawn().await?;
     let lifecycle = open_owner_lifecycle(&mut d).await?;
     let Some((sandbox_id, exec_cap)) = create_live(
         &mut d,
         &lifecycle,
-        vec![],
+        vec![bind_mount(workspace.path(), "/workspace", true)],
         vec![],
         minimal_limits(),
-        "live-macos-ro",
+        "live-macos-mount",
     )
     .await?
     else {
         return Ok(());
     };
 
-    // The AVF guest fs is entirely read-only: writes to the rootfs AND to /tmp
-    // are both denied (EROFS). Establish readiness, then probe both paths.
+    // Establish readiness, then probe the read-only surfaces: the RO rootdisk
+    // (/etc) and the RO virtio-fs bind (/workspace) both deny writes (EROFS).
     let _ = sandbox_exec_when_ready(&mut d, &sandbox_id, &sh_cmd("true"), &exec_cap).await?;
-    for path in ["/etc/proxenos-escape", "/tmp/proxenos-escape"] {
+    for path in ["/etc/proxenos-escape", "/workspace/proxenos-escape"] {
         let r = sandbox_exec(
             &mut d,
             &sandbox_id,
@@ -284,10 +310,76 @@ async fn live_macos_rootfs_readonly() -> Result<()> {
         assert_eq!(
             String::from_utf8_lossy(&r.stdout).trim(),
             "denied",
-            "{path} should be read-only (the AVF guest fs is fully RO); stderr={:?}",
+            "{path} should be read-only; stderr={:?}",
             String::from_utf8_lossy(&r.stderr)
         );
     }
+    // The RO bind still serves reads.
+    let read = sandbox_exec(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd("cat /workspace/data.txt"),
+        &exec_cap,
+    )
+    .await?;
+    assert_eq!(
+        &read.stdout[..],
+        &file_bytes[..],
+        "RO virtio-fs bind should be readable; stderr={:?}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+    Ok(())
+}
+
+// =============================================================================
+// Writable tmpfs scratch
+// =============================================================================
+
+/// A `Tmpfs` mount gives the workload a writable scratch directory inside the
+/// otherwise read-only guest. Proves the guest entrypoint mounts the tmpfs the
+/// AVF backend declared on the cmdline and that writes + read-backs there
+/// succeed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_writable_scratch() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping live_macos_writable_scratch: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![tmpfs_mount("/scratch", 64 * 1024 * 1024)],
+        vec![],
+        minimal_limits(),
+        "live-macos-scratch",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &sh_cmd("echo proxenos-scratch-ok > /scratch/probe && cat /scratch/probe"),
+        &exec_cap,
+    )
+    .await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    assert_eq!(
+        report.exit_code, 0,
+        "writing + reading /scratch (tmpfs) should succeed; stderr: {stderr}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&report.stdout).trim(),
+        "proxenos-scratch-ok",
+        "scratch read-back mismatch; stderr: {stderr}"
+    );
 
     sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
     Ok(())

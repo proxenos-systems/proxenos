@@ -37,7 +37,7 @@ use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvValue, Mount, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -176,6 +176,21 @@ struct PendingCredentialEntry {
 struct PendingCredentials {
     owning_task: Option<TaskId>,
     entries: Vec<PendingCredentialEntry>,
+}
+
+/// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
+/// the host directory `host` is exposed to the guest under the
+/// virtio-fs `tag`, which the guest entrypoint mounts at the bind's
+/// guest path (`mount -t virtiofs <tag> <guest>`; see
+/// `proxenos-agent-entrypoint::mount_shares_from_cmdline`). `readonly`
+/// flows through to `SharedDirectory`, which rejects guest writes
+/// host-side. Built in `create()` (so the matching `proxenos.mount.<i>`
+/// cmdline token can be emitted) and consumed by `build_vm_config`
+/// (which materializes the AVF device).
+struct VirtioShare {
+    tag: String,
+    host: PathBuf,
+    readonly: bool,
 }
 
 /// Constructor inputs for [`NativeMacOsVmBackend::new`]. Bundled
@@ -369,6 +384,7 @@ impl NativeMacOsVmBackend {
         guest_initrd: &std::path::Path,
         guest_rootdisk: &std::path::Path,
         cmdline: &str,
+        shares: &[VirtioShare],
     ) -> Result<
         (
             arcbox_vz::VirtualMachineConfiguration,
@@ -379,7 +395,9 @@ impl NativeMacOsVmBackend {
     > {
         use arcbox_vz::{
             EntropyDeviceConfiguration, GenericPlatform, LinuxBootLoader, SerialPortConfiguration,
-            SocketDeviceConfiguration, StorageDeviceConfiguration, VirtualMachineConfiguration,
+            SharedDirectory, SingleDirectoryShare, SocketDeviceConfiguration,
+            StorageDeviceConfiguration, VirtioFileSystemDeviceConfiguration,
+            VirtualMachineConfiguration,
         };
 
         let mut config = VirtualMachineConfiguration::new()
@@ -430,6 +448,31 @@ impl NativeMacOsVmBackend {
             .map_err(|e| SandboxError::Backend(format!("avf serial port: {e}")))?;
         let console_read_fd = serial.read_fd();
         config.add_serial_port(serial);
+
+        // Per-bind virtio-fs shares: each `VirtioShare` exposes a host
+        // directory to the guest under its tag; the guest entrypoint
+        // mounts it at the bind's guest path via the matching
+        // `proxenos.mount.<i>` cmdline token. RO shares
+        // (`read_only = true`) reject guest writes host-side, so an RO
+        // bind denies writes with EROFS even though the guest has no
+        // landlock/seccomp (the VM boundary + virtio-fs RO are the
+        // enforcement on AVF).
+        for share in shares {
+            let dir = SharedDirectory::new(&share.host, share.readonly).map_err(|e| {
+                SandboxError::Backend(format!(
+                    "avf shared directory {}: {e}",
+                    share.host.display()
+                ))
+            })?;
+            let single = SingleDirectoryShare::new(dir).map_err(|e| {
+                SandboxError::Backend(format!("avf single-directory share {}: {e}", share.tag))
+            })?;
+            let mut fs = VirtioFileSystemDeviceConfiguration::new(&share.tag).map_err(|e| {
+                SandboxError::Backend(format!("avf virtio-fs device {}: {e}", share.tag))
+            })?;
+            fs.set_share(single);
+            config.add_directory_share(fs);
+        }
 
         config
             .validate()
@@ -533,6 +576,52 @@ impl NativeMacOsVmBackend {
                 }
             }
         }
+
+        // Translate spec mounts into AVF guest mounts. `Bind` → a
+        // per-share virtio-fs device (the host dir exposed under a
+        // generated tag) plus a `proxenos.mount.<i>` cmdline token the
+        // guest entrypoint mounts at the bind's guest path. `Tmpfs` →
+        // a `proxenos.tmpfs.<i>` token (a guest-side tmpfs; no host
+        // device). `DaemonSocket` is intentionally skipped: the AVF
+        // guest reaches the daemon over vsock (CID=2, port 52000),
+        // never a bind-mounted socket — the host socket is NEVER
+        // exposed inside a sandbox (ADR-0007 D1). The tag↔token pairing
+        // here must stay in lockstep with `build_vm_config`, which
+        // materializes the device for the same tag.
+        let mut shares: Vec<VirtioShare> = Vec::new();
+        let mut mount_tokens: Vec<String> = Vec::new();
+        let mut tmpfs_n = 0usize;
+        for m in &spec.mounts {
+            match m {
+                Mount::Bind {
+                    host,
+                    guest,
+                    readonly,
+                } => {
+                    let tag = format!("proxenos_mount_{}", shares.len());
+                    mount_tokens.push(format!(
+                        "proxenos.mount.{}={tag}:{}:{}",
+                        shares.len(),
+                        guest.display(),
+                        if *readonly { "ro" } else { "rw" }
+                    ));
+                    shares.push(VirtioShare {
+                        tag,
+                        host: host.clone(),
+                        readonly: *readonly,
+                    });
+                }
+                Mount::Tmpfs { guest, size_bytes } => {
+                    mount_tokens.push(format!(
+                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
+                        guest.display(),
+                    ));
+                    tmpfs_n += 1;
+                }
+                Mount::DaemonSocket => {}
+            }
+        }
+
         // `proxenos.transport=vsock` tells the entrypoint to ignore
         // the env-var identity path and connect via AF_VSOCK to
         // (CID=2, port=52000) instead. Required by 4.5d's
@@ -556,6 +645,10 @@ impl NativeMacOsVmBackend {
             cmdline.push(' ');
             cmdline.push_str(lit);
         }
+        for tok in &mount_tokens {
+            cmdline.push(' ');
+            cmdline.push_str(tok);
+        }
 
         let (config, effective_cpu_millicores, console_read_fd) = match Self::build_vm_config(
             &spec,
@@ -563,6 +656,7 @@ impl NativeMacOsVmBackend {
             guest_initrd,
             guest_rootdisk,
             &cmdline,
+            &shares,
         ) {
             Ok(c) => c,
             Err(e) => {
@@ -1575,7 +1669,14 @@ mod tests {
             name_hint: "vm-config-test".into(),
         };
         let cmdline = "proxenos.sandbox_id=00000000-0000-0000-0000-000000000000 proxenos.nonce=00 console=hvc0 root=/dev/vda ro init=/sbin/proxenos-agent-entrypoint";
-        match NativeMacOsVmBackend::build_vm_config(&spec, &kernel, &initrd, &rootdisk, cmdline) {
+        match NativeMacOsVmBackend::build_vm_config(
+            &spec,
+            &kernel,
+            &initrd,
+            &rootdisk,
+            cmdline,
+            &[],
+        ) {
             Ok((_config, effective, _console_fd)) => {
                 // 1500 millicores → 2 whole cores → 2000 effective.
                 assert_eq!(effective, 2000);
