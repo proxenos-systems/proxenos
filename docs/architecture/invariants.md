@@ -223,6 +223,17 @@ See also `docs/architecture/credentials.md`,
   freed/unzeroed transient copies and the scan's own buffers, so consecutive no-op
   scans varied ~30×, and it could not open `/proc/self/mem` once a prior
   sandbox-create left the process non-dumpable.)
+- **The `CredentialEnv` frame is enqueued before the control channel is exposed to
+  `exec_in` — both backends.** `accept_control_handshake` resolves the pending
+  credentials and pushes the `CredentialEnv` frame onto the control channel's
+  outgoing queue BEFORE inserting the channel into `live_control_channels` (the map
+  `exec_in` reads), so an `ExecRequest` can never be dispatched ahead of the
+  credential frame and an exec never runs with an injected env var unset.
+  Deliver-then-expose in both `native_linux.rs` and `native_macos_vm.rs`
+  (`accept_control_handshake`); runtime-proven by the live daemon-tier e2e on Linux
+  (`sandbox_live_e2e.rs`) and macOS (`sandbox_live_e2e_macos.rs`) via an exact-value
+  (sha256) credential check at the ready-gate. (The macOS ordering fix shipped in
+  `eeb040c`; the Linux one in `4fda00e`.)
 
 ---
 
