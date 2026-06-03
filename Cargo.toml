@@ -18,7 +18,7 @@ exclude = ["third_party/arcbox-vz"]
 version = "0.0.3"
 edition = "2024"
 rust-version = "1.85"
-license-file = "LICENSE"
+license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
 
 [workspace.dependencies]

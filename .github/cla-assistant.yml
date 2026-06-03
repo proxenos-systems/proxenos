@@ -1,0 +1,20 @@
+# CLA enforcement configuration (SCAFFOLD — NOT YET ARMED).
+#
+# Proxenos requires every contributor to sign the project CLA
+# (CLA-individual.md / CLA-entity.md) before their PR can merge.
+#
+# Enforcement is intentionally NOT enabled yet (keeps CI green during 0.0.x and
+# matches the "external contributions not accepted until the CLA is finalized"
+# stance). Before the repository goes public, wire up the enforcement bot and
+# turn its status check on in branch protection. See
+# docs/release-engineering-followups.md -> "Licensing & legal go-public items".
+#
+# Recommended mechanism: the CLA Assistant GitHub App
+# (https://github.com/cla-assistant/cla-assistant) or the
+# contributor-assistant/github-action, pointed at the CLA files below, with
+# signatures stored in a dedicated branch/file in this repo.
+
+arm: false
+individual-cla: CLA-individual.md
+entity-cla: CLA-entity.md
+required-status-check: "license/cla"   # enable in branch protection at go-public time, not before

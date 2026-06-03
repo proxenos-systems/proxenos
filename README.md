@@ -204,4 +204,10 @@ The `rpm-ostree install dbus-devel pkgconf-pkg-config` route also works but over
 
 ## License
 
-This project is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](./LICENSE) (FSL-1.1-Apache-2.0). FSL allows free use for any purpose other than building a competing commercial product. Each version automatically converts to Apache 2.0 two years after its release. See [fsl.software](https://fsl.software) for details.
+Proxenos (this repository — the **core**) is licensed under the [GNU Affero General Public License v3.0 only](./LICENSE) (`AGPL-3.0-only`). You may use, modify, and self-host it freely, including commercially; AGPL's network-use clause means that if you run a modified version as a network service, you must offer that service's users the corresponding source of your version.
+
+**Open core.** This repository is the open core. The proprietary mesh / root-of-trust control plane is a separate offering that communicates with the core only over its IPC boundary — it is not part of this repository.
+
+**Commercial license.** Organizations that cannot meet AGPL's terms (e.g. embedding the core in a proprietary product, or running a closed modified service) can obtain a commercial license — see [`COMMERCIAL-LICENSE.md`](./COMMERCIAL-LICENSE.md).
+
+**Contributing** requires signing the project CLA — see [`CONTRIBUTING.md`](./CONTRIBUTING.md). Third-party components retain their own licenses — see [`NOTICE`](./NOTICE).

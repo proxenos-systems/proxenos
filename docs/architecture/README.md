@@ -13,6 +13,7 @@ normative specs).
 | [credentials.md]     | Credential broker, secret hygiene, handles, backends   | 3     |
 | [sandboxing.md]      | Sandbox backends, isolation, control channel, RPCs     | 4     |
 | [invariants.md]      | Consolidated normative "do-not-break" rules (all subsystems) | — |
+| [licensing-and-contribution.md] | Open-core/AGPL boundary, ownership + aggregation shields, dual-license, CLA, cross-repo rules | — |
 
 `invariants.md` is the complete normative-invariants reference; `CLAUDE.md`
 carries a one-line checklist that points into it. See its "How to maintain this
@@ -35,6 +36,7 @@ Not subsystem deep-dives, but they reason at the architecture level:
 [credentials.md]: ./credentials.md
 [sandboxing.md]: ./sandboxing.md
 [invariants.md]: ./invariants.md
+[licensing-and-contribution.md]: ./licensing-and-contribution.md
 [landscape.md]: ./landscape.md
 [strong-isolation-linux-microvm.md]: ./strong-isolation-linux-microvm.md
 [strong-isolation-windows.md]: ./strong-isolation-windows.md
