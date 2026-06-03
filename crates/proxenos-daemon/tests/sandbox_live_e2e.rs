@@ -162,6 +162,49 @@ impl LiveDaemon {
             .context("open audit log post-shutdown")?;
         Ok((store, audit))
     }
+
+    /// Hard restart: SIGKILL the current `proxd` (so its containers SURVIVE
+    /// with no graceful teardown), then spawn a fresh `proxd` on the SAME
+    /// state dir and reconnect. The fresh daemon runs `reconcile_at_startup`
+    /// BEFORE binding its IPC listener, so by the time the reconnect succeeds
+    /// any survivors have already been reconciled.
+    async fn restart(&mut self) -> Result<()> {
+        let status = std::process::Command::new("kill")
+            .args(["-KILL", &self.pid.to_string()])
+            .status()
+            .context("kill -KILL proxd")?;
+        anyhow::ensure!(status.success(), "kill -KILL failed");
+        let _ = self.child.wait().await; // reap the killed child
+
+        // Drop the stale discovery file so we wait for the NEW daemon's socket
+        // (written only after reconcile + listener bind).
+        let discovery = self.state_dir.path().join("socket-path");
+        let _ = std::fs::remove_file(&discovery);
+
+        let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+        let child = Command::new(daemon_bin)
+            .arg("--state-dir")
+            .arg(self.state_dir.path())
+            .arg("--log-level")
+            .arg("warn")
+            .arg("--backend")
+            .arg("memory")
+            .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .context("respawn proxd")?;
+        let pid = child.id().context("respawned proxd has no pid")?;
+        let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
+        let conn = Connection::connect(&socket_path)
+            .await
+            .with_context(|| format!("reconnect to {}", socket_path.display()))?;
+        self.child = child;
+        self.pid = pid;
+        self.conn = conn;
+        self.next_req = 1; // fresh daemon: sessions reset, request ids restart
+        Ok(())
+    }
 }
 
 impl Drop for LiveDaemon {
@@ -1217,4 +1260,155 @@ async fn seed_user_b(pool: &Pool<Sqlite>) -> Result<String> {
     .execute(pool)
     .await?;
     Ok(user_b)
+}
+
+/// Poll until `/proc/<pid>` disappears (or timeout). Used to confirm the
+/// reconcile cgroup-scoped kill actually reaped the container init.
+async fn wait_pid_gone(pid: i64, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let proc = format!("/proc/{pid}");
+    loop {
+        if !Path::new(&proc).exists() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+// =============================================================================
+// Test D — live daemon-restart orphan reconciliation (AC9)
+// =============================================================================
+
+/// AC9, daemon-restart path: after a hard `proxd` SIGKILL, the restarted
+/// daemon's `reconcile_at_startup` reaps the orphaned sandbox BEFORE binding
+/// its IPC listener — marking the row Orphaned, wiping the per-sandbox control
+/// dir, and auditing `sandbox.orphan_reconciled`. This proves the full restart
+/// path live, through the daemon and across a real `proxd` process boundary.
+///
+/// Reason classification: in the LIVE path the surviving container's entrypoint
+/// self-terminates on control-channel loss (`linux.rs` returns `Ok(())` ->
+/// `exit(0)` when the daemon connection drops — intentional hygiene, no zombie
+/// containers), so by reconcile time the init is gone and the reason is
+/// `pid_dead`. The alive-survivor branches (`daemon_restart` cgroup-scoped
+/// SIGKILL, `backend_unreachable`) are unit-tested at the backend tier with a
+/// synthetic alive pid (`native_linux.rs`); we accept any valid reconcile
+/// reason here and assert the reconcile EFFECT.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_daemon_restart_reconciles_orphan: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount()],
+        vec![],
+        minimal_limits(),
+        "live-orphan",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // Ensure the container is fully up (handshake complete) so the restart sees
+    // a live survivor whose libcontainer state loads (reason: daemon_restart).
+    let ready = sbx::ExecCommandProto {
+        argv: vec!["/bin/echo".into(), "ready".into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: 15_000,
+    };
+    let report = sandbox_exec_when_ready(&mut d, &sandbox_id, &ready, &exec_cap).await?;
+    assert_eq!(report.exit_code, 0, "pre-restart readiness exec failed");
+
+    // Read the container init pid (host pid ns) via the side channel so we can
+    // confirm the cgroup-scoped reconcile kill actually reaped it.
+    let init_pid: i64 = {
+        let pool = open_side_pool(d.state_dir.path()).await?;
+        let row: (Option<String>,) =
+            sqlx::query_as("SELECT backend_handle FROM sandboxes WHERE id = ?")
+                .bind(&sandbox_id)
+                .fetch_one(&pool)
+                .await
+                .context("read backend_handle")?;
+        pool.close().await;
+        row.0
+            .context("backend_handle is null")?
+            .parse()
+            .context("backend_handle is not a pid")?
+    };
+    let control_dir = d.state_dir.path().join("sandbox-sockets").join(&sandbox_id);
+    assert!(
+        control_dir.exists(),
+        "control dir should exist before restart"
+    );
+    assert!(
+        Path::new(&format!("/proc/{init_pid}")).exists(),
+        "container init pid {init_pid} should be alive before restart"
+    );
+
+    // Hard restart: SIGKILL proxd (the container survives) -> a fresh proxd
+    // reconciles the survivor at startup.
+    d.restart().await?;
+
+    // The survivor is reconciled. (New daemon -> fresh session; same OS uid
+    // resolves to the same owner, so Get on the orphaned sandbox is allowed.)
+    open_session(&mut d).await?;
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    assert!(
+        !summary.terminated_at.is_empty(),
+        "reconciled sandbox should be terminated: {summary:?}"
+    );
+    assert_eq!(
+        summary.termination_reason, "orphaned",
+        "expected termination_reason 'orphaned'; got {:?}",
+        summary.termination_reason
+    );
+    assert!(
+        !control_dir.exists(),
+        "reconcile should wipe the per-sandbox control dir: {}",
+        control_dir.display()
+    );
+    // The container init is gone (it self-exited on control-channel loss; for
+    // an alive survivor reconcile's cgroup-scoped SIGKILL would reap it).
+    assert!(
+        wait_pid_gone(init_pid, Duration::from_secs(5)).await,
+        "container init pid {init_pid} should be gone after reconcile"
+    );
+
+    // Audit: sandbox.orphan_reconciled for this sandbox, any valid reason.
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    let entries = audit.query(AuditQuery::default()).await?;
+    let reconciled = entries
+        .iter()
+        .filter(|e| e.event_kind == "sandbox.orphan_reconciled")
+        .filter_map(|e| audit_proto::SandboxOrphanReconciledPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.sandbox_id == sandbox_id)
+        .expect("expected a sandbox.orphan_reconciled audit for the survivor");
+    assert!(
+        matches!(
+            reconciled.reason.as_str(),
+            "pid_dead" | "daemon_restart" | "backend_unreachable"
+        ),
+        "reconcile reason should be a valid orphan reason; got {:?}",
+        reconciled.reason
+    );
+    assert!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+    store.close().await;
+    Ok(())
 }
