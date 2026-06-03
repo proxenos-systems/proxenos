@@ -26,6 +26,9 @@ Not subsystem deep-dives, but they reason at the architecture level:
   OpenShell) and what they validate or challenge. Reference, not normative.
 - [strong-isolation-linux-microvm.md] — pre-ADR proposal for a
   separate-kernel (micro-VM) isolation tier on Linux.
+- [strong-isolation-windows.md] — pre-ADR proposal for a Windows-native
+  port, phased: Hyper-V Linux-UVM reuse first, native Windows spectrum
+  (silo / Hyper-V container) second.
 
 [identity.md]: ./identity.md
 [capabilities.md]: ./capabilities.md
@@ -34,3 +37,4 @@ Not subsystem deep-dives, but they reason at the architecture level:
 [invariants.md]: ./invariants.md
 [landscape.md]: ./landscape.md
 [strong-isolation-linux-microvm.md]: ./strong-isolation-linux-microvm.md
+[strong-isolation-windows.md]: ./strong-isolation-windows.md

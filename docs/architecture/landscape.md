@@ -89,8 +89,12 @@ separately.
 - **OS-vendor advantages we structurally cannot match.** MXC's
   kernel-enforced session isolation, Entra IdP binding, and cloud-PC
   containment exist because Microsoft owns the kernel and the identity
-  plane. On Windows the architecturally correct Proxenos play is **to be
-  OpenShell — ride MXC as a backend** — not to reimplement it.
+  plane. Riding MXC is the right Windows play *absent* deep Windows-platform
+  expertise; with it, a **native HCS/Hyper-V backend** that preserves the
+  capability keystone is stronger — see
+  [strong-isolation-windows.md](strong-isolation-windows.md). The Entra
+  identity binding, however, is a genuine OS-vendor edge a native port
+  should *adopt*, not reimplement.
 
 ## Sandbox-hardening primitives, per platform (corrected 2026-06-03)
 
