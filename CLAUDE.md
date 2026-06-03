@@ -160,6 +160,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `EnvValue::Credential` entries to `pending_credentials`, resolved post-handshake
   via the `CredentialEnv` control frame and zeroized (`split_env` unit tests
   enforce).
+- The post-handshake `CredentialEnv` frame is enqueued before the control channel is
+  exposed to `exec_in` (both backends), so an exec never runs with an injected env
+  var unset (`accept_control_handshake` delivers-then-exposes; live-e2e proven).
 
 ### Sandboxing
 - v1.0 ships harnesses in sandboxes by default (Amendment 06); the bind-mounted
