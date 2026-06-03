@@ -378,12 +378,25 @@ See also `docs/architecture/sandboxing.md`,
   operate with the macOS AVF backend disabled. No code yet enforces a `target_arch
   = "aarch64"` gate at construction; the disable path is image-driven, not
   architecture-driven.
-- **`arcbox-vz` is pinned to exactly `=0.1.6`.** Pre-1.0 macOS AVF binding;
-  minor-version bumps may break the `VirtualMachine` Send assertion (currently
-  load-bearing for the `SendFuture` wrapper around `vm.start()` / `vm.stop()`), the
-  `LinuxBootLoader` API, socket-device construction, or the `VirtualMachineState`
-  discriminants the supervisor task polls. Mirrors the libcontainer pin discipline.
-  Treat each bump as a security-sensitive review.
+- **`arcbox-vz` is pinned to exactly `=0.1.6`, vendored in-repo with a
+  queue-affinity patch.** Pre-1.0 macOS AVF binding; minor-version bumps may break
+  the `VirtualMachine` Send assertion (currently load-bearing for the `SendFuture`
+  wrapper around `vm.start()` / `vm.stop()`), the `LinuxBootLoader` API,
+  socket-device construction, or the `VirtualMachineState` discriminants the
+  supervisor task polls. Mirrors the libcontainer pin discipline. Treat each bump as
+  a security-sensitive review. The 0.1.6 source is **vendored under
+  `third_party/arcbox-vz` and wired via `[patch.crates-io]`** because upstream 0.1.6
+  has a dispatch-queue-affinity bug: `VirtualMachine::stop()` runs an un-dispatched
+  `can_stop()` guard, so calling `stop()` off the VM's dispatch queue (e.g. a tokio
+  worker polling the future) trips `dispatch_assert_queue` → SIGTRAP at sandbox
+  teardown. The patch wraps the four `can_*` getters in `self.queue.sync`, mirroring
+  the already-correct `can_request_stop` (see
+  `third_party/arcbox-vz-queue-affinity.patch`). TEMPORARY — drop the vendor and bump
+  to the fixed upstream release when it ships; an upstream PR (against arcbox-vz
+  master) is pending. Master has diverged from 0.1.6 (`request_stop` removed in #133),
+  so the fix will likely ship in a later/breaking release, not a 0.1.7 patch — but
+  proxenos calls only `vm.{start,stop,state}` (not `request_stop`), so #133 doesn't
+  touch our call sites and the eventual bump stays a normal, reviewed migration.
 - **Embedded macOS guest image is hash-validated at unpack.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.

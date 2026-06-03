@@ -102,8 +102,6 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 [[package]]
 name = "arcbox-vz"
 version = "0.1.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d54378f77b4ac7af7d260fa8566d408eb171aad738d1dc95e2489d7982e80d9"
 dependencies = [
  "libc",
  "objc2",

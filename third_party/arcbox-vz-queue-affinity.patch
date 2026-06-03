@@ -1,0 +1,76 @@
+arcbox-vz 0.1.6 — dispatch-queue-affinity fix for the can_* getters
+===================================================================
+
+Vendored interim patch, carried via [patch.crates-io] in the proxenos
+workspace Cargo.toml. TEMPORARY: drop this vendor when a fixed upstream
+release ships. NB: upstream master has diverged from published 0.1.6 --
+can_request_stop/request_stop were removed in #133 (GPIO shutdown replaced
+by a vsock RPC) -- so the fix will likely ship in a later, possibly-breaking
+release, NOT a 0.1.7 patch. On master the equivalent correct-pattern
+reference is the action methods start()/stop()/pause()/resume(); in this
+vendored 0.1.6 source can_request_stop() is still present and is the model.
+proxenos calls only vm.{start,stop,state} (not request_stop), so #133 does
+not touch our call sites; the eventual bump off this vendor is a normal,
+reviewed dependency migration regardless of how far master has moved.
+
+Bug: VZVirtualMachine methods must run on the VM's designated dispatch
+queue (Apple enforces this with dispatch_assert_queue). The action
+methods (start/stop/pause/resume/request_stop) dispatch via
+self.queue.sync(...), and can_request_stop() does too -- but can_start,
+can_stop, can_pause and can_resume sent their selector directly on the
+CALLER's thread. Because stop()/pause()/resume() call their can_* guard
+*before* the dispatched block, calling e.g. stop() from a non-queue
+thread (a tokio worker polling the future) trips dispatch_assert_queue
+-> EXC_BREAKPOINT / SIGTRAP. Symptom in proxenos: the macOS sandbox
+backend's destroy() crashed the daemon at VM teardown.
+
+Fix: wrap the four can_* getters in self.queue.sync(...), exactly like
+the already-correct can_request_stop(). No behavior change for callers
+already on the queue; no deadlock (each guard runs before, never inside,
+its method's own queue.sync block). state() is deliberately left
+un-dispatched (Apple's state getter does not assert the queue, and the
+crate's own stop() polls it off-queue).
+
+Upstream: https://github.com/arcboxlabs/arcbox (issue/PR pending).
+
+--- a/src/vm.rs
++++ b/src/vm.rs
+@@ -99,26 +99,30 @@
+ 
+     /// Returns whether the VM can be started.
+     pub fn can_start(&self) -> bool {
+-        // SAFETY: Sending canStart to a valid VZVirtualMachine.
+-        unsafe { msg_send_bool!(self.inner, canStart).as_bool() }
++        self.queue
++            // SAFETY: Sending canStart to a valid VZVirtualMachine on its dispatch queue.
++            .sync(|| unsafe { msg_send_bool!(self.inner, canStart).as_bool() })
+     }
+ 
+     /// Returns whether the VM can be stopped.
+     pub fn can_stop(&self) -> bool {
+-        // SAFETY: Sending canStop to a valid VZVirtualMachine.
+-        unsafe { msg_send_bool!(self.inner, canStop).as_bool() }
++        self.queue
++            // SAFETY: Sending canStop to a valid VZVirtualMachine on its dispatch queue.
++            .sync(|| unsafe { msg_send_bool!(self.inner, canStop).as_bool() })
+     }
+ 
+     /// Returns whether the VM can be paused.
+     pub fn can_pause(&self) -> bool {
+-        // SAFETY: Sending canPause to a valid VZVirtualMachine.
+-        unsafe { msg_send_bool!(self.inner, canPause).as_bool() }
++        self.queue
++            // SAFETY: Sending canPause to a valid VZVirtualMachine on its dispatch queue.
++            .sync(|| unsafe { msg_send_bool!(self.inner, canPause).as_bool() })
+     }
+ 
+     /// Returns whether the VM can be resumed.
+     pub fn can_resume(&self) -> bool {
+-        // SAFETY: Sending canResume to a valid VZVirtualMachine.
+-        unsafe { msg_send_bool!(self.inner, canResume).as_bool() }
++        self.queue
++            // SAFETY: Sending canResume to a valid VZVirtualMachine on its dispatch queue.
++            .sync(|| unsafe { msg_send_bool!(self.inner, canResume).as_bool() })
+     }
+ 
+     /// Returns whether a stop can be requested.
