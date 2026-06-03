@@ -279,11 +279,52 @@ See also `docs/architecture/sandboxing.md`,
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
   io_uring). Removing a syscall is always safe.
-- **Proxenos's cgroup path is `/proxenos/<sandbox_id>`.** Set in
-  `oci_spec::build_linux` as `linux.cgroups_path` (4.4b). Distinct from
-  libcontainer's `:youki:<id>` default. The supervisor reads
-  `/sys/fs/cgroup/proxenos/<id>/memory.events` to detect OOM-kill (4.4b decision
-  tree).
+- **Proxenos's cgroup path depends on whether the daemon runs as root.**
+  Set in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b; rootless variant
+  4.9). A **root** daemon (`host_uid == 0`) uses the absolute cgroupfs path
+  `/proxenos/<sandbox_id>` (distinct from libcontainer's `:youki:<id>` default).
+  A **rootless** daemon (`host_uid != 0`) cannot write the root cgroup's
+  `subtree_control`, so it uses the systemd `slice:prefix:name` path
+  `user.slice:proxenos:<sandbox_id>`; `create_cgroup_manager` routes any
+  non-absolute path to youki's systemd manager, which over the per-user session
+  bus creates a transient `proxenos-<id>.scope` under the delegated user slice
+  (nested under `user@<uid>.service`). Because the rootless fs path is NOT
+  `/proxenos/<id>`, the supervisor **derives** the cgroup fs path (for the
+  `memory.events` OOM read) from `/proc/<init_pid>/cgroup` rather than assuming a
+  fixed location — `cgroup_fs_path_for_pid`, which resolves to the familiar path
+  for a root daemon. `with_systemd(host_uid != 0)` is persisted into container
+  state so create AND delete/kill select the same manager. The rootless path
+  works and is fully exercised by the test suite; the **production posture
+  (rootless-first vs root-first as the shipped default) is under active review** —
+  a dedicated ADR (`docs/decisions/0008`, pending) will settle the default plus the
+  minimum-kernel / systemd-availability fallback policy. Do not read either mode as
+  "the production one" until that lands.
+- **A root daemon mounts the rootfs read-only; a rootless daemon relies on
+  landlock.** `oci_spec::build_root(rootfs, host_uid == 0)` sets OCI
+  `root.readonly` only for a root daemon. youki 0.6.0's root RO-remount drops the
+  source mount's kernel-locked `nosuid`/`nodev`/atime flags, which EPERMs in a
+  user namespace — so a rootless daemon cannot mount-RO the rootfs and instead
+  relies SOLELY on the entrypoint's landlock RO partitioning
+  (`apply_landlock_from_env`, applied unconditionally before any exec, fail-closed
+  on error AND on `NotEnforced`-with-writable-rootfs). This makes rootless
+  rootfs-RO **landlock-ABI-dependent**: full parity with mount-RO requires landlock
+  `AccessFs::Truncate` (ABI 3 / kernel ≥ 6.2); on kernels 5.19–6.1 a `truncate()`
+  on a "read-only" rootfs file is NOT denied. A root daemon keeps BOTH layers
+  (mount-RO is the kernel-VFS primitive; landlock is defence-in-depth); a rootless
+  daemon's headline rootfs-RO is the landlock primitive alone, hence
+  landlock-ABI-dependent. Which mode is the shipped default — and whether rootless
+  mandates ≥ 6.2 or runs below it with a doctor-reported truncate residual — is the
+  subject of the pending rootless-first ADR (`docs/decisions/0008`).
+- **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
+  reparents the init away from the daemon, which therefore never reaps it; after
+  the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
+  existence polling would never observe the exit, so the wall-clock killer reads
+  `/proc/<pid>/stat` and treats state `Z` as dead (`pid_alive`). Relatedly, the
+  entrypoint — PID 1 of its namespace, which ignores un-handled signals — installs
+  a SIGTERM/SIGINT handler so the supervisor's graceful kill is not a no-op
+  (`install_termination_handlers`). One-shot sandboxes exec the user command as
+  PID 1 directly and have no such handler; the supervisor's SIGKILL escalation
+  covers them.
 - **`TerminationReason` inference is observation-based, NOT exit-code-based.** With
   libcontainer's `with_detach(true)`, the init pid is reparented away from the
   daemon, so `waitid(P_PIDFD)` returns `ECHILD`. The supervisor decides reason from

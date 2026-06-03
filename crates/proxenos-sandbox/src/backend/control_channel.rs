@@ -103,7 +103,10 @@ async fn owner_task(
             // outside our reach without bypassing the codec, and is
             // documented as the only remaining non-Zeroizing window.
             maybe_frame = outgoing_rx.recv() => {
-                let Some(mut frame) = maybe_frame else { break };
+                let Some(mut frame) = maybe_frame else {
+                    tracing::info!(sandbox_id = %sandbox_id, "control-channel owner: all outgoing senders dropped; closing");
+                    break;
+                };
                 if let Err(e) = conn.send(&frame).await {
                     tracing::warn!(
                         sandbox_id = %sandbox_id,

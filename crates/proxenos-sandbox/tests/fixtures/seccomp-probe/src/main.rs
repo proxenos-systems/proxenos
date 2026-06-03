@@ -26,11 +26,10 @@ fn main() {
     let exit = match cmd {
         "keyctl" => probe_keyctl(),
         "etc-write" => probe_etc_write(),
+        "etc-truncate" => probe_etc_truncate(),
         "memhog" => probe_memhog(),
         _ => {
-            eprintln!(
-                "usage: seccomp-probe <keyctl|etc-write|memhog>"
-            );
+            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|memhog>");
             2
         }
     };
@@ -81,6 +80,27 @@ fn probe_etc_write() -> i32 {
             eprintln!("etc-write: open succeeded; expected EACCES");
             1
         }
+    }
+}
+
+/// `truncate("/etc/passwd", 0)`. `/etc/passwd` is owner-writable (uid 0,
+/// mode 644) so file mode does NOT block this; only landlock's
+/// `AccessFs::Truncate` (ABI 3 / kernel 6.2) denies it, with `EACCES`.
+/// This is the right that, when ABSENT, lets a "read-only" rootfs file be
+/// modified — so a passing probe proves rootless rootfs-RO has mount-RO
+/// parity on this kernel. Exit 0 on the expected `EACCES` denial; exit 1
+/// if the truncate succeeded (TRUNCATE not enforced). The caller only
+/// runs this on kernels new enough to support the right.
+fn probe_etc_truncate() -> i32 {
+    // SAFETY: truncate(2) takes a C path and an off_t length; both valid.
+    let rc = unsafe { libc::truncate(c"/etc/passwd".as_ptr(), 0) };
+    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+    if rc != 0 && (errno == libc::EACCES || errno == libc::EROFS) {
+        eprintln!("etc-truncate: errno={errno} as expected (landlock TRUNCATE)");
+        0
+    } else {
+        eprintln!("etc-truncate: unexpected rc={rc} errno={errno}; expected EACCES");
+        1
     }
 }
 

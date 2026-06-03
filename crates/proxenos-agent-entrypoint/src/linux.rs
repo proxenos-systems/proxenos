@@ -104,7 +104,8 @@ pub fn run() {
 /// boundary.
 fn apply_landlock_from_env() -> Result<(), String> {
     use landlock::{
-        ABI, Access, AccessFs, PathBeneath, PathFd, Ruleset, RulesetAttr, RulesetCreatedAttr,
+        ABI, Access, AccessFs, CompatLevel, Compatible, PathBeneath, PathFd, Ruleset, RulesetAttr,
+        RulesetCreatedAttr, RulesetStatus,
     };
 
     let ro = std::env::var("PROXENOS_LANDLOCK_RO_PATHS").unwrap_or_default();
@@ -128,10 +129,21 @@ fn apply_landlock_from_env() -> Result<(), String> {
         ));
     }
 
-    let abi = ABI::V2;
+    // Request the broadest ruleset the running kernel supports, in
+    // best-effort mode so newer restrictions are honoured where present
+    // and silently dropped (not an error) on older kernels. The one that
+    // matters for rootfs-RO is `AccessFs::Truncate` (landlock ABI 3 /
+    // kernel 6.2): without it, `truncate(path, 0)` can modify a file that
+    // is otherwise "read-only" by ruleset. A root daemon also mounts the
+    // rootfs read-only, so this gap is moot there; a ROOTLESS daemon
+    // relies on landlock alone, so honouring Truncate where available is
+    // what brings rootless rootfs-RO up to mount-RO parity (ABI >= 3).
+    // See docs/architecture/invariants.md (rootless RO).
+    let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
     let rw_access = AccessFs::from_all(abi);
     let mut rs = Ruleset::default()
+        .set_compatibility(CompatLevel::BestEffort)
         .handle_access(AccessFs::from_all(abi))
         .map_err(|e| format!("handle_access: {e}"))?
         .create()
@@ -152,9 +164,41 @@ fn apply_landlock_from_env() -> Result<(), String> {
             ))
             .map_err(|e| format!("add_rule rw {p}: {e}"))?;
     }
-    rs.restrict_self()
+    let status = rs
+        .restrict_self()
         .map_err(|e| format!("restrict_self: {e}"))?;
+
+    // Fail closed. A ruleset error already returned above; this catches
+    // the remaining hole: best-effort mode yields `NotEnforced` when the
+    // kernel lacks landlock entirely. A root daemon's read-only rootfs
+    // mount still confines the filesystem, so that is acceptable there —
+    // but a rootless daemon has no such mount and would run with a fully
+    // writable rootfs and no FS confinement. Refuse to proceed in that
+    // case rather than silently serve execs unconfined.
+    if status.ruleset == RulesetStatus::NotEnforced && !rootfs_is_read_only() {
+        return Err(
+            "landlock not enforced (kernel lacks it) and rootfs is writable; \
+             refusing to serve execs without filesystem confinement"
+                .to_string(),
+        );
+    }
     Ok(())
+}
+
+/// True if `/` is mounted read-only — the root daemon's rootfs-RO
+/// backstop. Used by [`apply_landlock_from_env`] to decide whether a
+/// non-enforced landlock ruleset is acceptable.
+fn rootfs_is_read_only() -> bool {
+    // SAFETY: `statvfs` fills a zeroed struct from a valid C path; we only
+    // read the resulting `f_flag` bitfield on success.
+    unsafe {
+        let mut st: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c"/".as_ptr(), &mut st) == 0 {
+            (st.f_flag & libc::ST_RDONLY) != 0
+        } else {
+            false
+        }
+    }
 }
 
 fn run_daemon() -> ! {
@@ -167,9 +211,46 @@ fn run_daemon() -> ! {
     }
 }
 
+/// SIGTERM/SIGINT handler for the PID-1 init: exit immediately. Only
+/// `_exit` is async-signal-safe, which is all we need — when init exits,
+/// the kernel SIGKILLs every other process in the PID namespace, so no
+/// explicit child reaping is required here.
+extern "C" fn on_termination_signal(_sig: libc::c_int) {
+    // SAFETY: `_exit` is async-signal-safe and the only call made from
+    // this handler.
+    unsafe { libc::_exit(0) };
+}
+
+/// Install [`on_termination_signal`] for SIGTERM and SIGINT so the
+/// container init actually stops when signalled (see `daemon_main`).
+fn install_termination_handlers() {
+    // Use `sigaction` (not `signal`) for a well-defined handler install
+    // with no SA_RESTART surprises. SAFETY: registering an
+    // async-signal-safe handler; the `sigaction` struct is zero-initialized
+    // then populated with the handler address.
+    unsafe {
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_termination_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        libc::sigemptyset(&mut sa.sa_mask);
+        sa.sa_flags = 0;
+        let _ = libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+        let _ = libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
+    }
+}
+
 /// Real `--daemon` body: discover identity, connect, handshake,
 /// dispatch frames. Transport-agnostic over [`DaemonStream`].
 fn daemon_main() -> Result<(), String> {
+    // As the container's PID 1, install SIGTERM/SIGINT handlers. The
+    // kernel silently DROPS un-handled signals sent to a PID-namespace
+    // init (other than SIGKILL/SIGSTOP from an ancestor), so without a
+    // handler the daemon's graceful wall-clock / destroy SIGTERM is a
+    // no-op and only the SIGKILL escalation — after a multi-second grace
+    // — actually stops us. The handler exits immediately; the kernel then
+    // tears down the rest of the PID namespace. Installed before anything
+    // else so a kill that races startup still lands.
+    install_termination_handlers();
+
     // Start the in-sandbox egress relay if the daemon wired one
     // (v1.0/phase-3 N.4). Independent of the control connection below:
     // it forwards to the bind-mounted egress socket, not the daemon

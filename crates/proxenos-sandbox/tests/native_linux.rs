@@ -288,7 +288,12 @@ fn fixture_spec() -> SandboxSpec {
             wasm_fuel: None,
             wasm_epoch_deadline_ms: None,
         },
-        mounts: vec![],
+        // A long-lived (`--daemon`) sandbox needs its control-channel
+        // socket bind-mounted at /run/proxenos/daemon.sock; without it
+        // the entrypoint can't connect, exits immediately, and exec /
+        // destroy have nothing live to talk to. (One-shot sandboxes omit
+        // this and run argv_initial to completion.)
+        mounts: vec![proxenos_sandbox::spec::Mount::DaemonSocket],
         env: vec![EnvEntry {
             name: "PROXENOS_TEST".into(),
             value: proxenos_sandbox::spec::EnvValue::Literal("hello".into()),
@@ -1096,6 +1101,51 @@ async fn landlock_blocks_etc_write() {
         Some(0),
         "expected probe exit 0 (EACCES/EROFS observed); stderr: {stderr}"
     );
+}
+
+/// Landlock's `AccessFs::Truncate` (ABI 3 / kernel 6.2) must deny
+/// `truncate("/etc/passwd", 0)`. This is the right whose ABSENCE lets a
+/// "read-only" rootfs file be modified, so it is the test that proves
+/// rootless rootfs-RO (landlock-only — there is no mount-RO when the
+/// daemon runs unprivileged) reaches mount-RO parity. Skipped below
+/// kernel 6.2, where the right does not exist (documented residual gap;
+/// see invariants.md, rootless RO).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn landlock_blocks_etc_truncate() {
+    if !kernel_at_least(6, 2) {
+        eprintln!("skipping landlock_blocks_etc_truncate: kernel < 6.2 (no landlock TRUNCATE)");
+        return;
+    }
+    let Some(report) = exec_probe("etc-truncate", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (truncate denied with EACCES); stderr: {stderr}"
+    );
+}
+
+/// Parse `<major>.<minor>` from `/proc/sys/kernel/osrelease` and compare
+/// to a floor. Anything unparseable returns `false`.
+fn kernel_at_least(want_major: u32, want_minor: u32) -> bool {
+    let Ok(rel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") else {
+        return false;
+    };
+    let mut parts = rel.trim().split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok());
+    let minor = parts.next().map(|s| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0)
+    });
+    match (major, minor) {
+        (Some(maj), Some(min)) => (maj, min) >= (want_major, want_minor),
+        _ => false,
+    }
 }
 
 /// 4.4b's cgroup memory limit must trigger OOM-kill before a 1 GB
