@@ -2265,6 +2265,7 @@ dependencies = [
  "proxenos-store",
  "proxenos-types",
  "rustix 1.1.4",
+ "sha2",
  "sqlx",
  "tempfile",
  "time",
