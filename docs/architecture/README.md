@@ -18,8 +18,19 @@ normative specs).
 carries a one-line checklist that points into it. See its "How to maintain this
 file" preamble before adding or changing an invariant.
 
+## Forward-looking & landscape
+
+Not subsystem deep-dives, but they reason at the architecture level:
+
+- [landscape.md] — external systems in Proxenos's design space (MXC,
+  OpenShell) and what they validate or challenge. Reference, not normative.
+- [strong-isolation-linux-microvm.md] — pre-ADR proposal for a
+  separate-kernel (micro-VM) isolation tier on Linux.
+
 [identity.md]: ./identity.md
 [capabilities.md]: ./capabilities.md
 [credentials.md]: ./credentials.md
 [sandboxing.md]: ./sandboxing.md
 [invariants.md]: ./invariants.md
+[landscape.md]: ./landscape.md
+[strong-isolation-linux-microvm.md]: ./strong-isolation-linux-microvm.md

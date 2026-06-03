@@ -266,6 +266,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/{identity,capabilities,credentials,sandboxing}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
+- `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and
+  the architectural-validation ledger; `strong-isolation-linux-microvm.md` — pre-ADR
+  sketch for the Linux separate-kernel (micro-VM) tier that closes the one Linux gap.
 - `docs/decisions/0001–0007-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
   hardening).
