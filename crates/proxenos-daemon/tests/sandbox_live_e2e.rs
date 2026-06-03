@@ -38,6 +38,8 @@ use proxenos_proto::sandbox as sbx;
 use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 use proxenos_store::Store;
 use proxenos_types::CredentialId;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{Pool, Sqlite};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -48,6 +50,25 @@ use uuid::Uuid;
 
 /// The env var name the credential is injected under, inside the sandbox.
 const SECRET_ENV: &str = "SECRET";
+
+// =============================================================================
+// Serialization
+// =============================================================================
+
+/// `cargo test` runs test fns in parallel by default, but each test here
+/// spawns a full `proxd` + a REAL container, and `live_cgroup_oom` runs
+/// `memhog` — which, run concurrently, creates host-wide memory pressure that
+/// OOM-kills *other* sandboxes' execs and drops their IPC connections (the
+/// tests pass individually and under `--test-threads=1`). Serialize them
+/// through a process-wide async mutex so only one live sandbox exists at a
+/// time; `memhog` then stays confined to its own 64 MiB cgroup. `tokio`'s
+/// `Mutex` does NOT poison on panic, so a failing test still releases it.
+static SERIAL: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().await
+}
 
 // =============================================================================
 // Gating
@@ -510,6 +531,7 @@ fn live_spec_with_credential(workspace: &Path, handle_id: &str) -> Vec<u8> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_happy_path_create_exec_destroy() -> Result<()> {
+    let _serial = serial_guard().await;
     if let Some(reason) = kernel_skip_reason() {
         eprintln!("skipping live_happy_path_create_exec_destroy: {reason}");
         return Ok(());
@@ -677,4 +699,453 @@ fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+// =============================================================================
+// Shared helpers for Tests B/C
+// =============================================================================
+
+/// OpenSession (owner) and return the session's `SandboxLifecycle` cap id.
+async fn open_owner_lifecycle(d: &mut LiveDaemon) -> Result<String> {
+    let open = open_session(d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(d, "session").await?;
+    find_cap(&caps, "sandbox_lifecycle")
+}
+
+/// Create a live native sandbox with the given mounts/env/limits and a
+/// `name_hint`, then mint a matching `SandboxExec` cap. Returns `None` if
+/// `SandboxCreate` self-skips (no embedded image / cgroups / systemd-user).
+async fn create_live(
+    d: &mut LiveDaemon,
+    lifecycle_cap: &str,
+    mounts: Vec<sbx::MountProto>,
+    env: Vec<sbx::EnvEntryProto>,
+    limits: sbx::ResourceLimitsProto,
+    name_hint: &str,
+) -> Result<Option<(String, String)>> {
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        limits: Some(limits),
+        mounts,
+        env,
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: format!("live-e2e {name_hint}"),
+        name_hint: name_hint.into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let created = match sandbox_create(d, &spec, lifecycle_cap).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("skipping (SandboxCreate failed -- no image/cgroups/systemd): {e}");
+            return Ok(None);
+        }
+    };
+    let summary = sandbox_get(d, &created.sandbox_id).await?;
+    let exec_grant = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    };
+    let exec_cap = issue_capability(d, &encode_grant(&exec_grant), "live-exec").await?;
+    Ok(Some((created.sandbox_id, exec_cap)))
+}
+
+/// Build the static-pie musl `seccomp-probe` fixture; `None` if the musl
+/// target / build is unavailable (test then self-skips). Mirrors
+/// `native_linux.rs::build_probe`.
+fn build_probe() -> Option<PathBuf> {
+    let mut here = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    while !here.join("Cargo.lock").exists() {
+        if !here.pop() {
+            return None;
+        }
+    }
+    let manifest = here.join("crates/proxenos-sandbox/tests/fixtures/seccomp-probe/Cargo.toml");
+    if !manifest.exists() {
+        return None;
+    }
+    let status = std::process::Command::new("cargo")
+        .args([
+            "build",
+            "--target",
+            "x86_64-unknown-linux-musl",
+            "--release",
+            "--manifest-path",
+        ])
+        .arg(&manifest)
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    let probe = here.join(
+        "crates/proxenos-sandbox/tests/fixtures/seccomp-probe/\
+         target/x86_64-unknown-linux-musl/release/seccomp-probe",
+    );
+    probe.exists().then_some(probe)
+}
+
+/// A read-only bind of the probe binary at `/host/seccomp-probe`.
+fn probe_mount(probe: &Path) -> sbx::MountProto {
+    bind_mount(probe, "/host/seccomp-probe", true)
+}
+
+/// An `ExecCommandProto` invoking the probe with `subcommand`.
+fn probe_cmd(subcommand: &str) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: vec!["/host/seccomp-probe".into(), subcommand.into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: 30_000,
+    }
+}
+
+/// Parse `<major>.<minor>` from `/proc/sys/kernel/osrelease` ≥ floor.
+fn kernel_at_least(want_major: u32, want_minor: u32) -> bool {
+    let Ok(rel) = std::fs::read_to_string("/proc/sys/kernel/osrelease") else {
+        return false;
+    };
+    let mut parts = rel.trim().split('.');
+    let major = parts.next().and_then(|s| s.parse::<u32>().ok());
+    let minor = parts.next().map(|s| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u32>()
+            .unwrap_or(0)
+    });
+    matches!((major, minor), (Some(a), Some(b)) if (a, b) >= (want_major, want_minor))
+}
+
+// =============================================================================
+// Test B — flagship security boundaries through the daemon (AC5, AC6)
+// =============================================================================
+
+/// landlock-escape + seccomp-deny, exact-errno via the probe, driven through
+/// `SandboxExec`. The probe exits 0 only when it observed the EXPECTED denial
+/// (`EACCES` for landlock — rootless, so landlock is the sole rootfs-RO
+/// enforcer; `EPERM` for seccomp). A clean audit trail (exec_completed, no
+/// internal failure) satisfies the PRD's "fails gracefully" requirement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_landlock_and_seccomp_deny() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_landlock_and_seccomp_deny: {reason}");
+        return Ok(());
+    }
+    let Some(probe) = build_probe() else {
+        eprintln!("skipping live_landlock_and_seccomp_deny: seccomp-probe build unavailable");
+        return Ok(());
+    };
+
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount(), probe_mount(&probe)],
+        vec![],
+        minimal_limits(),
+        "live-sec",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // landlock-escape: write /etc/passwd -> EACCES (probe exits 0).
+    let report =
+        sandbox_exec_when_ready(&mut d, &sandbox_id, &probe_cmd("etc-write"), &exec_cap).await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    assert_eq!(
+        report.exit_code, 0,
+        "landlock should deny the /etc/passwd write with EACCES; probe stderr: {stderr}"
+    );
+    // On kernel >= 6.2, the stricter TRUNCATE proof (EACCES, not a RO mount).
+    if kernel_at_least(6, 2) {
+        let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("etc-truncate"), &exec_cap).await?;
+        assert_eq!(
+            r.exit_code,
+            0,
+            "landlock should deny truncate with EACCES on kernel >= 6.2; stderr: {}",
+            String::from_utf8_lossy(&r.stderr)
+        );
+    }
+    // seccomp-deny: keyctl -> EPERM (probe exits 0).
+    let r = sandbox_exec(&mut d, &sandbox_id, &probe_cmd("keyctl"), &exec_cap).await?;
+    assert_eq!(
+        r.exit_code,
+        0,
+        "seccomp should deny keyctl with EPERM; stderr: {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+
+    // Clean audit trail: the boundary execs completed (no internal failure).
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    let entries = audit.query(AuditQuery::default()).await?;
+    let kinds: std::collections::HashSet<&str> =
+        entries.iter().map(|e| e.event_kind.as_str()).collect();
+    assert!(
+        kinds.contains("sandbox.exec_completed"),
+        "expected sandbox.exec_completed in the audit trail: {kinds:?}"
+    );
+    assert!(
+        !kinds.contains("sandbox.exec_failed"),
+        "boundary execs should complete cleanly, not fail internally: {kinds:?}"
+    );
+    assert!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+    store.close().await;
+    Ok(())
+}
+
+/// cgroup-OOM (AC5): a 64 MiB sandbox; `memhog` allocates until the cgroup
+/// OOM-killer fires. The exec report must show the child did NOT exit cleanly
+/// (killed / non-zero) — the live, daemon-tier proof that the memory limit
+/// enforces. (Sandbox-level `MemoryLimitExceeded` classification is a backend
+/// concern; here only the exec child OOMs, not the long-lived init.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_cgroup_oom() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_cgroup_oom: {reason}");
+        return Ok(());
+    }
+    let Some(probe) = build_probe() else {
+        eprintln!("skipping live_cgroup_oom: seccomp-probe build unavailable");
+        return Ok(());
+    };
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let mut limits = minimal_limits();
+    limits.memory_bytes = 64 * 1024 * 1024;
+    let Some((sandbox_id, exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount(), probe_mount(&probe)],
+        vec![],
+        limits,
+        "live-oom",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    let report =
+        sandbox_exec_when_ready(&mut d, &sandbox_id, &probe_cmd("memhog"), &exec_cap).await?;
+    let clean_exit = report.has_exit_code && report.exit_code == 0;
+    assert!(
+        !clean_exit,
+        "memhog should be OOM-killed before exiting cleanly; report: {report:?}"
+    );
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+    Ok(())
+}
+
+/// wall-clock (AC5): a 3s-wall-time sandbox terminates with
+/// `WallClockExceeded`. Exercises the supervisor's wall-clock -> SIGTERM
+/// (entrypoint-handled) -> zombie-aware grace -> finalize path live.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_wall_clock_terminates() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_wall_clock_terminates: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 3_000;
+    let Some((sandbox_id, _exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount()],
+        vec![],
+        limits,
+        "live-wall",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // Past 3s wall-time + grace.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    assert!(
+        !summary.terminated_at.is_empty(),
+        "sandbox should be terminated after wall-clock; summary: {summary:?}"
+    );
+    assert_eq!(
+        summary.termination_reason, "wall_clock_exceeded",
+        "expected wall_clock_exceeded; got {:?}",
+        summary.termination_reason
+    );
+    Ok(())
+}
+
+// =============================================================================
+// Test C — live multi-user isolation (ownership opacity against a real
+// container). A second live IPC identity isn't obtainable from one test
+// process (auth is SO_PEERCRED uid -> user), so we reassign a live sandbox's
+// owner to a side-channel-seeded user B and assert A can no longer see it.
+// =============================================================================
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_multi_user_isolation() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_multi_user_isolation: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle = open_owner_lifecycle(&mut d).await?;
+    let Some((sandbox_id, _exec_cap)) = create_live(
+        &mut d,
+        &lifecycle,
+        vec![daemon_socket_mount()],
+        vec![],
+        minimal_limits(),
+        "live-iso",
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // Sanity: A (the owner) sees its own live sandbox.
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    assert_eq!(summary.id, sandbox_id);
+
+    // Side-channel: seed user B and reassign the live sandbox's owner to B.
+    {
+        let pool = open_side_pool(d.state_dir.path()).await?;
+        let user_b = seed_user_b(&pool).await?;
+        sqlx::query("UPDATE sandboxes SET owner_user = ? WHERE id = ?")
+            .bind(&user_b)
+            .bind(&sandbox_id)
+            .execute(&pool)
+            .await
+            .context("reassign owner_user")?;
+        pool.close().await;
+    }
+
+    // A can no longer see B's sandbox: get -> not_found, list excludes it.
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SandboxGet(proto::SandboxGetRequest {
+            sandbox_id: sandbox_id.clone(),
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::Error(e) => {
+            assert_eq!(e.code, "not_found", "A must not see B's sandbox; got {e:?}")
+        }
+        other => return Err(anyhow!("expected not_found, got {other:?}")),
+    }
+    let lid = d.req_id();
+    let list_body = round_trip(
+        &mut d.conn,
+        lid,
+        proto::client_frame::Body::SandboxList(proto::SandboxListRequest {
+            include_terminated: true,
+        }),
+    )
+    .await?;
+    let listed = expect_ok(list_body, |b| match b {
+        proto::server_frame::Body::SandboxList(r) => Some(r),
+        _ => None,
+    })?;
+    assert!(
+        !listed.sandboxes.iter().any(|s| s.id == sandbox_id),
+        "A's list leaked B's sandbox"
+    );
+
+    // Cleanup: reassign back to A and destroy (avoid leaking the container).
+    let owner_a = summary.owner_user.clone();
+    {
+        let pool = open_side_pool(d.state_dir.path()).await?;
+        sqlx::query("UPDATE sandboxes SET owner_user = ? WHERE id = ?")
+            .bind(&owner_a)
+            .bind(&sandbox_id)
+            .execute(&pool)
+            .await
+            .context("reassign owner back to A")?;
+        pool.close().await;
+    }
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
+    Ok(())
+}
+
+/// Open a second sqlx pool on the daemon's live DB (WAL allows a concurrent
+/// reader/writer). Mirrors the hermetic test's `open_side_pool`.
+async fn open_side_pool(state_dir: &Path) -> Result<Pool<Sqlite>> {
+    let opts = SqliteConnectOptions::new()
+        .filename(state_dir.join("state.db"))
+        .create_if_missing(false)
+        .foreign_keys(true);
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts)
+        .await
+        .context("open side-channel sqlx pool")
+}
+
+/// Seed an independent user B (+ auth_method + session) so a sandbox row can
+/// be reassigned to them (FKs must resolve). Returns user B's id.
+async fn seed_user_b(pool: &Pool<Sqlite>) -> Result<String> {
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let user_b = Uuid::new_v4().to_string();
+    let auth_b = Uuid::new_v4().to_string();
+    let session_b = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, ?, ?, 'active', ?, ?)",
+    )
+    .bind(&user_b)
+    .bind("user-b-live-iso")
+    .bind("User B (live iso)")
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?, ?, 'local_os', ?, ?)",
+    )
+    .bind(&auth_b)
+    .bind(&user_b)
+    .bind(r#"{"uid_or_sid":"99999998"}"#)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+            client_host, sandbox_id, opened_at, expires_at, closed_at, close_reason) \
+         VALUES (?, ?, ?, 'b-live', '0', 'test', NULL, ?, ?, NULL, NULL)",
+    )
+    .bind(&session_b)
+    .bind(&user_b)
+    .bind(&auth_b)
+    .bind(&now)
+    .bind("2999-01-01T00:00:00Z")
+    .execute(pool)
+    .await?;
+    Ok(user_b)
 }
