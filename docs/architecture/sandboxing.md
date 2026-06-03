@@ -177,8 +177,10 @@ control-channel-only listener above, which cannot carry an `OpenSession`.
 
 The full `create → exec → destroy` lifecycle against a live container is **not**
 part of 4.8: `create` needs cgroup access and `exec` needs a completed
-control-channel handshake, neither available unprivileged. It is deferred to
-milestone 4.9 / the privileged x86_64 devbox. 4.8's e2e
+control-channel handshake, neither available unprivileged. It landed in milestone
+4.9 — the daemon-tier live e2e (`sandbox_live_e2e.rs` on Linux,
+`sandbox_live_e2e_macos.rs` on macOS AVF) drives the whole lifecycle against a
+real container/VM through a real `proxd`. 4.8's own e2e
 (`crates/proxenos-daemon/tests/sandbox_e2e.rs`) covers the dispatch →
 capability → ownership → error layer hermetically, self-skipping the
 registry-dependent assertions on a host with no native backend.
@@ -195,3 +197,14 @@ registry-dependent assertions on a host with no native backend.
   bounding issue-authority once non-root principals can hold it is deferred to
   the v2/v3 delegation model
   ([`docs/future/0006-issuance-authority-bounding.md`](../future/0006-issuance-authority-bounding.md)).
+- **WASM (Wasmtime) backend + its docs (4.6).** The third sandbox backend is
+  forward-declared (`SandboxKindRequest::Wasm` → `FeatureUnsupported`, IPC tags
+  46–49 reserved) but deferred to v1.x — harnesses run in native containers/VMs,
+  so it has no v1.0 consumer. Its architecture + tool-author guides
+  (`docs/architecture/wasm.md`, `docs/user/wasm-tool-authors.md`, both named by
+  the 4.10 PRD) land with the backend rather than documenting a runtime that does
+  not exist yet.
+- **In-guest seccomp/landlock on AVF (defense-in-depth).** The macOS VM boundary +
+  RO mounts are the isolation today; whether to add an in-guest seccomp/landlock
+  layer behind the VM is a separate, deferred call
+  ([`docs/future/0011`](../future/0011-macos-security-probe-parity.md)).

@@ -73,7 +73,7 @@ proxenos/
 
 - **Rust 2024 edition**, MSRV `1.85` (the edition-2024 floor) or current stable, whichever is higher.
 - **Async runtime: `tokio`** with `full` features.
-- **No `unsafe`** in any crate except the small set that genuinely needs it: `proxenos-ipc` (peer credential checks), `proxenos-credentials` (memory zeroization), `proxenos-sandbox` (OCI spec construction, vsock, AVF bindings). Every `unsafe` block must be gated behind `#[deny(unsafe_op_in_unsafe_fn)]` and individually justified with comments.
+- **No `unsafe`** in any crate except the small set that genuinely needs it: `proxenos-ipc` (peer-credential checks), `proxenos-sandbox` (OCI-spec construction, vsock, AVF bindings), and `proxenos-agent-entrypoint` (the guest PID-1's raw libc syscalls — vsock, `mount`, `prctl`, landlock). Every `unsafe` block is individually justified with a `// SAFETY:` comment naming the invariant it upholds; `proxenos-ipc` additionally gates them behind `#![deny(unsafe_op_in_unsafe_fn)]`.
 - **Errors**: `thiserror` for typed errors in libraries, `anyhow` only in the binary entry point.
 - **Logging**: `tracing` + `tracing-subscriber`. Every span carries `task_id`, `session_id`, `user_id`, and `sandbox_id` where applicable.
 - **Serialization**: `serde` for JSON in the control plane, `prost` for protobuf over IPC.

@@ -57,7 +57,7 @@ The structural commitments:
 
 ## Cross-references
 
-- `proxenos-sandbox` crate (~10,279 LOC, native Linux + macOS AVF backends shipped)
+- `proxenos-sandbox` crate (~10,100 LOC, native Linux + macOS AVF backends shipped)
 - `crates/proxenos-sandbox/src/spec.rs` — `SandboxSpec`, `NetworkingMode`, `Mount`, `EnvValue`
 - `crates/proxenos-sandbox/src/backend/native_linux.rs` — libcontainer-driven Linux backend
 - `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` — Apple Virtualization Framework backend
