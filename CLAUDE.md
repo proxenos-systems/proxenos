@@ -176,9 +176,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Cgroup path: root daemon → cgroupfs `/proxenos/<sandbox_id>`; rootless daemon →
   systemd `user.slice:proxenos:<id>` scope (supervisor derives the fs path from
   `/proc/<pid>/cgroup` for `memory.events`). Root mounts the rootfs RO; rootless
-  relies on landlock alone (landlock-ABI-dependent: ≥6.2 for full parity). Both
-  modes work; the shipped-default posture (rootless-first vs root-first) is under
-  review — see the pending ADR `docs/decisions/0008`.
+  relies on landlock alone (landlock-ABI-dependent: ≥6.2 for full parity).
+  **Rootless is the default; root is the auto-detected fallback (ADR 0008).**
+  Degraded-host warn/ack + root-mode coverage are a pre-release step.
 - `TerminationReason` is observation-based, not exit-code-based; `exit_code = -1` is
   the documented sentinel.
 - `SandboxControlHello.nonce` is never persisted (in-memory `pending_nonces`).
@@ -273,9 +273,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and
   the architectural-validation ledger; `strong-isolation-{linux-microvm,windows}.md` —
   pre-ADR sketches for the Linux micro-VM tier and the phased Windows-native port.
-- `docs/decisions/0001–0007-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+- `docs/decisions/0001–0008-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
-  hardening).
+  hardening; rootless-by-default native-Linux backend).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`.
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte

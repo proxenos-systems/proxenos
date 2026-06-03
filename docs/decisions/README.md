@@ -34,6 +34,7 @@ When the same change touches all three, write the ADR first (decision + rational
 | [0005](./0005-defer-mesh-to-v2.md) | Defer mesh to v2 (v1 single-machine) | Accepted |
 | [0006](./0006-platform-with-sandboxed-harnesses.md) | Platform with sandboxed harnesses; agent-OS as continuous evolution | Accepted |
 | [0007](./0007-sandbox-session-authority-hardening.md) | Sandbox-session authority hardening: structural sandbox isolation | Accepted |
+| [0008](./0008-rootless-by-default.md) | Rootless-first native-Linux backend (root as explicit fallback) | Accepted |
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
 

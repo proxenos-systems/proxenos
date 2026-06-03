@@ -293,12 +293,14 @@ See also `docs/architecture/sandboxing.md`,
   `memory.events` OOM read) from `/proc/<init_pid>/cgroup` rather than assuming a
   fixed location — `cgroup_fs_path_for_pid`, which resolves to the familiar path
   for a root daemon. `with_systemd(host_uid != 0)` is persisted into container
-  state so create AND delete/kill select the same manager. The rootless path
-  works and is fully exercised by the test suite; the **production posture
-  (rootless-first vs root-first as the shipped default) is under active review** —
-  a dedicated ADR (`docs/decisions/0008`, pending) will settle the default plus the
-  minimum-kernel / systemd-availability fallback policy. Do not read either mode as
-  "the production one" until that lands.
+  state so create AND delete/kill select the same manager. **Rootless is the
+  default posture and root is the explicit, auto-detected fallback (ADR 0008).**
+  Mode selection is automatic from `host_uid`; the shipped deployment runs `proxd`
+  as a non-root user. Root stays first-class (same coverage, same invariants) as
+  the supported choice for hosts lacking `systemd --user` or the landlock-ABI
+  floor. The operator-facing mode/guarantee reporting + degraded-host
+  warn/ack/fallback behaviour is a pre-release step
+  (release-engineering-followups.md).
 - **A root daemon mounts the rootfs read-only; a rootless daemon relies on
   landlock.** `oci_spec::build_root(rootfs, host_uid == 0)` sets OCI
   `root.readonly` only for a root daemon. youki 0.6.0's root RO-remount drops the
@@ -312,9 +314,12 @@ See also `docs/architecture/sandboxing.md`,
   on a "read-only" rootfs file is NOT denied. A root daemon keeps BOTH layers
   (mount-RO is the kernel-VFS primitive; landlock is defence-in-depth); a rootless
   daemon's headline rootfs-RO is the landlock primitive alone, hence
-  landlock-ABI-dependent. Which mode is the shipped default — and whether rootless
-  mandates ≥ 6.2 or runs below it with a doctor-reported truncate residual — is the
-  subject of the pending rootless-first ADR (`docs/decisions/0008`).
+  landlock-ABI-dependent. Per ADR 0008 (rootless-default) the **baseline rootfs-RO
+  primitive is landlock**; rootless runs below kernel 6.2 with the truncate
+  residual surfaced (not hard-refused), and a host with no landlock at all falls
+  back to root or requires an explicit acknowledgement — never a silent unconfined
+  run (the entrypoint's `NotEnforced && !rootfs_is_read_only()` check enforces the
+  latter at runtime today; the operator-facing reporting is a pre-release step).
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
