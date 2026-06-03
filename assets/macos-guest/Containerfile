@@ -37,7 +37,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # auto-load vsock modules (the kernel is targeted at clouds like
 # EC2/Azure/GCP that don't use vsock); we need to modprobe vsock
 # + vmw_vsock_virtio_transport before `proxenos-agent-entrypoint`
-# can connect to the host. See `/sbin/proxenos-init` below.
+# can connect to the host, and `virtiofs` before it can mount the
+# host directory shares the AVF backend attaches. See
+# `/sbin/proxenos-init` below.
 #
 # `--no-install-recommends` keeps the recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.
@@ -53,6 +55,16 @@ RUN apt-get update \
 COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
 RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 
+# Pre-provisioned mount points for AVF virtio-fs binds + tmpfs scratch.
+# The rootdisk is mounted read-only, so the entrypoint cannot mkdir a
+# mount point at boot — but `mount` overlays an existing empty dir even
+# on a read-only rootfs, so bake the canonical ones here. v1 AVF mount
+# destinations must be one of these (arbitrary guest paths would need a
+# writable-root overlay, which would relax the read-only-rootfs posture
+# — deferred). Extend this set in lockstep with the spec mounts a
+# deployment relies on.
+RUN mkdir -p /workspace /scratch
+
 # Trampoline `init=` target: load vsock modules (which the cloud
 # kernel ships as .ko but doesn't auto-load), then `exec` the
 # real entrypoint. The kernel command line points at this script
@@ -64,9 +76,10 @@ RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 # the modprobe is a no-op rather than an error.
 RUN printf '%s\n' \
         '#!/bin/sh' \
-        '# Proxenos init trampoline: load vsock modules, then exec PID 1.' \
+        '# Proxenos init trampoline: load vsock + virtiofs modules, then exec PID 1.' \
         'modprobe -q vsock' \
         'modprobe -q vmw_vsock_virtio_transport' \
+        'modprobe -q virtiofs' \
         'exec /sbin/proxenos-agent-entrypoint "$@"' \
     > /sbin/proxenos-init \
  && chmod 0755 /sbin/proxenos-init

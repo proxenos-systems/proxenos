@@ -45,17 +45,20 @@ fn main() {
     // Shared rerun: the entrypoint sources affect both images, since
     // both archives bundle the same `proxenos-agent-entrypoint`
     // binary (cross-compiled to x86_64-musl for Linux, aarch64-musl
-    // for macOS).
-    let entrypoint_src = workspace_dir
+    // for macOS). Watch the whole `src/` directory (cargo scans it
+    // recursively) — `main.rs` is just a thin dispatcher and the real
+    // code lives in `linux.rs`, so watching only `main.rs` would miss
+    // edits to the guest-side logic (mounts, landlock, the control
+    // protocol) and silently ship a stale entrypoint in the image.
+    let entrypoint_src_dir = workspace_dir
         .join("crates")
         .join("proxenos-agent-entrypoint")
-        .join("src")
-        .join("main.rs");
+        .join("src");
     let entrypoint_manifest = workspace_dir
         .join("crates")
         .join("proxenos-agent-entrypoint")
         .join("Cargo.toml");
-    println!("cargo:rerun-if-changed={}", entrypoint_src.display());
+    println!("cargo:rerun-if-changed={}", entrypoint_src_dir.display());
     println!("cargo:rerun-if-changed={}", entrypoint_manifest.display());
 
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();

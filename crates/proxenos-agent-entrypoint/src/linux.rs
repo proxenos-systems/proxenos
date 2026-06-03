@@ -58,6 +58,15 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 pub fn run() {
+    // Realize the per-sandbox virtio-fs / tmpfs mounts the AVF backend
+    // declared on the kernel cmdline, BEFORE landlock (so a ruleset
+    // could constrain the mounted paths) and before any exec. No-op on
+    // the Linux container path. A mount failure aborts (exit 64) rather
+    // than serve a workload missing its workspace.
+    if let Err(e) = mount_shares_from_cmdline() {
+        eprintln!("proxenos-agent-entrypoint: mount setup failed: {e}");
+        std::process::exit(64);
+    }
     if let Err(e) = apply_landlock_from_env() {
         eprintln!("proxenos-agent-entrypoint: landlock setup failed: {e}");
         std::process::exit(64);
@@ -199,6 +208,119 @@ fn rootfs_is_read_only() -> bool {
             false
         }
     }
+}
+
+/// Mount the virtio-fs shares + tmpfs scratch declared on the kernel
+/// command line (AVF VM path only).
+///
+/// The macOS AVF backend has no libcontainer to apply the bind mounts
+/// an OCI spec would carry, so it emits the per-sandbox mount plan as
+/// kernel-cmdline tokens — `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`
+/// for virtio-fs binds and `proxenos.tmpfs.<i>=<guest>:<size_bytes>`
+/// for tmpfs scratch — which this realizes as PID 1, before any
+/// `ExecRequest`. The mount points are pre-provisioned empty dirs baked
+/// into the guest image (`/workspace`, `/scratch`), so `mount` overlays
+/// them even though the rootdisk is mounted read-only.
+///
+/// No-op on the Linux container path: libcontainer sets up that
+/// backend's mounts and the cmdline carries no `proxenos.mount.*`
+/// tokens (identity is env-based), so the `transport=vsock` gate
+/// returns early.
+fn mount_shares_from_cmdline() -> Result<(), String> {
+    let cmdline = read_proc_cmdline();
+    let toks = parse_cmdline(&cmdline);
+    // Only the AVF VM path carries mount tokens.
+    if toks.get("proxenos.transport").copied() != Some("vsock") {
+        return Ok(());
+    }
+
+    // virtio-fs binds: `proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`.
+    // `rsplit_once` peels `:<mode>` off the right so a guest path may
+    // itself contain ':' (the tag is a generated `proxenos_mount_<i>`
+    // with neither ':' nor whitespace). Sorted by index for a
+    // deterministic mount order.
+    let mut binds = prefixed_tokens(&toks, "proxenos.mount.");
+    binds.sort_by_key(|(i, _)| *i);
+    for (_, spec) in binds {
+        let (tag, rest) = spec
+            .split_once(':')
+            .ok_or_else(|| format!("malformed proxenos.mount token: {spec:?}"))?;
+        let (guest, mode) = rest
+            .rsplit_once(':')
+            .ok_or_else(|| format!("malformed proxenos.mount token: {spec:?}"))?;
+        let flags = match mode {
+            "ro" => libc::MS_RDONLY,
+            "rw" => 0,
+            other => return Err(format!("bad mount mode {other:?} in token {spec:?}")),
+        };
+        mount_one(tag, guest, "virtiofs", flags, None)?;
+    }
+
+    // tmpfs scratch: `proxenos.tmpfs.<i>=<guest>:<size_bytes>`.
+    let mut tmpfs = prefixed_tokens(&toks, "proxenos.tmpfs.");
+    tmpfs.sort_by_key(|(i, _)| *i);
+    for (_, spec) in tmpfs {
+        let (guest, size) = spec
+            .rsplit_once(':')
+            .ok_or_else(|| format!("malformed proxenos.tmpfs token: {spec:?}"))?;
+        let data = format!("size={size}");
+        mount_one("tmpfs", guest, "tmpfs", 0, Some(&data))?;
+    }
+    Ok(())
+}
+
+/// Collect cmdline tokens whose key is `<prefix><index>` into
+/// `(index, value)` pairs (unparseable indices skipped).
+fn prefixed_tokens<'a>(toks: &HashMap<&'a str, &'a str>, prefix: &str) -> Vec<(u32, &'a str)> {
+    toks.iter()
+        .filter_map(|(k, v)| {
+            k.strip_prefix(prefix)
+                .and_then(|n| n.parse::<u32>().ok())
+                .map(|i| (i, *v))
+        })
+        .collect()
+}
+
+/// Thin wrapper over `mount(2)`. `data` is the comma-separated options
+/// string (e.g. `size=...` for tmpfs) or `None`.
+fn mount_one(
+    source: &str,
+    target: &str,
+    fstype: &str,
+    flags: libc::c_ulong,
+    data: Option<&str>,
+) -> Result<(), String> {
+    use std::ffi::CString;
+    let c_source = CString::new(source).map_err(|e| format!("mount source {source:?}: {e}"))?;
+    let c_target = CString::new(target).map_err(|e| format!("mount target {target:?}: {e}"))?;
+    let c_fstype = CString::new(fstype).map_err(|e| format!("mount fstype {fstype:?}: {e}"))?;
+    let c_data = data
+        .map(CString::new)
+        .transpose()
+        .map_err(|e| format!("mount data: {e}"))?;
+    let data_ptr = c_data
+        .as_ref()
+        .map_or(std::ptr::null(), |c| c.as_ptr() as *const libc::c_void);
+    // SAFETY: all four type/path pointers are valid NUL-terminated
+    // CStrings (or NULL for `data`); `mount(2)` only reads them and
+    // returns -1 + errno on failure. As the guest VM's PID 1 we hold
+    // CAP_SYS_ADMIN, so the mount is permitted.
+    let rc = unsafe {
+        libc::mount(
+            c_source.as_ptr(),
+            c_target.as_ptr(),
+            c_fstype.as_ptr(),
+            flags,
+            data_ptr,
+        )
+    };
+    if rc != 0 {
+        return Err(format!(
+            "mount {source:?} -> {target:?} (type {fstype}): {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
 }
 
 fn run_daemon() -> ! {

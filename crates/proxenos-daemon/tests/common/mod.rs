@@ -528,6 +528,15 @@ pub fn daemon_socket_mount() -> sbx::MountProto {
     }
 }
 
+pub fn tmpfs_mount(guest: &str, size_bytes: u64) -> sbx::MountProto {
+    sbx::MountProto {
+        mount: Some(sbx::mount_proto::Mount::Tmpfs(sbx::TmpfsMountProto {
+            guest: guest.into(),
+            size_bytes,
+        })),
+    }
+}
+
 /// A long-lived native sandbox spec: a read-only workspace bind mount, the
 /// daemon-socket mount (so the entrypoint can park and serve exec), and a
 /// credential env var resolved post-handshake.
