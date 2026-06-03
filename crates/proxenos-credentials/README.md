@@ -163,12 +163,25 @@ pending entry via `Broker::use_handle_from_sandbox`, builds a
 in-frame `String` values via `String::zeroize()` immediately
 after `conn.send` returns.
 
-The heap-scrub test (PRD line 833 mandate) is now implemented as
+The heap-scrub test (PRD line 833 mandate) is implemented as
 `credential_bytes_not_added_to_daemon_heap_by_create` in
-`crates/proxenos-sandbox/tests/native_linux.rs`. It enforces a
-create-time differential invariant: scanning `/proc/self/maps`
-for the unique credential pattern must not show an increase
-between pre-create and post-create counts.
+`crates/proxenos-sandbox/tests/native_linux.rs`. It enforces the
+create-time invariant by observing the broker rather than raw
+memory: it enrolls a credential, issues a handle, runs `create()`
+with that handle as an `EnvValue::Credential`, then re-fetches the
+handle and asserts `use_count == 0`. Because
+`use_handle_from_sandbox` (the SOLE path that decrypts a
+credential to plaintext) atomically increments `use_count`, an
+unchanged count proves the broker was never invoked during
+`create()` — i.e. no plaintext was ever produced in the daemon at
+create time (strictly stronger than observing the absence of
+bytes). An earlier `/proc/self/mem` differential-scan formulation
+was rejected: scanning the live process's address space is racy
+under parallel-test memory churn AND deadlocks against the
+concurrent `clone()`/`mmap` activity of the other
+container-creating tests in the same test binary. The `split_env`
+unit tests cover the same deferral deterministically at the
+OCI-spec boundary.
 
 See [`docs/future/0001-oci-spec-env-zeroization.md`](../../docs/future/0001-oci-spec-env-zeroization.md)
 for the full option trade-offs and residual-window

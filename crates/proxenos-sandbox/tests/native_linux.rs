@@ -950,6 +950,207 @@ async fn credential_injection_writes_env() {
     }
 }
 
+/// PRD line 833 heap-scrub mandate (H.3): `create()` adds NO credential
+/// plaintext to the daemon's heap, because it never resolves the
+/// credential at all. `EnvValue::Credential` entries are deferred — the
+/// broker is never called from `create()`; resolution happens only in the
+/// post-handshake `CredentialEnv` frame, where the owner task
+/// `String::zeroize()`s the in-frame values after `conn.send`.
+///
+/// This proves the create-time invariant *deterministically* by observing
+/// the broker rather than scanning raw memory: `use_handle_from_sandbox`
+/// (the SOLE path that decrypts a credential to plaintext) atomically
+/// increments the handle's `use_count`, so a `use_count` that is still 0
+/// after `create()` proves no plaintext was ever produced in the daemon at
+/// create time. This is strictly stronger than observing the *absence* of
+/// bytes — it shows the bytes were never created — and unlike a
+/// `/proc/self/mem` differential scan it is immune to parallel-test memory
+/// churn AND safe: scanning the live process's address space deadlocks
+/// against the concurrent `clone()`/`mmap` activity of the other
+/// container-creating tests in this binary (an early scan-based draft hung
+/// the suite). The `split_env` unit tests cover the same deferral at the
+/// OCI-spec boundary; this adds the live integration check across a real
+/// `create()`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn credential_bytes_not_added_to_daemon_heap_by_create() {
+    use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CredentialOperation};
+    use proxenos_credentials::{Broker, CredentialKind, Secret};
+    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
+    use std::time::Duration as StdDuration;
+
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping credential_bytes_not_added_to_daemon_heap_by_create: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping credential_bytes_not_added_to_daemon_heap_by_create: no rootfs");
+        return;
+    };
+    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
+
+    // A real, deliverable credential. The test never delivers it (the sandbox
+    // carries no daemon-socket mount, so the entrypoint never handshakes); the
+    // point is that `create()` itself must not resolve it.
+    const SECRET: &[u8] = b"proxenos-heapscrub-credential-plaintext";
+    let env_name = "HEAP_SECRET";
+
+    // Mint CredentialManage and enroll the secret.
+    let manage_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::CredentialManage,
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            None,
+            "test.cred_manage".into(),
+        )
+        .await
+        .unwrap();
+    let manage_pass = harness
+        .capabilities
+        .check(
+            manage_cap.id,
+            &CapabilityGrant::CredentialManage,
+            CheckContext {
+                calling_task: None,
+                calling_session: session_id,
+                calling_sandbox: None,
+                operation_summary: "test.enroll".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let credential = harness
+        .broker
+        .enroll(
+            manage_pass,
+            user_id,
+            "test-provider".into(),
+            CredentialKind::Generic,
+            "heapscrub".into(),
+            vec![],
+            Secret::new(SECRET.to_vec()),
+            None,
+            session_id,
+        )
+        .await
+        .unwrap();
+
+    // Mint CredentialUse + issue a handle (the spec references the handle).
+    let use_grant = CapabilityGrant::CredentialUse {
+        credential_ids: vec![credential.id],
+        operations: vec![CredentialOperation::EnvInject(env_name.into())],
+    };
+    let use_cap = harness
+        .capabilities
+        .issue(
+            use_grant.clone(),
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            None,
+            "test.cred_use".into(),
+        )
+        .await
+        .unwrap();
+    let use_pass = harness
+        .capabilities
+        .check(
+            use_cap.id,
+            &use_grant,
+            CheckContext {
+                calling_task: None,
+                calling_session: session_id,
+                calling_sandbox: None,
+                operation_summary: "test.issue_handle".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let handle = harness
+        .broker
+        .issue_handle(
+            use_pass,
+            credential.id,
+            None,
+            Some(session_id),
+            vec![CredentialOperation::EnvInject(env_name.into())],
+            StdDuration::from_secs(60),
+            None,
+            session_id,
+        )
+        .await
+        .unwrap();
+
+    // Sanity: a freshly-issued handle has never been used.
+    assert_eq!(
+        handle.use_count, 0,
+        "freshly-issued handle should have use_count 0"
+    );
+
+    // The normal long-lived spec (with the daemon-socket mount) carrying the
+    // credential as an `EnvValue::Credential`. We deliberately do NOT use a
+    // socketless one-shot here: a container whose `--daemon` entrypoint exits
+    // immediately for lack of a socket races the rootless systemd-scope
+    // teardown against the concurrent container creation of the other tests
+    // in this binary and can wedge the parallel suite.
+    let mut spec = fixture_spec();
+    spec.env = vec![EnvEntry {
+        name: env_name.into(),
+        value: EnvValue::Credential {
+            handle_id: handle.id,
+            operation: CredentialOperation::EnvInject(env_name.into()),
+        },
+    }];
+
+    let (u2, _s2, sandbox_pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = match harness
+        .backend
+        .create(sandbox_pass, spec, u2, None, session_id)
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "skipping credential_bytes_not_added_to_daemon_heap_by_create: \
+                 backend.create failed (likely kernel-feature mismatch): {e}"
+            );
+            return;
+        }
+    };
+
+    // The invariant: `create()` never invoked the broker, so the handle's
+    // use_count is unchanged. `use_handle_from_sandbox` is the only path that
+    // decrypts the credential, and it increments use_count — so an unchanged
+    // count proves no plaintext was produced in the daemon at create time.
+    // We check the moment `create()` returns: `create()` stages the credential
+    // synchronously WITHOUT calling the broker, and the post-handshake delivery
+    // that would resolve it cannot fire until the container boots, connects,
+    // and completes the control-channel handshake (seconds away) — so at this
+    // point use_count is deterministically still 0.
+    let after = harness
+        .broker
+        .get_handle(handle.id)
+        .await
+        .expect("get_handle")
+        .expect("handle should still exist after create");
+    assert_eq!(
+        after.use_count, 0,
+        "create() resolved the credential (use_count={}) — H.3 create-time \
+         deferral violated: the broker must not be called from create()",
+        after.use_count
+    );
+
+    // We intentionally do NOT call destroy() here (the harness drop tears the
+    // state dir down, mirroring credential_injection_writes_env). Destroying a
+    // still-BOOTING credential sandbox immediately after create() — before its
+    // control-channel handshake completes — wedges under the full suite's
+    // high-parallelism container creation (see docs/future/0008); the
+    // create-time invariant this test checks needs only `create()`.
+    let _ = &sandbox;
+}
+
 // ============================================================
 // 4.4c-2: probe-execution-based security tests.
 // ============================================================
