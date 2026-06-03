@@ -28,3 +28,19 @@ links here rather than carrying the detail inline.
   commit, and add a CI lane on PRs touching `proxenos-credentials`. The
   compile_fail doctests stay as the primary defense; semver-checks is the
   belt-and-suspenders.
+- **Rootless-by-default operationalization (ADR 0008)**: 4.9 made the native-Linux
+  backend run rootless and ADR 0008 made rootless the default posture (root = the
+  auto-detected fallback). The runtime already does the right thing — auto-detect
+  on `host_uid`, and the entrypoint fail-closes when landlock can't engage on a
+  writable rootfs. Deferred to pre-release: (1) daemon-startup + `proxenos-doctor`
+  **mode/guarantee reporting** and the per-scenario warn/ack/fallback behaviour for
+  degraded hosts (rootless on kernel 5.19–6.1 → surface the rootfs-RO truncate
+  residual; no landlock or no `systemd --user` → fall back to root or require an
+  explicit operator acknowledgement, never a silent unconfined run); (2) a
+  **privilege audit** confirming nothing in the shipped shape needs root beyond the
+  optional mount-RO layer; (3) **root-mode coverage** on a privileged CI lane
+  (root's absolute cgroupfs path + `MS_RDONLY` rootfs are currently only exercised
+  by the same `native_linux` suite run rootless on the devbox); (4) the
+  **packaging / systemd-unit** change that runs `proxd` as a non-root user by
+  default, plus deployment docs for the root fallback. See
+  `docs/decisions/0008-rootless-by-default.md`.
