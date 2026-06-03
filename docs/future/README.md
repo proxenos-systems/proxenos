@@ -19,6 +19,9 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0005 | `rootless-linux-cgroups` | Minor | Not blocking any release (prod `proxd` runs privileged); dev/test ergonomics. Proper fix (rootless → systemd user-slice) is its own milestone |
 | 0006 | `issuance-authority-bounding` | Minor | Not blocking v1 (ADR 0007 D1 closes the reachable escalation; only the host owner=root holds `CapabilityIssue`). Load-bearing once v2/v3 non-root principals can hold issue authority |
 | 0007 | `landlock-abi-ratchet` | Optimization | Not blocking any release; pure defense-in-depth (Landlock is already integrated at ABI V2). Bundle with the next guest-image/kernel bump |
+| 0008 | `destroy-during-boot-credential-sandbox-hang` | Minor | Not blocking; test-only (rootless, high parallelism). Production destroys *ready* sandboxes, which works. Mitigated in tests by not destroying a still-booting credential sandbox |
+| 0009 | `rootless-concurrent-scope-creation-wedge` | Minor | Not blocking; dev-host test reliability only (CI tests self-skip on unprivileged). Mitigated: the live suites serialize container creation |
+| 0010 | `youki-socket-bind-mount-egress` | Moderate | `DnsAllowList` egress non-functional on youki 0.6.0 (cannot bind-mount a socket); `None`/`DaemonOnly` sandboxes unaffected. Fix when the egress path is implemented for real |
 
 ## When to add a note here
 

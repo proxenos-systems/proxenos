@@ -1,4 +1,4 @@
-# Future 0007 — youki 0.6.0 cannot bind-mount a socket file (egress path)
+# Future 0010 — youki 0.6.0 cannot bind-mount a socket file (egress path)
 
 > **Status:** Open.
 > **Severity:** Moderate. The `DnsAllowList` egress path (v1.0/phase-3 N.4)
