@@ -47,6 +47,22 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
+/// `cargo test` runs test fns in parallel by default, but each create-dependent
+/// test here spawns a REAL container, and the rootless systemd-user manager
+/// cannot reliably handle many concurrent transient-scope creations over dbus:
+/// at `--test-threads=4` the suite wedged ~1-in-6 (the exec tests hang), and
+/// only `--test-threads=1` was wedge-free. The wedge is inherent to CONCURRENT
+/// scope creation, so we serialize the integration tests through a process-wide
+/// async mutex — container creation never overlaps, making `cargo test` (any
+/// `--test-threads`) reliable. `tokio`'s `Mutex` does NOT poison on panic, so a
+/// failing test still releases it. See docs/future/0009.
+static SERIAL: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().await
+}
+
 /// Returns `Some(reason)` when the current environment cannot run
 /// libcontainer-based sandboxes; the caller skips the test.
 fn should_skip() -> Option<&'static str> {
@@ -337,6 +353,7 @@ fn dns_policy() -> NetworkPolicy {
 /// unregisters up front.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn egress_policy_registered_on_create_unregistered_on_destroy() {
+    let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
         eprintln!("skipping egress_policy_registered_on_create_unregistered_on_destroy: {reason}");
         return;
@@ -392,6 +409,7 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_destroy_round_trip() {
+    let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
         eprintln!("skipping create_destroy_round_trip: {reason}");
         return;
@@ -496,6 +514,7 @@ where
 /// because no handshake ever installs a `LiveControlChannel`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exec_in_echo_hello() {
+    let _serial = serial_guard().await;
     use proxenos_sandbox::ExecCommand;
     if let Some(reason) = should_skip() {
         eprintln!("skipping exec_in_echo_hello: {reason}");
@@ -560,6 +579,7 @@ async fn exec_in_echo_hello() {
 /// + assert audit row. Same skip semantics as exec_in_echo_hello.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn signal_sent_audited() {
+    let _serial = serial_guard().await;
     use proxenos_sandbox::Signal;
     if let Some(reason) = should_skip() {
         eprintln!("skipping signal_sent_audited: {reason}");
@@ -750,6 +770,7 @@ async fn orphan_reason(audit: &Arc<dyn AuditLog>, id: SandboxId) -> Option<Strin
 /// with audit reason `pid_dead`.
 #[tokio::test(flavor = "multi_thread")]
 async fn reconcile_orphans_dead_pid_as_pid_dead() {
+    let _serial = serial_guard().await;
     let fx = reconcile_fixture().await;
     // i32::MAX is above any realistic /proc/sys/kernel/pid_max ceiling
     // (default 4_194_304 ≈ 2^22; i32::MAX ≈ 2^31), so /proc/<i32::MAX>
@@ -780,6 +801,7 @@ async fn reconcile_orphans_dead_pid_as_pid_dead() {
 /// itself — is never signalled.
 #[tokio::test(flavor = "multi_thread")]
 async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
+    let _serial = serial_guard().await;
     let fx = reconcile_fixture().await;
     let my_pid = std::process::id() as i32;
     let id = insert_active_sandbox(&fx, Some(my_pid.to_string())).await;
@@ -813,6 +835,7 @@ async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
 /// happy-path shape of the `EnvValue::Credential` resolution flow.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn credential_injection_writes_env() {
+    let _serial = serial_guard().await;
     use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CredentialOperation};
     use proxenos_credentials::{Broker, CredentialKind, Secret};
     use proxenos_sandbox::spec::{EnvEntry, EnvValue};
@@ -973,6 +996,7 @@ async fn credential_injection_writes_env() {
 /// `create()`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn credential_bytes_not_added_to_daemon_heap_by_create() {
+    let _serial = serial_guard().await;
     use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CredentialOperation};
     use proxenos_credentials::{Broker, CredentialKind, Secret};
     use proxenos_sandbox::spec::{EnvEntry, EnvValue};
@@ -1089,13 +1113,19 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
         "freshly-issued handle should have use_count 0"
     );
 
-    // The normal long-lived spec (with the daemon-socket mount) carrying the
-    // credential as an `EnvValue::Credential`. We deliberately do NOT use a
-    // socketless one-shot here: a container whose `--daemon` entrypoint exits
-    // immediately for lack of a socket races the rootless systemd-scope
-    // teardown against the concurrent container creation of the other tests
-    // in this binary and can wedge the parallel suite.
+    // A spec carrying the credential as an `EnvValue::Credential`, but with NO
+    // daemon-socket mount. With no control channel the entrypoint never
+    // handshakes, so the post-handshake `CredentialEnv` delivery can NEVER fire
+    // — `create()` is the only thing that could resolve the credential, making
+    // the `use_count == 0` assertion below deterministic. (A socketed spec would
+    // race: delivery resolves the credential and bumps use_count, and on a warm
+    // host that can beat the `get_handle` check below.) The socketless
+    // container's `--daemon` entrypoint exits immediately for lack of a socket;
+    // that is safe here because the file-wide `serial_guard` serializes
+    // container creation, so this never overlaps another test's create (the
+    // overlap is what wedged the rootless systemd-scope path — docs/future/0009).
     let mut spec = fixture_spec();
+    spec.mounts = vec![];
     spec.env = vec![EnvEntry {
         name: env_name.into(),
         value: EnvValue::Credential {
@@ -1124,11 +1154,8 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
     // use_count is unchanged. `use_handle_from_sandbox` is the only path that
     // decrypts the credential, and it increments use_count — so an unchanged
     // count proves no plaintext was produced in the daemon at create time.
-    // We check the moment `create()` returns: `create()` stages the credential
-    // synchronously WITHOUT calling the broker, and the post-handshake delivery
-    // that would resolve it cannot fire until the container boots, connects,
-    // and completes the control-channel handshake (seconds away) — so at this
-    // point use_count is deterministically still 0.
+    // With the socketless spec above there is no handshake and thus no
+    // post-handshake delivery, so use_count is 0 regardless of timing.
     let after = harness
         .broker
         .get_handle(handle.id)
@@ -1143,10 +1170,8 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
     );
 
     // We intentionally do NOT call destroy() here (the harness drop tears the
-    // state dir down, mirroring credential_injection_writes_env). Destroying a
-    // still-BOOTING credential sandbox immediately after create() — before its
-    // control-channel handshake completes — wedges under the full suite's
-    // high-parallelism container creation (see docs/future/0008); the
+    // state dir down, mirroring credential_injection_writes_env): destroying a
+    // still-booting credential sandbox can wedge (docs/future/0008), and the
     // create-time invariant this test checks needs only `create()`.
     let _ = &sandbox;
 }
@@ -1270,6 +1295,7 @@ async fn exec_probe(
 /// Probe exits 0 when EPERM is observed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seccomp_blocks_keyctl() {
+    let _serial = serial_guard().await;
     let Some(report) = exec_probe("keyctl", |_spec| {}).await else {
         return;
     };
@@ -1287,6 +1313,7 @@ async fn seccomp_blocks_keyctl() {
 /// for landlock V2 (<5.19).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_write() {
+    let _serial = serial_guard().await;
     use proxenos_sandbox::backend::kernel_features::KernelFeatures;
     let kf = KernelFeatures::probe();
     if !kf.landlock_v2 {
@@ -1313,6 +1340,7 @@ async fn landlock_blocks_etc_write() {
 /// see invariants.md, rootless RO).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn landlock_blocks_etc_truncate() {
+    let _serial = serial_guard().await;
     if !kernel_at_least(6, 2) {
         eprintln!("skipping landlock_blocks_etc_truncate: kernel < 6.2 (no landlock TRUNCATE)");
         return;
@@ -1361,6 +1389,7 @@ fn kernel_at_least(want_major: u32, want_minor: u32) -> bool {
 /// depends on the entrypoint's reaping path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn memory_limit_terminates() {
+    let _serial = serial_guard().await;
     let Some(report) = exec_probe("memhog", |spec| {
         spec.limits.memory_bytes = 64 * 1024 * 1024;
     })
@@ -1393,6 +1422,7 @@ async fn memory_limit_terminates() {
 /// or `thread::park()` would crash before the wall-clock fires.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wall_clock_terminates() {
+    let _serial = serial_guard().await;
     if let Some(reason) = should_skip() {
         eprintln!("skipping wall_clock_terminates: {reason}");
         return;
