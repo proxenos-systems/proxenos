@@ -183,7 +183,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `daemon_restart` / `backend_unreachable`.
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
-  `=0.6.0` and `arcbox-vz` pinned `=0.1.6` (each bump is a security review).
+  `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
+  via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs
+  off-queue; temporary, dropped on the fixed upstream release) — each is a security
+  review.
 - Vsock port 52000 is the sole macOS daemon↔sandbox path (extend control frames, not
   ports).
 - macOS `backend_handle` = `vm_<cid>`; cmdline token `proxenos.transport=vsock`; AVF

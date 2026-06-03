@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# third_party/arcbox-vz is a vendored, locally-patched copy of arcbox-vz
+# 0.1.6 wired in via [patch.crates-io] at the end of this file. Exclude it
+# from the workspace so the acceptance gate (clippy -D warnings, test, doc)
+# never lints third-party code. See third_party/arcbox-vz-queue-affinity.patch.
+exclude = ["third_party/arcbox-vz"]
 
 [workspace.package]
 # Per CLAUDE.md "Versioning conventions": the workspace version
@@ -103,6 +108,20 @@ vsock = "0.5"
 # `LinuxBootLoader` API, socket-device construction, or the
 # `VirtualMachineState` enum. Treat each bump as a security-
 # sensitive review — same discipline as libcontainer above.
+#
+# INTERIM VENDORED PATCH: 0.1.6 has a dispatch-queue-affinity bug —
+# `VirtualMachine::stop()` runs an un-dispatched `can_stop()` guard, so
+# calling stop() off the VM's dispatch queue (e.g. from a tokio worker)
+# trips `dispatch_assert_queue` → SIGTRAP at sandbox teardown. Fixed by
+# vendoring the source under `third_party/arcbox-vz` (the four `can_*`
+# getters wrapped in `self.queue.sync`) via the `[patch.crates-io]` stanza
+# at the end of this file. TEMPORARY — drop the vendor and bump to the fixed
+# upstream release once it ships. Upstream master has diverged from 0.1.6
+# (`request_stop` removed in #133), so expect a later/breaking version, not a
+# 0.1.7 patch; proxenos calls only `vm.{start,stop,state}` (not `request_stop`),
+# so #133 doesn't touch our call sites and the eventual bump stays a normal,
+# reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
+# diff + rationale.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
@@ -115,3 +134,12 @@ proxenos-capabilities = { path = "crates/proxenos-capabilities" }
 proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
+
+# Interim vendored fix for the arcbox-vz 0.1.6 dispatch-queue-affinity bug
+# (sandbox-teardown SIGTRAP) — see the dep comment above and
+# third_party/arcbox-vz-queue-affinity.patch. The vendored crate keeps
+# version 0.1.6, so the `=0.1.6` requirement above is satisfied by the
+# patched source. Remove this stanza when bumping to a fixed upstream
+# release (see the dep comment above re: upstream divergence from 0.1.6).
+[patch.crates-io]
+arcbox-vz = { path = "third_party/arcbox-vz" }

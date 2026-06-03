@@ -75,6 +75,12 @@ use uuid::Uuid;
 /// `arcbox_vz::VirtualMachine` asserts `unsafe impl Send` on the
 /// struct: the framework's internal dispatch queue serializes
 /// all VM operations regardless of which OS thread invokes them.
+/// (That "every VM op dispatches onto the queue" guarantee holds
+/// only with the vendored arcbox-vz patch — upstream 0.1.6's
+/// `can_*` getters message the ObjC selector un-dispatched, which
+/// made `vm.stop()` SIGTRAP when polled off-queue here. See
+/// `third_party/arcbox-vz-queue-affinity.patch` and the
+/// `[patch.crates-io]` stanza in the workspace `Cargo.toml`.)
 /// However, the async-fn-generated state machine for `vm.start()`
 /// / `vm.stop()` captures a local `*mut AnyObject` (a copy of
 /// `self.inner`), and Rust's compiler does not infer `Send`
