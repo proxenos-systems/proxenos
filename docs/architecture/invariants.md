@@ -428,6 +428,30 @@ See also `docs/architecture/sandboxing.md`,
   value other than `vsock` is reserved for future use and causes the entrypoint to
   error at startup. New transports extend the token's enum domain rather than
   introducing implicit-fallback inference.
+- **On macOS AVF, spec mounts become virtio-fs shares + a guest tmpfs;
+  `DaemonSocket` is skipped.** `NativeMacOsVmBackend::create` translates each
+  `Mount::Bind` into a per-share `VirtioFileSystemDeviceConfiguration` (tag
+  `proxenos_mount_<i>`, the `SharedDirectory` created `read_only` for RO binds,
+  added in `build_vm_config`) and emits the mount plan on the kernel cmdline
+  (`proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`,
+  `proxenos.tmpfs.<i>=<guest>:<size_bytes>`); the guest entrypoint's
+  `mount_shares_from_cmdline` mounts each at boot as PID 1, before any exec.
+  `Mount::DaemonSocket` is intentionally NOT honored on AVF — the guest reaches
+  the daemon over vsock and the shared host socket is never bind-mounted into a
+  sandbox (ADR 0007 D1). AVF mount destinations must be pre-provisioned guest
+  mount points (`/workspace`, `/scratch` baked into the image): the rootdisk is
+  read-only, so the entrypoint cannot mkdir mount points at boot, but `mount`
+  overlays an existing empty dir on a RO rootfs (arbitrary guest paths would need
+  a writable-root overlay — deferred). RO enforcement on AVF is `EROFS` at the
+  mount/device layer (RO rootdisk + RO virtio-fs share), NOT in-guest landlock or
+  seccomp: landlock is redundant behind the RO mounts (and `compute_paths` keeps
+  `/` readable, so it adds no read confinement) and no libcontainer applies a
+  seccomp profile in the AVF path — the VM boundary is the isolation. In-guest
+  seccomp/landlock as defense-in-depth on AVF is a separate, deferred decision
+  (`docs/future/0011`). The same `proxenos-agent-entrypoint` runs on both
+  backends, so `mount_shares_from_cmdline` is gated on `proxenos.transport=vsock`
+  and is a strict no-op on the Linux container path (which carries no mount
+  tokens).
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
   `arcbox-vz` + AVF's Linux boot-loader path are practical only on arm64 macOS; the
   `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only

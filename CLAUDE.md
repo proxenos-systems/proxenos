@@ -198,6 +198,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   ports).
 - macOS `backend_handle` = `vm_<cid>`; cmdline token `proxenos.transport=vsock`; AVF
   requires Apple Silicon; the embedded guest image is SHA-256-validated at unpack.
+- On AVF, spec mounts → virtio-fs shares (`Bind`) + guest tmpfs (`Tmpfs`) via cmdline
+  tokens + `mount_shares_from_cmdline`; `DaemonSocket` is skipped (vsock-only, ADR-0007);
+  mount dests must be pre-baked guest mountpoints; RO is enforced by `EROFS` (RO rootdisk
+  + RO virtio-fs share), NOT in-guest landlock/seccomp (deliberately absent — VM boundary
+  is the isolation; in-guest defense-in-depth is a deferred decision, `docs/future/0011`).
 
 ### Build, image & versioning
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by

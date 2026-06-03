@@ -25,6 +25,41 @@ composed behind the [`SandboxRegistry`](capabilities.md) trait
 The two native backends are `cfg`-mutually-exclusive; the registry holds the
 single host-OS backend behind a per-target type alias.
 
+### Filesystem mounts
+
+The spec's three `Mount` kinds (`Bind{readonly}`, `Tmpfs`, `DaemonSocket`) are
+realized per-backend:
+
+- **Linux** — `libcontainer` applies them as OCI mounts (a bind, RO via the `ro`
+  option; a tmpfs; or the daemon-socket directory bind). The backend also emits
+  `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's landlock pass confines the
+  rootless container's writable rootfs to the declared paths.
+- **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
+  `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
+  directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
+  The per-sandbox mount plan rides the kernel cmdline
+  (`proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`, `proxenos.tmpfs.<i>=<guest>:<size>`)
+  and the guest entrypoint (`mount_shares_from_cmdline`) mounts each at boot, as
+  PID 1, before any exec. `DaemonSocket` is **skipped** — the guest reaches the
+  daemon over vsock, and the shared host socket is never bind-mounted into a
+  sandbox (the structural-closure rule below). Mount destinations must be
+  pre-provisioned mount points in the guest image (`/workspace`, `/scratch`): the
+  rootdisk is read-only, so the entrypoint cannot create mount points at boot, but
+  `mount` overlays an existing empty dir even on a RO rootfs. Arbitrary guest
+  paths would need a writable-root overlay (which would relax the RO-rootfs
+  posture) — deferred.
+
+**AVF enforces read-only at the mount/device layer, not in-guest.** A write to
+the RO rootdisk or a RO virtio-fs share is denied with `EROFS`, where the Linux
+backend's landlock denies with `EACCES`. The AVF guest deliberately applies
+**neither landlock nor seccomp**: landlock would be redundant (every write-denial
+surface is already RO at a lower layer, and the RO path list keeps `/` readable,
+so it adds no read confinement) and there is no libcontainer to apply a seccomp
+profile. On AVF the hardware VM boundary + the RO rootdisk + RO virtio-fs shares
+are the isolation; in-guest seccomp/landlock as defense-in-depth on top of the VM
+remain a separate, deferred decision
+([future/0011](../future/0011-macos-security-probe-parity.md)).
+
 ## The daemon socket is the harness's only outbound surface
 
 Per [Amendment 06](amendments/06-platform-with-sandboxed-harnesses.md), a
