@@ -18,9 +18,10 @@ material. The docs tree was reorganized in v1-prelim-docs-update
   - `05-capability-framework-as-foundation.md`
   - `06-platform-with-sandboxed-harnesses.md`
 - [`docs/decisions/`](decisions/) — Architectural Decision Records
-  (ADR-0001 through ADR-0006). Rust as the language, no local TCP
+  (ADR-0001 through ADR-0009). Rust as the language, no local TCP
   boundary, inference backend selection, v1 product pivot, defer
-  mesh to v2, platform with sandboxed harnesses.
+  mesh to v2, platform with sandboxed harnesses, sandbox-session
+  authority hardening, rootless-by-default, and AGPL open-core + CLA.
 
 ## Subsystem deep-dives
 
@@ -34,6 +35,20 @@ material. The docs tree was reorganized in v1-prelim-docs-update
   — credential broker, secret hygiene rules, handle lifecycle,
   backend-first ordering, reconciliation, audit attribution, v2
   evolution paths.
+
+## Licensing & governance
+
+- [`docs/architecture/licensing-and-contribution.md`](architecture/licensing-and-contribution.md)
+  — open-core / AGPL-3.0-only boundary, the ownership + mere-aggregation
+  shields, the commercial dual-license, the CLA (HA-CAA), and the
+  cross-repo no-contamination rules.
+- [`docs/decisions/0009-agpl-open-core-and-cla.md`](decisions/0009-agpl-open-core-and-cla.md)
+  — the relicensing decision (FSL → AGPL open core) and its alternatives.
+- Root: [`LICENSE`](../LICENSE) (AGPL-3.0-only),
+  [`COMMERCIAL-LICENSE.md`](../COMMERCIAL-LICENSE.md),
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md),
+  [`CLA-individual.md`](../CLA-individual.md) /
+  [`CLA-entity.md`](../CLA-entity.md), [`NOTICE`](../NOTICE).
 
 ## Substrate phase PRDs (foundation)
 

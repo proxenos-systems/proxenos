@@ -33,8 +33,9 @@ and PRD deviations with rationale); this snapshot stays high-level on purpose.
 
 ## Release-engineering follow-ups (pre-1.0)
 
-Three deliberate 0.0.x compromises (memory-backend gating, macOS code-sign
-detection, `cargo-semver-checks` baseline) must be revisited before a tagged
+Deliberate pre-1.0 compromises (memory-backend gating, macOS code-sign detection,
+`cargo-semver-checks` baseline, rootless operationalization, and the AGPL
+go-public licensing/legal items — ADR 0009) must be revisited before a tagged
 release. Detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 
@@ -211,6 +212,22 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
 
+### Licensing & contribution
+- Public core is **AGPL-3.0-only** (`license.workspace = true`; SPDX `license` field,
+  not `license-file` — setting both is a Cargo error); relicensing is an ADR-level
+  decision (ADR 0009).
+- Every authored `.rs` under `crates/` (incl. `build.rs`/fixtures) starts with a
+  `// SPDX-License-Identifier: AGPL-3.0-only` + copyright header; `third_party/`
+  excluded; the CI `license` job greps it.
+- All contributions are **CLA-covered** (coverage is the invariant, not the flavor;
+  Harmony **HA-CAA** now, may relax to HA-CLA; bot-gated). A DCO alone is insufficient.
+- CLA **outbound-license = "any terms"** (Harmony §2.3), never OSI/FSF-only — ownership
+  alone doesn't permit proprietary relicensing; load-bearing for the dual-license.
+- Proprietary mesh/RoT service is a **separate repo**, talks to the core only over the
+  IPC boundary, never links/vendors core source; no proprietary code in this repo.
+- The core **never depends on the service** (arrow is service→core, over the wire).
+- Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
+
 ## Workflow conventions
 
 - For any new milestone or non-trivial change, **propose a plan first**
@@ -285,9 +302,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and
   the architectural-validation ledger; `strong-isolation-{linux-microvm,windows}.md` —
   pre-ADR sketches for the Linux micro-VM tier and the phased Windows-native port.
-- `docs/decisions/0001–0008-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+- `docs/architecture/licensing-and-contribution.md` — open-core/AGPL boundary, the
+  ownership + mere-aggregation shields, dual-license + CLA (HA-CAA, §2.3 "any terms"),
+  and the cross-repo no-contamination rules (full rules in `invariants.md`).
+- `docs/decisions/0001–0009-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
-  hardening; rootless-by-default native-Linux backend).
+  hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`.
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte

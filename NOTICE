@@ -1,0 +1,23 @@
+Proxenos
+Copyright 2026 Dustin Douglas
+
+This product is licensed under the GNU Affero General Public License v3.0 only
+(AGPL-3.0-only). See the LICENSE file for the full text. A commercial license is
+separately available; see COMMERCIAL-LICENSE.md.
+
+================================================================================
+Third-party components
+================================================================================
+
+This repository vendors third-party code under `third_party/`, which retains its
+own upstream license (NOT AGPL-3.0):
+
+- arcbox-vz  (third_party/arcbox-vz)
+  Safe Rust bindings for Apple's Virtualization.framework, version 0.1.6,
+  vendored with a local dispatch-queue-affinity patch
+  (third_party/arcbox-vz-queue-affinity.patch).
+  Upstream: https://github.com/arcboxlabs/arcbox
+  License:  MIT OR Apache-2.0
+  Copyright (c) 2026 ArcBox Labs
+  Texts:    third_party/arcbox-vz/LICENSE-MIT
+            third_party/arcbox-vz/LICENSE-APACHE

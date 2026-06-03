@@ -509,3 +509,60 @@ and the "Versioning conventions" section of `CLAUDE.md`.
   image). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
+
+---
+
+## Licensing & contribution
+
+See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
+`CLA-entity.md`, `COMMERCIAL-LICENSE.md`, `deny.toml`,
+`docs/architecture/licensing-and-contribution.md`, and
+`docs/decisions/0009-agpl-open-core-and-cla.md`.
+
+- **The public core is AGPL-3.0-only.** `[workspace.package].license =
+  "AGPL-3.0-only"` (the SPDX `license` field, NOT `license-file` — Cargo errors if
+  both are set); every crate inherits via `license.workspace = true`. Relicensing
+  the core is an ADR-level decision (ADR 0009), never a quiet edit. The full AGPL
+  text lives in `LICENSE`.
+
+- **Every authored `.rs` under `crates/` carries an SPDX header.** Each file begins
+  with `// SPDX-License-Identifier: AGPL-3.0-only` and a `// Copyright <year>
+  <holder>` line (incl. `build.rs`, crate roots, and test fixtures). `third_party/`
+  and generated/`target/` files are EXCLUDED — vendored code keeps its upstream
+  license (`NOTICE`). Rationale: a file copied out of the repo carries its license
+  with it, so cross-contamination is visible. Enforcement: the CI `license` job
+  greps the token in every in-scope file.
+
+- **All contributions are CLA-covered — coverage is the invariant, not the
+  flavor.** Every contribution is signed under whatever CLA is current (currently
+  Harmony **HA-CAA** assignment; may relax to HA-CLA later on evidence), recorded
+  and gated per-contributor by the CLA bot. A DCO sign-off alone is NOT sufficient —
+  the commercial dual-license requires the project to own/control all copyright.
+  Reviewers must not merge an uncovered contribution.
+
+- **The CLA's outbound-license option is "any terms" (Harmony §2.3), never the
+  OSI/FSF-approved-only variant.** The load-bearing selection: assignment (§2.1/2.2,
+  *who owns* the contribution) does NOT by itself permit proprietary relicensing;
+  §2.3 is the project's promise to contributors about *outbound* licensing of the
+  aggregate, and the OSI-only variant would bar the commercial dual-license and any
+  proprietary-service use despite full ownership. The "any terms" selection MUST
+  persist across any CLA flavor change (HA-CAA → HA-CLA).
+
+- **The proprietary mesh/RoT service lives in a SEPARATE repository.** It is never
+  added to this workspace, never links the core as a library, and never
+  vendors/copies core source. It communicates with the core ONLY over the existing
+  IPC / control-channel boundary (separate process, general interface = mere
+  aggregation). Adding proprietary (non-AGPL) code to THIS repo is a structural
+  violation. (Separation, plus the project's copyright ownership, is what keeps the
+  service closed — see the deep-dive.)
+
+- **The core never depends on the service.** No `crates/*` may take a build- or
+  run-time dependency on the proprietary service; the dependency arrow is service →
+  core, over the wire only. The core must build, test, and run with the service
+  entirely absent.
+
+- **Dependencies must be AGPL-outbound-compatible.** Every dependency must be
+  redistributable under an AGPL-3.0-only outbound (permissive, or GPL/AGPL-
+  compatible copyleft). The `deny.toml` license allow-list is the enforcement; a
+  dependency with an incompatible or unknown license fails the gate. `GPL-2.0-only`
+  is incompatible with the v3 family and is deliberately absent from the allow-list.

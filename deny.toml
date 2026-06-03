@@ -1,0 +1,44 @@
+# cargo-deny configuration — the dependency-license gate for the AGPL-3.0-only core.
+#
+# Asserts every dependency is redistributable under an AGPL-3.0-only outbound:
+# permissive (MIT / Apache / BSD / ISC / Zlib / Unicode / Boost), or a
+# GPL/AGPL-compatible copyleft. Anything not on the allow-list fails the build.
+# See ADR 0009 and docs/architecture/invariants.md -> "Licensing & contribution".
+#
+# Run:  cargo deny check licenses
+
+[licenses]
+# Only licenses compatible with distributing the workspace under AGPL-3.0-only.
+# GPL-2.0-only is deliberately ABSENT (incompatible with the v3 family); SSPL,
+# BUSL-1.1, Commons-Clause, and non-commercial (CC-*-NC) variants are excluded.
+allow = [
+    # Permissive
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",            # Boost Software License (permissive; NOT Business Source)
+    "Unicode-3.0",        # unicode-ident (current)
+    "Unicode-DFS-2016",   # unicode-ident (older)
+    "CC0-1.0",            # public-domain dedication
+    "CDLA-Permissive-2.0", # webpki-roots' Mozilla CA-cert data set (permissive, no copyleft)
+    # File-scope copyleft, AGPL-compatible inbound
+    "MPL-2.0",
+    # GPL/AGPL family — our own crates and any v3-compatible copyleft deps
+    "GPL-3.0-only",
+    "AGPL-3.0-only",
+]
+confidence-threshold = 0.9
+
+# Per-crate clarifications go here if a dependency expresses its license only via
+# metadata or ships the text in a non-standard place. (Empty today; the
+# overwhelmingly MIT/Apache Rust graph resolves cleanly. third_party/arcbox-vz is
+# workspace-excluded, so cargo-deny does not traverse it.)
+# [[licenses.clarify]]
+
+[bans]
+multiple-versions = "warn"   # informational, not a gate

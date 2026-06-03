@@ -44,3 +44,25 @@ links here rather than carrying the detail inline.
   **packaging / systemd-unit** change that runs `proxd` as a non-root user by
   default, plus deployment docs for the root fallback. See
   `docs/decisions/0008-rootless-by-default.md`.
+- **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
+  (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
+  commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
+  tokens, a wired-but-unarmed CLA bot). Before the repository goes **public** /
+  before a tagged release: (1) **CLA finalization + arming** — counsel finalizes
+  the HA-CAA CLA (remove the DRAFT banner; fill entity/jurisdiction/effective-date)
+  and **verifies the Harmony §2.3 outbound option is "any terms," not OSI/FSF-only**
+  (the make-or-break selection — without it the assignment cannot be dual-licensed),
+  then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
+  `arm: true` + branch protection); no external PRs are accepted until armed.
+  (2) **Entity / IP assignment** — at PBC formation, assign the founder's copyright
+  plus all HA-CAA-assigned contributions to the PBC (the CLA's "successors and
+  assigns" makes existing signatures survive); update `NOTICE` / copyright-holder
+  references. (3) **Commercial-license finalization** — counsel/sales finalize
+  `COMMERCIAL-LICENSE.md` terms + `<COMMERCIAL_CONTACT>`; nothing sells until the
+  CLA is in force. (4) **SECURITY.md activation** — fill `<SECURITY_CONTACT>`;
+  enable GitHub private vulnerability reporting. (5) **Trademark + domains** — file
+  the "Proxenos" mark (clearance search first, software/computing class) and reserve
+  domains + variants. (6) **Dependency-license clean pass** — `cargo deny check
+  licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
+  + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
+  (except ADR 0009's Context). See `docs/architecture/licensing-and-contribution.md`.
