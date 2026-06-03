@@ -48,8 +48,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Every `// AUDITED: kind = "..."` marker has a matching `AuditPayload` impl,
   and vice versa.** In `proto/audit_events.proto` ↔ `proxenos-audit`. The test
   `proto_audited_markers_match_registered_kinds` enforces it. The registered total
-  grew 9 (Phase 1+2) → 16 (Phase 3, +`credential.*`/`handle.*`) → **25** (Phase 4,
-  +9 `sandbox.*`). New kinds extend the registry; they never rename or renumber.
+  grew 9 (Phase 1+2) → 16 (Phase 3, +`credential.*`/`handle.*`) → 25 (Phase 4,
+  +9 `sandbox.*`) → **29** (+4 `network.*` from the network-policy work). New kinds
+  extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,

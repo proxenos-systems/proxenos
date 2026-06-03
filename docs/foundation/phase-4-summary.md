@@ -1,10 +1,10 @@
-# Phase 4 — Sandboxing substrate (substantially shipped)
+# Phase 4 — Sandboxing substrate (shipped)
 
-> **Status:** 4.1–4.5e + 4.7 + 4.8 + 4.9 (Linux + macOS-AVF halves) shipped at HEAD, plus an AVF virtio-fs + writable-scratch intermediate milestone. 4.6 (Wasmtime backend, deferred) and 4.10 (close-out doc pass) remain. (This header is kept current; the body sections below predate 4.8/4.9 and get their full pass at 4.10 — see the "4.9" entry under "What remains" for the live-e2e detail.)
+> **Status:** Shipped (milestone 4.10 — documentation pass + Phase 4 close-out). 4.1–4.5e + 4.7 (registry) + 4.8 (IPC RPCs) + 4.9 (Linux + macOS-AVF live e2e) + the AVF virtio-fs/writable-scratch intermediate milestone + 4.10 all landed. 4.6 (Wasmtime backend) is deferred to v1.x (see the recommendation below); a pre-release degraded-host warn/ack + root-mode coverage pass remains (`docs/release-engineering-followups.md`).
 > **Source of truth:** `docs/foundation/phase-4-sandboxing-substrate.md` in the code repo (58k).
-> **Crates introduced:** `proxenos-sandbox` (10,279 LOC, 26 source files, 7 test suites), `proxenos-agent-entrypoint` (866 LOC, Linux-only).
+> **Crates introduced:** `proxenos-sandbox` (10,124 LOC, 31 source files, 8 test suites), `proxenos-agent-entrypoint` (1,246 LOC, Linux-only).
 
-## What ships at HEAD
+## What shipped
 
 ### 4.1–4.4: Native Linux backend (`fce954b` → `3414f28`)
 
@@ -13,7 +13,7 @@ libcontainer/youki-based Linux container backend. Pinned to `=0.6.0` with delibe
 - **`NativeLinuxBackend`** with `create`, `destroy`, `exec_in`, `signal`, `accept_control_handshake`, `reconcile_at_startup` methods.
 - **OCI spec construction** (`oci_spec::build_spec`): rootfs (read-only), process (argv/env/no-new-privileges/empty capabilities), six namespaces (pid/mount/uts/ipc/cgroup/user — plus network unless `NetworkingMode::Host`), UID/GID single-id mappings (container 0 → daemon UID), standard mount set (/proc, /sys, /dev, /tmp), resource limits (memory/cpu quota in microseconds/pids), masked + readonly paths, rprivate rootfs propagation, daemon-socket bind-mount at `/run/proxenos/daemon.sock`.
 - **Proxenos-tightened seccomp profile** (`backend::seccomp`): default action `SCMP_ACT_ERRNO(EPERM)`, allow-list of ~250 syscalls Proxenos considers safe, denied categories documented (kernel keyring via `keyctl`/`add_key`/`request_key`, eBPF, namespace manipulation, `ptrace`, kexec/init_module/swap/reboot, mount-namespace manipulation, io_uring). Architectures: x86_64 + aarch64. The list is intentionally flat (one allow rule with many `names` entries) for fast load.
-- **Landlock RO+RW partitioning** applied from the entrypoint via `PROXENOS_LANDLOCK_RO_PATHS` and `PROXENOS_LANDLOCK_RW_PATHS` env vars (colon-separated). Verifies `PR_GET_NO_NEW_PRIVS` is set before applying. ABI v2.
+- **Landlock RO+RW partitioning** applied from the entrypoint via `PROXENOS_LANDLOCK_RO_PATHS` and `PROXENOS_LANDLOCK_RW_PATHS` env vars (colon-separated). Verifies `PR_GET_NO_NEW_PRIVS` is set before applying. ABI v2 (ratcheting to a newer ABI for `truncate`/network/IPC rules is the optimization tracked in [`docs/future/0007`](../future/0007-landlock-abi-ratchet.md)).
 - **Pidfd-based supervisor task** with `tokio::io::unix::AsyncFd`. Reads `/sys/fs/cgroup/proxenos/<id>/memory.events` to detect OOM-kill; `wall_time` enforced via `tokio::time::sleep` racing against pidfd readability. `TerminationReason` inference is observation-based (NOT exit-code-based — `libcontainer::with_detach(true)` reparents the init, so `waitid(P_PIDFD)` returns `ECHILD`).
 - **Cgroup path:** `/proxenos/<sandbox_id>` (distinct from libcontainer's `:youki:<id>` default).
 - **Sandbox control channel** (`backend::control_channel`): post-handshake length-prefixed prost protocol on the bind-mounted daemon socket. Owner-task drives `tokio::select!` between outbound mpsc and inbound `recv`. `exec_in` / `signal` push frames to the owner-task; `ExecOutput`/`ExitFrame` route to per-exec channels.
@@ -36,6 +36,7 @@ Apple Virtualization Framework backend via `arcbox-vz = "=0.1.6"`. Apple Silicon
 - **Vsock port 52000** is the sole daemon↔sandbox byte path on macOS. New host-mediated operations extend `proto/sandbox_control.proto::SandboxControlFrame.body` with new oneof tags rather than opening additional ports.
 - **`backend_handle = vm_<cid>`** is the canonical AVF format (distinct from Linux's `backend_handle = "<pid>"`).
 - Acceptance criterion met: vsock handshake completes ~440ms after `vm.start()` returns, comfortably under the PRD-mandated 3-second deadline.
+- **virtio-fs mounts + writable scratch (intermediate milestone, post-4.9).** The AVF backend honors the spec's mount kinds: each `Mount::Bind` becomes a virtio-fs share (RO binds attached `read_only`), `Mount::Tmpfs` a guest tmpfs (writable scratch), and `Mount::DaemonSocket` is skipped (vsock is the only daemon byte-path). The mount plan rides the kernel cmdline (`proxenos.mount.<i>=<tag>:<guest>:<ro|rw>` / `proxenos.tmpfs.<i>=<guest>:<size>`); the guest entrypoint's `mount_shares_from_cmdline` mounts each at boot, as PID 1, over the pre-baked `/workspace` + `/scratch` mount points. Read-only is enforced by `EROFS` (RO rootdisk + RO virtio-fs share), NOT in-guest landlock or seccomp — those are deliberately absent on AVF (the VM boundary is the isolation; in-guest defense-in-depth is a separate deferred decision, `docs/future/0011`).
 
 ## Normative invariants that landed
 
@@ -53,12 +54,14 @@ Apple Virtualization Framework backend via `arcbox-vz = "=0.1.6"`. Apple Silicon
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).** Intel macs operate with the AVF backend disabled.
 - **`arcbox-vz` pinned to exactly `=0.1.6`.** Treat each bump as a security-sensitive review.
 - **Embedded macOS guest image is hash-validated at unpack.** Mismatch → wipe + re-unpack. Empty archive → daemon starts with macOS AVF backend disabled and clear warn.
+- **On AVF, spec mounts realize as virtio-fs shares + a guest tmpfs; `DaemonSocket` is skipped.** `Bind` → `VirtioFileSystemDeviceConfiguration` (tag `proxenos_mount_<i>`), `Tmpfs` → guest tmpfs, via `proxenos.mount.<i>` / `proxenos.tmpfs.<i>` cmdline tokens + the entrypoint's `mount_shares_from_cmdline`. RO is enforced by `EROFS`; the host socket is never bind-mounted into a sandbox (ADR-0007); mount dests must be pre-provisioned guest mount points.
+- **The post-handshake `CredentialEnv` frame is enqueued before the control channel is exposed to `exec_in` — both backends.** An exec never runs with an injected env var unset; runtime-proven on Linux (`sandbox_live_e2e.rs`) and macOS (`sandbox_live_e2e_macos.rs`) via an exact-value sha256 check at the ready-gate.
 
-## What remains (Wasmtime + integration)
+## Milestones 4.6–4.10
 
-The Phase 4 PRD enumerates 10 milestones; 4.1–4.5e and 4.7 are shipped. Outstanding:
+The Phase 4 PRD enumerates 10 milestones. 4.1–4.5e, 4.7, 4.8, 4.9, and 4.10 shipped (plus the AVF virtio-fs intermediate milestone); 4.6 is deferred:
 
-- **4.6 — Wasmtime WASM backend.** `wasm32-wasip1` / `wasm32-wasip2` modules in a Wasmtime engine with fuel metering, epoch interruption, memory limits, and curated WASI imports. The original v1 vision included this; the v1.0 platform-with-sandboxed-harnesses framing makes it less urgent because harnesses run in native containers/VMs, not WASM. **Decision pending:** ship 4.6 as part of v1.0 substrate completeness, or defer to v1.x / v3+ when WASM tool execution becomes a use case (likely v3+ agent-task work).
+- **4.6 — Wasmtime WASM backend.** `wasm32-wasip1` / `wasm32-wasip2` modules in a Wasmtime engine with fuel metering, epoch interruption, memory limits, and curated WASI imports. The original v1 vision included this; the v1.0 platform-with-sandboxed-harnesses framing makes it less urgent because harnesses run in native containers/VMs, not WASM. **Decision: deferred** to v1.x / v3+ — WASM tool execution has no v1.0 consumer. Its docs (`docs/architecture/wasm.md`, `docs/user/wasm-tool-authors.md`, both named by the 4.10 PRD) are deferred with the backend rather than written against a non-existent runtime.
 - **4.7 — Registry composition. ✅ SHIPPED.** `SandboxRegistryImpl` composes the host-OS native backend behind the `SandboxRegistry` trait (kind dispatch — `Wasm`/`invoke_wasm` → `FeatureUnsupported`; `KindMismatch`/`NotFound` exec/signal pre-check; `get`/`list`; peer attribution), threaded onto the kernel as `Kernel::sandbox_registry` ahead of its 4.8 IPC consumer. No `dyn` operations trait — the two backends are `cfg`-mutually-exclusive, so the registry holds the host backend behind a per-target type alias. Startup reconciliation became orphan-all (`daemon_restart` / `backend_unreachable`); the keep-healthy classifier and its `metadata_inconsistent` reason were not adopted (reason stays reserved).
 - **4.8 — IPC RPCs. ✅ SHIPPED.** Host-facing sandbox-management RPCs `SandboxCreate` / `SandboxExec` / `SandboxDestroy` / `SandboxGet` / `SandboxList` at IPC tags 40–45 (WASM 46–49 reserved for 4.6), each capability-checked at dispatch. Per the ADR-0007 hardening, a sandbox's only daemon byte-path is a per-sandbox control-channel-only listener (no in-sandbox daemon session).
 - **4.9 — Linux end-to-end + flagship security. ✅ SHIPPED (Linux half).** Two things landed. **(a) A live backend bring-up:** the native-Linux backend, previously "compiled + skipped" on unprivileged hosts, now RUNS rootless via the systemd user cgroup manager (ADR-0008 — rootless-by-default, root as auto-detected fallback; resolved `docs/future/0005`), so the full `native_linux.rs` backend suite (13 tests) exercises real containers. **(b) A daemon-tier live e2e** in `crates/proxenos-daemon/tests/sandbox_live_e2e.rs`, the only suite that drives the WHOLE stack — host IPC → dispatch → capability/credential wire → real container — across a real `proxd` process:
@@ -69,8 +72,8 @@ The Phase 4 PRD enumerates 10 milestones; 4.1–4.5e and 4.7 are shipped. Outsta
   - **credential heap-scrub** (backend-tier, `native_linux.rs`): a deterministic proof that `create()` never invokes the broker (`use_count == 0`), so no plaintext is produced at create time;
   - **clone3 watch-item — closed:** a deliberate glibc-fork probe (`sh -c 'ls / | wc -l'`) confirms the Debian-trixie glibc/kernel tolerates the seccomp `clone3`→`EPERM` denial (`clone` is allowed); kept as a regression guard.
 
-  Two production fixes fell out of the live e2e: the rootless youki-0.6.0 bring-up (7 fixes + landlock hardening) and a **credential-injection ordering fix** (`accept_control_handshake` now enqueues the `CredentialEnv` frame BEFORE exposing the control channel to `exec`, so an exec can't run with the env var unset). Deviations / follow-ups recorded in `docs/future/`: 0010 (youki cannot bind-mount the egress *socket* — `DnsAllowList` egress non-functional on 0.6.0), 0008 (destroy of a still-booting credential sandbox can wedge under high parallelism), 0009 (rootless systemd-user wedges under concurrent scope creation — live suites serialize container creation to mitigate). **Update:** the macOS-AVF live e2e shipped (`fdf489d` — `sandbox_live_e2e_macos.rs`, runtime-proving the credential-ordering fix on AVF), followed by an AVF virtio-fs mounts + writable-scratch intermediate milestone (`Bind`→virtio-fs share, `Tmpfs`→guest tmpfs, `DaemonSocket` skipped; RO enforced via `EROFS`, landlock deliberately not applied in-guest — see `docs/future/0011`). **Remaining for 4.10:** a degraded-host warn/ack + root-mode coverage pass (pre-release; `docs/release-engineering-followups.md`).
-- **4.10 — Documentation pass + Phase 4 close-out.** Per-crate README, `docs/architecture/sandbox.md`, normative invariants update in CLAUDE.md, and a full refresh of the (pre-4.8) body sections of this summary.
+  Two production fixes fell out of the live e2e: the rootless youki-0.6.0 bring-up (7 fixes + landlock hardening) and a **credential-injection ordering fix** (`accept_control_handshake` now enqueues the `CredentialEnv` frame BEFORE exposing the control channel to `exec`, so an exec can't run with the env var unset). Deviations / follow-ups recorded in `docs/future/`: 0010 (youki cannot bind-mount the egress *socket* — `DnsAllowList` egress non-functional on 0.6.0), 0008 (destroy of a still-booting credential sandbox can wedge under high parallelism), 0009 (rootless systemd-user wedges under concurrent scope creation — live suites serialize container creation to mitigate). **Update:** the macOS-AVF live e2e shipped (`fdf489d` — `sandbox_live_e2e_macos.rs`, runtime-proving the credential-ordering fix on AVF), followed by an AVF virtio-fs mounts + writable-scratch intermediate milestone (`Bind`→virtio-fs share, `Tmpfs`→guest tmpfs, `DaemonSocket` skipped; RO enforced via `EROFS`, landlock deliberately not applied in-guest — see `docs/future/0011`). **Remaining (pre-release, not a 4.10 blocker):** a degraded-host warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
+- **4.10 — Documentation pass + Phase 4 close-out. ✅ SHIPPED.** The new `proxenos-agent-entrypoint` README + a refresh of `proxenos-sandbox`'s (it was frozen at 4.1); this summary flipped to *shipped* with re-derived metrics; `docs/architecture/sandboxing.md`'s AVF mount model; and the CLAUDE.md + `invariants.md` normative checklists reconciled (audit-kind count 25→29 to fold in the 4 `network.*` kinds; the `unsafe`-allow enumeration corrected to `{ipc, sandbox, agent-entrypoint}`). No version bump — v1.0 phase work ships under 0.0.3 per the versioning convention. The WASM docs are deferred with 4.6.
 
 ## Substantial recommendation re: 4.6
 
@@ -80,12 +83,13 @@ If you want to keep 4.6 in the v1.0 close-out, the case for it is: it completes 
 
 ## Testing
 
-- 7 integration test files in `proxenos-sandbox/tests/` (2,416 lines):
-  - `native_linux.rs` (1,036 lines): `create_destroy_round_trip`, `exec_in_echo_hello`, `signal_sent_audited`, `reconcile_recovers_orphaned_sandbox`, `credential_injection_writes_env`, `seccomp_blocks_keyctl`, `landlock_blocks_etc_write`, `memory_limit_terminates`, `wall_clock_terminates`.
-  - `native_macos_vm.rs` (299 lines): AVF lifecycle including vsock handshake under 3s deadline.
-  - `attribution.rs`, `base_image.rs`, `codec.rs`, `store.rs`.
-- Standalone `seccomp-probe` test fixture for runtime security-boundary tests.
-- Integration tests gated on a runtime probe (`should_skip`) checking kernel features (user namespaces, cgroup v2, usable rootfs) — clear "skipping" reason on failure, never silent skip.
+- 8 integration test files in `proxenos-sandbox/tests/` (3,534 lines):
+  - `native_linux.rs` (1,477 lines, 13 tests): lifecycle (`create`/`exec`/`signal`/`destroy`), credential injection + the create-time heap-scrub proof, the flagship security probes (seccomp/landlock/OOM/wall-clock), orphan reconciliation, and the clone3 regression guard.
+  - `native_macos_vm.rs` (299 lines): AVF `build_vm_config` validation (self-skips without the virtualization entitlement).
+  - `registry.rs` (353), `egress_uds.rs` (436), `attribution.rs`, `base_image.rs`, `codec.rs`, `store.rs`.
+- **Daemon-tier live e2e** (in `proxenos-daemon/tests/`): `sandbox_e2e.rs` plus `sandbox_live_e2e.rs` (Linux) and `sandbox_live_e2e_macos.rs` (macOS AVF) — the only suites that drive the WHOLE stack (host IPC → dispatch → capability/credential wire → a real container/VM) through a real `proxd`; the macOS suite ad-hoc-signs `proxd` and boots real AVF VMs.
+- Standalone `seccomp-probe` test fixture (static-musl) for exact-errno security-boundary tests, bind-mounted into the Linux container.
+- Integration tests gate on a runtime probe checking kernel features (user namespaces, cgroup v2, usable rootfs) / Apple Silicon + a signed `proxd` — clear "skipping" reason on failure, never silent skip; CI stays green where prerequisites are absent.
 
 ## What this enables for v1.0
 
@@ -95,6 +99,6 @@ If you want to keep 4.6 in the v1.0 close-out, the case for it is: it completes 
 
 ## What's *not* in Phase 4
 
-- **WASM backend** (4.6, deferred per recommendation above).
-- **Sandbox-IPC RPCs at tags 40–49** (4.8) — the 4.7 `SandboxRegistry` is composed and threaded onto the kernel, but nothing dispatches to it yet; the IPC surface for external sandbox management lands at 4.8.
-- **The full close-out doc pass** (4.10).
+- **WASM backend + its docs** (4.6, deferred to v1.x per the recommendation above).
+- **WASM IPC RPCs** (tags 46–49, reserved for 4.6).
+- **A degraded-host warn/ack + root-mode coverage pass** — a pre-release step, not a Phase 4 deliverable (`docs/release-engineering-followups.md`).

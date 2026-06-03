@@ -1,76 +1,97 @@
 # proxenos-sandbox
 
-Sandboxing substrate for Phase 4: native containers (Linux/WSL via
-`youki`, macOS via Apple Virtualization Framework) and a WASM
-runtime (Wasmtime) sharing one supervisor surface. Agents and tools
-run inside sandboxes; the registry composes the backend that fits
-the request kind.
+Sandboxing substrate for Phase 4: native sandboxes — Linux/WSL
+containers via `libcontainer`/`youki`, macOS VMs via Apple
+Virtualization Framework — sharing one registry + supervisor surface.
+Agents and tools run inside sandboxes; the registry composes the
+host-OS backend that fits the request kind. A WASM (Wasmtime) backend
+is forward-declared but deferred (milestone 4.6).
 
 > Defining property: **every sandbox is created against a
 > `SandboxLifecycle` capability, attributed to a session, scoped to
 > a user, and tracked in a forensic record from create to terminate
 > (`Sandbox::termination_reason`)**.
 
-This crate ships milestone 4.1: types and trait surfaces. No backend
-implementations — those land in milestone 4.4 (Linux native), 4.5
-(macOS VM), 4.6 (Wasmtime), and 4.7 (registry composition). The
-architecture deep-dive lands in milestone 4.10 at
-`docs/architecture/sandboxing.md`.
-
-The PRD is the normative spec:
+Phase 4 is shipped (modulo the deferred WASM backend): the
+native-Linux backend (4.4, rootless-by-default per ADR 0008), the
+macOS AVF backend (4.5) with virtio-fs mounts + writable scratch, the
+registry composition (4.7), and the host-facing sandbox IPC RPCs (4.8,
+IPC tags 40–45). The guest-side PID-1 program is the sibling
+[`proxenos-agent-entrypoint`](../proxenos-agent-entrypoint/) crate. The
+architecture deep-dive is
+[`docs/architecture/sandboxing.md`](../../docs/architecture/sandboxing.md);
+the normative PRD is
 [`docs/foundation/phase-4-sandboxing-substrate.md`](../../docs/foundation/phase-4-sandboxing-substrate.md).
 
 ## What lives here
 
-- `error.rs` — `SandboxError` (`#[non_exhaustive]`). Single error
-  type returned by every trait surface in the crate. Wraps
-  `CapabilityError`, `CredentialError`, `sqlx::Error` via `#[from]`.
-  Wire-code mapping ships in milestone 4.8 as
-  `map_sandbox_error_to_wire` in `proxenos-kernel::dispatch` (folds
-  every variant onto the eight existing wire codes; no new codes).
-- `sandbox.rs` — `Sandbox` (the persisted record), `SandboxKind`
-  (the runtime-resolved discriminant: `NativeLinux`,
-  `NativeMacOsVm`, `WasmInstance`), `TerminationReason`.
-- `spec.rs` — request shapes consumed by `SandboxRegistry::create`:
-  `SandboxSpec`, `SandboxKindRequest`, `ResourceLimits`, `Mount`,
-  `EnvEntry`, `EnvValue`, `NetworkingMode`, `WasiFeatures`.
-  `EnvValue::Credential` carries a `HandleId` so the supervisor can
-  resolve the secret at spawn time via
-  `Broker::use_handle_from_sandbox` and zeroize before exec.
-- `exec.rs` — `ExecCommand` / `ExecutionReport` for one-shot
-  `exec_in` invocations and the `Signal` enum used by `signal()`.
-  Their prost wire forms (`ExecCommandProto` / `ExecutionReportProto`)
-  and `codec::{encode,decode}_exec_command` /
-  `{encode,decode}_execution_report` are added in 4.8 — they travel as
-  the `command_payload` / `report_payload` bytes of the `SandboxExec`
-  IPC RPC.
-- `registry.rs` — `SandboxRegistry`, the `#[async_trait]` supervisor
-  surface every kernel/dispatch caller reaches through.
-- `registry_impl.rs` — `SandboxRegistryImpl` (milestone 4.7), the
-  concrete `SandboxRegistry`. Composes the host-OS native backend
-  (held behind a per-target type alias — the two backends are
-  `cfg`-mutually-exclusive, so no `dyn` operations trait), the shared
-  `SandboxStore`, and the shared `Attribution`. `create` resolves
-  `SandboxKindRequest::Native` to the host backend and returns
-  `FeatureUnsupported` for `Wasm` (and from `invoke_wasm`) until the
-  4.6 WASM backend lands; `exec_in`/`signal` do a `KindMismatch`/
-  `NotFound` pre-check before delegating; `get`/`list` project store
-  records; `attribute_connection[_vsock]` consult the attribution
-  maps. Gated to `any(target_os = "linux", target_os = "macos")`;
-  the daemon threads it onto the kernel as `Kernel::sandbox_registry`
-  (consumed by the 4.8 IPC RPCs). Startup reconciliation is NOT on
-  this surface — the daemon calls the backend's `reconcile_at_startup`
-  directly (orphan-all of daemon-restart survivors).
-- `backend.rs` — `NativeSandboxBackend` and `WasmSandboxBackend` as
-  marker traits. Method surfaces are deliberately empty in 4.1;
-  finalized by their concrete implementers in 4.4 / 4.6.
-- `wasm.rs` — `WasmRuntime` (full surface from PRD) plus the
-  `DaemonBridge` marker and stub support types (`InstanceHandle`,
-  `WasmError`, `RuntimeCapabilities`) referenced by the trait
-  signature. The Wasmtime impl in 4.6 will widen `InstanceHandle`
-  to a Wasmtime-specific shape.
-- `src/bin/tmpfs_socket_smoke.rs` — milestone-4.1 kernel-feature
-  probe (see "Smoke test" below).
+Core types (consumed by `SandboxRegistry::create`):
+
+- `error.rs` — `SandboxError` (`#[non_exhaustive]`). The single error
+  type every trait surface returns; wraps `CapabilityError`,
+  `CredentialError`, `sqlx::Error` via `#[from]`.
+  `map_sandbox_error_to_wire` in `proxenos-kernel::dispatch` (4.8) folds
+  every variant onto the eight existing wire codes — no new codes.
+- `sandbox.rs` — `Sandbox` (the persisted forensic record), `SandboxKind`
+  (`NativeLinux` / `NativeMacOsVm` / `WasmInstance`), `TerminationReason`
+  (observation-based; `exit_code = -1` sentinel).
+- `spec.rs` — `SandboxSpec`, `SandboxKindRequest`, `ResourceLimits`,
+  `Mount` (`Bind{readonly}` / `Tmpfs` / `DaemonSocket`), `EnvEntry`,
+  `EnvValue` (`Literal` or `Credential{HandleId}`), `NetworkingMode`,
+  `WasiFeatures`. `EnvValue::Credential` carries a `HandleId` resolved
+  post-handshake, never at create time (the credential-ordering invariant).
+- `exec.rs` — `ExecCommand` / `ExecutionReport` / `Signal` for `exec_in`
+  and `signal`; their prost forms travel as the `SandboxExec` RPC payloads
+  (`codec.rs`).
+
+Registry + supervisor:
+
+- `registry.rs` / `registry_impl.rs` — `SandboxRegistry` (the
+  `#[async_trait]` surface every dispatch caller reaches through) and
+  `SandboxRegistryImpl` (4.7): composes the host-OS native backend behind a
+  per-target type alias (the two backends are `cfg`-mutually-exclusive, so
+  no `dyn`), the `SandboxStore`, and `Attribution`. `Wasm` / `invoke_wasm`
+  → `FeatureUnsupported` until 4.6. Threaded onto the kernel as
+  `Kernel::sandbox_registry` and consumed by the 4.8 IPC RPCs.
+- `supervisor.rs` — the `SandboxSupervisor` surface + control-handshake
+  types (`SandboxControlHello`) the backends implement.
+
+Backends (`backend/`, `cfg`-mutually-exclusive — Linux builds skip the
+macOS modules and vice-versa):
+
+- `backend/mod.rs` — the `NativeSandboxBackend` / `WasmSandboxBackend`
+  marker traits + per-target module gating.
+- `backend/native_linux.rs` (+ `oci_spec.rs`, `seccomp.rs`, `landlock.rs`,
+  `supervisor_task.rs`, `kernel_features.rs`) — the `libcontainer`/`youki`
+  container backend (4.4): rootless-by-default via the systemd user cgroup
+  manager (ADR 0008), root the auto-detected fallback; an allow-list
+  seccomp profile + landlock RO/RW path partitioning.
+- `backend/native_macos_vm.rs` (+ `vm_supervisor_task.rs`) — the AVF VM
+  backend (4.5): boots a Debian-trixie guest reached over vsock (port
+  52000). `Bind` mounts become virtio-fs shares, `Tmpfs` a guest tmpfs, and
+  `DaemonSocket` is skipped (vsock is the only daemon byte-path); read-only
+  is enforced by EROFS (RO rootdisk + RO virtio-fs share), not in-guest
+  landlock.
+- `backend/control_channel.rs`, `backend/gate.rs` — the per-sandbox
+  control-channel listener (the sandbox's only daemon reach) and the exit
+  gate the supervisor + `destroy` race on.
+
+Supporting infrastructure:
+
+- `attribution.rs` — the peer-credential (Linux UDS) / vsock-CID (macOS) →
+  sandbox maps the per-sandbox listener uses to authorize a connecting
+  guest before installing its control channel.
+- `store.rs` / `record.rs` / `codec.rs` — the `SandboxStore` over the
+  shared pool, the persisted `SandboxRecord`, and the prost wire codecs.
+- `egress.rs` — the in-sandbox egress-relay surface (network policy).
+- `base_image.rs` / `macos_guest_image.rs` — the embedded Linux rootfs +
+  macOS guest image; `build.rs` builds them from
+  `assets/{base-image,macos-guest}/` and SHA-256-validates the bytes at
+  unpack.
+- `wasm.rs` — the `WasmRuntime` surface (deferred; the Wasmtime impl + its
+  docs land in 4.6).
+- `src/bin/tmpfs_socket_smoke.rs` — the milestone-4.1 kernel-feature probe
+  (see "Smoke test").
 
 ## Smoke test
 
@@ -139,14 +160,15 @@ its own right.
    need.
 4. **`unsafe` justified per block.** Per the workspace README, this
    crate is on the unsafe-allow list (alongside `proxenos-ipc` and
-   `proxenos-credentials`). Every `unsafe` block must carry a
-   `// SAFETY:` comment that names the invariant being upheld;
-   reviewers reject blocks without one.
-5. **No new wire error codes.** When dispatch wiring lands in
-   milestone 4.8, `SandboxError` variants must map to one of the
-   eight existing codes (`unauthenticated`, `bad_request`,
-   `session_expired`, `not_found`, `unavailable`, `internal`,
-   `permission_denied`, `revoked`). Phase 4 adds zero codes.
+   `proxenos-agent-entrypoint`) for OCI-spec construction, vsock, and
+   the AVF bindings. Every `unsafe` block must carry a `// SAFETY:`
+   comment that names the invariant being upheld; reviewers reject
+   blocks without one.
+5. **No new wire error codes.** Dispatch wiring (4.8) maps every
+   `SandboxError` variant onto one of the eight existing codes
+   (`unauthenticated`, `bad_request`, `session_expired`, `not_found`,
+   `unavailable`, `internal`, `permission_denied`, `revoked`). Phase 4
+   added zero codes; keep it that way.
 
 ## Forward-declared identifiers
 

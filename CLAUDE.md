@@ -13,16 +13,19 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Foundation phases 1–3 closed; phase-4 sandboxing substrate is the active arc.**
-Phase 1 (identity, sessions, daemon, hash-chained audit, IPC), Phase 2 (capability
-system), and Phase 3 (credential broker; macOS 3.1–3.10 + Linux/WSL validation
-3.11–3.12) all shipped. Phase 4: **4.1–4.5 + 4.7 + the ADR-0007 hardening + 4.8
-shipped** — native-Linux (`libcontainer =0.6.0`) and macOS AVF backends, composed
-behind `SandboxRegistry` on the kernel; per-sandbox control-channel-only listeners
-(no in-sandbox daemon session); host-facing sandbox-management IPC RPCs at tags
-40–45. **Remaining:** 4.6 (WASM backend, deferred), 4.9 (full create→exec→destroy
-demo on the privileged x86_64 devbox), 4.10 (phase close). Registered audit kinds
-total **25**; workspace version **0.0.3**.
+**Foundation phases 1–4 closed; the v1.0 product phases (`docs/prds/v1.0/`) are
+next.** Phase 1 (identity, sessions, daemon, hash-chained audit, IPC), Phase 2
+(capability system), Phase 3 (credential broker; macOS 3.1–3.10 + Linux/WSL
+validation 3.11–3.12), and Phase 4 (sandboxing substrate) all shipped. Phase 4:
+**4.1–4.5 + 4.7 + the ADR-0007 hardening + 4.8 + 4.9 (Linux + macOS-AVF live e2e) +
+the AVF virtio-fs/writable-scratch milestone + 4.10 (phase close)** — native-Linux
+(`libcontainer =0.6.0`, rootless-by-default per ADR-0008) and macOS AVF backends,
+composed behind `SandboxRegistry` on the kernel; per-sandbox control-channel-only
+listeners (no in-sandbox daemon session); host-facing sandbox-management IPC RPCs at
+tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
+**Remaining:** 4.6 (WASM backend, deferred to v1.x) and a pre-release degraded-host
+warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
+Registered audit kinds total **29**; workspace version **0.0.3**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -113,7 +116,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **25** (test `proto_audited_markers_match_registered_kinds`).
+  **29** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
@@ -232,8 +235,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Flag new deps before adding. Already-registered deps in
   `[workspace.dependencies]` are fine to wire into a new crate via
   `workspace = true`.
-- `unsafe` is disallowed outside the three crates the README enumerates;
-  none currently use it.
+- `unsafe` is disallowed outside the three crates the README enumerates
+  (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`); each block
+  carries a `// SAFETY:` comment.
 - `time` crate (not `chrono`). Format as RFC 3339 with the `Z` suffix
   via `OffsetDateTime::now_utc().format(&Rfc3339)`. The audit hash and
   the `audit_entries.timestamp` column commit to the exact same byte
