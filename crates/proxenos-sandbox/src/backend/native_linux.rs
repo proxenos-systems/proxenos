@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`NativeLinuxBackend`] — native sandbox creation via `youki`'s
 //! `libcontainer`.
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! In-memory map of sandbox → registered egress policy.
 //!
 //! The egress proxy holds the policy for each live sandbox in memory:

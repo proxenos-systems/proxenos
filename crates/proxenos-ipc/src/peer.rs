@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Peer-credential primitives.
 //!
 //! [`PeerInfo`] is the type the daemon sees after a successful UID check.

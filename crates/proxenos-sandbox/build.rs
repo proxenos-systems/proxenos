@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Builds two embedded image artifacts the daemon ships in its
 //! binary via `include_bytes!`:
 //!

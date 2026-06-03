@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`SandboxRegistry`] — the single supervisor surface every other
 //! crate (kernel, dispatch, orchestration) reaches sandboxes
 //! through.

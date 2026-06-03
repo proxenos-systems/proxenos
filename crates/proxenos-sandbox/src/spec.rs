@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! The request shapes a caller fills in to ask
 //! [`SandboxRegistry::create`](crate::registry::SandboxRegistry::create)
 //! for a new sandbox.

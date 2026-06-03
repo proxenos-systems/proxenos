@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! End-to-end test: spawn `proxd` as a subprocess, drive a
 //! full session lifecycle over the real Unix-socket transport, send
 //! `SIGTERM`, and re-verify the audit chain in the post-shutdown state

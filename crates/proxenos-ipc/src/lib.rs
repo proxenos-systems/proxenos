@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Unix-domain-socket IPC transport with peer credential verification.
 //!
 //! The daemon binds a UDS, verifies each peer's UID matches its own via the

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! In-memory peer-to-sandbox attribution maps.
 //!
 //! When the IPC listener accepts a connection from inside a sandbox

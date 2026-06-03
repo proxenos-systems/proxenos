@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Build-time housekeeping for `proxd`.
 //!
 //! The macOS daemon binds a vsock listener on (CID=2, port=52000)

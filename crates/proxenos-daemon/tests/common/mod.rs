@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Backend-neutral harness for the live daemon-tier e2e tests. Used by
 //! `sandbox_live_e2e_macos.rs` (macOS AVF). `sandbox_live_e2e.rs` (Linux) still
 //! carries its own copy of this harness and is to be deduped onto this module as

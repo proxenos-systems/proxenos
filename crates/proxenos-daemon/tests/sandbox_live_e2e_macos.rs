@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Milestone 4.9 (macOS half) LIVE end-to-end test: drive the sandbox
 //! lifecycle through the host-facing IPC RPCs against a real `proxd`
 //! subprocess that boots a REAL macOS AVF VM (Debian-trixie guest, reached

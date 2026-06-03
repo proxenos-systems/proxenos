@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Proxenos test-client binary.
 //!
 //! A small CLI that opens a session against a running daemon, performs one

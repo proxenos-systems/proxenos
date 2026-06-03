@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Wire-protocol error code strings used in
 //! `proxenos_proto::ipc::Error.code`.
 //!

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`WasmRuntime`] (full surface from PRD), the [`DaemonBridge`]
 //! marker, and the support types referenced by the runtime trait
 //! signature.

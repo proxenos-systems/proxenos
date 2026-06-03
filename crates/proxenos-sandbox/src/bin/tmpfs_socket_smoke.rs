@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Milestone-4.1 kernel-feature probe.
 //!
 //! Verifies that the running kernel supports bind-mounting a Unix

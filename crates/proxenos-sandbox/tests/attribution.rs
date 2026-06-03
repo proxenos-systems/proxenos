@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Tests for [`proxenos_sandbox::Attribution`] — the in-memory
 //! peer-to-sandbox maps the registry composition (4.7) consults
 //! after peer-credential verification.

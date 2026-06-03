@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`SandboxError`] — the single error type returned across every
 //! trait in this crate.
 //!

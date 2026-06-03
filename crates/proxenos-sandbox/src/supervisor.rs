@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`SandboxSupervisor`] — the seam through which the kernel hands
 //! sandbox-originating IPC connections off to the backend that knows
 //! how to interpret them.

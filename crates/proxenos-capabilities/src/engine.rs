@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`CapabilityEngine`] — the trait-and-impl that ties [`CapabilityStore`]
 //! to the audit log and enforces the capability lattice.
 //!

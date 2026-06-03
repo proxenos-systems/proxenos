@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Peer-credential rejection.
 //!
 //! The pure rejection logic is covered by the `verify_uid` unit tests in

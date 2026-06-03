@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Embedded base-image rootfs: hash + unpack at daemon startup.
 //!
 //! The Linux daemon embeds `proxenos-base-image.tar.zst` (built by

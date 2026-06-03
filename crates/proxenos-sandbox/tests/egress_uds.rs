@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Integration tests for the daemon-side egress proxy over UDS
 //! (v1.0/phase-3 milestone N.3).
 //!

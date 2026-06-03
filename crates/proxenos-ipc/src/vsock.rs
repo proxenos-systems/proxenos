@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Async wrappers around the sync `vsock` crate.
 //!
 //! The upstream `vsock` crate (0.5.x) is sync-only and supports

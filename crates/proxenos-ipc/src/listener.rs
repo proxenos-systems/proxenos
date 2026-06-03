@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Connection listener with peer-credential gating.
 //!
 //! Two transports as of 4.5b. UDS (Phase 1.5+) is the original:

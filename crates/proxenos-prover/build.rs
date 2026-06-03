@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Build script: make the system Z3 linkable on macOS Homebrew.
 //!
 //! `z3-sys` emits `cargo:rustc-link-lib=z3`, but the macOS system linker

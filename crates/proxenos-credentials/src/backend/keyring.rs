@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`StorageBackend`] implementation backed by the OS keychain via
 //! the `keyring` crate.
 //!

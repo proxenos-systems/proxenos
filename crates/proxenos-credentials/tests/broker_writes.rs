@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Integration tests for [`BrokerImpl`]'s write paths
 //! (enroll / rotate / revoke). Composes the engine + audit log
 //! against a tempdir-backed SQLite database with the `MemoryBackend`

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Bounded reachability over the attenuation DAG.
 //!
 //! Where [`crate::lattice_smt`] encodes the one-step lattice predicates,

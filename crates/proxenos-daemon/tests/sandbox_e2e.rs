@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Milestone 4.8 end-to-end test: exercise the host-facing
 //! sandbox-management RPCs (`SandboxCreate`/`Destroy`/`Signal`/
 //! `List`/`Get`/`Exec`) through the IPC wire protocol against a real

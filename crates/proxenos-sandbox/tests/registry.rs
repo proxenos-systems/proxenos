@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Hermetic tests for [`SandboxRegistryImpl`] (milestone 4.7).
 //!
 //! These exercise the registry's dispatch surface — kind resolution,

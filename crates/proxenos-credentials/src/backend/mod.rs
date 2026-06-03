@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Storage backends for credential bytes.
 //!
 //! The broker writes secret bytes to a [`StorageBackend`] and reads
