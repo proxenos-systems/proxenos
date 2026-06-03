@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! End-to-end Ping round-trip across a UDS Listener/Connection pair.
 
 use proxenos_ipc::{Connection, Listener};

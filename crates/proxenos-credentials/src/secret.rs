@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! [`Secret`] — the in-memory wrapper for credential bytes.
 //!
 //! This is the one place in the codebase where a secret is allowed to

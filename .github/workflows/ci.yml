@@ -100,3 +100,27 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace
+
+  license:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: SPDX headers present on every crate source
+        # Every authored .rs under crates/ must carry the AGPL-3.0-only SPDX
+        # header (docs/architecture/invariants.md -> "Licensing & contribution").
+        # A file copied out of the repo then carries its license with it, so
+        # cross-contamination into the proprietary service repo is visible.
+        run: |
+          missing=$(find crates -name '*.rs' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          if [ -n "$missing" ]; then
+            echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
+          fi
+          echo "All crate sources carry the SPDX header."
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo-deny license gate
+        # Every dependency must be redistributable under an AGPL-3.0-only
+        # outbound (allow-list in deny.toml).
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny check licenses

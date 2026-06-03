@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Per-sandbox supervisor task: tracks the init process via pidfd,
 //! enforces wall-clock limits, infers termination reason from
 //! cgroup memory events, and emits the corresponding audit.

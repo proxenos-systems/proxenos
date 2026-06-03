@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 // Force a rebuild of `proxenos-store` whenever a migration file is added
 // or modified. The `sqlx::migrate!` proc-macro reads the directory at
 // compile time, but cargo's incremental tracking does not pick up newly-

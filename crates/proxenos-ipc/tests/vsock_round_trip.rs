@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Round-trip test for vsock transport (4.5b).
 //!
 //! Binds a vsock listener at `(VMADDR_CID_LOCAL, port)`,

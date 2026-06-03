@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Compute the landlock-allow-list paths for a sandbox.
 //!
 //! Landlock has no OCI-runtime-spec field; the kernel API is a

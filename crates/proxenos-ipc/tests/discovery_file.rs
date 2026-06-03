@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Discovery-file lifecycle: written at bind, removed at drop, second bind
 //! recovers from a stale socket file left behind by a crashed prior daemon.
 

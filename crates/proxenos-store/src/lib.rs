@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! SQLite-backed persistence layer, migrations, and low-level helpers.
 //!
 //! Exposes:

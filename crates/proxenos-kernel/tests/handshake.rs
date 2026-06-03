@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! In-process exercise of [`proxenos_kernel::handle_connection`].
 //!
 //! Uses real `Listener::bind` + `Connection::connect` against a tempdir

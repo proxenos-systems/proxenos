@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Error types for the credential broker and its storage backends.
 
 use proxenos_capabilities::CredentialOperation;

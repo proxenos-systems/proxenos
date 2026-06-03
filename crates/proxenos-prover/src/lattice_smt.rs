@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! SMT transliterations of the `proxenos-capabilities` lattice predicates.
 //!
 //! Each function here is a faithful, arm-for-arm rendering of a hand-written

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Inputs and outputs of one-shot
 //! [`SandboxRegistry::exec_in`](crate::registry::SandboxRegistry::exec_in)
 //! calls plus the [`Signal`] enum used by

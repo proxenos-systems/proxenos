@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Integration tests for [`BrokerImpl::reconcile`]. Drives the
 //! "metadata-says-active, backend-says-missing" orphan path and
 //! confirms the audit emit semantics.

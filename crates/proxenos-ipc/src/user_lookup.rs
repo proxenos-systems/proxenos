@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! OS-user resolution by UID, used by the daemon to populate
 //! `OsUserInfo.username` / `display_name` for newly verified peer
 //! connections.

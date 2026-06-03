@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Property tests for the [`Attenuable`] lattice on [`CapabilityGrant`].
 //!
 //! Default case count is 1024 per test (set in code so PR runs are

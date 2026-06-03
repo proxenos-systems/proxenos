@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Per-connection egress handling: identify the sandbox, parse the
 //! `CONNECT`, match the policy, re-check the capability, audit, and (on
 //! allow) byte-copy a TLS tunnel through to the real destination.

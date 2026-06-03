@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Milestone 4.9 LIVE end-to-end test: drive the full sandbox lifecycle
 //! (`create -> exec -> destroy`) and the flagship security scenarios
 //! through the host-facing IPC RPCs against a real `proxd` subprocess

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Per-AVF-VM supervisor task — macOS analog of
 //! `super::supervisor_task` (the latter is
 //! `cfg(target_os = "linux")` and not reachable as an intra-doc

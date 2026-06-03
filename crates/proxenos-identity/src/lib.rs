@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Users, sessions, and authentication methods.
 //!
 //! Exposes the [`IdentityStore`] trait and its SQLite implementation

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Tests for the bundled base-image unpack flow.
 //!
 //! Linux-only (the unpack path no-ops on other targets). Each test

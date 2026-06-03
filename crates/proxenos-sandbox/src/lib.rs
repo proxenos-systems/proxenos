@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Sandboxing substrate: native containers (Linux/WSL via `youki`,
 //! macOS via Apple Virtualization Framework) and a WASM runtime
 //! (Wasmtime) sharing one [`SandboxRegistry`] supervisor surface.

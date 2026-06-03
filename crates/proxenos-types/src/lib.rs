@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Cross-phase identifier types shared across every Proxenos crate.
 //!
 //! Each identifier is a newtype wrapper around [`uuid::Uuid`]. `Display` and

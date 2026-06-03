@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Proxenos's default seccomp profile for native-Linux sandboxes.
 //!
 //! [`default_profile`] returns a [`LinuxSeccomp`] value with

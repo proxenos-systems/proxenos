@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Canonical byte serialization and SHA-256 hashing for audit entries.
 //!
 //! # Byte layout

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 fn main() {
     // Base protos: define their own types, no cross-package imports
     // outside this set. `sandbox_control.proto` (added in 4.4c-1)

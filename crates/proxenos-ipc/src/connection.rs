@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! A bidirectional, length-delimited prost frame transport over a
 //! stream socket.
 //!

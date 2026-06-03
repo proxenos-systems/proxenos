@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Round-trip tests for the Phase 4.2 `SandboxStore`.
 //!
 //! Covers the PRD acceptance criterion verbatim:

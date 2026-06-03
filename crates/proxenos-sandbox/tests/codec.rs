@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Codec round-trip tests: every variant of `SandboxSpec` /
 //! `Mount` / `EnvValue` / `NetworkingMode` / `SandboxKindRequest`
 //! plus the discriminant-string helpers for `SandboxKind` and

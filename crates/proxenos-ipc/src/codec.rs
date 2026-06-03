@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Length-delimited framing configuration.
 //!
 //! 4-byte big-endian length prefix, 16 MiB maximum frame body. Both numbers

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! `prost` encode/decode for `SandboxSpec`, `ResourceLimits`, and
 //! `WasiFeatures`, plus discriminant-string helpers for the
 //! `sandboxes.kind` and `sandboxes.termination_reason` TEXT

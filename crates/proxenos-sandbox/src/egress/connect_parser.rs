@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Minimal HTTP `CONNECT` request-line parser.
 //!
 //! The egress proxy speaks just enough HTTP to read the tunnel target a

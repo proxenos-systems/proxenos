@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
 //! Errors produced by the kernel's per-connection dispatch.
 
 use proxenos_audit::AuditError;
