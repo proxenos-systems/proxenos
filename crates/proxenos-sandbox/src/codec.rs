@@ -303,7 +303,7 @@ fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
 /// Encode the networking mode and (for `DnsAllowList`) the sidecar
 /// policy. The two pieces travel together on the wire — the enum
 /// tag lives in `SandboxSpecProto.networking` and the policy in
-/// `SandboxSpecProto.policy` (tag 10, added in v1.0/phase-3 M.1).
+/// `SandboxSpecProto.policy` (tag 10, added in v1.0/3.1).
 fn networking_to_proto(
     n: &NetworkingMode,
 ) -> (

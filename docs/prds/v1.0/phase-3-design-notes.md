@@ -1,8 +1,8 @@
-# Phase-3 design notes (M.2)
+# Phase-3 design notes (3.2)
 
-> **Status:** Locked. Output of milestone N.2 of [`phase-3-network-policy.md`](phase-3-network-policy.md), per its instruction: "a short design note (markdown, 1-2 pages) in `docs/prds/v1.0/phase-3-design-notes.md` capturing the decisions with brief rationale. This is the document Claude Code will reference during implementation; subsequent milestones consume it."
+> **Status:** Locked. Output of milestone 3.2 of [`phase-3-network-policy.md`](phase-3-network-policy.md), per its instruction: "a short design note (markdown, 1-2 pages) in `docs/prds/v1.0/phase-3-design-notes.md` capturing the decisions with brief rationale. This is the document Claude Code will reference during implementation; subsequent milestones consume it."
 > **Date:** 2026-05-21
-> **Decided after:** M.1 commit `2e8a14e` shipped (data model + types green).
+> **Decided after:** 3.1 commit `2e8a14e` shipped (data model + types green).
 
 ## Summary
 
@@ -12,7 +12,7 @@
 | 2. Firewall tooling on Linux | **nftables**, shell-out via `Command::new("nft")`. No Rust crate dep. |
 | 3. DNS path | **Daemon-side resolver.** Linux: small UDP listener on the host-side veth IP. macOS: a vsock-tunnelled DNS path through the guest-side shim. **No seccomp delta required** — the existing allow-list already permits the relevant syscalls; iptables/nftables (Linux) or the vsock-only egress posture (macOS) provides the destination restriction. |
 | 4. macOS guest-side shim | **Fold into `proxenos-agent-entrypoint`** as a companion `std::thread`. v1.0 supports HTTPS (CONNECT-proxy semantics) and HTTP (when `allow_http = true`) on macOS. **SSH and raw TCP egress from macOS guests is deferred to v1.x** — Linux's `SO_ORIGINAL_DST` doesn't have a clean equivalent in the vsock-mediated path, and no first-class v1.0 harness needs SSH/raw-TCP egress from the macOS backend. |
-| 5. MITM mode timing | **Defer to v1.x.** `NetworkPolicy.mitm_enabled` stays in the v1.0 wire format (already shipped at M.1), but sandbox-create in v1.0 rejects `mitm_enabled = true` with a typed `mitm_with_brokered_credentials` reason (overloaded discriminant — see §5). |
+| 5. MITM mode timing | **Defer to v1.x.** `NetworkPolicy.mitm_enabled` stays in the v1.0 wire format (already shipped at 3.1), but sandbox-create in v1.0 rejects `mitm_enabled = true` with a typed `mitm_with_brokered_credentials` reason (overloaded discriminant — see §5). |
 
 The rest of this document is rationale.
 
@@ -20,7 +20,7 @@ The rest of this document is rationale.
 
 The PRD's heuristic: ~2,000 LOC warrants a new crate.
 
-**Estimate of the proxy's production-code footprint** (drawn from the M.1 PRD §"Daemon-side proxy architecture" + the runtime work blocked by M.3-M.6):
+**Estimate of the proxy's production-code footprint** (drawn from the 3.1 PRD §"Daemon-side proxy architecture" + the runtime work blocked by 3.3-3.6):
 
 | Component | LOC |
 |---|---|
@@ -40,9 +40,9 @@ The PRD's heuristic: ~2,000 LOC warrants a new crate.
 
 Subtotal: **~920 LOC** of production code, plus ~500–800 LOC of integration tests = **~1,500 LOC total**.
 
-That sits comfortably below the 2,000-LOC threshold and within the existing `proxenos-sandbox`'s scope (sandbox lifecycle + supporting infrastructure). Splitting into a new crate would pay for itself only if either (a) the proxy grows past the threshold during M.3-M.6 implementation, or (b) MITM mode lands in v1.0 (which §5 rules out).
+That sits comfortably below the 2,000-LOC threshold and within the existing `proxenos-sandbox`'s scope (sandbox lifecycle + supporting infrastructure). Splitting into a new crate would pay for itself only if either (a) the proxy grows past the threshold during 3.3-3.6 implementation, or (b) MITM mode lands in v1.0 (which §5 rules out).
 
-**Decision:** new submodule `crates/proxenos-sandbox/src/egress/` with `mod.rs` + a small handful of files (`proxy.rs`, `resolver.rs`, `connect_parser.rs`, `policy_registry.rs`). Promote to a `proxenos-egress` crate at M.3 close **only** if the implementation comes in over the LOC budget by a meaningful margin. Reversible decision; no premature crate.
+**Decision:** new submodule `crates/proxenos-sandbox/src/egress/` with `mod.rs` + a small handful of files (`proxy.rs`, `resolver.rs`, `connect_parser.rs`, `policy_registry.rs`). Promote to a `proxenos-egress` crate at 3.3 close **only** if the implementation comes in over the LOC budget by a meaningful margin. Reversible decision; no premature crate.
 
 ## 2. Firewall tooling on Linux: nftables, shell-out
 
@@ -57,19 +57,19 @@ That sits comfortably below the 2,000-LOC threshold and within the existing `pro
 - Operators can `nft list ruleset` inside the sandbox's namespace to debug; behavior is observable without daemon introspection.
 - An nftables Rust crate exists but isn't widely used; shell-out is the path of least surprise.
 
-The nft script will look approximately like the PRD's outline at lines 338-358 — one `nft -f` invocation with the full ruleset, applied to the per-sandbox namespace via `ip netns exec <ns> nft -f <ruleset>` or equivalent. M.4 nails the exact form.
+The nft script will look approximately like the PRD's outline at lines 338-358 — one `nft -f` invocation with the full ruleset, applied to the per-sandbox namespace via `ip netns exec <ns> nft -f <ruleset>` or equivalent. 3.4 nails the exact form.
 
 **Production host prerequisite:** the `nftables` package must be installed (already a dependency of trixie's `iptables-nft` shim, but state it explicitly in the v1.0 release docs).
 
 ## 3. DNS path: daemon-side resolver, no seccomp delta
 
-The PRD selected the daemon-side resolver approach. M.2 confirms it's workable and identifies no blocker.
+The PRD selected the daemon-side resolver approach. 3.2 confirms it's workable and identifies no blocker.
 
 **Seccomp check** — `crates/proxenos-sandbox/src/backend/seccomp.rs` already permits `socket`, `bind`, `connect`, `sendto`, `recvfrom`, `sendmsg`, `recvmsg` (line 321 onward). UDP socket creation inside the sandbox is allowed; the iptables/nftables layer is what restricts the *destination* to the daemon-side resolver IP. **No seccomp profile changes needed for the DNS path.**
 
 **Linux implementation:** small UDP listener bound to the host-side veth IP (e.g. `10.42.<sandbox-counter-high>.<sandbox-counter-low+2>:53`). Sandbox `/etc/resolv.conf` points at this IP via a bind mount written at create time. On each query:
 
-1. Parse the DNS question section (`hickory-proto` v0.24 or `domain` v0.10 — pick during M.6, both are pure-Rust no_std-friendly).
+1. Parse the DNS question section (`hickory-proto` v0.24 or `domain` v0.10 — pick during 3.6, both are pure-Rust no_std-friendly).
 2. Match QNAME against the per-sandbox `NetworkPolicy.allowed_destinations` (case-insensitive, FQDN-strip).
 3. If match: forward via `tokio::net::lookup_host` (host resolver) or a configured DoH endpoint. Return answer.
 4. If no match: NXDOMAIN.
@@ -81,11 +81,11 @@ The PRD selected the daemon-side resolver approach. M.2 confirms it's workable a
 
 ## 4. macOS guest-side shim: companion thread in the entrypoint
 
-**Where it lives.** The `proxenos-agent-entrypoint` binary is already PID 1 in the macOS AVF guest (`/sbin/proxenos-init` is a 2-line trampoline that `modprobe`s vsock and `exec`s the entrypoint). The entrypoint stays running for the lifetime of the VM, dispatching frames from the daemon. It already does std::thread-per-exec, has a vsock client path (`proxenos.transport=vsock` cmdline token), and runs without tokio. **The shim folds in as a companion `std::thread`** spawned at startup if the cmdline token `proxenos.egress_shim=on` (new in M.5) is set.
+**Where it lives.** The `proxenos-agent-entrypoint` binary is already PID 1 in the macOS AVF guest (`/sbin/proxenos-init` is a 2-line trampoline that `modprobe`s vsock and `exec`s the entrypoint). The entrypoint stays running for the lifetime of the VM, dispatching frames from the daemon. It already does std::thread-per-exec, has a vsock client path (`proxenos.transport=vsock` cmdline token), and runs without tokio. **The shim folds in as a companion `std::thread`** spawned at startup if the cmdline token `proxenos.egress_shim=on` (new in 3.5) is set.
 
 **Binary-size budget.** Current entrypoint is ~873 KB (static-pie aarch64-musl). The shim adds: raw-socket loopback listener (~300 B), HTTP CONNECT line parser (hand-rolled, ~500 B), DNS responder (~600 B), vsock-frame forwarder (~300 B). Total: **~2 KB of additional code** — 0.2% overhead. Comfortable headroom. **No `hyper` / `httparse` / `tokio` introduction** — those would balloon the binary by 2-3 MB and complicate the static-pie build.
 
-**Daemon-side vsock port allocation.** Per CLAUDE.md's vsock-port invariant: port 52000 is permanent for the control channel. **Port 52001 is allocated for egress in this design.** The daemon's `NativeMacOsVmBackend::create` already calls `config.add_socket_device(...)` once; M.5 adds a second `dev.listen(52001)` call on the same `SocketDeviceConfiguration` (no obstacle apparent in arcbox-vz 0.1.6's API). The two listeners share the per-VM socket device.
+**Daemon-side vsock port allocation.** Per CLAUDE.md's vsock-port invariant: port 52000 is permanent for the control channel. **Port 52001 is allocated for egress in this design.** The daemon's `NativeMacOsVmBackend::create` already calls `config.add_socket_device(...)` once; 3.5 adds a second `dev.listen(52001)` call on the same `SocketDeviceConfiguration` (no obstacle apparent in arcbox-vz 0.1.6's API). The two listeners share the per-VM socket device.
 
 **How harness discovers the proxy.**
 
@@ -107,9 +107,9 @@ The SSH/raw-TCP deferral isn't from laziness; it's from the cost-vs-value math:
 - On Linux, the iptables `SO_ORIGINAL_DST` socket option carries the pre-DNAT destination cleanly. On macOS-guest vsock, there's no equivalent — the shim either has to embed a framed header in front of raw bytes (changing the wire shape of the egress channel between Linux and macOS) or pre-resolve DNS-to-loopback-IP mappings per allow-listed hostname so the destination IP carries the hostname implicitly. Both work but cost design time and surface area we don't need for v1.0.
 - The three v1.0 first-class harnesses (Claude Code, OpenCode, Open WebUI) all do Git-over-HTTPS, not Git-over-SSH. Git, npm, and the Anthropic/OpenAI API calls all flow over HTTPS. SSH and raw-TCP from a macOS-AVF-hosted harness has no v1.0 customer.
 
-When v1.x needs SSH from macOS, the design path is the framed-header approach (`<varint-length><"host:port:protocol">` prefix on the vsock frame, as the PRD already sketches). Document this in M.10's normative invariants so the wire shape isn't accidentally painted into a corner by M.3-M.6.
+When v1.x needs SSH from macOS, the design path is the framed-header approach (`<varint-length><"host:port:protocol">` prefix on the vsock frame, as the PRD already sketches). Document this in 3.10's normative invariants so the wire shape isn't accidentally painted into a corner by 3.3-3.6.
 
-**Tradeoff against having SSH on Linux but not macOS:** there's an asymmetry between Linux (supports HTTPS/HTTP/SSH/raw-TCP via `SO_ORIGINAL_DST`) and macOS (HTTPS/HTTP only). Document this in `docs/architecture/network-policy.md` at M.10. The asymmetry surfaces only for SSH-heavy workloads on macOS, which is not a v1.0 first-class shape.
+**Tradeoff against having SSH on Linux but not macOS:** there's an asymmetry between Linux (supports HTTPS/HTTP/SSH/raw-TCP via `SO_ORIGINAL_DST`) and macOS (HTTPS/HTTP only). Document this in `docs/architecture/network-policy.md` at 3.10. The asymmetry surfaces only for SSH-heavy workloads on macOS, which is not a v1.0 first-class shape.
 
 ## 5. MITM mode: defer to v1.x
 
@@ -123,7 +123,7 @@ When v1.x needs SSH from macOS, the design path is the framed-header approach (`
 - Body-recording opt-in flag (defaults to off; bodies not recorded by default even in MITM mode).
 - Integration tests against a real CA-trusting harness on both backends.
 
-Realistic effort: **2-3 weeks** of focused work on top of the M.3-M.6 baseline. The "optional in v1.0" framing from the PRD is generous.
+Realistic effort: **2-3 weeks** of focused work on top of the 3.3-3.6 baseline. The "optional in v1.0" framing from the PRD is generous.
 
 **Value** of MITM in v1.0:
 
@@ -133,13 +133,13 @@ Realistic effort: **2-3 weeks** of focused work on top of the M.3-M.6 baseline. 
 
 **Decision: defer to v1.x.**
 
-**Wire stability.** `NetworkPolicy.mitm_enabled: bool` was shipped at M.1 — both the Rust type and the prost wire encoding (`proto/capabilities.proto::NetworkPolicyProto.mitm_enabled = 3`). Removing the field would be a wire-break; keeping it is free. **v1.0 rejects `mitm_enabled = true` at sandbox-create** with a typed `sandbox.create_failed` reason. The PRD's existing `mitm_with_brokered_credentials` denial-reason discriminant already covers this case (`proxenos_audit::NETWORK_DENIAL_REASONS`); the rejection is "MITM is in the type system but not implemented in v1.0" — semantically a "mitm requires features that haven't shipped" denial. To keep the discriminant set honest, **M.10 adds one new sandbox.create_failed reason `mitm_unsupported_in_v1`** rather than overloading the existing reason. (Adding a reason is append-only-safe; no schema change.)
+**Wire stability.** `NetworkPolicy.mitm_enabled: bool` was shipped at 3.1 — both the Rust type and the prost wire encoding (`proto/capabilities.proto::NetworkPolicyProto.mitm_enabled = 3`). Removing the field would be a wire-break; keeping it is free. **v1.0 rejects `mitm_enabled = true` at sandbox-create** with a typed `sandbox.create_failed` reason. The PRD's existing `mitm_with_brokered_credentials` denial-reason discriminant already covers this case (`proxenos_audit::NETWORK_DENIAL_REASONS`); the rejection is "MITM is in the type system but not implemented in v1.0" — semantically a "mitm requires features that haven't shipped" denial. To keep the discriminant set honest, **3.10 adds one new sandbox.create_failed reason `mitm_unsupported_in_v1`** rather than overloading the existing reason. (Adding a reason is append-only-safe; no schema change.)
 
-**Forward-compat.** v1.x's MITM milestone is a clean add-on: the wire shape doesn't change; the lattice rule (`child.mitm_enabled implies parent.mitm_enabled`, already proptest-verified at M.1) doesn't change; the audit kinds don't change. Only the sandbox-create path and the proxy's TLS-termination machinery change.
+**Forward-compat.** v1.x's MITM milestone is a clean add-on: the wire shape doesn't change; the lattice rule (`child.mitm_enabled implies parent.mitm_enabled`, already proptest-verified at 3.1) doesn't change; the audit kinds don't change. Only the sandbox-create path and the proxy's TLS-termination machinery change.
 
 ## What's locked vs what's still open
 
-**Locked by M.2 (consumed by M.3 onward):**
+**Locked by 3.2 (consumed by 3.3 onward):**
 
 - Crate boundary: module in `proxenos-sandbox/src/egress/`.
 - Linux firewall tooling: nftables shell-out.
@@ -147,18 +147,18 @@ Realistic effort: **2-3 weeks** of focused work on top of the M.3-M.6 baseline. 
 - macOS shim: companion `std::thread` in the entrypoint; vsock port 52001; HTTPS+HTTP only.
 - MITM: deferred to v1.x; v1.0 rejects at sandbox-create.
 
-**Still open (M.3-M.6 design-time decisions, not locked here):**
+**Still open (3.3-3.6 design-time decisions, not locked here):**
 
-- Exact veth IP-allocation scheme (the PRD sketches `10.42.<high>.<low>/30`; M.4 finalizes the counter source and reuse-after-destroy behavior).
+- Exact veth IP-allocation scheme (the PRD sketches `10.42.<high>.<low>/30`; 3.4 finalizes the counter source and reuse-after-destroy behavior).
 - How the daemon learns sandbox→policy mappings at restart time (currently `pending_nonces`-style in-memory is the precedent, but persistence-on-create vs reconstruct-from-DB is open).
-- Whether DNS lookups go to the host resolver verbatim or via a configured DoH endpoint (`proxenos.dns_upstream = doh://...` config knob? Defer to M.6).
+- Whether DNS lookups go to the host resolver verbatim or via a configured DoH endpoint (`proxenos.dns_upstream = doh://...` config knob? Defer to 3.6).
 - Connection-rate limits per sandbox (defer; no PRD requirement).
-- Cleanup behavior on capability revocation mid-connection: drop in-flight connections immediately, or let them complete and just deny new ones? PRD line 442 hints at the former; M.3 implementation decides.
+- Cleanup behavior on capability revocation mid-connection: drop in-flight connections immediately, or let them complete and just deny new ones? PRD line 442 hints at the former; 3.3 implementation decides.
 
-These open items don't block M.3 from starting. The locked items are sufficient for the proxy implementation to begin.
+These open items don't block 3.3 from starting. The locked items are sufficient for the proxy implementation to begin.
 
 ## File references
 
 - PRD: [`phase-3-network-policy.md`](phase-3-network-policy.md)
-- M.1 commit: `2e8a14e` (data model + types + audit kinds + migration `0003`)
-- M.2 commit: this file, plus any incidental cross-reference updates.
+- 3.1 commit: `2e8a14e` (data model + types + audit kinds + migration `0003`)
+- 3.2 commit: this file, plus any incidental cross-reference updates.

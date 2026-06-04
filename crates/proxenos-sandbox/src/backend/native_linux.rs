@@ -194,7 +194,7 @@ pub struct NativeLinuxBackendDeps {
     /// Credential broker. Used by 4.4c's credential injection
     /// path; held now so the wiring is in place.
     pub broker: Arc<dyn Broker>,
-    /// Daemon-side egress proxy (v1.0/phase-3 N.4). `Some` registers
+    /// Daemon-side egress proxy (v1.0/3.4). `Some` registers
     /// each `DnsAllowList` sandbox's policy at create and unregisters
     /// it at destroy; `None` disables egress (non-egress builds,
     /// tests). Shares the same [`Attribution`] instance as this
@@ -597,7 +597,7 @@ impl NativeLinuxBackend {
         self.active.write().await.insert(sandbox_id, active);
 
         // Register the sandbox's egress policy with the proxy
-        // (v1.0/phase-3 N.4) so the proxy resolves it per connection.
+        // (v1.0/3.4) so the proxy resolves it per connection.
         // Only `DnsAllowList` carries a policy. The `sandboxes` row
         // inserted above satisfies the `audit_entries.actor_sandbox` FK
         // that connection-time `network.*` audits depend on.
@@ -605,11 +605,11 @@ impl NativeLinuxBackend {
         // NOTE: the authorizing capability registered here is the
         // sandbox-create capability (`pass`). The proxy's per-connection
         // re-check validates it as a `NetworkPolicy` grant — which a
-        // SandboxLifecycle-kind capability is not — so until N.7 threads
+        // SandboxLifecycle-kind capability is not — so until v1.0/3.7 threads
         // a real `NetworkPolicy` capability into create (and persists it
         // in `sandboxes.network_policy_capability_id` per migration
         // 0003), the egress path is plumbed but per-connection checks
-        // fail closed. N.4 lands the mount/env/relay/registration; N.7
+        // fail closed. v1.0/3.4 lands the mount/env/relay/registration; v1.0/3.7
         // lands the capability gating, the create-RPC, and the live
         // traffic E2E.
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =

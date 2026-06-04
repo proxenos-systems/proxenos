@@ -104,8 +104,12 @@ See also `docs/architecture/capabilities.md`,
   sandbox-management RPCs occupy 40–45** (`SandboxCreate`=40, `Destroy`=41,
   `Signal`=42, `List`=43, `Get`=44, `Exec`=45); **tags 46–49 are RESERVED for the
   4.6 WASM RPCs** (`WasmModuleLoad`/`Unload`/`List`, `WasmInvoke`) and must not be
-  reused for anything else. The `ExecCommandProto` / `ExecutionReportProto` tags in
-  `proto/sandbox.proto` are likewise append-only.
+  reused for anything else; **`v1.0/phase-3` network-policy management RPCs occupy
+  60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61). The
+  network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
+  `network_policy = 22` in the `oneof variant` (append-only, per the rule above). The
+  `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
+  likewise append-only.
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
   appear in row data (`capabilities.grant_kind`,
   `capability_templates.binding_kind`) and in audit payload BLOBs that consumers
@@ -509,6 +513,28 @@ and the "Versioning conventions" section of `CLAUDE.md`.
   image). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
+
+- **Docs don't drift from code (the "docs currency" rule).**
+  - The hard, code-derived numbers cited in the docs are CI-checked: the
+    registered-audit-kind count (`REGISTERED_AUDIT_KINDS.len()`, cited in CLAUDE.md and
+    this file) and the workspace version (`CARGO_PKG_VERSION`, in CLAUDE.md's status
+    snapshot) are asserted by `docs_cite_current_audit_kind_count` /
+    `docs_cite_current_workspace_version` in `proxenos-audit`. Changing a count or version
+    without updating its doc citation fails `cargo test`. The tests match a stable phrase
+    (`kinds total **N**`, `→ **N**`, `workspace version **X**`) — keep the phrasing or
+    update the test in lockstep.
+  - Milestone/phase status lives in exactly two authoritative places: the per-phase
+    summary (`docs/foundation/phase-N-summary.md`) / PRD status header
+    (`docs/prds/<gen>/phase-N-*.md`), and `git log`. CLAUDE.md's status snapshot stays
+    high-level and points to them; it does not enumerate per-milestone status that drifts.
+  - A milestone/phase-advancing commit updates its phase's status header in the same
+    commit (or the closing doc commit). The drift this fixes: the egress milestones shipped
+    in code while the PRD header still read "M.2 is next" for four milestones.
+  - Drift-prone metrics are snapshots, not live numbers. LOC / source-file / test-suite
+    counts in the phase summaries are a snapshot at the close commit; later cross-cutting
+    work (e.g. `v1.0/phase-3` adding `policy.rs` to `proxenos-capabilities` and `egress/`
+    to `proxenos-sandbox`) grows those crates. `tokei` + `git log` are authoritative; each
+    summary carries a "metrics note" saying so.
 
 ---
 

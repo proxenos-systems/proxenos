@@ -8,14 +8,17 @@ members = ["crates/*"]
 exclude = ["third_party/arcbox-vz"]
 
 [workspace.package]
-# Per CLAUDE.md "Versioning conventions": the workspace version
-# bumps once per phase close. 0.0.2 shipped with Phase 3 (credential
-# broker); 0.0.3 marks the foundation/v1.0 boundary -- the AVF arc
-# (Phase 4.5a-e) shipped and the next work is v1.0 product PRDs.
+# Per CLAUDE.md "Versioning conventions": we follow SemVer. Pre-1.0 (0.x)
+# while the public API is unstable -- minor for feature sets, patch for
+# fixes/housekeeping; 1.0.0 is the first stable release of the v1.0
+# product. Roadmap generations align with SemVer releases by design
+# (v1.0 -> 1.0.0, v1.1 -> 1.1.0, v2.0 -> 2.0.0). History: 0.0.2 foundation
+# phase 3, 0.0.3 the foundation/v1.0 boundary, 0.0.4 this housekeeping
+# pass; the next minor 0.1.0 lands with the first product feature.
 # Templates seeded by code carry a semver string in
-# `capability_templates.introduced_in_version` matching the
-# workspace version at first seed.
-version = "0.0.3"
+# `capability_templates.introduced_in_version` matching the workspace
+# version at first seed.
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"

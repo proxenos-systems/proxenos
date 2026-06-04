@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! Daemon-side egress proxy (v1.0/phase-3, milestone N.3).
+//! Daemon-side egress proxy (v1.0/3.3).
 //!
 //! A sandbox in [`NetworkingMode::DnsAllowList`] has no ambient network;
 //! its only outbound path is this proxy, reached over a bind-mounted
-//! Unix socket (Linux) — the macOS vsock path lands in N.5. The proxy
+//! Unix socket (Linux) — the macOS vsock path lands in v1.0/3.5. The proxy
 //! mediates every connection: it identifies the originating sandbox by
 //! peer credentials, parses the `CONNECT host:port` line, matches the
 //! destination against the sandbox's [`NetworkPolicy`], re-checks the
@@ -14,8 +14,8 @@
 //!
 //! This milestone ships the proxy and a self-contained integration test.
 //! Wiring the listener into daemon startup, the per-sandbox network
-//! namespace, and the nftables redirect rules is milestone N.4; the
-//! macOS backend is N.5; the DNS allow-list resolver is N.6.
+//! namespace, and the nftables redirect rules is milestone v1.0/3.4; the
+//! macOS backend is v1.0/3.5; the DNS allow-list resolver is v1.0/3.6.
 //!
 //! [`NetworkingMode::DnsAllowList`]: crate::spec::NetworkingMode::DnsAllowList
 //! [`NetworkPolicy`]: proxenos_capabilities::NetworkPolicy

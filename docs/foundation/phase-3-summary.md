@@ -4,6 +4,7 @@
 > **Source of truth:** `docs/foundation/phase-3-credential-broker.md` in the code repo (40k).
 > **Architecture deep-dive:** `docs/architecture/credentials.md` in the code repo.
 > **Crates introduced:** `proxenos-credentials` (5,252 LOC, 14 source files, 6 test suites), `proxenos-doctor` (222 LOC).
+> *Metrics note: LOC / file / test counts in this summary are a snapshot at the close commit — not maintained (later cross-cutting work grows these crates). `tokei` + `git log` are authoritative.*
 
 ## What ships
 

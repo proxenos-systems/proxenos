@@ -151,8 +151,7 @@ async fn build_harness() -> Option<Harness> {
 
 /// Like [`build_harness`] but wires a live [`EgressProxy`] that shares
 /// the backend's [`Attribution`], so a `DnsAllowList` sandbox's policy
-/// is registered at create and unregistered at destroy (v1.0/phase-3
-/// N.4).
+/// is registered at create and unregistered at destroy (v1.0/3.4).
 async fn build_egress_harness() -> Option<Harness> {
     build_harness_inner(true).await
 }
@@ -348,7 +347,7 @@ fn dns_policy() -> NetworkPolicy {
     .unwrap()
 }
 
-/// v1.0/phase-3 N.4: `create()` registers a `DnsAllowList` sandbox's
+/// v1.0/3.4: `create()` registers a `DnsAllowList` sandbox's
 /// egress policy with the proxy, and `destroy()` unregisters it. The
 /// assertions are timing-independent: `create` registers before
 /// returning, nothing unregisters in between (the supervisor's

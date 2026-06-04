@@ -8,7 +8,7 @@
 //! v1.0/phase-3 (network policy framework) ships the declarative
 //! policy shape and the proptest-verified lattice rules here. The
 //! runtime (egress proxy, namespace setup, DNS resolver) lands in
-//! later milestones; M.1 ships the types and types only.
+//! later milestones; v1.0/3.1 ships the types and types only.
 //!
 //! # Why these types live in `proxenos-capabilities` rather than
 //! `proxenos-sandbox`
@@ -145,7 +145,7 @@ impl DnsHostPattern {
     }
 
     /// Returns `true` iff the concrete hostname `host` is matched by
-    /// this pattern. Used by the egress proxy (and the M.6 DNS
+    /// this pattern. Used by the egress proxy (and the v1.0/3.6 DNS
     /// resolver) to decide whether a connection target is in policy.
     ///
     /// `host` is normalized the same way [`Self::parse`] normalizes a
@@ -335,7 +335,7 @@ pub struct NetworkPolicy {
     ///
     /// MUST NOT be `true` when the sandbox also has brokered
     /// credentials (MITM would expose them). The conflict check
-    /// lands at sandbox-create time in milestone M.3; here the
+    /// lands at sandbox-create time in v1.0/3.3; here the
     /// constructor accepts both flags independently.
     pub mitm_enabled: bool,
     /// Per-connection bandwidth cap in bytes per second. `None`

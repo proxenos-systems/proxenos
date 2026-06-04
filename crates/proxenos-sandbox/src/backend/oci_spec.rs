@@ -77,7 +77,7 @@ pub struct BuildContext<'a> {
     pub nonce_hex: &'a str,
     /// Host path to the daemon's egress-proxy Unix socket, bind-mounted
     /// into the sandbox at `/run/proxenos/egress.sock` for
-    /// `DnsAllowList` networking (v1.0/phase-3 N.4). `None` when no
+    /// `DnsAllowList` networking (v1.0/3.4). `None` when no
     /// egress proxy is wired (tests, non-egress builds); a
     /// `DnsAllowList` sandbox built with `None` gets no egress path
     /// (fail-closed).
@@ -118,7 +118,7 @@ pub fn build_spec(
         join_paths_colon(&rw_paths)
     ));
 
-    // Egress proxy env (v1.0/phase-3 N.4): for `DnsAllowList`, point
+    // Egress proxy env (v1.0/3.4): for `DnsAllowList`, point
     // the harness's HTTP clients at the in-sandbox relay the entrypoint
     // starts on `PROXENOS_EGRESS_PROXY`, which forwards to the
     // bind-mounted daemon egress socket. Gated on the egress socket
@@ -273,8 +273,8 @@ fn build_mounts(
         mounts.push(translate_mount(m, daemon_socket_path)?);
     }
 
-    // Egress proxy socket bind-mount for DnsAllowList (v1.0/phase-3
-    // N.4). Mirrors the `DaemonSocket` arm in `translate_mount`; the
+    // Egress proxy socket bind-mount for DnsAllowList (v1.0/3.4).
+    // Mirrors the `DaemonSocket` arm in `translate_mount`; the
     // `/run/proxenos` tmpfs created above is the parent. Gated on the
     // egress path being wired so env (`PROXENOS_EGRESS_PROXY`, set in
     // `build_spec`) and this mount land together.
@@ -782,7 +782,7 @@ mod tests {
         assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=");
     }
 
-    // -- v1.0/phase-3 N.4: egress mount + proxy-env injection --
+    // -- v1.0/3.4: egress mount + proxy-env injection --
 
     fn dns_allow_list_mode() -> NetworkingMode {
         NetworkingMode::DnsAllowList(
