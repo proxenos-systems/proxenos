@@ -4,7 +4,7 @@
 //! In-memory map of sandbox → registered egress policy.
 //!
 //! The egress proxy holds the policy for each live sandbox in memory:
-//! the create-time path (milestone N.4 on Linux, N.5 on macOS) calls
+//! the create-time path (milestone v1.0/3.4 on Linux, v1.0/3.5 on macOS) calls
 //! [`super::EgressProxy::register_sandbox_policy`] when a sandbox with
 //! `NetworkingMode::DnsAllowList` starts, and
 //! [`super::EgressProxy::unregister_sandbox_policy`] when it is

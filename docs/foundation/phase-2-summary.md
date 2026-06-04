@@ -4,6 +4,7 @@
 > **Source of truth:** `docs/foundation/phase-2-capability-system.md` in the code repo (46k).
 > **Companion:** `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md` (orchestration-layer addendum, 20k).
 > **Crate introduced:** `proxenos-capabilities` (4,675 LOC, 8 source files, 5 test suites).
+> *Metrics note: LOC / file / test counts in this summary are a snapshot at the close commit — not maintained (later cross-cutting work, e.g. `v1.0/phase-3` adding `policy.rs`, grows these crates). `tokei` + `git log` are authoritative.*
 
 ## What ships
 

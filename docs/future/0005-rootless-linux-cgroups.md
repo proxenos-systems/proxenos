@@ -20,7 +20,7 @@
 > privileged (root or with a delegated cgroup subtree), so this does not
 > affect shipped behavior. It blocks running the create-dependent
 > `native_linux` integration tests on an unprivileged dev host.
-> **First flagged:** v1.0/phase-3 N.4 egress verification on x86_64 Aurora
+> **First flagged:** v1.0/3.4 egress verification on x86_64 Aurora
 > (2026-05-31).
 > **Owner:** founder
 

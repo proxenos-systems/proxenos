@@ -538,7 +538,7 @@ proptest! {
 }
 
 // =============================================================================
-// NetworkPolicy lattice (v1.0/phase-3 N.1)
+// NetworkPolicy lattice (v1.0/3.1)
 // =============================================================================
 
 fn dns_host_strategy() -> impl Strategy<Value = DnsHostPattern> {

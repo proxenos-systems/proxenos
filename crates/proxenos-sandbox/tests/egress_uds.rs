@@ -2,7 +2,7 @@
 // Copyright 2026 Dustin Douglas
 
 //! Integration tests for the daemon-side egress proxy over UDS
-//! (v1.0/phase-3 milestone N.3).
+//! (v1.0/3.3).
 //!
 //! These are **hermetic**: unlike `native_linux.rs` they need no
 //! cgroups, user namespaces, or root. The "sandbox" is simulated by

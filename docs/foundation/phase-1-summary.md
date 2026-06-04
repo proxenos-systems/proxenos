@@ -3,6 +3,7 @@
 > **Status:** Shipped. Close commit: `6d8be5c` (milestone 1.8, doc pass + Phase 1 close-out).
 > **Source of truth:** `docs/foundation/phase-1-identity-and-foundation.md` in the code repo.
 > **Crates introduced:** `proxenos-types`, `proxenos-store`, `proxenos-audit`, `proxenos-ipc`, `proxenos-identity`, `proxenos-proto`, `proxenos-kernel`, `proxenos-daemon`, `proxenos-test-client`.
+> *Metrics note: LOC / file / test counts in this summary are a snapshot at the close commit — not maintained (later cross-cutting work grows these crates). `tokei` + `git log` are authoritative.*
 
 ## What ships
 

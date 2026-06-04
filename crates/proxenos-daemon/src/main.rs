@@ -218,7 +218,7 @@ async fn main() -> anyhow::Result<()> {
         let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
         let attribution = Arc::new(Attribution::new());
 
-        // Egress proxy (v1.0/phase-3 N.4). Construct over the shared
+        // Egress proxy (v1.0/3.4). Construct over the shared
         // capability engine + audit log and the SAME Attribution the
         // backend uses, so peer-PID attribution on the egress socket
         // resolves to the originating sandbox. Bind before the backend

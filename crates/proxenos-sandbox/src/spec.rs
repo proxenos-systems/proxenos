@@ -137,7 +137,7 @@ pub enum EnvValue {
 /// extend. Reviewers should reject any new variant that widens
 /// defaults silently.
 ///
-/// `Copy` was dropped in v1.0/phase-3 M.1 because [`DnsAllowList`]
+/// `Copy` was dropped in v1.0/3.1 because [`DnsAllowList`]
 /// carries a `Vec`. Callers that previously passed `NetworkingMode`
 /// by value now pass by reference (matches the `Mount` / `EnvEntry`
 /// precedent in `proxenos-sandbox`).

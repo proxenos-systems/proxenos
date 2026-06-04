@@ -281,7 +281,7 @@ impl AuditPayload for proxenos_proto::audit::SandboxOrphanReconciledPayload {
     const KIND: &'static str = "sandbox.orphan_reconciled";
 }
 
-// v1.0/phase-3 network policy egress (milestone N.1).
+// v1.0/phase-3 network policy egress (v1.0/3.1).
 //
 // Reason-string discriminants for NetworkConnectionDeniedPayload are
 // append-only:
@@ -456,6 +456,56 @@ mod tests {
              REGISTERED_AUDIT_KINDS. Every `// AUDITED: kind = \"X\"` in the proto \
              file must have a corresponding `impl AuditPayload for ... {{ const KIND = \"X\" }}` \
              in proxenos-audit, and vice versa."
+        );
+    }
+
+    // --- Documentation-currency guards (the "docs currency" invariant) ---
+    // The few hard, code-derived numbers cited in the top-level docs — the
+    // registered-audit-kind count and the workspace version — each have a single
+    // source of truth in code. These tests fail if a doc copy drifts from it,
+    // the same tripwire spirit as `proto_audited_markers_match_registered_kinds`.
+
+    fn read_workspace_doc(rel: &str) -> String {
+        let path = format!("{}/../../{}", env!("CARGO_MANIFEST_DIR"), rel);
+        std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {path} for docs-currency check: {e}"))
+    }
+
+    /// Collapse runs of whitespace to single spaces, so a citation that wraps
+    /// across lines in the source still matches a contiguous needle.
+    fn flatten_ws(s: &str) -> String {
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn docs_cite_current_audit_kind_count() {
+        let count = REGISTERED_AUDIT_KINDS.len();
+        let claude = flatten_ws(&read_workspace_doc("CLAUDE.md"));
+        let needle = format!("kinds total **{count}**");
+        assert!(
+            claude.contains(&needle),
+            "CLAUDE.md must cite the registered-audit-kind count as `{needle}` \
+             (REGISTERED_AUDIT_KINDS.len() = {count}). Update the status snapshot and \
+             the Audit & identity invariant line when the count changes."
+        );
+        let invariants = flatten_ws(&read_workspace_doc("docs/architecture/invariants.md"));
+        let needle = format!("→ **{count}**");
+        assert!(
+            invariants.contains(&needle),
+            "docs/architecture/invariants.md must cite the audit-kind progression \
+             ending in `{needle}` (REGISTERED_AUDIT_KINDS.len() = {count})."
+        );
+    }
+
+    #[test]
+    fn docs_cite_current_workspace_version() {
+        let version = env!("CARGO_PKG_VERSION");
+        let claude = flatten_ws(&read_workspace_doc("CLAUDE.md"));
+        let needle = format!("workspace version **{version}**");
+        assert!(
+            claude.contains(&needle),
+            "CLAUDE.md's status snapshot must cite `{needle}` (CARGO_PKG_VERSION = \
+             {version}). Bump it in lockstep with [workspace.package].version in Cargo.toml."
         );
     }
 }

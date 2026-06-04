@@ -32,8 +32,8 @@ Spellings explicitly **not** to use: `Proxenus`, `Proxeny`, `Proxenia`,
 ## Historical name
 
 Originally `project-solenoid` (working title chosen early in
-development). Renamed to `proxenos` on **2026-05-24** between v1.0
-phase-3 M.2 (architectural decisions) and M.3 (egress proxy
+development). Renamed to `proxenos` on **2026-05-24** between
+v1.0/3.2 (architectural decisions) and v1.0/3.3 (egress proxy
 implementation). Old commits and pre-rename audit-log entries still
 reference `solenoid-*`; those are historical and intentionally not
 rewritten.

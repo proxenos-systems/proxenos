@@ -24,7 +24,7 @@ fn main() {
     // `crate::capabilities::CredentialOperationProto` /
     // `crate::capabilities::NetworkPolicyProto` citations in the
     // generated files. ipc.proto picked up the capabilities import
-    // in v1.0/phase-3 N.1 (NetworkPolicyProto carried by the new
+    // in v1.0/3.1 (NetworkPolicyProto carried by the new
     // GetNetworkPolicyForRecipeResponse RPC).
     let dependent_protos = &["../../proto/sandbox.proto", "../../proto/ipc.proto"];
     let mut dep_cfg = prost_build::Config::new();

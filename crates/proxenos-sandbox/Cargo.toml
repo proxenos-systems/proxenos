@@ -26,7 +26,7 @@ sqlx.workspace = true
 tar.workspace = true
 thiserror.workspace = true
 time.workspace = true
-# `io-util` (added in v1.0/phase-3 N.3) supplies `copy_bidirectional`
+# `io-util` (added in v1.0/3.3) supplies `copy_bidirectional`
 # and the `AsyncRead/WriteExt` helpers the egress proxy's CONNECT
 # handshake and byte-copy use.
 tokio = { workspace = true, features = ["sync", "time", "macros", "rt", "io-util", "net"] }

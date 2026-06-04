@@ -1,7 +1,7 @@
 # Future 0010 — youki 0.6.0 cannot bind-mount a socket file (egress path)
 
 > **Status:** Open.
-> **Severity:** Moderate. The `DnsAllowList` egress path (v1.0/phase-3 N.4)
+> **Severity:** Moderate. The `DnsAllowList` egress path (v1.0/3.4)
 > is **non-functional on youki 0.6.0** — a sandbox with mediated egress
 > cannot be created, because the per-sandbox egress *socket* bind-mount
 > fails. `NetworkingMode::None`/`DaemonOnly` sandboxes are unaffected.

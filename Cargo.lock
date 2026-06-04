@@ -2173,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-agent-entrypoint"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "landlock",
  "libc",
@@ -2183,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-audit"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2202,7 +2202,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-capabilities"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2224,7 +2224,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-credentials"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "async-trait",
  "keyring",
@@ -2249,7 +2249,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-daemon"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-doctor"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "clap",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-identity"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "async-trait",
  "prost",
@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-ipc"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2329,7 +2329,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-kernel"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "prost",
  "proxenos-audit",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-proto"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "prost",
  "prost-build",
@@ -2361,7 +2361,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-prover"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "proptest",
  "proxenos-capabilities",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-sandbox"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "arcbox-vz",
  "async-trait",
@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-store"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "rustix 1.1.4",
  "sqlx",
@@ -2420,7 +2420,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-test-client"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "anyhow",
  "base64",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-types"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "serde",
  "serde_json",

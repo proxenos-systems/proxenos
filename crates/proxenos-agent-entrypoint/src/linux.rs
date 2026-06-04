@@ -377,7 +377,7 @@ fn daemon_main() -> Result<(), String> {
     install_termination_handlers();
 
     // Start the in-sandbox egress relay if the daemon wired one
-    // (v1.0/phase-3 N.4). Independent of the control connection below:
+    // (v1.0/3.4). Independent of the control connection below:
     // it forwards to the bind-mounted egress socket, not the daemon
     // socket. Long-lived (`--daemon`) sandboxes only; one-shot exec
     // never reaches here.
@@ -519,7 +519,7 @@ enum Transport {
 }
 
 const DAEMON_UDS_PATH: &str = "/run/proxenos/daemon.sock";
-/// Bind-mounted daemon egress-proxy socket (v1.0/phase-3 N.4). The
+/// Bind-mounted daemon egress-proxy socket (v1.0/3.4). The
 /// in-sandbox relay forwards harness HTTP-proxy connections here; the
 /// daemon-side proxy parses `CONNECT`, checks policy + capability, and
 /// tunnels to the real destination.
@@ -963,7 +963,7 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 }
 
 // ============================================================
-// In-sandbox egress relay (v1.0/phase-3 N.4)
+// In-sandbox egress relay (v1.0/3.4)
 // ============================================================
 
 /// Start the in-sandbox egress relay if the daemon wired one.
@@ -1163,7 +1163,7 @@ mod tests {
         assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
     }
 
-    // v1.0/phase-3 N.4: the egress relay byte-pump. Hermetic — loopback
+    // v1.0/3.4: the egress relay byte-pump. Hermetic — loopback
     // TCP + a tempdir UDS echo server stand in for the harness client
     // and the daemon egress socket; no root, no sandbox.
     #[test]

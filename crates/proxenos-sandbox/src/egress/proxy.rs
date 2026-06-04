@@ -5,7 +5,7 @@
 //! `CONNECT`, match the policy, re-check the capability, audit, and (on
 //! allow) byte-copy a TLS tunnel through to the real destination.
 //!
-//! The proxy is **CONNECT-style passthrough** (locked in the N.2 design
+//! The proxy is **CONNECT-style passthrough** (locked in the v1.0/3.2 design
 //! note): it reads the destination from the `CONNECT` request line but
 //! never sees the TLS bytes that follow — credentials brokered into
 //! `Authorization` headers stay end-to-end encrypted.

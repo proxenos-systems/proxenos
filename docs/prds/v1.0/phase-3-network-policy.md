@@ -1,15 +1,15 @@
 # PRD: v1.0/phase-3 — Network policy framework
 
-> **Status:** In progress. **Milestone N.1 (data model + types) shipped** in commit `2e8a14e` on 2026-05-21; M.2 (architectural decisions) is next.
+> **Status:** In progress. **Milestones 3.1–3.4 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`); **3.5–3.10 remain.** Caveat on 3.4: it is **unproven live** — the `DnsAllowList` path is blocked end-to-end by the youki socket-mount bug (`docs/future/0010`), so its create→exec test self-skips. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which largely obviates 3.6's resolver for proxy-aware HTTPS clients.
 > **Priority:** v1.0 (blocks phase-4 harness recipes)
-> **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone N.2)
+> **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone 3.2)
 > **Sequencing:** Lands after both preliminary PRDs and after foundation/phase-4.7-4.10 close-out. Lands before v1.0/phase-4 (harness recipes).
 > **Estimated effort:** 3-5 weeks for one engineer; some overlap possible with phase-1 (pool registry) and phase-2 (oMLX adapter), which have no dependency on phase-3.
 
-> **As-shipped reconciliation (M.1, 2026-05-21):** the data-model
+> **As-shipped reconciliation (3.1, 2026-05-21):** the data-model
 > commit landed eight intentional deviations from the original draft.
 > They are documented inline in this PRD — search for the
-> "**(as shipped, M.1)**" markers — and surface in the commit body
+> "**(as shipped, 3.1)**" markers — and surface in the commit body
 > of `2e8a14e`. Highest-impact items: `host_pattern` is the typed
 > `DnsHostPattern` (not `String`); the types live in
 > `proxenos-capabilities/src/policy.rs` (not `proxenos-sandbox`);
@@ -122,7 +122,7 @@ Recipes can declare `allow_http: true` in their network policy as an explicit op
 
 ### Data model
 
-**(as shipped, M.1)** — the types live in
+**(as shipped, 3.1)** — the types live in
 `crates/proxenos-capabilities/src/policy.rs`, NOT in
 `proxenos-sandbox`. The dep arrow is `proxenos-sandbox →
 proxenos-capabilities`; placing the types in sandbox and
@@ -197,7 +197,7 @@ pub struct AllowedDestination {
     pub protocols: Vec<Protocol>,
 }
 
-/// **(as shipped, M.1)** A hostname-pattern, normalized at
+/// **(as shipped, 3.1)** A hostname-pattern, normalized at
 /// construction.
 ///
 /// Construction (`DnsHostPattern::parse`) normalizes case (DNS is
@@ -247,7 +247,7 @@ pub enum Protocol {
 /// `proxenos-sandbox::spec` (unchanged crate); the carried
 /// `NetworkPolicy` is re-exported from `proxenos-capabilities`.
 ///
-/// `Copy` was dropped at M.1 (forced by the `Vec` payload on
+/// `Copy` was dropped at 3.1 (forced by the `Vec` payload on
 /// `NetworkPolicy`). The pre-shipped variants (`None`,
 /// `DaemonOnly`, `Host`) are unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -264,7 +264,7 @@ pub enum NetworkingMode {
     Host,
 
     /// Mediated egress to declared destinations via daemon-side
-    /// proxy. **(as shipped, M.1)** in v1.0/phase-3.
+    /// proxy. **(as shipped, 3.1)** in v1.0/phase-3.
     DnsAllowList(NetworkPolicy),
 }
 ```
@@ -353,7 +353,7 @@ message NetworkEvent {
 }
 
 // NetworkPolicyProto mirrors NetworkPolicy. Append-only fields.
-// **(as shipped, M.1)** Lives in proto/capabilities.proto as the
+// **(as shipped, 3.1)** Lives in proto/capabilities.proto as the
 // single source of truth, imported by sandbox.proto and ipc.proto.
 // Reserves tags 5-9 for future burst params / MITM options /
 // per-direction caps — proto tag stability is forever, so
@@ -363,10 +363,10 @@ message NetworkPolicyProto {
   bool allow_http = 2;
   bool mitm_enabled = 3;
   uint64 bandwidth_cap_bps = 4;  // 0 = no cap (Rust None); Some(0) rejected at construction
-  reserved 5 to 9;  // **(as shipped, M.1)** future: burst params, MITM options, per-direction caps
+  reserved 5 to 9;  // **(as shipped, 3.1)** future: burst params, MITM options, per-direction caps
 }
 
-// **(as shipped, M.1)** Host pattern is a oneof (Exact |
+// **(as shipped, 3.1)** Host pattern is a oneof (Exact |
 // SubdomainGlob), not a plain string — apex-exclusion needs to be
 // representable on the wire. Protocols are an enum (proto-level),
 // not strings.
@@ -388,10 +388,10 @@ enum ProtocolProto {
 }
 ```
 
-#### Wire encoding for the policy sidecar **(as shipped, M.1)**
+#### Wire encoding for the policy sidecar **(as shipped, 3.1)**
 
 The original draft was silent on how `DnsAllowList(NetworkPolicy)`
-travels through `SandboxSpecProto`. M.1 locked in:
+travels through `SandboxSpecProto`. 3.1 locked in:
 
 - `NetworkingModeProto` stays an `enum` (not promoted to a
   `oneof`-bearing message); the existing tags 1-3 (`NONE`,
@@ -417,7 +417,7 @@ Plus the existing `SandboxCreateRequest` (from foundation/phase-4.8, which lands
 
 ### Audit kinds
 
-Four new kinds **(as shipped, M.1 — the "optional fourth kind" landed in N.1 with the other three)**:
+Four new kinds **(as shipped, 3.1 — the "optional fourth kind" landed in 3.1 with the other three)**:
 
 | Kind | Trigger | Payload |
 |---|---|---|
@@ -592,7 +592,7 @@ Implementation: the proxy's byte-copy loop maintains per-direction counters; on 
 This phase adds two columns to the existing `sandboxes` table and creates one new table for the in-flight connection state.
 
 ```sql
--- Migration 0003 — network policy   **(as shipped, M.1)**
+-- Migration 0003 — network policy   **(as shipped, 3.1)**
 
 ALTER TABLE sandboxes
   ADD COLUMN network_policy_blob BLOB;  -- prost-encoded NetworkPolicyProto; NULL if mode != DnsAllowList
@@ -736,12 +736,14 @@ Reason strings for `network.connection_denied` (append-only):
 
 This is a large phase; the milestone breakdown matters. Estimated total: 3-5 weeks for one engineer working full-time.
 
-### Milestone N.1 — Data model + types (3-4 days) — **SHIPPED 2026-05-21 in commit `2e8a14e`**
+> **Milestone notation.** Milestones are dotted `3.1`–`3.10` (`phase.milestone`; qualified `v1.0/3.x` cross-doc). Early commit messages used the original `M.x`/`N.x` labels for these same milestones (`M.1`/`N.1`→`3.1`, `N.3`→`3.3`, `N.4`→`3.4`); the commit history is not rewritten.
+
+### Milestone 3.1 — Data model + types (3-4 days) — **SHIPPED 2026-05-21 in commit `2e8a14e`**
 
 Goal: land all the type definitions before any runtime code.
 
-> **As shipped.** The eight inline "**(as shipped, M.1)**" markers in
-> this document point at the deliberate deviations the M.1 commit
+> **As shipped.** The eight inline "**(as shipped, 3.1)**" markers in
+> this document point at the deliberate deviations the 3.1 commit
 > locked in. The audit-kind count is 4 (not 3 — the "optional fourth"
 > `network.connection_closed` landed alongside the other three).
 > Acceptance gate (fmt + clippy + test + doc) is green at HEAD; total
@@ -753,15 +755,15 @@ Goal: land all the type definitions before any runtime code.
 - Implement the `Attenuable` impl for `NetworkPolicy` and `AllowedDestination`.
 - Add proptest cases for the lattice (per existing Phase 2 invariants: reflexivity, transitivity, antisymmetry within the variant; never comparable across variants).
 - Add table-driven unit tests covering host-pattern matching (apex vs subdomain, glob semantics).
-- Migration `0003_network_policy.sql` **(as shipped, M.1)** — adds `sandboxes.network_policy_blob`, `sandboxes.network_policy_capability_id`, creates `network_connections` table. (The original draft said "0005"; that referenced pre-3.7a-squash migration numbering. Latest on disk at M.1 ship time was `0002_sandboxes_and_wasm_modules.sql`.)
+- Migration `0003_network_policy.sql` **(as shipped, 3.1)** — adds `sandboxes.network_policy_blob`, `sandboxes.network_policy_capability_id`, creates `network_connections` table. (The original draft said "0005"; that referenced pre-3.7a-squash migration numbering. Latest on disk at 3.1 ship time was `0002_sandboxes_and_wasm_modules.sql`.)
 - Update `proto/audit_events.proto` with the four new payloads.
 - Update `proto/capabilities.proto` if needed (the `CapabilityGrant` oneof needs a new tag).
 - Update `proto/ipc.proto` with the new RPC types.
 - Acceptance gate: build, test, clippy, doc all green.
 
-### Milestone N.2 — Architectural decisions (1-2 days; use max reasoning) — **SHIPPED 2026-05-21**
+### Milestone 3.2 — Architectural decisions (1-2 days; use max reasoning) — **SHIPPED 2026-05-21**
 
-> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `proxenos-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for M.3-M.9.
+> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `proxenos-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for 3.3-3.9.
 
 
 Goal: lock in the outbound-HTTPS architecture before writing the proxy.
@@ -776,7 +778,7 @@ This is the milestone where Claude Code should bump reasoning to max. Decisions 
 
 Output of this milestone: a short design note (markdown, 1-2 pages) in [`docs/prds/v1.0/phase-3-design-notes.md`](phase-3-design-notes.md) capturing the decisions with brief rationale. This is the document Claude Code will reference during implementation; subsequent milestones consume it.
 
-### Milestone N.3 — Egress proxy implementation (5-7 days)
+### Milestone 3.3 — Egress proxy implementation (5-7 days) — **SHIPPED 2026-05-29 in commit `97c7dab`**
 
 Goal: the proxy works for HTTPS CONNECT on Linux UDS.
 
@@ -790,7 +792,7 @@ Goal: the proxy works for HTTPS CONNECT on Linux UDS.
 - Integration test: spin up the proxy, register a fake policy, simulate a sandbox UDS connection, verify allowed/denied flows.
 - Acceptance gate: build, test, clippy, doc all green; new integration tests pass.
 
-### Milestone N.4 — Linux backend integration (4-5 days)
+### Milestone 3.4 — Linux backend integration (4-5 days) — **SHIPPED 2026-05-30 in commit `a85f924` (built; unproven live — see Status: youki 0010 + as-built divergence)**
 
 Goal: a Linux sandbox with `DnsAllowList` mode actually works end-to-end.
 
@@ -803,19 +805,19 @@ Goal: a Linux sandbox with `DnsAllowList` mode actually works end-to-end.
 - Integration test: create a sandbox with a real policy, exec a curl command inside, verify allowed destination succeeds and denied destination fails. Run inside the existing `tests/native_linux.rs` framework.
 - Acceptance gate: all green.
 
-### Milestone N.5 — macOS AVF backend integration (5-7 days)
+### Milestone 3.5 — macOS AVF backend integration (5-7 days)
 
 Goal: macOS AVF sandbox with `DnsAllowList` mode works end-to-end.
 
 - Extend `native_macos_vm.rs::build_vm_config` to disable host networking when `DnsAllowList` is used.
 - Register a second `VZVirtioSocketListener` on port 52001 for egress (per-VM).
-- Build the guest-side shim per the design from N.2.
+- Build the guest-side shim per the design from 3.2.
 - Update `assets/macos-guest/Containerfile` to include the shim binary and the systemd/init configuration to launch it.
 - Update embedded macOS guest image build pipeline; bump image hash sentinel.
-- Integration test: same as N.4 but on macOS (gated to `aarch64-apple-darwin`).
+- Integration test: same as 3.4 but on macOS (gated to `aarch64-apple-darwin`).
 - Acceptance gate: all green.
 
-### Milestone N.6 — DNS allow-list resolver (3-4 days)
+### Milestone 3.6 — DNS allow-list resolver (3-4 days)
 
 Goal: the daemon-side resolver enforces hostname allow-listing.
 
@@ -827,7 +829,7 @@ Goal: the daemon-side resolver enforces hostname allow-listing.
 - Integration test: dig from inside the sandbox; allowed name returns answer; disallowed returns NXDOMAIN.
 - Acceptance gate: all green.
 
-### Milestone N.7 — IPC + capability machinery (2-3 days)
+### Milestone 3.7 — IPC + capability machinery (2-3 days)
 
 Goal: the management surface and capability gating work.
 
@@ -838,7 +840,7 @@ Goal: the management surface and capability gating work.
 - Integration test through IPC against a real daemon.
 - Acceptance gate: all green.
 
-### Milestone N.8 — End-to-end test + dogfooding (3-5 days)
+### Milestone 3.8 — End-to-end test + dogfooding (3-5 days)
 
 Goal: confidence that the system works for the next phase's recipes.
 
@@ -849,7 +851,7 @@ Goal: confidence that the system works for the next phase's recipes.
 - Manual dogfooding: spin up a sandbox with a Claude Code-style policy, point Claude Code at the daemon-mediated endpoint, verify it can do real work.
 - Acceptance gate: all green; manual dogfooding passes; PRD's documented behavior matches observed behavior.
 
-### Milestone N.9 — Optional MITM mode (3-4 days; defer if budget tight)
+### Milestone 3.9 — Optional MITM mode (3-4 days; defer if budget tight)
 
 Goal: deep-audit mode for security-conscious users.
 
@@ -864,7 +866,7 @@ Goal: deep-audit mode for security-conscious users.
 
 Defer to v1.x if the budget is tight. v1.0 hard requirement is the CONNECT-style passthrough.
 
-### Milestone N.10 — Documentation pass + Phase close-out (2-3 days)
+### Milestone 3.10 — Documentation pass + Phase close-out (2-3 days)
 
 Goal: docs match implementation; nothing dangling.
 
@@ -877,7 +879,7 @@ Goal: docs match implementation; nothing dangling.
 
 ## Normative invariants (what reviewers must protect)
 
-These land in CLAUDE.md as part of milestone N.10:
+These land in CLAUDE.md as part of milestone 3.10:
 
 - **The proxy never terminates TLS by default.** The CONNECT-style passthrough is the v1.0 hard requirement. Any change that adds TLS termination must come with an explicit opt-in flag and must enforce the no-brokered-credentials conflict check.
 - **Per-connection capability re-check is mandatory.** No caching of capability check results in v1.0. (A future optimization with a short TTL is acceptable but requires explicit design.)
@@ -896,7 +898,7 @@ These land in CLAUDE.md as part of milestone N.10:
 - Integration tests for the proxy in isolation (UDS mock-sandbox).
 - Integration tests for the Linux backend with real network namespaces.
 - Integration tests for the macOS AVF backend with a real VM.
-- E2E tests that exercise the full create→exec→audit flow (per milestone N.8).
+- E2E tests that exercise the full create→exec→audit flow (per milestone 3.8).
 - Capability re-check test: revoke mid-flight, verify next connection fails.
 - Audit chain verification: confirm all network audit events appear in the hash-chained log in order.
 
@@ -917,9 +919,9 @@ These land in CLAUDE.md as part of milestone N.10:
 
 ## Risks and open questions
 
-- **macOS AVF performance.** Vsock-mediated egress is slower than veth-based loopback. Acceptable for v1.0 harness workloads; might not scale to high-throughput use cases. Mitigation: measure during N.5; if it's a real problem, document as a known limitation; eBPF-based alternative is a v2+ option.
-- **Guest-side shim complexity on macOS.** The shim adds a moving part to the guest image. Mitigation: keep it minimal; ship as part of the agent entrypoint if possible; test thoroughly during N.5.
-- **iptables vs nftables compatibility with libcontainer.** Resolved during N.2 by inspecting libcontainer's network setup. If libcontainer uses iptables and we use nftables, the systems can coexist via the compatibility shim but it's better to pick one.
+- **macOS AVF performance.** Vsock-mediated egress is slower than veth-based loopback. Acceptable for v1.0 harness workloads; might not scale to high-throughput use cases. Mitigation: measure during 3.5; if it's a real problem, document as a known limitation; eBPF-based alternative is a v2+ option.
+- **Guest-side shim complexity on macOS.** The shim adds a moving part to the guest image. Mitigation: keep it minimal; ship as part of the agent entrypoint if possible; test thoroughly during 3.5.
+- **iptables vs nftables compatibility with libcontainer.** Resolved during 3.2 by inspecting libcontainer's network setup. If libcontainer uses iptables and we use nftables, the systems can coexist via the compatibility shim but it's better to pick one.
 - **Capability re-check performance.** One SQL query per new connection. Negligible for typical workloads; could matter for HTTP-per-token harnesses. Mitigation: a short-TTL cache as a v1.x optimization if profiling shows it.
 - **DNS allow-listing with CDN-fronted hostnames.** `*.github.com` may resolve to a CDN IP that's also serving non-GitHub traffic. The proxy's policy check is hostname-based (from `CONNECT` request line or SNI), not IP-based, so this works — but it means the IP-level iptables rules can't be the sole defense. Documented; not a real issue with the current architecture.
 - **MITM mode interaction with harness-pinned certificates.** Some harnesses (rare) pin specific certificates. MITM mode breaks them. Documented as a v1.x or v2.0 concern; v1.0 doesn't audit harnesses for certificate-pinning behavior.
@@ -939,4 +941,4 @@ These land in CLAUDE.md as part of milestone N.10:
 
 - **Caching of policy lookups.** The per-sandbox `NetworkPolicy` is held in memory in the proxy. If the policy changes mid-sandbox-lifetime (does it ever?), the in-memory copy is stale. Probably the policy *doesn't* change mid-sandbox-lifetime in v1.0 — recipes are fixed at sandbox-create time — but verify during implementation.
 - **Connection limits.** Should there be a max concurrent connections per sandbox? Per recipe? Currently no limit; consider adding a soft limit (default 1000) with audit on hit; defer if uncertain.
-- **Proxy listener concurrency.** How many concurrent proxy connections does the v1.0 daemon support? Probably bounded by tokio's task scheduler; investigate during N.3.
+- **Proxy listener concurrency.** How many concurrent proxy connections does the v1.0 daemon support? Probably bounded by tokio's task scheduler; investigate during 3.3.

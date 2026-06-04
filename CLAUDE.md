@@ -25,7 +25,13 @@ listeners (no in-sandbox daemon session); host-facing sandbox-management IPC RPC
 tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
 **Remaining:** 4.6 (WASM backend, deferred to v1.x) and a pre-release degraded-host
 warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
-Registered audit kinds total **29**; workspace version **0.0.3**.
+
+**v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
+milestone 3.4 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`); 3.4 is
+unproven live (`docs/future/0010`) and 3.5–3.10 remain. The other v1.0 phases are
+PRD-staged in `docs/prds/v1.0/`.
+
+Registered audit kinds total **29**; workspace version **0.0.4**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -59,16 +65,48 @@ intentionally not rewritten). The rules an agent must apply:
 - **`πρόξενος`** — acceptable in doc flavor; not in normative spec text.
 - NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`. The spelling is fixed.
 
+## Phase & milestone references
+
+Two phase tracks share the numbers 1–4, so **never write a bare "Phase N"** — always
+qualify the track:
+
+| Qualifier | Track | Phases |
+|---|---|---|
+| `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
+| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app |
+
+- **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
+  `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
+  `M.x`/`N.x` labels — `M.1`/`N.1`→`3.1`, `N.3`→`3.3`, `N.4`→`3.4`; history not rewritten.)
+- **`v1.0` names the product generation / release target, not the current SemVer
+  version** — per SemVer we are pre-`1.0` (`0.x` now), developing toward the v1.0 release
+  at `1.0.0`; see Versioning conventions.
+
 ## Versioning conventions
 
-- `[workspace.package].version` bumps once per **phase close** (semver minor while
-  pre-1.0): `0.0.1` → `0.0.2` (Phase 3) → `0.0.3` (`v1-prelim-housekeeping`, marking
-  the foundation/v1.0 boundary); v1.0 phase work ships under `0.0.3` until the next
-  deliberate bump. Applies to every crate using `version.workspace = true`.
-- `capability_templates.introduced_in_version` records the workspace version at
-  which a template was first defined (Phase 1+2 set carries `"0.0.1"` retroactively;
-  0.0.2 templates `"0.0.2"`; new v1.0 templates `"0.0.3"`). Forensic-only column —
-  nothing branches on it at runtime.
+- **We follow [SemVer](https://semver.org/): the version reflects API stability and
+  compatibility, not the roadmap generation.** We are **pre-1.0 (`0.x`)** — the public
+  surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly what
+  `0.y.z` signals. Within `0.x`: bump **minor** (`0.1.0`, `0.2.0`, …) when a feature set
+  lands, **patch** (`0.0.x`, `0.1.x`) for fixes / docs / housekeeping. `1.0.0` is the
+  **first stable public release** — the v1.0 product feature-complete and the API
+  committed stable (the acceptance gate in `docs/prds/v1.0/README.md`). After `1.0.0`,
+  strict SemVer: breaking → major, compatible feature → minor, fix → patch. Applies to
+  every crate using `version.workspace = true`.
+- **Roadmap generations align with SemVer releases by design,** so the two read
+  together: **v1.0** ships as **`1.0.0`**; **v1.1** (Lemonade) / **v1.2** (vLLM) are
+  backwards-compatible additions → **`1.1.0`** / **`1.2.0`** (minor); **v2.0** (mesh) is
+  the next major generation → **`2.0.0`**. The `vX.Y` name is the roadmap label; the
+  SemVer version is what ships.
+- **Progression** (earlier milestones predate this convention — they bumped patch-only
+  per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
+  (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (this doc-census /
+  housekeeping pass). The next **minor** `0.1.0` lands with the first real product
+  feature (the inference backend, `v1.0/phase-2`).
+- `capability_templates.introduced_in_version` records the workspace version at which a
+  template was first defined (Phase 1+2 set carries `"0.0.1"` retroactively; 0.0.2
+  templates `"0.0.2"`; the `SandboxLifecycle` template `"0.0.3"`; future templates take
+  the then-current version). Forensic-only column — nothing branches on it at runtime.
 - Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary;
   the append-only invariant resets there (see invariants.md).
 
@@ -135,7 +173,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - The `Attenuable` partial order is canonical (proptest + table tests in lockstep;
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
-  30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**; `ExecCommandProto` /
+  30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
+  60–61 (+ the `NetworkPolicyGrant` grant variant at 22); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too.
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
@@ -211,6 +250,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
 ### Build, image & versioning
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
+- **Docs don't drift from code:** the audit-kind count + workspace version cited in the
+  docs are CI-checked (`docs_cite_current_*` in `proxenos-audit`); milestone/phase status
+  lives in the phase summary / PRD header + `git log` (a milestone commit updates its
+  status header); phase-summary LOC/counts are close-time snapshots.
 
 ### Licensing & contribution
 - Public core is **AGPL-3.0-only** (`license.workspace = true`; SPDX `license` field,

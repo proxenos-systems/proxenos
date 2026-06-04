@@ -397,17 +397,17 @@ async fn run_dispatch(
                 )
                 .await?;
             }
-            // v1.0/phase-3 N.1: the wire shapes for the network
+            // v1.0/3.1: the wire shapes for the network
             // policy management RPCs land here so the client can
             // probe the daemon's wire surface, but dispatch handlers
-            // are deferred to milestone N.7. Returning bad_request
-            // is the documented v1.0/phase-3 M.1 placeholder.
+            // are deferred to v1.0/3.7. Returning bad_request
+            // is the documented v1.0/3.1 placeholder.
             Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(_)) => {
                 send_error(
                     conn,
                     request_id,
                     error_codes::BAD_REQUEST,
-                    "get_network_policy_for_recipe is not yet implemented (M.7)",
+                    "get_network_policy_for_recipe is not yet implemented (v1.0/3.7)",
                 )
                 .await?;
             }
@@ -416,7 +416,7 @@ async fn run_dispatch(
                     conn,
                     request_id,
                     error_codes::BAD_REQUEST,
-                    "list_recent_network_events is not yet implemented (M.7)",
+                    "list_recent_network_events is not yet implemented (v1.0/3.7)",
                 )
                 .await?;
             }
