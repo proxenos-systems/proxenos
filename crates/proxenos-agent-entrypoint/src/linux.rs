@@ -55,7 +55,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -376,14 +376,18 @@ fn daemon_main() -> Result<(), String> {
     // else so a kill that races startup still lands.
     install_termination_handlers();
 
-    // Start the in-sandbox egress relay if the daemon wired one
-    // (v1.0/3.4). Independent of the control connection below:
-    // it forwards to the bind-mounted egress socket, not the daemon
-    // socket. Long-lived (`--daemon`) sandboxes only; one-shot exec
-    // never reaches here.
-    start_egress_relay();
-
     let identity = discover_identity()?;
+
+    // Start the in-sandbox egress relay if the daemon wired one (v1.0/3.4
+    // Linux UDS, v1.0/3.5 macOS vsock). Independent of the control
+    // connection below: it forwards to the egress endpoint (bind-mounted
+    // UDS on Linux, vsock 52001 on AVF), not the daemon control path.
+    // Long-lived (`--daemon`) sandboxes only; one-shot exec never reaches
+    // here. Started after identity discovery so it knows the transport —
+    // and so the Linux-only cap-drop runs while still single-threaded,
+    // before the control connection spawns anything.
+    start_egress_relay(identity.transport);
+
     let mut stream = DaemonStream::connect(identity.transport)?;
 
     // Send SandboxControlHello as a ClientFrame at tag 50.
@@ -530,6 +534,10 @@ const DAEMON_VSOCK_CID: u32 = 2;
 /// Normative invariant: the per-VM control vsock listener is on
 /// port 52000. Mirrors `NativeMacOsVmBackend::CONTROL_VSOCK_PORT`.
 const DAEMON_VSOCK_PORT: u32 = 52000;
+/// Per-VM egress vsock listener port (v1.0/3.5). The macOS AVF guest's
+/// egress relay dials this to tunnel a harness `CONNECT` to the daemon
+/// egress proxy. Mirrors `NativeMacOsVmBackend::EGRESS_VSOCK_PORT`.
+const EGRESS_VSOCK_PORT: u32 = 52001;
 
 fn discover_identity() -> Result<Identity, String> {
     let cmdline = read_proc_cmdline();
@@ -641,6 +649,26 @@ impl DaemonStream {
                 .try_clone()
                 .map(Self::Vsock)
                 .map_err(|e| format!("try_clone vsock: {e}")),
+        }
+    }
+
+    /// Half-close the write direction so the peer sees EOF. Used by the
+    /// egress relay (v1.0/3.5) after copying one direction. `UnixStream`
+    /// has a native half-close; the vsock `File` needs `shutdown(2)`
+    /// directly since `std::fs::File` exposes none.
+    fn shutdown_write(&self) -> io::Result<()> {
+        match self {
+            Self::Unix(s) => s.shutdown(std::net::Shutdown::Write),
+            Self::Vsock(f) => {
+                // SAFETY: `f` owns a valid open vsock fd; `shutdown(2)`
+                // takes no pointers and does not transfer ownership.
+                let rc = unsafe { libc::shutdown(f.as_raw_fd(), libc::SHUT_WR) };
+                if rc < 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
+                }
+            }
         }
     }
 }
@@ -1107,62 +1135,67 @@ fn own_thread_count() -> Option<usize> {
 /// binds (e.g. `127.0.0.2:3128`); the daemon injects it alongside the
 /// harness's `http(s)_proxy` env vars, so any HTTP client the harness
 /// runs dials this address. The relay is a **dumb byte pump**: it
-/// splices each accepted TCP connection to the bind-mounted daemon
-/// egress socket (`/run/proxenos/egress.sock`) and never parses
-/// `CONNECT` —
-/// the daemon-side proxy does that, checks the policy + capability, and
-/// tunnels. Funnelling egress through this init-owned relay means every
-/// proxied connection presents the entrypoint's PID to the daemon,
-/// which is the PID the backend registered in its attribution map.
+/// splices each accepted TCP connection to the daemon egress proxy — the
+/// bind-mounted UDS (`/run/proxenos/egress.sock`) on the Linux container
+/// backend, or vsock port [`EGRESS_VSOCK_PORT`] on the macOS AVF guest
+/// (v1.0/3.5) — and never parses `CONNECT`; the daemon-side proxy does
+/// that, checks the policy + capability, and tunnels. The daemon
+/// attributes the connection by the relay's identity (the entrypoint PID
+/// on the UDS path, the per-VM listener's CID on AVF).
 ///
 /// Best-effort: a missing env var (no egress wired) or a bind failure
 /// returns quietly — the harness then has no egress path (fail-closed).
 /// The accept loop runs on a detached thread for the process lifetime.
-fn start_egress_relay() {
+fn start_egress_relay(transport: Transport) {
     let Ok(addr) = std::env::var("PROXENOS_EGRESS_PROXY") else {
         return;
     };
-    // This is the EGRESS path: `PROXENOS_EGRESS_PROXY` is injected only when
-    // the daemon wired the egress proxy — exactly the condition under which
-    // `capabilities_for` granted this init `CAP_NET_ADMIN` (so granted ⟺ we
-    // reach here ⟺ we drop it below). It is also Linux-container-only: the
-    // AVF guest never sets this env, so it early-returns above and the
-    // cap-drop below never runs there (the AVF guest is real root in the VM
-    // and must keep its caps). The bring-up + drop therefore stay scoped to
-    // this gate, NOT hoisted unconditionally into run_daemon.
-    //
-    // The sandbox netns `lo` is administratively DOWN (youki 0.6.0, unlike
-    // runc), so dialing the loopback relay address fails ENETUNREACH. Bring
-    // `lo` up before binding. Best-effort: log and continue on failure —
-    // that yields fail-closed egress (relay unreachable), not cap retention.
+    // The sandbox `lo` is administratively DOWN on BOTH backends — youki
+    // 0.6.0 leaves the container netns `lo` down (unlike runc), and the
+    // fresh AVF guest has no init to bring it up — so dialing the loopback
+    // relay address fails ENETUNREACH. Bring `lo` up before binding.
+    // Best-effort: log and continue on failure — that yields fail-closed
+    // egress (relay unreachable), not a retained capability.
     if let Err(e) = bring_up_loopback() {
         eprintln!("proxenos-agent-entrypoint: bring up lo for egress: {e}");
     }
-    // Drop the `CAP_NET_ADMIN` granted for the `lo` bring-up above, so the
-    // init serves its whole life at zero caps (matching the non-egress
-    // lockdown) and the relay thread + every exec child inherit nothing.
+    // Cap-drop is the Linux-container path ONLY. There `PROXENOS_EGRESS_PROXY`
+    // is set exactly when the daemon wired egress, which is exactly when
+    // `capabilities_for` granted this init a transient `CAP_NET_ADMIN` for
+    // the `lo` bring-up above — so drop ALL caps now and the init serves its
+    // whole life at zero caps (matching the non-egress lockdown), the relay
+    // thread + every exec child inheriting nothing.
     //
-    // The drop is per-thread (`capset(pid=0)`), so it only covers the whole
-    // process because we are SINGLE-THREADED here: run() → run_daemon() up
-    // to this point is straight-line syscalls (mount_shares_from_cmdline,
-    // apply_landlock_from_env, install_termination_handlers) that spawn no
-    // threads; the relay thread is spawned below, AFTER the drop. Guard that
-    // load-bearing invariant: if we can observe >1 thread, a sibling would
-    // retain the cap — refuse to serve rather than leak it.
-    if let Some(n) = own_thread_count() {
-        if n > 1 {
-            eprintln!(
-                "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
-                 serve egress (CAP_NET_ADMIN could persist on a sibling thread)"
-            );
+    // On the AVF guest (`Transport::Vsock`) the entrypoint is real root in
+    // the VM with a full cap set and NO daemon cap-grant: the VM boundary is
+    // the isolation, and in-guest hardening is the deferred docs/future/0011
+    // decision — so we must NOT drop here. The gate is the transport, NEVER
+    // the env var (the macOS backend now sets `PROXENOS_EGRESS_PROXY` too,
+    // v1.0/3.5), so it can't be hoisted unconditionally into run_daemon.
+    if let Transport::Uds = transport {
+        // The drop is per-thread (`capset(pid=0)`); it covers the whole
+        // process only because we are SINGLE-THREADED here: run() →
+        // run_daemon() up to this point is straight-line syscalls
+        // (mount_shares_from_cmdline, apply_landlock_from_env,
+        // install_termination_handlers, discover_identity) that spawn no
+        // threads; the relay thread is spawned below, AFTER the drop. Guard
+        // that load-bearing invariant: if we can observe >1 thread, a
+        // sibling would retain the cap — refuse to serve rather than leak it.
+        if let Some(n) = own_thread_count() {
+            if n > 1 {
+                eprintln!(
+                    "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
+                     serve egress (CAP_NET_ADMIN could persist on a sibling thread)"
+                );
+                std::process::exit(64);
+            }
+        }
+        // Security-critical: a failed drop means we would serve while still
+        // holding CAP_NET_ADMIN, so abort rather than continue.
+        if let Err(e) = drop_all_capabilities() {
+            eprintln!("proxenos-agent-entrypoint: drop caps after lo bring-up: {e}");
             std::process::exit(64);
         }
-    }
-    // Security-critical on the egress path: a failed drop means we would
-    // serve while still holding CAP_NET_ADMIN, so abort rather than continue.
-    if let Err(e) = drop_all_capabilities() {
-        eprintln!("proxenos-agent-entrypoint: drop caps after lo bring-up: {e}");
-        std::process::exit(64);
     }
     let listener = match std::net::TcpListener::bind(&addr) {
         Ok(l) => l,
@@ -1175,7 +1208,7 @@ fn start_egress_relay() {
         for stream in listener.incoming() {
             match stream {
                 Ok(client) => {
-                    std::thread::spawn(move || relay_one(client, EGRESS_SOCKET_PATH));
+                    std::thread::spawn(move || relay_one(client, transport));
                 }
                 Err(e) => {
                     eprintln!("proxenos-agent-entrypoint: egress accept: {e}");
@@ -1185,18 +1218,43 @@ fn start_egress_relay() {
     });
 }
 
-/// Splice one accepted TCP client to the daemon egress UDS, copying
+/// Connect the egress relay's upstream to the daemon egress endpoint:
+/// the bind-mounted UDS (Linux container) or vsock [`EGRESS_VSOCK_PORT`]
+/// (macOS AVF guest). Reuses [`DaemonStream`]'s Uds/Vsock byte-stream
+/// wrapper so the pump in [`relay_one`] is transport-agnostic.
+fn connect_egress_upstream(transport: Transport) -> Result<DaemonStream, String> {
+    match transport {
+        Transport::Uds => UnixStream::connect(EGRESS_SOCKET_PATH)
+            .map(DaemonStream::Unix)
+            .map_err(|e| format!("connect {EGRESS_SOCKET_PATH}: {e}")),
+        Transport::Vsock { cid, .. } => {
+            connect_vsock(cid, EGRESS_VSOCK_PORT).map(DaemonStream::Vsock)
+        }
+    }
+}
+
+/// Splice one accepted TCP client to the daemon egress proxy, copying
 /// bytes in both directions until either side closes. Each direction
 /// owns an independent `try_clone`d fd so the two copy loops don't
-/// contend on a single handle.
-fn relay_one(client: std::net::TcpStream, upstream_path: &str) {
-    let upstream = match UnixStream::connect(upstream_path) {
+/// contend on a single handle. `transport` selects the upstream:
+/// bind-mounted UDS (Linux) or vsock 52001 (macOS AVF).
+fn relay_one(client: std::net::TcpStream, transport: Transport) {
+    let upstream = match connect_egress_upstream(transport) {
         Ok(u) => u,
         Err(e) => {
-            eprintln!("proxenos-agent-entrypoint: egress connect {upstream_path}: {e}");
+            eprintln!("proxenos-agent-entrypoint: egress connect: {e}");
             return;
         }
     };
+    relay_pump(client, upstream);
+}
+
+/// Bidirectionally splice an accepted TCP `client` and a connected
+/// `upstream` until either side closes. Each direction owns an
+/// independent `try_clone`d fd so the two copy loops don't contend on a
+/// single handle. Factored out of [`relay_one`] so the byte-pump is
+/// unit-testable without a real egress endpoint.
+fn relay_pump(client: std::net::TcpStream, upstream: DaemonStream) {
     let client_to_up = match client.try_clone() {
         Ok(c) => c,
         Err(e) => {
@@ -1217,7 +1275,7 @@ fn relay_one(client: std::net::TcpStream, upstream_path: &str) {
         let mut src = client_to_up;
         let mut dst = upstream;
         let _ = io::copy(&mut src, &mut dst);
-        let _ = dst.shutdown(std::net::Shutdown::Write);
+        let _ = dst.shutdown_write();
     });
 
     // upstream -> client on this thread.
@@ -1346,7 +1404,7 @@ mod tests {
     #[test]
     fn relay_forwards_bytes_both_directions() {
         use std::net::{Shutdown, TcpListener, TcpStream};
-        use std::os::unix::net::UnixListener;
+        use std::os::unix::net::{UnixListener, UnixStream};
 
         let sock = std::env::temp_dir().join(format!("proxenos-relay-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&sock);
@@ -1367,13 +1425,17 @@ mod tests {
             }
         });
 
-        // Relay the accepted TCP connection to the UDS.
+        // Relay the accepted TCP connection to the UDS echo server. Drive
+        // `relay_pump` directly with a hand-built `DaemonStream::Unix` so
+        // the byte-pump is exercised without the fixed egress endpoint
+        // `relay_one`/`connect_egress_upstream` would otherwise dial.
         let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = tcp.local_addr().unwrap().port();
-        let upstream_path = sock.to_string_lossy().into_owned();
+        let relay_sock = sock.clone();
         let relay_thread = std::thread::spawn(move || {
             let (server_side, _) = tcp.accept().unwrap();
-            relay_one(server_side, &upstream_path);
+            let upstream = DaemonStream::Unix(UnixStream::connect(&relay_sock).unwrap());
+            relay_pump(server_side, upstream);
         });
 
         // Harness side: connect, send, half-close, read the echo back.
