@@ -97,6 +97,31 @@ pub fn run() {
     }
 }
 
+/// The standard OCI default device nodes (the default `linux.devices`
+/// set every container runtime provisions): world-rw character devices
+/// libcontainer sets up in every sandbox's `/dev`. They sit under `/`,
+/// which the landlock ruleset grants **read-only** — so without an
+/// explicit rule a rootless sandbox can READ them but not WRITE them,
+/// and any program that opens one `O_RDWR` fails with `EACCES`. `git`
+/// opens `/dev/null` `O_RDWR` at startup and aborts otherwise, and
+/// `cmd > /dev/null` (the single most common `/dev/null` use) opens it
+/// `O_WRONLY|O_TRUNC`. [`apply_landlock_from_env`] grants file-RW (+
+/// truncate) on exactly this fixed set. Reads already pass via the `/`
+/// RO rule; this only adds write to nodes the kernel already exposes
+/// world-writable, where write/truncate is a no-op (`/dev/null`,
+/// `/dev/zero`, `/dev/full`) or appends entropy (`/dev/random`,
+/// `/dev/urandom`) or hits the controlling terminal (`/dev/tty`) — so it
+/// widens nothing escapable. Every OTHER path under `/dev` stays
+/// write-denied by the RO `/` rule.
+const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
+    "/dev/null",
+    "/dev/zero",
+    "/dev/full",
+    "/dev/random",
+    "/dev/urandom",
+    "/dev/tty",
+];
+
 /// Apply the landlock ruleset derived from env vars.
 ///
 /// Reads `PROXENOS_LANDLOCK_RO_PATHS` and
@@ -154,6 +179,14 @@ fn apply_landlock_from_env() -> Result<(), String> {
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
     let rw_access = AccessFs::from_all(abi);
+    // File-only rights for the standard /dev nodes (see
+    // DEFAULT_WRITABLE_DEVICES): ReadFile|WriteFile covers `O_RDWR`
+    // (git's startup open) and Truncate covers the `O_TRUNC` that shell
+    // `> /dev/null` redirection requires. These are all file-applicable
+    // (no directory rights), so the rule is valid on a char-device fd
+    // (directory rights would `EINVAL`); Truncate is best-effort-dropped
+    // on kernels below ABI 3.
+    let dev_access = AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate;
     let mut rs = Ruleset::default()
         .set_compatibility(CompatLevel::BestEffort)
         .handle_access(AccessFs::from_all(abi))
@@ -175,6 +208,23 @@ fn apply_landlock_from_env() -> Result<(), String> {
                 rw_access,
             ))
             .map_err(|e| format!("add_rule rw {p}: {e}"))?;
+    }
+    // Grant file-RW on the standard /dev nodes so ordinary tools (git
+    // opens /dev/null O_RDWR; everything redirects to it) work in a
+    // rootless sandbox where the RO `/` rule otherwise blocks the write.
+    // A node the runtime didn't provide is skipped, never fatal — these
+    // are best-effort runtime constants, not spec-required mounts.
+    for dev in DEFAULT_WRITABLE_DEVICES {
+        match PathFd::new(dev) {
+            Ok(fd) => {
+                rs = rs
+                    .add_rule(PathBeneath::new(fd, dev_access))
+                    .map_err(|e| format!("add_rule dev {dev}: {e}"))?;
+            }
+            Err(e) => {
+                eprintln!("proxenos-agent-entrypoint: landlock: skipping absent device {dev}: {e}");
+            }
+        }
     }
     let status = rs
         .restrict_self()
@@ -1305,6 +1355,20 @@ mod tests {
     fn parse_cmdline_empty_string() {
         let m = parse_cmdline("");
         assert!(m.is_empty());
+    }
+
+    #[test]
+    fn default_writable_devices_are_dev_nodes_including_null() {
+        // git (and any tool that redirects to it) opens /dev/null at
+        // startup; it MUST be in the landlock RW device set or a rootless
+        // sandbox can't run them. Tripwire against an accidental edit.
+        assert!(DEFAULT_WRITABLE_DEVICES.contains(&"/dev/null"));
+        assert!(
+            DEFAULT_WRITABLE_DEVICES
+                .iter()
+                .all(|d| d.starts_with("/dev/")),
+            "every entry must be an absolute /dev node: {DEFAULT_WRITABLE_DEVICES:?}"
+        );
     }
 
     #[test]

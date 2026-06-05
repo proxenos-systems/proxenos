@@ -294,7 +294,14 @@ See also `docs/architecture/sandboxing.md`,
   reviewers must verify the addition does not enable any of the documented denied
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
-  io_uring). Removing a syscall is always safe.
+  io_uring). Removing a syscall is always safe. One syscall carries a non-default
+  errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a dedicated rule in
+  `default_profile`). `clone3` is NOT allow-listed and never succeeds, but glibc's
+  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to the allow-listed
+  `clone` ONLY on `ENOSYS`; without this exception a multithreaded glibc tool (e.g.
+  `git`'s sideband demultiplexer) dies with `EPERM`. This mirrors the
+  Docker/containerd/podman default profiles; do not "simplify" it back to the default
+  `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`).
 - **Proxenos's cgroup path depends on whether the daemon runs as root.**
   Set in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b; rootless variant
   4.9). A **root** daemon (`host_uid == 0`) uses the absolute cgroupfs path
@@ -336,6 +343,14 @@ See also `docs/architecture/sandboxing.md`,
   back to root or requires an explicit acknowledgement — never a silent unconfined
   run (the entrypoint's `NotEnforced && !rootfs_is_read_only()` check enforces the
   latter at runtime today; the operator-facing reporting is a pre-release step).
+  The entrypoint additionally grants landlock **file-RW (+truncate)** on the standard
+  OCI default device nodes (`/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
+  `/dev/urandom`, `/dev/tty` — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit
+  under the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
+  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine. The set is a
+  fixed runtime constant, not spec-derived; every other `/dev/*` path stays
+  write-denied by the RO `/` rule. Without it a rootless sandbox cannot run `git`
+  (or most ordinary tools).
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare

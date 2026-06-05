@@ -15,9 +15,16 @@
 //! - `keyctl`, `add_key`, `request_key` — kernel keyring is a
 //!   well-known sandbox-escape vector.
 //! - `bpf` — eBPF program loading.
-//! - `unshare`, `setns`, `clone3` (allowed elsewhere) gated through
-//!   namespace-flag filtering — Proxenos uses a flat allow-list and
-//!   simply omits these to keep the profile reviewable.
+//! - `unshare`, `setns` — namespace manipulation; omitted (denied,
+//!   EPERM) since Proxenos uses a flat allow-list rather than
+//!   clone/unshare namespace-flag filtering.
+//! - `clone3` — NOT allow-listed (it stays unusable), but given an
+//!   explicit `ENOSYS` rule rather than the default `EPERM`: glibc's
+//!   `pthread_create` (≥2.34) tries `clone3` first and falls back to
+//!   the allow-listed `clone` ONLY on `ENOSYS`, so without this a
+//!   multithreaded glibc tool (e.g. `git`) dies with `EPERM`. The
+//!   clone3 namespace-flag surface stays closed (clone3 never
+//!   succeeds). See [`default_profile`].
 //! - `ptrace` — debugger attachment.
 //! - `kexec_load`, `kexec_file_load`, `init_module`,
 //!   `finit_module`, `delete_module`, `swapon`, `swapoff`,
@@ -70,11 +77,26 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
         .action(LinuxSeccompAction::ScmpActAllow)
         .build()?;
 
+    // `clone3` returns ENOSYS (not the default EPERM). This does NOT allow
+    // `clone3` — it stays unusable — but glibc's `pthread_create` (≥2.34)
+    // tries `clone3` first and falls back to the allow-listed `clone` ONLY on
+    // ENOSYS; on EPERM it propagates the failure, so multithreaded glibc tools
+    // (git's sideband demultiplexer, any worker-thread program) die with
+    // "Operation not permitted". Returning ENOSYS makes the fallback fire while
+    // keeping the clone3 namespace-flag surface closed. This is exactly what
+    // Docker/containerd/podman's default profiles do, and resolves the
+    // `live_glibc_fork_pipeline_clone3` watch-item for the THREAD path.
+    let clone3_enosys: LinuxSyscall = LinuxSyscallBuilder::default()
+        .names(vec!["clone3".to_string()])
+        .action(LinuxSeccompAction::ScmpActErrno)
+        .errno_ret(libc::ENOSYS as u32)
+        .build()?;
+
     LinuxSeccompBuilder::default()
         .default_action(LinuxSeccompAction::ScmpActErrno)
         .default_errno_ret(libc::EPERM as u32)
         .architectures(ARCHITECTURES.to_vec())
-        .syscalls(vec![allow_syscall])
+        .syscalls(vec![allow_syscall, clone3_enosys])
         .build()
 }
 
@@ -415,6 +437,28 @@ mod tests {
             LinuxSeccompAction::ScmpActErrno
         ));
         assert_eq!(p.default_errno_ret(), Some(libc::EPERM as u32));
+    }
+
+    #[test]
+    fn default_profile_returns_enosys_for_clone3() {
+        let p = build();
+        // clone3 stays OUT of the allow-list (unusable)...
+        assert!(
+            !allow_rule_names(&p).iter().any(|n| n == "clone3"),
+            "clone3 must not be allow-listed"
+        );
+        // ...but carries an explicit ENOSYS rule (not the default EPERM) so
+        // glibc's pthread_create falls back to the allow-listed clone. Without
+        // this, multithreaded glibc tools (git) fail with EPERM.
+        let clone3 = p
+            .syscalls()
+            .as_ref()
+            .expect("profile has syscalls")
+            .iter()
+            .find(|r| r.names().iter().any(|n| n == "clone3"))
+            .expect("clone3 must have an explicit rule");
+        assert!(matches!(clone3.action(), LinuxSeccompAction::ScmpActErrno));
+        assert_eq!(clone3.errno_ret(), Some(libc::ENOSYS as u32));
     }
 
     #[test]

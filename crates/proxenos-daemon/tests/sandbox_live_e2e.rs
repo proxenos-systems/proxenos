@@ -388,6 +388,11 @@ async fn live_glibc_fork_pipeline_clone3() -> Result<()> {
 /// (`EACCES` for landlock — rootless, so landlock is the sole rootfs-RO
 /// enforcer; `EPERM` for seccomp). A clean audit trail (exec_completed, no
 /// internal failure) satisfies the PRD's "fails gracefully" requirement.
+///
+/// Also asserts the PERMITTED side of the landlock partition: writing
+/// `/dev/null` (`O_WRONLY|O_TRUNC`) SUCCEEDS — the regression guard for the
+/// `DEFAULT_WRITABLE_DEVICES` grant. Without it the RO `/` rule blocks the
+/// write and ordinary tools (git, anything redirecting to `/dev/null`) break.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_landlock_and_seccomp_deny() -> Result<()> {
     let _serial = serial_guard().await;
@@ -440,6 +445,17 @@ async fn live_landlock_and_seccomp_deny() -> Result<()> {
         0,
         "seccomp should deny keyctl with EPERM; stderr: {}",
         String::from_utf8_lossy(&r.stderr)
+    );
+
+    // landlock-PERMIT: writing /dev/null must SUCCEED (`> /dev/null` opens it
+    // O_WRONLY|O_TRUNC). Regression guard for the DEFAULT_WRITABLE_DEVICES
+    // grant — without it the RO `/` rule EACCES's the write and git can't run.
+    let devnull = sandbox_exec(&mut d, &sandbox_id, &sh_check(": > /dev/null"), &exec_cap).await?;
+    assert_eq!(
+        devnull.exit_code,
+        0,
+        "writing /dev/null must succeed under rootless landlock; stderr: {}",
+        String::from_utf8_lossy(&devnull.stderr)
     );
 
     sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
