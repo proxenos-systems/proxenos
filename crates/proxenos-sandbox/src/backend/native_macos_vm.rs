@@ -36,18 +36,19 @@
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel};
 use crate::backend::gate::ExitGate;
+use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, Mount, SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
-use proxenos_ipc::Connection;
+use proxenos_ipc::{AsyncVsockStream, Connection};
 use proxenos_proto::audit::{
     SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxDestroyedPayload,
     SandboxExecCompletedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
@@ -140,6 +141,10 @@ pub(super) struct ActiveVm {
     /// Dropping cancels the loop; the underlying listener +
     /// delegate are released by arcbox-vz's `Drop` impls.
     listener_task: tokio::task::JoinHandle<()>,
+    /// Per-VM egress (vsock port 52001) accept loop join handle
+    /// (v1.0/3.5). `Some` only for `DnsAllowList` sandboxes when the
+    /// egress proxy is wired; `None` otherwise. `destroy()` aborts it.
+    egress_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Result of [`NativeMacOsVmBackend::reconcile_at_startup`].
@@ -232,6 +237,13 @@ pub struct NativeMacOsVmBackendDeps {
     /// Path to the read-only root-disk image attached as `/dev/vda`
     /// in the guest, `${state_dir}/macos-guest/rootdisk.raw`.
     pub guest_rootdisk: PathBuf,
+    /// Daemon-side egress proxy (v1.0/3.5). `Some` wires mediated
+    /// egress: a `DnsAllowList` sandbox gets a second per-VM vsock
+    /// listener on [`NativeMacOsVmBackend::EGRESS_VSOCK_PORT`] routed
+    /// here. Unlike the Linux backend there is no socket path — macOS
+    /// egress is vsock-only (ADR-0007), so the proxy is never
+    /// `bind_uds`'d for the macOS daemon.
+    pub egress: Option<Arc<EgressProxy>>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -269,6 +281,10 @@ pub struct NativeMacOsVmBackend {
     guest_kernel: PathBuf,
     guest_initrd: PathBuf,
     guest_rootdisk: PathBuf,
+    /// Daemon-side egress proxy (v1.0/3.5). `Some` enables mediated
+    /// egress for `DnsAllowList` sandboxes via a per-VM vsock listener
+    /// on [`Self::EGRESS_VSOCK_PORT`]; `None` disables it entirely.
+    egress: Option<Arc<EgressProxy>>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -325,6 +341,7 @@ impl NativeMacOsVmBackend {
             guest_kernel: deps.guest_kernel,
             guest_initrd: deps.guest_initrd,
             guest_rootdisk: deps.guest_rootdisk,
+            egress: deps.egress,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
@@ -354,6 +371,13 @@ impl NativeMacOsVmBackend {
     /// to generic-bind in `main.rs`. The guest entrypoint dials
     /// this port to deliver its `SandboxControlHello`.
     pub const CONTROL_VSOCK_PORT: u32 = 52000;
+
+    /// Vsock port the per-VM egress `VZVirtioSocketListener` listens on
+    /// (v1.0/3.5). Separate from [`Self::CONTROL_VSOCK_PORT`]; the
+    /// in-guest egress relay dials it to tunnel a harness `CONNECT`
+    /// through to the daemon-side [`EgressProxy`]. Only installed for
+    /// `DnsAllowList` sandboxes when the proxy is wired.
+    pub const EGRESS_VSOCK_PORT: u32 = 52001;
 
     /// Generate a fresh per-sandbox 256-bit nonce. Returns both
     /// hex-encoded form (for the kernel-cmdline carry) and raw
@@ -580,6 +604,26 @@ impl NativeMacOsVmBackend {
             }
         }
 
+        // v1.0/3.5: when mediated egress is wired for a `DnsAllowList`
+        // sandbox, inject the same proxy env the Linux backend's
+        // `oci_spec` puts in the OCI process env — `PROXENOS_EGRESS_PROXY`
+        // (which both addresses the in-guest relay's loopback bind and
+        // gates the entrypoint's relay startup) plus the conventional
+        // `http(s)_proxy` vars the harness's HTTP clients read. They ride
+        // the kernel cmdline as literal env, exactly like `spec.env`, so
+        // they reach the entrypoint and every exec child identically. The
+        // address is the single shared `EGRESS_RELAY_ADDR` const.
+        if self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+            literal_env.push(format!(
+                "PROXENOS_EGRESS_PROXY={}",
+                crate::egress::EGRESS_RELAY_ADDR
+            ));
+            let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
+            for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+                literal_env.push(format!("{key}={proxy_url}"));
+            }
+        }
+
         // Translate spec mounts into AVF guest mounts. `Bind` → a
         // per-share virtio-fs device (the host dir exposed under a
         // generated tag) plus a `proxenos.mount.<i>` cmdline token the
@@ -773,6 +817,44 @@ impl NativeMacOsVmBackend {
             }
         };
 
+        // v1.0/3.5: a second per-VM listener on EGRESS_VSOCK_PORT (52001)
+        // for mediated egress, installed only for `DnsAllowList`
+        // sandboxes when the proxy is wired. It shares the VM's single
+        // socket device with the control listener (arcbox-vz multiplexes
+        // ports per device — `listen` takes `&self`), and the control
+        // `listen` above already proved the device is present.
+        let egress_listener = if self.egress.is_some()
+            && matches!(spec.networking, NetworkingMode::DnsAllowList(_))
+        {
+            let result = match vm.socket_devices().first() {
+                Some(dev) => dev
+                    .listen(Self::EGRESS_VSOCK_PORT)
+                    .map_err(|e| e.to_string()),
+                None => Err("vm has no socket device for egress listener".to_string()),
+            };
+            match result {
+                Ok(l) => Some(l),
+                Err(detail) => {
+                    let err =
+                        SandboxError::Backend(format!("avf egress listener install: {detail}"));
+                    self.attribution.unregister_vsock(cid).await;
+                    self.pending_nonces.write().await.remove(&sandbox_id);
+                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    let _ = Self::stop_vm_async(&vm).await;
+                    self.audit_create_failed(
+                        &spec,
+                        "avf_egress_listener_install",
+                        &err.to_string(),
+                        pass,
+                    )
+                    .await;
+                    return Err(err);
+                }
+            }
+        } else {
+            None
+        };
+
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
             id: sandbox_id,
@@ -824,6 +906,38 @@ impl NativeMacOsVmBackend {
             Arc::clone(self),
             sandbox_id,
         ));
+
+        // v1.0/3.5: register the egress policy and spawn the egress
+        // accept loop before exposing the sandbox as active, so a
+        // connection that arrives the instant the guest relay dials 52001
+        // finds a registered policy. The authorizing capability recorded
+        // here is the sandbox-create capability (`pass`) — mirroring the
+        // Linux backend, the proxy's per-connection re-check therefore
+        // fails closed (a `SandboxLifecycle`-kind cap is not a
+        // `NetworkPolicy` grant) until v1.0/3.7 threads a real
+        // network-policy capability through create. The deny-by-policy
+        // path is fully exercised regardless.
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
+            (&self.egress, &spec.networking)
+        {
+            egress
+                .register_sandbox_policy(
+                    sandbox_id,
+                    policy.clone(),
+                    pass.capability_id(),
+                    by_session,
+                    None,
+                )
+                .await;
+        }
+        let egress_task =
+            match (egress_listener, self.egress.clone()) {
+                (Some(egress_listener), Some(egress)) => Some(tokio::spawn(
+                    run_egress_listener_loop(egress_listener, egress, sandbox_id),
+                )),
+                _ => None,
+            };
+
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
@@ -832,6 +946,7 @@ impl NativeMacOsVmBackend {
                 gate,
                 supervisor,
                 listener_task,
+                egress_task,
             },
         );
 
@@ -1131,6 +1246,18 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        // Unregister the egress policy up front (idempotent), mirroring
+        // the Linux backend: it happens even when the supervisor already
+        // reaped `active` on an unobserved exit and we early-return on
+        // the `None` arm below, so the proxy's registry doesn't leak a
+        // dead sandbox's policy. (The unobserved-exit path itself does
+        // not unregister — harmless: the per-VM egress listener's accept
+        // loop ends when the VM's socket device drops, and a dead
+        // sandbox's registry entry is benign.)
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+
         let active = match self.active_vms.write().await.remove(&sandbox_id) {
             Some(a) => a,
             None => return Ok(()),
@@ -1150,6 +1277,9 @@ impl NativeMacOsVmBackend {
         // active.vm).
         active.supervisor.abort();
         active.listener_task.abort();
+        if let Some(egress_task) = &active.egress_task {
+            egress_task.abort();
+        }
 
         let _ = Self::stop_vm_async(&active.vm).await;
 
@@ -1477,6 +1607,60 @@ async fn run_vsock_listener_loop(
                     "macOS guest handshake failed"
                 );
             }
+        });
+    }
+}
+
+/// Per-VM egress accept loop (v1.0/3.5). The egress analogue of
+/// [`run_vsock_listener_loop`], serving the second per-VM listener on
+/// [`NativeMacOsVmBackend::EGRESS_VSOCK_PORT`]. Each guest dial-in is a
+/// `CONNECT` tunnel the in-guest egress relay opened; the AVF-supplied
+/// fd is wrapped as a raw [`AsyncVsockStream`] and handed to the shared
+/// [`EgressProxy`], which parses the `CONNECT`, matches the policy,
+/// re-checks the capability, audits, and (on allow) splices the tunnel.
+///
+/// The originating sandbox is this listener's own `sandbox_id` — the
+/// listener is per-VM, so no per-connection attribution lookup is needed
+/// (unlike the UDS path's `SO_PEERCRED`). On listener accept-error the
+/// loop logs + breaks (the VM stopped and the underlying listener
+/// dropped). Drop on the `JoinHandle` cancels the loop.
+async fn run_egress_listener_loop(
+    mut listener: arcbox_vz::VirtioSocketListener,
+    egress: Arc<EgressProxy>,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let conn = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "macOS per-VM egress listener accept loop ending"
+                );
+                break;
+            }
+        };
+        let fd = conn.into_raw_fd();
+        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
+        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // adopts it; on error it has already closed the fd (the
+        // `VsockStream` it built is dropped), so we must NOT close it
+        // again here.
+        let stream = match unsafe { AsyncVsockStream::from_owned_raw_fd(fd) } {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "wrap egress vsock fd failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        let egress = Arc::clone(&egress);
+        tokio::spawn(async move {
+            egress.serve_vsock_connection(sandbox_id, stream).await;
         });
     }
 }

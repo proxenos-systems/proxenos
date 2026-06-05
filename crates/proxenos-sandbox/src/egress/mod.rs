@@ -39,6 +39,20 @@ use tokio::task::JoinHandle;
 
 use crate::attribution::Attribution;
 
+/// In-sandbox address the entrypoint's egress relay binds, and the
+/// value the harness's `http(s)_proxy` env vars point at. Loopback
+/// inside the sandbox (which has only `lo` and no route off-box);
+/// `127.0.0.2` avoids colliding with a harness's own `127.0.0.1:3128`.
+///
+/// The single source of truth shared by both backends' egress env
+/// injection — the Linux OCI process env (`backend::oci_spec`) and the
+/// macOS AVF kernel cmdline (`backend::native_macos_vm`, v1.0/3.5) — so
+/// the address the entrypoint relay binds can never drift between them.
+/// Lives here (the egress module is compiled on every target) because
+/// `oci_spec` is `cfg(target_os = "linux")` and unreachable from the
+/// macOS backend (`docs/prds/v1.0/phase-3-design-notes.md` §4).
+pub(crate) const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
+
 /// Errors from binding or running the egress proxy.
 #[derive(Debug, thiserror::Error)]
 pub enum EgressError {
@@ -171,7 +185,7 @@ impl EgressProxy {
                     Ok((stream, _addr)) => {
                         let conn_proxy = Arc::clone(&me);
                         tokio::spawn(async move {
-                            proxy::handle_connection(&conn_proxy, stream).await;
+                            proxy::handle_uds_connection(&conn_proxy, stream).await;
                         });
                     }
                     Err(e) => {
@@ -181,5 +195,22 @@ impl EgressProxy {
             }
         });
         Ok(handle)
+    }
+
+    /// Serve one accepted macOS **vsock** egress connection (v1.0/3.5).
+    ///
+    /// The macOS per-VM egress listener resolves the originating
+    /// `sandbox_id` from the VM's CID (the listener is per-VM, so no
+    /// per-connection peer-cred lookup is needed — unlike the UDS path),
+    /// then hands the raw vsock byte stream here. Delegates to the same
+    /// transport-neutral [`proxy::serve`] the Linux UDS path uses, so
+    /// policy matching, the per-connection capability re-check, and audit
+    /// emission are identical across backends.
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn serve_vsock_connection<S>(&self, sandbox_id: SandboxId, stream: S)
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        proxy::serve(self, sandbox_id, stream).await;
     }
 }

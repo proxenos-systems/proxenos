@@ -69,9 +69,10 @@ impl AsyncVsockListener {
 }
 
 /// Async wrapper around `vsock::VsockStream`. Implements
-/// `AsyncRead + AsyncWrite + Unpin + Send`, satisfying
-/// [`crate::connection::AsyncReadWriteUnpin`] so it can drop
-/// straight into a [`crate::connection::Connection`].
+/// `AsyncRead + AsyncWrite + Unpin + Send`, so it can drop straight
+/// into a [`crate::connection::Connection`] — or, on the macOS AVF
+/// egress path (v1.0/3.5), feed a tokio `copy_bidirectional` tunnel
+/// directly after [`Self::from_owned_raw_fd`] adopts a host vsock fd.
 pub struct AsyncVsockStream {
     inner: AsyncFd<VsockStream>,
 }

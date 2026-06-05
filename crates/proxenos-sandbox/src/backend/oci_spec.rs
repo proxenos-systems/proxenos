@@ -33,13 +33,11 @@ use proxenos_types::SandboxId;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// In-sandbox address the entrypoint's egress relay binds, and the
-/// value the harness's `http(s)_proxy` env vars point at. Loopback
-/// inside the sandbox's network namespace (which has only `lo` and no
-/// route off-box); `127.0.0.2` avoids colliding with a harness's own
-/// `127.0.0.1:3128`. Mirrors the macOS guest shim convention
-/// (`docs/prds/v1.0/phase-3-design-notes.md` §4).
-const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
+// The in-sandbox egress relay address is the shared
+// `crate::egress::EGRESS_RELAY_ADDR` (defined in the always-compiled
+// egress module so the macOS backend can reference the same value —
+// this module is `cfg(target_os = "linux")`).
+use crate::egress::EGRESS_RELAY_ADDR;
 
 /// Per-sandbox parameters [`build_spec`] doesn't read from the
 /// public [`SandboxSpec`].

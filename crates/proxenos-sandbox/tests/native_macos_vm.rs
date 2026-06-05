@@ -123,6 +123,7 @@ async fn build_harness() -> Option<Harness> {
         guest_kernel: kernel,
         guest_initrd: initrd,
         guest_rootdisk: rootdisk,
+        egress: None,
     }));
 
     Some(Harness {
