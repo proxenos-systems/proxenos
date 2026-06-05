@@ -27,11 +27,14 @@ tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
 warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
 
 **v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
-milestone 3.4 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`); 3.4 is now
-**proven live on Linux** (youki-0010 resolved: egress socket hard-linked into the per-sandbox
-control dir + netns `lo` brought up via a transient `CAP_NET_ADMIN` grant+drop; the **deny
-path** is audited live, allow-path E2E waits on 3.7). 3.5–3.10 remain. The other v1.0 phases
-are PRD-staged in `docs/prds/v1.0/`.
+milestone 3.5 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`) + macOS AVF
+backend (vsock **52001**). The **deny path is proven live on BOTH backends** (Linux:
+youki-0010 resolved — egress socket hard-linked into the per-sandbox control dir + netns
+`lo` up via a transient `CAP_NET_ADMIN` grant+drop; macOS/3.5: a second per-VM egress
+listener on vsock 52001 + an in-guest relay, with the cap-drop gated to the Linux path so
+the AVF guest root keeps its caps). The allow-path E2E (both backends) waits on 3.7's real
+`NetworkPolicy`-capability threading. 3.6–3.10 remain. The other v1.0 phases are PRD-staged
+in `docs/prds/v1.0/`.
 
 Registered audit kinds total **29**; workspace version **0.0.4**.
 
@@ -239,8 +242,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs
   off-queue; temporary, dropped on the fixed upstream release) — each is a security
   review.
-- Vsock port 52000 is the sole macOS daemon↔sandbox path (extend control frames, not
-  ports).
+- macOS vsock splits control-plane from data-plane: **52000 control** (new control
+  ops extend control frames, never a port) + **52001 egress** (v1.0/3.5 data-plane
+  tunnel; a further port needs the same data-plane justification). Egress has **no
+  nonce handshake** — the guest never asserts an identity on it (the daemon attributes
+  by the per-VM listener), so there's no claim to bind; both backends' egress is
+  per-sandbox by construction. Full text + revisit triggers in invariants.md.
 - macOS `backend_handle` = `vm_<cid>`; cmdline token `proxenos.transport=vsock`; AVF
   requires Apple Silicon; the embedded guest image is SHA-256-validated at unpack.
 - On AVF, spec mounts → virtio-fs shares (`Bind`) + guest tmpfs (`Tmpfs`) via cmdline
