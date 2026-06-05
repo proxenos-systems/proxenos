@@ -27,7 +27,7 @@ tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
 warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
 
 **v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
-milestone 3.7 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`) + macOS AVF
+milestone 3.8 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`) + macOS AVF
 backend (vsock **52001**). The **allow AND deny paths are proven on BOTH backends** (Linux:
 youki-0010 resolved — egress socket hard-linked into the per-sandbox control dir + netns
 `lo` up via a transient `CAP_NET_ADMIN` grant+drop; macOS/3.5: a second per-VM egress
@@ -39,9 +39,13 @@ re-check; the allow-path live E2E on both backends asserts `network.connection_a
 (authorized by the issued cap) + a spliced tunnel. **3.6 reconciled** — the as-built empty-netns +
 HTTPS_PROXY-relay egress subsumes the planned DNS resolver (allow-listing is enforced at the
 proxy by hostname; no daemon-side resolver / nftables ship in v1.0; a DNS transparent proxy +
-`network.dns_query` are reserved for v1.x). 3.8–3.10 remain (3.8 folds in the
-`list_recent_network_events` RPC + `network_connections` writes + the test-client subcommands;
-`get_network_policy_for_recipe` waits on phase-4 recipes). The other v1.0 phases are
+`network.dns_query` are reserved for v1.x). **3.8 observability shipped** — the egress proxy
+now writes the `network_connections` table (INSERT at the allow/deny decision, UPDATE at close;
+fail-closed) and `list_recent_network_events` (tag 61, owner-scoped via a `sandboxes` JOIN, no
+cap gate) pages over it, plus the `proxenos-test-client network events` subcommand; the 3.8
+real-internet `git clone` E2E + Claude-Code dogfooding + the guest-image ca-certs/git addition
+are a manual devbox gate (not the deterministic CI core). 3.9–3.10 remain;
+`get_network_policy_for_recipe` (tag 60) waits on phase-4 recipes. The other v1.0 phases are
 PRD-staged in `docs/prds/v1.0/`.
 
 Registered audit kinds total **29**; workspace version **0.0.4**.
