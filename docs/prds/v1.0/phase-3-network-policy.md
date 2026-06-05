@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-3 — Network policy framework
 
-> **Status:** In progress. **Milestones 3.1–3.4 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`); **3.5–3.10 remain.** 3.4 is now **proven live on Linux** (youki-0010 resolved): a `DnsAllowList` sandbox creates, the egress socket is connectable in-guest (hard-linked into the control dir + `lo` brought up via a transient `CAP_NET_ADMIN` grant+drop), and the **deny path** is audited live — out-of-policy → `destination_not_in_policy`, and an in-policy destination → the fail-closed `policy_disagrees_with_capability` (the per-connection capability re-check fails closed until **3.7** threads a real `NetworkPolicy` capability into create; the **allow-path** live E2E lands then). See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which largely obviates 3.6's resolver for proxy-aware HTTPS clients.
+> **Status:** In progress. **Milestones 3.1–3.5 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay); **3.6–3.10 remain.** The **deny path is proven live on BOTH backends**: a `DnsAllowList` sandbox creates, the in-guest relay reaches the daemon egress proxy, and the proxy denies — out-of-policy → `destination_not_in_policy`, in-policy → the fail-closed `policy_disagrees_with_capability`. Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). The per-connection capability re-check fails closed until **3.7** threads a real `NetworkPolicy` capability into create; the **allow-path** live E2E (both backends) lands then. The macOS live test self-skips in CI (AVF needs Apple Silicon + ad-hoc signing) — it is the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which largely obviates 3.6's resolver for proxy-aware HTTPS clients.
 > **Priority:** v1.0 (blocks phase-4 harness recipes)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone 3.2)
 > **Sequencing:** Lands after both preliminary PRDs and after foundation/phase-4.7-4.10 close-out. Lands before v1.0/phase-4 (harness recipes).
@@ -805,17 +805,43 @@ Goal: a Linux sandbox with `DnsAllowList` mode actually works end-to-end.
 - Integration test: create a sandbox with a real policy, exec a curl command inside, verify allowed destination succeeds and denied destination fails. Run inside the existing `tests/native_linux.rs` framework.
 - Acceptance gate: all green.
 
-### Milestone 3.5 — macOS AVF backend integration (5-7 days)
+### Milestone 3.5 — macOS AVF backend integration (5-7 days) — **BUILT (deny path proven live; allow path is 3.7)**
 
-Goal: macOS AVF sandbox with `DnsAllowList` mode works end-to-end.
+Goal: macOS AVF sandbox with `DnsAllowList` mode reaches the daemon egress proxy
+over vsock; the deny path is proven live.
 
-- Extend `native_macos_vm.rs::build_vm_config` to disable host networking when `DnsAllowList` is used.
-- Register a second `VZVirtioSocketListener` on port 52001 for egress (per-VM).
-- Build the guest-side shim per the design from 3.2.
-- Update `assets/macos-guest/Containerfile` to include the shim binary and the systemd/init configuration to launch it.
-- Update embedded macOS guest image build pipeline; bump image hash sentinel.
-- Integration test: same as 3.4 but on macOS (gated to `aarch64-apple-darwin`).
-- Acceptance gate: all green.
+> **As shipped.** The macOS egress is the vsock analogue of the Linux 3.4 path
+> (which 3.5 follows, not the original veth/nftables sketch): a SECOND per-VM
+> `VZVirtioSocketListener` on **port 52001** wired to the same transport-agnostic
+> `EgressProxy` (`egress::serve` generalized over the byte stream; the host vsock fd
+> is adopted via `proxenos_ipc::AsyncVsockStream`). The guest-side shim is the same
+> companion `std::thread` in `proxenos-agent-entrypoint` the Linux path uses — its
+> upstream branches on the discovered transport (UDS vs vsock 52001), and the
+> `CAP_NET_ADMIN` drop is gated to the Linux container path so the AVF guest (real
+> root in the VM) keeps its caps. The daemon injects the same `PROXENOS_EGRESS_PROXY`
+> + `http(s)_proxy` env via the kernel cmdline. There is no separate "shim binary"
+> and no hash-sentinel bump: the embedded guest image's `.hash` is derived from the
+> archive bytes, so the rebuilt entrypoint re-unpacks automatically; the Containerfile
+> gains only `curl` (the in-guest CONNECT probe). The DNS shim (`127.0.0.2:53`) is
+> **3.6**, not here — proxy-aware HTTPS needs no in-guest resolver.
+
+- Daemon: add an `Option<Arc<EgressProxy>>` dep to `NativeMacOsVmBackend`; install a
+  second per-VM `VZVirtioSocketListener` on **52001** for `DnsAllowList` sandboxes;
+  route each connection to `EgressProxy::serve_vsock_connection`; register/unregister
+  the policy at create/destroy (mirroring `native_linux`, same fail-closed caveat).
+- Entrypoint: relay upstream branches on transport (`connect_vsock(cid, 52001)` vs the
+  bind-mounted UDS); `bring_up_loopback` runs on both backends; the cap-drop is
+  **UDS-only** (the AVF guest keeps its root caps — `docs/future/0011`).
+- Containerfile: add `curl` for the in-guest CONNECT probe (`ca-certificates` waits on
+  the 3.7 allow path).
+- Live test (`sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_denies`): same
+  shape as the Linux Test H but no daemon-socket mount (vsock-only). Self-skips in CI
+  (AVF needs Apple Silicon + ad-hoc signing) — the manual gate per the AVF live-test
+  recipe.
+- **Out of scope (deferred):** the allow-path live E2E + real `NetworkPolicy`-capability
+  threading (3.7), the DNS resolver (3.6), and SSH/raw-TCP egress from macOS (v1.x — no
+  `SO_ORIGINAL_DST` equivalent over vsock).
+- Acceptance gate: all green (the macOS live test self-skips headlessly).
 
 ### Milestone 3.6 — DNS allow-list resolver (3-4 days)
 

@@ -407,17 +407,39 @@ See also `docs/architecture/sandboxing.md`,
   spelling, the `with_systemd` behavior, the `with_detach` reparenting semantics,
   the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.
   Treat each youki minor bump as a security-sensitive review.
-- **Vsock port 52000 is the sole daemon↔sandbox byte path on macOS.** The AVF
-  backend installs exactly one per-VM `VZVirtioSocketListener` on this port (4.5c);
-  future host-mediated operations (the Phase 5 syscall dispatcher, HTTP proxy, host
-  LLM-inference proxy for oMLX et al.) extend
-  `proto/sandbox_control.proto::SandboxControlFrame.body` with new oneof tags —
-  they do NOT open additional vsock ports. Reason: AVF gives us per-VM listeners
-  cheaply, but the entrypoint's single control connection already multiplexes typed
-  frames; adding ports complicates attribution, supervision, and teardown without
-  buying isolation we don't otherwise have (the listener is already per-VM).
-  Phase-4 PRD line 432's "syscall dispatcher" forward declaration is load-bearing
-  for this decision.
+- **macOS daemon↔sandbox vsock ports split control-plane from data-plane: 52000
+  control, 52001 egress.** The control channel (52000, one per-VM
+  `VZVirtioSocketListener`, 4.5c) carries typed control-plane frames; **new
+  control-plane operations extend `proto/sandbox_control.proto::SandboxControlFrame.body`
+  with new oneof tags, never a new port** — the single control connection already
+  multiplexes typed frames cheaply, and a control port would complicate attribution,
+  supervision, and teardown without buying isolation (the listener is already per-VM).
+  A genuine **data-plane** channel — high-throughput, concurrent, opaque bytes — MAY
+  warrant its own per-VM listener: egress (52001, `DnsAllowList` sandboxes only,
+  v1.0/3.5) is the first. Multiplexing egress over the control channel was rejected
+  (`phase-3-design-notes.md` §4) because it would both **starve control I/O**
+  (head-of-line-blocking exec behind a bulk download, after reinventing a stream mux
+  inside the frame protocol) **and expose control-frame integrity to the tunnelled
+  byte stream** (credential delivery + exec framing would share a connection with
+  attacker-influenced raw bytes); a separate listener keeps the most sensitive channel
+  clear of the most exposed one. **Opening any further port requires the same
+  data-plane justification** — a documented design decision, never casual; the default
+  for new operations remains "extend control frames." Phase-4 PRD line 432's "syscall
+  dispatcher" forward declaration is load-bearing for the control-channel half.
+- **The egress channel has no nonce handshake — by design.** On the control channel
+  the guest *asserts* its identity (`SandboxControlHello{sandbox_id, nonce}`) and the
+  nonce binds that claim against impersonation. The egress guest never names itself: it
+  opens the per-VM listener and sends a raw `CONNECT host:port`, and the daemon
+  attributes it from the listener's own captured `sandbox_id`. There is **no claim to
+  forge, so no nonce to verify.** Both backends' egress is **per-sandbox by
+  construction** (Linux: a per-sandbox bind-mounted socket + `SO_PEERCRED`; macOS: a
+  per-VM vsock listener), and egress carries no secrets (CONNECT-passthrough) and no
+  authority (it cannot issue control ops) — its security is the per-connection policy +
+  capability re-check at the proxy, not channel authentication. **Add a handshake only
+  if** egress lets the guest assert an identity/selector, OR egress becomes
+  secret-carrying (e.g. MITM, v1.x), OR CIDs ever become reusable within a daemon
+  lifetime (today they are monotonic per process and the listener is aborted on
+  teardown).
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.
