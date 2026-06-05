@@ -46,6 +46,11 @@ That sits comfortably below the 2,000-LOC threshold and within the existing `pro
 
 ## 2. Firewall tooling on Linux: nftables, shell-out
 
+> **Superseded (as-built, 3.4/3.6).** No nftables shipped. The 3.4 Linux backend uses an
+> empty network namespace + an in-guest `HTTPS_PROXY` relay to the per-sandbox daemon egress
+> proxy — no DNAT, no firewall rules. The rationale below is retained for history; see the
+> phase Status, milestone 3.6, and `invariants.md`.
+
 **libcontainer doesn't touch firewall rules.** Confirmed: `crates/proxenos-sandbox/src/backend/native_linux.rs` and `oci_spec.rs` don't reference `iptables` / `nftables` / `nft ` / `netfilter`, and there's zero precedent for either tool in the workspace. libcontainer 0.6.0 builds the network namespace; everything past that is ours.
 
 **Debian trixie defaults to nftables** (`assets/base-image/Containerfile` line 10 pins `debian:trixie-slim`). iptables is available through the `iptables-nft` compatibility shim, but nft is the native, modern, kernel-recommended path. Aurora (Fedora-Atomic) on one of the dev hosts is also nftables-native.
@@ -62,6 +67,12 @@ The nft script will look approximately like the PRD's outline at lines 338-358 �
 **Production host prerequisite:** the `nftables` package must be installed (already a dependency of trixie's `iptables-nft` shim, but state it explicitly in the v1.0 release docs).
 
 ## 3. DNS path: daemon-side resolver, no seccomp delta
+
+> **Superseded (as-built, 3.6).** No daemon-side (or in-guest) DNS resolver shipped. The
+> as-built empty-netns design closes DNS by construction (no off-box route) and enforces
+> allow-listing **at the proxy, by hostname**; a transparent-proxy resolver and the
+> `network.dns_query` kind are reserved for v1.x. The design below is retained for history.
+> See milestone 3.6 + `invariants.md`.
 
 The PRD selected the daemon-side resolver approach. 3.2 confirms it's workable and identifies no blocker.
 
@@ -146,8 +157,8 @@ Realistic effort: **2-3 weeks** of focused work on top of the 3.3-3.6 baseline. 
 **Locked by 3.2 (consumed by 3.3 onward):**
 
 - Crate boundary: module in `proxenos-sandbox/src/egress/`.
-- Linux firewall tooling: nftables shell-out.
-- DNS path: daemon-side resolver, Linux UDP veth listener + macOS vsock frame.
+- Linux firewall tooling: nftables shell-out. **(superseded — the as-built backend shipped no nftables; reconciled at 3.6)**
+- DNS path: daemon-side resolver, Linux UDP veth listener + macOS vsock frame. **(superseded — no resolver shipped; reconciled to docs at 3.6)**
 - macOS shim: companion `std::thread` in the entrypoint; vsock port 52001; HTTPS+HTTP only.
 - MITM: deferred to v1.x; v1.0 rejects at sandbox-create.
 

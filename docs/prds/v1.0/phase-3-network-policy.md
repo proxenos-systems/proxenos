@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-3 — Network policy framework
 
-> **Status:** In progress. **Milestones 3.1–3.5 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay); **3.6–3.10 remain.** The **deny path is proven live on BOTH backends**: a `DnsAllowList` sandbox creates, the in-guest relay reaches the daemon egress proxy, and the proxy denies — out-of-policy → `destination_not_in_policy`, in-policy → the fail-closed `policy_disagrees_with_capability`. Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). The per-connection capability re-check fails closed until **3.7** threads a real `NetworkPolicy` capability into create; the **allow-path** live E2E (both backends) lands then. The macOS live test self-skips in CI (AVF needs Apple Silicon + ad-hoc signing) — it is the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which largely obviates 3.6's resolver for proxy-aware HTTPS clients.
+> **Status:** In progress. **Milestones 3.1–3.5 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7–3.10 remain.** The **deny path is proven live on BOTH backends**: a `DnsAllowList` sandbox creates, the in-guest relay reaches the daemon egress proxy, and the proxy denies — out-of-policy → `destination_not_in_policy`, in-policy → the fail-closed `policy_disagrees_with_capability`. Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). The per-connection capability re-check fails closed until **3.7** threads a real `NetworkPolicy` capability into create; the **allow-path** live E2E (both backends) lands then. The macOS live test self-skips in CI (AVF needs Apple Silicon + ad-hoc signing) — it is the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
 > **Priority:** v1.0 (blocks phase-4 harness recipes)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone 3.2)
 > **Sequencing:** Lands after both preliminary PRDs and after foundation/phase-4.7-4.10 close-out. Lands before v1.0/phase-4 (harness recipes).
@@ -431,6 +431,12 @@ Reason strings are append-only (per the CLAUDE.md invariant). The canonical set 
 
 ### Linux backend changes
 
+> **Superseded (as-built, 3.4/3.6).** The veth + nftables + daemon-side-resolver design in
+> this section was **not** built. The 3.4 Linux backend runs the sandbox in an empty network
+> namespace whose only off-box path is the in-guest `HTTPS_PROXY` relay → the per-sandbox
+> daemon egress proxy (no veth, no nftables, no resolver). The narrative below is retained
+> for history; see the phase Status, milestone 3.6, and `invariants.md`.
+
 #### Network namespace setup
 
 Each sandbox gets its own network namespace with:
@@ -456,6 +462,10 @@ Both work; nftables is the modern choice on current Debian/Ubuntu. The decision 
 **Recommended: nftables.** Investigate libcontainer's network setup during implementation to confirm compatibility.
 
 #### DNS path
+
+> **Superseded (as-built, 3.6).** No DNS resolver ships in v1.0. DNS is closed by the
+> empty-netns no-route posture and allow-listing is enforced at the proxy by hostname; a
+> transparent-proxy resolver + `network.dns_query` are reserved for v1.x. See milestone 3.6.
 
 Harness DNS queries are tricky. Three options:
 
@@ -843,17 +853,34 @@ over vsock; the deny path is proven live.
   `SO_ORIGINAL_DST` equivalent over vsock).
 - Acceptance gate: all green (the macOS live test self-skips headlessly).
 
-### Milestone 3.6 — DNS allow-list resolver (3-4 days)
+### Milestone 3.6 — DNS path reconciliation (as-built) — **RECONCILED (docs-only)**
 
-Goal: the daemon-side resolver enforces hostname allow-listing.
+Goal: reconcile the DNS-path design with the as-built egress architecture; ship no resolver.
 
-- Implement the resolver as a small UDP listener on the host-side veth (Linux) or as part of the egress proxy (macOS, where DNS goes through vsock).
-- Hostname match against the per-sandbox policy.
-- Match: forward query to host resolver (or DoH/DoT if configured), return response.
-- No match: respond with NXDOMAIN.
-- Audit on every query (audit kind: `network.dns_query`, optional in v1.0 — implement only if audit volume isn't a concern; consider rate-limiting).
-- Integration test: dig from inside the sandbox; allowed name returns answer; disallowed returns NXDOMAIN.
-- Acceptance gate: all green.
+> **As built.** The 3.4/3.5 egress did not build the veth + nftables + daemon-side
+> UDP-resolver design this milestone originally specified. It runs the sandbox in an empty
+> network namespace (Linux) / NIC-less AVF guest (macOS) whose **sole** off-box path is the
+> in-guest `HTTPS_PROXY` relay → the per-sandbox daemon egress proxy. In that design the
+> resolver has nothing to enforce: **DNS allow-listing is already enforced at the proxy, by
+> hostname** (`NetworkPolicy::permits` on the `CONNECT` line), and DNS is **closed by
+> construction** — a proxy-aware client never resolves in-guest, and a non-proxy-aware
+> client's resolution attempts fail immediately (no route off-box, ENETUNREACH/ECONNREFUSED),
+> so the DNS-exfiltration channel the NXDOMAIN resolver guarded is already closed. No
+> resolv.conf plumbing is added: the empty netns fast-fails for any resolv.conf content, and
+> writing it would fight the RO-rootfs invariant.
+
+- Correct the canonical egress/DNS invariant in `docs/architecture/invariants.md` (+ the
+  one-line CLAUDE.md mirror) to the as-built reality (egress is the only off-box path;
+  allow-listing at the proxy; no daemon-side resolver / nftables in v1.0).
+- Reconcile the stale veth/nftables/resolver references in this PRD and
+  `phase-3-design-notes.md` (annotated "superseded — as-built", history retained) and fix
+  the stale `egress/mod.rs` preamble comment.
+- **Deferred to v1.x** (documented add-ons with a revisit trigger): a DNS-based
+  **transparent proxy** (synthetic-loopback answers + an in-guest interceptor) so
+  *non-proxy-aware* clients (e.g. Node `fetch`/undici) can egress; and the
+  `network.dns_query` audit kind. Trigger: a first-class harness recipe (v1.0/phase-4)
+  found to ignore the proxy env.
+- Acceptance gate: all green (no runtime code; no new audit kind; no version bump).
 
 ### Milestone 3.7 — IPC + capability machinery (2-3 days)
 
@@ -911,8 +938,7 @@ These land in CLAUDE.md as part of milestone 3.10:
 - **Per-connection capability re-check is mandatory.** No caching of capability check results in v1.0. (A future optimization with a short TTL is acceptable but requires explicit design.)
 - **The four audit kinds are append-only.** `network.connection_attempted`, `network.connection_allowed`, `network.connection_denied`, `network.connection_closed`. New kinds may be added; existing kinds may not be renamed or removed.
 - **Denial reason strings are append-only.** Listed above; new reasons added by extension.
-- **The DNS path goes through the daemon-side resolver.** No direct DNS to upstream resolvers from the sandbox.
-- **Sandboxes have no UDP egress except DNS to the daemon-side resolver.** Enforced by iptables/nftables and reinforced by the seccomp profile not changing.
+- **Egress is the sole off-box path; DNS is closed by construction (v1.0 as-built, 3.6).** A `DnsAllowList` sandbox has no ambient network (empty netns / NIC-less guest, only `lo`); the only off-box path is the in-guest `HTTPS_PROXY` relay → the per-sandbox daemon egress proxy (UDS / vsock 52001). Allow-listing is enforced **at the proxy, by hostname**; there is **no daemon-side or in-guest DNS resolver and no nftables in v1.0**. Direct DNS from the sandbox cannot leave the box (no route). A DNS-based transparent proxy (for non-proxy-aware clients) and a `network.dns_query` audit kind are reserved for v1.x. Full text + revisit trigger in `docs/architecture/invariants.md`. *(Supersedes the two pre-3.6 bullets — "DNS path goes through the daemon-side resolver" / "no UDP egress except DNS to the daemon-side resolver, enforced by iptables/nftables" — which described the unbuilt veth design.)*
 - **`NetworkingMode::Host` is development-only.** v1.0 harness recipes never use it. v1.0 first-class harnesses (Claude Code, OpenCode, Open WebUI) all use `DnsAllowList`.
 - **MITM mode is incompatible with brokered credentials.** Enforced at sandbox-create time.
 
@@ -936,7 +962,7 @@ These land in CLAUDE.md as part of milestone 3.10:
 4. Every connection generates the appropriate audit events.
 5. Capability revocation takes effect on the next connection attempt.
 6. Linux and macOS AVF backends both work.
-7. DNS allow-listing rejects non-matching hostnames at the resolver.
+7. Non-matching hostnames are rejected at the egress proxy (hostname check on the `CONNECT` line), and the sandbox has no off-box DNS route; a standalone allow-list resolver is reserved for v1.x (transparent-proxy support for non-proxy-aware clients). **(reconciled, 3.6)**
 8. The IPC management surface (`get_network_policy_for_recipe`, `list_recent_network_events`) works end-to-end.
 9. `proxenos-test-client` supports the new subcommands.
 10. CLAUDE.md updated with normative invariants from §"Normative invariants".

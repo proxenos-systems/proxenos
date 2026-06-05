@@ -3,19 +3,24 @@
 
 //! Daemon-side egress proxy (v1.0/3.3).
 //!
-//! A sandbox in [`NetworkingMode::DnsAllowList`] has no ambient network;
-//! its only outbound path is this proxy, reached over a bind-mounted
-//! Unix socket (Linux) — the macOS vsock path lands in v1.0/3.5. The proxy
-//! mediates every connection: it identifies the originating sandbox by
-//! peer credentials, parses the `CONNECT host:port` line, matches the
-//! destination against the sandbox's [`NetworkPolicy`], re-checks the
-//! authorizing capability, audits the decision, and (on allow) splices
-//! an end-to-end-encrypted tunnel to the real destination.
+//! A sandbox in [`NetworkingMode::DnsAllowList`] has no ambient network
+//! (an empty network namespace on Linux, a NIC-less AVF guest on macOS);
+//! its only outbound path is this proxy, reached over a bind-mounted Unix
+//! socket (Linux) or vsock 52001 (macOS). The proxy mediates every
+//! connection: it identifies the originating sandbox (peer credentials on
+//! the UDS path; the per-VM listener on vsock), parses the `CONNECT
+//! host:port` line, matches the destination against the sandbox's
+//! [`NetworkPolicy`], re-checks the authorizing capability, audits the
+//! decision, and (on allow) splices an end-to-end-encrypted tunnel to the
+//! real destination.
 //!
-//! This milestone ships the proxy and a self-contained integration test.
-//! Wiring the listener into daemon startup, the per-sandbox network
-//! namespace, and the nftables redirect rules is milestone v1.0/3.4; the
-//! macOS backend is v1.0/3.5; the DNS allow-list resolver is v1.0/3.6.
+//! DNS needs no in-guest resolver: a proxy-aware client never resolves
+//! in-guest (the daemon resolves the `CONNECT` host), and the empty netns
+//! leaves the sandbox no off-box DNS route, so allow-listing is enforced
+//! here, by hostname. v1.0/3.6 reconciled the originally-planned veth +
+//! nftables + daemon-side resolver away; a DNS-based transparent proxy for
+//! non-proxy-aware clients is reserved for v1.x (see
+//! `docs/architecture/invariants.md`).
 //!
 //! [`NetworkingMode::DnsAllowList`]: crate::spec::NetworkingMode::DnsAllowList
 //! [`NetworkPolicy`]: proxenos_capabilities::NetworkPolicy

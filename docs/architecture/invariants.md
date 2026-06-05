@@ -440,6 +440,28 @@ See also `docs/architecture/sandboxing.md`,
   secret-carrying (e.g. MITM, v1.x), OR CIDs ever become reusable within a daemon
   lifetime (today they are monotonic per process and the listener is aborted on
   teardown).
+- **Network egress is the sole off-box path; DNS is closed by construction, not by a
+  resolver (v1.0).** A `DnsAllowList` sandbox has **no ambient network**: Linux runs it in
+  an empty network namespace (only `lo`; no veth, no NAT, no nftables/iptables in the
+  backend — `backend/oci_spec.rs`), macOS a NIC-less AVF guest (only `lo`). The **sole**
+  off-box path is the in-guest `HTTPS_PROXY` relay (`127.0.0.2:3128`, brought up by the
+  entrypoint) → the per-sandbox daemon egress proxy (UDS on Linux, vsock 52001 on macOS).
+  **Allow-listing is enforced at the proxy, by hostname** — it parses `CONNECT host:port`,
+  matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`), then
+  resolves daemon-side. **No daemon-side or in-guest DNS resolver, and no nftables, ship in
+  v1.0.** DNS is closed by the no-route posture: a proxy-aware client never resolves
+  in-guest (it sends `CONNECT host` and the daemon resolves); a non-proxy-aware client's
+  resolution attempts fail immediately (ENETUNREACH/ECONNREFUSED — no route off-box), so
+  the DNS-exfiltration channel the original design's NXDOMAIN resolver guarded is already
+  closed. This supersedes the veth + nftables + daemon-side-UDP-resolver design sketched in
+  `phase-3-network-policy.md` / `phase-3-design-notes.md` §2–§3 (the as-built 3.4/3.5 egress
+  diverged; 3.6 reconciled the docs). **Reserved for v1.x** (each a documented add-on, not a
+  casual change): (a) a DNS-based **transparent proxy** — synthetic-loopback answers + an
+  in-guest interceptor — to let *non-proxy-aware* clients (e.g. Node `fetch`/undici, which
+  ignore `HTTPS_PROXY`) egress; and (b) a `network.dns_query` audit kind. **Revisit
+  trigger:** if a first-class harness recipe (v1.0/phase-4) is found to ignore the proxy
+  env, schedule the transparent-proxy follow-on — until then proxy-env coverage is
+  sufficient and intentionally minimal.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.

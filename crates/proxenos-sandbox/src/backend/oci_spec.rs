@@ -868,6 +868,70 @@ mod tests {
     }
 
     #[test]
+    fn dns_allow_list_netns_is_empty_like_daemon_only() {
+        // v1.0/3.6 (reconciled): a `DnsAllowList` sandbox has no ambient
+        // network — it runs in the *same* empty network namespace as
+        // `DaemonOnly` (no veth, no NAT; the sole off-box path is the
+        // in-guest HTTPS_PROXY relay → the daemon egress proxy). At the
+        // OCI-spec layer that means the namespace set is identical between
+        // the two modes; egress is purely the proxy env + the relay, never
+        // a netns change. Locks the reconciled invariant against a
+        // regression that re-introduces veth/ambient networking for
+        // `DnsAllowList`. See `docs/architecture/invariants.md`.
+        let rootfs = Path::new("/x");
+        let bundle = Path::new("/y");
+        let nonce = "0".repeat(64);
+        let build = |mode: NetworkingMode, egress: Option<&Path>| {
+            let mut spec = fixture_spec();
+            spec.networking = mode;
+            build_spec(
+                &spec,
+                fixture_ctx_egress(rootfs, bundle, &nonce, egress),
+                &[],
+            )
+            .unwrap()
+        };
+        let ns_set = |oci: &Spec| -> std::collections::BTreeSet<String> {
+            oci.linux()
+                .as_ref()
+                .unwrap()
+                .namespaces()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|n| format!("{:?}", n.typ()))
+                .collect()
+        };
+
+        let oci_daemon = build(NetworkingMode::DaemonOnly, None);
+        let oci_dns = build(
+            dns_allow_list_mode(),
+            Some(Path::new("/run/proxenos-host/egress.sock")),
+        );
+
+        // The empty network namespace is present for DnsAllowList...
+        assert!(
+            oci_dns
+                .linux()
+                .as_ref()
+                .unwrap()
+                .namespaces()
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|n| n.typ() == LinuxNamespaceType::Network),
+            "DnsAllowList must run in its own (empty) network namespace"
+        );
+        // ...and the namespace set is identical to DaemonOnly's — no
+        // networking-namespace trickery (no host-ns sharing, no extra ns).
+        assert_eq!(
+            ns_set(&oci_dns),
+            ns_set(&oci_daemon),
+            "DnsAllowList netns posture must match DaemonOnly (empty netns)"
+        );
+    }
+
+    #[test]
     fn dns_allow_list_without_wired_egress_injects_nothing() {
         // No egress proxy wired (None) -> fail-closed: the proxy env is
         // not injected (and native_linux hard-links no socket).
