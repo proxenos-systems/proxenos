@@ -773,7 +773,7 @@ Goal: land all the type definitions before any runtime code.
 
 ### Milestone 3.2 — Architectural decisions (1-2 days; use max reasoning) — **SHIPPED 2026-05-21**
 
-> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `proxenos-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for 3.3-3.9.
+> See [`phase-3-design-notes.md`](phase-3-design-notes.md) for the locked decisions. The five outcomes (crate boundary = module in `proxenos-sandbox`; nftables shell-out; daemon-side DNS resolver with no seccomp delta; macOS shim folded into the entrypoint with HTTPS/HTTP only — SSH and raw-TCP deferred to v1.x; MITM mode deferred to v1.x) are normative for 3.3-3.9. **(Two were superseded by the as-built design: nftables and the daemon-side DNS resolver never shipped — the as-built egress uses an empty netns + an in-guest `HTTPS_PROXY` relay, and 3.6 reconciled the resolver away. See the Status note + milestone 3.6.)**
 
 
 Goal: lock in the outbound-HTTPS architecture before writing the proxy.
@@ -806,6 +806,12 @@ Goal: the proxy works for HTTPS CONNECT on Linux UDS.
 
 Goal: a Linux sandbox with `DnsAllowList` mode actually works end-to-end.
 
+> **As built (diverged).** The veth + nftables + daemon-side-resolver task list below was
+> **not** what shipped. The as-built 3.4 backend uses an empty network namespace + a
+> per-sandbox bind-mounted egress UDS + an in-guest `HTTPS_PROXY` relay (no veth, no
+> nftables, no resolver; allow-listing enforced at the proxy by hostname). See the Status
+> note, milestone 3.6, and `invariants.md`.
+
 - Extend `native_linux.rs::create` to handle `DnsAllowList(policy)`.
 - Network namespace setup: create veth pair, assign IPs, bring up.
 - iptables/nftables rules per the policy.
@@ -832,8 +838,9 @@ over vsock; the deny path is proven live.
 > + `http(s)_proxy` env via the kernel cmdline. There is no separate "shim binary"
 > and no hash-sentinel bump: the embedded guest image's `.hash` is derived from the
 > archive bytes, so the rebuilt entrypoint re-unpacks automatically; the Containerfile
-> gains only `curl` (the in-guest CONNECT probe). The DNS shim (`127.0.0.2:53`) is
-> **3.6**, not here — proxy-aware HTTPS needs no in-guest resolver.
+> gains only `curl` (the in-guest CONNECT probe). The DNS shim (`127.0.0.2:53`) was
+> planned for **3.6**, which reconciled it away — no in-guest resolver ships (DNS is closed
+> by the empty-netns no-route posture; proxy-aware HTTPS needs none).
 
 - Daemon: add an `Option<Arc<EgressProxy>>` dep to `NativeMacOsVmBackend`; install a
   second per-VM `VZVirtioSocketListener` on **52001** for `DnsAllowList` sandboxes;
@@ -849,8 +856,9 @@ over vsock; the deny path is proven live.
   (AVF needs Apple Silicon + ad-hoc signing) — the manual gate per the AVF live-test
   recipe.
 - **Out of scope (deferred):** the allow-path live E2E + real `NetworkPolicy`-capability
-  threading (3.7), the DNS resolver (3.6), and SSH/raw-TCP egress from macOS (v1.x — no
-  `SO_ORIGINAL_DST` equivalent over vsock).
+  threading (3.7), the DNS resolver (3.6 reconciled it away — deferred to v1.x as a
+  transparent proxy), and SSH/raw-TCP egress from macOS (v1.x — no `SO_ORIGINAL_DST`
+  equivalent over vsock).
 - Acceptance gate: all green (the macOS live test self-skips headlessly).
 
 ### Milestone 3.6 — DNS path reconciliation (as-built) — **RECONCILED (docs-only)**

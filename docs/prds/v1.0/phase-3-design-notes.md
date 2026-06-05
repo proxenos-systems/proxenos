@@ -9,8 +9,8 @@
 | Decision | Outcome |
 |---|---|
 | 1. Crate boundary | New submodule `crates/proxenos-sandbox/src/egress/` — **not** a separate `proxenos-egress` crate. Promote later if it exceeds ~2,000 LOC. |
-| 2. Firewall tooling on Linux | **nftables**, shell-out via `Command::new("nft")`. No Rust crate dep. |
-| 3. DNS path | **Daemon-side resolver.** Linux: small UDP listener on the host-side veth IP. macOS: a vsock-tunnelled DNS path through the guest-side shim. **No seccomp delta required** — the existing allow-list already permits the relevant syscalls; iptables/nftables (Linux) or the vsock-only egress posture (macOS) provides the destination restriction. |
+| 2. Firewall tooling on Linux | **nftables**, shell-out via `Command::new("nft")`. No Rust crate dep. **(SUPERSEDED — as-built shipped no nftables: an empty netns + an in-guest `HTTPS_PROXY` relay, no DNAT. See §2 + milestone 3.6.)** |
+| 3. DNS path | **Daemon-side resolver.** Linux: small UDP listener on the host-side veth IP. macOS: a vsock-tunnelled DNS path through the guest-side shim. **No seccomp delta required** — the existing allow-list already permits the relevant syscalls; iptables/nftables (Linux) or the vsock-only egress posture (macOS) provides the destination restriction. **(SUPERSEDED — no resolver shipped: DNS is closed by the empty-netns no-route posture and allow-listing is enforced at the proxy by hostname. See §3 + milestone 3.6.)** |
 | 4. macOS guest-side shim | **Fold into `proxenos-agent-entrypoint`** as a companion `std::thread`. v1.0 supports HTTPS (CONNECT-proxy semantics) and HTTP (when `allow_http = true`) on macOS. **SSH and raw TCP egress from macOS guests is deferred to v1.x** — Linux's `SO_ORIGINAL_DST` doesn't have a clean equivalent in the vsock-mediated path, and no first-class v1.0 harness needs SSH/raw-TCP egress from the macOS backend. |
 | 5. MITM mode timing | **Defer to v1.x.** `NetworkPolicy.mitm_enabled` stays in the v1.0 wire format (already shipped at 3.1), but sandbox-create in v1.0 rejects `mitm_enabled = true` with a typed `mitm_with_brokered_credentials` reason (overloaded discriminant — see §5). |
 
@@ -105,8 +105,8 @@ The PRD selected the daemon-side resolver approach. 3.2 confirms it's workable a
 **How harness discovers the proxy.**
 
 - The entrypoint exports `http_proxy`, `https_proxy`, `HTTP_PROXY`, `HTTPS_PROXY` env vars before spawning the harness exec process. Values: `http://127.0.0.2:3128` (Squid's conventional port; chosen because most HTTP clients know it on sight, easing operator debugging).
-- The guest's `/etc/hosts` carries a single line `127.0.0.2 proxenos-egress.local` baked in at image-build time (`assets/macos-guest/Containerfile`). The shim binds `127.0.0.2:3128` and `127.0.0.2:53`.
-- The guest's `/etc/resolv.conf` is bind-mounted at create time to point at `nameserver 127.0.0.2`.
+- The guest's `/etc/hosts` carries a single line `127.0.0.2 proxenos-egress.local` baked in at image-build time (`assets/macos-guest/Containerfile`). The shim binds `127.0.0.2:3128` and `127.0.0.2:53`. **(As-built: only `127.0.0.2:3128` is bound; the `:53` DNS responder was reconciled away at 3.6 — no in-guest resolver ships.)**
+- The guest's `/etc/resolv.conf` is bind-mounted at create time to point at `nameserver 127.0.0.2`. **(Superseded — not built; the as-built guest has no off-box DNS route, so it needs no resolver. See milestone 3.6.)**
 
 **Protocol coverage on macOS:**
 
