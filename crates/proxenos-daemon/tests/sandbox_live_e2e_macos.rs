@@ -919,3 +919,302 @@ async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
     store.close().await;
     Ok(())
 }
+
+/// v1.0/3.8 (the deferred manual gate), macOS AVF: the egress allow path against
+/// the REAL internet with REAL TLS verification. The AVF analogue of
+/// `live_real_internet_git_clone_allows` — a `DnsAllowList` guest holding a
+/// `NetworkPolicy` capability for `github.com` shallow-clones a tiny public repo
+/// over HTTPS through the in-guest relay → vsock 52001 → daemon egress proxy.
+/// Asserts the clone SUCCEEDS (`exit 0` + `README` present), which requires the
+/// guest's CA bundle (added to the guest image in v1.0/3.8) to validate github's
+/// certificate through the spliced tunnel. Opt-in (`PROXENOS_LIVE_INTERNET_TESTS`)
+/// AND the AVF manual gate (Apple Silicon + a signed `proxd` + a non-empty guest
+/// image). Run here:
+///   PROXENOS_LIVE_INTERNET_TESTS=1 cargo test -p proxenos-daemon \
+///     --test sandbox_live_e2e_macos real_internet -- --nocapture
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_real_internet_git_clone_allows() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping live_macos_real_internet_git_clone_allows: {reason}");
+        return Ok(());
+    }
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping live_macos_real_internet_git_clone_allows: {reason}");
+        return Ok(());
+    }
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    assert_eq!(open.bindings[0].role_id, "owner");
+
+    let sandbox_id;
+    let np_cap;
+    {
+        let caps = list_capabilities(&mut d, "session").await?;
+        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+
+        let (policy, policy_proto) = github_clone_policy();
+        np_cap = issue_network_policy(&mut d, policy, "live-macos-git-clone-np").await?;
+
+        // No daemon-socket mount (the AVF guest reaches the daemon + egress over
+        // vsock); a tmpfs at the pre-baked `/scratch` mountpoint gives git a
+        // writable clone destination on the read-only rootdisk.
+        let spec = sbx::SandboxSpecProto {
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            limits: Some(minimal_limits()),
+            mounts: vec![tmpfs_mount("/scratch", 64 * 1024 * 1024)],
+            env: vec![],
+            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+            wasm_module_id: String::new(),
+            wasi_features: None,
+            label: "live-e2e macos real-internet git clone allow".into(),
+            name_hint: "live-macos-git-clone".into(),
+            policy: Some(policy_proto),
+        }
+        .encode_to_vec();
+
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "skipping live_macos_real_internet_git_clone_allows: SandboxCreate failed \
+                     (proxd unsigned / no virtualization entitlement, empty embedded macOS \
+                     guest image, or not Apple Silicon): {e}"
+                );
+                return Ok(());
+            }
+        };
+        sandbox_id = created.sandbox_id.clone();
+        assert_eq!(created.kind, "native_macos_vm");
+
+        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
+        let exec_grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        };
+        let exec_cap = issue_capability(
+            &mut d,
+            &encode_grant(&exec_grant),
+            "live-macos-git-clone-exec",
+        )
+        .await?;
+
+        // The real clone over verified HTTPS. exit 0 is the proof that the
+        // guest CA bundle validated github's cert through the spliced tunnel.
+        let clone = sandbox_exec_when_ready(
+            &mut d,
+            &created.sandbox_id,
+            &git_clone_cmd(HELLO_WORLD_REPO, "/scratch/hello"),
+            &exec_cap,
+        )
+        .await?;
+        eprintln!(
+            "git clone: exit={} stderr={}",
+            clone.exit_code,
+            String::from_utf8_lossy(&clone.stderr)
+        );
+        assert_eq!(
+            clone.exit_code,
+            0,
+            "git clone of {HELLO_WORLD_REPO} should succeed over verified HTTPS; stderr: {}",
+            String::from_utf8_lossy(&clone.stderr)
+        );
+
+        let checked = sandbox_exec(
+            &mut d,
+            &created.sandbox_id,
+            &sh_check("test -f /scratch/hello/README"),
+            &exec_cap,
+        )
+        .await?;
+        assert_eq!(
+            checked.exit_code,
+            0,
+            "cloned repo should contain README; stderr: {}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+
+        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
+    }
+
+    // ---- Shutdown + audit asserts -------------------------------------------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    assert!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let for_sandbox = |kind: &str| -> Vec<Vec<u8>> {
+        entries
+            .iter()
+            .filter(|e| e.event_kind == kind)
+            .filter(|e| {
+                e.actor_sandbox.as_ref().map(|s| s.0.to_string()) == Some(sandbox_id.clone())
+            })
+            .map(|e| e.payload.clone())
+            .collect()
+    };
+
+    let allowed_caps: Vec<String> = for_sandbox("network.connection_allowed")
+        .iter()
+        .filter_map(|p| audit_proto::NetworkConnectionAllowedPayload::decode(&p[..]).ok())
+        .map(|p| p.policy_capability_id)
+        .collect();
+    assert!(
+        allowed_caps.contains(&np_cap),
+        "expected network.connection_allowed authorized by the issued NetworkPolicy cap \
+         {np_cap}; allow audits named: {allowed_caps:?}"
+    );
+
+    let uploaded: u64 = for_sandbox("network.connection_closed")
+        .iter()
+        .filter_map(|p| audit_proto::NetworkConnectionClosedPayload::decode(&p[..]).ok())
+        .map(|p| p.bytes_uploaded)
+        .sum();
+    assert!(
+        uploaded > 0,
+        "expected bytes to cross the egress tunnel; got 0 uploaded"
+    );
+
+    let conn_rows = network_connection_rows(store.pool(), &sandbox_id).await?;
+    assert!(
+        conn_rows
+            .iter()
+            .any(|(decision, _reason, up, closed)| decision == "allowed" && *up > 0 && *closed),
+        "expected an allowed+closed network_connections row with bytes; rows: {conn_rows:?}"
+    );
+
+    store.close().await;
+    Ok(())
+}
+
+/// v1.0/3.8 (the deferred manual gate), macOS AVF: the egress deny path against
+/// a real, resolvable, OUT-of-policy host. The AVF analogue of
+/// `live_real_internet_git_clone_denies` — the policy allows only `github.com`;
+/// a `gitlab.com` clone is 403'd by the proxy on the CONNECT host:port string
+/// before any connection leaves the host, so git exits non-zero and the denial
+/// is audited + mirrored. Opt-in + the AVF manual gate; pairs with the allow
+/// test above.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_real_internet_git_clone_denies() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping live_macos_real_internet_git_clone_denies: {reason}");
+        return Ok(());
+    }
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping live_macos_real_internet_git_clone_denies: {reason}");
+        return Ok(());
+    }
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    assert_eq!(open.bindings[0].role_id, "owner");
+
+    let sandbox_id;
+    {
+        let caps = list_capabilities(&mut d, "session").await?;
+        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+
+        // Policy allows github.com only; the gitlab clone below is out of policy.
+        let (policy, policy_proto) = github_clone_policy();
+        let np_cap = issue_network_policy(&mut d, policy, "live-macos-git-deny-np").await?;
+
+        let spec = sbx::SandboxSpecProto {
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            limits: Some(minimal_limits()),
+            mounts: vec![tmpfs_mount("/scratch", 64 * 1024 * 1024)],
+            env: vec![],
+            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+            wasm_module_id: String::new(),
+            wasi_features: None,
+            label: "live-e2e macos real-internet git clone deny".into(),
+            name_hint: "live-macos-git-deny".into(),
+            policy: Some(policy_proto),
+        }
+        .encode_to_vec();
+
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "skipping live_macos_real_internet_git_clone_denies: SandboxCreate failed \
+                     (proxd unsigned / no virtualization entitlement, empty embedded macOS \
+                     guest image, or not Apple Silicon): {e}"
+                );
+                return Ok(());
+            }
+        };
+        sandbox_id = created.sandbox_id.clone();
+        assert_eq!(created.kind, "native_macos_vm");
+
+        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
+        let exec_grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        };
+        let exec_cap = issue_capability(
+            &mut d,
+            &encode_grant(&exec_grant),
+            "live-macos-git-deny-exec",
+        )
+        .await?;
+
+        // Out-of-policy clone -> the proxy 403s the CONNECT, so git fails.
+        let clone = sandbox_exec_when_ready(
+            &mut d,
+            &created.sandbox_id,
+            &git_clone_cmd(GITLAB_OUT_OF_POLICY_REPO, "/scratch/blocked"),
+            &exec_cap,
+        )
+        .await?;
+        eprintln!(
+            "out-of-policy git clone: exit={} stderr={}",
+            clone.exit_code,
+            String::from_utf8_lossy(&clone.stderr)
+        );
+        assert_ne!(
+            clone.exit_code,
+            0,
+            "git clone of an out-of-policy host must fail (proxy 403); stderr: {}",
+            String::from_utf8_lossy(&clone.stderr)
+        );
+
+        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
+    }
+
+    // ---- Shutdown + audit asserts -------------------------------------------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    assert!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+
+    let reasons: Vec<String> = audit
+        .query(AuditQuery::default())
+        .await?
+        .into_iter()
+        .filter(|e| e.event_kind == "network.connection_denied")
+        .filter(|e| e.actor_sandbox.as_ref().map(|s| s.0.to_string()) == Some(sandbox_id.clone()))
+        .filter_map(|e| audit_proto::NetworkConnectionDeniedPayload::decode(&e.payload[..]).ok())
+        .map(|p| p.denial_reason)
+        .collect();
+    assert!(
+        reasons.iter().any(|r| r == "destination_not_in_policy"),
+        "expected a network.connection_denied/destination_not_in_policy for the \
+         out-of-policy gitlab clone; reasons seen: {reasons:?}"
+    );
+
+    let conn_rows = network_connection_rows(store.pool(), &sandbox_id).await?;
+    assert!(
+        conn_rows.iter().any(|(decision, reason, _up, closed)| {
+            decision == "denied"
+                && reason.as_deref() == Some("destination_not_in_policy")
+                && !*closed
+        }),
+        "expected a denied network_connections row (destination_not_in_policy, no close); \
+         rows: {conn_rows:?}"
+    );
+
+    store.close().await;
+    Ok(())
+}
