@@ -16,7 +16,7 @@ use crate::sandbox::Sandbox;
 use crate::spec::SandboxSpec;
 use async_trait::async_trait;
 use proxenos_capabilities::CapabilityCheckPass;
-use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 
 /// Single point of contact for sandbox creation, exec, signal,
 /// destroy, list, and peer-credential attribution.
@@ -31,6 +31,14 @@ pub trait SandboxRegistry: Send + Sync {
     /// `pass.capability_id()` to attribute the create in the audit
     /// trail.
     ///
+    /// `network_policy_cap` is the `NetworkPolicy` capability the
+    /// create-time gate already validated against the spec's requested
+    /// policy (v1.0/3.7). It is `Some` iff `spec.networking` is
+    /// `DnsAllowList` — the backend registers it with the egress proxy
+    /// so the per-connection re-check authorizes against the real
+    /// network-policy grant (not the `SandboxLifecycle` `pass`). `None`
+    /// for `None`/`DaemonOnly`/`Host` sandboxes.
+    ///
     /// `owning_task = None` produces a session-bound sandbox
     /// (cascades on session close); `Some(...)` produces a
     /// task-bound sandbox.
@@ -41,6 +49,7 @@ pub trait SandboxRegistry: Send + Sync {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError>;
 
     /// Run a one-shot command inside an existing native sandbox.

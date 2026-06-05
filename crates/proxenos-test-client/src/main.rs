@@ -792,6 +792,11 @@ async fn sandbox_create(
                 spec_payload,
                 owning_task: owning_task.to_string(),
                 lifecycle_capability_id: lifecycle_capability_id.to_string(),
+                // v1.0/3.7: the test-client creates non-DnsAllowList sandboxes
+                // only; a `network policy`-aware create subcommand is deferred
+                // to v1.0/3.8. A DnsAllowList spec without this is rejected by
+                // the create-time gate (bad_request) — correct until 3.8.
+                network_policy_capability_id: String::new(),
             },
         )),
     };

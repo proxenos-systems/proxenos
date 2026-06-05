@@ -17,7 +17,7 @@
 //! `backend_ref` off the public `Credential`.
 
 use crate::sandbox::Sandbox;
-use proxenos_types::{SessionId, UserId, WasmModuleId};
+use proxenos_types::{CapabilityId, SessionId, UserId, WasmModuleId};
 use time::OffsetDateTime;
 
 /// Storage-layer view of one row in `sandboxes`. Wraps the public
@@ -55,6 +55,19 @@ pub struct SandboxRecord {
     /// column for audit and `proxenos-doctor` summaries without
     /// decoding the full spec payload.
     pub label: String,
+    /// The `NetworkPolicy` capability authorizing this sandbox's
+    /// egress (migration 0003 `network_policy_capability_id`). `Some`
+    /// iff `networking` is `DnsAllowList` — the create-time gate
+    /// validated it and the egress proxy re-checks it per connection
+    /// (v1.0/3.7). The FK never dangles: capabilities are soft-deleted
+    /// via `revoked_at`, never row-deleted.
+    pub network_policy_capability_id: Option<CapabilityId>,
+    /// `prost`-encoded `NetworkPolicyProto` (migration 0003
+    /// `network_policy_blob`). `Some` iff `networking` is
+    /// `DnsAllowList`. The durable copy of the egress policy the proxy
+    /// registers in memory at create time — for forensics and future
+    /// restart re-registration (see [`crate::codec::encode_network_policy_blob`]).
+    pub network_policy_blob: Option<Vec<u8>>,
 }
 
 /// Storage-layer view of one row in `wasm_modules`. There is no

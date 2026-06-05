@@ -376,9 +376,25 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
     let mut spec = fixture_spec();
     spec.networking = NetworkingMode::DnsAllowList(dns_policy());
 
+    // v1.0/3.7: the backend now registers the authorizing `NetworkPolicy`
+    // capability (not the `SandboxLifecycle` pass) with the egress proxy.
+    // Mint one bound to the same session the sandbox is created under.
+    let np_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(dns_policy()),
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.network_policy".into(),
+        )
+        .await
+        .unwrap();
+
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id)
+        .create(pass, spec, user_id, None, session_id, Some(np_cap.id))
         .await
     {
         Ok(s) => s,
@@ -428,7 +444,7 @@ async fn create_destroy_round_trip() {
     let spec = fixture_spec();
     let create_result = harness
         .backend
-        .create(pass, spec, user_id, None, session_id)
+        .create(pass, spec, user_id, None, session_id, None)
         .await;
     let sandbox = match create_result {
         Ok(s) => s,
@@ -530,7 +546,7 @@ async fn exec_in_echo_hello() {
     let spec = fixture_spec();
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id)
+        .create(pass, spec, user_id, None, session_id, None)
         .await
     {
         Ok(s) => s,
@@ -595,7 +611,7 @@ async fn signal_sent_audited() {
     let spec = fixture_spec();
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id)
+        .create(pass, spec, user_id, None, session_id, None)
         .await
     {
         Ok(s) => s,
@@ -744,6 +760,8 @@ async fn insert_active_sandbox(fx: &ReconcileFixture, backend_handle: Option<Str
         backend_handle,
         effective_cpu_millicores: 500,
         label: "orphan".into(),
+        network_policy_capability_id: None,
+        network_policy_blob: None,
     };
     fx.sandbox_store.insert_sandbox(&record).await.unwrap();
     id
@@ -958,7 +976,7 @@ async fn credential_injection_writes_env() {
     let (u2, _s2, sandbox_pass) = issue_sandbox_lifecycle(&harness).await;
     match harness
         .backend
-        .create(sandbox_pass, spec, u2, None, session_id)
+        .create(sandbox_pass, spec, u2, None, session_id, None)
         .await
     {
         Ok(_) => {
@@ -1139,7 +1157,7 @@ async fn credential_bytes_not_added_to_daemon_heap_by_create() {
     let (u2, _s2, sandbox_pass) = issue_sandbox_lifecycle(&harness).await;
     let sandbox = match harness
         .backend
-        .create(sandbox_pass, spec, u2, None, session_id)
+        .create(sandbox_pass, spec, u2, None, session_id, None)
         .await
     {
         Ok(s) => s,
@@ -1253,7 +1271,7 @@ async fn exec_probe(
     spec_overrides(&mut spec);
     let sandbox = match harness
         .backend
-        .create(pass, spec, user_id, None, session_id)
+        .create(pass, spec, user_id, None, session_id, None)
         .await
     {
         Ok(s) => s,
@@ -1442,7 +1460,7 @@ async fn wall_clock_terminates() {
     spec.limits.wall_time = Duration::from_secs(3);
     let create_result = harness
         .backend
-        .create(pass, spec, user_id, None, session_id)
+        .create(pass, spec, user_id, None, session_id, None)
         .await;
     let sandbox = match create_result {
         Ok(s) => s,

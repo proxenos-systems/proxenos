@@ -60,8 +60,9 @@ impl SandboxStore {
                 id, kind, name, owner_user, owning_task, created_by_session, \
                 authorizing_capability, spec_payload, limits_payload, \
                 wasm_module_id, backend_handle, effective_cpu_millicores, \
-                created_at, terminated_at, termination_reason, label) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                created_at, terminated_at, termination_reason, label, \
+                network_policy_capability_id, network_policy_blob) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(record.sandbox.id.0.to_string())
         .bind(kind_str(record.sandbox.kind))
@@ -85,6 +86,8 @@ impl SandboxStore {
                 .map(termination_reason_str),
         )
         .bind(&record.label)
+        .bind(record.network_policy_capability_id.map(|c| c.0.to_string()))
+        .bind(record.network_policy_blob.clone())
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -96,7 +99,8 @@ impl SandboxStore {
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
-                    created_at, terminated_at, termination_reason, label \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
              FROM sandboxes WHERE id = ?",
         )
         .bind(id.0.to_string())
@@ -117,14 +121,16 @@ impl SandboxStore {
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
-                    created_at, terminated_at, termination_reason, label \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
              FROM sandboxes WHERE owner_user = ? \
              ORDER BY created_at"
         } else {
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
-                    created_at, terminated_at, termination_reason, label \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
              FROM sandboxes WHERE owner_user = ? AND terminated_at IS NULL \
              ORDER BY created_at"
         };
@@ -149,7 +155,8 @@ impl SandboxStore {
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
-                    created_at, terminated_at, termination_reason, label \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
              FROM sandboxes \
              WHERE kind = 'native_linux' AND terminated_at IS NULL \
              ORDER BY created_at",
@@ -171,7 +178,8 @@ impl SandboxStore {
             "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
                     authorizing_capability, spec_payload, limits_payload, \
                     wasm_module_id, backend_handle, effective_cpu_millicores, \
-                    created_at, terminated_at, termination_reason, label \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
              FROM sandboxes \
              WHERE kind = 'native_macos_vm' AND terminated_at IS NULL \
              ORDER BY created_at",
@@ -358,6 +366,9 @@ fn row_to_sandbox_record(row: sqlx::sqlite::SqliteRow) -> Result<SandboxRecord, 
     let spec_payload: Vec<u8> = row.try_get("spec_payload")?;
     let limits_payload: Vec<u8> = row.try_get("limits_payload")?;
     let label: String = row.try_get("label")?;
+    let network_policy_capability_id: Option<String> =
+        row.try_get("network_policy_capability_id")?;
+    let network_policy_blob: Option<Vec<u8>> = row.try_get("network_policy_blob")?;
     Ok(SandboxRecord {
         sandbox,
         spec_payload,
@@ -368,6 +379,10 @@ fn row_to_sandbox_record(row: sqlx::sqlite::SqliteRow) -> Result<SandboxRecord, 
         backend_handle: row.try_get("backend_handle")?,
         effective_cpu_millicores: cpu_u32,
         label,
+        network_policy_capability_id: network_policy_capability_id
+            .map(|s| parse_uuid(&s, "sandboxes.network_policy_capability_id").map(CapabilityId))
+            .transpose()?,
+        network_policy_blob,
     })
 }
 

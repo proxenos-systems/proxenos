@@ -185,6 +185,8 @@ impl Fixture {
             backend_handle: None,
             effective_cpu_millicores: 500,
             label: "rec".into(),
+            network_policy_capability_id: None,
+            network_policy_blob: None,
         }
     }
 }
@@ -238,7 +240,7 @@ async fn create_wasm_request_is_feature_unsupported() {
     let pass = fx.mint_pass().await;
     let err = fx
         .registry
-        .create(pass, wasm_spec(), fx.user, None, fx.session)
+        .create(pass, wasm_spec(), fx.user, None, fx.session, None)
         .await
         .unwrap_err();
     assert!(

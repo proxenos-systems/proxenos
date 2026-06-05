@@ -26,7 +26,9 @@ use proxenos_credentials::{
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
 use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
 use proxenos_proto::ipc as proto;
-use proxenos_sandbox::{Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec};
+use proxenos_sandbox::{
+    NetworkingMode, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
+};
 use proxenos_types::{CapabilityId, CredentialId, HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -397,17 +399,21 @@ async fn run_dispatch(
                 )
                 .await?;
             }
-            // v1.0/3.1: the wire shapes for the network
-            // policy management RPCs land here so the client can
-            // probe the daemon's wire surface, but dispatch handlers
-            // are deferred to v1.0/3.7. Returning bad_request
-            // is the documented v1.0/3.1 placeholder.
+            // v1.0/3.1: the wire shapes for the network-policy
+            // management RPCs land here so the client can probe the
+            // daemon's wire surface; their dispatch handlers are
+            // deferred (3.7 reconciled the targets). Returning
+            // bad_request is the documented placeholder.
+            // `get_network_policy_for_recipe` waits on the recipe
+            // registry (v1.0/phase-4); `list_recent_network_events`
+            // waits on the proxy writing the `network_connections`
+            // table (v1.0/3.8, with the observability subcommands).
             Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(_)) => {
                 send_error(
                     conn,
                     request_id,
                     error_codes::BAD_REQUEST,
-                    "get_network_policy_for_recipe is not yet implemented (v1.0/3.7)",
+                    "get_network_policy_for_recipe is deferred to v1.0/phase-4 (recipe registry)",
                 )
                 .await?;
             }
@@ -416,7 +422,7 @@ async fn run_dispatch(
                     conn,
                     request_id,
                     error_codes::BAD_REQUEST,
-                    "list_recent_network_events is not yet implemented (v1.0/3.7)",
+                    "list_recent_network_events is deferred to v1.0/3.8 (network_connections table)",
                 )
                 .await?;
             }
@@ -1849,6 +1855,61 @@ async fn handle_sandbox_create(
     else {
         return Ok(());
     };
+    // v1.0/3.7: network-policy gate. The spec's networking mode is the
+    // source of truth for whether an egress policy is requested. A
+    // `DnsAllowList` spec REQUIRES a `NetworkPolicy` capability whose
+    // grant is at-least-as-permissive-as the requested policy: the
+    // engine's lattice check enforces `requested ⊆ grant`, and the
+    // egress proxy re-checks the same capability on every connection.
+    // Kept before the backend-availability guard so an unauthorized
+    // caller never learns whether this host has a sandbox backend.
+    let network_policy_cap = match &spec.networking {
+        NetworkingMode::DnsAllowList(requested_policy) => {
+            if req.network_policy_capability_id.is_empty() {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "a DnsAllowList sandbox requires network_policy_capability_id",
+                )
+                .await?;
+                return Ok(());
+            }
+            let Some(np_pass) = check_supplied_capability(
+                kernel,
+                conn,
+                request_id,
+                user_id,
+                session_id,
+                &req.network_policy_capability_id,
+                &CapabilityGrant::NetworkPolicy(requested_policy.clone()),
+                "sandbox_create_network_policy",
+            )
+            .await?
+            else {
+                return Ok(());
+            };
+            Some(np_pass.capability_id())
+        }
+        // None / DaemonOnly / Host (and any future non-egress mode):
+        // no egress policy is requested, so a supplied cap id is an
+        // evidently-confused client — reject rather than silently
+        // ignore it. `NetworkingMode` is `#[non_exhaustive]`, so the
+        // wildcard is required.
+        _ => {
+            if !req.network_policy_capability_id.is_empty() {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "network_policy_capability_id is only valid for a DnsAllowList sandbox",
+                )
+                .await?;
+                return Ok(());
+            }
+            None
+        }
+    };
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -1860,7 +1921,14 @@ async fn handle_sandbox_create(
         return Ok(());
     };
     match registry
-        .create(pass, spec, user_id, owning_task, session_id)
+        .create(
+            pass,
+            spec,
+            user_id,
+            owning_task,
+            session_id,
+            network_policy_cap,
+        )
         .await
     {
         Ok(sandbox) => {

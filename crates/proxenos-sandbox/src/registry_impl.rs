@@ -29,7 +29,7 @@ use crate::spec::{SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use async_trait::async_trait;
 use proxenos_capabilities::CapabilityCheckPass;
-use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
@@ -111,11 +111,19 @@ impl SandboxRegistry for SandboxRegistryImpl {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
         match spec.kind_requested {
             SandboxKindRequest::Native => {
                 self.native
-                    .create(pass, spec, owner, owning_task, by_session)
+                    .create(
+                        pass,
+                        spec,
+                        owner,
+                        owning_task,
+                        by_session,
+                        network_policy_cap,
+                    )
                     .await
             }
             SandboxKindRequest::Wasm => Err(SandboxError::FeatureUnsupported(

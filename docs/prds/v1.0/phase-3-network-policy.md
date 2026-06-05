@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-3 — Network policy framework
 
-> **Status:** In progress. **Milestones 3.1–3.5 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7–3.10 remain.** The **deny path is proven live on BOTH backends**: a `DnsAllowList` sandbox creates, the in-guest relay reaches the daemon egress proxy, and the proxy denies — out-of-policy → `destination_not_in_policy`, in-policy → the fail-closed `policy_disagrees_with_capability`. Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). The per-connection capability re-check fails closed until **3.7** threads a real `NetworkPolicy` capability into create; the **allow-path** live E2E (both backends) lands then. The macOS live test self-skips in CI (AVF needs Apple Silicon + ad-hoc signing) — it is the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
+> **Status:** In progress. **Milestones 3.1–3.7 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay; 3.7 the `NetworkPolicy`-capability threading + create-time gate + the live allow path); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7 is SHIPPED** (the egress allow path is live — a real `NetworkPolicy` capability is threaded through create and gated `requested ⊆ grant`); **3.8–3.10 remain.** The **allow AND deny paths are proven on BOTH backends**: a `DnsAllowList` sandbox creates with its `NetworkPolicy` capability, the in-guest relay reaches the daemon egress proxy, and the proxy enforces by hostname — out-of-policy → `destination_not_in_policy`; in-policy → `network.connection_allowed` (authorized by the issued cap) + a spliced tunnel (`connection_closed` with bytes that crossed it). Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). **3.7** threaded a real `NetworkPolicy` capability into create (the create-time gate enforces `requested ⊆ grant`, and the proxy's per-connection re-check authorizes against it), landing the **allow-path** live E2E on both backends. The macOS live tests self-skip in CI (AVF needs Apple Silicon + ad-hoc signing) — they are the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
 > **Priority:** v1.0 (blocks phase-4 harness recipes)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone 3.2)
 > **Sequencing:** Lands after both preliminary PRDs and after foundation/phase-4.7-4.10 close-out. Lands before v1.0/phase-4 (harness recipes).
@@ -821,7 +821,7 @@ Goal: a Linux sandbox with `DnsAllowList` mode actually works end-to-end.
 - Integration test: create a sandbox with a real policy, exec a curl command inside, verify allowed destination succeeds and denied destination fails. Run inside the existing `tests/native_linux.rs` framework.
 - Acceptance gate: all green.
 
-### Milestone 3.5 — macOS AVF backend integration (5-7 days) — **BUILT (deny path proven live; allow path is 3.7)**
+### Milestone 3.5 — macOS AVF backend integration (5-7 days) — **BUILT (deny path proven live; allow path shipped in 3.7)**
 
 Goal: macOS AVF sandbox with `DnsAllowList` mode reaches the daemon egress proxy
 over vsock; the deny path is proven live.
@@ -845,7 +845,7 @@ over vsock; the deny path is proven live.
 - Daemon: add an `Option<Arc<EgressProxy>>` dep to `NativeMacOsVmBackend`; install a
   second per-VM `VZVirtioSocketListener` on **52001** for `DnsAllowList` sandboxes;
   route each connection to `EgressProxy::serve_vsock_connection`; register/unregister
-  the policy at create/destroy (mirroring `native_linux`, same fail-closed caveat).
+  the policy at create/destroy (mirroring `native_linux`; the allow path was fail-closed at 3.5, resolved in 3.7).
 - Entrypoint: relay upstream branches on transport (`connect_vsock(cid, 52001)` vs the
   bind-mounted UDS); `bring_up_loopback` runs on both backends; the cap-drop is
   **UDS-only** (the AVF guest keeps its root caps — `docs/future/0011`).
@@ -890,21 +890,58 @@ Goal: reconcile the DNS-path design with the as-built egress architecture; ship 
   found to ignore the proxy env.
 - Acceptance gate: all green (no runtime code; no new audit kind; no version bump).
 
-### Milestone 3.7 — IPC + capability machinery (2-3 days)
+### Milestone 3.7 — Capability threading + the live allow path — **SHIPPED 2026-06-05**
 
-Goal: the management surface and capability gating work.
+Goal: flip the egress allow path from fail-closed to a live tunnel by threading a real
+`NetworkPolicy` capability through sandbox-create and gating it at create time.
 
-- Implement the two new IPC RPCs (`get_network_policy_for_recipe`, `list_recent_network_events`).
-- Capability gate on sandbox-create: verify the requested policy is at-most-as-permissive-as the caller's `NetworkPolicy` grant.
-- Capability template additions for the `NetworkPolicy` grant (per the existing template machinery in `proxenos-capabilities`).
-- Extend `proxenos-test-client` with subcommands: `network policy show <recipe-id>`, `network events --sandbox <id> --limit 50`.
-- Integration test through IPC against a real daemon.
-- Acceptance gate: all green.
+> **As built.** The deny path was already live on both backends (3.4/3.5); the allow
+> path was fail-closed only because the backend registered the `SandboxLifecycle` create
+> capability with the egress proxy instead of a `NetworkPolicy` one, so the proxy's
+> per-connection re-check always failed `policy_disagrees_with_capability`. 3.7 threads
+> the real capability and gates it. Almost all machinery already existed — the
+> `NetworkPolicy::is_subset_of` attenuation lattice (wired into `Attenuable`),
+> the `NetworkPolicyGrant` variant (tag 22), `IssueCapability`, the proxy's full allow
+> path (`TcpStream::connect` + `copy_bidirectional` + the four `network.*` audits), and
+> migration 0003's `sandboxes.network_policy_{capability_id,blob}` columns.
+
+- **Proto:** `SandboxCreateRequest.network_policy_capability_id` (field 4, append-only),
+  REQUIRED iff the embedded spec's networking is `DnsAllowList`.
+- **Create-time gate** (`handle_sandbox_create`): a second `check_supplied_capability`
+  enforces requested-policy ⊆ the `NetworkPolicy` grant via the engine lattice. Empty
+  cap on a `DnsAllowList` spec → `bad_request`; policy exceeds grant → `permission_denied`;
+  a cap id on a non-`DnsAllowList` spec → `bad_request`.
+- **Threading + persistence:** `SandboxRegistry::create` carries the validated
+  `Option<CapabilityId>` to both backends, which register it with the egress proxy
+  (replacing the `SandboxLifecycle` placeholder at `native_linux.rs`/`native_macos_vm.rs`)
+  and persist it + the policy blob into the migration-0003 columns.
+- **`NetworkPolicy` capability** is minted per-sandbox via the existing unbounded
+  `IssueCapability` (like `SandboxExec`/`CredentialUse`) — **no new template**; the owner
+  template set stays 6. *(Supersedes the original "Capability template additions" bullet,
+  which contradicted the frozen owner-template invariant.)*
+- **Tests:** the hermetic `sandbox_e2e` gains the four gate outcomes (deny over the IPC
+  wire, no container); a live allow-path E2E on **both** backends
+  (`live_dns_allow_list_egress_allows` + the macOS analogue) drives curl through the
+  in-guest relay to a host-side echo upstream and asserts `network.connection_allowed`
+  (authorized by the *issued np cap*, proving the flip) + `network.connection_closed`
+  with bytes through the tunnel.
+- Acceptance gate: all green (no new audit kind; no version bump).
+
+**Deferred (reconciled).** `get_network_policy_for_recipe` (tag 60) needs the recipe
+registry → **v1.0/phase-4**; the stub returns the deferral. `list_recent_network_events`
+(tag 61) + the `proxenos-test-client` `network events` / `network policy show`
+subcommands need the proxy to write the `network_connections` table → **v1.0/3.8**
+(dogfooding / observability). Both stubs keep the wire surface stable in the meantime.
 
 ### Milestone 3.8 — End-to-end test + dogfooding (3-5 days)
 
 Goal: confidence that the system works for the next phase's recipes.
 
+- **Observability (moved from 3.7):** implement `list_recent_network_events` (tag 61) —
+  the proxy starts writing the `network_connections` table (migration 0003) at accept/close
+  time, and the RPC pages over it — plus the `proxenos-test-client` `network events
+  --sandbox <id> --limit 50` subcommand. (`network policy show <recipe-id>` follows the recipe
+  registry in phase-4.)
 - E2E test: create a sandbox with a policy allowing `*.github.com:443`, run a real `git clone https://github.com/proxenos-systems/proxenos.git` inside, verify success. Run against a real GitHub clone (in CI, possibly cached).
 - E2E test: same policy, attempt to clone from `gitlab.com` (not in allow-list), verify failure with audit entry showing denial.
 - E2E test: capability revocation mid-connection — start a long-poll request, revoke the capability, verify the next connection fails immediately.

@@ -27,16 +27,21 @@ tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
 warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
 
 **v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
-milestone 3.5 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`) + macOS AVF
-backend (vsock **52001**). The **deny path is proven live on BOTH backends** (Linux:
+milestone 3.7 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`) + macOS AVF
+backend (vsock **52001**). The **allow AND deny paths are proven on BOTH backends** (Linux:
 youki-0010 resolved — egress socket hard-linked into the per-sandbox control dir + netns
 `lo` up via a transient `CAP_NET_ADMIN` grant+drop; macOS/3.5: a second per-VM egress
 listener on vsock 52001 + an in-guest relay, with the cap-drop gated to the Linux path so
-the AVF guest root keeps its caps). The allow-path E2E (both backends) waits on 3.7's real
-`NetworkPolicy`-capability threading. **3.6 reconciled** — the as-built empty-netns +
+the AVF guest root keeps its caps). **3.7 shipped** — a real `NetworkPolicy` capability is
+threaded through sandbox-create (`SandboxCreateRequest.network_policy_capability_id`, field 4)
+and gated: a create-time `requested ⊆ grant` attenuation check plus the proxy's per-connection
+re-check; the allow-path live E2E on both backends asserts `network.connection_allowed`
+(authorized by the issued cap) + a spliced tunnel. **3.6 reconciled** — the as-built empty-netns +
 HTTPS_PROXY-relay egress subsumes the planned DNS resolver (allow-listing is enforced at the
 proxy by hostname; no daemon-side resolver / nftables ship in v1.0; a DNS transparent proxy +
-`network.dns_query` are reserved for v1.x). 3.7–3.10 remain. The other v1.0 phases are
+`network.dns_query` are reserved for v1.x). 3.8–3.10 remain (3.8 folds in the
+`list_recent_network_events` RPC + `network_connections` writes + the test-client subcommands;
+`get_network_policy_for_recipe` waits on phase-4 recipes). The other v1.0 phases are
 PRD-staged in `docs/prds/v1.0/`.
 
 Registered audit kinds total **29**; workspace version **0.0.4**.
@@ -183,7 +188,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
   60–61 (+ the `NetworkPolicyGrant` grant variant at 22); `ExecCommandProto` /
-  `ExecutionReportProto` proto tags too.
+  `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
+  (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
 - Capability templates are append-only; owner set = **6** (5 session-bound ⇒ a fresh

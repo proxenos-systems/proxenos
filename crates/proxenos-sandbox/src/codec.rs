@@ -54,6 +54,20 @@ pub fn encode_limits(limits: &ResourceLimits) -> Vec<u8> {
     limits_to_proto(limits).encode_to_vec()
 }
 
+/// The prost bytes for the `sandboxes.network_policy_blob` column
+/// (migration 0003): `Some` iff `networking` is `DnsAllowList`, `None`
+/// otherwise. The egress proxy registers the policy in memory at create
+/// time; this column is the durable copy for forensics and future
+/// restart re-registration (v1.0/3.7).
+pub fn encode_network_policy_blob(networking: &NetworkingMode) -> Option<Vec<u8>> {
+    match networking {
+        NetworkingMode::DnsAllowList(policy) => {
+            Some(proxenos_capabilities::network_policy_to_proto(policy).encode_to_vec())
+        }
+        NetworkingMode::None | NetworkingMode::DaemonOnly | NetworkingMode::Host => None,
+    }
+}
+
 /// Decode a [`ResourceLimits`] from `sandboxes.limits_payload`.
 pub fn decode_limits(bytes: &[u8]) -> Result<ResourceLimits, SandboxError> {
     let p = proto::ResourceLimitsProto::decode(bytes)

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! Backend-neutral harness for the live daemon-tier e2e tests. Used by
-//! `sandbox_live_e2e_macos.rs` (macOS AVF). `sandbox_live_e2e.rs` (Linux) still
-//! carries its own copy of this harness and is to be deduped onto this module as
-//! a follow-up — it is `cfg(linux)` and cannot be compiled/verified from a macOS
-//! dev host, so that refactor lands on the Linux devbox.
+//! Backend-neutral harness for the live daemon-tier e2e tests. Shared by
+//! both `sandbox_live_e2e.rs` (Linux libcontainer) and
+//! `sandbox_live_e2e_macos.rs` (macOS AVF) via `mod common;` + `use common::*`.
 //!
 //! Everything here drives a real `proxd` subprocess over its IPC and is
 //! identical regardless of which sandbox backend the daemon composes
@@ -21,7 +19,9 @@
 use anyhow::{Context, Result, anyhow};
 use prost::Message;
 use proxenos_audit::SqliteAuditLog;
-use proxenos_capabilities::{CapabilityGrant, encode_grant};
+use proxenos_capabilities::{
+    AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
+};
 use proxenos_ipc::Connection;
 use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::ipc as proto;
@@ -383,10 +383,76 @@ pub async fn issue_handle(
     })
 }
 
+// =============================================================================
+// Network-policy egress test helpers (v1.0/3.7)
+// =============================================================================
+
+/// A single-destination HTTPS [`NetworkPolicy`] for `host:port`, returned
+/// both as the Rust type (for the capability grant the gate checks and the
+/// egress proxy re-checks) and as its proto form (for the sandbox spec's
+/// `policy` field). One source of truth so the issued capability and the
+/// spec policy can never drift.
+pub fn https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
+    let policy = NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                vec![port],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let proto = proxenos_capabilities::network_policy_to_proto(&policy);
+    (policy, proto)
+}
+
+/// Issue a session-bound `NetworkPolicy` capability granting `policy`,
+/// returning its id for `sandbox_create`'s `network_policy_capability_id`.
+pub async fn issue_network_policy(
+    d: &mut LiveDaemon,
+    policy: NetworkPolicy,
+    label: &str,
+) -> Result<String> {
+    issue_capability(
+        d,
+        &encode_grant(&CapabilityGrant::NetworkPolicy(policy)),
+        label,
+    )
+    .await
+}
+
+/// A localhost TCP echo server bound on an ephemeral port. Each accepted
+/// connection echoes bytes until the peer half-closes. The daemon's egress
+/// proxy `connect`s here host-side (the sandbox's empty netns / NIC-less
+/// guest cannot reach it directly), so it is a reachable, deterministic
+/// in-policy destination on both backends. Used by the allow-path E2E.
+pub async fn spawn_echo_server() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let (mut r, mut w) = stream.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
 pub async fn sandbox_create(
     d: &mut LiveDaemon,
     spec_payload: &[u8],
     lifecycle_capability_id: &str,
+    network_policy_capability_id: &str,
 ) -> Result<proto::SandboxCreateResponse> {
     let id = d.req_id();
     let body = round_trip(
@@ -396,6 +462,7 @@ pub async fn sandbox_create(
             spec_payload: spec_payload.to_vec(),
             owning_task: String::new(),
             lifecycle_capability_id: lifecycle_capability_id.into(),
+            network_policy_capability_id: network_policy_capability_id.into(),
         }),
     )
     .await?;
@@ -620,7 +687,7 @@ pub async fn create_live(
         policy: None,
     }
     .encode_to_vec();
-    let created = match sandbox_create(d, &spec, lifecycle_cap).await {
+    let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
         Ok(c) => c,
         Err(e) => {
             eprintln!("skipping (SandboxCreate failed -- no image / backend unavailable): {e}");

@@ -59,7 +59,7 @@ use proxenos_proto::sandbox_control::{
     ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
     sandbox_control_frame::Body as ScfBody,
 };
-use proxenos_types::{HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -556,6 +556,7 @@ impl NativeMacOsVmBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
         if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
             return Err(SandboxError::KindMismatch {
@@ -877,6 +878,8 @@ impl NativeMacOsVmBackend {
             backend_handle: Some(format!("vm_{cid}")),
             effective_cpu_millicores,
             label: spec.label.clone(),
+            network_policy_capability_id: network_policy_cap,
+            network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             self.attribution.unregister_vsock(cid).await;
@@ -910,24 +913,19 @@ impl NativeMacOsVmBackend {
         // v1.0/3.5: register the egress policy and spawn the egress
         // accept loop before exposing the sandbox as active, so a
         // connection that arrives the instant the guest relay dials 52001
-        // finds a registered policy. The authorizing capability recorded
-        // here is the sandbox-create capability (`pass`) — mirroring the
-        // Linux backend, the proxy's per-connection re-check therefore
-        // fails closed (a `SandboxLifecycle`-kind cap is not a
-        // `NetworkPolicy` grant) until v1.0/3.7 threads a real
-        // network-policy capability through create. The deny-by-policy
-        // path is fully exercised regardless.
+        // finds a registered policy. v1.0/3.7: the authorizing capability
+        // is the `NetworkPolicy` capability the create-time gate validated
+        // against this spec's requested policy (`network_policy_cap`), not
+        // the `SandboxLifecycle` `pass` — mirroring the Linux backend, the
+        // proxy's per-connection re-check now passes on the allow path. The
+        // gate guarantees `Some` whenever `networking` is `DnsAllowList`.
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
+            let np_cap = network_policy_cap
+                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(
-                    sandbox_id,
-                    policy.clone(),
-                    pass.capability_id(),
-                    by_session,
-                    None,
-                )
+                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
                 .await;
         }
         let egress_task =
