@@ -1859,6 +1859,24 @@ async fn handle_sandbox_create(
     // caller never learns whether this host has a sandbox backend.
     let network_policy_cap = match &spec.networking {
         NetworkingMode::DnsAllowList(requested_policy) => {
+            // v1.0/3.9: MITM deep-audit (TLS termination) is deferred to
+            // v1.x. The TLS-terminating engine, the CA-on-disk that would
+            // mint per-host certs, and the guest trust-store wiring all
+            // wait on a concrete deep-audit requirement (docs/future/0013).
+            // The wire field is reserved (`NetworkPolicyProto.mitm_enabled =
+            // 3`), but v1.0 ships CONNECT-passthrough only; refuse a mitm
+            // request rather than silently downgrade it to plaintext
+            // passthrough (which is what leaving the flag unhandled does).
+            if requested_policy.mitm_enabled {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "mitm_enabled is reserved for a future release and not supported in v1.0",
+                )
+                .await?;
+                return Ok(());
+            }
             if req.network_policy_capability_id.is_empty() {
                 send_error(
                     conn,

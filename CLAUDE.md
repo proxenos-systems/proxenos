@@ -47,7 +47,10 @@ real-internet validation shipped** — a `git clone` over verified HTTPS allow/d
 backends (opt-in `PROXENOS_LIVE_INTERNET_TESTS`, layered on the youki/AVF skips) + the macOS AVF
 guest image gaining `ca-certificates`+`git` (the Linux base already shipped them), closing the
 3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding stays deferred to phase-4 (harness recipes
-+ a Node image layer + phase-2 inference). 3.9–3.10 remain;
++ a Node image layer + phase-2 inference). **3.9 reconciled** — the MITM deep-audit *engine*
+(a TLS-terminating proxy) is deferred to v1.x; the create-time **guardrail shipped** (a
+`SandboxCreate` whose policy sets `mitm_enabled=true` is refused at the gate, never silently
+downgraded to plaintext — `docs/future/0013`). **3.10 remains;**
 `get_network_policy_for_recipe` (tag 60) waits on phase-4 recipes. The other v1.0 phases are
 PRD-staged in `docs/prds/v1.0/`.
 
@@ -270,6 +273,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   resolver, NO nftables/veth in v1.0 (DNS fails closed by the no-route posture). A DNS
   transparent proxy for non-proxy-aware clients + a `network.dns_query` kind are v1.x.
   Full text in invariants.md.
+- v1.0 egress is **CONNECT-passthrough only** — the proxy never terminates TLS, so it
+  never sees Authorization headers/bodies (the credential-safety posture). MITM deep-audit
+  (`NetworkPolicy.mitm_enabled`) is deferred to v1.x and **refused at sandbox-create** in
+  v1.0; the wire field stays reserved. Full text + revisit trigger in invariants.md /
+  `docs/future/0013`.
 - macOS `backend_handle` = `vm_<cid>`; cmdline token `proxenos.transport=vsock`; AVF
   requires Apple Silicon; the embedded guest image is SHA-256-validated at unpack.
 - On AVF, spec mounts → virtio-fs shares (`Bind`) + guest tmpfs (`Tmpfs`) via cmdline

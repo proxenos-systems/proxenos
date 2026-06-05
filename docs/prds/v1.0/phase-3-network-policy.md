@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-3 — Network policy framework
 
-> **Status:** In progress. **Milestones 3.1–3.7 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay; 3.7 the `NetworkPolicy`-capability threading + create-time gate + the live allow path); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7 is SHIPPED** (the egress allow path is live — a real `NetworkPolicy` capability is threaded through create and gated `requested ⊆ grant`); **3.8 observability is SHIPPED** (the egress proxy now writes the `network_connections` table over each connection's lifecycle — INSERT at the allow/deny decision, UPDATE at close — `list_recent_network_events` (tag 61) pages over it owner-scoped, and `proxenos-test-client network events` exposes it; the real-internet `git clone github.com` E2E + Claude-Code dogfooding + the guest-image ca-certificates/git addition remain a manual devbox gate, not the deterministic CI core); **3.9–3.10 remain.** The **allow AND deny paths are proven on BOTH backends**: a `DnsAllowList` sandbox creates with its `NetworkPolicy` capability, the in-guest relay reaches the daemon egress proxy, and the proxy enforces by hostname — out-of-policy → `destination_not_in_policy`; in-policy → `network.connection_allowed` (authorized by the issued cap) + a spliced tunnel (`connection_closed` with bytes that crossed it). Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). **3.7** threaded a real `NetworkPolicy` capability into create (the create-time gate enforces `requested ⊆ grant`, and the proxy's per-connection re-check authorizes against it), landing the **allow-path** live E2E on both backends. The macOS live tests self-skip in CI (AVF needs Apple Silicon + ad-hoc signing) — they are the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
+> **Status:** In progress. **Milestones 3.1–3.7 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay; 3.7 the `NetworkPolicy`-capability threading + create-time gate + the live allow path); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7 is SHIPPED** (the egress allow path is live — a real `NetworkPolicy` capability is threaded through create and gated `requested ⊆ grant`); **3.8 observability is SHIPPED** (the egress proxy now writes the `network_connections` table over each connection's lifecycle — INSERT at the allow/deny decision, UPDATE at close — `list_recent_network_events` (tag 61) pages over it owner-scoped, and `proxenos-test-client network events` exposes it; the real-internet `git clone github.com` E2E + Claude-Code dogfooding + the guest-image ca-certificates/git addition remain a manual devbox gate, not the deterministic CI core); **3.9 is reconciled** (the MITM deep-audit *engine* — a TLS-terminating proxy mode — is **deferred to v1.x**; the create-time **guardrail SHIPPED**: a `SandboxCreate` whose policy sets `mitm_enabled = true` is refused at the gate rather than silently downgraded to plaintext passthrough — see milestone 3.9 + `docs/future/0013`); **3.10 remains.** The **allow AND deny paths are proven on BOTH backends**: a `DnsAllowList` sandbox creates with its `NetworkPolicy` capability, the in-guest relay reaches the daemon egress proxy, and the proxy enforces by hostname — out-of-policy → `destination_not_in_policy`; in-policy → `network.connection_allowed` (authorized by the issued cap) + a spliced tunnel (`connection_closed` with bytes that crossed it). Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). **3.7** threaded a real `NetworkPolicy` capability into create (the create-time gate enforces `requested ⊆ grant`, and the proxy's per-connection re-check authorizes against it), landing the **allow-path** live E2E on both backends. The macOS live tests self-skip in CI (AVF needs Apple Silicon + ad-hoc signing) — they are the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
 > **Priority:** v1.0 (blocks phase-4 harness recipes)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone 3.2)
 > **Sequencing:** Lands after both preliminary PRDs and after foundation/phase-4.7-4.10 close-out. Lands before v1.0/phase-4 (harness recipes).
@@ -565,6 +565,12 @@ On macOS AVF, the vsock-based approach doesn't have `SO_ORIGINAL_DST` natively. 
 
 ### Optional MITM mode
 
+> **Deferred to v1.x (reconciled 2026-06-05).** The engine sketched below is **not built**
+> in v1.0 — see milestone 3.9 and the spec-in-waiting
+> [`docs/future/0013-mitm-deep-audit-mode.md`](../../future/0013-mitm-deep-audit-mode.md). v1.0
+> ships CONNECT-passthrough only and **refuses** `mitm_enabled = true` at sandbox-create (the
+> wire field stays reserved). The sketch is retained for the v1.x implementor.
+
 For users who want deeper audit of harness traffic (e.g., security teams reviewing harness behavior), `NetworkPolicy.mitm_enabled = true` switches the proxy from CONNECT-style to TLS-terminating.
 
 When enabled:
@@ -998,20 +1004,45 @@ available manual smoke (credential + egress together) but is not a committed gat
 (The capability-revocation-mid-connection E2E from the original plan **shipped** above as
 the hermetic `egress_uds.rs` test — it needs no real internet, so it stayed in the CI core.)
 
-### Milestone 3.9 — Optional MITM mode (3-4 days; defer if budget tight)
+### Milestone 3.9 — Optional MITM mode — **RECONCILED 2026-06-05 (engine deferred → v1.x; create-time guardrail SHIPPED)**
 
-Goal: deep-audit mode for security-conscious users.
+Goal: deep-audit mode for security-conscious users — a proxy that terminates the harness's
+TLS, inspects/audits the plaintext, and re-encrypts to the destination.
 
-- CA certificate generation and storage.
-- Per-host certificate generation, cached.
-- TLS termination in the proxy when `mitm_enabled = true`.
-- CA cert injection into the sandbox at create time.
-- Conflict check: sandbox-create with `mitm_enabled = true` AND brokered credentials returns `SpecConflict`.
-- Body-recording opt-in flag (defaults to off; bodies not recorded by default even in MITM mode).
-- E2E test on Linux.
-- Acceptance gate: all green.
+**Deferred to v1.x — the engine.** Building the TLS-terminating proxy now would add the
+heaviest, most security-sensitive surface in the phase for an opt-in feature with no current
+demand, so — per this milestone's own "defer if the budget is tight" guidance — it moves to
+v1.x. The deferred pieces (CA generation + on-disk storage, per-host cert minting, TLS
+termination at the splice point, CA injection + guest trust-store wiring on both backends, the
+brokered-credentials conflict check, and the body-recording opt-in flag) and the rationale (a
+daemon-held CA private key is a categorically new at-rest asset that can forge trust for *any*
+host; the outbound leg MUST verify upstream certs or it becomes a downgrade vector; the macOS
+half fights the read-only-rootfs posture `docs/future/0011` preserves; and it deliberately
+erodes the credential-safety differentiator) are captured as a spec-in-waiting in
+[`docs/future/0013-mitm-deep-audit-mode.md`](../../future/0013-mitm-deep-audit-mode.md), with
+the revisit trigger (a concrete deep-audit requirement whose owner accepts the
+no-brokered-credentials tradeoff). Deferral is **non-breaking**: the wire is already reserved —
+`NetworkPolicyProto.mitm_enabled = 3` and the `mitm_with_brokered_credentials` denial reason in
+`NETWORK_DENIAL_REASONS` — so the engine drops onto a clean seam.
 
-Defer to v1.x if the budget is tight. v1.0 hard requirement is the CONNECT-style passthrough.
+**Shipped — the create-time guardrail.** v1.0 ships CONNECT-passthrough only, so a true
+`mitm_enabled` would otherwise be **silently ignored** by the proxy: a harness that set it
+expecting interception would get plaintext passthrough — a latent safety surprise. The daemon
+now **refuses** it instead. A `SandboxCreate` whose `DnsAllowList` policy has
+`mitm_enabled = true` is rejected at the network-policy gate with `bad_request`
+("mitm_enabled is reserved for a future release and not supported in v1.0"), *before* the
+backend-availability guard, so the refusal is host-independent and hermetically testable. The
+reserved conflict check (MITM + brokered credentials → `SpecConflict`) is **subsumed** — the
+broader rule refuses *any* MITM request, so no brokered-credential detection is wired yet; it
+returns with the engine. Capability issuance/attenuation is untouched: a grant carrying
+`mitm_enabled = true` stays valid but inert (any create under it is refused by this guardrail),
+and the lattice direction (a non-mitm child ≤ a mitm parent) already holds.
+
+- Code: the gate in `proxenos-kernel::dispatch::handle_sandbox_create`.
+- Test: `sandbox_e2e.rs::sandbox_management_through_ipc` case (d) — hermetic on both hosts,
+  runs in the standard CI gate.
+- Acceptance gate: all green (no new audit kind — stays 29; no new proto tag; no new wire error
+  code — `bad_request` is one of the existing 8; no version bump; no new dependencies).
 
 ### Milestone 3.10 — Documentation pass + Phase close-out (2-3 days)
 

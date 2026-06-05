@@ -174,6 +174,26 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
          got {err:?}"
     );
 
+    // (d) v1.0/3.9 guardrail: a DnsAllowList spec requesting MITM
+    //     (mitm_enabled=true) is refused — MITM deep-audit is deferred to
+    //     v1.x (docs/future/0013), so the daemon rejects it at create
+    //     rather than silently downgrade to plaintext passthrough. The
+    //     check sits at the top of the gate's DnsAllowList arm, so it
+    //     fires before the cap-id check — no network-policy cap needed to
+    //     reach it. Asserting the message names `mitm` distinguishes this
+    //     from case (a)'s no-cap rejection (both are bad_request).
+    let mitm_spec = build_dns_spec_payload(&mitm_policy());
+    let err =
+        sandbox_create_expect_error(&mut conn, 19, &mitm_spec, "", &lifecycle_cap, "").await?;
+    assert_eq!(
+        err.code, "bad_request",
+        "a mitm_enabled DnsAllowList create must be bad_request; got {err:?}"
+    );
+    assert!(
+        err.message.contains("mitm"),
+        "the mitm rejection must name the offending field; got {err:?}"
+    );
+
     if !registry_available {
         eprintln!(
             "sandbox_e2e: no native backend on this host (registry None); \
@@ -479,6 +499,14 @@ fn two_dest_policy() -> NetworkPolicy {
         None,
     )
     .unwrap()
+}
+
+/// A single-destination policy identical to [`one_dest_policy`] but with
+/// MITM deep-audit requested (`mitm_enabled = true`). v1.0 refuses this at
+/// sandbox-create — the TLS-terminating engine is deferred to v1.x (see
+/// `docs/future/0013`).
+fn mitm_policy() -> NetworkPolicy {
+    NetworkPolicy::new(vec![dest("example.com")], false, true, None).unwrap()
 }
 
 fn build_exec_command_payload() -> Vec<u8> {

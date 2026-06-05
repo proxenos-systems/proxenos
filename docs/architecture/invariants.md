@@ -477,6 +477,32 @@ See also `docs/architecture/sandboxing.md`,
   trigger:** if a first-class harness recipe (v1.0/phase-4) is found to ignore the proxy
   env, schedule the transparent-proxy follow-on — until then proxy-env coverage is
   sufficient and intentionally minimal.
+- **v1.0 egress is CONNECT-passthrough only; MITM deep-audit is deferred to v1.x and
+  refused at sandbox-create.** The proxy reads the `CONNECT host:port` line, enforces
+  policy by hostname, then splices bytes (`copy_bidirectional`) — it **never terminates
+  TLS**, so it never sees Authorization headers or request/response bodies. This is the
+  credential-safety posture: brokered credentials and the egress path coexist precisely
+  because the proxy cannot read the encrypted stream. `NetworkPolicy.mitm_enabled` (the
+  reserved TLS-terminating mode, `NetworkPolicyProto.mitm_enabled = 3`) is **not
+  implemented in v1.0** — leaving the flag unhandled would silently downgrade a deep-audit
+  request to plaintext passthrough, so `handle_sandbox_create` **refuses** any
+  `DnsAllowList` create whose policy sets `mitm_enabled = true` with `bad_request`
+  ("mitm_enabled is reserved for a future release …"), *before* the backend-availability
+  guard (host-independent; hermetically tested by `sandbox_e2e.rs::sandbox_management_through_ipc`
+  case (d)). The wire field + the `mitm_with_brokered_credentials` denial reason stay
+  reserved (append-only), so the engine is a **non-breaking** v1.x addition. The deferred
+  design — CA generation + on-disk key, per-host cert minting, TLS termination at the
+  splice point, CA injection + guest trust-store wiring on both backends, the
+  brokered-credentials conflict check, and the body-recording flag — and its rationale (a
+  daemon-held CA private key is a categorically new at-rest asset that can forge trust for
+  *any* host; the outbound leg MUST verify upstream certs or it becomes a downgrade vector;
+  the macOS half fights the read-only-rootfs posture this file otherwise preserves; it
+  deliberately erodes the credential-safety differentiator) live in
+  [`docs/future/0013-mitm-deep-audit-mode.md`](../future/0013-mitm-deep-audit-mode.md).
+  **Revisit trigger:** a concrete deep-audit requirement whose owner accepts the
+  no-brokered-credentials tradeoff. Capability issuance/attenuation is unaffected — a grant
+  carrying `mitm_enabled = true` is valid but inert (any create under it is refused by the
+  guardrail), and the lattice direction (a non-mitm child ≤ a mitm parent) already holds.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.
