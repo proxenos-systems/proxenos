@@ -80,6 +80,13 @@ tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
   per-connection re-check — and asserts both land in the queryable
   `network_connections` mirror. The v1.0/3.8 live allow/deny egress E2E (both
   backends) now also asserts that mirror reflects the real sandbox's egress.
+- `proxenos-daemon/tests/sandbox_live_e2e{,_macos}.rs::live_*real_internet_git_clone_{allows,denies}`
+  (v1.0/3.8, opt-in `PROXENOS_LIVE_INTERNET_TESTS`) close the loop against the REAL
+  internet: a `DnsAllowList` sandbox shallow-clones `github.com/octocat/Hello-World`
+  over **verified HTTPS** (no `-k`) through the hard-linked socket (Linux) / vsock 52001
+  (macOS) and the clone SUCCEEDS (`exit 0` + `README` present), while an out-of-policy
+  `gitlab.com` clone is 403'd at the proxy on the CONNECT line. Validated live on macOS
+  AVF; the Linux pair runs on the x86_64 devbox.
 
 ## Options considered (for the record)
 

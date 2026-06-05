@@ -42,9 +42,12 @@ proxy by hostname; no daemon-side resolver / nftables ship in v1.0; a DNS transp
 `network.dns_query` are reserved for v1.x). **3.8 observability shipped** — the egress proxy
 now writes the `network_connections` table (INSERT at the allow/deny decision, UPDATE at close;
 fail-closed) and `list_recent_network_events` (tag 61, owner-scoped via a `sandboxes` JOIN, no
-cap gate) pages over it, plus the `proxenos-test-client network events` subcommand; the 3.8
-real-internet `git clone` E2E + Claude-Code dogfooding + the guest-image ca-certs/git addition
-are a manual devbox gate (not the deterministic CI core). 3.9–3.10 remain;
+cap gate) pages over it, plus the `proxenos-test-client network events` subcommand. **3.8
+real-internet validation shipped** — a `git clone` over verified HTTPS allow/deny E2E on BOTH
+backends (opt-in `PROXENOS_LIVE_INTERNET_TESTS`, layered on the youki/AVF skips) + the macOS AVF
+guest image gaining `ca-certificates`+`git` (the Linux base already shipped them), closing the
+3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding stays deferred to phase-4 (harness recipes
++ a Node image layer + phase-2 inference). 3.9–3.10 remain;
 `get_network_policy_for_recipe` (tag 60) waits on phase-4 recipes. The other v1.0 phases are
 PRD-staged in `docs/prds/v1.0/`.
 

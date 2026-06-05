@@ -963,16 +963,37 @@ Goal: confidence that the system works for the next phase's recipes.
 - Acceptance gate: all green (no new audit kind — stays 29; no new proto tag — 61 was
   already assigned; no version bump — appending nothing to the wire).
 
-**Deferred to a manual devbox gate (NOT the deterministic CI core).** These need real
-outbound internet **and** a guest-image change (ca-certificates + git — the documented
-3.7 `-k` gap), which would make CI network-dependent/flaky; they ride the same gating
-pattern as the AVF/youki live tests:
+**Real-internet validation — SHIPPED 2026-06-05 (the manual devbox gate).** The real-egress
+E2E and the guest-image change landed as two discrete per-device units, gated behind
+`PROXENOS_LIVE_INTERNET_TESTS` (layered on top of the youki/AVF skips) so CI and offline
+devboxes stay green:
 
-- E2E: create a sandbox with a policy allowing `*.github.com:443`, run a real `git clone https://github.com/proxenos-systems/proxenos.git` inside, verify success (real/cached clone).
-- E2E: same policy, attempt to clone from `gitlab.com` (not in allow-list), verify failure with the audited denial.
-- E2E on macOS AVF: equivalent to the Linux tests, gated to Apple Silicon.
-- Manual dogfooding: spin up a sandbox with a Claude Code-style policy, point Claude Code at the daemon-mediated endpoint, verify it can do real work.
-- The guest-image ca-certificates/git addition that the above require.
+- E2E (allow): a `DnsAllowList` sandbox with a `NetworkPolicy` for `github.com` (apex +
+  `*.github.com` — the apex is what git's smart-HTTP refs/upload-pack hits, and a
+  `*.github.com` glob does NOT match the bare apex, so BOTH are declared) shallow-clones a
+  tiny public repo (`octocat/Hello-World`) over **verified HTTPS** (no `-k`). The test
+  asserts the clone SUCCEEDS (`exit 0` + the repo's `README` present) — which only holds if
+  the guest CA bundle validates github's cert through the spliced tunnel — plus the
+  `network.connection_allowed`/`closed` audits and the `network_connections` mirror.
+  `live_real_internet_git_clone_allows`.
+- E2E (deny): same policy, a clone of a real OUT-of-policy host (`gitlab.com`) is 403'd at
+  the proxy on the CONNECT host:port string (so no real gitlab traffic ever leaves the
+  host); git exits non-zero and the denial is audited + mirrored.
+  `live_real_internet_git_clone_denies`.
+- macOS AVF: the equivalents (`live_macos_real_internet_git_clone_{allows,denies}`), gated
+  to Apple Silicon; validated live on an Apple-Silicon Mac.
+- The guest-image change: the macOS AVF guest image now installs **`ca-certificates` + `git`**
+  (the Linux base image already shipped them — it was built for exactly this clone flow),
+  closing the documented 3.7 `-k` gap so the allow path completes a real end-to-end TLS
+  handshake. The Linux side needed no image work.
+
+**Still deferred → v1.0/phase-4.** Full Claude-Code-in-sandbox dogfooding (point a real
+Claude Code at the daemon-mediated endpoint and verify real work) is gated on machinery that
+ships in phase-4: harness recipes, a per-harness image layer carrying Node (Node is
+deliberately absent from the common slim base, Amendment 06), and the phase-2 inference
+routing. The real `git clone` over verified HTTPS above is the standing dogfood of the
+egress path until then; an authenticated private-repo clone via a broker-delivered PAT is an
+available manual smoke (credential + egress together) but is not a committed gated test.
 
 (The capability-revocation-mid-connection E2E from the original plan **shipped** above as
 the hermetic `egress_uds.rs` test — it needs no real internet, so it stayed in the CI core.)
