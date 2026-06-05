@@ -814,11 +814,18 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
 /// is set explicitly on the exec env (don't rely on the init's inherited
 /// proxy env); curl then issues `CONNECT <host>:<port>` to the relay
 /// (`127.0.0.2:3128`), which the daemon proxy parses + policy-checks.
+///
+/// `-k` (insecure): the guest image ships `curl` without a CA bundle (and the
+/// allow-path echo upstream isn't a real TLS server anyway), so `-k` skips CA
+/// loading and lets curl reach the handshake and push its ClientHello through
+/// the tunnel. The allow-path proof is the bytes crossing + the `network.*`
+/// audits, never a completed HTTPS request or curl's exit code.
 fn curl_via_proxy(url: &str) -> sbx::ExecCommandProto {
     sbx::ExecCommandProto {
         argv: vec![
             "/usr/bin/curl".into(),
             "-sS".into(),
+            "-k".into(),
             "--max-time".into(),
             "10".into(),
             url.into(),
