@@ -50,9 +50,12 @@ guest image gaining `ca-certificates`+`git` (the Linux base already shipped them
 + a Node image layer + phase-2 inference). **3.9 reconciled** — the MITM deep-audit *engine*
 (a TLS-terminating proxy) is deferred to v1.x; the create-time **guardrail shipped** (a
 `SandboxCreate` whose policy sets `mitm_enabled=true` is refused at the gate, never silently
-downgraded to plaintext — `docs/future/0013`). **3.10 remains;**
-`get_network_policy_for_recipe` (tag 60) waits on phase-4 recipes. The other v1.0 phases are
-PRD-staged in `docs/prds/v1.0/`.
+downgraded to plaintext — `docs/future/0013`). **3.10 shipped** — the phase-3 docs pass +
+close-out (the `docs/architecture/network-policy.md` subsystem deep-dive + this doc/invariant
+reconciliation), so **v1.0/phase-3 is substantially complete (3.1–3.10)**; the one open item,
+`get_network_policy_for_recipe` (tag 60), is a **v1.0/phase-4** deliverable by nature (it needs the
+recipe registry) — a documented `bad_request` stub until then, not a phase-3 gap. The other v1.0
+phases are PRD-staged in `docs/prds/v1.0/`.
 
 Registered audit kinds total **29**; workspace version **0.0.4**.
 
@@ -256,6 +259,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   ALWAYS cgroup-scoped, never a raw `kill(pid)`; reasons `pid_dead` /
   `daemon_restart` / `backend_unreachable`.
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
+- The 4 `network.*` audit kinds (`connection_attempted/allowed/denied/closed`) and the
+  `NETWORK_DENIAL_REASONS` strings are append-only (parity with `sandbox.*`); v1.0 egress is
+  HTTPS-CONNECT-only (the policy type's HTTP/SSH/TCP + `allow_http` + `bandwidth_cap_bps` are
+  lattice/forward-compat, inert at runtime). Subsystem deep-dive:
+  `docs/architecture/network-policy.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs
@@ -378,7 +386,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   principles and their six refinements (worker pools/provider boundary, inference
   backends, fleet product v1, harness-neutral platform, capability keystone,
   sandboxed harnesses).
-- `docs/architecture/{identity,capabilities,credentials,sandboxing}.md` —
+- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and

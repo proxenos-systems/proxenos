@@ -83,7 +83,14 @@ Supporting infrastructure:
   guest before installing its control channel.
 - `store.rs` / `record.rs` / `codec.rs` — the `SandboxStore` over the
   shared pool, the persisted `SandboxRecord`, and the prost wire codecs.
-- `egress.rs` — the in-sandbox egress-relay surface (network policy).
+- `egress/` — the daemon-side egress proxy for `DnsAllowList` sandboxes
+  (v1.0/phase-3 network policy; lives in this phase-4 crate). `EgressProxy`
+  (`mod.rs`) mediates every outbound connection: `connect_parser` reads the
+  `CONNECT host:port`, `policy_registry` holds the per-sandbox `NetworkPolicy`
+  + authorizing capability, and `proxy` matches the policy, re-checks the
+  capability per connection, audits the decision, and splices a
+  CONNECT-passthrough tunnel (Linux UDS / macOS vsock 52001). Deep-dive:
+  `docs/architecture/network-policy.md`.
 - `base_image.rs` / `macos_guest_image.rs` — the embedded Linux rootfs +
   macOS guest image; `build.rs` builds them from
   `assets/{base-image,macos-guest}/` and SHA-256-validates the bytes at

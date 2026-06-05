@@ -503,6 +503,17 @@ See also `docs/architecture/sandboxing.md`,
   no-brokered-credentials tradeoff. Capability issuance/attenuation is unaffected — a grant
   carrying `mitm_enabled = true` is valid but inert (any create under it is refused by the
   guardrail), and the lattice direction (a non-mitm child ≤ a mitm parent) already holds.
+- **The four `network.*` audit kinds and their denial-reason strings are append-only.** The
+  kinds are `network.connection_{attempted,allowed,denied,closed}`
+  (`proxenos-audit/src/lib.rs`), emitted across one connection's life sharing a single
+  `event_id`; the denial reasons are the canonical `NETWORK_DENIAL_REASONS` set
+  (`destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
+  `capability_expired`, `policy_disagrees_with_capability`, `mitm_with_brokered_credentials`,
+  `bandwidth_exceeded` (reserved — v1.0 doesn't enforce it), `dns_resolution_failed`,
+  `destination_unreachable`, `internal`). Renaming or removing either a kind or a reason is
+  forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
+  tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
+  above. The full subsystem treatment is `docs/architecture/network-policy.md`.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.

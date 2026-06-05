@@ -84,7 +84,7 @@ The substrate that v1.0/phase-4 (harness recipes) depends on for any harness nee
 - New `NetworkPolicy` capability grant gating recipe-declared egress.
 - Updates to the Linux backend (libcontainer networking) and macOS AVF backend (vsock-mediated egress).
 
-This phase is genuinely complex enough to warrant its own PRD rather than being folded into phase-4. See [`docs/prds/v1.0/phase-3-network-policy.md`](phase-3-network-policy.md) for the full spec. **Milestones 3.1–3.4 are built** (data model `2e8a14e` → Linux backend wiring `a85f924`); 3.4 is unproven live (`docs/future/0010`) and 3.5–3.10 remain — see the PRD status header.
+This phase is genuinely complex enough to warrant its own PRD rather than being folded into phase-4. See [`docs/prds/v1.0/phase-3-network-policy.md`](phase-3-network-policy.md) for the full spec and [`docs/architecture/network-policy.md`](../../architecture/network-policy.md) for the subsystem deep-dive. **Phase-3 is substantially complete (milestones 3.1–3.10).** Mediated egress (empty-netns / NIC-less-guest → in-guest `HTTPS_PROXY` relay → daemon egress proxy) is proven allow-and-deny-live on both backends, gated by a real `NetworkPolicy` capability (create-time `requested ⊆ grant` + a per-connection re-check) and observable via `list_recent_network_events` (tag 61); MITM deep-audit is deferred to v1.x and refused at create (3.9). The one open item, `get_network_policy_for_recipe` (tag 60), is a **v1.0/phase-4** deliverable by nature (it needs the recipe registry) and ships a documented `bad_request` stub until then.
 
 ### v1.0/phase-4 — Harness recipes + macOS guest image extensions
 
