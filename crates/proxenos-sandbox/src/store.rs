@@ -396,11 +396,18 @@ impl SandboxStore {
     }
 
     /// Stamp `ended_at` and the final byte counters on an allowed
-    /// connection's row at close. The `WHERE ended_at IS NULL` guard
-    /// makes a duplicate close a no-op (mirroring
-    /// [`mark_sandbox_terminated`](Self::mark_sandbox_terminated)); a
-    /// denied row — whose INSERT was terminal — matches zero rows,
-    /// harmlessly.
+    /// connection's row at close. The `WHERE ended_at IS NULL` guard makes
+    /// a re-close idempotent — the first `ended_at`/bytes stay in place,
+    /// mirroring
+    /// [`mark_sandbox_terminated`](Self::mark_sandbox_terminated). `finish`
+    /// is only ever reached on the allow path (`emit_closed`), never for a
+    /// denied `event_id`, so a denied row's still-NULL `ended_at` is never
+    /// touched here.
+    ///
+    /// Byte counters saturate at `i64::MAX` on the `u64 → i64` SQLite bind
+    /// (the read side `u64::try_from`s back): a value past `i64::MAX` would
+    /// otherwise wrap negative, though `copy_bidirectional` counts make
+    /// that exabyte-scale and unreachable.
     pub async fn finish_network_connection(
         &self,
         event_id: &str,
@@ -414,8 +421,8 @@ impl SandboxStore {
              WHERE id = ? AND ended_at IS NULL",
         )
         .bind(format_ts(ended_at)?)
-        .bind(bytes_uploaded as i64)
-        .bind(bytes_downloaded as i64)
+        .bind(i64::try_from(bytes_uploaded).unwrap_or(i64::MAX))
+        .bind(i64::try_from(bytes_downloaded).unwrap_or(i64::MAX))
         .bind(event_id)
         .execute(&self.pool)
         .await?;
@@ -434,9 +441,10 @@ impl SandboxStore {
     /// Ordering is the composite `(started_at DESC, id DESC)`:
     /// `started_at` is not unique, so the UUID primary key breaks ties
     /// into a total order and the cursor can neither skip nor repeat a
-    /// row at a page boundary. The cursor's `started_at` is resolved by
-    /// a correlated subquery, so a client cannot page off another
-    /// owner's `event_id`.
+    /// row at a page boundary. `after_event_id` is resolved by a separate
+    /// **owner-scoped** lookup first, so an unknown — or another owner's —
+    /// `event_id` finds nothing and yields an empty page, never leaking
+    /// that row's `started_at` as a boundary.
     pub async fn list_recent_network_events(
         &self,
         owner: UserId,
@@ -469,9 +477,25 @@ impl SandboxStore {
                 .await?
             }
             // Page strictly after `after` in (started_at DESC, id DESC).
-            // Bind order: owner, sandbox, sandbox, after, after, after,
-            // limit.
+            // Resolve the cursor's started_at with an owner-scoped lookup
+            // first: an unknown or foreign event_id finds nothing and
+            // returns an empty page (never another owner's timestamp).
             Some(after) => {
+                let cursor = sqlx::query(
+                    "SELECT nc.started_at FROM network_connections nc \
+                     JOIN sandboxes s ON s.id = nc.sandbox_id \
+                     WHERE nc.id = ? AND s.owner_user = ?",
+                )
+                .bind(after)
+                .bind(owner.as_str())
+                .fetch_optional(&self.pool)
+                .await?;
+                let Some(cursor) = cursor else {
+                    return Ok(Vec::new());
+                };
+                let cursor_started_at: String = cursor.try_get("started_at")?;
+                // Bind order: owner, sandbox, sandbox, started_at,
+                // started_at, after, limit.
                 sqlx::query(
                     "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
                             nc.destination_port, nc.protocol, nc.decision, nc.reason, \
@@ -480,19 +504,16 @@ impl SandboxStore {
                      JOIN sandboxes s ON s.id = nc.sandbox_id \
                      WHERE s.owner_user = ? \
                        AND (? IS NULL OR nc.sandbox_id = ?) \
-                       AND ( nc.started_at < \
-                                 (SELECT started_at FROM network_connections WHERE id = ?) \
-                          OR ( nc.started_at = \
-                                 (SELECT started_at FROM network_connections WHERE id = ?) \
-                               AND nc.id < ? ) ) \
+                       AND ( nc.started_at < ? \
+                          OR ( nc.started_at = ? AND nc.id < ? ) ) \
                      ORDER BY nc.started_at DESC, nc.id DESC \
                      LIMIT ?",
                 )
                 .bind(owner.as_str())
                 .bind(sandbox.as_deref())
                 .bind(sandbox.as_deref())
-                .bind(after)
-                .bind(after)
+                .bind(&cursor_started_at)
+                .bind(&cursor_started_at)
                 .bind(after)
                 .bind(i64::from(limit))
                 .fetch_all(&self.pool)
