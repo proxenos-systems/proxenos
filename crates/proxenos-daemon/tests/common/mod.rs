@@ -448,6 +448,115 @@ pub async fn spawn_echo_server() -> u16 {
     port
 }
 
+// =============================================================================
+// Real-internet egress test helpers (v1.0/3.8 — the deferred manual gate)
+//
+// These drive a REAL `git clone` over verified HTTPS through the egress proxy
+// (no `-k`), so they need outbound internet AND a host that can reach
+// github.com. They are opt-in behind `PROXENOS_LIVE_INTERNET_TESTS` so CI,
+// offline devboxes, and the default `cargo test` stay green; the live egress
+// allow/deny paths themselves are already covered deterministically by the
+// echo-server tests, so this pair adds the real-TLS / real-DNS proof on top.
+// =============================================================================
+
+/// A tiny, stable, no-auth public repo (a single `README`); shallow-cloned by
+/// the allow-path real-internet E2E. Swap to the project's own repo once it is
+/// public.
+pub const HELLO_WORLD_REPO: &str = "https://github.com/octocat/Hello-World.git";
+
+/// A real, resolvable host that is NOT in the allow policy; the deny-path E2E
+/// attempts to clone it and asserts the proxy 403s the CONNECT (so no real
+/// gitlab traffic ever leaves the host).
+pub const GITLAB_OUT_OF_POLICY_REPO: &str = "https://gitlab.com/gitlab-org/gitlab-test.git";
+
+/// `Some(reason)` unless `PROXENOS_LIVE_INTERNET_TESTS` is set non-empty.
+/// Layered on top of each suite's per-OS kernel/arch skip so the real-internet
+/// tests only run when explicitly opted in.
+pub fn real_internet_skip_reason() -> Option<&'static str> {
+    match std::env::var_os("PROXENOS_LIVE_INTERNET_TESTS") {
+        Some(v) if !v.is_empty() => None,
+        _ => Some("PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)"),
+    }
+}
+
+/// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
+/// smart-HTTP refs/upload-pack hits for `https://github.com/...`) AND
+/// `*.github.com` (codeload and friends). `DnsHostPattern::parse("*.github.com")`
+/// is a `SubdomainGlob`, which does NOT match the bare apex, so the `Exact`
+/// entry is load-bearing for an apex clone. Returned as the Rust type (the
+/// capability grant the gate checks + the proxy's per-connection re-check) and
+/// proto (the spec's `policy` field) from one source of truth, like
+/// [`https_policy`].
+pub fn github_clone_policy() -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
+    let dest = |host: &str| {
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).unwrap(),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .unwrap()
+    };
+    let policy = NetworkPolicy::new(
+        vec![dest("github.com"), dest("*.github.com")],
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let proto = proxenos_capabilities::network_policy_to_proto(&policy);
+    (policy, proto)
+}
+
+/// A `git clone --depth 1 <url> <dest>` exec routed through the in-guest egress
+/// relay. Unlike the per-suite `curl_via_proxy` helper this sets BOTH
+/// `https_proxy` (git/libcurl's canonical lowercase form) and `HTTPS_PROXY`,
+/// and uses NO `-k` — the clone performs real TLS verification against the
+/// guest's CA bundle, so a non-zero exit on the allow path means the cert path
+/// is broken. 60s wall for a network clone.
+pub fn git_clone_cmd(url: &str, dest: &str) -> sbx::ExecCommandProto {
+    let proxy_env = |name: &str| sbx::EnvEntryProto {
+        name: name.into(),
+        value: Some(sbx::EnvValueProto {
+            value: Some(sbx::env_value_proto::Value::Literal(
+                "http://127.0.0.2:3128".into(),
+            )),
+        }),
+    };
+    sbx::ExecCommandProto {
+        argv: vec![
+            "/usr/bin/git".into(),
+            "clone".into(),
+            "--depth".into(),
+            "1".into(),
+            url.into(),
+            dest.into(),
+        ],
+        env: vec![proxy_env("https_proxy"), proxy_env("HTTPS_PROXY")],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: 60_000,
+    }
+}
+
+/// A `/bin/sh -c <script>` exec (10s wall, capture stderr) — used by the
+/// real-internet allow test to assert the cloned tree really materialized
+/// (`test -f <repo>/README`), not just that `git` exited 0.
+pub fn sh_check(script: &str) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: false,
+        capture_stderr: true,
+        wall_time_ms: 10_000,
+    }
+}
+
 pub async fn sandbox_create(
     d: &mut LiveDaemon,
     spec_payload: &[u8],
