@@ -973,7 +973,8 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 /// and youki 0.6.0 (unlike runc) does not bring it up, so the egress
 /// relay's loopback address (`127.0.0.2:3128`) is otherwise unbindable /
 /// undialable (`ENETUNREACH`). We `SIOCGIFFLAGS` to read the current
-/// flags, OR in `IFF_UP | IFF_RUNNING`, and `SIOCSIFFLAGS` to apply.
+/// flags, OR in `IFF_UP`, and `SIOCSIFFLAGS` to apply (`IFF_RUNNING` is
+/// kernel-managed for `lo` — setting it is unnecessary).
 /// Requires `CAP_NET_ADMIN`: the daemon grants it to the `DnsAllowList`
 /// init for exactly this bring-up (every non-egress sandbox stays
 /// capless), and the caller drops it immediately afterward
@@ -1022,7 +1023,7 @@ fn bring_up_loopback() -> io::Result<()> {
     if rc < 0 {
         return Err(io::Error::last_os_error());
     }
-    req.flags |= (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_short;
+    req.flags |= libc::IFF_UP as libc::c_short;
     // SAFETY: SIOCSIFFLAGS reads a `struct ifreq` at the pointer; same
     // layout + sizing guarantee as the GET above.
     let rc = unsafe { libc::ioctl(guard.0, libc::SIOCSIFFLAGS as _, &req as *const IfReq) };
@@ -1088,6 +1089,18 @@ fn drop_all_capabilities() -> io::Result<()> {
     Ok(())
 }
 
+/// Best-effort thread count for this process, via `/proc/self/task`.
+///
+/// Used to guard the single-threaded precondition of the per-thread cap
+/// drop. Returns `None` if `/proc/self/task` can't be read (e.g. a
+/// landlock ruleset that doesn't allow `/proc`) — the caller then falls
+/// back to the structural single-threaded guarantee documented at the
+/// drop site rather than failing closed on an unobservable condition.
+fn own_thread_count() -> Option<usize> {
+    let n = std::fs::read_dir("/proc/self/task").ok()?.count();
+    (n > 0).then_some(n)
+}
+
 /// Start the in-sandbox egress relay if the daemon wired one.
 ///
 /// `PROXENOS_EGRESS_PROXY` carries the loopback address the entrypoint
@@ -1109,25 +1122,47 @@ fn start_egress_relay() {
     let Ok(addr) = std::env::var("PROXENOS_EGRESS_PROXY") else {
         return;
     };
-    // The sandbox runs in its own network namespace whose `lo` the OCI
-    // runtime (youki 0.6.0, unlike runc) leaves administratively DOWN —
-    // so binding / dialing the loopback relay address fails ENETUNREACH.
-    // Bring `lo` up before binding. Egress-only: gated by the same env
-    // var the relay keys on, so None/DaemonOnly sandboxes are untouched.
-    // Best-effort: log and continue on failure (the bind below then
-    // surfaces it as fail-closed egress rather than aborting the init).
+    // This is the EGRESS path: `PROXENOS_EGRESS_PROXY` is injected only when
+    // the daemon wired the egress proxy — exactly the condition under which
+    // `capabilities_for` granted this init `CAP_NET_ADMIN` (so granted ⟺ we
+    // reach here ⟺ we drop it below). It is also Linux-container-only: the
+    // AVF guest never sets this env, so it early-returns above and the
+    // cap-drop below never runs there (the AVF guest is real root in the VM
+    // and must keep its caps). The bring-up + drop therefore stay scoped to
+    // this gate, NOT hoisted unconditionally into run_daemon.
+    //
+    // The sandbox netns `lo` is administratively DOWN (youki 0.6.0, unlike
+    // runc), so dialing the loopback relay address fails ENETUNREACH. Bring
+    // `lo` up before binding. Best-effort: log and continue on failure —
+    // that yields fail-closed egress (relay unreachable), not cap retention.
     if let Err(e) = bring_up_loopback() {
         eprintln!("proxenos-agent-entrypoint: bring up lo for egress: {e}");
     }
-    // Drop the `CAP_NET_ADMIN` the daemon granted this DnsAllowList init
-    // solely for the `lo` bring-up above (grant+drop, ADR-tracked in
-    // docs/future/0010). We're still single-threaded here — the relay
-    // thread below and every later `exec` child inherit the now-empty cap
-    // set — so the init serves its whole life at zero caps, matching the
-    // non-egress lockdown. Unconditional + best-effort: on a non-egress
-    // path this is a harmless no-op (already capless).
+    // Drop the `CAP_NET_ADMIN` granted for the `lo` bring-up above, so the
+    // init serves its whole life at zero caps (matching the non-egress
+    // lockdown) and the relay thread + every exec child inherit nothing.
+    //
+    // The drop is per-thread (`capset(pid=0)`), so it only covers the whole
+    // process because we are SINGLE-THREADED here: run() → run_daemon() up
+    // to this point is straight-line syscalls (mount_shares_from_cmdline,
+    // apply_landlock_from_env, install_termination_handlers) that spawn no
+    // threads; the relay thread is spawned below, AFTER the drop. Guard that
+    // load-bearing invariant: if we can observe >1 thread, a sibling would
+    // retain the cap — refuse to serve rather than leak it.
+    if let Some(n) = own_thread_count() {
+        if n > 1 {
+            eprintln!(
+                "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
+                 serve egress (CAP_NET_ADMIN could persist on a sibling thread)"
+            );
+            std::process::exit(64);
+        }
+    }
+    // Security-critical on the egress path: a failed drop means we would
+    // serve while still holding CAP_NET_ADMIN, so abort rather than continue.
     if let Err(e) = drop_all_capabilities() {
         eprintln!("proxenos-agent-entrypoint: drop caps after lo bring-up: {e}");
+        std::process::exit(64);
     }
     let listener = match std::net::TcpListener::bind(&addr) {
         Ok(l) => l,
