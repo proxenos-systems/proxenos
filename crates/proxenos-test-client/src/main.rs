@@ -42,6 +42,7 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Cred(cmd) => cred_dispatch(&mut conn, cmd).await?,
         cli::Command::Handle(cmd) => handle_dispatch(&mut conn, cmd).await?,
         cli::Command::Sandbox(cmd) => sandbox_dispatch(&mut conn, cmd).await?,
+        cli::Command::Network(cmd) => network_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -957,5 +958,66 @@ fn execution_report_to_json(r: &sbx::ExecutionReportProto) -> Value {
         "stderr_base64": if r.has_stderr { Value::String(B64.encode(&r.stderr)) } else { Value::Null },
         "wall_time_elapsed_ms": r.wall_time_elapsed_ms,
         "peak_memory_bytes": r.peak_memory_bytes,
+    })
+}
+
+async fn network_dispatch(
+    conn: &mut Connection,
+    cmd: &cli::NetworkCommand,
+) -> anyhow::Result<Value> {
+    match cmd {
+        cli::NetworkCommand::Events {
+            sandbox,
+            limit,
+            after,
+        } => network_events(conn, sandbox, *limit, after).await,
+    }
+}
+
+async fn network_events(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    limit: u32,
+    after: &str,
+) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 50,
+        body: Some(proto::client_frame::Body::ListRecentNetworkEvents(
+            proto::ListRecentNetworkEventsRequest {
+                sandbox_id: sandbox_id.to_string(),
+                limit,
+                after_event_id: after.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame)
+        .await
+        .context("send ListRecentNetworkEvents")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "ListRecentNetworkEvents").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListRecentNetworkEvents(r)) => Ok(Value::Array(
+            r.events.iter().map(network_event_to_json).collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to ListRecentNetworkEvents: {other:?}"
+        )),
+    }
+}
+
+fn network_event_to_json(e: &proto::NetworkEvent) -> Value {
+    json!({
+        "event_id": e.event_id,
+        "sandbox_id": e.sandbox_id,
+        "recipe_id": opt_string(&e.recipe_id),
+        "destination_host": e.destination_host,
+        "destination_port": e.destination_port,
+        "protocol": e.protocol,
+        "decision": e.decision,
+        "reason": opt_string(&e.reason),
+        "bytes_uploaded": e.bytes_uploaded,
+        "bytes_downloaded": e.bytes_downloaded,
+        "started_at": e.started_at,
+        "ended_at": opt_string(&e.ended_at),
     })
 }

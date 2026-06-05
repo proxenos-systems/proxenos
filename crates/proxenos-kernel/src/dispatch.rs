@@ -27,7 +27,8 @@ use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
 use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
 use proxenos_proto::ipc as proto;
 use proxenos_sandbox::{
-    NetworkingMode, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
+    NetworkConnectionRow, NetworkingMode, Sandbox, SandboxError, SandboxRegistry, Signal,
+    codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, CredentialId, HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::sync::Arc;
@@ -399,15 +400,14 @@ async fn run_dispatch(
                 )
                 .await?;
             }
-            // v1.0/3.1: the wire shapes for the network-policy
-            // management RPCs land here so the client can probe the
-            // daemon's wire surface; their dispatch handlers are
-            // deferred (3.7 reconciled the targets). Returning
-            // bad_request is the documented placeholder.
-            // `get_network_policy_for_recipe` waits on the recipe
-            // registry (v1.0/phase-4); `list_recent_network_events`
-            // waits on the proxy writing the `network_connections`
-            // table (v1.0/3.8, with the observability subcommands).
+            // v1.0/3.1 staged the wire shapes for the network-policy
+            // management RPCs here so the client could probe the
+            // daemon's surface ahead of their handlers.
+            // `get_network_policy_for_recipe` (tag 60) still waits on the
+            // recipe registry (v1.0/phase-4); its bad_request stub is the
+            // documented placeholder. `list_recent_network_events`
+            // (tag 61) is live as of v1.0/3.8 (the proxy now writes the
+            // `network_connections` table the handler pages over).
             Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(_)) => {
                 send_error(
                     conn,
@@ -417,14 +417,8 @@ async fn run_dispatch(
                 )
                 .await?;
             }
-            Some(proto::client_frame::Body::ListRecentNetworkEvents(_)) => {
-                send_error(
-                    conn,
-                    request_id,
-                    error_codes::BAD_REQUEST,
-                    "list_recent_network_events is deferred to v1.0/3.8 (network_connections table)",
-                )
-                .await?;
+            Some(proto::client_frame::Body::ListRecentNetworkEvents(req)) => {
+                handle_list_recent_network_events(kernel, conn, request_id, user.id, req).await?;
             }
             None => {
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
@@ -2163,6 +2157,99 @@ async fn handle_sandbox_get(
     })
     .await?;
     Ok(())
+}
+
+/// v1.0/3.8: page the `network_connections` table for the caller's
+/// recent egress events, newest-first. Owner-scoped at the store layer
+/// (no capability gate — a caller only ever sees their own sandboxes'
+/// events, consistent with [`handle_sandbox_list`]). An empty
+/// `sandbox_id` spans all the caller's sandboxes; a non-empty one must
+/// be a UUID. `limit` is clamped to [`MAX_QUERY_LIMIT`].
+async fn handle_list_recent_network_events(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    req: proto::ListRecentNetworkEventsRequest,
+) -> Result<(), KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(());
+    };
+    // Empty filter = all the caller's sandboxes; a non-empty non-UUID is
+    // a client error.
+    let sandbox_filter = if req.sandbox_id.is_empty() {
+        None
+    } else {
+        match parse_sandbox_id(&req.sandbox_id) {
+            Some(id) => Some(id),
+            None => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "sandbox_id is not a UUID",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    };
+    let after = if req.after_event_id.is_empty() {
+        None
+    } else {
+        Some(req.after_event_id.as_str())
+    };
+    let limit = if req.limit == 0 {
+        MAX_QUERY_LIMIT
+    } else {
+        req.limit.min(MAX_QUERY_LIMIT)
+    };
+
+    match registry
+        .list_recent_network_events(user_id, sandbox_filter, after, limit)
+        .await
+    {
+        Ok(rows) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::ListRecentNetworkEvents(
+                    proto::ListRecentNetworkEventsResponse {
+                        events: rows.iter().map(network_row_to_proto).collect(),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+/// Map a stored `network_connections` row to its wire shape. NULL
+/// `recipe_id` / `reason` / `ended_at` become the empty string, per the
+/// proto's documented "empty when …" convention.
+fn network_row_to_proto(r: &NetworkConnectionRow) -> proto::NetworkEvent {
+    proto::NetworkEvent {
+        event_id: r.event_id.clone(),
+        sandbox_id: r.sandbox_id.0.to_string(),
+        recipe_id: r.recipe_id.clone().unwrap_or_default(),
+        destination_host: r.destination_host.clone(),
+        destination_port: u32::from(r.destination_port),
+        protocol: r.protocol.clone(),
+        decision: r.decision.clone(),
+        reason: r.reason.clone().unwrap_or_default(),
+        bytes_uploaded: r.bytes_uploaded,
+        bytes_downloaded: r.bytes_downloaded,
+        started_at: r.started_at.clone(),
+        ended_at: r.ended_at.clone().unwrap_or_default(),
+    }
 }
 
 async fn handle_sandbox_exec(

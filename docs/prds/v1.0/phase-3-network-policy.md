@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-3 — Network policy framework
 
-> **Status:** In progress. **Milestones 3.1–3.7 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay; 3.7 the `NetworkPolicy`-capability threading + create-time gate + the live allow path); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7 is SHIPPED** (the egress allow path is live — a real `NetworkPolicy` capability is threaded through create and gated `requested ⊆ grant`); **3.8–3.10 remain.** The **allow AND deny paths are proven on BOTH backends**: a `DnsAllowList` sandbox creates with its `NetworkPolicy` capability, the in-guest relay reaches the daemon egress proxy, and the proxy enforces by hostname — out-of-policy → `destination_not_in_policy`; in-policy → `network.connection_allowed` (authorized by the issued cap) + a spliced tunnel (`connection_closed` with bytes that crossed it). Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). **3.7** threaded a real `NetworkPolicy` capability into create (the create-time gate enforces `requested ⊆ grant`, and the proxy's per-connection re-check authorizes against it), landing the **allow-path** live E2E on both backends. The macOS live tests self-skip in CI (AVF needs Apple Silicon + ad-hoc signing) — they are the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
+> **Status:** In progress. **Milestones 3.1–3.7 are built** (3.1 data model `2e8a14e`, 3.2 decisions `e10874b`, 3.3 egress proxy `97c7dab`, 3.4 Linux backend wiring `a85f924`, 3.5 macOS AVF backend — a second per-VM vsock-**52001** egress listener + an in-guest relay; 3.7 the `NetworkPolicy`-capability threading + create-time gate + the live allow path); 3.6 is **reconciled** (docs-only — the resolver is subsumed by the as-built design; see milestone 3.6); **3.7 is SHIPPED** (the egress allow path is live — a real `NetworkPolicy` capability is threaded through create and gated `requested ⊆ grant`); **3.8 observability is SHIPPED** (the egress proxy now writes the `network_connections` table over each connection's lifecycle — INSERT at the allow/deny decision, UPDATE at close — `list_recent_network_events` (tag 61) pages over it owner-scoped, and `proxenos-test-client network events` exposes it; the real-internet `git clone github.com` E2E + Claude-Code dogfooding + the guest-image ca-certificates/git addition remain a manual devbox gate, not the deterministic CI core); **3.9–3.10 remain.** The **allow AND deny paths are proven on BOTH backends**: a `DnsAllowList` sandbox creates with its `NetworkPolicy` capability, the in-guest relay reaches the daemon egress proxy, and the proxy enforces by hostname — out-of-policy → `destination_not_in_policy`; in-policy → `network.connection_allowed` (authorized by the issued cap) + a spliced tunnel (`connection_closed` with bytes that crossed it). Transport specifics: **Linux** (youki-0010 resolved) hard-links the egress socket into the control dir and brings `lo` up via a transient `CAP_NET_ADMIN` grant+drop; **macOS/3.5** routes the relay over vsock 52001 and brings `lo` up with the AVF guest's ambient root caps — the cap-drop is gated to the Linux path so the AVF root keeps its caps (in-guest hardening is the deferred `docs/future/0011` decision). **3.7** threaded a real `NetworkPolicy` capability into create (the create-time gate enforces `requested ⊆ grant`, and the proxy's per-connection re-check authorizes against it), landing the **allow-path** live E2E on both backends. The macOS live tests self-skip in CI (AVF needs Apple Silicon + ad-hoc signing) — they are the manual gate. See `docs/future/0010`. The as-built mediated-egress design also **diverged from the 3.4/3.6 sketches below** — it uses an empty network namespace + the bind-mounted egress UDS (Linux) / vsock 52001 (macOS) + an in-guest `HTTPS_PROXY` relay (not veth + nftables + a daemon-side resolver), which subsumes 3.6's resolver entirely — 3.6 reconciled the milestone to documentation (DNS allow-listing is enforced at the egress proxy by hostname; no daemon-side resolver or nftables ship in v1.0).
 > **Priority:** v1.0 (blocks phase-4 harness recipes)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for the outbound-HTTPS architectural decision in milestone 3.2)
 > **Sequencing:** Lands after both preliminary PRDs and after foundation/phase-4.7-4.10 close-out. Lands before v1.0/phase-4 (harness recipes).
@@ -929,25 +929,53 @@ Goal: flip the egress allow path from fail-closed to a live tunnel by threading 
 
 **Deferred (reconciled).** `get_network_policy_for_recipe` (tag 60) needs the recipe
 registry → **v1.0/phase-4**; the stub returns the deferral. `list_recent_network_events`
-(tag 61) + the `proxenos-test-client` `network events` / `network policy show`
-subcommands need the proxy to write the `network_connections` table → **v1.0/3.8**
-(dogfooding / observability). Both stubs keep the wire surface stable in the meantime.
+(tag 61) + the `proxenos-test-client` `network events` subcommand **shipped in
+v1.0/3.8** — the proxy now writes the `network_connections` table the handler pages over
+(owner-scoped, no capability gate, consistent with `SandboxList`). The `network policy
+show <recipe-id>` subcommand still follows the recipe registry → **v1.0/phase-4**.
 
 ### Milestone 3.8 — End-to-end test + dogfooding (3-5 days)
 
 Goal: confidence that the system works for the next phase's recipes.
 
-- **Observability (moved from 3.7):** implement `list_recent_network_events` (tag 61) —
-  the proxy starts writing the `network_connections` table (migration 0003) at accept/close
-  time, and the RPC pages over it — plus the `proxenos-test-client` `network events
-  --sandbox <id> --limit 50` subcommand. (`network policy show <recipe-id>` follows the recipe
-  registry in phase-4.)
-- E2E test: create a sandbox with a policy allowing `*.github.com:443`, run a real `git clone https://github.com/proxenos-systems/proxenos.git` inside, verify success. Run against a real GitHub clone (in CI, possibly cached).
-- E2E test: same policy, attempt to clone from `gitlab.com` (not in allow-list), verify failure with audit entry showing denial.
-- E2E test: capability revocation mid-connection — start a long-poll request, revoke the capability, verify the next connection fails immediately.
-- E2E test on macOS AVF: equivalent to the Linux tests, gated to Apple Silicon.
+**Observability — SHIPPED 2026-06-05.** The deterministic core landed:
+
+- The egress proxy now **writes the `network_connections` table** (migration 0003,
+  previously unused) over each connection's lifecycle: an INSERT at the allow/deny
+  **decision** (the `decision`/`started_at` columns are `NOT NULL`, so the row is born at
+  the decision, not the bare CONNECT attempt) and an UPDATE at **close** (`ended_at`,
+  byte counters) for allowed connections. A denied connection is terminal at insert
+  (`ended_at` stays NULL — it never opened). Writes fail closed (log-and-continue), so the
+  queryable mirror can never fail a connection; the hash-chained audit log stays canonical.
+- `list_recent_network_events` (tag 61) pages over the table, **owner-scoped** (a JOIN to
+  `sandboxes` on `owner_user`; no capability gate, consistent with `SandboxList` —
+  "you may always enumerate your own"), newest-first with a composite `(started_at DESC,
+  id DESC)` cursor for `after_event_id` paging.
+- `proxenos-test-client network events --sandbox <id> --limit N` exposes it.
+  (`network policy show <recipe-id>` still follows the recipe registry in phase-4.)
+- Tests: a hermetic capability-**revocation-between-connections** test (`egress_uds.rs`,
+  runs in standard CI on both hosts) asserts the per-connection re-check denies the next
+  CONNECT and that both rows (allowed+closed / terminal-denied) land; a hermetic
+  dispatch-over-IPC test (`sandbox_e2e.rs`, full on Linux CI) proves the RPC pages
+  pre-seeded rows and that owner-scoping holds (user A never sees user B's events); and
+  the live allow/deny egress E2E on **both** backends now also asserts the
+  `network_connections` mirror reflects the real sandbox's egress.
+- Acceptance gate: all green (no new audit kind — stays 29; no new proto tag — 61 was
+  already assigned; no version bump — appending nothing to the wire).
+
+**Deferred to a manual devbox gate (NOT the deterministic CI core).** These need real
+outbound internet **and** a guest-image change (ca-certificates + git — the documented
+3.7 `-k` gap), which would make CI network-dependent/flaky; they ride the same gating
+pattern as the AVF/youki live tests:
+
+- E2E: create a sandbox with a policy allowing `*.github.com:443`, run a real `git clone https://github.com/proxenos-systems/proxenos.git` inside, verify success (real/cached clone).
+- E2E: same policy, attempt to clone from `gitlab.com` (not in allow-list), verify failure with the audited denial.
+- E2E on macOS AVF: equivalent to the Linux tests, gated to Apple Silicon.
 - Manual dogfooding: spin up a sandbox with a Claude Code-style policy, point Claude Code at the daemon-mediated endpoint, verify it can do real work.
-- Acceptance gate: all green; manual dogfooding passes; PRD's documented behavior matches observed behavior.
+- The guest-image ca-certificates/git addition that the above require.
+
+(The capability-revocation-mid-connection E2E from the original plan **shipped** above as
+the hermetic `egress_uds.rs` test — it needs no real internet, so it stayed in the CI core.)
 
 ### Milestone 3.9 — Optional MITM mode (3-4 days; defer if budget tight)
 

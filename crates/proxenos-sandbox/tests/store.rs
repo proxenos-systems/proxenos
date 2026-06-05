@@ -199,6 +199,124 @@ fn make_record(
 }
 
 // =============================================================================
+// network_connections paging (v1.0/3.8)
+// =============================================================================
+
+#[tokio::test]
+async fn network_events_paging_is_owner_scoped() {
+    let (_tmp, store) = open_store().await;
+    let pool = store.pool().clone();
+    let sstore = SandboxStore::new(pool.clone());
+    let spec = make_spec();
+
+    // User A: one sandbox, three egress events at distinct timestamps
+    // (t0 < t1 < t2) so newest-first ordering is deterministic.
+    let (owner_a, session_a) = seed_identity(&pool).await;
+    let cap_a = seed_capability(&pool, owner_a, session_a).await;
+    let rec_a = make_record(owner_a, session_a, cap_a, &spec);
+    let sandbox_a = rec_a.sandbox.id;
+    sstore.insert_sandbox(&rec_a).await.unwrap();
+
+    let base = OffsetDateTime::now_utc();
+    let ev = |n: u8| format!("00000000-0000-0000-0000-0000000000{n:02}");
+    for (id, host, secs) in [
+        (ev(1), "a-oldest.example", 0),
+        (ev(2), "a-middle.example", 1),
+        (ev(3), "a-newest.example", 2),
+    ] {
+        sstore
+            .insert_network_connection(
+                &id,
+                sandbox_a,
+                None,
+                host,
+                443,
+                "https",
+                "allowed",
+                None,
+                base + time::Duration::seconds(secs),
+            )
+            .await
+            .unwrap();
+    }
+
+    // User B: an independent sandbox + one event, to prove owner-scoping.
+    let (owner_b, session_b) = seed_identity(&pool).await;
+    let cap_b = seed_capability(&pool, owner_b, session_b).await;
+    let rec_b = make_record(owner_b, session_b, cap_b, &spec);
+    let sandbox_b = rec_b.sandbox.id;
+    sstore.insert_sandbox(&rec_b).await.unwrap();
+    let ev_b = "00000000-0000-0000-0000-0000000000ff".to_string();
+    sstore
+        .insert_network_connection(
+            &ev_b,
+            sandbox_b,
+            None,
+            "b-secret.example",
+            443,
+            "https",
+            "allowed",
+            None,
+            base + time::Duration::seconds(1),
+        )
+        .await
+        .unwrap();
+
+    // A sees only A's three, newest-first (B's event excluded).
+    let all = sstore
+        .list_recent_network_events(owner_a, None, None, 100)
+        .await
+        .unwrap();
+    assert_eq!(
+        all.iter()
+            .map(|r| r.destination_host.as_str())
+            .collect::<Vec<_>>(),
+        vec!["a-newest.example", "a-middle.example", "a-oldest.example"]
+    );
+
+    // `limit` caps the page to the newest two.
+    let page1 = sstore
+        .list_recent_network_events(owner_a, None, None, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        page1
+            .iter()
+            .map(|r| r.event_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![ev(3), ev(2)]
+    );
+
+    // Paging after the middle event yields the oldest.
+    let page2 = sstore
+        .list_recent_network_events(owner_a, None, Some(&ev(2)), 100)
+        .await
+        .unwrap();
+    assert_eq!(page2.len(), 1);
+    assert_eq!(page2[0].event_id, ev(1));
+
+    // Defense-in-depth (3.8 review nit 1): paging off ANOTHER owner's
+    // event_id resolves nothing (the cursor lookup is owner-scoped) and
+    // yields an empty page — never B's `started_at` as a boundary into A's
+    // rows.
+    let cross = sstore
+        .list_recent_network_events(owner_a, None, Some(&ev_b), 100)
+        .await
+        .unwrap();
+    assert!(
+        cross.is_empty(),
+        "foreign cursor must yield an empty page, got {cross:?}"
+    );
+
+    // An unknown (never-inserted) cursor is likewise an empty page.
+    let unknown = sstore
+        .list_recent_network_events(owner_a, None, Some(&Uuid::new_v4().to_string()), 100)
+        .await
+        .unwrap();
+    assert!(unknown.is_empty());
+}
+
+// =============================================================================
 // Sandbox round-trip
 // =============================================================================
 

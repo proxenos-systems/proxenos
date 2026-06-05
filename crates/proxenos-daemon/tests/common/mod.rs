@@ -28,7 +28,7 @@ use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
 use proxenos_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{Pool, Sqlite};
+use sqlx::{Pool, Row, Sqlite};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -705,6 +705,35 @@ pub async fn create_live(
 // =============================================================================
 // Side-channel DB helpers (for multi-user isolation)
 // =============================================================================
+
+/// Read the `network_connections` rows the daemon-side egress proxy wrote
+/// for `sandbox_id` (v1.0/3.8), as `(decision, reason, bytes_uploaded,
+/// closed)` tuples. Used by the live egress E2E to assert the queryable
+/// mirror reflects the real sandbox's egress; feed it `store.pool()` from
+/// `shutdown_and_open_audit` (or an `open_side_pool`).
+pub async fn network_connection_rows(
+    pool: &Pool<Sqlite>,
+    sandbox_id: &str,
+) -> Result<Vec<(String, Option<String>, i64, bool)>> {
+    let rows = sqlx::query(
+        "SELECT decision, reason, bytes_uploaded, ended_at \
+         FROM network_connections WHERE sandbox_id = ?",
+    )
+    .bind(sandbox_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<String, _>("decision"),
+                r.get::<Option<String>, _>("reason"),
+                r.get::<i64, _>("bytes_uploaded"),
+                r.get::<Option<String>, _>("ended_at").is_some(),
+            )
+        })
+        .collect())
+}
 
 /// Open a second sqlx pool on the daemon's live DB (WAL allows a concurrent
 /// reader/writer).

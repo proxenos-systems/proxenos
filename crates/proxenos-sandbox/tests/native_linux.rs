@@ -194,6 +194,7 @@ async fn build_harness_inner(with_egress: bool) -> Option<Harness> {
             capabilities.clone(),
             audit.clone(),
             attribution.clone(),
+            sandbox_store.clone(),
         ));
         proxy.bind_uds(&path).await.unwrap();
         (Some(proxy), Some(path))

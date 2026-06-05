@@ -57,6 +57,9 @@ pub enum Command {
     /// Sandbox operations (create / exec / signal / destroy / list / get).
     #[command(subcommand)]
     Sandbox(SandboxCommand),
+    /// Network observability (recent egress events).
+    #[command(subcommand)]
+    Network(NetworkCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -271,6 +274,25 @@ pub enum SandboxCommand {
     Get { sandbox_id: String },
 }
 
+#[derive(Debug, Subcommand)]
+pub enum NetworkCommand {
+    /// List recent egress connection events, newest first.
+    Events {
+        /// Restrict to one sandbox (UUID); empty = all the caller's
+        /// sandboxes.
+        #[arg(long, default_value = "")]
+        sandbox: String,
+        /// Cap the number of events returned (server also caps at
+        /// 10_000).
+        #[arg(long, default_value_t = 100)]
+        limit: u32,
+        /// Page forward from a previously-returned `event_id`; empty =
+        /// newest first.
+        #[arg(long, default_value = "")]
+        after: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,6 +338,49 @@ mod tests {
                 assert_eq!(kind, "");
             }
             other => panic!("expected QueryAudit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_network_events_with_filters() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "network",
+            "events",
+            "--sandbox",
+            "00000000-0000-0000-0000-000000000001",
+            "--limit",
+            "50",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Network(NetworkCommand::Events {
+                sandbox,
+                limit,
+                after,
+            }) => {
+                assert_eq!(sandbox, "00000000-0000-0000-0000-000000000001");
+                assert_eq!(limit, 50);
+                assert_eq!(after, "");
+            }
+            other => panic!("expected Network Events, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn network_events_defaults() {
+        let args = Args::try_parse_from(["proxenos-test-client", "network", "events"]).unwrap();
+        match args.command {
+            Command::Network(NetworkCommand::Events {
+                sandbox,
+                limit,
+                after,
+            }) => {
+                assert_eq!(sandbox, "");
+                assert_eq!(limit, 100);
+                assert_eq!(after, "");
+            }
+            other => panic!("expected Network Events, got {other:?}"),
         }
     }
 

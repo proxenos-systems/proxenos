@@ -230,6 +230,7 @@ async fn main() -> anyhow::Result<()> {
             capabilities.clone(),
             audit.clone(),
             attribution.clone(),
+            sandbox_store.clone(),
         ));
         egress
             .bind_uds(&egress_socket_path)
@@ -321,6 +322,7 @@ async fn main() -> anyhow::Result<()> {
                 capabilities.clone(),
                 audit.clone(),
                 attribution.clone(),
+                sandbox_store.clone(),
             ));
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
                 state_dir: state_dir.clone(),

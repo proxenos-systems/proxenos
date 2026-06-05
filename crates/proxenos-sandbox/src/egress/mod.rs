@@ -78,15 +78,18 @@ pub enum EgressError {
 ///
 /// Holds the shared capability engine and audit log (for per-connection
 /// re-checks and audit emission), the [`Attribution`] map (peer pid →
-/// [`SandboxId`]), and the per-sandbox [`PolicyRegistry`]. Construct
-/// once at daemon startup and [`bind_uds`](Self::bind_uds) the Linux
-/// listener; backends call [`register_sandbox_policy`](Self::register_sandbox_policy)
-/// as sandboxes start and stop.
+/// [`SandboxId`]), the per-sandbox [`PolicyRegistry`], and the
+/// [`SandboxStore`](crate::store::SandboxStore) it writes the queryable
+/// `network_connections` mirror to (v1.0/3.8). Construct once at daemon
+/// startup and [`bind_uds`](Self::bind_uds) the Linux listener; backends
+/// call [`register_sandbox_policy`](Self::register_sandbox_policy) as
+/// sandboxes start and stop.
 pub struct EgressProxy {
     capabilities: Arc<dyn CapabilityEngine>,
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
     registry: PolicyRegistry,
+    store: Arc<crate::store::SandboxStore>,
 }
 
 impl std::fmt::Debug for EgressProxy {
@@ -98,18 +101,23 @@ impl std::fmt::Debug for EgressProxy {
 }
 
 impl EgressProxy {
-    /// Construct the proxy over the shared engine, audit log, and
-    /// attribution map. The policy registry starts empty.
+    /// Construct the proxy over the shared engine, audit log,
+    /// attribution map, and sandbox store. The policy registry starts
+    /// empty. `store` is the same `SandboxStore` (over the shared pool)
+    /// the backend uses; the proxy writes each connection's decision and
+    /// close to its `network_connections` table (v1.0/3.8).
     pub fn new(
         capabilities: Arc<dyn CapabilityEngine>,
         audit: Arc<dyn AuditLog>,
         attribution: Arc<Attribution>,
+        store: Arc<crate::store::SandboxStore>,
     ) -> Self {
         Self {
             capabilities,
             audit,
             attribution,
             registry: PolicyRegistry::new(),
+            store,
         }
     }
 

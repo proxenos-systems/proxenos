@@ -74,6 +74,12 @@ tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
   a host-side echo server yields `network.connection_allowed` (authorized by
   the issued cap) + `network.connection_closed` with bytes that crossed the
   spliced tunnel.
+- `proxenos-sandbox/tests/egress_uds.rs::revocation_between_connections_denies_next_and_records_both`
+  (v1.0/3.8) drives two connections through the proxy socket — the first
+  allowed, then the capability is revoked and the next denied by the
+  per-connection re-check — and asserts both land in the queryable
+  `network_connections` mirror. The v1.0/3.8 live allow/deny egress E2E (both
+  backends) now also asserts that mirror reflects the real sandbox's egress.
 
 ## Options considered (for the record)
 

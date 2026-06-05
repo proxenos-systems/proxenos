@@ -14,6 +14,7 @@ use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::sandbox::Sandbox;
 use crate::spec::SandboxSpec;
+use crate::store::NetworkConnectionRow;
 use async_trait::async_trait;
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
@@ -123,4 +124,19 @@ pub trait SandboxRegistry: Send + Sync {
     /// composition in milestone 4.7 owns the vsock map alongside
     /// the PID map; see [`crate::Attribution`].
     async fn attribute_connection_vsock(&self, cid: u32) -> Option<SandboxId>;
+
+    /// List recent egress connection events for `owner`, newest first
+    /// (v1.0/3.8). `sandbox_filter = None` spans all of the owner's
+    /// sandboxes; `Some(id)` restricts to one. `after_event_id` pages
+    /// forward from a previously-returned event_id; `limit` caps the
+    /// page (the dispatch layer applies the server ceiling before
+    /// calling). Owner-scoping is enforced in the store via a JOIN to
+    /// `sandboxes`, so a caller never sees another user's events.
+    async fn list_recent_network_events(
+        &self,
+        owner: UserId,
+        sandbox_filter: Option<SandboxId>,
+        after_event_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<NetworkConnectionRow>, SandboxError>;
 }
