@@ -41,22 +41,26 @@ ENV DEBIAN_FRONTEND=noninteractive
 # host directory shares the AVF backend attaches. See
 # `/sbin/proxenos-init` below.
 #
-# `curl` is the in-guest HTTP-proxy client for mediated egress
-# (v1.0/3.5): with `http(s)_proxy` set to the relay at `127.0.0.2:3128`,
-# it issues `CONNECT <host>:<port>` through the relay → vsock 52001 →
-# the daemon egress proxy. The live deny-path test drives it; real
-# harnesses use it for HTTPS egress. `--no-install-recommends` omits
-# `ca-certificates` — the deny path is 403'd at the proxy BEFORE any
-# TLS, so it isn't needed yet; the allow path (and its CA trust) lands
-# with v1.0/3.7.
+# `curl` + `git` are the in-guest HTTP(S) clients for mediated egress:
+# with `http(s)_proxy` set to the relay at `127.0.0.2:3128`, they issue
+# `CONNECT <host>:<port>` through the relay → vsock 52001 → the daemon
+# egress proxy. `ca-certificates` supplies the TLS trust roots so the
+# allow path can complete a REAL HTTPS handshake end-to-end. The deny
+# path is 403'd at the proxy BEFORE any TLS, so it never needed them —
+# but v1.0/3.8's `git clone https://github.com/...` real-internet E2E
+# does, and this brings the AVF guest's userland into parity with the
+# Linux base image's package set
+# (`assets/base-image/Containerfile`).
 #
-# `--no-install-recommends` also keeps the other recommended packages
+# `--no-install-recommends` keeps the other recommended packages
 # (firmware blobs, busybox-init, etc.) out — saves ~40MB.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         linux-image-cloud-arm64 \
         kmod \
+        ca-certificates \
         curl \
+        git \
  && rm -rf /var/lib/apt/lists/*
 
 # The static-pie aarch64-musl entrypoint, staged into the build
