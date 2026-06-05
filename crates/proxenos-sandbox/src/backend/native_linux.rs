@@ -443,6 +443,34 @@ impl NativeLinuxBackend {
             }
         };
 
+        // v1.0/3.4: youki 0.6.0 cannot bind-mount a socket FILE (the same
+        // EINVAL wall daemon.sock hit), so the shared egress proxy socket
+        // can't ride in on its own bind. Instead, hard-link it into this
+        // sandbox's control directory — which the `DaemonSocket` mount
+        // already directory-bind-mounts onto `/run/proxenos` — so the
+        // link surfaces at `/run/proxenos/egress.sock` for the in-guest
+        // relay to dial (a hard link is another dir entry for the same
+        // socket inode, so connecting through it reaches the daemon's
+        // listener). Done BEFORE start_container so the link exists when
+        // libcontainer performs the directory bind; the RO bind doesn't
+        // block this host-side create, and the relay only connects (never
+        // writes). Source and link are both under `${state_dir}` (one
+        // filesystem, so no EXDEV). Destroy's `remove_dir_all` of the
+        // control dir carries the link away. See docs/future/0010.
+        if matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+            if let Some(egress_src) = self.egress_socket_path.as_deref() {
+                let link = control_socket_dir.join("egress.sock");
+                if let Err(e) = std::fs::hard_link(egress_src, &link) {
+                    let _ = std::fs::remove_dir_all(&bundle_path);
+                    let _ = std::fs::remove_dir_all(&container_root);
+                    let _ = std::fs::remove_dir_all(&control_socket_dir);
+                    return Err(SandboxError::Backend(format!(
+                        "hard-link egress socket into control dir: {e}"
+                    )));
+                }
+            }
+        }
+
         let now = OffsetDateTime::now_utc();
 
         // 4.4c-1: register the nonce in the pending-nonces table
@@ -1063,7 +1091,8 @@ impl NativeLinuxBackend {
         // socket. The task may already have returned after the
         // handshake; abort() is then a no-op.
         active.listener_task.abort();
-        // Remove the per-sandbox control directory (holds daemon.sock).
+        // Remove the per-sandbox control directory (holds daemon.sock,
+        // and for DnsAllowList the hard-linked egress.sock — v1.0/3.4).
         if let Some(dir) = active.control_socket_path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }

@@ -42,6 +42,7 @@ use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
 use proxenos_proto::audit as audit_proto;
+use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
 use proxenos_sandbox::backend::kernel_features::KernelFeatures;
@@ -788,6 +789,194 @@ async fn live_daemon_restart_reconciles_orphan() -> Result<()> {
         audit.verify_chain(false).await?.valid,
         "audit chain invalid"
     );
+    store.close().await;
+    Ok(())
+}
+
+// =============================================================================
+// Test H — v1.0/3.4: DnsAllowList egress, the DENY path proven live.
+//
+// Proves youki-0010 resolved: a `DnsAllowList` sandbox now CREATES (the
+// shared egress socket rides in via the hard-linked control directory, not a
+// socket-file bind youki rejects), `lo` comes up in the sandbox netns, the
+// in-guest relay reaches the daemon egress proxy, and the proxy DENIES. We
+// drive a real `curl` through `HTTPS_PROXY` and assert two reason strings in
+// the audit log:
+//   * an OUT-of-policy destination -> `destination_not_in_policy` (policy gate)
+//   * an IN-policy destination     -> `policy_disagrees_with_capability`
+//     (the per-connection capability re-check fails CLOSED: create registers
+//      the sandbox-create `SandboxLifecycle` grant, not a `NetworkPolicy`
+//      grant. The allow path — in-policy CONNECT succeeds — lands when
+//      v1.0/3.7 threads a real `NetworkPolicy` capability into create.)
+// =============================================================================
+
+/// A `curl` exec that routes through the in-guest egress relay. `HTTPS_PROXY`
+/// is set explicitly on the exec env (don't rely on the init's inherited
+/// proxy env); curl then issues `CONNECT <host>:<port>` to the relay
+/// (`127.0.0.2:3128`), which the daemon proxy parses + policy-checks.
+fn curl_via_proxy(url: &str) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: vec![
+            "/usr/bin/curl".into(),
+            "-sS".into(),
+            "--max-time".into(),
+            "10".into(),
+            url.into(),
+        ],
+        env: vec![sbx::EnvEntryProto {
+            name: "HTTPS_PROXY".into(),
+            value: Some(sbx::EnvValueProto {
+                value: Some(sbx::env_value_proto::Value::Literal(
+                    "http://127.0.0.2:3128".into(),
+                )),
+            }),
+        }],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: 20_000,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_dns_allow_list_egress_denies() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_dns_allow_list_egress_denies: {reason}");
+        return Ok(());
+    }
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    assert_eq!(open.bindings[0].role_id, "owner");
+
+    let sandbox_id;
+    {
+        let caps = list_capabilities(&mut d, "session").await?;
+        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+
+        // Policy: allow `example.com:443` (HTTPS) only.
+        let policy = cap_proto::NetworkPolicyProto {
+            allowed_destinations: vec![cap_proto::AllowedDestinationProto {
+                host_pattern: Some(cap_proto::allowed_destination_proto::HostPattern::Exact(
+                    "example.com".into(),
+                )),
+                ports: vec![443],
+                protocols: vec![cap_proto::ProtocolProto::ProtocolHttps as i32],
+            }],
+            allow_http: false,
+            mitm_enabled: false,
+            bandwidth_cap_bps: 0, // 0 == unlimited (decodes to None)
+        };
+        // A DnsAllowList sandbox REQUIRES the daemon-socket mount: the egress
+        // socket surfaces via the same `/run/proxenos` directory bind (it is
+        // hard-linked into the per-sandbox control dir at create).
+        let spec = sbx::SandboxSpecProto {
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            limits: Some(minimal_limits()),
+            mounts: vec![daemon_socket_mount()],
+            env: vec![],
+            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+            wasm_module_id: String::new(),
+            wasi_features: None,
+            label: "live-e2e egress deny".into(),
+            name_hint: "live-egress".into(),
+            policy: Some(policy),
+        }
+        .encode_to_vec();
+
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "skipping live_dns_allow_list_egress_denies: SandboxCreate failed \
+                     (proxd likely built without an embedded base image, or no \
+                     cgroups/systemd here): {e}"
+                );
+                return Ok(());
+            }
+        };
+        sandbox_id = created.sandbox_id.clone();
+        assert_eq!(created.kind, "native_linux");
+
+        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
+        let exec_grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        };
+        let exec_cap =
+            issue_capability(&mut d, &encode_grant(&exec_grant), "live-egress-exec").await?;
+
+        // (1) OUT-of-policy destination -> denied at the policy gate. `.invalid`
+        // never resolves, but the proxy denies on the CONNECT host:port string
+        // BEFORE any DNS, so the result is deterministic.
+        let out = sandbox_exec_when_ready(
+            &mut d,
+            &created.sandbox_id,
+            &curl_via_proxy("https://blocked.invalid/"),
+            &exec_cap,
+        )
+        .await?;
+        eprintln!(
+            "out-of-policy curl: exit={} stderr={}",
+            out.exit_code,
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        // (2) IN-policy destination -> passes the policy gate, denied at the
+        // per-connection capability re-check (fail-closed; see header).
+        let inn = sandbox_exec_when_ready(
+            &mut d,
+            &created.sandbox_id,
+            &curl_via_proxy("https://example.com:443/"),
+            &exec_cap,
+        )
+        .await?;
+        eprintln!(
+            "in-policy curl: exit={} stderr={}",
+            inn.exit_code,
+            String::from_utf8_lossy(&inn.stderr)
+        );
+
+        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
+    }
+
+    // ---- Shutdown + audit asserts -------------------------------------------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    assert!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+
+    // All `network.connection_denied` reasons attributed to this sandbox.
+    let reasons: Vec<String> = audit
+        .query(AuditQuery::default())
+        .await?
+        .into_iter()
+        .filter(|e| e.event_kind == "network.connection_denied")
+        .filter(|e| e.actor_sandbox.as_ref().map(|s| s.0.to_string()) == Some(sandbox_id.clone()))
+        .filter_map(|e| audit_proto::NetworkConnectionDeniedPayload::decode(&e.payload[..]).ok())
+        .map(|p| p.denial_reason)
+        .collect();
+
+    assert!(
+        reasons.iter().any(|r| r == "destination_not_in_policy"),
+        "expected a network.connection_denied/destination_not_in_policy for the \
+         out-of-policy CONNECT (proves the egress socket is connectable in-guest \
+         and the policy gate denies); reasons seen: {reasons:?}"
+    );
+    // v1.0/3.7: the in-policy destination is currently denied at the cap
+    // re-check (fail-closed). The allow-path live E2E lands with v1.0/3.7.
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r == "policy_disagrees_with_capability"),
+        "expected a fail-closed network.connection_denied/policy_disagrees_with_capability \
+         for the in-policy CONNECT (the allow path lands with v1.0/3.7); \
+         reasons seen: {reasons:?}"
+    );
+
     store.close().await;
     Ok(())
 }

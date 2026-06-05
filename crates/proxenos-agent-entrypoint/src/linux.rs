@@ -966,6 +966,128 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 // In-sandbox egress relay (v1.0/3.4)
 // ============================================================
 
+/// Bring the loopback interface (`lo`) UP in the current network
+/// namespace — the in-namespace equivalent of `ip link set lo up`.
+///
+/// A fresh network namespace has `lo` present but administratively DOWN,
+/// and youki 0.6.0 (unlike runc) does not bring it up, so the egress
+/// relay's loopback address (`127.0.0.2:3128`) is otherwise unbindable /
+/// undialable (`ENETUNREACH`). We `SIOCGIFFLAGS` to read the current
+/// flags, OR in `IFF_UP | IFF_RUNNING`, and `SIOCSIFFLAGS` to apply.
+/// Requires `CAP_NET_ADMIN`: the daemon grants it to the `DnsAllowList`
+/// init for exactly this bring-up (every non-egress sandbox stays
+/// capless), and the caller drops it immediately afterward
+/// ([`drop_all_capabilities`]).
+fn bring_up_loopback() -> io::Result<()> {
+    // `struct ifreq` laid out for the flags ioctls. The real struct is
+    // `ifr_name[IFNAMSIZ]` followed by a 16-byte union; for
+    // SIOCG/SIOCSIFFLAGS only the name and the first union field
+    // (`ifr_flags`, a c_short) are read/written. The trailing pad keeps
+    // this at least the kernel's `sizeof(struct ifreq)` so the ioctl's
+    // copy_to/from_user stays in bounds.
+    #[repr(C)]
+    struct IfReq {
+        name: [libc::c_char; libc::IFNAMSIZ],
+        flags: libc::c_short,
+        _pad: [u8; 22],
+    }
+
+    // Closes its fd on every return path.
+    struct OwnedFd(libc::c_int);
+    impl Drop for OwnedFd {
+        fn drop(&mut self) {
+            // SAFETY: self.0 is an fd we opened and still own.
+            unsafe { libc::close(self.0) };
+        }
+    }
+
+    // SAFETY: socket(2) takes no pointer arguments; returns an fd or -1.
+    let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let guard = OwnedFd(fd);
+
+    // SAFETY: an all-zero IfReq is a valid C struct (empty NUL-padded
+    // name, zero flags).
+    let mut req: IfReq = unsafe { std::mem::zeroed() };
+    req.name[0] = b'l' as libc::c_char;
+    req.name[1] = b'o' as libc::c_char;
+
+    // SAFETY: SIOCGIFFLAGS reads the name and writes flags into a
+    // `struct ifreq` at the pointer; IfReq is layout-compatible and at
+    // least kernel-`ifreq`-sized. The request value is cast to the
+    // ioctl arg type (`c_ulong` on gnu, `c_int` on musl) via `as _`.
+    let rc = unsafe { libc::ioctl(guard.0, libc::SIOCGIFFLAGS as _, &mut req as *mut IfReq) };
+    if rc < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    req.flags |= (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_short;
+    // SAFETY: SIOCSIFFLAGS reads a `struct ifreq` at the pointer; same
+    // layout + sizing guarantee as the GET above.
+    let rc = unsafe { libc::ioctl(guard.0, libc::SIOCSIFFLAGS as _, &req as *const IfReq) };
+    if rc < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Drop ALL capabilities from this (single-threaded) process: clear the
+/// calling thread's effective / permitted / inheritable sets via `capset`.
+///
+/// Called right after [`bring_up_loopback`] so the `CAP_NET_ADMIN` the
+/// daemon grants a `DnsAllowList` init (to bring `lo` up) is not retained
+/// for the init's serving life — the init needs no caps to pump relay
+/// bytes or dispatch the control channel. A thread may always shrink its
+/// own cap sets (no `CAP_SETPCAP` needed), and `no_new_privileges` does
+/// not block *dropping* caps. We clear permitted, so the cap can never be
+/// re-raised into effective (that would need it in permitted, or
+/// `CAP_SETPCAP` to add it — neither of which we have); even a later
+/// user-namespace escape finds an empty effective+permitted set. The
+/// bounding set is left as the daemon set it (`{CAP_NET_ADMIN}`): emptying
+/// it needs `CAP_SETPCAP`, and it is inert anyway — with NNP set, file
+/// caps can't elevate an exec, and a cleared permitted set can't be
+/// re-grown. Being single-threaded here, clearing this thread's sets means
+/// every thread/child spawned afterward inherits the empty set.
+fn drop_all_capabilities() -> io::Result<()> {
+    // `libc` does not expose `capset`/`__user_cap_*`, so define the kernel
+    // ABI structs locally and invoke the raw syscall (mirrors how this
+    // file hand-rolls `SockaddrVm` for the vsock connect).
+    const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+    #[repr(C)]
+    struct CapHeader {
+        version: u32,
+        pid: libc::c_int,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CapData {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+
+    let hdr = CapHeader {
+        version: LINUX_CAPABILITY_VERSION_3,
+        pid: 0, // 0 == the calling thread
+    };
+    // The v3 ABI reads a two-element data array (caps 0..31 and 32..63).
+    let data = [CapData {
+        effective: 0,
+        permitted: 0,
+        inheritable: 0,
+    }; 2];
+    // SAFETY: SYS_capset reads a v3 header + a 2-element data array (the
+    // shape `LINUX_CAPABILITY_VERSION_3` requires); both are valid,
+    // correctly typed, and live for the call. Zeroing only drops caps,
+    // which is always permitted for one's own thread.
+    let rc = unsafe { libc::syscall(libc::SYS_capset, &hdr as *const CapHeader, data.as_ptr()) };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Start the in-sandbox egress relay if the daemon wired one.
 ///
 /// `PROXENOS_EGRESS_PROXY` carries the loopback address the entrypoint
@@ -987,6 +1109,26 @@ fn start_egress_relay() {
     let Ok(addr) = std::env::var("PROXENOS_EGRESS_PROXY") else {
         return;
     };
+    // The sandbox runs in its own network namespace whose `lo` the OCI
+    // runtime (youki 0.6.0, unlike runc) leaves administratively DOWN —
+    // so binding / dialing the loopback relay address fails ENETUNREACH.
+    // Bring `lo` up before binding. Egress-only: gated by the same env
+    // var the relay keys on, so None/DaemonOnly sandboxes are untouched.
+    // Best-effort: log and continue on failure (the bind below then
+    // surfaces it as fail-closed egress rather than aborting the init).
+    if let Err(e) = bring_up_loopback() {
+        eprintln!("proxenos-agent-entrypoint: bring up lo for egress: {e}");
+    }
+    // Drop the `CAP_NET_ADMIN` the daemon granted this DnsAllowList init
+    // solely for the `lo` bring-up above (grant+drop, ADR-tracked in
+    // docs/future/0010). We're still single-threaded here — the relay
+    // thread below and every later `exec` child inherit the now-empty cap
+    // set — so the init serves its whole life at zero caps, matching the
+    // non-egress lockdown. Unconditional + best-effort: on a non-egress
+    // path this is a harmless no-op (already capless).
+    if let Err(e) = drop_all_capabilities() {
+        eprintln!("proxenos-agent-entrypoint: drop caps after lo bring-up: {e}");
+    }
     let listener = match std::net::TcpListener::bind(&addr) {
         Ok(l) => l,
         Err(e) => {

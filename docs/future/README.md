@@ -21,7 +21,9 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0007 | `landlock-abi-ratchet` | Optimization | Not blocking any release; pure defense-in-depth (Landlock is already integrated at ABI V2). Bundle with the next guest-image/kernel bump |
 | 0008 | `destroy-during-boot-credential-sandbox-hang` | Minor | Not blocking; test-only (rootless, high parallelism). Production destroys *ready* sandboxes, which works. Mitigated in tests by not destroying a still-booting credential sandbox |
 | 0009 | `rootless-concurrent-scope-creation-wedge` | Minor | Not blocking; dev-host test reliability only (CI tests self-skip on unprivileged). Mitigated: the live suites serialize container creation |
-| 0010 | `youki-socket-bind-mount-egress` | Moderate | `DnsAllowList` egress non-functional on youki 0.6.0 (cannot bind-mount a socket); `None`/`DaemonOnly` sandboxes unaffected. Fix when the egress path is implemented for real |
+| 0010 | `youki-socket-bind-mount-egress` | Moderate | **Resolved (v1.0/3.4).** Hard-link the shared `egress.sock` into the per-sandbox control dir (rides in via the `/run/proxenos` directory bind) + bring the netns `lo` up (grant+drop `CAP_NET_ADMIN`). `DnsAllowList` egress proven live (create + connectable socket + audited deny path) |
+| 0011 | `macos-security-probe-parity` | Low | Partially resolved; AVF VM boundary is the primary isolation. In-guest seccomp/landlock parity is a deferred defense-in-depth decision |
+| 0012 | `youki-loopback-bring-up` | Optimization | Not blocking; security hardening. Patch youki to bring `lo` up before the cap drop, removing the transient `CAP_NET_ADMIN` grant the v1.0/3.4 egress fix needs. Bundle with the next youki-vendor / guest-image work |
 
 ## When to add a note here
 
