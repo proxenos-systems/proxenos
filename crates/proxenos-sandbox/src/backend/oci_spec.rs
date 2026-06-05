@@ -41,11 +41,6 @@ use std::path::{Path, PathBuf};
 /// (`docs/prds/v1.0/phase-3-design-notes.md` §4).
 const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
-/// Canonical in-sandbox path the daemon's egress proxy socket is
-/// bind-mounted to (parallel to the daemon socket at
-/// `/run/proxenos/daemon.sock`). The in-sandbox relay dials this.
-const EGRESS_SOCKET_GUEST_PATH: &str = "/run/proxenos/egress.sock";
-
 /// Per-sandbox parameters [`build_spec`] doesn't read from the
 /// public [`SandboxSpec`].
 #[derive(Debug, Clone)]
@@ -75,12 +70,18 @@ pub struct BuildContext<'a> {
     /// in `process.env`. The entrypoint reads this on
     /// `--daemon` startup; 4.4c-1 verifies it during the handshake.
     pub nonce_hex: &'a str,
-    /// Host path to the daemon's egress-proxy Unix socket, bind-mounted
-    /// into the sandbox at `/run/proxenos/egress.sock` for
-    /// `DnsAllowList` networking (v1.0/3.4). `None` when no
-    /// egress proxy is wired (tests, non-egress builds); a
-    /// `DnsAllowList` sandbox built with `None` gets no egress path
-    /// (fail-closed).
+    /// Whether the daemon's egress proxy is wired, for `DnsAllowList`
+    /// networking (v1.0/3.4). When `Some`, [`build_spec`] injects the
+    /// `PROXENOS_EGRESS_PROXY` / `http(s)_proxy` env that points the
+    /// harness at the in-sandbox relay. The egress socket itself does
+    /// NOT ride in via this spec: youki 0.6.0 cannot bind-mount a
+    /// socket file, so `native_linux` hard-links the shared
+    /// `egress.sock` into the per-sandbox control directory, which the
+    /// `DaemonSocket` arm already directory-bind-mounts onto
+    /// `/run/proxenos` (see `docs/future/0010`). `None` (tests,
+    /// non-egress builds) ⇒ a `DnsAllowList` sandbox gets no egress
+    /// path (fail-closed). The path is retained for forensics /
+    /// symmetry with the hard-link source.
     pub egress_socket_path: Option<&'a Path>,
 }
 
@@ -120,11 +121,11 @@ pub fn build_spec(
 
     // Egress proxy env (v1.0/3.4): for `DnsAllowList`, point
     // the harness's HTTP clients at the in-sandbox relay the entrypoint
-    // starts on `PROXENOS_EGRESS_PROXY`, which forwards to the
-    // bind-mounted daemon egress socket. Gated on the egress socket
-    // being wired so env and the bind-mount (below) land together; a
-    // DnsAllowList sandbox built without a wired proxy gets no egress
-    // path (fail-closed).
+    // starts on `PROXENOS_EGRESS_PROXY`, which forwards to the egress
+    // socket that rides in via the `/run/proxenos` control-dir bind
+    // (hard-linked per-sandbox in `native_linux`; see docs/future/0010).
+    // Gated on the egress proxy being wired so a DnsAllowList sandbox
+    // built without one gets no egress path (fail-closed).
     if matches!(spec.networking, NetworkingMode::DnsAllowList(_))
         && ctx.egress_socket_path.is_some()
     {
@@ -145,7 +146,7 @@ pub fn build_spec(
     // proves writes get EACCES). Production runs as root and keeps both
     // layers. See docs/future/0005.
     let root = build_root(ctx.rootfs_path, ctx.host_uid == 0)?;
-    let mounts = build_mounts(spec, ctx.daemon_socket_path, ctx.egress_socket_path)?;
+    let mounts = build_mounts(spec, ctx.daemon_socket_path)?;
     let linux = build_linux(spec, &ctx)?;
 
     SpecBuilder::default()
@@ -176,9 +177,43 @@ fn build_process(
         .env(env)
         .cwd(PathBuf::from("/"))
         .no_new_privileges(true)
-        .capabilities(empty_capabilities())
+        .capabilities(capabilities_for(spec))
         .build()
         .map_err(|e| SandboxError::Backend(format!("process spec: {e}")))
+}
+
+/// Capability set for the container init. Empty for every sandbox EXCEPT
+/// a `DnsAllowList` egress sandbox: youki 0.6.0 (unlike runc) leaves the
+/// netns `lo` administratively DOWN, and the entrypoint needs
+/// `CAP_NET_ADMIN` to bring it up so the in-sandbox egress relay can bind
+/// `127.0.0.2:3128`. The cap is granted only in bounding/permitted/
+/// effective (NOT inheritable/ambient), so it is NOT inherited by exec'd
+/// harness children (which, with `no_new_privileges` + no file caps, get
+/// nothing). It is also TRANSIENT: the entrypoint uses it once at startup
+/// to bring `lo` up, then drops all capabilities (`drop_all_capabilities`
+/// in `proxenos-agent-entrypoint`) BEFORE the relay thread or any exec, so
+/// the init runs its whole serving life at zero caps — matching the
+/// non-egress lockdown. (`docs/future/0010`; the upstream-correct fix that
+/// removes even this transient grant is tracked in `docs/future/0012`.)
+fn capabilities_for(spec: &SandboxSpec) -> LinuxCapabilities {
+    if matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+        net_admin_capabilities()
+    } else {
+        empty_capabilities()
+    }
+}
+
+fn net_admin_capabilities() -> LinuxCapabilities {
+    let caps: HashSet<Capability> = HashSet::from([Capability::NetAdmin]);
+    let empty: HashSet<Capability> = HashSet::new();
+    LinuxCapabilitiesBuilder::default()
+        .bounding(caps.clone())
+        .effective(caps.clone())
+        .inheritable(empty.clone())
+        .permitted(caps)
+        .ambient(empty)
+        .build()
+        .expect("LinuxCapabilities builder cannot fail")
 }
 
 /// Argv defaults to `["/usr/local/bin/proxenos-agent-entrypoint",
@@ -243,7 +278,6 @@ fn build_root(rootfs: &Path, readonly: bool) -> Result<Root, SandboxError> {
 fn build_mounts(
     spec: &SandboxSpec,
     daemon_socket_path: &Path,
-    egress_socket_path: Option<&Path>,
 ) -> Result<Vec<OciMount>, SandboxError> {
     let mut mounts: Vec<OciMount> = vec![
         simple_mount("/proc", "proc", "proc", &["nosuid", "noexec", "nodev"])?,
@@ -267,34 +301,17 @@ fn build_mounts(
         // bind is used rather than a per-file socket bind because youki
         // 0.6.0 cannot bind-mount a socket (EINVAL). One-shot sandboxes
         // without a `DaemonSocket` mount simply have no `/run/proxenos`.
+        //
+        // For `DnsAllowList` egress (v1.0/3.4), the shared `egress.sock`
+        // surfaces at `/run/proxenos/egress.sock` the same way: it is
+        // hard-linked into the per-sandbox control directory in
+        // `native_linux` before this directory bind, so no separate
+        // socket-file bind (which youki would reject) is emitted here.
+        // See `docs/future/0010`.
     ];
 
     for m in &spec.mounts {
         mounts.push(translate_mount(m, daemon_socket_path)?);
-    }
-
-    // Egress proxy socket bind-mount for DnsAllowList (v1.0/3.4).
-    // Mirrors the `DaemonSocket` arm in `translate_mount`; the
-    // `/run/proxenos` tmpfs created above is the parent. Gated on the
-    // egress path being wired so env (`PROXENOS_EGRESS_PROXY`, set in
-    // `build_spec`) and this mount land together.
-    if matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
-        if let Some(egress) = egress_socket_path {
-            mounts.push(
-                MountBuilder::default()
-                    .destination(PathBuf::from(EGRESS_SOCKET_GUEST_PATH))
-                    .source(egress.to_path_buf())
-                    .typ("bind".to_string())
-                    .options(
-                        ["bind", "rprivate", "rw"]
-                            .iter()
-                            .map(|s| s.to_string())
-                            .collect::<Vec<_>>(),
-                    )
-                    .build()
-                    .map_err(|e| SandboxError::Backend(format!("egress socket bind-mount: {e}")))?,
-            );
-        }
     }
 
     Ok(mounts)
@@ -782,7 +799,13 @@ mod tests {
         assert_eq!(rw, "PROXENOS_LANDLOCK_RW_PATHS=");
     }
 
-    // -- v1.0/3.4: egress mount + proxy-env injection --
+    // -- v1.0/3.4: egress proxy-env injection --
+    //
+    // The egress socket no longer rides in as its own spec mount (youki
+    // 0.6.0 can't bind a socket file); it is hard-linked into the
+    // per-sandbox control dir in `native_linux` and surfaces via the
+    // `/run/proxenos` directory bind. So at the `oci_spec` layer the
+    // only `DnsAllowList`-specific output is the proxy env.
 
     fn dns_allow_list_mode() -> NetworkingMode {
         NetworkingMode::DnsAllowList(
@@ -811,15 +834,8 @@ mod tests {
             .unwrap_or(false)
     }
 
-    fn has_mount(oci: &Spec, dest: &str) -> bool {
-        oci.mounts()
-            .as_ref()
-            .map(|ms| ms.iter().any(|m| m.destination().to_str() == Some(dest)))
-            .unwrap_or(false)
-    }
-
     #[test]
-    fn dns_allow_list_with_egress_injects_mount_and_proxy_env() {
+    fn dns_allow_list_with_egress_injects_proxy_env() {
         let mut spec = fixture_spec();
         spec.networking = dns_allow_list_mode();
         let egress = Path::new("/run/proxenos-host/egress.sock");
@@ -834,10 +850,9 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert!(
-            has_mount(&oci, "/run/proxenos/egress.sock"),
-            "egress socket bind-mount missing"
-        );
+        // The egress socket rides in via the `/run/proxenos` directory
+        // bind (hard-linked in native_linux), not its own spec mount —
+        // so the only DnsAllowList-specific spec output here is the env.
         assert!(env_has(&oci, "PROXENOS_EGRESS_PROXY=127.0.0.2:3128"));
         assert!(env_has(&oci, "http_proxy=http://127.0.0.2:3128"));
         assert!(env_has(&oci, "https_proxy=http://127.0.0.2:3128"));
@@ -847,8 +862,8 @@ mod tests {
 
     #[test]
     fn dns_allow_list_without_wired_egress_injects_nothing() {
-        // No egress socket wired (None) -> fail-closed: neither the
-        // bind-mount nor the proxy env is injected.
+        // No egress proxy wired (None) -> fail-closed: the proxy env is
+        // not injected (and native_linux hard-links no socket).
         let mut spec = fixture_spec();
         spec.networking = dns_allow_list_mode();
         let oci = build_spec(
@@ -857,7 +872,6 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert!(!has_mount(&oci, "/run/proxenos/egress.sock"));
         assert!(!env_has(&oci, "PROXENOS_EGRESS_PROXY=127.0.0.2:3128"));
     }
 
@@ -878,8 +892,74 @@ mod tests {
                 &[],
             )
             .unwrap();
-            assert!(!has_mount(&oci, "/run/proxenos/egress.sock"));
             assert!(!env_has(&oci, "PROXENOS_EGRESS_PROXY=127.0.0.2:3128"));
         }
+    }
+
+    #[test]
+    fn dns_allow_list_init_gets_only_net_admin_others_capless() {
+        // v1.0/3.4: the DnsAllowList init is granted CAP_NET_ADMIN to bring
+        // `lo` up at startup (the entrypoint drops it immediately after);
+        // every non-egress sandbox stays fully capless. The grant lands in
+        // bounding/permitted/effective ONLY — never inheritable/ambient —
+        // so exec'd harness children never inherit it.
+        let caps_of = |mode: NetworkingMode| -> LinuxCapabilities {
+            let mut spec = fixture_spec();
+            spec.networking = mode;
+            let oci = build_spec(
+                &spec,
+                fixture_ctx_egress(
+                    Path::new("/x"),
+                    Path::new("/y"),
+                    &"0".repeat(64),
+                    Some(Path::new("/run/proxenos-host/egress.sock")),
+                ),
+                &[],
+            )
+            .unwrap();
+            oci.process()
+                .as_ref()
+                .unwrap()
+                .capabilities()
+                .clone()
+                .unwrap()
+        };
+        let is_empty = |s: &Option<HashSet<Capability>>| s.as_ref().is_none_or(|s| s.is_empty());
+        let only_net_admin = |s: &Option<HashSet<Capability>>| {
+            s.as_ref()
+                .is_some_and(|s| s.len() == 1 && s.contains(&Capability::NetAdmin))
+        };
+
+        for mode in [NetworkingMode::None, NetworkingMode::DaemonOnly] {
+            let c = caps_of(mode);
+            assert!(is_empty(c.bounding()), "non-egress bounding must be empty");
+            assert!(
+                is_empty(c.effective()),
+                "non-egress effective must be empty"
+            );
+            assert!(
+                is_empty(c.permitted()),
+                "non-egress permitted must be empty"
+            );
+            assert!(is_empty(c.inheritable()), "non-egress inheritable empty");
+            assert!(is_empty(c.ambient()), "non-egress ambient must be empty");
+        }
+
+        let c = caps_of(dns_allow_list_mode());
+        assert!(only_net_admin(c.bounding()), "egress bounding = NET_ADMIN");
+        assert!(
+            only_net_admin(c.effective()),
+            "egress effective = NET_ADMIN"
+        );
+        assert!(
+            only_net_admin(c.permitted()),
+            "egress permitted = NET_ADMIN"
+        );
+        // Never inheritable/ambient — exec'd harness children get nothing.
+        assert!(
+            is_empty(c.inheritable()),
+            "egress inheritable must be empty"
+        );
+        assert!(is_empty(c.ambient()), "egress ambient must be empty");
     }
 }

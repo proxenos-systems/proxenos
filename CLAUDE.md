@@ -27,9 +27,11 @@ tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
 warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
 
 **v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
-milestone 3.4 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`); 3.4 is
-unproven live (`docs/future/0010`) and 3.5–3.10 remain. The other v1.0 phases are
-PRD-staged in `docs/prds/v1.0/`.
+milestone 3.4 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`); 3.4 is now
+**proven live on Linux** (youki-0010 resolved: egress socket hard-linked into the per-sandbox
+control dir + netns `lo` brought up via a transient `CAP_NET_ADMIN` grant+drop; the **deny
+path** is audited live, allow-path E2E waits on 3.7). 3.5–3.10 remain. The other v1.0 phases
+are PRD-staged in `docs/prds/v1.0/`.
 
 Registered audit kinds total **29**; workspace version **0.0.4**.
 

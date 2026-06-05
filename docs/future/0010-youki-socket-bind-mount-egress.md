@@ -1,17 +1,15 @@
 # Future 0010 — youki 0.6.0 cannot bind-mount a socket file (egress path)
 
-> **Status:** Open.
-> **Severity:** Moderate. The `DnsAllowList` egress path (v1.0/3.4)
-> is **non-functional on youki 0.6.0** — a sandbox with mediated egress
-> cannot be created, because the per-sandbox egress *socket* bind-mount
-> fails. `NetworkingMode::None`/`DaemonOnly` sandboxes are unaffected.
-> `egress_policy_registered_on_create_unregistered_on_destroy` self-skips
-> (its create fails), so CI stays green but the feature is silently
-> untested.
+> **Status:** Resolved (v1.0/3.4, hard-link + loopback grant+drop).
+> **Severity:** Was Moderate — the `DnsAllowList` egress path (v1.0/3.4)
+> was non-functional on youki 0.6.0. Now proven live on the rootless
+> x86_64 devbox: `DnsAllowList` sandboxes create, the egress socket is
+> connectable in-guest, and the deny path is audited.
 > **First flagged:** v1.0/phase-4.9 rootless bring-up on x86_64 Aurora.
+> **Resolved:** v1.0/3.4 live bring-up (Aurora).
 > **Owner:** founder
 
-## Summary
+## Summary (original problem)
 
 youki 0.6.0 cannot bind-mount a **socket** file. In `rootfs/mount.rs`,
 `mount_into_container` decides how to create the bind destination from
@@ -22,45 +20,66 @@ dir, which the kernel rejects with `EINVAL`.
 The daemon-control socket hit the same wall and was fixed in 4.9 by
 bind-mounting the per-sandbox *directory* that holds `daemon.sock` (the
 `SbMount::DaemonSocket` arm in `oci_spec.rs`) rather than the socket file.
-The **egress** socket has the same problem but is not fixed yet:
+The **egress** socket had the same problem — but is a single shared
+listener (`EgressProxy`, bound once at daemon start, resolving the caller
+per-connection via `SO_PEERCRED`), so it could not simply move into one
+sandbox's directory.
 
-```
-oci_spec.rs (DnsAllowList branch): bind-mount
-  source = ${state_dir}/egress.sock          ← a SHARED listening socket
-  dest   = /run/proxenos/egress.sock         ← fails EINVAL (socket source)
-```
+## Resolution — Option 1 (hard-link) + the loopback prerequisite
 
-## Why it isn't the same one-line fix
+**The socket mount (Option 1, hard-link).** At create, the daemon
+`hard_link`s the shared `${state_dir}/egress.sock` into the per-sandbox
+control directory (`${state_dir}/sandbox-sockets/<id>/egress.sock`) —
+which the `DaemonSocket` arm already directory-bind-mounts onto
+`/run/proxenos`. The link surfaces at `/run/proxenos/egress.sock`; a hard
+link is another directory entry for the same socket inode, so connecting
+through it reaches the daemon's listener, and `SO_PEERCRED` attribution is
+unchanged. The separate socket-file bind in `oci_spec.rs` was dropped
+entirely. Source and link share the `${state_dir}` filesystem (no
+`EXDEV`); destroy's `remove_dir_all` of the control dir carries the link
+away. Touched `oci_spec.rs` (drop the socket bind, keep the proxy-env
+injection) + `native_linux.rs` (link at create).
 
-`daemon.sock` is per-sandbox, so moving it into a per-sandbox directory
-and binding the directory was clean. `egress.sock` is a **single shared**
-listener (`EgressProxy`, bound once at daemon start) that resolves the
-calling sandbox per-connection via `SO_PEERCRED`. It can't simply move
-into one sandbox's directory.
+**The loopback prerequisite (discovered live).** The in-guest egress
+relay binds `127.0.0.2:3128`, but youki 0.6.0 (unlike runc) leaves the
+sandbox netns `lo` administratively **DOWN**, so the relay path is dead
+(`ENETUNREACH`). Bringing `lo` up needs `CAP_NET_ADMIN`, but the sandbox
+init runs with an empty capability set. Fix: the daemon grants the
+`DnsAllowList` init `CAP_NET_ADMIN` (bounding/permitted/effective only,
+never inheritable/ambient), and the entrypoint brings `lo` up at startup
+then **immediately drops all capabilities** (`capset`) — before the relay
+thread or any exec, while single-threaded — so the init serves its whole
+life at zero caps and exec'd harness children never inherit the cap. This
+is the **grant+drop** design (chosen over a daemon-side `nsenter` helper
+or a youki patch). Touched `oci_spec.rs` (`capabilities_for`) +
+`proxenos-agent-entrypoint/src/linux.rs` (`bring_up_loopback` +
+`drop_all_capabilities`).
 
-## Options
+The fully-upstream-correct fix — patch youki to bring `lo` up in its init
+phase *before* the spec's cap drop, removing even the transient grant — is
+tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
+
+## Proven live
+
+- `proxenos-sandbox/tests/native_linux.rs::egress_policy_registered_on_create_unregistered_on_destroy`
+  now **runs and passes** (no longer self-skips): a `DnsAllowList` sandbox
+  creates, and the policy registers at create / unregisters at destroy.
+- `proxenos-daemon/tests/sandbox_live_e2e.rs::live_dns_allow_list_egress_denies`
+  drives a real `curl` through `HTTPS_PROXY` and asserts, in the audit log:
+  an out-of-policy CONNECT is denied `destination_not_in_policy` (proving
+  the hard-linked socket is connectable in-guest and the policy gate
+  fires), and an in-policy CONNECT is denied `policy_disagrees_with_capability`
+  (the per-connection capability re-check fails closed until v1.0/3.7
+  threads a real `NetworkPolicy` capability into create — the allow-path
+  live E2E lands then).
+
+## Options considered (for the record)
 
 1. **Hard-link the shared egress socket into each sandbox's control dir.**
-   `std::fs::hard_link(${state_dir}/egress.sock,
-   ${sandbox_socket_dir}/<id>/egress.sock)` at create (same filesystem,
-   so the link is cheap); the existing directory bind-mount then exposes
-   it at `/run/proxenos/egress.sock`. Connecting through a hard link
-   reaches the same listener, and `SO_PEERCRED` attribution is unchanged.
-   Smallest change; removes the separate egress bind-mount entirely.
-   Needs the per-sandbox control dir to be writable by the daemon (it is)
-   and the hard link cleaned up on destroy (the dir is already removed).
-2. **Per-sandbox egress sockets.** Bind one egress listener per sandbox in
-   its own directory. Cleaner isolation, but multiplies listeners and
-   restructures `EgressProxy`.
-3. **Vendor + patch youki** to create a non-directory bind destination for
-   socket/fifo/device sources (a one-line `is_file()` → `!is_dir()` style
-   fix). Matches the `arcbox-vz` vendor precedent but makes a
-   security-critical dependency a maintenance burden; avoid unless the
-   directory-bind workaround proves insufficient.
-
-## Recommendation
-
-Option 1 when the `DnsAllowList` egress path is next exercised. Until
-then the directory-bind for `daemon.sock` keeps every non-egress sandbox
-working; only mediated-egress sandboxes are blocked, and the skipped test
-documents it.
+   Selected. Smallest change; removes the separate egress bind-mount.
+2. **Per-sandbox egress sockets.** Cleaner isolation, but multiplies
+   listeners and restructures `EgressProxy`. Not needed once Option 1 was
+   proven to yield a connectable socket in-guest.
+3. **Vendor + patch youki** to bind non-directory sources. Avoided for the
+   socket mount; a narrower youki patch for the *loopback* gap is tracked
+   in 0012 as a future hardening.
