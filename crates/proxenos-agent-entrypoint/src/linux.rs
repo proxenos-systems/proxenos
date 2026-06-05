@@ -997,16 +997,21 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 /// Bring the loopback interface (`lo`) UP in the current network
 /// namespace — the in-namespace equivalent of `ip link set lo up`.
 ///
-/// A fresh network namespace has `lo` present but administratively DOWN,
-/// and youki 0.6.0 (unlike runc) does not bring it up, so the egress
-/// relay's loopback address (`127.0.0.2:3128`) is otherwise unbindable /
-/// undialable (`ENETUNREACH`). We `SIOCGIFFLAGS` to read the current
-/// flags, OR in `IFF_UP`, and `SIOCSIFFLAGS` to apply (`IFF_RUNNING` is
-/// kernel-managed for `lo` — setting it is unnecessary).
-/// Requires `CAP_NET_ADMIN`: the daemon grants it to the `DnsAllowList`
-/// init for exactly this bring-up (every non-egress sandbox stays
-/// capless), and the caller drops it immediately afterward
-/// ([`drop_all_capabilities`]).
+/// A fresh sandbox netns has `lo` present but administratively DOWN on
+/// both backends — youki 0.6.0 (unlike runc) doesn't bring it up in the
+/// Linux container netns, and the fresh AVF guest has no init to bring it
+/// up either — so the egress relay's loopback address (`127.0.0.2:3128`)
+/// is otherwise unbindable / undialable (`ENETUNREACH`). We `SIOCGIFFLAGS`
+/// to read the current flags, OR in `IFF_UP`, and `SIOCSIFFLAGS` to apply
+/// (`IFF_RUNNING` is kernel-managed for `lo` — setting it is unnecessary).
+///
+/// Requires `CAP_NET_ADMIN`, sourced differently per backend: on the
+/// **Linux container** path the daemon grants it to the `DnsAllowList`
+/// init for exactly this bring-up (every non-egress sandbox stays capless)
+/// and the caller drops it immediately afterward ([`drop_all_capabilities`],
+/// `Transport::Uds`-gated in [`start_egress_relay`]); on the **AVF guest**
+/// the entrypoint is VM-root and already holds it ambiently — no grant, no
+/// drop (the VM boundary is the isolation; `docs/future/0011`).
 fn bring_up_loopback() -> io::Result<()> {
     // `struct ifreq` laid out for the flags ioctls. The real struct is
     // `ifr_name[IFNAMSIZ]` followed by a 16-byte union; for
@@ -1064,20 +1069,25 @@ fn bring_up_loopback() -> io::Result<()> {
 /// Drop ALL capabilities from this (single-threaded) process: clear the
 /// calling thread's effective / permitted / inheritable sets via `capset`.
 ///
-/// Called right after [`bring_up_loopback`] so the `CAP_NET_ADMIN` the
-/// daemon grants a `DnsAllowList` init (to bring `lo` up) is not retained
-/// for the init's serving life — the init needs no caps to pump relay
-/// bytes or dispatch the control channel. A thread may always shrink its
-/// own cap sets (no `CAP_SETPCAP` needed), and `no_new_privileges` does
-/// not block *dropping* caps. We clear permitted, so the cap can never be
-/// re-raised into effective (that would need it in permitted, or
-/// `CAP_SETPCAP` to add it — neither of which we have); even a later
-/// user-namespace escape finds an empty effective+permitted set. The
-/// bounding set is left as the daemon set it (`{CAP_NET_ADMIN}`): emptying
-/// it needs `CAP_SETPCAP`, and it is inert anyway — with NNP set, file
-/// caps can't elevate an exec, and a cleared permitted set can't be
-/// re-grown. Being single-threaded here, clearing this thread's sets means
-/// every thread/child spawned afterward inherits the empty set.
+/// The **Linux container** egress path calls this right after
+/// [`bring_up_loopback`] (and ONLY there — it is `Transport::Uds`-gated in
+/// [`start_egress_relay`]) so the `CAP_NET_ADMIN` the daemon granted a
+/// `DnsAllowList` init to bring `lo` up is not retained for the init's
+/// serving life — the init needs no caps to pump relay bytes or dispatch
+/// the control channel. The AVF guest does NOT call this: it is VM-root by
+/// design, and the VM boundary is the isolation (`docs/future/0011`).
+///
+/// A thread may always shrink its own cap sets (no `CAP_SETPCAP` needed),
+/// and `no_new_privileges` does not block *dropping* caps. We clear
+/// permitted, so the cap can never be re-raised into effective (that would
+/// need it in permitted, or `CAP_SETPCAP` to add it — neither of which we
+/// have); even a later user-namespace escape finds an empty
+/// effective+permitted set. The bounding set is left as the daemon set it
+/// (`{CAP_NET_ADMIN}`): emptying it needs `CAP_SETPCAP`, and it is inert
+/// anyway — with NNP set, file caps can't elevate an exec, and a cleared
+/// permitted set can't be re-grown. Being single-threaded here, clearing
+/// this thread's sets means every thread/child spawned afterward inherits
+/// the empty set.
 fn drop_all_capabilities() -> io::Result<()> {
     // `libc` does not expose `capset`/`__user_cap_*`, so define the kernel
     // ABI structs locally and invoke the raw syscall (mirrors how this
