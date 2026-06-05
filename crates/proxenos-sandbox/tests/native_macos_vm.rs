@@ -246,7 +246,7 @@ async fn vm_create_destroy_round_trip() {
 
     let sandbox = match harness
         .backend
-        .create(pass.clone(), spec, user, None, session)
+        .create(pass.clone(), spec, user, None, session, None)
         .await
     {
         Ok(s) => s,

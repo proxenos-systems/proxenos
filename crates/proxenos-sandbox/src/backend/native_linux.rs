@@ -48,7 +48,7 @@ use proxenos_proto::sandbox_control::{
     ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
     sandbox_control_frame::Body as ScfBody,
 };
-use proxenos_types::{HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, HandleId, SandboxId, SessionId, TaskId, UserId};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
@@ -343,6 +343,7 @@ impl NativeLinuxBackend {
         owner: UserId,
         owning_task: Option<TaskId>,
         by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
         // Reject WASM specs early: this backend handles native-Linux
         // only. WASM lands in 4.6's WasmSandboxBackend.
@@ -550,6 +551,8 @@ impl NativeLinuxBackend {
             backend_handle: Some(init_pid.to_string()),
             effective_cpu_millicores: spec.limits.cpu_millicores,
             label: spec.label.clone(),
+            network_policy_capability_id: network_policy_cap,
+            network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             // Best-effort: kill the just-started container before
@@ -630,27 +633,21 @@ impl NativeLinuxBackend {
         // inserted above satisfies the `audit_entries.actor_sandbox` FK
         // that connection-time `network.*` audits depend on.
         //
-        // NOTE: the authorizing capability registered here is the
-        // sandbox-create capability (`pass`). The proxy's per-connection
-        // re-check validates it as a `NetworkPolicy` grant — which a
-        // SandboxLifecycle-kind capability is not — so until v1.0/3.7 threads
-        // a real `NetworkPolicy` capability into create (and persists it
-        // in `sandboxes.network_policy_capability_id` per migration
-        // 0003), the egress path is plumbed but per-connection checks
-        // fail closed. v1.0/3.4 lands the mount/env/relay/registration; v1.0/3.7
-        // lands the capability gating, the create-RPC, and the live
-        // traffic E2E.
+        // v1.0/3.7: the authorizing capability is the `NetworkPolicy`
+        // capability the create-time gate already validated against this
+        // spec's requested policy (`network_policy_cap`), NOT the
+        // `SandboxLifecycle` `pass`. The proxy re-checks it as a
+        // `NetworkPolicy` grant on every connection, so the allow path
+        // now passes (the deny path was already live in 3.4/3.5). The
+        // gate guarantees `Some` whenever `networking` is `DnsAllowList`,
+        // so an absent cap here is a gate bug, not a runtime condition.
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
+            let np_cap = network_policy_cap
+                .expect("DnsAllowList sandbox reached create without a network-policy capability");
             egress
-                .register_sandbox_policy(
-                    sandbox_id,
-                    policy.clone(),
-                    pass.capability_id(),
-                    by_session,
-                    None,
-                )
+                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
                 .await;
         }
 

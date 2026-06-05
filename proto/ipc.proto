@@ -440,6 +440,13 @@ message SandboxCreateRequest {
   bytes spec_payload = 1;                // prost-encoded proxenos.sandbox.v1.SandboxSpecProto
   string owning_task = 2;                // empty = session-scoped; else a task UUID
   string lifecycle_capability_id = 3;
+  // The NetworkPolicy capability (CapabilityGrant.network_policy, tag
+  // 22) authorizing this sandbox's egress. REQUIRED iff the embedded
+  // SandboxSpecProto.networking == DNS_ALLOW_LIST: the create-time gate
+  // verifies the spec's requested policy is at-most-as-permissive-as
+  // this capability's grant, and the daemon-side egress proxy re-checks
+  // it on every connection. Empty for None/DaemonOnly/Host (v1.0/3.7).
+  string network_policy_capability_id = 4;
 }
 message SandboxCreateResponse {
   string sandbox_id = 1;

@@ -26,7 +26,9 @@
 use anyhow::{Context, Result, anyhow};
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
-use proxenos_capabilities::{CapabilityGrant, encode_grant};
+use proxenos_capabilities::{
+    AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
+};
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::sandbox as sbx;
@@ -102,8 +104,8 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     // The cap check precedes the backend-availability guard, so this is
     // `permission_denied` on every host regardless of `sandbox_registry`.
     let native_spec = build_spec_payload("native");
-    let err =
-        sandbox_create_expect_error(&mut conn, 3, &native_spec, "", &system_metadata_cap).await?;
+    let err = sandbox_create_expect_error(&mut conn, 3, &native_spec, "", &system_metadata_cap, "")
+        .await?;
     assert_eq!(
         err.code, "permission_denied",
         "create with a non-SandboxLifecycle cap must be permission_denied; got {err:?}"
@@ -115,13 +117,62 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     // bad_request) or hits the no-backend guard (unavailable). The code
     // tells us which host we're on; either way it is NOT a cap error.
     let wasm_spec = build_spec_payload("wasm");
-    let err = sandbox_create_expect_error(&mut conn, 4, &wasm_spec, "", &lifecycle_cap).await?;
+    let err = sandbox_create_expect_error(&mut conn, 4, &wasm_spec, "", &lifecycle_cap, "").await?;
     assert!(
         err.code == "bad_request" || err.code == "unavailable",
         "wasm create with a valid cap should be bad_request (backend present) or \
          unavailable (no backend), never a cap error; got {err:?}"
     );
     let registry_available = err.code == "bad_request";
+
+    // ---- v1.0/3.7 network-policy gate (host-independent: all reject in
+    // the gate, before the backend-availability guard) -------------------
+    //
+    // (a) A DnsAllowList spec with NO network_policy_capability_id is a
+    //     malformed request -> bad_request.
+    let dns_spec = build_dns_spec_payload(&two_dest_policy());
+    let err = sandbox_create_expect_error(&mut conn, 15, &dns_spec, "", &lifecycle_cap, "").await?;
+    assert_eq!(
+        err.code, "bad_request",
+        "DnsAllowList create without a network-policy cap must be bad_request; got {err:?}"
+    );
+
+    // (b) A non-DnsAllowList spec that nonetheless supplies a network
+    //     policy cap id is an evidently-confused client -> bad_request
+    //     (rejected on non-emptiness, before any lookup).
+    let err = sandbox_create_expect_error(
+        &mut conn,
+        16,
+        &native_spec,
+        "",
+        &lifecycle_cap,
+        &Uuid::new_v4().to_string(),
+    )
+    .await?;
+    assert_eq!(
+        err.code, "bad_request",
+        "network_policy_capability_id on a non-DnsAllowList spec must be bad_request; got {err:?}"
+    );
+
+    // (c) A DnsAllowList spec whose requested policy EXCEEDS the granted
+    //     NetworkPolicy capability -> permission_denied (the attenuation
+    //     lattice, `requested ⊆ grant`, enforced over the wire). The cap
+    //     grants only example.com; the spec requests example.com + evil.com.
+    let narrow_cap = send_issue_capability(
+        &mut conn,
+        17,
+        &encode_grant(&CapabilityGrant::NetworkPolicy(one_dest_policy())),
+        "test-network-policy-narrow",
+    )
+    .await?;
+    let err =
+        sandbox_create_expect_error(&mut conn, 18, &dns_spec, "", &lifecycle_cap, &narrow_cap)
+            .await?;
+    assert_eq!(
+        err.code, "permission_denied",
+        "DnsAllowList create whose policy exceeds the cap grant must be permission_denied; \
+         got {err:?}"
+    );
 
     if !registry_available {
         eprintln!(
@@ -289,6 +340,51 @@ fn build_spec_payload(kind: &str) -> Vec<u8> {
         policy: None,
     }
     .encode_to_vec()
+}
+
+/// A `SandboxSpecProto` payload in `DnsAllowList` mode carrying `policy`
+/// — the shape the v1.0/3.7 network-policy gate inspects.
+fn build_dns_spec_payload(policy: &NetworkPolicy) -> Vec<u8> {
+    sbx::SandboxSpecProto {
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        limits: Some(minimal_limits()),
+        mounts: vec![],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: String::new(),
+        name_hint: String::new(),
+        policy: Some(proxenos_capabilities::network_policy_to_proto(policy)),
+    }
+    .encode_to_vec()
+}
+
+fn dest(host: &str) -> AllowedDestination {
+    AllowedDestination::new(
+        DnsHostPattern::parse(host).unwrap(),
+        vec![443],
+        vec![Protocol::Https],
+    )
+    .unwrap()
+}
+
+/// A single-destination policy permitting only `example.com:443` HTTPS.
+fn one_dest_policy() -> NetworkPolicy {
+    NetworkPolicy::new(vec![dest("example.com")], false, false, None).unwrap()
+}
+
+/// A two-destination policy (`example.com` + `evil.com`, both :443
+/// HTTPS) — strictly broader than [`one_dest_policy`], so a sandbox
+/// requesting it under a one-dest grant fails the attenuation gate.
+fn two_dest_policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![dest("example.com"), dest("evil.com")],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
 }
 
 fn build_exec_command_payload() -> Vec<u8> {
@@ -562,6 +658,7 @@ async fn sandbox_create_expect_error(
     spec_payload: &[u8],
     owning_task: &str,
     lifecycle_capability_id: &str,
+    network_policy_capability_id: &str,
 ) -> Result<proto::Error> {
     let body = round_trip(
         conn,
@@ -570,6 +667,7 @@ async fn sandbox_create_expect_error(
             spec_payload: spec_payload.to_vec(),
             owning_task: owning_task.into(),
             lifecycle_capability_id: lifecycle_capability_id.into(),
+            network_policy_capability_id: network_policy_capability_id.into(),
         }),
     )
     .await?;

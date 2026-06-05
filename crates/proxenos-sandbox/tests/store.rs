@@ -12,8 +12,12 @@
 //! satisfy the `sandboxes` table's FK constraints, and exercises
 //! one CRUD path.
 
-use proxenos_capabilities::CredentialOperation;
-use proxenos_sandbox::codec::{encode_features, encode_limits, encode_spec};
+use proxenos_capabilities::{
+    AllowedDestination, CredentialOperation, DnsHostPattern, NetworkPolicy, Protocol,
+};
+use proxenos_sandbox::codec::{
+    encode_features, encode_limits, encode_network_policy_blob, encode_spec,
+};
 use proxenos_sandbox::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, Sandbox, SandboxKind,
     SandboxKindRequest, SandboxRecord, SandboxSpec, SandboxStore, TerminationReason, WasiFeatures,
@@ -189,6 +193,8 @@ fn make_record(
         backend_handle: Some("12345".into()),
         effective_cpu_millicores: 500,
         label: spec.label.clone(),
+        network_policy_capability_id: None,
+        network_policy_blob: encode_network_policy_blob(&spec.networking),
     }
 }
 
@@ -227,6 +233,56 @@ async fn sandbox_round_trip() {
     assert_eq!(got.effective_cpu_millicores, 500);
     assert_eq!(got.label, "fixture-sandbox");
     assert_eq!(got.sandbox.limits.memory_bytes, 256 * 1024 * 1024);
+    // A non-DnsAllowList spec persists NULL network-policy columns.
+    assert_eq!(got.network_policy_capability_id, None);
+    assert_eq!(got.network_policy_blob, None);
+}
+
+#[tokio::test]
+async fn sandbox_round_trip_network_policy() {
+    // v1.0/3.7: a DnsAllowList sandbox persists both migration-0003
+    // columns — the authorizing NetworkPolicy capability id and the
+    // prost-encoded policy blob.
+    let (_tmp, store) = open_store().await;
+    let pool = store.pool().clone();
+    let (owner, session) = seed_identity(&pool).await;
+    let cap = seed_capability(&pool, owner, session).await;
+    let sstore = SandboxStore::new(pool.clone());
+
+    let policy = NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("api.github.com").unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let mut spec = make_spec();
+    spec.networking = NetworkingMode::DnsAllowList(policy);
+
+    let mut record = make_record(owner, session, cap, &spec);
+    // The FK references capabilities(id); reuse the seeded cap row.
+    record.network_policy_capability_id = Some(cap);
+
+    sstore.insert_sandbox(&record).await.unwrap();
+
+    let got = sstore
+        .get_sandbox(record.sandbox.id)
+        .await
+        .unwrap()
+        .expect("inserted sandbox should be retrievable");
+    assert_eq!(got.network_policy_capability_id, Some(cap));
+    assert_eq!(got.network_policy_blob, record.network_policy_blob);
+    assert!(
+        got.network_policy_blob.is_some(),
+        "DnsAllowList spec must persist a non-NULL policy blob"
+    );
 }
 
 #[tokio::test]

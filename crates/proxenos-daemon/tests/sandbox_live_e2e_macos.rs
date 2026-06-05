@@ -154,7 +154,7 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
         .await?;
 
         let spec = macos_workspace_credential_spec(workspace.path(), &handle_id);
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap).await {
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, "").await {
             Ok(c) => c,
             Err(e) => {
                 // proxd unsigned / no entitlement, empty embedded guest image,
@@ -593,19 +593,19 @@ async fn live_macos_daemon_restart_reconciles_orphan() -> Result<()> {
 }
 
 // =============================================================================
-// Egress deny path (v1.0/3.5) — the macOS/vsock analogue of the Linux Test H
-// (`sandbox_live_e2e::live_dns_allow_list_egress_denies`).
+// Egress paths (v1.0/3.5–3.7) — the macOS/vsock analogue of the Linux Test H
+// (`sandbox_live_e2e::live_dns_allow_list_egress_{denies,allows}`).
 //
 // Proves the macOS egress transport end to end: a `DnsAllowList` AVF sandbox
 // brings `lo` up in-guest, the entrypoint relay binds `127.0.0.2:3128` and
 // dials vsock 52001, the daemon's per-VM egress listener routes the CONNECT to
-// the shared proxy, and the proxy DENIES. As on Linux we assert two reasons:
-//   * OUT-of-policy destination -> `destination_not_in_policy` (policy gate)
-//   * IN-policy destination     -> `policy_disagrees_with_capability`
-//     (the per-connection capability re-check fails CLOSED: create registers
-//      the SandboxLifecycle grant, not a NetworkPolicy grant. The allow path —
-//      in-policy CONNECT succeeds — lands when v1.0/3.7 threads a real
-//      NetworkPolicy capability through create, for both backends at once.)
+// the shared proxy, and the proxy enforces policy. As on Linux, two tests:
+//   * `..._denies`: OUT-of-policy -> `destination_not_in_policy` (policy gate).
+//   * `..._allows` (v1.0/3.7): IN-policy -> the per-connection capability
+//     re-check PASSES (create registers the threaded `NetworkPolicy` capability,
+//     not the SandboxLifecycle grant), the proxy splices the tunnel, and
+//     `network.connection_allowed` (issued cap) + `network.connection_closed`
+//     (bytes crossed) land.
 //
 // Unlike the Linux spec there is NO daemon-socket mount: the AVF guest reaches
 // the daemon over vsock (ADR-0007), and egress rides vsock 52001 — not a
@@ -659,19 +659,13 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
         let caps = list_capabilities(&mut d, "session").await?;
         let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
 
-        // Policy: allow `example.com:443` (HTTPS) only.
-        let policy = cap_proto::NetworkPolicyProto {
-            allowed_destinations: vec![cap_proto::AllowedDestinationProto {
-                host_pattern: Some(cap_proto::allowed_destination_proto::HostPattern::Exact(
-                    "example.com".into(),
-                )),
-                ports: vec![443],
-                protocols: vec![cap_proto::ProtocolProto::ProtocolHttps as i32],
-            }],
-            allow_http: false,
-            mitm_enabled: false,
-            bandwidth_cap_bps: 0, // 0 == unlimited (decodes to None)
-        };
+        // Policy: allow `example.com:443` (HTTPS) only. v1.0/3.7: a
+        // DnsAllowList sandbox now REQUIRES a matching `NetworkPolicy`
+        // capability — the create-time gate enforces `requested ⊆ grant` —
+        // so mint one from the same policy the spec embeds.
+        let (policy, policy_proto) = https_policy("example.com", 443);
+        let np_cap = issue_network_policy(&mut d, policy, "live-macos-egress-deny-np").await?;
+
         // No daemon-socket mount: the AVF guest reaches the daemon (and the
         // egress proxy) over vsock, never a bind-mounted socket.
         let spec = sbx::SandboxSpecProto {
@@ -684,11 +678,11 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
             wasi_features: None,
             label: "live-e2e macos egress deny".into(),
             name_hint: "live-macos-egress".into(),
-            policy: Some(policy),
+            policy: Some(policy_proto),
         }
         .encode_to_vec();
 
-        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap).await {
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
             Ok(c) => c,
             Err(e) => {
                 eprintln!(
@@ -709,8 +703,9 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
         let exec_cap =
             issue_capability(&mut d, &encode_grant(&exec_grant), "live-macos-egress-exec").await?;
 
-        // (1) OUT-of-policy -> denied at the policy gate on the CONNECT
-        // host:port string, before any DNS (so deterministic).
+        // OUT-of-policy -> denied at the policy gate on the CONNECT host:port
+        // string, before any DNS (so deterministic). The IN-policy ALLOW path
+        // is proven live by `live_macos_dns_allow_list_egress_allows`.
         let out = sandbox_exec_when_ready(
             &mut d,
             &created.sandbox_id,
@@ -722,21 +717,6 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
             "out-of-policy curl: exit={} stderr={}",
             out.exit_code,
             String::from_utf8_lossy(&out.stderr)
-        );
-
-        // (2) IN-policy -> passes the policy gate, denied at the per-connection
-        // capability re-check (fail-closed; allow path is v1.0/3.7).
-        let inn = sandbox_exec_when_ready(
-            &mut d,
-            &created.sandbox_id,
-            &curl_via_proxy("https://example.com:443/"),
-            &exec_cap,
-        )
-        .await?;
-        eprintln!(
-            "in-policy curl: exit={} stderr={}",
-            inn.exit_code,
-            String::from_utf8_lossy(&inn.stderr)
         );
 
         sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
@@ -766,15 +746,142 @@ async fn live_macos_dns_allow_list_egress_denies() -> Result<()> {
          out-of-policy CONNECT (proves the in-guest relay reaches the daemon egress \
          proxy over vsock 52001 and the policy gate denies); reasons seen: {reasons:?}"
     );
-    // v1.0/3.7: the in-policy destination is currently denied at the cap
-    // re-check (fail-closed). The allow-path live E2E lands with v1.0/3.7.
+
+    store.close().await;
+    Ok(())
+}
+
+/// v1.0/3.7: the egress ALLOW path on macOS AVF, live. Mirrors the Linux
+/// `live_dns_allow_list_egress_allows`: a `DnsAllowList` guest holding a real
+/// `NetworkPolicy` capability reaches an in-policy destination through the
+/// in-guest relay → vsock 52001 → daemon egress proxy. The destination is a
+/// host-side echo server the daemon `connect`s to (the NIC-less guest cannot).
+/// curl's TLS handshake against the non-TLS echo fails — we assert the AUDITS:
+/// `network.connection_allowed` (authorized by the issued np cap) and
+/// `network.connection_closed` with bytes that crossed the tunnel. Self-skips
+/// in CI (the AVF manual gate — Apple Silicon + a signed `proxd`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping live_macos_dns_allow_list_egress_allows: {reason}");
+        return Ok(());
+    }
+
+    let echo_port = spawn_echo_server().await;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    assert_eq!(open.bindings[0].role_id, "owner");
+
+    let sandbox_id;
+    let np_cap;
+    {
+        let caps = list_capabilities(&mut d, "session").await?;
+        let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
+
+        // Policy + matching capability: allow only the host-side echo server.
+        let (policy, policy_proto) = https_policy("127.0.0.1", echo_port);
+        np_cap = issue_network_policy(&mut d, policy, "live-macos-egress-allow-np").await?;
+
+        let spec = sbx::SandboxSpecProto {
+            kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+            limits: Some(minimal_limits()),
+            mounts: vec![],
+            env: vec![],
+            networking: sbx::NetworkingModeProto::NetworkingModeDnsAllowList as i32,
+            wasm_module_id: String::new(),
+            wasi_features: None,
+            label: "live-e2e macos egress allow".into(),
+            name_hint: "live-macos-egress-allow".into(),
+            policy: Some(policy_proto),
+        }
+        .encode_to_vec();
+
+        let created = match sandbox_create(&mut d, &spec, &lifecycle_cap, &np_cap).await {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!(
+                    "skipping live_macos_dns_allow_list_egress_allows: SandboxCreate failed \
+                     (proxd unsigned / no virtualization entitlement, empty embedded macOS \
+                     guest image, or not Apple Silicon): {e}"
+                );
+                return Ok(());
+            }
+        };
+        sandbox_id = created.sandbox_id.clone();
+        assert_eq!(created.kind, "native_macos_vm");
+
+        let summary = sandbox_get(&mut d, &created.sandbox_id).await?;
+        let exec_grant = CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![summary.name.clone()],
+        };
+        let exec_cap = issue_capability(
+            &mut d,
+            &encode_grant(&exec_grant),
+            "live-macos-egress-allow-exec",
+        )
+        .await?;
+
+        // In-policy CONNECT to the echo server. curl's TLS handshake fails
+        // against a non-TLS echo (non-zero exit, ignored) — the point is that
+        // the tunnel OPENS and bytes cross it.
+        let inn = sandbox_exec_when_ready(
+            &mut d,
+            &created.sandbox_id,
+            &curl_via_proxy(&format!("https://127.0.0.1:{echo_port}/")),
+            &exec_cap,
+        )
+        .await?;
+        eprintln!(
+            "in-policy curl: exit={} stderr={}",
+            inn.exit_code,
+            String::from_utf8_lossy(&inn.stderr)
+        );
+
+        sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
+    }
+
+    // ---- Shutdown + audit asserts -------------------------------------------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
     assert!(
-        reasons
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let for_sandbox = |kind: &str| -> Vec<Vec<u8>> {
+        entries
             .iter()
-            .any(|r| r == "policy_disagrees_with_capability"),
-        "expected a fail-closed network.connection_denied/policy_disagrees_with_capability \
-         for the in-policy CONNECT (the allow path lands with v1.0/3.7); \
-         reasons seen: {reasons:?}"
+            .filter(|e| e.event_kind == kind)
+            .filter(|e| {
+                e.actor_sandbox.as_ref().map(|s| s.0.to_string()) == Some(sandbox_id.clone())
+            })
+            .map(|e| e.payload.clone())
+            .collect()
+    };
+
+    // The load-bearing proof: a `network.connection_allowed` authorized by the
+    // issued NetworkPolicy capability (NOT the SandboxLifecycle pass).
+    let allowed_caps: Vec<String> = for_sandbox("network.connection_allowed")
+        .iter()
+        .filter_map(|p| audit_proto::NetworkConnectionAllowedPayload::decode(&p[..]).ok())
+        .map(|p| p.policy_capability_id)
+        .collect();
+    assert!(
+        allowed_caps.contains(&np_cap),
+        "expected network.connection_allowed authorized by the issued NetworkPolicy cap \
+         {np_cap}; allow audits named: {allowed_caps:?}"
+    );
+
+    // Bytes crossed the tunnel (curl's TLS ClientHello), proving a live splice.
+    let uploaded: u64 = for_sandbox("network.connection_closed")
+        .iter()
+        .filter_map(|p| audit_proto::NetworkConnectionClosedPayload::decode(&p[..]).ok())
+        .map(|p| p.bytes_uploaded)
+        .sum();
+    assert!(
+        uploaded > 0,
+        "expected bytes to cross the egress tunnel; got 0 uploaded"
     );
 
     store.close().await;

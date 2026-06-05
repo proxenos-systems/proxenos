@@ -65,13 +65,15 @@ tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
   now **runs and passes** (no longer self-skips): a `DnsAllowList` sandbox
   creates, and the policy registers at create / unregisters at destroy.
 - `proxenos-daemon/tests/sandbox_live_e2e.rs::live_dns_allow_list_egress_denies`
-  drives a real `curl` through `HTTPS_PROXY` and asserts, in the audit log:
-  an out-of-policy CONNECT is denied `destination_not_in_policy` (proving
-  the hard-linked socket is connectable in-guest and the policy gate
-  fires), and an in-policy CONNECT is denied `policy_disagrees_with_capability`
-  (the per-connection capability re-check fails closed until v1.0/3.7
-  threads a real `NetworkPolicy` capability into create — the allow-path
-  live E2E lands then).
+  drives a real `curl` through `HTTPS_PROXY` and asserts, in the audit log,
+  that an out-of-policy CONNECT is denied `destination_not_in_policy` (proving
+  the hard-linked socket is connectable in-guest and the policy gate fires).
+- `proxenos-daemon/tests/sandbox_live_e2e.rs::live_dns_allow_list_egress_allows`
+  (v1.0/3.7) proves the allow path: with a real `NetworkPolicy` capability
+  threaded through create (gated `requested ⊆ grant`), an in-policy CONNECT to
+  a host-side echo server yields `network.connection_allowed` (authorized by
+  the issued cap) + `network.connection_closed` with bytes that crossed the
+  spliced tunnel.
 
 ## Options considered (for the record)
 
