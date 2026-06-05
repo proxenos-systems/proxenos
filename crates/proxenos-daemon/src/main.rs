@@ -302,6 +302,7 @@ async fn main() -> anyhow::Result<()> {
         | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
             use proxenos_sandbox::backend::NativeMacOsVmBackend;
             use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
+            use proxenos_sandbox::egress::EgressProxy;
             use proxenos_sandbox::macos_guest_image::guest_image_paths;
             use proxenos_sandbox::{
                 Attribution, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
@@ -310,6 +311,17 @@ async fn main() -> anyhow::Result<()> {
             let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
             let attribution = Arc::new(Attribution::new());
             let paths = guest_image_paths(&state_dir);
+            // Egress proxy (v1.0/3.5). Constructed over the shared
+            // capability engine + audit log and the SAME Attribution the
+            // backend uses. Unlike the Linux daemon it is deliberately NOT
+            // `bind_uds`'d: macOS egress is vsock-only (ADR-0007), so
+            // `create()` installs a per-VM listener on EGRESS_VSOCK_PORT
+            // for each `DnsAllowList` sandbox and routes connections here.
+            let egress = Arc::new(EgressProxy::new(
+                capabilities.clone(),
+                audit.clone(),
+                attribution.clone(),
+            ));
             let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
                 state_dir: state_dir.clone(),
                 store: sandbox_store,
@@ -319,6 +331,7 @@ async fn main() -> anyhow::Result<()> {
                 guest_kernel: paths.kernel,
                 guest_initrd: paths.initrd,
                 guest_rootdisk: paths.rootdisk,
+                egress: Some(egress),
             }));
             let report = backend
                 .reconcile_at_startup()

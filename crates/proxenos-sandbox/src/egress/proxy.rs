@@ -17,7 +17,7 @@ use proxenos_capabilities::{CapabilityError, CapabilityGrant, CheckContext, Prot
 use proxenos_ipc::read_peer_info;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::SandboxId;
-use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpStream, UnixStream};
 use uuid::Uuid;
 
@@ -30,10 +30,12 @@ use super::policy_registry::RegisteredPolicy;
 /// larger is malformed or hostile.
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 
-/// Handle a single accepted egress connection end to end. Errors are
-/// logged and the connection dropped; this function never propagates —
-/// one bad connection must not take down the accept loop.
-pub(super) async fn handle_connection(proxy: &EgressProxy, mut client: UnixStream) {
+/// Handle a single accepted **UDS** egress connection (Linux). Resolve
+/// the originating sandbox from the peer's PID, then hand off to the
+/// transport-neutral [`serve`]. Errors are logged and the connection
+/// dropped; this never propagates — one bad connection must not take
+/// down the accept loop.
+pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStream) {
     // 1. Identify the originating sandbox from the peer's PID. A
     //    connection we cannot attribute is dropped silently (no policy
     //    to check it against, no sandbox to attribute an audit row to).
@@ -57,7 +59,21 @@ pub(super) async fn handle_connection(proxy: &EgressProxy, mut client: UnixStrea
             return;
         }
     };
+    serve(proxy, sandbox_id, client).await;
+}
 
+/// Serve one accepted egress connection whose originating `sandbox_id`
+/// is already resolved. Transport-neutral: the UDS path
+/// ([`handle_uds_connection`]) resolves the sandbox from the peer PID,
+/// and the macOS per-VM vsock listener (v1.0/3.5) knows it from the VM's
+/// CID — both call here with any [`AsyncRead`]`+`[`AsyncWrite`] byte
+/// stream. Reads the `CONNECT`, matches the policy, re-checks the
+/// capability, audits, and (on allow) splices an end-to-end-encrypted
+/// tunnel.
+pub(super) async fn serve<S>(proxy: &EgressProxy, sandbox_id: SandboxId, mut client: S)
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     // 2. Load the sandbox's registered egress policy.
     let reg = match proxy.registry.get(sandbox_id).await {
         Some(reg) => reg,
@@ -218,7 +234,7 @@ pub(super) async fn handle_connection(proxy: &EgressProxy, mut client: UnixStrea
 /// Read the request head up to and including the terminating
 /// `\r\n\r\n`. Reads one byte at a time so we never consume any tunnel
 /// bytes that follow the header block.
-async fn read_head(client: &mut UnixStream) -> std::io::Result<String> {
+async fn read_head<S: AsyncRead + Unpin>(client: &mut S) -> std::io::Result<String> {
     let mut buf = Vec::with_capacity(256);
     let mut byte = [0u8; 1];
     loop {
