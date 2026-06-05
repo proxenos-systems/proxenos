@@ -33,8 +33,11 @@ youki-0010 resolved — egress socket hard-linked into the per-sandbox control d
 `lo` up via a transient `CAP_NET_ADMIN` grant+drop; macOS/3.5: a second per-VM egress
 listener on vsock 52001 + an in-guest relay, with the cap-drop gated to the Linux path so
 the AVF guest root keeps its caps). The allow-path E2E (both backends) waits on 3.7's real
-`NetworkPolicy`-capability threading. 3.6–3.10 remain. The other v1.0 phases are PRD-staged
-in `docs/prds/v1.0/`.
+`NetworkPolicy`-capability threading. **3.6 reconciled** — the as-built empty-netns +
+HTTPS_PROXY-relay egress subsumes the planned DNS resolver (allow-listing is enforced at the
+proxy by hostname; no daemon-side resolver / nftables ship in v1.0; a DNS transparent proxy +
+`network.dns_query` are reserved for v1.x). 3.7–3.10 remain. The other v1.0 phases are
+PRD-staged in `docs/prds/v1.0/`.
 
 Registered audit kinds total **29**; workspace version **0.0.4**.
 
@@ -248,6 +251,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
   nonce handshake** — the guest never asserts an identity on it (the daemon attributes
   by the per-VM listener), so there's no claim to bind; both backends' egress is
   per-sandbox by construction. Full text + revisit triggers in invariants.md.
+- v1.0 egress is the **only** off-box path: empty netns (Linux) / NIC-less AVF guest
+  (macOS) → in-guest `HTTPS_PROXY` relay → per-sandbox daemon proxy (UDS / vsock 52001).
+  DNS allow-listing is enforced **at the proxy, by hostname** — NO daemon-side/in-guest
+  resolver, NO nftables/veth in v1.0 (DNS fails closed by the no-route posture). A DNS
+  transparent proxy for non-proxy-aware clients + a `network.dns_query` kind are v1.x.
+  Full text in invariants.md.
 - macOS `backend_handle` = `vm_<cid>`; cmdline token `proxenos.transport=vsock`; AVF
   requires Apple Silicon; the embedded guest image is SHA-256-validated at unpack.
 - On AVF, spec mounts → virtio-fs shares (`Bind`) + guest tmpfs (`Tmpfs`) via cmdline
