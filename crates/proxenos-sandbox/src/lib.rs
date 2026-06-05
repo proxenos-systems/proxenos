@@ -118,6 +118,6 @@ pub use spec::{
 // so they don't need a separate `use proxenos_capabilities::...`.
 // Authoritative definitions live in `proxenos-capabilities`.
 pub use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
-pub use store::SandboxStore;
+pub use store::{NetworkConnectionRow, SandboxStore};
 pub use supervisor::{SandboxControlHello, SandboxSupervisor};
 pub use wasm::{DaemonBridge, InstanceHandle, RuntimeCapabilities, WasmError, WasmRuntime};

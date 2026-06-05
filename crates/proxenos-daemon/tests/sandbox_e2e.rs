@@ -196,6 +196,29 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
                 &lifecycle_cap,
             )
             .await?;
+            // v1.0/3.8: two egress events for A's sandbox — one allowed
+            // (closed, with bytes) and one denied (terminal) — so the
+            // `list_recent_network_events` RPC has rows to page.
+            pre_seed_network_connection(
+                &pool,
+                &Uuid::new_v4().to_string(),
+                &sandbox_a,
+                "allowed.example.com",
+                "allowed",
+                None,
+                4096,
+            )
+            .await?;
+            pre_seed_network_connection(
+                &pool,
+                &Uuid::new_v4().to_string(),
+                &sandbox_a,
+                "denied.example.com",
+                "denied",
+                Some("destination_not_in_policy"),
+                0,
+            )
+            .await?;
             pool.close().await;
         }
 
@@ -261,6 +284,17 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
         let sandbox_b = {
             let pool = open_side_pool(state_dir).await?;
             let id = pre_seed_user_b_sandbox(&pool, &lifecycle_cap).await?;
+            // An egress event B owns — it must never surface in A's view.
+            pre_seed_network_connection(
+                &pool,
+                &Uuid::new_v4().to_string(),
+                &id,
+                "secret-b.example.com",
+                "allowed",
+                None,
+                2048,
+            )
+            .await?;
             pool.close().await;
             id
         };
@@ -276,6 +310,66 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
         assert!(
             !ids.contains(sandbox_b.as_str()),
             "A's list leaked B's sandbox: {ids:?}"
+        );
+
+        // ---- v1.0/3.8: list_recent_network_events (owner-scoped) -------
+        // The two pre-seeded events for A's sandbox page back; an
+        // explicit sandbox filter and the empty (all-A's-sandboxes)
+        // filter both return them, and B's event never leaks into A's
+        // view (owner-scoping enforced at the store JOIN, over the wire).
+        let events = send_list_recent_network_events(&mut conn, 19, &sandbox_a, 100).await?;
+        assert_eq!(
+            events.events.len(),
+            2,
+            "expected A's two egress events; got {events:?}"
+        );
+        let allowed = events
+            .events
+            .iter()
+            .find(|e| e.decision == "allowed")
+            .ok_or_else(|| anyhow!("no allowed event in {events:?}"))?;
+        assert_eq!(allowed.destination_host, "allowed.example.com");
+        assert_eq!(allowed.sandbox_id, sandbox_a);
+        assert_eq!(allowed.protocol, "https");
+        assert!(allowed.bytes_uploaded > 0, "allowed event lost its bytes");
+        assert!(
+            !allowed.ended_at.is_empty(),
+            "allowed event should be closed"
+        );
+        assert!(allowed.reason.is_empty(), "allowed event has no reason");
+        let denied = events
+            .events
+            .iter()
+            .find(|e| e.decision == "denied")
+            .ok_or_else(|| anyhow!("no denied event in {events:?}"))?;
+        assert_eq!(denied.destination_host, "denied.example.com");
+        assert_eq!(denied.reason, "destination_not_in_policy");
+        assert!(
+            denied.ended_at.is_empty(),
+            "a denied connection never opens, so it has no close"
+        );
+
+        // Empty filter = every sandbox A owns; still excludes B's event.
+        let all = send_list_recent_network_events(&mut conn, 20, "", 100).await?;
+        let hosts: HashSet<&str> = all
+            .events
+            .iter()
+            .map(|e| e.destination_host.as_str())
+            .collect();
+        assert!(
+            hosts.contains("allowed.example.com") && hosts.contains("denied.example.com"),
+            "A's own events missing from the unfiltered list: {hosts:?}"
+        );
+        assert!(
+            !hosts.contains("secret-b.example.com"),
+            "A's network events leaked B's egress: {hosts:?}"
+        );
+
+        // A non-UUID sandbox filter is a client error.
+        let err = list_recent_network_events_expect_error(&mut conn, 21, "not-a-uuid").await?;
+        assert_eq!(
+            err.code, "bad_request",
+            "non-UUID sandbox filter must be bad_request; got {err:?}"
         );
     }
 
@@ -535,6 +629,49 @@ async fn pre_seed_user_b_sandbox(
     Ok(sandbox_b)
 }
 
+/// Insert a `network_connections` row out-of-band (the daemon's proxy
+/// writes these in production; here we stand one in so the
+/// `list_recent_network_events` RPC has rows to page). `decision` =
+/// `"allowed"` rows are stamped closed (ended_at set, bytes recorded);
+/// `"denied"` rows are terminal at insert (ended_at NULL). The
+/// `sandboxes` row (FK target) must already exist.
+async fn pre_seed_network_connection(
+    pool: &Pool<Sqlite>,
+    id: &str,
+    sandbox_id: &str,
+    destination_host: &str,
+    decision: &str,
+    reason: Option<&str>,
+    bytes: i64,
+) -> Result<()> {
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let ended_at = if decision == "allowed" {
+        Some(now.clone())
+    } else {
+        None
+    };
+    sqlx::query(
+        "INSERT INTO network_connections (\
+            id, sandbox_id, recipe_id, destination_host, destination_port, \
+            protocol, decision, reason, bytes_uploaded, bytes_downloaded, \
+            started_at, ended_at) \
+         VALUES (?, ?, NULL, ?, 443, 'https', ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(sandbox_id)
+    .bind(destination_host)
+    .bind(decision)
+    .bind(reason)
+    .bind(bytes)
+    .bind(bytes)
+    .bind(&now)
+    .bind(ended_at)
+    .execute(pool)
+    .await
+    .context("insert pre-seeded network_connection")?;
+    Ok(())
+}
+
 // =============================================================================
 // IPC helpers
 // =============================================================================
@@ -724,6 +861,46 @@ async fn send_sandbox_list(
         proto::server_frame::Body::SandboxList(r) => Ok(r),
         other => Err(anyhow!("unexpected: {other:?}")),
     }
+}
+
+async fn send_list_recent_network_events(
+    conn: &mut Connection,
+    id: u64,
+    sandbox_id: &str,
+    limit: u32,
+) -> Result<proto::ListRecentNetworkEventsResponse> {
+    let body = round_trip(
+        conn,
+        id,
+        proto::client_frame::Body::ListRecentNetworkEvents(proto::ListRecentNetworkEventsRequest {
+            sandbox_id: sandbox_id.into(),
+            limit,
+            after_event_id: String::new(),
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::ListRecentNetworkEvents(r) => Ok(r),
+        other => Err(anyhow!("unexpected: {other:?}")),
+    }
+}
+
+async fn list_recent_network_events_expect_error(
+    conn: &mut Connection,
+    id: u64,
+    sandbox_id: &str,
+) -> Result<proto::Error> {
+    let body = round_trip(
+        conn,
+        id,
+        proto::client_frame::Body::ListRecentNetworkEvents(proto::ListRecentNetworkEventsRequest {
+            sandbox_id: sandbox_id.into(),
+            limit: 100,
+            after_event_id: String::new(),
+        }),
+    )
+    .await?;
+    expect_error(body)
 }
 
 async fn sandbox_exec_expect_error(

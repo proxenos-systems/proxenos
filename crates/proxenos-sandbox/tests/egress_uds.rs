@@ -26,8 +26,8 @@ use proxenos_capabilities::{
     DnsHostPattern, NetworkPolicy, Protocol,
 };
 use proxenos_proto::audit as audit_proto;
-use proxenos_sandbox::Attribution;
 use proxenos_sandbox::egress::EgressProxy;
+use proxenos_sandbox::{Attribution, NetworkConnectionRow, SandboxStore};
 use proxenos_store::Store;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, UserId};
 use tempfile::TempDir;
@@ -48,6 +48,7 @@ struct Harness {
     engine: Arc<dyn CapabilityEngine>,
     attribution: Arc<Attribution>,
     proxy: Arc<EgressProxy>,
+    sandbox_store: Arc<SandboxStore>,
     socket_path: std::path::PathBuf,
 }
 
@@ -61,10 +62,12 @@ async fn build_harness() -> Harness {
         audit.clone(),
     )) as Arc<dyn CapabilityEngine>;
     let attribution = Arc::new(Attribution::new());
+    let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
     let proxy = Arc::new(EgressProxy::new(
         engine.clone(),
         audit.clone(),
         attribution.clone(),
+        sandbox_store.clone(),
     ));
     let socket_path = tmp.path().join("egress.sock");
     Harness {
@@ -74,6 +77,7 @@ async fn build_harness() -> Harness {
         engine,
         attribution,
         proxy,
+        sandbox_store,
         socket_path,
     }
 }
@@ -436,4 +440,122 @@ async fn denied_when_capability_revoked() {
     let payload =
         audit_proto::NetworkConnectionDeniedPayload::decode(denied[0].payload.as_slice()).unwrap();
     assert_eq!(payload.denial_reason, "capability_revoked");
+}
+
+/// Poll until at least `n` `network_connections` rows exist for `owner`
+/// **and** every `allowed` row has been stamped closed (its finish-UPDATE
+/// has landed), returning them. The proxy writes the queryable mirror on
+/// a spawned task, so a freshly-completed connection may not have flushed
+/// its INSERT/UPDATE yet — the same race [`wait_for_kind`] handles for the
+/// audit log. (A `denied` row is terminal at insert, so it needs no
+/// settling.) Also exercises the owner-scoped paging SELECT on the macOS
+/// dev host, where the Linux live E2E can't run.
+async fn wait_for_settled_network_rows(
+    store: &Arc<SandboxStore>,
+    owner: UserId,
+    n: usize,
+) -> Vec<NetworkConnectionRow> {
+    for _ in 0..100 {
+        let rows = store
+            .list_recent_network_events(owner, None, None, 100)
+            .await
+            .unwrap();
+        let allowed_all_closed = rows
+            .iter()
+            .filter(|r| r.decision == "allowed")
+            .all(|r| r.ended_at.is_some());
+        if rows.len() >= n && allowed_all_closed {
+            return rows;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {n} settled network_connections rows");
+}
+
+/// The per-connection capability re-check catches a revoke **between**
+/// connections on the same sandbox: the first CONNECT is allowed and
+/// tunnels bytes, then the capability is revoked (the in-memory policy is
+/// left registered, so it is the re-check — not a registry mutation —
+/// that denies the next one), and the second CONNECT is denied. Both
+/// outcomes land in the queryable `network_connections` mirror (v1.0/3.8):
+/// one `allowed` row stamped closed with bytes, one terminal `denied` row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revocation_between_connections_denies_next_and_records_both() {
+    let h = build_harness().await;
+    let store_pid = std::process::id() as i32;
+    let sandbox_id = SandboxId(Uuid::new_v4());
+
+    let echo_port = spawn_echo_server().await;
+    let (user, session) = seed_user_session(&h.store).await;
+    let policy = one_dest_policy(echo_port);
+    let cap = h
+        .engine
+        .issue(
+            CapabilityGrant::NetworkPolicy(policy.clone()),
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            None,
+            "egress-test".into(),
+        )
+        .await
+        .unwrap();
+    seed_sandbox_row(&h.store, sandbox_id, user, session, cap.id).await;
+    h.attribution.register_pid(store_pid, sandbox_id).await;
+    h.proxy
+        .register_sandbox_policy(sandbox_id, policy, cap.id, session, None)
+        .await;
+    let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
+
+    // 1. First connection: allowed, round-trips a payload.
+    let (mut client, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(status.contains("200"), "expected 200, got: {status:?}");
+    let payload = b"before revocation";
+    client.write_all(payload).await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut echoed = Vec::new();
+    client.read_to_end(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, payload);
+
+    // 2. Revoke — the in-memory policy stays registered, so only the
+    //    per-connection re-check can catch this.
+    h.engine
+        .revoke(cap.id, "revoked between connections".into(), session)
+        .await
+        .unwrap();
+
+    // 3. Second connection: denied by the re-check.
+    let (_client2, status2) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert!(
+        status2.contains("403"),
+        "expected 403 after revoke, got: {status2:?}"
+    );
+
+    // 4. The queryable mirror reflects both decisions for this owner.
+    let rows = wait_for_settled_network_rows(&h.sandbox_store, user, 2).await;
+
+    let allowed = rows
+        .iter()
+        .find(|r| r.decision == "allowed")
+        .expect("an allowed row");
+    assert_eq!(allowed.sandbox_id, sandbox_id);
+    assert_eq!(allowed.destination_host, "localhost");
+    assert_eq!(allowed.destination_port, echo_port);
+    assert_eq!(allowed.protocol, "https");
+    assert!(allowed.reason.is_none());
+    assert!(allowed.ended_at.is_some(), "allowed row should be closed");
+    assert_eq!(allowed.bytes_uploaded, payload.len() as u64);
+    assert_eq!(allowed.bytes_downloaded, payload.len() as u64);
+
+    let denied = rows
+        .iter()
+        .find(|r| r.decision == "denied")
+        .expect("a denied row");
+    assert_eq!(denied.reason.as_deref(), Some("capability_revoked"));
+    assert!(
+        denied.ended_at.is_none(),
+        "a denied connection never opens, so it has no close"
+    );
+    assert_eq!(denied.bytes_uploaded, 0);
+    assert_eq!(denied.bytes_downloaded, 0);
 }

@@ -26,7 +26,7 @@ use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::registry::SandboxRegistry;
 use crate::sandbox::{Sandbox, SandboxKind};
 use crate::spec::{SandboxKindRequest, SandboxSpec};
-use crate::store::SandboxStore;
+use crate::store::{NetworkConnectionRow, SandboxStore};
 use async_trait::async_trait;
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
@@ -201,5 +201,17 @@ impl SandboxRegistry for SandboxRegistryImpl {
         // On Linux the vsock map is never populated (the Linux backend
         // attributes by PID), so this returns `None` there naturally.
         self.attribution.lookup_vsock(cid).await
+    }
+
+    async fn list_recent_network_events(
+        &self,
+        owner: UserId,
+        sandbox_filter: Option<SandboxId>,
+        after_event_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<NetworkConnectionRow>, SandboxError> {
+        self.store
+            .list_recent_network_events(owner, sandbox_filter, after_event_id, limit)
+            .await
     }
 }

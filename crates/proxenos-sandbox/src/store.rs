@@ -38,6 +38,43 @@ pub struct SandboxStore {
     pool: SqlitePool,
 }
 
+/// One `network_connections` row, decoded for the
+/// [`list_recent_network_events`](SandboxStore::list_recent_network_events)
+/// RPC (v1.0/3.8). The hash-chained audit log is the canonical record of
+/// each egress decision; this is the queryable mirror. Field order
+/// mirrors the table columns.
+#[derive(Debug, Clone)]
+pub struct NetworkConnectionRow {
+    /// The connection's `event_id` (UUIDv4), correlating this row with
+    /// its `network.connection_*` audit entries. Primary key.
+    pub event_id: String,
+    /// The originating sandbox.
+    pub sandbox_id: SandboxId,
+    /// The recipe the sandbox was launched from, if any (always `None`
+    /// in v1.0 — recipes land in phase-4).
+    pub recipe_id: Option<String>,
+    /// Destination host from the `CONNECT` line.
+    pub destination_host: String,
+    /// Destination port.
+    pub destination_port: u16,
+    /// Application protocol (`"https"` in v1.0 — CONNECT is HTTPS-only).
+    pub protocol: String,
+    /// `"allowed"` or `"denied"`.
+    pub decision: String,
+    /// The denial reason (an append-only `NETWORK_DENIAL_REASONS`
+    /// string) for denied rows; `None` for allowed rows.
+    pub reason: Option<String>,
+    /// Bytes the sandbox sent upstream (0 until close).
+    pub bytes_uploaded: u64,
+    /// Bytes returned to the sandbox (0 until close).
+    pub bytes_downloaded: u64,
+    /// When the decision was recorded (RFC 3339 with `Z`).
+    pub started_at: String,
+    /// When the connection closed (RFC 3339 with `Z`); `None` while the
+    /// connection is in-flight, and for denied rows (which never open).
+    pub ended_at: Option<String>,
+}
+
 impl SandboxStore {
     /// Wrap an already-opened pool. The pool comes from
     /// `proxenos_store::Store::open(state_dir).await?.pool().clone()`.
@@ -308,6 +345,164 @@ impl SandboxStore {
         .await?;
         Ok(())
     }
+
+    // -------------------------------------------------------------
+    // network_connections (v1.0/3.8)
+    // -------------------------------------------------------------
+
+    /// Record an egress decision (`decision` = `"allowed"` |
+    /// `"denied"`) at the moment the proxy makes it. `reason` is the
+    /// append-only denial reason for denials, `None` for allows.
+    /// `bytes_*` and `ended_at` stay at their schema defaults (0 / NULL)
+    /// until [`finish_network_connection`](Self::finish_network_connection)
+    /// stamps them at close — allowed connections only; a denied
+    /// connection never opens, so it has no close. The `decision` and
+    /// `started_at` columns are `NOT NULL`, so the row is born here at
+    /// the decision, not at the bare CONNECT attempt. Returns
+    /// [`SandboxError::Storage`] on an FK violation (the `sandboxes` row
+    /// must exist — it always does in production, written by create
+    /// before any egress connection).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn insert_network_connection(
+        &self,
+        event_id: &str,
+        sandbox_id: SandboxId,
+        recipe_id: Option<&str>,
+        destination_host: &str,
+        destination_port: u16,
+        protocol: &str,
+        decision: &str,
+        reason: Option<&str>,
+        started_at: OffsetDateTime,
+    ) -> Result<(), SandboxError> {
+        sqlx::query(
+            "INSERT INTO network_connections (\
+                id, sandbox_id, recipe_id, destination_host, destination_port, \
+                protocol, decision, reason, started_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(event_id)
+        .bind(sandbox_id.0.to_string())
+        .bind(recipe_id)
+        .bind(destination_host)
+        .bind(i64::from(destination_port))
+        .bind(protocol)
+        .bind(decision)
+        .bind(reason)
+        .bind(format_ts(started_at)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Stamp `ended_at` and the final byte counters on an allowed
+    /// connection's row at close. The `WHERE ended_at IS NULL` guard
+    /// makes a duplicate close a no-op (mirroring
+    /// [`mark_sandbox_terminated`](Self::mark_sandbox_terminated)); a
+    /// denied row — whose INSERT was terminal — matches zero rows,
+    /// harmlessly.
+    pub async fn finish_network_connection(
+        &self,
+        event_id: &str,
+        ended_at: OffsetDateTime,
+        bytes_uploaded: u64,
+        bytes_downloaded: u64,
+    ) -> Result<(), SandboxError> {
+        sqlx::query(
+            "UPDATE network_connections \
+             SET ended_at = ?, bytes_uploaded = ?, bytes_downloaded = ? \
+             WHERE id = ? AND ended_at IS NULL",
+        )
+        .bind(format_ts(ended_at)?)
+        .bind(bytes_uploaded as i64)
+        .bind(bytes_downloaded as i64)
+        .bind(event_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Page over `network_connections` for `owner`, newest-first
+    /// (v1.0/3.8). Owner-scoping is enforced by the JOIN to `sandboxes`
+    /// on `owner_user` — the connection table has no owner column, it
+    /// FKs the sandbox — so a caller never sees another user's events.
+    /// `sandbox_filter = Some(id)` restricts to one sandbox; `None`
+    /// returns all of the owner's. `after_event_id` pages forward from a
+    /// previously-returned row. `limit` caps the page (the dispatch
+    /// layer applies the server ceiling before calling).
+    ///
+    /// Ordering is the composite `(started_at DESC, id DESC)`:
+    /// `started_at` is not unique, so the UUID primary key breaks ties
+    /// into a total order and the cursor can neither skip nor repeat a
+    /// row at a page boundary. The cursor's `started_at` is resolved by
+    /// a correlated subquery, so a client cannot page off another
+    /// owner's `event_id`.
+    pub async fn list_recent_network_events(
+        &self,
+        owner: UserId,
+        sandbox_filter: Option<SandboxId>,
+        after_event_id: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<NetworkConnectionRow>, SandboxError> {
+        let owner = owner.0.to_string();
+        let sandbox = sandbox_filter.map(|s| s.0.to_string());
+        let rows = match after_event_id {
+            // Newest page (no cursor). Bind order: owner, sandbox,
+            // sandbox, limit.
+            None => {
+                sqlx::query(
+                    "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
+                            nc.destination_port, nc.protocol, nc.decision, nc.reason, \
+                            nc.bytes_uploaded, nc.bytes_downloaded, nc.started_at, nc.ended_at \
+                     FROM network_connections nc \
+                     JOIN sandboxes s ON s.id = nc.sandbox_id \
+                     WHERE s.owner_user = ? \
+                       AND (? IS NULL OR nc.sandbox_id = ?) \
+                     ORDER BY nc.started_at DESC, nc.id DESC \
+                     LIMIT ?",
+                )
+                .bind(owner.as_str())
+                .bind(sandbox.as_deref())
+                .bind(sandbox.as_deref())
+                .bind(i64::from(limit))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            // Page strictly after `after` in (started_at DESC, id DESC).
+            // Bind order: owner, sandbox, sandbox, after, after, after,
+            // limit.
+            Some(after) => {
+                sqlx::query(
+                    "SELECT nc.id, nc.sandbox_id, nc.recipe_id, nc.destination_host, \
+                            nc.destination_port, nc.protocol, nc.decision, nc.reason, \
+                            nc.bytes_uploaded, nc.bytes_downloaded, nc.started_at, nc.ended_at \
+                     FROM network_connections nc \
+                     JOIN sandboxes s ON s.id = nc.sandbox_id \
+                     WHERE s.owner_user = ? \
+                       AND (? IS NULL OR nc.sandbox_id = ?) \
+                       AND ( nc.started_at < \
+                                 (SELECT started_at FROM network_connections WHERE id = ?) \
+                          OR ( nc.started_at = \
+                                 (SELECT started_at FROM network_connections WHERE id = ?) \
+                               AND nc.id < ? ) ) \
+                     ORDER BY nc.started_at DESC, nc.id DESC \
+                     LIMIT ?",
+                )
+                .bind(owner.as_str())
+                .bind(sandbox.as_deref())
+                .bind(sandbox.as_deref())
+                .bind(after)
+                .bind(after)
+                .bind(after)
+                .bind(i64::from(limit))
+                .fetch_all(&self.pool)
+                .await?
+            }
+        };
+        rows.into_iter()
+            .map(row_to_network_connection_row)
+            .collect()
+    }
 }
 
 // =============================================================================
@@ -417,6 +612,47 @@ fn row_to_module_record(row: sqlx::sqlite::SqliteRow) -> Result<WasmModuleRecord
         )?),
         loaded_at: parse_ts(&row.try_get::<String, _>("loaded_at")?)?,
         unloaded_at: unloaded_at.map(|s| parse_ts(&s)).transpose()?,
+    })
+}
+
+fn row_to_network_connection_row(
+    row: sqlx::sqlite::SqliteRow,
+) -> Result<NetworkConnectionRow, SandboxError> {
+    // SQLite has no u16/u64 `TryGet`; bind the INTEGER columns as i64
+    // and narrow. `started_at`/`ended_at` pass through as the stored
+    // RFC3339 TEXT — the RPC echoes them verbatim, no re-parse needed.
+    let port: i64 = row.try_get("destination_port")?;
+    let destination_port = u16::try_from(port).map_err(|_| {
+        SandboxError::Backend(format!(
+            "network_connections.destination_port out of range: {port}"
+        ))
+    })?;
+    let uploaded: i64 = row.try_get("bytes_uploaded")?;
+    let downloaded: i64 = row.try_get("bytes_downloaded")?;
+    Ok(NetworkConnectionRow {
+        event_id: row.try_get("id")?,
+        sandbox_id: SandboxId(parse_uuid(
+            &row.try_get::<String, _>("sandbox_id")?,
+            "network_connections.sandbox_id",
+        )?),
+        recipe_id: row.try_get("recipe_id")?,
+        destination_host: row.try_get("destination_host")?,
+        destination_port,
+        protocol: row.try_get("protocol")?,
+        decision: row.try_get("decision")?,
+        reason: row.try_get("reason")?,
+        bytes_uploaded: u64::try_from(uploaded).map_err(|_| {
+            SandboxError::Backend(format!(
+                "network_connections.bytes_uploaded negative: {uploaded}"
+            ))
+        })?,
+        bytes_downloaded: u64::try_from(downloaded).map_err(|_| {
+            SandboxError::Backend(format!(
+                "network_connections.bytes_downloaded negative: {downloaded}"
+            ))
+        })?,
+        started_at: row.try_get("started_at")?,
+        ended_at: row.try_get("ended_at")?,
     })
 }
 

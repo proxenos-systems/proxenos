@@ -954,6 +954,19 @@ async fn live_dns_allow_list_egress_denies() -> Result<()> {
          and the policy gate denies); reasons seen: {reasons:?}"
     );
 
+    // v1.0/3.8: the denial is also mirrored into network_connections — a
+    // terminal `denied` row (no close) carrying the policy reason.
+    let conn_rows = network_connection_rows(store.pool(), &sandbox_id).await?;
+    assert!(
+        conn_rows.iter().any(|(decision, reason, _up, closed)| {
+            decision == "denied"
+                && reason.as_deref() == Some("destination_not_in_policy")
+                && !*closed
+        }),
+        "expected a denied network_connections row (destination_not_in_policy, no close); \
+         rows: {conn_rows:?}"
+    );
+
     store.close().await;
     Ok(())
 }
@@ -1099,6 +1112,18 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
     assert!(
         !disagreed,
         "in-policy CONNECT must not be denied with policy_disagrees_with_capability (3.7 flip)"
+    );
+
+    // v1.0/3.8: the same connection is mirrored into the queryable
+    // `network_connections` table — an `allowed` row stamped closed with
+    // bytes. Proves the real sandbox's egress reached the table, not just
+    // the audit log.
+    let conn_rows = network_connection_rows(store.pool(), &sandbox_id).await?;
+    assert!(
+        conn_rows
+            .iter()
+            .any(|(decision, _reason, up, closed)| decision == "allowed" && *up > 0 && *closed),
+        "expected an allowed+closed network_connections row with bytes; rows: {conn_rows:?}"
     );
 
     store.close().await;

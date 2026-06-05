@@ -17,6 +17,7 @@ use proxenos_capabilities::{CapabilityError, CapabilityGrant, CheckContext, Prot
 use proxenos_ipc::read_peer_info;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::SandboxId;
+use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpStream, UnixStream};
 use uuid::Uuid;
@@ -104,6 +105,12 @@ where
     };
 
     let event_id = Uuid::new_v4().to_string();
+    // Wall-clock birth of this connection, shared by the audit and the
+    // `network_connections` row. Captured here (not from the monotonic
+    // `Instant` below, which can't format to RFC3339) so the allow- and
+    // deny-paths — the latter returns before the `Instant` is taken —
+    // stamp one consistent `started_at`.
+    let started_wall = OffsetDateTime::now_utc();
 
     // 4. The connection has a recognizable target: record the attempt.
     emit_attempted(
@@ -125,8 +132,11 @@ where
             proxy,
             sandbox_id,
             &reg,
+            &target.host,
+            target.port,
             &event_id,
             "destination_not_in_policy",
+            started_wall,
         )
         .await;
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
@@ -151,13 +161,32 @@ where
         )
         .await
     {
-        emit_denied(proxy, sandbox_id, &reg, &event_id, denial_reason(&e)).await;
+        emit_denied(
+            proxy,
+            sandbox_id,
+            &reg,
+            &target.host,
+            target.port,
+            &event_id,
+            denial_reason(&e),
+            started_wall,
+        )
+        .await;
         let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
         return;
     }
 
     // 7. Allowed.
-    emit_allowed(proxy, sandbox_id, &reg, &event_id).await;
+    emit_allowed(
+        proxy,
+        sandbox_id,
+        &reg,
+        &target.host,
+        target.port,
+        &event_id,
+        started_wall,
+    )
+    .await;
 
     // 8. Open the outbound connection to the real destination.
     let started = Instant::now();
@@ -309,11 +338,15 @@ async fn emit_attempted(
     .await;
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn emit_allowed(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
+    host: &str,
+    port: u16,
     event_id: &str,
+    started_at: OffsetDateTime,
 ) {
     let payload = audit_proto::NetworkConnectionAllowedPayload {
         event_id: event_id.to_string(),
@@ -324,14 +357,22 @@ async fn emit_allowed(
         build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
     )
     .await;
+    insert_or_log(
+        proxy, event_id, sandbox_id, reg, host, port, "allowed", None, started_at,
+    )
+    .await;
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn emit_denied(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
+    host: &str,
+    port: u16,
     event_id: &str,
     reason: &str,
+    started_at: OffsetDateTime,
 ) {
     let payload = audit_proto::NetworkConnectionDeniedPayload {
         event_id: event_id.to_string(),
@@ -340,6 +381,18 @@ async fn emit_denied(
     append_or_log(
         proxy,
         build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
+    )
+    .await;
+    insert_or_log(
+        proxy,
+        event_id,
+        sandbox_id,
+        reg,
+        host,
+        port,
+        "denied",
+        Some(reason),
+        started_at,
     )
     .await;
 }
@@ -367,4 +420,76 @@ async fn emit_closed(
         build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
     )
     .await;
+    finish_or_log(
+        proxy,
+        event_id,
+        OffsetDateTime::now_utc(),
+        bytes_uploaded,
+        bytes_downloaded,
+    )
+    .await;
+}
+
+/// Write the `network_connections` row at the decision (allow/deny),
+/// failing **closed**: on a DB error we log loudly but complete the
+/// connection — mirroring [`append_or_log`]'s audit discipline. The
+/// queryable mirror is best-effort; the hash-chained audit log remains
+/// the canonical record. `protocol` is hard-coded `"https"` to match the
+/// audit payloads (v1.0 CONNECT is HTTPS-only).
+#[allow(clippy::too_many_arguments)]
+async fn insert_or_log(
+    proxy: &EgressProxy,
+    event_id: &str,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    host: &str,
+    port: u16,
+    decision: &str,
+    reason: Option<&str>,
+    started_at: OffsetDateTime,
+) {
+    if let Err(e) = proxy
+        .store
+        .insert_network_connection(
+            event_id,
+            sandbox_id,
+            reg.recipe_id.as_deref(),
+            host,
+            port,
+            "https",
+            decision,
+            reason,
+            started_at,
+        )
+        .await
+    {
+        tracing::error!(
+            error = %e,
+            event_id,
+            decision,
+            "network_connections insert FAILED; queryable record lost (audit chain unaffected)"
+        );
+    }
+}
+
+/// Stamp `ended_at` + final byte counters on an allowed connection's
+/// row at close, failing closed like [`insert_or_log`].
+async fn finish_or_log(
+    proxy: &EgressProxy,
+    event_id: &str,
+    ended_at: OffsetDateTime,
+    bytes_uploaded: u64,
+    bytes_downloaded: u64,
+) {
+    if let Err(e) = proxy
+        .store
+        .finish_network_connection(event_id, ended_at, bytes_uploaded, bytes_downloaded)
+        .await
+    {
+        tracing::error!(
+            error = %e,
+            event_id,
+            "network_connections finish FAILED; row left in-flight (audit chain unaffected)"
+        );
+    }
 }
