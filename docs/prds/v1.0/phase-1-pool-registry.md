@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-1 — Pool registry (single-machine)
 
-> **Status:** In progress — milestone 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec) shipped; the milestone-1.2 contract decisions are locked in [`phase-1-design-notes.md`](phase-1-design-notes.md). Milestones 1.3–1.7 remain.
+> **Status:** In progress — milestones 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec) and 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)) shipped. Milestones 1.3–1.7 remain.
 > **Priority:** v1.0 (hard prerequisite for v1.0/phase-2 oMLX adapter, which populates what this defines; the routing engine in phase-6 reads this contract)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for milestone 1.2, the schema/trait contract decisions)
 > **Sequencing:** Independent of v1.0/phase-3 (network policy) — per the v1.0 README, phases 1, 2, 3 are parallel after foundation close-out. Phase-1 lands before phase-2. Migration number is `0004` (`0003_network_policy.sql` shipped in v1.0/3.1).
@@ -529,23 +529,16 @@ message PoolEnablementChangedPayload { string pool_id = 1; bool enabled = 2; }
 
 Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 
-### Milestone 1.1 — `proxenos-pools` crate + types (2-3 days)
+### Milestone 1.1 — `proxenos-pools` crate + types (2-3 days) — **SHIPPED 2026-06-06** (PR #17 → `2daaddb`; encode/validate + error-taxonomy refinements in `2118780`)
 
 - Create the `proxenos-pools` crate; add to the workspace members and `[workspace.dependencies]`.
 - Define all types from §"Data model (Rust)". Mark enums `#[non_exhaustive]`.
 - `proto/pools.proto` with `BackendInstanceProto`, `PoolDescriptorProto`, `ModelFactsProto`, `ThroughputSampleProto`, and the enum protos. Codec (to/from prost) for the blob types, with round-trip unit tests (the proto3-default footguns: `memory_ceiling_bytes` `Option` ↔ `0`, enum `_UNSPECIFIED = 0` rejected on decode — mirror the `NetworkPolicy` precedent).
 - Acceptance gate: build, test, clippy `-D warnings`, doc.
 
-### Milestone 1.2 — Contract decisions (1 day; max reasoning)
+### Milestone 1.2 — Contract decisions (1 day; max reasoning) — **SHIPPED 2026-06-06** (decisions pulled forward into 1.1)
 
-Lock the few schema/trait details that are cheaper to decide than to migrate:
-
-1. **`serving_variant` NULL-uniqueness.** SQLite treats `NULL` as distinct in `UNIQUE`, so two "plain" pools for one model wouldn't collide. Decide: normalize plain to a sentinel string (`""` or `"plain"`) so the unique constraint bites. Recommended: sentinel.
-2. **`NodeId` storage** — bare string now, typed wrapper in Rust. Confirm the v1 single value and that nothing keys on it being `local` beyond construction.
-3. **`CrossNodeBackendView` — build it now or stub it?** It is unused in v1 (single node). Recommended: define the type (so the safe projection exists and the omission is compiler-enforced) but do not wire a projection path; v2 mesh wires it. This keeps stress-case-1's structural guarantee real without dead runtime code.
-4. **Read-surface gating.** Confirm all pool RPCs are `PoolManage`-gated (no owner-scoped fallback, because the registry is global). This differs from the sandbox/credential read pattern; the divergence is deliberate and documented.
-
-Output: a short `docs/prds/v1.0/phase-1-design-notes.md` (the phase-3 precedent) capturing these.
+**Resolved during 1.1 — see [`phase-1-design-notes.md`](phase-1-design-notes.md) §1–4 (Locked)**, the source of truth for these decisions and their rationale. In brief: (1) `serving_variant` is `Option<String>` (`None` = plain) with an `''` NOT NULL DB sentinel — not `'plain'`, which could be a real serving variant; (2) `NodeId` is a validated `String` newtype, single value `local` in v1, nothing branches on the value beyond construction; (3) `CrossNodeBackendView` is defined now (compiler-enforced `endpoint_url` omission), with no `From<BackendInstance>` projection path until v2 mesh; (4) all pool RPCs are `PoolManage`-gated with no owner-scoped fallback, so `Pool`/`BackendInstance` carry no owner field. (The design-notes also records decisions 5–7 — id placement, full-proto granularity, and the `BackendKind` 1–99 / 100+ tag convention — plus the PRD reconciliations found during 1.1.)
 
 ### Milestone 1.3 — `0004` migration + `SqlitePoolRegistry` (3-4 days)
 
