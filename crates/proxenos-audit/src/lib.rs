@@ -313,6 +313,34 @@ impl AuditPayload for proxenos_proto::audit::NetworkConnectionClosedPayload {
     const KIND: &'static str = "network.connection_closed";
 }
 
+impl AuditPayload for proxenos_proto::audit::BackendRegisteredPayload {
+    const KIND: &'static str = "backend.registered";
+}
+
+impl AuditPayload for proxenos_proto::audit::BackendRemovedPayload {
+    const KIND: &'static str = "backend.removed";
+}
+
+impl AuditPayload for proxenos_proto::audit::BackendReachabilityChangedPayload {
+    const KIND: &'static str = "backend.reachability_changed";
+}
+
+impl AuditPayload for proxenos_proto::audit::PoolDiscoveredPayload {
+    const KIND: &'static str = "pool.discovered";
+}
+
+impl AuditPayload for proxenos_proto::audit::PoolRemovedPayload {
+    const KIND: &'static str = "pool.removed";
+}
+
+impl AuditPayload for proxenos_proto::audit::PoolOverrideSetPayload {
+    const KIND: &'static str = "pool.override_set";
+}
+
+impl AuditPayload for proxenos_proto::audit::PoolEnablementChangedPayload {
+    const KIND: &'static str = "pool.enablement_changed";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -347,6 +375,13 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::NetworkConnectionAllowedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::NetworkConnectionDeniedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::NetworkConnectionClosedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::BackendRegisteredPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::BackendRemovedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::BackendReachabilityChangedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::PoolDiscoveredPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::PoolRemovedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::PoolOverrideSetPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::PoolEnablementChangedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for
@@ -366,6 +401,12 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     "destination_unreachable",
     "internal",
 ];
+
+/// Append-only reason-string set for
+/// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
+/// `proto/audit_events.proto`. Adding a reason here is permitted; renaming or
+/// removing one is forbidden by the audit-stability invariant.
+pub const POOL_REMOVAL_REASONS: &[&str] = &["backend_removed", "probe_unserved"];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via
 /// `prost::Message::encode_to_vec` and stamps the event kind from
@@ -423,6 +464,23 @@ mod tests {
                 proxenos_proto::audit::NetworkConnectionDeniedPayload::decode(bytes.as_slice())
                     .expect("decode network.connection_denied payload");
             assert_eq!(decoded.denial_reason, *reason);
+        }
+    }
+
+    #[test]
+    fn pool_removal_reason_strings_round_trip() {
+        use prost::Message;
+        // Tripwire against silent renames of the append-only POOL_REMOVAL_REASONS
+        // discriminants (mirrors network_denial_reason_strings_round_trip).
+        for reason in POOL_REMOVAL_REASONS {
+            let payload = proxenos_proto::audit::PoolRemovedPayload {
+                pool_id: "00000000-0000-0000-0000-000000000000".to_string(),
+                reason: (*reason).to_string(),
+            };
+            let bytes = payload.encode_to_vec();
+            let decoded = proxenos_proto::audit::PoolRemovedPayload::decode(bytes.as_slice())
+                .expect("decode pool.removed payload");
+            assert_eq!(decoded.reason, *reason);
         }
     }
 

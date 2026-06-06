@@ -2355,10 +2355,17 @@ dependencies = [
 name = "proxenos-pools"
 version = "0.0.4"
 dependencies = [
+ "async-trait",
  "prost",
+ "proxenos-audit",
  "proxenos-proto",
+ "proxenos-store",
  "proxenos-types",
+ "sqlx",
+ "tempfile",
  "thiserror 2.0.18",
+ "time",
+ "tokio",
  "uuid",
 ]
 

@@ -1,0 +1,637 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Integration tests for [`SqlitePoolRegistry`] over a tempdir-backed
+//! [`proxenos_store::Store`] (migration `0004`) composed with a real
+//! [`SqliteAuditLog`]. No daemon, IPC, or probe — the registry is exercised by
+//! calling its methods directly, exactly how the phase-2 probe and 1.5 dispatch
+//! will drive it.
+
+use prost::Message;
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
+use proxenos_pools::{
+    Acceleration, BackendConfig, BackendInstanceId, BackendKind, BackendManagement, BatchBehavior,
+    CapabilityClass, ConcurrencyProfile, CostVector, Modality, ModelFacts, NodeId, PagingPolicy,
+    PoolError, PoolFilter, PoolId, PoolRegistry, ProbedPool, Reachability, Residency,
+    SovereigntyClass, SqlitePoolRegistry, ThroughputSample, TrustClassIsolation,
+};
+use proxenos_proto::audit as audit_proto;
+use proxenos_store::Store;
+use proxenos_types::SessionId;
+use std::sync::Arc;
+use tempfile::TempDir;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+// =============================================================================
+// Fixtures
+// =============================================================================
+
+async fn open_registry() -> (
+    TempDir,
+    Store,
+    Arc<dyn AuditLog>,
+    SqlitePoolRegistry,
+    SessionId,
+) {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    // Operator-attributed audit events carry a session id, and
+    // `audit_entries.actor_session` has an FK to `sessions(id)` — so seed a real
+    // session (production passes an authenticated one through the kernel).
+    let actor = seed_session(store.pool()).await;
+    let registry = SqlitePoolRegistry::new(store.pool().clone(), audit.clone());
+    (tmp, store, audit, registry, actor)
+}
+
+async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let user_id = Uuid::new_v4();
+    let auth_id = Uuid::new_v4();
+    let session_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, ?, ?, 'active', ?, ?)",
+    )
+    .bind(user_id.to_string())
+    .bind(format!("user-{}", &user_id.to_string()[..8]))
+    .bind("Pool Fixture")
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?, ?, 'local_os', ?, ?)",
+    )
+    .bind(auth_id.to_string())
+    .bind(user_id.to_string())
+    .bind(format!("{{\"uid_or_sid\":\"{auth_id}\"}}"))
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+            client_host, opened_at, expires_at) \
+         VALUES (?, ?, ?, 'pool-fixture', '0.0.0', 'localhost', ?, ?)",
+    )
+    .bind(session_id.to_string())
+    .bind(user_id.to_string())
+    .bind(auth_id.to_string())
+    .bind(&now)
+    .bind(&later)
+    .execute(pool)
+    .await
+    .unwrap();
+    SessionId(session_id)
+}
+
+fn sample_config(node: &str) -> BackendConfig {
+    BackendConfig {
+        node: NodeId::new(node).unwrap(),
+        kind: BackendKind::Mlx,
+        paging_policy: PagingPolicy::DemandPaged,
+        endpoint_url: "http://127.0.0.1:8080/v1".to_string(),
+        memory_ceiling_bytes: Some(96 << 30),
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::SerializesWithQueue { depth: 8 },
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+    }
+}
+
+fn sample_probe(
+    backend: BackendInstanceId,
+    model: &str,
+    serving: Option<&str>,
+    residency: Residency,
+) -> ProbedPool {
+    ProbedPool {
+        backend_instance: backend,
+        model_variant_id: model.to_string(),
+        serving_variant: serving.map(str::to_string),
+        model_facts: ModelFacts {
+            total_params: Some(120_000_000_000),
+            active_params: None,
+            context_window: Some(131_072),
+            modality: vec![Modality::Text],
+            quantization: Some("mxfp4".to_string()),
+            mtp_capable: false,
+            family: Some("gpt-oss".to_string()),
+        },
+        acceleration: Acceleration {
+            mtp_active: false,
+            draft_model: None,
+        },
+        cost_vector: CostVector {
+            input_usd_per_mtok: 0.0,
+            output_usd_per_mtok: 0.0,
+            free_tier_quota_tok: None,
+        },
+        residency,
+        effective_throughput: None,
+    }
+}
+
+async fn event_kinds(audit: &Arc<dyn AuditLog>) -> Vec<String> {
+    audit
+        .query(AuditQuery::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.event_kind)
+        .collect()
+}
+
+async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
+    audit
+        .query(AuditQuery {
+            event_kind: Some(kind.to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .len()
+}
+
+// =============================================================================
+// Management round-trips
+// =============================================================================
+
+#[tokio::test]
+async fn register_then_get_round_trips_and_emits() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let id = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+
+    let b = reg
+        .get_backend(&id)
+        .await
+        .unwrap()
+        .expect("backend present");
+    assert_eq!(b.id, id);
+    assert_eq!(b.node.as_str(), "local");
+    assert_eq!(b.kind, BackendKind::Mlx);
+    assert_eq!(b.endpoint_url, "http://127.0.0.1:8080/v1");
+    assert_eq!(b.memory_ceiling_bytes, Some(96 << 30));
+    // The probe fills these; registration leaves them unset.
+    assert_eq!(b.reachability, Reachability::Unreachable);
+    assert_eq!(b.last_probed_at, None);
+
+    assert_eq!(count_kind(&audit, "backend.registered").await, 1);
+}
+
+#[tokio::test]
+async fn upsert_inserts_then_updates_preserving_enabled() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+
+    // First sight -> insert -> pool.discovered.
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(
+            backend,
+            "gpt-oss-120b",
+            None,
+            Residency::Resident,
+        ))
+        .await
+        .unwrap();
+    assert!(reg.get_pool(&pid).await.unwrap().unwrap().enabled);
+
+    // Operator disables it.
+    reg.set_pool_enablement(&pid, false, actor).await.unwrap();
+
+    // Second sight of the same (backend, model, plain) -> update, NOT a new
+    // pool; the operator `enabled = false` is preserved across the probe.
+    let pid2 = reg
+        .upsert_pool_from_probe(sample_probe(
+            backend,
+            "gpt-oss-120b",
+            None,
+            Residency::Evictable,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pid, pid2, "same tuple upserts the same pool");
+    let p = reg.get_pool(&pid).await.unwrap().unwrap();
+    assert!(
+        !p.enabled,
+        "operator enabled flag survived the probe update"
+    );
+    assert_eq!(
+        p.residency,
+        Residency::Evictable,
+        "probe refreshed residency"
+    );
+
+    // pool.discovered fired exactly once (insert only).
+    assert_eq!(count_kind(&audit, "pool.discovered").await, 1);
+}
+
+#[tokio::test]
+async fn reachability_emits_only_on_transition() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+
+    // Unreachable -> Reachable: a transition.
+    reg.set_backend_reachability(&backend, Reachability::Reachable)
+        .await
+        .unwrap();
+    // Reachable -> Reachable: a no-op, emits nothing.
+    reg.set_backend_reachability(&backend, Reachability::Reachable)
+        .await
+        .unwrap();
+
+    assert_eq!(count_kind(&audit, "backend.reachability_changed").await, 1);
+    assert_eq!(
+        reg.get_backend(&backend)
+            .await
+            .unwrap()
+            .unwrap()
+            .reachability,
+        Reachability::Reachable
+    );
+}
+
+#[tokio::test]
+async fn advisory_writes_are_silent_and_keep_blob_and_column_in_sync() {
+    let (_tmp, store, audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(backend, "m", None, Residency::Resident))
+        .await
+        .unwrap();
+    let before = event_kinds(&audit).await.len();
+
+    reg.set_pool_residency(&pid, Residency::PagedOut)
+        .await
+        .unwrap();
+    reg.record_pool_throughput(
+        &pid,
+        ThroughputSample {
+            tok_per_s: 42.0,
+            measured_at_concurrency: 1,
+        },
+    )
+    .await
+    .unwrap();
+
+    // Advisory writes emit nothing.
+    assert_eq!(event_kinds(&audit).await.len(), before);
+
+    // The blob reflects both writes...
+    let p = reg.get_pool(&pid).await.unwrap().unwrap();
+    assert_eq!(p.residency, Residency::PagedOut);
+    assert_eq!(p.effective_throughput.unwrap().tok_per_s, 42.0);
+
+    // ...and the denormalized residency column agrees with the blob.
+    let (col,): (String,) = sqlx::query_as("SELECT residency FROM pools WHERE id = ?")
+        .bind(pid.to_string())
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(col, "paged_out");
+}
+
+// =============================================================================
+// Read surface
+// =============================================================================
+
+#[tokio::test]
+async fn list_routable_filters_disabled_unreachable_and_honors_filter() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+
+    // A reachable backend on `local`, and an unreachable one on `other`.
+    let live = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    reg.set_backend_reachability(&live, Reachability::Reachable)
+        .await
+        .unwrap();
+    let dead = reg
+        .register_backend(sample_config("other"), actor)
+        .await
+        .unwrap();
+    // `dead` stays Unreachable.
+
+    // On the live backend: an enabled resident pool, an enabled paged_out pool,
+    // and a disabled pool.
+    let resident = reg
+        .upsert_pool_from_probe(sample_probe(live, "resident", None, Residency::Resident))
+        .await
+        .unwrap();
+    let paged = reg
+        .upsert_pool_from_probe(sample_probe(live, "paged", None, Residency::PagedOut))
+        .await
+        .unwrap();
+    let disabled = reg
+        .upsert_pool_from_probe(sample_probe(live, "disabled", None, Residency::Resident))
+        .await
+        .unwrap();
+    reg.set_pool_enablement(&disabled, false, actor)
+        .await
+        .unwrap();
+
+    // On the dead backend: an enabled resident pool (excluded — unreachable).
+    reg.upsert_pool_from_probe(sample_probe(dead, "orphan", None, Residency::Resident))
+        .await
+        .unwrap();
+
+    let routable: Vec<PoolId> = reg
+        .list_routable_pools(PoolFilter::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(routable.contains(&resident));
+    assert!(routable.contains(&paged), "paged_out is still routable");
+    assert!(!routable.contains(&disabled), "disabled excluded");
+    assert_eq!(
+        routable.len(),
+        2,
+        "the unreachable-backend pool is excluded"
+    );
+
+    // Model filter narrows to one.
+    let only_resident = reg
+        .list_routable_pools(PoolFilter {
+            model_variant_id: Some("resident".to_string()),
+            node: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(only_resident.len(), 1);
+    assert_eq!(only_resident[0].id, resident);
+
+    // Node filter on `other` yields nothing routable (that backend is down).
+    let on_other = reg
+        .list_routable_pools(PoolFilter {
+            model_variant_id: None,
+            node: Some(NodeId::new("other").unwrap()),
+        })
+        .await
+        .unwrap();
+    assert!(on_other.is_empty());
+}
+
+// =============================================================================
+// Removal + cascade
+// =============================================================================
+
+#[tokio::test]
+async fn remove_backend_cascades_and_emits_one_event() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let p1 = reg
+        .upsert_pool_from_probe(sample_probe(backend, "a", None, Residency::Resident))
+        .await
+        .unwrap();
+    let p2 = reg
+        .upsert_pool_from_probe(sample_probe(backend, "b", None, Residency::Resident))
+        .await
+        .unwrap();
+
+    reg.remove_backend(&backend, actor).await.unwrap();
+
+    // Backend and both pools are gone (FK cascade).
+    assert!(reg.get_backend(&backend).await.unwrap().is_none());
+    assert!(reg.get_pool(&p1).await.unwrap().is_none());
+    assert!(reg.get_pool(&p2).await.unwrap().is_none());
+
+    // Exactly one backend.removed, carrying the cascaded-pool count.
+    let removed = audit
+        .query(AuditQuery {
+            event_kind: Some("backend.removed".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+    let payload =
+        audit_proto::BackendRemovedPayload::decode(removed[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.pools_removed, 2);
+    // No per-pool pool.removed for the cascade.
+    assert_eq!(count_kind(&audit, "pool.removed").await, 0);
+}
+
+#[tokio::test]
+async fn remove_pool_emits_probe_unserved() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(backend, "m", None, Residency::Resident))
+        .await
+        .unwrap();
+
+    reg.remove_pool(&pid).await.unwrap();
+    assert!(reg.get_pool(&pid).await.unwrap().is_none());
+
+    let removed = audit
+        .query(AuditQuery {
+            event_kind: Some("pool.removed".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+    let payload = audit_proto::PoolRemovedPayload::decode(removed[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.reason, "probe_unserved");
+}
+
+// =============================================================================
+// Class overrides
+// =============================================================================
+
+#[tokio::test]
+async fn class_override_upsert_clear_and_get() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+
+    assert_eq!(reg.get_class_override("gpt-oss-120b").await.unwrap(), None);
+
+    reg.set_class_override("gpt-oss-120b", Some(CapabilityClass::Large), actor)
+        .await
+        .unwrap();
+    assert_eq!(
+        reg.get_class_override("gpt-oss-120b").await.unwrap(),
+        Some(CapabilityClass::Large)
+    );
+
+    // Upsert to a new value.
+    reg.set_class_override("gpt-oss-120b", Some(CapabilityClass::Frontier), actor)
+        .await
+        .unwrap();
+    assert_eq!(
+        reg.get_class_override("gpt-oss-120b").await.unwrap(),
+        Some(CapabilityClass::Frontier)
+    );
+
+    // Clear.
+    reg.set_class_override("gpt-oss-120b", None, actor)
+        .await
+        .unwrap();
+    assert_eq!(reg.get_class_override("gpt-oss-120b").await.unwrap(), None);
+
+    // Three pool.override_set events; the last carries an empty value (cleared).
+    let events = audit
+        .query(AuditQuery {
+            event_kind: Some("pool.override_set".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 3);
+    let first = audit_proto::PoolOverrideSetPayload::decode(events[0].payload.as_slice()).unwrap();
+    assert_eq!(first.override_kind, "class");
+    assert_eq!(first.value, "large");
+    let last = audit_proto::PoolOverrideSetPayload::decode(events[2].payload.as_slice()).unwrap();
+    assert_eq!(last.value, "");
+}
+
+// =============================================================================
+// Error paths
+// =============================================================================
+
+#[tokio::test]
+async fn missing_rows_yield_none_or_not_found() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let no_backend = BackendInstanceId(Uuid::new_v4());
+    let no_pool = PoolId(Uuid::new_v4());
+
+    // Gets return Ok(None).
+    assert!(reg.get_backend(&no_backend).await.unwrap().is_none());
+    assert!(reg.get_pool(&no_pool).await.unwrap().is_none());
+
+    // Mutations of a missing row are NotFound.
+    assert!(matches!(
+        reg.set_backend_reachability(&no_backend, Reachability::Reachable)
+            .await,
+        Err(PoolError::NotFound(_))
+    ));
+    assert!(matches!(
+        reg.set_pool_residency(&no_pool, Residency::PagedOut).await,
+        Err(PoolError::NotFound(_))
+    ));
+    assert!(matches!(
+        reg.remove_pool(&no_pool).await,
+        Err(PoolError::NotFound(_))
+    ));
+    assert!(matches!(
+        reg.remove_backend(&no_backend, actor).await,
+        Err(PoolError::NotFound(_))
+    ));
+    // A probe for a non-existent backend is NotFound.
+    assert!(matches!(
+        reg.upsert_pool_from_probe(sample_probe(no_backend, "m", None, Residency::Resident))
+            .await,
+        Err(PoolError::NotFound(_))
+    ));
+}
+
+// =============================================================================
+// Migration-level constraint (the '' serving-variant sentinel + UNIQUE)
+// =============================================================================
+
+#[tokio::test]
+async fn unique_serving_variant_sentinel_bites() {
+    let (_tmp, store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+
+    // Raw-insert two "plain" pools (serving_variant = '') for the same
+    // (backend, model). The '' sentinel (NOT NULL) makes them collide on the
+    // UNIQUE; a NULL sentinel would not (SQLite treats NULLs as distinct).
+    let insert = |id: String| {
+        sqlx::query(
+            "INSERT INTO pools \
+                (id, backend_instance_id, node_id, model_variant_id, serving_variant, \
+                 residency, enabled, descriptor_blob, created_at, updated_at) \
+             VALUES (?, ?, 'local', 'm', '', 'resident', 1, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(backend.to_string())
+        .bind(vec![1u8])
+        .bind(now.clone())
+        .bind(now.clone())
+        .execute(store.pool())
+    };
+    insert(Uuid::new_v4().to_string()).await.unwrap();
+    let second = insert(Uuid::new_v4().to_string()).await;
+    assert!(
+        second.is_err(),
+        "the '' sentinel makes the UNIQUE constraint bite"
+    );
+}
+
+// =============================================================================
+// Audit chain
+// =============================================================================
+
+#[tokio::test]
+async fn audit_chain_stays_valid_and_records_kinds_in_order() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(backend, "m", None, Residency::Resident))
+        .await
+        .unwrap();
+    reg.set_pool_enablement(&pid, false, actor).await.unwrap();
+    reg.set_backend_reachability(&backend, Reachability::Reachable)
+        .await
+        .unwrap();
+
+    // The log opens with a `genesis` entry (sequence 0); the registry's events
+    // follow in emission order.
+    let kinds: Vec<String> = event_kinds(&audit)
+        .await
+        .into_iter()
+        .filter(|k| k != "genesis")
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "backend.registered",
+            "pool.discovered",
+            "pool.enablement_changed",
+            "backend.reachability_changed",
+        ]
+    );
+
+    let verification = audit.verify_chain(false).await.unwrap();
+    assert!(verification.valid);
+    assert_eq!(verification.first_invalid_sequence, None);
+}

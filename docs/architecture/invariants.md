@@ -49,8 +49,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   and vice versa.** In `proto/audit_events.proto` ↔ `proxenos-audit`. The test
   `proto_audited_markers_match_registered_kinds` enforces it. The registered total
   grew 9 (Phase 1+2) → 16 (Phase 3, +`credential.*`/`handle.*`) → 25 (Phase 4,
-  +9 `sandbox.*`) → **29** (+4 `network.*` from the network-policy work). New kinds
-  extend the registry; they never rename or renumber.
+  +9 `sandbox.*`) → **29** (+4 `network.*` from the network-policy work) → **36** (+7
+  `backend.*`/`pool.*` from the v1.0/phase-1 pool registry). New kinds extend the
+  registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,
@@ -514,6 +515,19 @@ See also `docs/architecture/sandboxing.md`,
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
   tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
   above. The full subsystem treatment is `docs/architecture/network-policy.md`.
+- **The seven `backend.*` / `pool.*` audit kinds and their discriminant strings are
+  append-only.** The kinds are `backend.{registered,removed,reachability_changed}` and
+  `pool.{discovered,removed,override_set,enablement_changed}` (`proxenos-audit/src/lib.rs`,
+  v1.0/phase-1 pool registry). Operator-driven kinds carry the acting session; probe-driven
+  kinds (`pool.discovered`, `backend.reachability_changed`, probe-initiated `pool.removed`)
+  are system-attributed — no session, since pools are ownerless infrastructure.
+  `backend.reachability_changed` is emitted only on an actual transition; advisory
+  residency / throughput updates are deliberately NOT audited. The discriminant strings
+  (`backend_kind_str`, `paging_policy_str`, `reachability_str`, `residency_str`,
+  `capability_class_str` in `proxenos-pools`, plus the `POOL_REMOVAL_REASONS` set
+  `backend_removed` / `probe_unserved` in `proxenos-audit`) are append-only;
+  `pool_removal_reason_strings_round_trip` is the tripwire. These seven are the
+  pool-registry slice of the audit-kind total counted above.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.

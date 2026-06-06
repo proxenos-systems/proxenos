@@ -400,7 +400,7 @@ Request/response message bodies mirror the management-surface trait methods. The
 
 ### Audit kinds
 
-Eight new kinds (29 → 37). Phase-1 *registers* all eight (they are append-only; the `// AUDITED` proto markers and `REGISTERED_AUDIT_KINDS` must exist) and *emits* the operator-driven ones; the probe-driven ones (`backend.reachability_changed`, `pool.discovered`, `pool.removed`) are emitted starting in phase-2 — same as `0003` registering network kinds ahead of emission.
+Seven new kinds (29 → 36). Phase-1 *registers* all seven (they are append-only; the `// AUDITED` proto markers and `REGISTERED_AUDIT_KINDS` must exist) and *emits* the operator-driven ones; the probe-driven ones (`backend.reachability_changed`, `pool.discovered`, `pool.removed`) have their emission code in 1.3 too but only *fire* once the phase-2 probe drives the methods — same as `0003` registering network kinds ahead of emission. (As built, registration landed in 1.3, not the IPC milestone — the `docs_cite_current_audit_kind_count` guard forces the count bump the moment the kinds register.)
 
 | Kind | Emitted by | Trigger |
 |---|---|---|
@@ -563,7 +563,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 - `proto/ipc.proto`: the eight RPC request/response pairs at tags 70–77, referencing `proto/pools.proto` messages.
 - `proxenos_kernel::Kernel.pool_registry: Option<Arc<dyn PoolRegistry>>`; wire in `Kernel::new`.
 - Dispatch handlers in `proxenos-kernel/src/dispatch.rs` following the `handle_sandbox_*` template; each gates via `check_supplied_capability(..., &CapabilityGrant::PoolManage, "…")`, then calls the management surface, then maps errors to wire. An `UNAVAILABLE` arm for when `pool_registry` is `None` (mirrors the `sandbox_registry` guard).
-- Register the eight audit kinds in `proxenos-audit` (`const KIND`, `REGISTERED_AUDIT_KINDS`, `// AUDITED` proto markers); the proto-marker-vs-array test passes at 37 kinds.
+- The seven audit kinds are already registered in `proxenos-audit` (`const KIND`, `REGISTERED_AUDIT_KINDS`, `// AUDITED` proto markers) as of 1.3; the proto-marker-vs-array test passes at 36 kinds.
 - Acceptance gate.
 
 ### Milestone 1.6 — `proxenos-test-client` subcommands (1-2 days)
@@ -579,7 +579,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 - Land **`docs/future/0014-pool-observability-and-orchestrated-multiplexing.md`** and add its row to `docs/future/README.md`'s index.
 - Add a `docs/architecture/pool-registry.md` subsystem deep-dive (the network-policy precedent).
 - Update `docs/prds/v1.0/README.md` to mark phase-1's status and point at this PRD.
-- Update `CLAUDE.md`: the status snapshot (phase-1 shipped; audit kinds 29→37; the `proxenos-pools` crate; workspace version bump to `0.1.0` if this is where the minor lands — confirm against phase-2 sequencing, since phase-2 is "the first real product feature" and may be the more natural `0.1.0` marker), and the relevant normative invariants (the liveness-is-advisory contract; the three-orthogonal-axes rule; `endpoint_url` never crosses nodes; class-override conservatism).
+- Update `CLAUDE.md`: the status snapshot (phase-1 shipped; audit kinds 29→36 (the count was bumped in 1.3); the `proxenos-pools` crate; workspace version bump to `0.1.0` if this is where the minor lands — confirm against phase-2 sequencing, since phase-2 is "the first real product feature" and may be the more natural `0.1.0` marker), and the relevant normative invariants (the liveness-is-advisory contract; the three-orthogonal-axes rule; `endpoint_url` never crosses nodes; class-override conservatism).
 - Acceptance gate.
 
 ## Normative invariants (what reviewers must protect)
@@ -611,7 +611,7 @@ These land in `docs/architecture/invariants.md` (and the CLAUDE.md checklist poi
 1. `proxenos-pools` crate exists with the full type set and codec.
 2. `0004_pool_registry.sql` lands the three-table schema; `SqlitePoolRegistry` implements all three method groups; the write surface is exercised by tests (no backend needed).
 3. `PoolManage` grant at proto tag 23, in the enum, discriminant, codec, `Attenuable`, and a seeded `owner` template; **the prover differential test passes with `PoolManage` in its enumeration.**
-4. Eight audit kinds registered (29→37); the proto-marker test passes; operator-driven kinds emit; residency transitions do not.
+4. Seven audit kinds registered (29→36); the proto-marker test passes; operator-driven kinds emit; residency transitions do not.
 5. Pool/backend RPCs at tags 70–77, all `PoolManage`-gated, dispatched with the `UNAVAILABLE`-when-absent arm; `pool_registry` wired into the kernel.
 6. `proxenos-test-client backend` and `pool` subcommands work end-to-end.
 7. Amendment 07 landed and indexed in `principles.md`; `future/0014` landed and indexed; `docs/architecture/pool-registry.md` exists; `CLAUDE.md` and `invariants.md` updated.

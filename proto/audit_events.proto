@@ -286,3 +286,83 @@ message NetworkConnectionClosedPayload {
   uint64 duration_ms = 4;
   bool clean_close = 5;
 }
+
+// === Pool registry (v1.0/phase-1) ===
+//
+// Seven kinds covering operator and probe writes to the pool registry
+// (backend_instances + pools + model_class_overrides). Operator-driven kinds
+// (backend.registered/removed, pool.enablement_changed, pool.override_set)
+// carry the acting session on the AuditEvent; probe-driven kinds
+// (pool.discovered, backend.reachability_changed, and pool.removed when the
+// probe initiates it) are system-attributed — no session, since pools are
+// ownerless infrastructure. Advisory residency / throughput updates are
+// deliberately NOT audited (high-frequency point-in-time hints; the parallel
+// of network-policy's "residency transitions are not audited").
+
+// AUDITED: kind = "backend.registered"
+// Emitted when an operator registers a backend instance. backend_kind and
+// paging_policy are recorded as a self-contained forensic snapshot
+// (recoverable after the row is removed); their discriminant strings are the
+// append-only values in proxenos-pools (backend_kind_str / paging_policy_str).
+message BackendRegisteredPayload {
+  string backend_id = 1;
+  string node_id = 2;
+  string backend_kind = 3;               // 'mlx'|'lemonade'|'vllm'|'openai_compatible'|'anthropic'|'openai'|'google'
+  string paging_policy = 4;              // 'pinned'|'demand_paged'|'fronted'
+}
+
+// AUDITED: kind = "backend.removed"
+// Emitted when an operator removes a backend instance. The cascaded pool
+// removals are summarized by pools_removed — one backend.removed, not N
+// pool.removed.
+message BackendRemovedPayload {
+  string backend_id = 1;
+  uint32 pools_removed = 2;
+}
+
+// AUDITED: kind = "backend.reachability_changed"
+// Emitted by the probe path ONLY when reachability actually transitions; a
+// probe confirming still-reachable emits nothing, keeping the hash chain free
+// of advisory churn. from_state / to_state are reachability_str discriminants.
+message BackendReachabilityChangedPayload {
+  string backend_id = 1;
+  string from_state = 2;                  // 'reachable'|'unreachable'
+  string to_state = 3;
+}
+
+// AUDITED: kind = "pool.discovered"
+// Emitted by upsert_pool_from_probe on INSERT only (first sight of a
+// (backend, model, serving_variant) tuple); a probe update of an existing pool
+// does not re-emit.
+message PoolDiscoveredPayload {
+  string pool_id = 1;
+  string backend_id = 2;
+  string model_variant_id = 3;
+}
+
+// AUDITED: kind = "pool.removed"
+// Emitted when a pool is removed. The reason discriminant strings are the
+// append-only set in proxenos-audit::POOL_REMOVAL_REASONS:
+//   backend_removed   (cascade from backend.removed)
+//   probe_unserved    (the probe no longer sees this model on the backend)
+message PoolRemovedPayload {
+  string pool_id = 1;
+  string reason = 2;
+}
+
+// AUDITED: kind = "pool.override_set"
+// Emitted when an operator sets or clears a model's capability-class override.
+// Keyed by model_variant_id (the override follows the model, not a pool).
+message PoolOverrideSetPayload {
+  string model_variant_id = 1;
+  string override_kind = 2;              // 'class' in v1
+  string value = 3;                      // capability_class discriminant ('small'|'mid'|'large'|'frontier'), or empty when cleared
+}
+
+// AUDITED: kind = "pool.enablement_changed"
+// Emitted when an operator enables/disables a pool (the third orthogonal axis;
+// a disabled pool is excluded from routing regardless of residency).
+message PoolEnablementChangedPayload {
+  string pool_id = 1;
+  bool enabled = 2;
+}
