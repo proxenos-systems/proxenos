@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Pool-registry domain types and their prost codec (v1.0/phase-1).
+//!
+//! This crate defines the durable descriptor types the inference pipeline
+//! routes over — backend instances, pools, and their sub-descriptors — plus
+//! the codec that round-trips them through the `proxenos.pools.v1` proto
+//! encoding. The design basis is Architecture Amendment 07 (paging policy and
+//! model residency).
+//!
+//! Milestone 1.1 ships the types + proto + codec only; the `PoolRegistry`
+//! trait, the `0004` migration, the `PoolManage` capability, and the
+//! management surface arrive in later milestones.
+
+#![deny(missing_docs)]
+
+pub mod codec;
+pub mod error;
+pub mod types;
+
+pub use error::PoolError;
+pub use types::{
+    Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior, CapabilityClass,
+    ConcurrencyProfile, CostVector, CrossNodeBackendView, Modality, ModelFacts, PagingPolicy, Pool,
+    Reachability, Residency, SovereigntyClass, ThroughputSample, TrustClassIsolation,
+};
+// Re-export the id newtypes so downstream crates import them from one place.
+pub use proxenos_types::{BackendInstanceId, NodeId, PoolId};

@@ -52,3 +52,12 @@ pub mod sandbox {
 pub mod sandbox_control {
     include!(concat!(env!("OUT_DIR"), "/proxenos.sandbox_control.v1.rs"));
 }
+
+/// Pool-registry descriptor types (v1.0/phase-1). `BackendInstanceProto`
+/// and `PoolProto` are the stable storage/wire encodings of the Rust
+/// `proxenos_pools` domain types; the `proxenos-pools` codec converts to
+/// and from them. See `proto/pools.proto`.
+#[allow(missing_docs)]
+pub mod pools {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.pools.v1.rs"));
+}

@@ -1,0 +1,665 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Pool-registry domain types (v1.0/phase-1; design basis Amendment 07).
+//!
+//! The model layers as node → backend instance → pool. A [`BackendInstance`]
+//! is operator-configured and owns the facts shared across every model it
+//! serves (paging policy, memory ceiling, concurrency, reachability,
+//! endpoint); a [`Pool`] is probe-derived and owns one model-variant's
+//! per-model state (residency, throughput, model facts).
+//!
+//! **Liveness is advisory.** `reachability`, `residency`,
+//! `effective_throughput`, and `last_probed_at` are point-in-time hints
+//! written by a coarse probe, never authoritative ground truth — routing must
+//! treat an expected-resident-but-cold pool as a latency miss, not an error.
+//!
+//! **Validation and the codec.** Fields are public; the codec-safety
+//! invariants live in each type's `validate(&self)` method, which the codec
+//! runs on decode. The invariants reject inputs that would not round-trip
+//! through the proto encoding: `Some(0)` for a numeric `Option` (proto3 `0` is
+//! the `None` sentinel) and `Some("")`/whitespace for a string `Option`
+//! (proto3 `""` is the `None` sentinel). Construct a value, then call
+//! `validate` (or let the codec do it on decode).
+
+use crate::error::PoolError;
+use proxenos_types::{BackendInstanceId, NodeId, PoolId};
+
+// =============================================================================
+// Enums
+// =============================================================================
+
+/// How a backend manages the set of models it can serve (Amendment 07 §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PagingPolicy {
+    /// One model per process, no fault-in, no eviction (vLLM). Pools are only
+    /// ever [`Residency::Resident`] or [`Residency::NotServed`].
+    Pinned,
+    /// Faults models in and out automatically under memory pressure (oMLX).
+    DemandPaged,
+    /// Multiple engines behind one endpoint, load semantics between the other
+    /// two (Lemonade).
+    Fronted,
+}
+
+/// A model's current serving state on its pool. Advisory (Amendment 07 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Residency {
+    /// Loaded and ready to serve now.
+    Resident,
+    /// Loaded but may be paged out under pressure ([`PagingPolicy::DemandPaged`]
+    /// only).
+    Evictable,
+    /// Known to the backend, not in memory, faultable in on demand
+    /// ([`PagingPolicy::DemandPaged`] / [`PagingPolicy::Fronted`] only);
+    /// routing here incurs load latency.
+    PagedOut,
+    /// No process/slot exists for this model on this backend — the only
+    /// non-resident state a [`PagingPolicy::Pinned`] backend ever shows.
+    NotServed,
+}
+
+/// Whether a backend process is up and answering. Orthogonal to residency and
+/// to the operator `enabled` flag. Advisory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Reachability {
+    /// The backend answered its most recent probe.
+    Reachable,
+    /// The backend did not answer its most recent probe.
+    Unreachable,
+}
+
+/// The backend engine / provider that serves a pool's model.
+///
+/// The proto encoding ([`proxenos_proto::pools::BackendKindProto`]) follows a
+/// durable tag convention: node-local inference engines occupy tags 1–99
+/// (there will not be many); hosted / remote API providers occupy tags 100+
+/// (there may be a hundred-plus). The split lets a future router tell local
+/// from hosted cheaply by the encoded tag. A backend instance's authoritative
+/// trust/locality is carried separately by [`SovereigntyClass`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackendKind {
+    /// oMLX on Apple Silicon.
+    Mlx,
+    /// Lemonade on AMD (fronts ROCm / Vulkan / FastFlowLM).
+    Lemonade,
+    /// vLLM on Nvidia.
+    Vllm,
+    /// A generic hosted OpenAI-compatible API (Cerebras, Groq, Together,
+    /// OpenRouter, …), distinguished from its peers by `endpoint_url`.
+    OpenAiCompatible,
+    /// Anthropic's native API.
+    Anthropic,
+    /// OpenAI's native API.
+    OpenAi,
+    /// Google's native API.
+    Google,
+}
+
+/// The trust / sovereignty domain a backend serves (Amendment 02). This is the
+/// authoritative locality signal (see [`BackendKind`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SovereigntyClass {
+    /// On-box; data never leaves the node.
+    Local,
+    /// A hosted provider treated as trusted (a direct per-provider adapter).
+    HostedTrusted,
+    /// A hosted aggregator / multi-provider router (weaker trust).
+    HostedAggregator,
+}
+
+/// Whether a pool may mix sovereignty-required and routine traffic
+/// (Amendment 02). Default [`TrustClassIsolation::Shared`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TrustClassIsolation {
+    /// Routine and sovereignty-required tasks may share the pool.
+    Shared,
+    /// The router refuses to mix sovereignty-required with routine tasks here.
+    Partitioned,
+}
+
+/// Who owns the backend's process lifecycle (Amendment 02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BackendManagement {
+    /// The operator starts/stops the backend; the daemon only probes it (v1).
+    External,
+    /// The daemon owns the backend lifecycle — reserved for v2+ (see
+    /// `docs/future/0014` §2, orchestrated multiplexing).
+    Managed,
+}
+
+/// How a backend tolerates concurrent requests (Amendment 02).
+///
+/// Deliberately not `Copy`: a future non-`Copy` variant may land under
+/// `#[non_exhaustive]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConcurrencyProfile {
+    /// Runs many concurrent requests without contention (hosted
+    /// fast-inference).
+    ConcurrentOk,
+    /// A bounded internal queue (e.g. vLLM continuous batching).
+    SerializesWithQueue {
+        /// Maximum queue depth before the backend degrades.
+        depth: u32,
+    },
+    /// Effectively one-at-a-time (oMLX at memory-bandwidth saturation).
+    SerializesStrict,
+}
+
+/// How batching affects a backend's value (Amendment 01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BatchBehavior {
+    /// Throughput improves with batched requests.
+    RewardsBatch,
+    /// Batching is neither helped nor harmed.
+    Neutral,
+    /// Batching erodes the per-request latency that is the backend's value
+    /// (e.g. Cerebras).
+    PenaltyOnBatch,
+}
+
+/// A coarse capability tier for a model — a labeling layer over model facts,
+/// never inferred to be high from missing information (Amendment 07 §4). The
+/// operator override table that carries it lands in milestone 1.3.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CapabilityClass {
+    /// Small models.
+    Small,
+    /// Mid-tier models.
+    Mid,
+    /// Large models.
+    Large,
+    /// Frontier-tier models.
+    Frontier,
+}
+
+/// An input/output modality a model supports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Modality {
+    /// Text.
+    Text,
+    /// Images / vision.
+    Vision,
+    /// Audio.
+    Audio,
+}
+
+// =============================================================================
+// Sub-descriptors
+// =============================================================================
+
+/// Intrinsic model attributes — facts, not judgments (Amendment 07 §4).
+/// Denormalized into the pool descriptor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelFacts {
+    /// Total parameter count. `None` = unknown.
+    pub total_params: Option<u64>,
+    /// MoE active-parameter count. `None` = unknown / not applicable.
+    pub active_params: Option<u64>,
+    /// Context window in tokens. `None` = unknown.
+    pub context_window: Option<u32>,
+    /// Supported modalities.
+    pub modality: Vec<Modality>,
+    /// Quantization label (e.g. `mxfp4`, `q4_k_m`). `None` = unknown.
+    pub quantization: Option<String>,
+    /// Whether the model has MTP heads (a fact about the model itself).
+    pub mtp_capable: bool,
+    /// Model family (e.g. `llama-3.3`, `gpt-oss`). `None` = unknown.
+    pub family: Option<String>,
+}
+
+impl ModelFacts {
+    /// Reject inputs that would not round-trip through the proto encoding.
+    pub fn validate(&self) -> Result<(), PoolError> {
+        reject_zero(
+            self.total_params == Some(0),
+            "total_params Some(0); use None",
+        )?;
+        reject_zero(
+            self.active_params == Some(0),
+            "active_params Some(0); use None",
+        )?;
+        reject_zero(
+            self.context_window == Some(0),
+            "context_window Some(0); use None",
+        )?;
+        reject_blank(
+            self.quantization.as_deref(),
+            "quantization Some(\"\"); use None",
+        )?;
+        reject_blank(self.family.as_deref(), "family Some(\"\"); use None")?;
+        Ok(())
+    }
+}
+
+/// Acceleration realized on a pool — whether MTP is active and whether a draft
+/// model is loaded (Amendment 01); distinct from the [`ModelFacts::mtp_capable`]
+/// fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Acceleration {
+    /// Whether multi-token prediction is active on this pool.
+    pub mtp_active: bool,
+    /// The loaded draft model for speculative decoding. `None` = none loaded.
+    pub draft_model: Option<String>,
+}
+
+impl Acceleration {
+    /// Reject `Some("")`/whitespace for `draft_model` (`""` is the `None`
+    /// sentinel on the wire).
+    pub fn validate(&self) -> Result<(), PoolError> {
+        reject_blank(
+            self.draft_model.as_deref(),
+            "draft_model Some(\"\"); use None",
+        )
+    }
+}
+
+/// A measured throughput sample with its measurement condition, so values are
+/// only compared within-condition.
+///
+/// Not `Eq`: `tok_per_s` is an `f32`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThroughputSample {
+    /// Tokens per second measured.
+    pub tok_per_s: f32,
+    /// The concurrency level at which it was measured (`1` = idle calibration).
+    pub measured_at_concurrency: u32,
+}
+
+/// A pool's cost vector. Local backends are ≈ free; hosted pricing lands in
+/// v1.0/phase-5.
+///
+/// Not `Eq`: the prices are `f64`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CostVector {
+    /// Input price in USD per million tokens.
+    pub input_usd_per_mtok: f64,
+    /// Output price in USD per million tokens.
+    pub output_usd_per_mtok: f64,
+    /// Free-tier token quota. `None` = no free tier.
+    pub free_tier_quota_tok: Option<u64>,
+}
+
+impl CostVector {
+    /// Reject `Some(0)` for `free_tier_quota_tok` (`0` is the `None` sentinel
+    /// on the wire).
+    pub fn validate(&self) -> Result<(), PoolError> {
+        reject_zero(
+            self.free_tier_quota_tok == Some(0),
+            "free_tier_quota_tok Some(0); use None",
+        )
+    }
+}
+
+// =============================================================================
+// BackendInstance
+// =============================================================================
+
+/// An operator-configured backend instance — durable, owns the facts shared
+/// across every model it serves (Amendment 07 §1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendInstance {
+    /// Stable identifier.
+    pub id: BackendInstanceId,
+    /// The node this backend runs on (`local` in v1.0).
+    pub node: NodeId,
+    /// The engine / provider.
+    pub kind: BackendKind,
+    /// How the backend manages its model set.
+    pub paging_policy: PagingPolicy,
+    /// Node-local endpoint URL. NEVER included in a cross-node projection (see
+    /// [`CrossNodeBackendView`]). For local backends,
+    /// `http://127.0.0.1:<port>/v1`.
+    pub endpoint_url: String,
+    /// Hard memory ceiling in bytes. `None` = unknown / unbounded (hosted).
+    pub memory_ceiling_bytes: Option<u64>,
+    /// Concurrent requests the backend tolerates before degrading.
+    pub concurrency_budget: u32,
+    /// How the backend tolerates concurrency.
+    pub concurrency_profile: ConcurrencyProfile,
+    /// How batching affects this backend.
+    pub batch_behavior: BatchBehavior,
+    /// Default sovereignty class for pools on this backend (the authoritative
+    /// locality signal).
+    pub sovereignty_default: SovereigntyClass,
+    /// Whether routing may mix trust classes on this backend's pools.
+    pub trust_class_isolation: TrustClassIsolation,
+    /// Who owns the backend's process lifecycle.
+    pub backend_management: BackendManagement,
+    /// Advisory reachability; written by the v1.0/phase-2 probe.
+    pub reachability: Reachability,
+    /// RFC 3339 'Z' timestamp of the last probe. `None` = never probed.
+    pub last_probed_at: Option<String>,
+    /// Backend software version. `None` = unknown.
+    pub backend_version: Option<String>,
+}
+
+impl BackendInstance {
+    /// Reject values that can't describe a real backend: an empty
+    /// `endpoint_url`, a `SerializesWithQueue` whose `depth` is 0 (use
+    /// `SerializesStrict` for no queue), plus the proto-round-trip guards (a
+    /// `Some(0)` `memory_ceiling_bytes`, `Some("")` optional strings).
+    pub fn validate(&self) -> Result<(), PoolError> {
+        if self.endpoint_url.trim().is_empty() {
+            return Err(PoolError::InvalidBackend("endpoint_url is empty"));
+        }
+        if matches!(
+            self.concurrency_profile,
+            ConcurrencyProfile::SerializesWithQueue { depth: 0 }
+        ) {
+            return Err(PoolError::InvalidBackend(
+                "SerializesWithQueue depth must be >= 1; use SerializesStrict for no queue",
+            ));
+        }
+        reject_zero(
+            self.memory_ceiling_bytes == Some(0),
+            "memory_ceiling_bytes Some(0); use None",
+        )?;
+        reject_blank(
+            self.last_probed_at.as_deref(),
+            "last_probed_at Some(\"\"); use None",
+        )?;
+        reject_blank(
+            self.backend_version.as_deref(),
+            "backend_version Some(\"\"); use None",
+        )?;
+        Ok(())
+    }
+}
+
+// =============================================================================
+// Pool
+// =============================================================================
+
+/// A probe-derived pool — one `(backend instance × model-variant ×
+/// serving-variant)`, owning the per-model state.
+///
+/// Not `Eq`: it carries a [`CostVector`] and an optional [`ThroughputSample`],
+/// both `f`-typed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pool {
+    /// Stable identifier.
+    pub id: PoolId,
+    /// The backend instance serving this pool.
+    pub backend_instance: BackendInstanceId,
+    /// The node (denormalized from the backend for the routing query).
+    pub node: NodeId,
+    /// The backend-reported model identity (the `/v1/models` string in v1).
+    pub model_variant_id: String,
+    /// Discriminates pools that share a `(backend, model)` but differ in
+    /// serving config (a draft-mode pool, a partitioned pool, …). `None` for
+    /// the plain case — which is why `(backend × model)` is NOT a unique key.
+    pub serving_variant: Option<String>,
+    /// Denormalized intrinsic model facts.
+    pub model_facts: ModelFacts,
+    /// Acceleration realized on this pool.
+    pub acceleration: Acceleration,
+    /// Cost vector (local ≈ free; hosted priced in v1.0/phase-5).
+    pub cost_vector: CostVector,
+    /// Advisory residency; written by the v1.0/phase-2 probe.
+    pub residency: Residency,
+    /// Last measured effective throughput. `None` = not yet calibrated.
+    pub effective_throughput: Option<ThroughputSample>,
+    /// Operator enable/disable — the third orthogonal axis. A disabled pool is
+    /// excluded from routing regardless of residency / reachability.
+    pub enabled: bool,
+    /// RFC 3339 'Z' timestamp of the last probe. `None` = never probed.
+    pub last_probed_at: Option<String>,
+}
+
+impl Pool {
+    /// Reject values that can't describe a real pool: an empty
+    /// `model_variant_id`, a `Some("")`/whitespace `serving_variant` (it must
+    /// be `None` for the plain pool so the proto mapping round-trips), an
+    /// `effective_throughput` measured at zero concurrency; then cascade
+    /// validation into the sub-descriptors.
+    pub fn validate(&self) -> Result<(), PoolError> {
+        if self.model_variant_id.trim().is_empty() {
+            return Err(PoolError::InvalidPool("model_variant_id is empty"));
+        }
+        if let Some(sv) = &self.serving_variant {
+            if sv.trim().is_empty() {
+                return Err(PoolError::InvalidPool(
+                    "serving_variant Some(\"\"); use None for the plain pool",
+                ));
+            }
+        }
+        if let Some(ts) = &self.effective_throughput {
+            if ts.measured_at_concurrency == 0 {
+                return Err(PoolError::InvalidPool(
+                    "effective_throughput.measured_at_concurrency must be >= 1",
+                ));
+            }
+        }
+        reject_blank(
+            self.last_probed_at.as_deref(),
+            "last_probed_at Some(\"\"); use None",
+        )
+        .map_err(|_| PoolError::InvalidPool("last_probed_at Some(\"\"); use None"))?;
+        self.model_facts.validate()?;
+        self.acceleration.validate()?;
+        self.cost_vector.validate()?;
+        Ok(())
+    }
+}
+
+// =============================================================================
+// CrossNodeBackendView
+// =============================================================================
+
+/// The projection a remote node is allowed to see. STRUCTURALLY omits
+/// `endpoint_url` and the memory ceiling — there is no URL field to leak, so a
+/// remote node can never dial the owning node's loopback. v1.0 never builds
+/// these (single node); the type exists so the v2.0 mesh work has the safe
+/// projection from day one. There is deliberately no `From<BackendInstance>`
+/// projection path in v1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossNodeBackendView {
+    /// Stable identifier.
+    pub id: BackendInstanceId,
+    /// The owning node.
+    pub node: NodeId,
+    /// The engine / provider.
+    pub kind: BackendKind,
+    /// How the backend manages its model set.
+    pub paging_policy: PagingPolicy,
+    /// Default sovereignty class.
+    pub sovereignty_default: SovereigntyClass,
+    /// Whether routing may mix trust classes.
+    pub trust_class_isolation: TrustClassIsolation,
+    /// Advisory reachability.
+    pub reachability: Reachability,
+}
+
+// =============================================================================
+// Validation helpers
+// =============================================================================
+
+/// Reject a numeric `Option` that is `Some(0)` — `0` is the `None` sentinel on
+/// the wire, so allowing `Some(0)` would silently become `None` on round-trip.
+fn reject_zero(is_zero: bool, msg: &'static str) -> Result<(), PoolError> {
+    if is_zero {
+        Err(PoolError::InvalidBackend(msg))
+    } else {
+        Ok(())
+    }
+}
+
+/// Reject a string `Option` that is `Some("")` or whitespace-only — `""` is the
+/// `None` sentinel on the wire.
+fn reject_blank(s: Option<&str>, msg: &'static str) -> Result<(), PoolError> {
+    match s {
+        Some(v) if v.trim().is_empty() => Err(PoolError::InvalidBackend(msg)),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_types::{BackendInstanceId, PoolId};
+    use uuid::Uuid;
+
+    fn bid() -> BackendInstanceId {
+        BackendInstanceId(Uuid::from_u128(1))
+    }
+    fn pid() -> PoolId {
+        PoolId(Uuid::from_u128(2))
+    }
+
+    fn valid_backend() -> BackendInstance {
+        BackendInstance {
+            id: bid(),
+            node: NodeId::local(),
+            kind: BackendKind::Mlx,
+            paging_policy: PagingPolicy::DemandPaged,
+            endpoint_url: "http://127.0.0.1:8080/v1".to_string(),
+            memory_ceiling_bytes: Some(96 << 30),
+            concurrency_budget: 4,
+            concurrency_profile: ConcurrencyProfile::SerializesWithQueue { depth: 8 },
+            batch_behavior: BatchBehavior::Neutral,
+            sovereignty_default: SovereigntyClass::Local,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            backend_management: BackendManagement::External,
+            reachability: Reachability::Reachable,
+            last_probed_at: Some("2026-06-05T00:00:00Z".to_string()),
+            backend_version: Some("0.1.0".to_string()),
+        }
+    }
+
+    fn valid_pool() -> Pool {
+        Pool {
+            id: pid(),
+            backend_instance: bid(),
+            node: NodeId::local(),
+            model_variant_id: "gpt-oss-120b-mxfp4".to_string(),
+            serving_variant: None,
+            model_facts: ModelFacts {
+                total_params: Some(120_000_000_000),
+                active_params: Some(5_000_000_000),
+                context_window: Some(131_072),
+                modality: vec![Modality::Text],
+                quantization: Some("mxfp4".to_string()),
+                mtp_capable: false,
+                family: Some("gpt-oss".to_string()),
+            },
+            acceleration: Acceleration {
+                mtp_active: false,
+                draft_model: None,
+            },
+            cost_vector: CostVector {
+                input_usd_per_mtok: 0.0,
+                output_usd_per_mtok: 0.0,
+                free_tier_quota_tok: None,
+            },
+            residency: Residency::Resident,
+            effective_throughput: Some(ThroughputSample {
+                tok_per_s: 123.5,
+                measured_at_concurrency: 1,
+            }),
+            enabled: true,
+            last_probed_at: None,
+        }
+    }
+
+    #[test]
+    fn valid_descriptors_pass() {
+        valid_backend().validate().unwrap();
+        valid_pool().validate().unwrap();
+    }
+
+    #[test]
+    fn backend_rejects_some_zero_memory_ceiling() {
+        let mut b = valid_backend();
+        b.memory_ceiling_bytes = Some(0);
+        assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn backend_rejects_empty_endpoint() {
+        let mut b = valid_backend();
+        b.endpoint_url = "   ".to_string();
+        assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn backend_rejects_blank_optional_strings() {
+        let mut b = valid_backend();
+        b.backend_version = Some(String::new());
+        assert!(b.validate().is_err());
+        let mut b = valid_backend();
+        b.last_probed_at = Some("  ".to_string());
+        assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn pool_rejects_blank_serving_variant() {
+        let mut p = valid_pool();
+        p.serving_variant = Some(String::new());
+        assert!(p.validate().is_err());
+        let mut p = valid_pool();
+        p.serving_variant = Some("draft".to_string());
+        p.validate().unwrap(); // a real serving variant is fine
+    }
+
+    #[test]
+    fn pool_cascades_into_sub_descriptors() {
+        let mut p = valid_pool();
+        p.model_facts.total_params = Some(0);
+        assert!(p.validate().is_err());
+        let mut p = valid_pool();
+        p.cost_vector.free_tier_quota_tok = Some(0);
+        assert!(p.validate().is_err());
+        let mut p = valid_pool();
+        p.acceleration.draft_model = Some(String::new());
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn model_facts_rejects_some_zero_counts() {
+        for mutate in [
+            |m: &mut ModelFacts| m.total_params = Some(0),
+            |m: &mut ModelFacts| m.active_params = Some(0),
+            |m: &mut ModelFacts| m.context_window = Some(0),
+        ] {
+            let mut p = valid_pool();
+            mutate(&mut p.model_facts);
+            assert!(p.model_facts.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn pool_rejects_empty_model_variant_id() {
+        let mut p = valid_pool();
+        p.model_variant_id = "  ".to_string();
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn backend_rejects_zero_queue_depth() {
+        let mut b = valid_backend();
+        b.concurrency_profile = ConcurrencyProfile::SerializesWithQueue { depth: 0 };
+        assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn pool_rejects_zero_measured_concurrency() {
+        let mut p = valid_pool();
+        p.effective_throughput = Some(ThroughputSample {
+            tok_per_s: 100.0,
+            measured_at_concurrency: 0,
+        });
+        assert!(p.validate().is_err());
+    }
+}

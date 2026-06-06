@@ -2352,6 +2352,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-pools"
+version = "0.0.4"
+dependencies = [
+ "prost",
+ "proxenos-proto",
+ "proxenos-types",
+ "thiserror 2.0.18",
+ "uuid",
+]
+
+[[package]]
 name = "proxenos-proto"
 version = "0.0.4"
 dependencies = [
