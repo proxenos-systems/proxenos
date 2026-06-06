@@ -8,6 +8,7 @@
 > - [amendments/04-platform-for-harnesses.md](amendments/04-platform-for-harnesses.md) — harness-neutral platform commitment (its Principle 16 was renumbered to **Principle 17** in Amendment 06 below)
 > - [amendments/05-capability-framework-as-foundation.md](amendments/05-capability-framework-as-foundation.md) — capabilities as **Principle 16**; updates Principle 3 and Principle 7 framings; lifts the capability system to architectural keystone
 > - [amendments/06-platform-with-sandboxed-harnesses.md](amendments/06-platform-with-sandboxed-harnesses.md) — sandboxed harness execution as core to v1.0; **extends** Principle 17 with the sandbox commitment
+> - [amendments/07-paging-policy-and-residency.md](amendments/07-paging-policy-and-residency.md) — refines Principle 11; extends the pool-descriptor model of Amendments 01/02 with paging policy + model residency
 >
 > **Naming note:** Older content references `aios`; the project is now `proxenos`. References are equivalent. Crate names use `proxenos-*`.
 
