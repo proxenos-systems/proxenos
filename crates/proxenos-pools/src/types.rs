@@ -278,7 +278,7 @@ pub struct ThroughputSample {
 }
 
 /// A pool's cost vector. Local backends are ≈ free; hosted pricing lands in
-/// phase-5.
+/// v1.0/phase-5.
 ///
 /// Not `Eq`: the prices are `f64`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -337,7 +337,7 @@ pub struct BackendInstance {
     pub trust_class_isolation: TrustClassIsolation,
     /// Who owns the backend's process lifecycle.
     pub backend_management: BackendManagement,
-    /// Advisory reachability; written by the phase-2 probe.
+    /// Advisory reachability; written by the v1.0/phase-2 probe.
     pub reachability: Reachability,
     /// RFC 3339 'Z' timestamp of the last probe. `None` = never probed.
     pub last_probed_at: Option<String>,
@@ -346,12 +346,21 @@ pub struct BackendInstance {
 }
 
 impl BackendInstance {
-    /// Reject inputs that would not round-trip through the proto encoding (a
-    /// `Some(0)` `memory_ceiling_bytes`, `Some("")` optional strings) plus an
-    /// empty `endpoint_url` (a backend with no endpoint is meaningless).
+    /// Reject values that can't describe a real backend: an empty
+    /// `endpoint_url`, a `SerializesWithQueue` whose `depth` is 0 (use
+    /// `SerializesStrict` for no queue), plus the proto-round-trip guards (a
+    /// `Some(0)` `memory_ceiling_bytes`, `Some("")` optional strings).
     pub fn validate(&self) -> Result<(), PoolError> {
         if self.endpoint_url.trim().is_empty() {
             return Err(PoolError::InvalidBackend("endpoint_url is empty"));
+        }
+        if matches!(
+            self.concurrency_profile,
+            ConcurrencyProfile::SerializesWithQueue { depth: 0 }
+        ) {
+            return Err(PoolError::InvalidBackend(
+                "SerializesWithQueue depth must be >= 1; use SerializesStrict for no queue",
+            ));
         }
         reject_zero(
             self.memory_ceiling_bytes == Some(0),
@@ -396,9 +405,9 @@ pub struct Pool {
     pub model_facts: ModelFacts,
     /// Acceleration realized on this pool.
     pub acceleration: Acceleration,
-    /// Cost vector (local ≈ free; hosted priced in phase-5).
+    /// Cost vector (local ≈ free; hosted priced in v1.0/phase-5).
     pub cost_vector: CostVector,
-    /// Advisory residency; written by the phase-2 probe.
+    /// Advisory residency; written by the v1.0/phase-2 probe.
     pub residency: Residency,
     /// Last measured effective throughput. `None` = not yet calibrated.
     pub effective_throughput: Option<ThroughputSample>,
@@ -410,14 +419,26 @@ pub struct Pool {
 }
 
 impl Pool {
-    /// Reject a `Some("")`/whitespace `serving_variant` (it must be `None` for
-    /// the plain pool so the `None` ↔ empty-string proto mapping round-trips)
-    /// and cascade validation into the sub-descriptors.
+    /// Reject values that can't describe a real pool: an empty
+    /// `model_variant_id`, a `Some("")`/whitespace `serving_variant` (it must
+    /// be `None` for the plain pool so the proto mapping round-trips), an
+    /// `effective_throughput` measured at zero concurrency; then cascade
+    /// validation into the sub-descriptors.
     pub fn validate(&self) -> Result<(), PoolError> {
+        if self.model_variant_id.trim().is_empty() {
+            return Err(PoolError::InvalidPool("model_variant_id is empty"));
+        }
         if let Some(sv) = &self.serving_variant {
             if sv.trim().is_empty() {
                 return Err(PoolError::InvalidPool(
                     "serving_variant Some(\"\"); use None for the plain pool",
+                ));
+            }
+        }
+        if let Some(ts) = &self.effective_throughput {
+            if ts.measured_at_concurrency == 0 {
+                return Err(PoolError::InvalidPool(
+                    "effective_throughput.measured_at_concurrency must be >= 1",
                 ));
             }
         }
@@ -616,5 +637,29 @@ mod tests {
             mutate(&mut p.model_facts);
             assert!(p.model_facts.validate().is_err());
         }
+    }
+
+    #[test]
+    fn pool_rejects_empty_model_variant_id() {
+        let mut p = valid_pool();
+        p.model_variant_id = "  ".to_string();
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn backend_rejects_zero_queue_depth() {
+        let mut b = valid_backend();
+        b.concurrency_profile = ConcurrencyProfile::SerializesWithQueue { depth: 0 };
+        assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn pool_rejects_zero_measured_concurrency() {
+        let mut p = valid_pool();
+        p.effective_throughput = Some(ThroughputSample {
+            tok_per_s: 100.0,
+            measured_at_concurrency: 0,
+        });
+        assert!(p.validate().is_err());
     }
 }

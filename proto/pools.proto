@@ -15,8 +15,9 @@ package proxenos.pools.v1;
 //   - Tag numbers are append-only: never renumber, never reuse. New fields
 //     get a new tag in their owning milestone; `reserved` ranges hold growth
 //     room.
-//   - Every enum has a `*_UNSPECIFIED = 0` proto3 default. The codec REJECTS
-//     it on decode (it is never a valid domain value).
+//   - Every enum has a `*_UNSPECIFIED = 0` proto3 default; it is never a valid
+//     domain value, so each enum's decoder rejects it. (CapabilityClass has no
+//     decoder in 1.1 — its codec lands in 1.3 with model_class_overrides.)
 //   - Option<u64>/Option<u32> map to a bare scalar with `0 = unset`. The Rust
 //     constructor rejects `Some(0)` so the mapping round-trips losslessly.
 //   - Option<String> maps to a bare string with `"" = None`. The Rust
@@ -112,8 +113,10 @@ enum BatchBehaviorProto {
   BATCH_BEHAVIOR_PENALTY_ON_BATCH = 3;
 }
 
+// The enum ships in 1.1; its codec + the model_class_overrides table land in
+// v1.0/phase-1 milestone 1.3, where the UNSPECIFIED rejection is enforced.
 enum CapabilityClassProto {
-  CAPABILITY_CLASS_UNSPECIFIED = 0;   // rejected on decode
+  CAPABILITY_CLASS_UNSPECIFIED = 0;   // proto3 default; codec deferred to 1.3
   CAPABILITY_CLASS_SMALL = 1;
   CAPABILITY_CLASS_MID = 2;
   CAPABILITY_CLASS_LARGE = 3;
@@ -182,7 +185,7 @@ message ThroughputSampleProto {
   uint32 measured_at_concurrency = 2;   // 1 = idle calibration
 }
 
-// Cost vector. Local ~= free; hosted priced in phase-5.
+// Cost vector. Local ~= free; hosted priced in v1.0/phase-5.
 message CostVectorProto {
   double input_usd_per_mtok = 1;
   double output_usd_per_mtok = 2;
@@ -208,7 +211,7 @@ message BackendInstanceProto {
   SovereigntyClassProto sovereignty_default = 10;
   TrustClassIsolationProto trust_class_isolation = 11;
   BackendManagementProto backend_management = 12;
-  ReachabilityProto reachability = 13;            // advisory; probe writes (phase-2)
+  ReachabilityProto reachability = 13;            // advisory; probe writes (v1.0/phase-2)
   string last_probed_at = 14;                     // "" = None; RFC 3339 'Z'
   string backend_version = 15;                    // "" = None
   reserved 16 to 24;
@@ -227,7 +230,7 @@ message PoolProto {
   ModelFactsProto model_facts = 6;
   AccelerationProto acceleration = 7;
   CostVectorProto cost_vector = 8;
-  ResidencyProto residency = 9;                   // advisory; probe writes (phase-2)
+  ResidencyProto residency = 9;                   // advisory; probe writes (v1.0/phase-2)
   ThroughputSampleProto effective_throughput = 10; // absent = None (uncalibrated)
   bool enabled = 11;
   string last_probed_at = 12;                     // "" = None

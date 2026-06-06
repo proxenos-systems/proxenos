@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-1 — Pool registry (single-machine)
 
-> **Status:** Draft, ready for implementation
+> **Status:** In progress — milestone 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec) shipped; the milestone-1.2 contract decisions are locked in [`phase-1-design-notes.md`](phase-1-design-notes.md). Milestones 1.3–1.7 remain.
 > **Priority:** v1.0 (hard prerequisite for v1.0/phase-2 oMLX adapter, which populates what this defines; the routing engine in phase-6 reads this contract)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for milestone 1.2, the schema/trait contract decisions)
 > **Sequencing:** Independent of v1.0/phase-3 (network policy) — per the v1.0 README, phases 1, 2, 3 are parallel after foundation close-out. Phase-1 lands before phase-2. Migration number is `0004` (`0003_network_policy.sql` shipped in v1.0/3.1).
