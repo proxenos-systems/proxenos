@@ -14,22 +14,21 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum PoolError {
-    /// A [`crate::Pool`] failed validation — e.g. an empty or whitespace
-    /// `serving_variant`, which must be `None` for the plain case so the
-    /// `None` ↔ empty-string proto mapping round-trips losslessly.
-    #[error("invalid pool: {0}")]
-    InvalidPool(&'static str),
+    /// A descriptor failed validation — a [`crate::BackendInstance`],
+    /// [`crate::Pool`], or one of a pool's shared sub-descriptors
+    /// ([`crate::ModelFacts`] / [`crate::Acceleration`] / [`crate::CostVector`]).
+    /// Covers the proto-round-trip guards (`Some(0)` for a count whose proto3
+    /// zero encoding is the `None` sentinel; `Some("")` for an optional string)
+    /// and the domain-sanity guards (an empty required string, a zero-depth
+    /// queue, …). One variant for all of them: the sub-descriptors are shared,
+    /// not "pool" or "backend", and the offending field is named in the message.
+    #[error("invalid pool descriptor: {0}")]
+    InvalidDescriptor(&'static str),
 
-    /// A [`crate::BackendInstance`] / [`crate::ModelFacts`] /
-    /// [`crate::CostVector`] / [`crate::Acceleration`] failed validation —
-    /// e.g. `Some(0)` for a count whose proto3 zero encoding is the `None`
-    /// sentinel, or `Some("")` for an optional string.
-    #[error("invalid backend descriptor: {0}")]
-    InvalidBackend(&'static str),
-
-    /// A proto enum decoded as its `*_UNSPECIFIED = 0` zero value, or a
-    /// required `oneof` / sub-message expected by the decoder was absent, or
-    /// an id field was not a valid UUID.
+    /// A proto enum decoded as its `*_UNSPECIFIED = 0` zero value or an unknown
+    /// tag (a variant a newer writer emitted), or a required `oneof` /
+    /// sub-message expected by the decoder was absent, or an id field was not a
+    /// valid UUID.
     #[error("invalid pool descriptor encoding: {0}")]
     InvalidEncoding(&'static str),
 

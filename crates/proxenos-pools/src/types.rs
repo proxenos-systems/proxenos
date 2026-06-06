@@ -16,11 +16,11 @@
 //!
 //! **Validation and the codec.** Fields are public; the codec-safety
 //! invariants live in each type's `validate(&self)` method, which the codec
-//! runs on decode. The invariants reject inputs that would not round-trip
-//! through the proto encoding: `Some(0)` for a numeric `Option` (proto3 `0` is
+//! runs on both encode and decode. The invariants reject inputs that would not
+//! round-trip through the proto encoding: `Some(0)` for a numeric `Option` (proto3 `0` is
 //! the `None` sentinel) and `Some("")`/whitespace for a string `Option`
 //! (proto3 `""` is the `None` sentinel). Construct a value, then call
-//! `validate` (or let the codec do it on decode).
+//! `validate` (or let `encode_*` / `decode_*` do it).
 
 use crate::error::PoolError;
 use proxenos_types::{BackendInstanceId, NodeId, PoolId};
@@ -352,13 +352,13 @@ impl BackendInstance {
     /// `Some(0)` `memory_ceiling_bytes`, `Some("")` optional strings).
     pub fn validate(&self) -> Result<(), PoolError> {
         if self.endpoint_url.trim().is_empty() {
-            return Err(PoolError::InvalidBackend("endpoint_url is empty"));
+            return Err(PoolError::InvalidDescriptor("endpoint_url is empty"));
         }
         if matches!(
             self.concurrency_profile,
             ConcurrencyProfile::SerializesWithQueue { depth: 0 }
         ) {
-            return Err(PoolError::InvalidBackend(
+            return Err(PoolError::InvalidDescriptor(
                 "SerializesWithQueue depth must be >= 1; use SerializesStrict for no queue",
             ));
         }
@@ -426,18 +426,18 @@ impl Pool {
     /// validation into the sub-descriptors.
     pub fn validate(&self) -> Result<(), PoolError> {
         if self.model_variant_id.trim().is_empty() {
-            return Err(PoolError::InvalidPool("model_variant_id is empty"));
+            return Err(PoolError::InvalidDescriptor("model_variant_id is empty"));
         }
         if let Some(sv) = &self.serving_variant {
             if sv.trim().is_empty() {
-                return Err(PoolError::InvalidPool(
+                return Err(PoolError::InvalidDescriptor(
                     "serving_variant Some(\"\"); use None for the plain pool",
                 ));
             }
         }
         if let Some(ts) = &self.effective_throughput {
             if ts.measured_at_concurrency == 0 {
-                return Err(PoolError::InvalidPool(
+                return Err(PoolError::InvalidDescriptor(
                     "effective_throughput.measured_at_concurrency must be >= 1",
                 ));
             }
@@ -445,8 +445,7 @@ impl Pool {
         reject_blank(
             self.last_probed_at.as_deref(),
             "last_probed_at Some(\"\"); use None",
-        )
-        .map_err(|_| PoolError::InvalidPool("last_probed_at Some(\"\"); use None"))?;
+        )?;
         self.model_facts.validate()?;
         self.acceleration.validate()?;
         self.cost_vector.validate()?;
@@ -490,7 +489,7 @@ pub struct CrossNodeBackendView {
 /// the wire, so allowing `Some(0)` would silently become `None` on round-trip.
 fn reject_zero(is_zero: bool, msg: &'static str) -> Result<(), PoolError> {
     if is_zero {
-        Err(PoolError::InvalidBackend(msg))
+        Err(PoolError::InvalidDescriptor(msg))
     } else {
         Ok(())
     }
@@ -500,7 +499,7 @@ fn reject_zero(is_zero: bool, msg: &'static str) -> Result<(), PoolError> {
 /// `None` sentinel on the wire.
 fn reject_blank(s: Option<&str>, msg: &'static str) -> Result<(), PoolError> {
     match s {
-        Some(v) if v.trim().is_empty() => Err(PoolError::InvalidBackend(msg)),
+        Some(v) if v.trim().is_empty() => Err(PoolError::InvalidDescriptor(msg)),
         _ => Ok(()),
     }
 }

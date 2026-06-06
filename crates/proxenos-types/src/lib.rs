@@ -274,7 +274,8 @@ mod tests {
         fn json_roundtrip_is_bare_string() {
             let original = NodeId::local();
             let json = serde_json::to_string(&original).unwrap();
-            // `#[serde(transparent)]` must serialize as a bare quoted string.
+            // NodeId serializes as a bare quoted string — via #[serde(into =
+            // "String")], deliberately NOT #[serde(transparent)] (see the type).
             assert_eq!(json, "\"local\"");
             let parsed: NodeId = serde_json::from_str(&json).unwrap();
             assert_eq!(original, parsed);

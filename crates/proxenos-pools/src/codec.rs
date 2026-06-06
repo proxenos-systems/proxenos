@@ -28,9 +28,14 @@ use uuid::Uuid;
 // Public entry points (the encode_*/decode_* BLOB form)
 // =============================================================================
 
-/// Encode a [`BackendInstance`] to its stable proto BLOB form.
-pub fn encode_backend_instance(b: &BackendInstance) -> Vec<u8> {
-    backend_instance_to_proto(b).encode_to_vec()
+/// Encode a [`BackendInstance`] to its stable proto BLOB form. Runs
+/// [`BackendInstance::validate`] first — symmetric with
+/// [`decode_backend_instance`] — so an invalid value can never be persisted
+/// only to be rejected on the next load (the public-fields / opt-in-`validate`
+/// design otherwise leaves that write-valid/read-invalid gap open).
+pub fn encode_backend_instance(b: &BackendInstance) -> Result<Vec<u8>, PoolError> {
+    b.validate()?;
+    Ok(backend_instance_to_proto(b).encode_to_vec())
 }
 
 /// Decode a [`BackendInstance`] from its proto BLOB form. Validation runs via
@@ -40,9 +45,11 @@ pub fn decode_backend_instance(bytes: &[u8]) -> Result<BackendInstance, PoolErro
     proto_to_backend_instance(proto::BackendInstanceProto::decode(bytes)?)
 }
 
-/// Encode a [`Pool`] to its stable proto BLOB form.
-pub fn encode_pool(p: &Pool) -> Vec<u8> {
-    pool_to_proto(p).encode_to_vec()
+/// Encode a [`Pool`] to its stable proto BLOB form. Runs [`Pool::validate`]
+/// first (symmetric with [`decode_pool`]; see [`encode_backend_instance`]).
+pub fn encode_pool(p: &Pool) -> Result<Vec<u8>, PoolError> {
+    p.validate()?;
+    Ok(pool_to_proto(p).encode_to_vec())
 }
 
 /// Decode a [`Pool`] from its proto BLOB form. Validation runs via
@@ -578,12 +585,14 @@ mod tests {
     }
 
     fn rt_backend(b: BackendInstance) {
-        let decoded = decode_backend_instance(&encode_backend_instance(&b)).unwrap();
+        let bytes = encode_backend_instance(&b).unwrap();
+        let decoded = decode_backend_instance(&bytes).unwrap();
         assert_eq!(decoded, b, "backend round-trip diverged");
     }
 
     fn rt_pool(p: Pool) {
-        let decoded = decode_pool(&encode_pool(&p)).unwrap();
+        let bytes = encode_pool(&p).unwrap();
+        let decoded = decode_pool(&bytes).unwrap();
         assert_eq!(decoded, p, "pool round-trip diverged");
     }
 
