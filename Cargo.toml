@@ -137,6 +137,7 @@ proxenos-capabilities = { path = "crates/proxenos-capabilities" }
 proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
+proxenos-pools = { path = "crates/proxenos-pools" }
 
 # Interim vendored fix for the arcbox-vz 0.1.6 dispatch-queue-affinity bug
 # (sandbox-teardown SIGTRAP) — see the dep comment above and

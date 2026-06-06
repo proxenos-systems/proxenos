@@ -1,0 +1,253 @@
+syntax = "proto3";
+
+package proxenos.pools.v1;
+
+// FULL descriptor encodings of the Rust `proxenos_pools` domain types
+// (v1.0/phase-1, pool registry; design basis: Architecture Amendment 07).
+// Each of BackendInstanceProto / PoolProto carries every field of its domain
+// counterpart, and the milestone-1.1 codec round-trips full-domain <-> full-
+// proto. The migration-0004 storage split (which fields become indexed
+// columns vs ride in a blob) is a milestone-1.3 decision and does NOT change
+// these messages — the store assembles/derives columns from a decoded full
+// message.
+//
+// Conventions (mirrors proto/capabilities.proto's NetworkPolicyProto):
+//   - Tag numbers are append-only: never renumber, never reuse. New fields
+//     get a new tag in their owning milestone; `reserved` ranges hold growth
+//     room.
+//   - Every enum has a `*_UNSPECIFIED = 0` proto3 default. The codec REJECTS
+//     it on decode (it is never a valid domain value).
+//   - Option<u64>/Option<u32> map to a bare scalar with `0 = unset`. The Rust
+//     constructor rejects `Some(0)` so the mapping round-trips losslessly.
+//   - Option<String> maps to a bare string with `"" = None`. The Rust
+//     constructor rejects `Some("")`/whitespace.
+//   - A message-typed field is always optional in prost (Option<..>). Required
+//     sub-descriptors are rejected-if-None on decode; `effective_throughput`
+//     legitimately decodes None = not-yet-calibrated.
+
+// =============================================================================
+// Enums
+// =============================================================================
+
+// How a backend manages the set of models it can serve. Amendment 07 §2.
+enum PagingPolicyProto {
+  PAGING_POLICY_UNSPECIFIED = 0;   // proto3 default; rejected on decode
+  PAGING_POLICY_PINNED = 1;        // vLLM: one model/process, no fault-in
+  PAGING_POLICY_DEMAND_PAGED = 2;  // oMLX: faults models in/out under pressure
+  PAGING_POLICY_FRONTED = 3;       // Lemonade: many engines behind one endpoint
+}
+
+// A model's current serving state on its pool. Advisory. Amendment 07 §3.
+enum ResidencyProto {
+  RESIDENCY_UNSPECIFIED = 0;   // rejected on decode
+  RESIDENCY_RESIDENT = 1;
+  RESIDENCY_EVICTABLE = 2;
+  RESIDENCY_PAGED_OUT = 3;
+  RESIDENCY_NOT_SERVED = 4;
+}
+
+// Whether the backend process is up and answering. Advisory.
+enum ReachabilityProto {
+  REACHABILITY_UNSPECIFIED = 0;   // rejected on decode
+  REACHABILITY_REACHABLE = 1;
+  REACHABILITY_UNREACHABLE = 2;
+}
+
+// Backend engine / provider identity. The tag VALUE encodes a durable
+// convention: tags 1-99 are node-local inference engines (there will not be
+// many); tags 100+ are hosted / remote API providers (of which there may be
+// a hundred-plus). So `kind >= 100` cheaply signals "remote API" without a
+// separate field, and the two spaces grow independently. Tags are
+// append-only: slot new local engines into 1-99, new hosted providers into
+// 100+.
+//
+// This is the engine-identity axis only. A backend INSTANCE's authoritative
+// trust/locality is carried by `sovereignty_default` (Local /
+// HostedTrusted / HostedAggregator) — so e.g. a self-hosted OpenAI-compatible
+// engine is OPENAI_COMPATIBLE with sovereignty_default = LOCAL, and routing
+// treats it as local regardless of the kind's tag.
+enum BackendKindProto {
+  BACKEND_KIND_UNSPECIFIED = 0;          // rejected on decode
+
+  // ---- Local inference engines (1-99) ----
+  BACKEND_KIND_MLX = 1;                  // oMLX (Apple Silicon)
+  BACKEND_KIND_LEMONADE = 2;             // AMD (ROCm / Vulkan / FastFlowLM)
+  BACKEND_KIND_VLLM = 3;                 // Nvidia
+
+  // ---- Hosted / remote API providers (100+) ----
+  // Generic OpenAI-compatible API: the catch-all for the long tail of hosted
+  // fast-inference providers (Cerebras, Groq, Together, OpenRouter, ...),
+  // distinguished from one another by endpoint_url, not by a distinct kind.
+  BACKEND_KIND_OPENAI_COMPATIBLE = 100;
+  // Native-protocol adapters — their wire formats carry tool-use / reasoning
+  // / cache semantics the OpenAI-compatible format cannot (Amendment 02).
+  BACKEND_KIND_ANTHROPIC = 101;
+  BACKEND_KIND_OPENAI = 102;
+  BACKEND_KIND_GOOGLE = 103;
+}
+
+enum SovereigntyClassProto {
+  SOVEREIGNTY_CLASS_UNSPECIFIED = 0;       // rejected on decode
+  SOVEREIGNTY_CLASS_LOCAL = 1;
+  SOVEREIGNTY_CLASS_HOSTED_TRUSTED = 2;
+  SOVEREIGNTY_CLASS_HOSTED_AGGREGATOR = 3;
+}
+
+enum TrustClassIsolationProto {
+  TRUST_CLASS_ISOLATION_UNSPECIFIED = 0;   // rejected on decode
+  TRUST_CLASS_ISOLATION_SHARED = 1;
+  TRUST_CLASS_ISOLATION_PARTITIONED = 2;
+}
+
+enum BackendManagementProto {
+  BACKEND_MANAGEMENT_UNSPECIFIED = 0;   // rejected on decode
+  BACKEND_MANAGEMENT_EXTERNAL = 1;
+  BACKEND_MANAGEMENT_MANAGED = 2;       // reserved for v2+ (future/0014 §2)
+}
+
+enum BatchBehaviorProto {
+  BATCH_BEHAVIOR_UNSPECIFIED = 0;   // rejected on decode
+  BATCH_BEHAVIOR_REWARDS_BATCH = 1;
+  BATCH_BEHAVIOR_NEUTRAL = 2;
+  BATCH_BEHAVIOR_PENALTY_ON_BATCH = 3;
+}
+
+enum CapabilityClassProto {
+  CAPABILITY_CLASS_UNSPECIFIED = 0;   // rejected on decode
+  CAPABILITY_CLASS_SMALL = 1;
+  CAPABILITY_CLASS_MID = 2;
+  CAPABILITY_CLASS_LARGE = 3;
+  CAPABILITY_CLASS_FRONTIER = 4;
+}
+
+enum ModalityProto {
+  MODALITY_UNSPECIFIED = 0;   // rejected on decode
+  MODALITY_TEXT = 1;
+  MODALITY_VISION = 2;
+  MODALITY_AUDIO = 3;
+}
+
+// =============================================================================
+// ConcurrencyProfile — an enum with one payload-carrying variant
+// =============================================================================
+
+// Empty marker for the payload-free oneof arms (the capabilities.proto
+// `UnitGrant` analog). Package-local: pools.proto is import-free, so it
+// cannot reference `proxenos.capabilities.v1.UnitGrant`.
+message UnitProto {}
+
+// Payload for ConcurrencyProfile::SerializesWithQueue { depth }.
+message QueueDepthProto {
+  uint32 depth = 1;
+}
+
+// `serializes_with_queue` carries the queue depth; the other two arms are
+// payload-free. Modeled as a oneof (the HostPatternProto / MountProto
+// precedent) so "depth exists only for the queue variant" is structural.
+message ConcurrencyProfileProto {
+  oneof profile {
+    UnitProto concurrent_ok = 1;
+    QueueDepthProto serializes_with_queue = 2;
+    UnitProto serializes_strict = 3;
+  }
+}
+
+// =============================================================================
+// Sub-descriptors
+// =============================================================================
+
+// Intrinsic model attributes — facts, not judgments. Amendment 07 §4.
+message ModelFactsProto {
+  uint64 total_params = 1;        // 0 = None
+  uint64 active_params = 2;       // 0 = None (MoE active-parameter count)
+  uint32 context_window = 3;      // 0 = None
+  repeated ModalityProto modality = 4;
+  string quantization = 5;        // "" = None ("mxfp4", "q4_k_m", ...)
+  bool mtp_capable = 6;           // model has MTP heads (a fact)
+  string family = 7;              // "" = None ("llama-3.3", "gpt-oss", ...)
+}
+
+// Acceleration *realized* on this pool (distinct from the model fact
+// `mtp_capable`): whether the backend has MTP active and whether a draft
+// model is loaded. Amendment 01.
+message AccelerationProto {
+  bool mtp_active = 1;
+  string draft_model = 2;         // "" = None
+}
+
+// A measured throughput sample with its condition, so values are only
+// compared within-condition.
+message ThroughputSampleProto {
+  float tok_per_s = 1;
+  uint32 measured_at_concurrency = 2;   // 1 = idle calibration
+}
+
+// Cost vector. Local ~= free; hosted priced in phase-5.
+message CostVectorProto {
+  double input_usd_per_mtok = 1;
+  double output_usd_per_mtok = 2;
+  uint64 free_tier_quota_tok = 3;       // 0 = None
+}
+
+// =============================================================================
+// BackendInstance — operator-configured, durable, owns the shared facts
+// =============================================================================
+
+message BackendInstanceProto {
+  string id = 1;                                  // BackendInstanceId UUID string
+  string node = 2;                                // NodeId string ('local' in v1.0)
+  BackendKindProto kind = 3;
+  PagingPolicyProto paging_policy = 4;
+  // NODE-LOCAL. Never included in a cross-node projection (see
+  // CrossNodeBackendViewProto). For local backends, `http://127.0.0.1:<port>/v1`.
+  string endpoint_url = 5;
+  uint64 memory_ceiling_bytes = 6;                // 0 = None (unknown/unbounded)
+  uint32 concurrency_budget = 7;
+  ConcurrencyProfileProto concurrency_profile = 8;
+  BatchBehaviorProto batch_behavior = 9;
+  SovereigntyClassProto sovereignty_default = 10;
+  TrustClassIsolationProto trust_class_isolation = 11;
+  BackendManagementProto backend_management = 12;
+  ReachabilityProto reachability = 13;            // advisory; probe writes (phase-2)
+  string last_probed_at = 14;                     // "" = None; RFC 3339 'Z'
+  string backend_version = 15;                    // "" = None
+  reserved 16 to 24;
+}
+
+// =============================================================================
+// Pool — probe-derived, per (backend × model-variant × serving-variant)
+// =============================================================================
+
+message PoolProto {
+  string id = 1;                                  // PoolId UUID string
+  string backend_instance = 2;                    // BackendInstanceId UUID string
+  string node = 3;                                // NodeId string (denormalized)
+  string model_variant_id = 4;                    // backend-reported model id
+  string serving_variant = 5;                     // "" = None (plain)
+  ModelFactsProto model_facts = 6;
+  AccelerationProto acceleration = 7;
+  CostVectorProto cost_vector = 8;
+  ResidencyProto residency = 9;                   // advisory; probe writes (phase-2)
+  ThroughputSampleProto effective_throughput = 10; // absent = None (uncalibrated)
+  bool enabled = 11;
+  string last_probed_at = 12;                     // "" = None
+  reserved 13 to 20;
+}
+
+// =============================================================================
+// CrossNodeBackendView — the cross-node safe projection
+// =============================================================================
+//
+// STRUCTURALLY omits endpoint_url and memory_ceiling: there is no URL field
+// to leak, so a remote node can never dial the owning node's loopback. v1.0
+// never builds these (single node); the message/type exist so the v2.0 mesh
+// work has the safe projection from day one.
+message CrossNodeBackendViewProto {
+  string id = 1;
+  string node = 2;
+  BackendKindProto kind = 3;
+  PagingPolicyProto paging_policy = 4;
+  SovereigntyClassProto sovereignty_default = 5;
+  TrustClassIsolationProto trust_class_isolation = 6;
+  ReachabilityProto reachability = 7;
+}

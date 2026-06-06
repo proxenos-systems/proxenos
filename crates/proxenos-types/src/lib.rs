@@ -106,6 +106,89 @@ id_type!(McpServerId);
 pub struct CapabilityTemplateId(pub Uuid);
 id_type!(CapabilityTemplateId);
 
+/// Identifier for an operator-configured backend instance — one running
+/// inference backend (oMLX / Lemonade / vLLM / a hosted provider) the daemon
+/// reaches over an OpenAI-compatible endpoint. Introduced in v1.0/phase-1
+/// (pool registry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BackendInstanceId(pub Uuid);
+id_type!(BackendInstanceId);
+
+/// Identifier for a pool — one `(backend instance × model-variant ×
+/// serving-variant)` the routing engine can dispatch to. Introduced in
+/// v1.0/phase-1 (pool registry).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PoolId(pub Uuid);
+id_type!(PoolId);
+
+/// A mesh-routable node identity. v1.0 constructs exactly one,
+/// [`NodeId::local`]; the type is used everywhere a pool or backend is
+/// addressed so the v2.0 mesh generalization adds rows (more nodes), not
+/// columns (Architecture Amendment 07 §1).
+///
+/// Unlike the UUID identifier family above, `NodeId` wraps a [`String`]: a
+/// node identity is an operator-meaningful name (`local`), not a random
+/// UUID, so it intentionally does not use the `id_type!` macro. Its
+/// `FromStr` / [`NodeId::new`] reject the empty string so a blank column
+/// value can never masquerade as a valid node.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NodeId(String);
+
+impl NodeId {
+    /// The single node in a v1.0 single-machine deployment.
+    pub fn local() -> Self {
+        NodeId("local".to_string())
+    }
+
+    /// Construct from a raw node name, rejecting the empty string.
+    pub fn new(name: impl Into<String>) -> Result<Self, NodeIdError> {
+        let name = name.into();
+        if name.is_empty() {
+            return Err(NodeIdError::Empty);
+        }
+        Ok(NodeId(name))
+    }
+
+    /// The underlying node name.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for NodeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for NodeId {
+    type Err = NodeIdError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        NodeId::new(s)
+    }
+}
+
+/// Reason a [`NodeId`] could not be constructed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NodeIdError {
+    /// The node name was the empty string.
+    Empty,
+}
+
+impl fmt::Display for NodeIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NodeIdError::Empty => f.write_str("node id cannot be empty"),
+        }
+    }
+}
+
+impl std::error::Error for NodeIdError {}
+
 #[cfg(test)]
 mod tests {
     macro_rules! test_id_type {
@@ -147,4 +230,39 @@ mod tests {
     test_id_type!(wasm_module_id, WasmModuleId);
     test_id_type!(mcp_server_id, McpServerId);
     test_id_type!(capability_template_id, CapabilityTemplateId);
+    test_id_type!(backend_instance_id, BackendInstanceId);
+    test_id_type!(pool_id, PoolId);
+
+    mod node_id {
+        use crate::{NodeId, NodeIdError};
+        use std::str::FromStr;
+
+        #[test]
+        fn local_is_local() {
+            assert_eq!(NodeId::local().as_str(), "local");
+        }
+
+        #[test]
+        fn display_roundtrip() {
+            let original = NodeId::new("local").unwrap();
+            let parsed = NodeId::from_str(&original.to_string()).unwrap();
+            assert_eq!(original, parsed);
+        }
+
+        #[test]
+        fn json_roundtrip_is_bare_string() {
+            let original = NodeId::local();
+            let json = serde_json::to_string(&original).unwrap();
+            // `#[serde(transparent)]` must serialize as a bare quoted string.
+            assert_eq!(json, "\"local\"");
+            let parsed: NodeId = serde_json::from_str(&json).unwrap();
+            assert_eq!(original, parsed);
+        }
+
+        #[test]
+        fn rejects_empty() {
+            assert_eq!(NodeId::new(""), Err(NodeIdError::Empty));
+            assert!(NodeId::from_str("").is_err());
+        }
+    }
 }

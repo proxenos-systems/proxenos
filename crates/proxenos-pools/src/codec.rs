@@ -1,0 +1,744 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Conversions between the [`crate::types`] domain types and the
+//! prost-generated `proxenos.pools.v1` messages used as the storage and wire
+//! encoding.
+//!
+//! The proto is the single source of truth for the encoding (`proto/pools.proto`).
+//! Mirrors the `NetworkPolicy` codec in `proxenos-capabilities`: enum fields go
+//! out as `as i32` and come back via `try_from` with the `*_UNSPECIFIED = 0`
+//! zero value rejected; `Option<u64/u32>` ↔ a bare scalar with `0 = None`;
+//! `Option<String>` ↔ a bare string with `"" = None`; the `Some(0)` / `Some("")`
+//! sentinel collisions are rejected at construction-time by each type's
+//! `validate`, which the decode path re-runs.
+
+use crate::error::PoolError;
+use crate::types::{
+    Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior,
+    ConcurrencyProfile, CostVector, CrossNodeBackendView, Modality, ModelFacts, PagingPolicy, Pool,
+    Reachability, Residency, SovereigntyClass, ThroughputSample, TrustClassIsolation,
+};
+use prost::Message;
+use proxenos_proto::pools as proto;
+use proxenos_types::{BackendInstanceId, NodeId, PoolId};
+use uuid::Uuid;
+
+// =============================================================================
+// Public entry points (the encode_*/decode_* BLOB form)
+// =============================================================================
+
+/// Encode a [`BackendInstance`] to its stable proto BLOB form.
+pub fn encode_backend_instance(b: &BackendInstance) -> Vec<u8> {
+    backend_instance_to_proto(b).encode_to_vec()
+}
+
+/// Decode a [`BackendInstance`] from its proto BLOB form. Validation runs via
+/// [`BackendInstance::validate`] so the same construction-time invariants apply
+/// on the inbound side.
+pub fn decode_backend_instance(bytes: &[u8]) -> Result<BackendInstance, PoolError> {
+    proto_to_backend_instance(proto::BackendInstanceProto::decode(bytes)?)
+}
+
+/// Encode a [`Pool`] to its stable proto BLOB form.
+pub fn encode_pool(p: &Pool) -> Vec<u8> {
+    pool_to_proto(p).encode_to_vec()
+}
+
+/// Decode a [`Pool`] from its proto BLOB form. Validation runs via
+/// [`Pool::validate`].
+pub fn decode_pool(bytes: &[u8]) -> Result<Pool, PoolError> {
+    proto_to_pool(proto::PoolProto::decode(bytes)?)
+}
+
+/// Project a [`CrossNodeBackendView`] to its proto form. (v1.0 never builds
+/// these; the converter exists so the v2.0 mesh wire path has it ready.)
+pub fn cross_node_view_to_proto(v: &CrossNodeBackendView) -> proto::CrossNodeBackendViewProto {
+    proto::CrossNodeBackendViewProto {
+        id: v.id.to_string(),
+        node: v.node.to_string(),
+        kind: backend_kind_to_proto(v.kind) as i32,
+        paging_policy: paging_policy_to_proto(v.paging_policy) as i32,
+        sovereignty_default: sovereignty_class_to_proto(v.sovereignty_default) as i32,
+        trust_class_isolation: trust_class_isolation_to_proto(v.trust_class_isolation) as i32,
+        reachability: reachability_to_proto(v.reachability) as i32,
+    }
+}
+
+/// Reconstruct a [`CrossNodeBackendView`] from its proto form.
+pub fn proto_to_cross_node_view(
+    p: proto::CrossNodeBackendViewProto,
+) -> Result<CrossNodeBackendView, PoolError> {
+    Ok(CrossNodeBackendView {
+        id: parse_backend_id(&p.id)?,
+        node: parse_node(&p.node)?,
+        kind: proto_to_backend_kind(p.kind)?,
+        paging_policy: proto_to_paging_policy(p.paging_policy)?,
+        sovereignty_default: proto_to_sovereignty_class(p.sovereignty_default)?,
+        trust_class_isolation: proto_to_trust_class_isolation(p.trust_class_isolation)?,
+        reachability: proto_to_reachability(p.reachability)?,
+    })
+}
+
+// =============================================================================
+// BackendInstance <-> proto
+// =============================================================================
+
+fn backend_instance_to_proto(b: &BackendInstance) -> proto::BackendInstanceProto {
+    proto::BackendInstanceProto {
+        id: b.id.to_string(),
+        node: b.node.to_string(),
+        kind: backend_kind_to_proto(b.kind) as i32,
+        paging_policy: paging_policy_to_proto(b.paging_policy) as i32,
+        endpoint_url: b.endpoint_url.clone(),
+        memory_ceiling_bytes: b.memory_ceiling_bytes.unwrap_or(0),
+        concurrency_budget: b.concurrency_budget,
+        concurrency_profile: Some(concurrency_profile_to_proto(&b.concurrency_profile)),
+        batch_behavior: batch_behavior_to_proto(b.batch_behavior) as i32,
+        sovereignty_default: sovereignty_class_to_proto(b.sovereignty_default) as i32,
+        trust_class_isolation: trust_class_isolation_to_proto(b.trust_class_isolation) as i32,
+        backend_management: backend_management_to_proto(b.backend_management) as i32,
+        reachability: reachability_to_proto(b.reachability) as i32,
+        last_probed_at: b.last_probed_at.clone().unwrap_or_default(),
+        backend_version: b.backend_version.clone().unwrap_or_default(),
+    }
+}
+
+fn proto_to_backend_instance(p: proto::BackendInstanceProto) -> Result<BackendInstance, PoolError> {
+    let b = BackendInstance {
+        id: parse_backend_id(&p.id)?,
+        node: parse_node(&p.node)?,
+        kind: proto_to_backend_kind(p.kind)?,
+        paging_policy: proto_to_paging_policy(p.paging_policy)?,
+        endpoint_url: p.endpoint_url,
+        memory_ceiling_bytes: opt_u64(p.memory_ceiling_bytes),
+        concurrency_budget: p.concurrency_budget,
+        concurrency_profile: proto_to_concurrency_profile(p.concurrency_profile)?,
+        batch_behavior: proto_to_batch_behavior(p.batch_behavior)?,
+        sovereignty_default: proto_to_sovereignty_class(p.sovereignty_default)?,
+        trust_class_isolation: proto_to_trust_class_isolation(p.trust_class_isolation)?,
+        backend_management: proto_to_backend_management(p.backend_management)?,
+        reachability: proto_to_reachability(p.reachability)?,
+        last_probed_at: opt_string(p.last_probed_at),
+        backend_version: opt_string(p.backend_version),
+    };
+    b.validate()?;
+    Ok(b)
+}
+
+// =============================================================================
+// Pool <-> proto
+// =============================================================================
+
+fn pool_to_proto(p: &Pool) -> proto::PoolProto {
+    proto::PoolProto {
+        id: p.id.to_string(),
+        backend_instance: p.backend_instance.to_string(),
+        node: p.node.to_string(),
+        model_variant_id: p.model_variant_id.clone(),
+        serving_variant: p.serving_variant.clone().unwrap_or_default(),
+        model_facts: Some(model_facts_to_proto(&p.model_facts)),
+        acceleration: Some(acceleration_to_proto(&p.acceleration)),
+        cost_vector: Some(cost_vector_to_proto(&p.cost_vector)),
+        residency: residency_to_proto(p.residency) as i32,
+        effective_throughput: p
+            .effective_throughput
+            .as_ref()
+            .map(throughput_sample_to_proto),
+        enabled: p.enabled,
+        last_probed_at: p.last_probed_at.clone().unwrap_or_default(),
+    }
+}
+
+fn proto_to_pool(p: proto::PoolProto) -> Result<Pool, PoolError> {
+    let pool = Pool {
+        id: parse_pool_id(&p.id)?,
+        backend_instance: parse_backend_id(&p.backend_instance)?,
+        node: parse_node(&p.node)?,
+        model_variant_id: p.model_variant_id,
+        serving_variant: opt_string(p.serving_variant),
+        model_facts: proto_to_model_facts(
+            p.model_facts
+                .ok_or(PoolError::InvalidEncoding("model_facts missing"))?,
+        )?,
+        acceleration: proto_to_acceleration(
+            p.acceleration
+                .ok_or(PoolError::InvalidEncoding("acceleration missing"))?,
+        ),
+        cost_vector: proto_to_cost_vector(
+            p.cost_vector
+                .ok_or(PoolError::InvalidEncoding("cost_vector missing"))?,
+        ),
+        residency: proto_to_residency(p.residency)?,
+        effective_throughput: p.effective_throughput.map(proto_to_throughput_sample),
+        enabled: p.enabled,
+        last_probed_at: opt_string(p.last_probed_at),
+    };
+    pool.validate()?;
+    Ok(pool)
+}
+
+// =============================================================================
+// Sub-descriptor converters
+// =============================================================================
+
+fn model_facts_to_proto(m: &ModelFacts) -> proto::ModelFactsProto {
+    proto::ModelFactsProto {
+        total_params: m.total_params.unwrap_or(0),
+        active_params: m.active_params.unwrap_or(0),
+        context_window: m.context_window.unwrap_or(0),
+        modality: m
+            .modality
+            .iter()
+            .map(|x| modality_to_proto(*x) as i32)
+            .collect(),
+        quantization: m.quantization.clone().unwrap_or_default(),
+        mtp_capable: m.mtp_capable,
+        family: m.family.clone().unwrap_or_default(),
+    }
+}
+
+fn proto_to_model_facts(p: proto::ModelFactsProto) -> Result<ModelFacts, PoolError> {
+    let modality = p
+        .modality
+        .into_iter()
+        .map(proto_to_modality)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ModelFacts {
+        total_params: opt_u64(p.total_params),
+        active_params: opt_u64(p.active_params),
+        context_window: opt_u32(p.context_window),
+        modality,
+        quantization: opt_string(p.quantization),
+        mtp_capable: p.mtp_capable,
+        family: opt_string(p.family),
+    })
+}
+
+fn acceleration_to_proto(a: &Acceleration) -> proto::AccelerationProto {
+    proto::AccelerationProto {
+        mtp_active: a.mtp_active,
+        draft_model: a.draft_model.clone().unwrap_or_default(),
+    }
+}
+
+fn proto_to_acceleration(p: proto::AccelerationProto) -> Acceleration {
+    Acceleration {
+        mtp_active: p.mtp_active,
+        draft_model: opt_string(p.draft_model),
+    }
+}
+
+fn throughput_sample_to_proto(t: &ThroughputSample) -> proto::ThroughputSampleProto {
+    proto::ThroughputSampleProto {
+        tok_per_s: t.tok_per_s,
+        measured_at_concurrency: t.measured_at_concurrency,
+    }
+}
+
+fn proto_to_throughput_sample(p: proto::ThroughputSampleProto) -> ThroughputSample {
+    ThroughputSample {
+        tok_per_s: p.tok_per_s,
+        measured_at_concurrency: p.measured_at_concurrency,
+    }
+}
+
+fn cost_vector_to_proto(c: &CostVector) -> proto::CostVectorProto {
+    proto::CostVectorProto {
+        input_usd_per_mtok: c.input_usd_per_mtok,
+        output_usd_per_mtok: c.output_usd_per_mtok,
+        free_tier_quota_tok: c.free_tier_quota_tok.unwrap_or(0),
+    }
+}
+
+fn proto_to_cost_vector(p: proto::CostVectorProto) -> CostVector {
+    CostVector {
+        input_usd_per_mtok: p.input_usd_per_mtok,
+        output_usd_per_mtok: p.output_usd_per_mtok,
+        free_tier_quota_tok: opt_u64(p.free_tier_quota_tok),
+    }
+}
+
+// =============================================================================
+// ConcurrencyProfile oneof
+// =============================================================================
+
+fn concurrency_profile_to_proto(c: &ConcurrencyProfile) -> proto::ConcurrencyProfileProto {
+    use proto::concurrency_profile_proto::Profile as P;
+    let profile = match c {
+        ConcurrencyProfile::ConcurrentOk => P::ConcurrentOk(proto::UnitProto {}),
+        ConcurrencyProfile::SerializesWithQueue { depth } => {
+            P::SerializesWithQueue(proto::QueueDepthProto { depth: *depth })
+        }
+        ConcurrencyProfile::SerializesStrict => P::SerializesStrict(proto::UnitProto {}),
+    };
+    proto::ConcurrencyProfileProto {
+        profile: Some(profile),
+    }
+}
+
+fn proto_to_concurrency_profile(
+    p: Option<proto::ConcurrencyProfileProto>,
+) -> Result<ConcurrencyProfile, PoolError> {
+    use proto::concurrency_profile_proto::Profile as P;
+    match p.and_then(|x| x.profile) {
+        Some(P::ConcurrentOk(_)) => Ok(ConcurrencyProfile::ConcurrentOk),
+        Some(P::SerializesWithQueue(q)) => {
+            Ok(ConcurrencyProfile::SerializesWithQueue { depth: q.depth })
+        }
+        Some(P::SerializesStrict(_)) => Ok(ConcurrencyProfile::SerializesStrict),
+        None => Err(PoolError::InvalidEncoding("concurrency_profile missing")),
+    }
+}
+
+// =============================================================================
+// Per-field enum helpers (as i32 out; try_from + reject UNSPECIFIED in)
+// =============================================================================
+
+fn paging_policy_to_proto(p: PagingPolicy) -> proto::PagingPolicyProto {
+    use proto::PagingPolicyProto as P;
+    match p {
+        PagingPolicy::Pinned => P::PagingPolicyPinned,
+        PagingPolicy::DemandPaged => P::PagingPolicyDemandPaged,
+        PagingPolicy::Fronted => P::PagingPolicyFronted,
+    }
+}
+
+fn proto_to_paging_policy(i: i32) -> Result<PagingPolicy, PoolError> {
+    use proto::PagingPolicyProto as P;
+    match P::try_from(i).unwrap_or(P::PagingPolicyUnspecified) {
+        P::PagingPolicyPinned => Ok(PagingPolicy::Pinned),
+        P::PagingPolicyDemandPaged => Ok(PagingPolicy::DemandPaged),
+        P::PagingPolicyFronted => Ok(PagingPolicy::Fronted),
+        P::PagingPolicyUnspecified => Err(PoolError::InvalidEncoding("paging_policy UNSPECIFIED")),
+    }
+}
+
+fn residency_to_proto(r: Residency) -> proto::ResidencyProto {
+    use proto::ResidencyProto as P;
+    match r {
+        Residency::Resident => P::ResidencyResident,
+        Residency::Evictable => P::ResidencyEvictable,
+        Residency::PagedOut => P::ResidencyPagedOut,
+        Residency::NotServed => P::ResidencyNotServed,
+    }
+}
+
+fn proto_to_residency(i: i32) -> Result<Residency, PoolError> {
+    use proto::ResidencyProto as P;
+    match P::try_from(i).unwrap_or(P::ResidencyUnspecified) {
+        P::ResidencyResident => Ok(Residency::Resident),
+        P::ResidencyEvictable => Ok(Residency::Evictable),
+        P::ResidencyPagedOut => Ok(Residency::PagedOut),
+        P::ResidencyNotServed => Ok(Residency::NotServed),
+        P::ResidencyUnspecified => Err(PoolError::InvalidEncoding("residency UNSPECIFIED")),
+    }
+}
+
+fn reachability_to_proto(r: Reachability) -> proto::ReachabilityProto {
+    use proto::ReachabilityProto as P;
+    match r {
+        Reachability::Reachable => P::ReachabilityReachable,
+        Reachability::Unreachable => P::ReachabilityUnreachable,
+    }
+}
+
+fn proto_to_reachability(i: i32) -> Result<Reachability, PoolError> {
+    use proto::ReachabilityProto as P;
+    match P::try_from(i).unwrap_or(P::ReachabilityUnspecified) {
+        P::ReachabilityReachable => Ok(Reachability::Reachable),
+        P::ReachabilityUnreachable => Ok(Reachability::Unreachable),
+        P::ReachabilityUnspecified => Err(PoolError::InvalidEncoding("reachability UNSPECIFIED")),
+    }
+}
+
+fn backend_kind_to_proto(k: BackendKind) -> proto::BackendKindProto {
+    use proto::BackendKindProto as P;
+    match k {
+        BackendKind::Mlx => P::BackendKindMlx,
+        BackendKind::Lemonade => P::BackendKindLemonade,
+        BackendKind::Vllm => P::BackendKindVllm,
+        BackendKind::OpenAiCompatible => P::BackendKindOpenaiCompatible,
+        BackendKind::Anthropic => P::BackendKindAnthropic,
+        BackendKind::OpenAi => P::BackendKindOpenai,
+        BackendKind::Google => P::BackendKindGoogle,
+    }
+}
+
+fn proto_to_backend_kind(i: i32) -> Result<BackendKind, PoolError> {
+    use proto::BackendKindProto as P;
+    match P::try_from(i).unwrap_or(P::BackendKindUnspecified) {
+        P::BackendKindMlx => Ok(BackendKind::Mlx),
+        P::BackendKindLemonade => Ok(BackendKind::Lemonade),
+        P::BackendKindVllm => Ok(BackendKind::Vllm),
+        P::BackendKindOpenaiCompatible => Ok(BackendKind::OpenAiCompatible),
+        P::BackendKindAnthropic => Ok(BackendKind::Anthropic),
+        P::BackendKindOpenai => Ok(BackendKind::OpenAi),
+        P::BackendKindGoogle => Ok(BackendKind::Google),
+        P::BackendKindUnspecified => Err(PoolError::InvalidEncoding("backend_kind UNSPECIFIED")),
+    }
+}
+
+fn sovereignty_class_to_proto(s: SovereigntyClass) -> proto::SovereigntyClassProto {
+    use proto::SovereigntyClassProto as P;
+    match s {
+        SovereigntyClass::Local => P::SovereigntyClassLocal,
+        SovereigntyClass::HostedTrusted => P::SovereigntyClassHostedTrusted,
+        SovereigntyClass::HostedAggregator => P::SovereigntyClassHostedAggregator,
+    }
+}
+
+fn proto_to_sovereignty_class(i: i32) -> Result<SovereigntyClass, PoolError> {
+    use proto::SovereigntyClassProto as P;
+    match P::try_from(i).unwrap_or(P::SovereigntyClassUnspecified) {
+        P::SovereigntyClassLocal => Ok(SovereigntyClass::Local),
+        P::SovereigntyClassHostedTrusted => Ok(SovereigntyClass::HostedTrusted),
+        P::SovereigntyClassHostedAggregator => Ok(SovereigntyClass::HostedAggregator),
+        P::SovereigntyClassUnspecified => {
+            Err(PoolError::InvalidEncoding("sovereignty_class UNSPECIFIED"))
+        }
+    }
+}
+
+fn trust_class_isolation_to_proto(t: TrustClassIsolation) -> proto::TrustClassIsolationProto {
+    use proto::TrustClassIsolationProto as P;
+    match t {
+        TrustClassIsolation::Shared => P::TrustClassIsolationShared,
+        TrustClassIsolation::Partitioned => P::TrustClassIsolationPartitioned,
+    }
+}
+
+fn proto_to_trust_class_isolation(i: i32) -> Result<TrustClassIsolation, PoolError> {
+    use proto::TrustClassIsolationProto as P;
+    match P::try_from(i).unwrap_or(P::TrustClassIsolationUnspecified) {
+        P::TrustClassIsolationShared => Ok(TrustClassIsolation::Shared),
+        P::TrustClassIsolationPartitioned => Ok(TrustClassIsolation::Partitioned),
+        P::TrustClassIsolationUnspecified => Err(PoolError::InvalidEncoding(
+            "trust_class_isolation UNSPECIFIED",
+        )),
+    }
+}
+
+fn backend_management_to_proto(b: BackendManagement) -> proto::BackendManagementProto {
+    use proto::BackendManagementProto as P;
+    match b {
+        BackendManagement::External => P::BackendManagementExternal,
+        BackendManagement::Managed => P::BackendManagementManaged,
+    }
+}
+
+fn proto_to_backend_management(i: i32) -> Result<BackendManagement, PoolError> {
+    use proto::BackendManagementProto as P;
+    match P::try_from(i).unwrap_or(P::BackendManagementUnspecified) {
+        P::BackendManagementExternal => Ok(BackendManagement::External),
+        P::BackendManagementManaged => Ok(BackendManagement::Managed),
+        P::BackendManagementUnspecified => {
+            Err(PoolError::InvalidEncoding("backend_management UNSPECIFIED"))
+        }
+    }
+}
+
+fn batch_behavior_to_proto(b: BatchBehavior) -> proto::BatchBehaviorProto {
+    use proto::BatchBehaviorProto as P;
+    match b {
+        BatchBehavior::RewardsBatch => P::BatchBehaviorRewardsBatch,
+        BatchBehavior::Neutral => P::BatchBehaviorNeutral,
+        BatchBehavior::PenaltyOnBatch => P::BatchBehaviorPenaltyOnBatch,
+    }
+}
+
+fn proto_to_batch_behavior(i: i32) -> Result<BatchBehavior, PoolError> {
+    use proto::BatchBehaviorProto as P;
+    match P::try_from(i).unwrap_or(P::BatchBehaviorUnspecified) {
+        P::BatchBehaviorRewardsBatch => Ok(BatchBehavior::RewardsBatch),
+        P::BatchBehaviorNeutral => Ok(BatchBehavior::Neutral),
+        P::BatchBehaviorPenaltyOnBatch => Ok(BatchBehavior::PenaltyOnBatch),
+        P::BatchBehaviorUnspecified => {
+            Err(PoolError::InvalidEncoding("batch_behavior UNSPECIFIED"))
+        }
+    }
+}
+
+fn modality_to_proto(m: Modality) -> proto::ModalityProto {
+    use proto::ModalityProto as P;
+    match m {
+        Modality::Text => P::ModalityText,
+        Modality::Vision => P::ModalityVision,
+        Modality::Audio => P::ModalityAudio,
+    }
+}
+
+fn proto_to_modality(i: i32) -> Result<Modality, PoolError> {
+    use proto::ModalityProto as P;
+    match P::try_from(i).unwrap_or(P::ModalityUnspecified) {
+        P::ModalityText => Ok(Modality::Text),
+        P::ModalityVision => Ok(Modality::Vision),
+        P::ModalityAudio => Ok(Modality::Audio),
+        P::ModalityUnspecified => Err(PoolError::InvalidEncoding("modality UNSPECIFIED")),
+    }
+}
+
+// =============================================================================
+// Scalar helpers
+// =============================================================================
+
+fn opt_u64(v: u64) -> Option<u64> {
+    (v != 0).then_some(v)
+}
+
+fn opt_u32(v: u32) -> Option<u32> {
+    (v != 0).then_some(v)
+}
+
+fn opt_string(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
+fn parse_backend_id(s: &str) -> Result<BackendInstanceId, PoolError> {
+    Uuid::parse_str(s)
+        .map(BackendInstanceId)
+        .map_err(|_| PoolError::InvalidEncoding("backend id is not a UUID"))
+}
+
+fn parse_pool_id(s: &str) -> Result<PoolId, PoolError> {
+    Uuid::parse_str(s)
+        .map(PoolId)
+        .map_err(|_| PoolError::InvalidEncoding("pool id is not a UUID"))
+}
+
+fn parse_node(s: &str) -> Result<NodeId, PoolError> {
+    NodeId::new(s).map_err(|_| PoolError::InvalidEncoding("node id is empty"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn bid() -> BackendInstanceId {
+        BackendInstanceId::from_str("00000000-0000-4000-8000-000000000001").unwrap()
+    }
+    fn pid() -> PoolId {
+        PoolId::from_str("00000000-0000-4000-8000-000000000002").unwrap()
+    }
+
+    fn sample_backend() -> BackendInstance {
+        BackendInstance {
+            id: bid(),
+            node: NodeId::local(),
+            kind: BackendKind::Mlx,
+            paging_policy: PagingPolicy::DemandPaged,
+            endpoint_url: "http://127.0.0.1:8080/v1".to_string(),
+            memory_ceiling_bytes: Some(96 << 30),
+            concurrency_budget: 4,
+            concurrency_profile: ConcurrencyProfile::SerializesWithQueue { depth: 7 },
+            batch_behavior: BatchBehavior::Neutral,
+            sovereignty_default: SovereigntyClass::Local,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            backend_management: BackendManagement::External,
+            reachability: Reachability::Reachable,
+            last_probed_at: Some("2026-06-05T00:00:00Z".to_string()),
+            backend_version: Some("0.1.0".to_string()),
+        }
+    }
+
+    fn sample_pool() -> Pool {
+        Pool {
+            id: pid(),
+            backend_instance: bid(),
+            node: NodeId::local(),
+            model_variant_id: "gpt-oss-120b-mxfp4".to_string(),
+            serving_variant: None,
+            model_facts: ModelFacts {
+                total_params: Some(120_000_000_000),
+                active_params: Some(5_000_000_000),
+                context_window: Some(131_072),
+                modality: vec![Modality::Text],
+                quantization: Some("mxfp4".to_string()),
+                mtp_capable: true,
+                family: Some("gpt-oss".to_string()),
+            },
+            acceleration: Acceleration {
+                mtp_active: true,
+                draft_model: Some("gpt-oss-draft".to_string()),
+            },
+            cost_vector: CostVector {
+                input_usd_per_mtok: 0.0,
+                output_usd_per_mtok: 0.0,
+                free_tier_quota_tok: None,
+            },
+            residency: Residency::Resident,
+            effective_throughput: Some(ThroughputSample {
+                tok_per_s: 123.5,
+                measured_at_concurrency: 1,
+            }),
+            enabled: true,
+            last_probed_at: Some("2026-06-05T00:00:00Z".to_string()),
+        }
+    }
+
+    fn rt_backend(b: BackendInstance) {
+        let decoded = decode_backend_instance(&encode_backend_instance(&b)).unwrap();
+        assert_eq!(decoded, b, "backend round-trip diverged");
+    }
+
+    fn rt_pool(p: Pool) {
+        let decoded = decode_pool(&encode_pool(&p)).unwrap();
+        assert_eq!(decoded, p, "pool round-trip diverged");
+    }
+
+    #[test]
+    fn roundtrip_backend_full() {
+        for paging in [
+            PagingPolicy::Pinned,
+            PagingPolicy::DemandPaged,
+            PagingPolicy::Fronted,
+        ] {
+            for profile in [
+                ConcurrencyProfile::ConcurrentOk,
+                ConcurrencyProfile::SerializesWithQueue { depth: 7 },
+                ConcurrencyProfile::SerializesStrict,
+            ] {
+                for (ceiling, last, ver) in [
+                    (None, None, None),
+                    (
+                        Some(96u64 << 30),
+                        Some("2026-06-05T00:00:00Z".to_string()),
+                        Some("0.1.0".to_string()),
+                    ),
+                ] {
+                    let mut b = sample_backend();
+                    b.paging_policy = paging;
+                    b.concurrency_profile = profile.clone();
+                    b.memory_ceiling_bytes = ceiling;
+                    b.last_probed_at = last.clone();
+                    b.backend_version = ver.clone();
+                    rt_backend(b);
+                }
+            }
+        }
+        // Every BackendKind, both isolation modes, all management modes.
+        for kind in [
+            BackendKind::Mlx,
+            BackendKind::Lemonade,
+            BackendKind::Vllm,
+            BackendKind::OpenAiCompatible,
+            BackendKind::Anthropic,
+            BackendKind::OpenAi,
+            BackendKind::Google,
+        ] {
+            let mut b = sample_backend();
+            b.kind = kind;
+            rt_backend(b);
+        }
+    }
+
+    #[test]
+    fn roundtrip_pool_full() {
+        for serving in [None, Some("draft".to_string())] {
+            for residency in [
+                Residency::Resident,
+                Residency::Evictable,
+                Residency::PagedOut,
+                Residency::NotServed,
+            ] {
+                for throughput in [
+                    None,
+                    Some(ThroughputSample {
+                        tok_per_s: 0.0,
+                        measured_at_concurrency: 4,
+                    }),
+                ] {
+                    for modality in [
+                        vec![],
+                        vec![Modality::Text],
+                        vec![Modality::Text, Modality::Vision, Modality::Audio],
+                    ] {
+                        for (params, enabled) in [(None, true), (Some(70_000_000_000u64), false)] {
+                            let mut p = sample_pool();
+                            p.serving_variant = serving.clone();
+                            p.residency = residency;
+                            p.effective_throughput = throughput;
+                            p.model_facts.modality = modality.clone();
+                            p.model_facts.total_params = params;
+                            p.model_facts.active_params = None;
+                            p.model_facts.context_window = None;
+                            p.enabled = enabled;
+                            rt_pool(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn roundtrip_cross_node_view() {
+        let v = CrossNodeBackendView {
+            id: bid(),
+            node: NodeId::local(),
+            kind: BackendKind::Vllm,
+            paging_policy: PagingPolicy::Pinned,
+            sovereignty_default: SovereigntyClass::HostedTrusted,
+            trust_class_isolation: TrustClassIsolation::Partitioned,
+            reachability: Reachability::Unreachable,
+        };
+        let bytes = cross_node_view_to_proto(&v).encode_to_vec();
+        let back =
+            proto_to_cross_node_view(proto::CrossNodeBackendViewProto::decode(&bytes[..]).unwrap())
+                .unwrap();
+        assert_eq!(back, v);
+    }
+
+    #[test]
+    fn decode_rejects_unspecified_enum() {
+        let mut pb = backend_instance_to_proto(&sample_backend());
+        pb.paging_policy = 0; // UNSPECIFIED
+        assert!(matches!(
+            decode_backend_instance(&pb.encode_to_vec()),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+    }
+
+    #[test]
+    fn decode_rejects_missing_concurrency_profile() {
+        let mut pb = backend_instance_to_proto(&sample_backend());
+        pb.concurrency_profile = None;
+        assert!(matches!(
+            decode_backend_instance(&pb.encode_to_vec()),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+    }
+
+    #[test]
+    fn decode_rejects_missing_required_submessage() {
+        let mut pp = pool_to_proto(&sample_pool());
+        pp.model_facts = None;
+        assert!(matches!(
+            decode_pool(&pp.encode_to_vec()),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+    }
+
+    #[test]
+    fn decode_rejects_non_uuid_id() {
+        let mut pb = backend_instance_to_proto(&sample_backend());
+        pb.id = "not-a-uuid".to_string();
+        assert!(matches!(
+            decode_backend_instance(&pb.encode_to_vec()),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+    }
+
+    #[test]
+    fn unspecified_modality_entry_rejected() {
+        let mut pp = pool_to_proto(&sample_pool());
+        if let Some(mf) = pp.model_facts.as_mut() {
+            mf.modality = vec![0]; // UNSPECIFIED entry
+        }
+        assert!(matches!(
+            decode_pool(&pp.encode_to_vec()),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+    }
+}

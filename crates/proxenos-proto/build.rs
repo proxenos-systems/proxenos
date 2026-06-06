@@ -10,6 +10,9 @@ fn main() {
         "../../proto/audit_events.proto",
         "../../proto/capabilities.proto",
         "../../proto/sandbox_control.proto",
+        // pools.proto (v1.0/phase-1): descriptor types in their own
+        // `proxenos.pools.v1` package; references no other protos.
+        "../../proto/pools.proto",
     ];
     prost_build::compile_protos(base_protos, &["../../proto"]).expect("compile base protos");
 
