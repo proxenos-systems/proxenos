@@ -126,7 +126,7 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
         ),
         // v1.0/phase-1 (workspace 0.0.4): owner gains the pool-registry
         // management surface. Reads are PoolManage-gated too (global
-        // infrastructure; no owner scoping) -- see the phase-1 PRD. The
+        // infrastructure; no owner scoping) -- see the v1.0/phase-1 PRD. The
         // gate itself is wired in milestone 1.5; the grant is seeded here.
         template(
             "owner",

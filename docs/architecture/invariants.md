@@ -120,10 +120,12 @@ See also `docs/architecture/capabilities.md`,
   (`CapabilityEngineImpl::seed_default_templates`) inserts only when no row matches
   `(role_id, grant_kind, binding_kind, encoded grant_payload)`; it never updates or
   deletes. A future daemon writing into the same database leaves older rows alone,
-  and an older daemon leaves newer rows alone. The owner-role set grew to **6**
-  templates at 4.8 (added `SandboxLifecycle`, session-bound, `introduced_in_version`
-  0.0.3); 5 are session-bound, so a fresh owner session's `capabilities_issued` is
-  **5**. `SandboxExec` is deliberately NOT seeded — like `CredentialUse`, it is
+  and an older daemon leaves newer rows alone. The owner-role set grew to **7**
+  templates by v1.0/phase-1 (`SandboxLifecycle`, session-bound, at 4.8 /
+  `introduced_in_version` 0.0.3; then `PoolManage`, session-bound, at v1.0/1.4 /
+  `introduced_in_version` 0.0.4); 6 are session-bound, so a fresh owner session's
+  `capabilities_issued` is **6**. `SandboxExec` is deliberately NOT seeded — like
+  `CredentialUse`, it is
   minted per-resource via `IssueCapability`.
 - **`CapabilityIssue` issuance is intentionally UNBOUNDED in v1 (ADR 0007 D2); it
   is an owner-admin primitive.** The IPC `IssueCapability` RPC (and
