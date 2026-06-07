@@ -84,8 +84,13 @@ These were either flagged as open in the PRD or surfaced by the 1.1 design notes
 -- FK rationale:
 --   pools.backend_instance_id -> backend_instances(id) ON DELETE CASCADE:
 --     remove_backend cascades pool removal.
---   model_class_overrides.set_by_session -> sessions(id): provenance only;
---     sessions are not row-deleted, so no cascade (matches capabilities FKs).
+--   model_class_overrides.set_by_session -> sessions(id): provenance only,
+--     reserved. v1.3 writes NULL — the canonical "who set this override" is the
+--     pool.override_set audit event's actor_session (the hash-chained audit log
+--     is the canonical record, as for network_connections in 0003); a later
+--     milestone may populate this column for in-table queryability. Sessions
+--     are not row-deleted, so no cascade (matches the capabilities / sandboxes
+--     FKs in 0002).
 
 -- =============================================================================
 -- 1. backend_instances — operator-configured, durable, per node
@@ -133,7 +138,7 @@ CREATE INDEX idx_pools_routable ON pools(enabled, residency);                 --
 CREATE TABLE model_class_overrides (
     model_variant_id  TEXT PRIMARY KEY NOT NULL,
     capability_class  TEXT NOT NULL,                              -- 'small'|'mid'|'large'|'frontier'
-    set_by_session    TEXT REFERENCES sessions(id),
+    set_by_session    TEXT REFERENCES sessions(id),               -- reserved; NULL in v1.3 (provenance via the audit event)
     created_at        TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );

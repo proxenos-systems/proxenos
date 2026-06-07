@@ -142,6 +142,14 @@ fn reflexive_phase_9_variants() {
     assert!(a.is_at_most_as_permissive_as(&a));
 }
 
+#[test]
+fn reflexive_v1_phase_1_variants() {
+    // PoolManage is a unit grant: reflexive, not comparable to any other
+    // variant. Without the explicit (PoolManage, PoolManage) arm in
+    // `Attenuable`, this falls through `_ => false` and fails closed.
+    assert!(CapabilityGrant::PoolManage.is_at_most_as_permissive_as(&CapabilityGrant::PoolManage));
+}
+
 // =============================================================================
 // Narrowing: a structurally smaller child should be ≤ parent;
 // a strict superset sibling should not.
@@ -294,6 +302,10 @@ fn cross_variant_pairs_are_never_comparable() {
         (
             CapabilityGrant::NetworkPolicy(simple_policy()),
             CapabilityGrant::SandboxLifecycle,
+        ),
+        (
+            CapabilityGrant::PoolManage,
+            CapabilityGrant::CredentialManage,
         ),
     ];
 

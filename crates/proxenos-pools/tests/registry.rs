@@ -635,3 +635,57 @@ async fn audit_chain_stays_valid_and_records_kinds_in_order() {
     assert!(verification.valid);
     assert_eq!(verification.first_invalid_sequence, None);
 }
+
+// =============================================================================
+// Serving-variant discrimination (v1.0/1.3 review rider)
+// =============================================================================
+
+#[tokio::test]
+async fn serving_variant_discriminates_pools_through_the_write_path() {
+    // The '' sentinel is proven at the raw-SQL level by
+    // `unique_serving_variant_sentinel_bites`; this pins the discriminator
+    // through the real upsert path — a plain pool and a serving-variant pool
+    // for the same (backend, model) are two distinct, independently routable
+    // pools.
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    reg.set_backend_reachability(&backend, Reachability::Reachable)
+        .await
+        .unwrap();
+
+    let plain = reg
+        .upsert_pool_from_probe(sample_probe(backend, "m", None, Residency::Resident))
+        .await
+        .unwrap();
+    let draft = reg
+        .upsert_pool_from_probe(sample_probe(
+            backend,
+            "m",
+            Some("draft"),
+            Residency::Resident,
+        ))
+        .await
+        .unwrap();
+    assert_ne!(
+        plain, draft,
+        "the serving variant discriminates the natural key"
+    );
+
+    let routable: Vec<PoolId> = reg
+        .list_routable_pools(PoolFilter::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(routable.contains(&plain));
+    assert!(routable.contains(&draft));
+    assert_eq!(
+        routable.len(),
+        2,
+        "both variants are independently routable"
+    );
+}

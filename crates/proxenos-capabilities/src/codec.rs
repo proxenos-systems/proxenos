@@ -54,6 +54,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         MemoryWrite { .. } => "memory_write",
         MemoryAttest { .. } => "memory_attest",
         NetworkPolicy(_) => "network_policy",
+        PoolManage => "pool_manage",
     }
 }
 
@@ -194,6 +195,7 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         CapabilityGrant::NetworkPolicy(policy) => V::NetworkPolicy(proto::NetworkPolicyGrant {
             policy: Some(network_policy_to_proto(policy)),
         }),
+        CapabilityGrant::PoolManage => V::PoolManage(unit()),
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -302,6 +304,7 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
                 .ok_or(CapabilityError::InvalidBinding("network policy missing"))?;
             CapabilityGrant::NetworkPolicy(proto_to_network_policy(policy)?)
         }
+        V::PoolManage(_) => CapabilityGrant::PoolManage,
     })
 }
 
@@ -533,6 +536,7 @@ mod tests {
             CapabilityGrant::McpServerManage,
             CapabilityGrant::A2APeerManage,
             CapabilityGrant::Checkpoint,
+            CapabilityGrant::PoolManage,
         ] {
             roundtrip(g);
         }
@@ -669,5 +673,10 @@ mod tests {
             assert_eq!(binding_kind_from_str(s), Some(k));
         }
         assert!(binding_kind_from_str("garbage").is_none());
+    }
+
+    #[test]
+    fn pool_manage_discriminant_is_stable() {
+        assert_eq!(grant_kind_str(&CapabilityGrant::PoolManage), "pool_manage");
     }
 }

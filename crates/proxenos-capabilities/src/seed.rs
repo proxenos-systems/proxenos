@@ -6,8 +6,9 @@
 //! Templates are role-bound, parameter-free descriptions that the
 //! engine instantiates into concrete capabilities at session/task
 //! creation. Each template carries `introduced_in_version` — the
-//! workspace version at which the template was first defined in
-//! code.
+//! version era the template belongs to (for pre-1.0 phase work, the
+//! then-current workspace version per the versioning convention in
+//! CLAUDE.md).
 //!
 //! Seeding is idempotent: the engine's
 //! [`crate::CapabilityEngineImpl::seed_default_templates`] checks the
@@ -41,6 +42,15 @@ const CREDENTIALS_BASELINE: &str = "0.0.2";
 /// the sandbox patterns), the same way `CredentialUse` is minted per
 /// handle.
 const SANDBOX_BASELINE: &str = "0.0.3";
+
+/// Workspace version that introduces the pool-registry template
+/// (`PoolManage`, v1.0/phase-1). Stamped `"0.0.4"` — the then-current
+/// workspace version when the template was defined — per CLAUDE.md's
+/// versioning convention ("future templates take the then-current
+/// version"). Deliberately NOT `"0.1.0"`: that minor is reserved for the
+/// first real product feature (the inference backend, v1.0/phase-2), so
+/// phase-1 infrastructure stays in the `0.0.x` line.
+const POOL_REGISTRY_BASELINE: &str = "0.0.4";
 
 /// Build the default template set. The returned list is passed to
 /// [`crate::CapabilityEngineImpl::seed_default_templates`].
@@ -114,6 +124,17 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
             "owner.sandbox_lifecycle.session.",
             SANDBOX_BASELINE,
         ),
+        // v1.0/phase-1 (workspace 0.0.4): owner gains the pool-registry
+        // management surface. Reads are PoolManage-gated too (global
+        // infrastructure; no owner scoping) -- see the v1.0/phase-1 PRD. The
+        // gate itself is wired in milestone 1.5; the grant is seeded here.
+        template(
+            "owner",
+            CapabilityGrant::PoolManage,
+            BindingKind::SessionBound,
+            "owner.pool_manage.session.",
+            POOL_REGISTRY_BASELINE,
+        ),
     ]
 }
 
@@ -172,9 +193,9 @@ mod tests {
         let templates = default_templates();
         let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
         // owner: 4 pre-versioned + CredentialManage (0.0.2) +
-        // SandboxLifecycle (0.0.3) = 6 total (5 session-bound, 1
-        // task-bound SystemMetadata).
-        assert_eq!(count_for("owner"), 6);
+        // SandboxLifecycle (0.0.3) + PoolManage (0.0.4) = 7 total (6
+        // session-bound, 1 task-bound SystemMetadata).
+        assert_eq!(count_for("owner"), 7);
         assert_eq!(count_for("operator"), 2);
         assert_eq!(count_for("observer"), 1);
         assert_eq!(count_for("agent_admin"), 0);
@@ -196,13 +217,16 @@ mod tests {
     #[test]
     fn pre_versioned_templates_carry_baseline_version() {
         // Every template that's not a post-0.0.1 addition
-        // (CredentialManage in 0.0.2, SandboxLifecycle in 0.0.3)
-        // should carry the PRE_VERSIONED_BASELINE stamp.
+        // (CredentialManage in 0.0.2, SandboxLifecycle in 0.0.3,
+        // PoolManage in 0.0.4) should carry the PRE_VERSIONED_BASELINE
+        // stamp.
         let templates = default_templates();
         for t in &templates {
             if matches!(
                 t.grant,
-                CapabilityGrant::CredentialManage | CapabilityGrant::SandboxLifecycle
+                CapabilityGrant::CredentialManage
+                    | CapabilityGrant::SandboxLifecycle
+                    | CapabilityGrant::PoolManage
             ) {
                 continue;
             }
@@ -258,5 +282,23 @@ mod tests {
                 .any(|t| matches!(t.grant, CapabilityGrant::SandboxExec { .. })),
             "SandboxExec must not be seeded as a template"
         );
+    }
+
+    #[test]
+    fn pool_manage_seeded_owner_only_at_0_0_4() {
+        let templates = default_templates();
+        let pool: Vec<_> = templates
+            .iter()
+            .filter(|t| matches!(t.grant, CapabilityGrant::PoolManage))
+            .collect();
+        assert_eq!(
+            pool.len(),
+            1,
+            "expected exactly one PoolManage template (owner, session-bound)"
+        );
+        assert_eq!(pool[0].role_id, "owner");
+        assert_eq!(pool[0].binding_kind, BindingKind::SessionBound);
+        assert_eq!(pool[0].introduced_in_version, POOL_REGISTRY_BASELINE);
+        assert_eq!(pool[0].label_prefix, "owner.pool_manage.session.");
     }
 }
