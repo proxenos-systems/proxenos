@@ -1,6 +1,6 @@
 # Milestone 1.3 — `0004` migration + `SqlitePoolRegistry`
 
-> **Status:** Ready for implementation. Expands milestone 1.3 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md) into a full spec. Consumes the contract locked in [`phase-1-design-notes.md`](phase-1-design-notes.md). (The two error-type pre-work items this brief originally folded in already landed in the 1.1 review, `2118780` — see the pre-work note below; only their storage-variant follow-on remains for 1.3.)
+> **Status:** **SHIPPED 2026-06-06** (PR #18 → `2462c87`). Expands milestone 1.3 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md) into a full spec. Consumes the contract locked in [`phase-1-design-notes.md`](phase-1-design-notes.md). (The two error-type pre-work items this brief originally folded in landed in the 1.1 review, `2118780`; the rest shipped in PR #18 — see "As-built reconciliations".)
 > **Target executor:** Claude Code (Opus 4.8, xhigh; no max-reasoning turn needed — the load-bearing decisions are settled below).
 > **Estimated effort:** 3-4 days.
 > **Sequencing:** Lands after 1.1 (types/proto/codec, shipped `2daaddb`; review refinements `2118780`). Followed by 1.4 (`PoolManage` capability), 1.5 (IPC + kernel dispatch), 1.6 (test-client), 1.7 (docs + phase close). Migration number is `0004` (`0003_network_policy.sql` is the latest on disk).

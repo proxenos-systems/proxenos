@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-1 — Pool registry (single-machine)
 
-> **Status:** In progress — milestones 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec) and 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)) shipped. Milestones 1.3–1.7 remain.
+> **Status:** In progress — milestones 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec), 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)), and 1.3 (the `0004` migration + `SqlitePoolRegistry` + 7 audit kinds, expanded in [`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)) shipped. Milestones 1.4–1.7 remain.
 > **Priority:** v1.0 (hard prerequisite for v1.0/phase-2 oMLX adapter, which populates what this defines; the routing engine in phase-6 reads this contract)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for milestone 1.2, the schema/trait contract decisions)
 > **Sequencing:** Independent of v1.0/phase-3 (network policy) — per the v1.0 README, phases 1, 2, 3 are parallel after foundation close-out. Phase-1 lands before phase-2. Migration number is `0004` (`0003_network_policy.sql` shipped in v1.0/3.1).
@@ -540,7 +540,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 
 **Resolved during 1.1 — see [`phase-1-design-notes.md`](phase-1-design-notes.md) §1–4 (Locked)**, the source of truth for these decisions and their rationale. In brief: (1) `serving_variant` is `Option<String>` (`None` = plain) with an `''` NOT NULL DB sentinel — not `'plain'`, which could be a real serving variant; (2) `NodeId` is a validated `String` newtype, single value `local` in v1, nothing branches on the value beyond construction; (3) `CrossNodeBackendView` is defined now (compiler-enforced `endpoint_url` omission), with no `From<BackendInstance>` projection path until v2 mesh; (4) all pool RPCs are `PoolManage`-gated with no owner-scoped fallback, so `Pool`/`BackendInstance` carry no owner field. (The design-notes also records decisions 5–7 — id placement, full-proto granularity, and the `BackendKind` 1–99 / 100+ tag convention — plus the PRD reconciliations found during 1.1.)
 
-### Milestone 1.3 — `0004` migration + `SqlitePoolRegistry` (3-4 days)
+### Milestone 1.3 — `0004` migration + `SqlitePoolRegistry` (3-4 days) — **SHIPPED 2026-06-06** (PR #18 → `2462c87`)
 
 - Write `0004_pool_registry.sql` per §"Data model summary".
 - Implement `SqlitePoolRegistry` over `proxenos_store::Store`: all three method groups.
