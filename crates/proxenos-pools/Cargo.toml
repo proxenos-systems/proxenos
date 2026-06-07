@@ -9,6 +9,17 @@ repository.workspace = true
 [dependencies]
 proxenos-types.workspace = true
 proxenos-proto.workspace = true
+proxenos-audit.workspace = true
+async-trait.workspace = true
 prost.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+# 1.3 exercises the registry against a real migrated SQLite DB via
+# proxenos_store::Store::open(TempDir); no daemon / IPC / probe.
+proxenos-store.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

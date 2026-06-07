@@ -9,17 +9,23 @@
 //! encoding. The design basis is Architecture Amendment 07 (paging policy and
 //! model residency).
 //!
-//! Milestone 1.1 ships the types + proto + codec only; the `PoolRegistry`
-//! trait, the `0004` migration, the `PoolManage` capability, and the
-//! management surface arrive in later milestones.
+//! Milestone 1.1 shipped the types + proto + codec; milestone 1.3 adds the
+//! durable [`PoolRegistry`] (the [`SqlitePoolRegistry`] over the `0004`
+//! migration) plus its audit kinds. The `PoolManage` capability gate and the
+//! IPC surface arrive in 1.4 / 1.5.
 
 #![deny(missing_docs)]
 
 pub mod codec;
 pub mod error;
+pub mod registry;
+pub mod registry_impl;
+mod store;
 pub mod types;
 
 pub use error::PoolError;
+pub use registry::{BackendConfig, PoolFilter, PoolRegistry, ProbedPool};
+pub use registry_impl::SqlitePoolRegistry;
 pub use types::{
     Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior, CapabilityClass,
     ConcurrencyProfile, CostVector, CrossNodeBackendView, Modality, ModelFacts, PagingPolicy, Pool,

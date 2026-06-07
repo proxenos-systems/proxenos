@@ -504,6 +504,89 @@ fn reject_blank(s: Option<&str>, msg: &'static str) -> Result<(), PoolError> {
     }
 }
 
+// =============================================================================
+// Capability-class string discriminants
+// =============================================================================
+
+/// The stable string discriminant for a [`CapabilityClass`]. This is the
+/// representation stored in the `model_class_overrides.capability_class` column
+/// (milestone 1.3) and carried as the class string in the `pool.override_set`
+/// audit payload. The set is **append-only**: a new [`CapabilityClass`] variant
+/// adds a discriminant, but renaming or removing one breaks stored rows /
+/// audit history (the `grant_kind_str` discipline). The wire-proto encoding of
+/// `CapabilityClass` ([`proxenos_proto::pools::CapabilityClassProto`]) is a
+/// separate representation whose codec lands with its IPC consumer in 1.5.
+pub fn capability_class_str(class: CapabilityClass) -> &'static str {
+    match class {
+        CapabilityClass::Small => "small",
+        CapabilityClass::Mid => "mid",
+        CapabilityClass::Large => "large",
+        CapabilityClass::Frontier => "frontier",
+    }
+}
+
+/// Parse a [`CapabilityClass`] from its [`capability_class_str`] discriminant,
+/// rejecting any unknown string (a corrupt row or schema drift).
+pub fn capability_class_from_str(s: &str) -> Result<CapabilityClass, PoolError> {
+    match s {
+        "small" => Ok(CapabilityClass::Small),
+        "mid" => Ok(CapabilityClass::Mid),
+        "large" => Ok(CapabilityClass::Large),
+        "frontier" => Ok(CapabilityClass::Frontier),
+        _ => Err(PoolError::InvalidEncoding(
+            "unknown capability_class discriminant",
+        )),
+    }
+}
+
+/// The stable string discriminant for a [`Reachability`]. Stored in the
+/// `backend_instances.reachability` mirror column (for the routable JOIN) and
+/// carried in the `backend.reachability_changed` audit payload. Append-only —
+/// the column and the audit history both pin these strings.
+pub fn reachability_str(r: Reachability) -> &'static str {
+    match r {
+        Reachability::Reachable => "reachable",
+        Reachability::Unreachable => "unreachable",
+    }
+}
+
+/// The stable string discriminant for a [`Residency`]. Stored in the
+/// `pools.residency` mirror column. Append-only.
+pub fn residency_str(r: Residency) -> &'static str {
+    match r {
+        Residency::Resident => "resident",
+        Residency::Evictable => "evictable",
+        Residency::PagedOut => "paged_out",
+        Residency::NotServed => "not_served",
+    }
+}
+
+/// The stable string discriminant for a [`BackendKind`], carried in the
+/// `backend.registered` audit payload — a self-contained forensic record of
+/// what was registered, recoverable after the backend row is removed.
+/// Append-only.
+pub fn backend_kind_str(k: BackendKind) -> &'static str {
+    match k {
+        BackendKind::Mlx => "mlx",
+        BackendKind::Lemonade => "lemonade",
+        BackendKind::Vllm => "vllm",
+        BackendKind::OpenAiCompatible => "openai_compatible",
+        BackendKind::Anthropic => "anthropic",
+        BackendKind::OpenAi => "openai",
+        BackendKind::Google => "google",
+    }
+}
+
+/// The stable string discriminant for a [`PagingPolicy`], carried in the
+/// `backend.registered` audit payload. Append-only.
+pub fn paging_policy_str(p: PagingPolicy) -> &'static str {
+    match p {
+        PagingPolicy::Pinned => "pinned",
+        PagingPolicy::DemandPaged => "demand_paged",
+        PagingPolicy::Fronted => "fronted",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,5 +743,21 @@ mod tests {
             measured_at_concurrency: 0,
         });
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn capability_class_string_round_trips() {
+        for class in [
+            CapabilityClass::Small,
+            CapabilityClass::Mid,
+            CapabilityClass::Large,
+            CapabilityClass::Frontier,
+        ] {
+            assert_eq!(
+                capability_class_from_str(capability_class_str(class)).unwrap(),
+                class
+            );
+        }
+        assert!(capability_class_from_str("frontier-plus").is_err());
     }
 }

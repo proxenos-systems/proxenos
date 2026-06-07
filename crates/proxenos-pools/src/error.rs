@@ -7,10 +7,13 @@ use thiserror::Error;
 
 /// Errors produced by the pool registry.
 ///
-/// v1.0/phase-1 milestone 1.1 defines only the codec/validation variants; the
-/// storage and not-found variants land with `SqlitePoolRegistry` in milestone
-/// 1.3 (behind the `#[non_exhaustive]` marker, so adding them is not a
-/// breaking change).
+/// The codec/validation variants ([`PoolError::InvalidDescriptor`],
+/// [`PoolError::InvalidEncoding`], [`PoolError::Decode`]) cover the type/codec
+/// layer (milestone 1.1); the storage variants ([`PoolError::NotFound`],
+/// [`PoolError::Conflict`], [`PoolError::Storage`]) cover the
+/// `SqlitePoolRegistry` persistence layer (milestone 1.3). The enum is
+/// `#[non_exhaustive]`, so later milestones add variants without a breaking
+/// change.
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum PoolError {
@@ -36,4 +39,28 @@ pub enum PoolError {
     /// corruption or schema drift.
     #[error("pool descriptor decode error: {0}")]
     Decode(#[from] prost::DecodeError),
+
+    /// No row exists for the requested id. The `&'static str` names the entity
+    /// (e.g. `"pool"`, `"backend"`).
+    #[error("pool registry: {0} not found")]
+    NotFound(&'static str),
+
+    /// A `UNIQUE`-constraint violation — e.g. a second pool for the same
+    /// `(backend_instance, model_variant, serving_variant)` tuple. Surfaced as
+    /// a typed error (rather than a raw [`sqlx::Error`]) so callers can tell a
+    /// duplicate apart from an arbitrary storage failure.
+    #[error("pool registry conflict: {0}")]
+    Conflict(&'static str),
+
+    /// An underlying storage failure from the SQLite layer.
+    #[error("pool registry storage error: {0}")]
+    Storage(#[from] sqlx::Error),
+
+    /// Emitting an audit event for a registry write failed. Audit is appended
+    /// *after* the row commits (the [`AuditLog`](proxenos_audit::AuditLog)
+    /// takes its own connection and cannot enlist in the registry's
+    /// transaction), so the row persists even when this is returned — the same
+    /// post-commit window the capabilities engine accepts.
+    #[error("pool registry audit error: {0}")]
+    Audit(#[from] proxenos_audit::AuditError),
 }

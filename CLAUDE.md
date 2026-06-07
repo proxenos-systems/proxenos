@@ -57,7 +57,7 @@ reconciliation), so **v1.0/phase-3 is substantially complete (3.1–3.10)**; the
 recipe registry) — a documented `bad_request` stub until then, not a phase-3 gap. The other v1.0
 phases are PRD-staged in `docs/prds/v1.0/`.
 
-Registered audit kinds total **29**; workspace version **0.0.4**.
+Registered audit kinds total **36**; workspace version **0.0.4**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -181,7 +181,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **29** (test `proto_audited_markers_match_registered_kinds`).
+  **36** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
@@ -264,6 +264,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   HTTPS-CONNECT-only (the policy type's HTTP/SSH/TCP + `allow_http` + `bandwidth_cap_bps` are
   lattice/forward-compat, inert at runtime). Subsystem deep-dive:
   `docs/architecture/network-policy.md`.
+- The 7 `backend.*`/`pool.*` audit kinds (`backend.{registered,removed,reachability_changed}`,
+  `pool.{discovered,removed,override_set,enablement_changed}`) and their discriminant +
+  `POOL_REMOVAL_REASONS` strings are append-only (v1.0/phase-1 pool registry; parity with
+  `sandbox.*`/`network.*`); advisory residency/throughput writes are NOT audited.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs
