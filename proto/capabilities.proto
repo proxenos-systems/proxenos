@@ -53,6 +53,9 @@ message CapabilityGrantProto {
 
     // ---- v1.0/phase-3 (network policy framework) ----
     NetworkPolicyGrant network_policy = 22;
+
+    // ---- v1.0/phase-1 (pool registry) ----
+    UnitGrant pool_manage = 23;
   }
 }
 

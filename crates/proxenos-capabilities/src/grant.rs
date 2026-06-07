@@ -354,6 +354,15 @@ pub enum CapabilityGrant {
     /// proxy on every connection; the resulting sandbox's policy
     /// must be at-most-as-permissive-as this grant.
     NetworkPolicy(NetworkPolicy),
+
+    // ---- v1.0/phase-1 (pool registry) ----
+    /// Authority over the pool-registry management surface: register and
+    /// remove backend instances, enable/disable pools, edit the model-keyed
+    /// capability-class overrides — and read the registry over IPC. The pool
+    /// registry is global system infrastructure with no per-user scoping, so
+    /// reads are gated here too (design-note decision 4), unlike the
+    /// owner-scoped sandbox/credential list paths.
+    PoolManage,
 }
 
 // =============================================================================
@@ -499,6 +508,9 @@ impl Attenuable for CapabilityGrant {
 
             // ---- v1.0/phase-3 (network policy framework) ----
             (NetworkPolicy(c), NetworkPolicy(p)) => c.is_subset_of(p),
+
+            // ---- v1.0/phase-1 (pool registry) ----
+            (PoolManage, PoolManage) => true,
 
             // Cross-variant pairs are never comparable.
             _ => false,

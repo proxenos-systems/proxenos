@@ -30,7 +30,7 @@ Concretely this phase ships: the `0004` migration (three tables, full descriptor
 5. Liveness fields (`residency`, `reachability`, `effective_throughput`, `last_probed_at`) defined as **advisory, point-in-time** in the trait contract and the normative invariants, so a future metrics-fed source ([future/0014](../../future/0014-pool-observability-and-orchestrated-multiplexing.md) §1) is additive.
 6. `host` modeled as a stable node identity (single value `local` in v1.0) so mesh adds rows, not columns; `endpoint_url` structurally excluded from any cross-node descriptor projection.
 7. Capability class as an override table, not a baked-in classifier; an unclassified model never claims high capability.
-8. The `proxenos-prover` grant model updated to include `PoolManage` so the lattice differential test stays exhaustive.
+8. No `proxenos-prover` change for `PoolManage`: the lattice differential test models only the `HostPattern` lattice, not `CapabilityGrant` variants, so a unit grant needs only its explicit `Attenuable` reflexive arm — guarded by a unit test (the trailing `_ => false` wildcard means the compiler does *not* catch a missing same-variant arm).
 
 ## Non-goals
 
@@ -77,7 +77,7 @@ The cardinality of backend-instance → pool differs by `paging_policy` and that
 - **`proxenos-audit`** — `const KIND` on payload structs, the `REGISTERED_AUDIT_KINDS` array, and the `// AUDITED: kind = "…"` markers in the proto that a test cross-checks against the array. New kinds register here.
 - **`proxenos-ipc`** — the `ClientFrame`/`ServerFrame` oneof; pool RPCs take tags 70+ (40–45 sandbox, 60–61 network).
 - **`proxenos-test-client`** — the clap `Subcommand` pattern (`cap`, `cred`, `handle`, `sandbox`, `network`); `pool` and `backend` are added the same way.
-- **`proxenos-prover`** — the Z3 lattice model; `PoolManage`'s (trivial, reflexive) lattice row is added so the differential test stays exhaustive.
+- **`proxenos-prover`** — the Z3 lattice model; **unchanged** by `PoolManage` (the differential test models the `HostPattern` lattice, not `CapabilityGrant` variants — a unit grant has no prover row).
 
 ## Architecture
 
@@ -375,9 +375,9 @@ The split makes the phase boundaries legible: phase-2 touches only the WRITE gro
     PoolManage,
 ```
 
-Attenuation: a unit grant's lattice row is reflexive equality (`PoolManage` is-at-most-as-permissive-as `PoolManage`; not comparable to any other variant), identical to the other unit grants. **Add `PoolManage` to the `proxenos-prover` grant enumeration** so the differential test that pins the hand-written `match` against the SMT encoding stays exhaustive (acceptance criterion below).
+Attenuation: a unit grant's lattice row is reflexive equality (`PoolManage` is-at-most-as-permissive-as `PoolManage`; not comparable to any other variant), identical to the other unit grants. **No `proxenos-prover` change is needed** — `tests/lattice_differential.rs` models only the `HostPattern` lattice, not `CapabilityGrant` variants. The guard is the explicit `(PoolManage, PoolManage) => true` arm in `Attenuable` plus its unit test: the trailing `_ => false` covers only cross-variant pairs and would silently absorb a missing same-variant arm, so the compiler does *not* catch its omission — the unit test is the net.
 
-Seeded template: a `PoolManage` template bound to the `owner` role, `introduced_in_version = "0.1.0"` (the minor the inference pipeline opens with — verify against the workspace version at seed time). The single local owner holds it; no other principal does in v1.
+Seeded template: a `PoolManage` template bound to the `owner` role, `introduced_in_version = "0.0.4"` (the then-current workspace version when the template is defined, per CLAUDE.md's versioning convention; `0.1.0` is reserved for the first product feature, v1.0/phase-2). The single local owner holds it; no other principal does in v1.
 
 ### IPC additions
 
@@ -550,11 +550,11 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 - Integration tests against a temp SQLite DB: register backend → upsert pools via the write surface → assert routable list, memory-state sum, override application, enablement filtering, cascade-on-backend-remove.
 - Acceptance gate.
 
-### Milestone 1.4 — `PoolManage` capability + prover (1-2 days)
+### Milestone 1.4 — `PoolManage` capability (1-2 days)
 
 - Add `PoolManage` to `proto/capabilities.proto` (tag 23), the `CapabilityGrant` enum, the `grant_kind` discriminant, the codec, and the `Attenuable` impl (reflexive unit-grant row).
-- Seed a `PoolManage` template for the `owner` role (`introduced_in_version` = workspace version at seed).
-- **Add `PoolManage` to `proxenos-prover`'s grant enumeration** so `tests/lattice_differential.rs` stays exhaustive; confirm the differential test passes with the new variant.
+- Seed a `PoolManage` template for the `owner` role (`introduced_in_version` = `"0.0.4"`, the then-current workspace version; `0.1.0` stays reserved for phase-2).
+- **No `proxenos-prover` change.** The differential test models only the `HostPattern` lattice; the guard for a unit grant is the explicit `(PoolManage, PoolManage) => true` `Attenuable` arm + its unit test (the `_ => false` wildcard hides a missing same-variant arm from the compiler).
 - Unit tests: a `PoolManage` capability checks/attenuates like the other unit grants.
 - Acceptance gate.
 
@@ -579,7 +579,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 - Land **`docs/future/0014-pool-observability-and-orchestrated-multiplexing.md`** and add its row to `docs/future/README.md`'s index.
 - Add a `docs/architecture/pool-registry.md` subsystem deep-dive (the network-policy precedent).
 - Update `docs/prds/v1.0/README.md` to mark phase-1's status and point at this PRD.
-- Update `CLAUDE.md`: the status snapshot (phase-1 shipped; audit kinds 29→36 (the count was bumped in 1.3); the `proxenos-pools` crate; workspace version bump to `0.1.0` if this is where the minor lands — confirm against phase-2 sequencing, since phase-2 is "the first real product feature" and may be the more natural `0.1.0` marker), and the relevant normative invariants (the liveness-is-advisory contract; the three-orthogonal-axes rule; `endpoint_url` never crosses nodes; class-override conservatism).
+- Update `CLAUDE.md`: the status snapshot (phase-1 shipped; audit kinds 29→36 (the count was bumped in 1.3); the `proxenos-pools` crate; workspace version stays in the `0.0.x` line at phase-1 close — `0.1.0` is reserved for the first real product feature, the inference backend at v1.0/phase-2, per CLAUDE.md's versioning convention), and the relevant normative invariants (the liveness-is-advisory contract; the three-orthogonal-axes rule; `endpoint_url` never crosses nodes; class-override conservatism).
 - Acceptance gate.
 
 ## Normative invariants (what reviewers must protect)
@@ -593,16 +593,16 @@ These land in `docs/architecture/invariants.md` (and the CLAUDE.md checklist poi
 - **`(backend × model)` is not unique; `serving_variant` disambiguates.** A draft-mode pool and the plain pool for the same model are distinct rows.
 - **Unclassified models route conservatively.** Absence from `model_class_overrides` plus phase-6's facts→class default must never claim high capability from missing information.
 - **Residency transitions are not audited; reachability transitions are.** Advisory churn stays out of the hash chain.
-- **`PoolManage` is in the prover's grant enumeration.** The lattice differential test is exhaustive over all grant variants.
+- **Every `CapabilityGrant` variant has an explicit same-variant `Attenuable` arm.** The trailing `_ => false` covers only cross-variant pairs and must never absorb a same-variant comparison; each unit grant's reflexive arm is pinned by a unit test (the prover differential test models the `HostPattern` lattice, not grant variants, so it is *not* the net here).
 - **The descriptor schema is the contract; new fields are append-only** in the prost messages, mirroring the proto-tag discipline.
 
 ## Testing strategy
 
 - Codec round-trip tests for every blob proto (the proto3-default footguns).
 - `SqlitePoolRegistry` integration tests against temp DBs: write-surface upsert/update/remove; read-surface routable-filter and memory-state sum; management overrides and enablement; backend-remove cascade.
-- Capability tests: `PoolManage` check/attenuate; the seeded template; the prover differential test at the new variant.
+- Capability tests: `PoolManage` check/attenuate; the seeded template (owner-only, `introduced_in_version` 0.0.4); the explicit reflexive-arm unit test.
 - IPC tests through a real daemon: each RPC, the `PoolManage` gate (authorized and denied), the `UNAVAILABLE` arm when no registry.
-- Audit tests: each operator-driven kind appears in the hash chain in order; the proto-marker-vs-`REGISTERED_AUDIT_KINDS` test at 37 kinds; residency writes do NOT appear in the chain.
+- Audit tests: each operator-driven kind appears in the hash chain in order; the proto-marker-vs-`REGISTERED_AUDIT_KINDS` test at 36 kinds; residency writes do NOT appear in the chain.
 - Test-client scripted integration (milestone 1.6).
 - No backend, no probe, no routing — those are phase-2 and phase-6.
 
@@ -610,7 +610,7 @@ These land in `docs/architecture/invariants.md` (and the CLAUDE.md checklist poi
 
 1. `proxenos-pools` crate exists with the full type set and codec.
 2. `0004_pool_registry.sql` lands the three-table schema; `SqlitePoolRegistry` implements all three method groups; the write surface is exercised by tests (no backend needed).
-3. `PoolManage` grant at proto tag 23, in the enum, discriminant, codec, `Attenuable`, and a seeded `owner` template; **the prover differential test passes with `PoolManage` in its enumeration.**
+3. `PoolManage` grant at proto tag 23, in the enum, discriminant, codec, and `Attenuable` (the explicit reflexive arm + its unit test), and a seeded `owner` template (`introduced_in_version` 0.0.4); **no `proxenos-prover` change**.
 4. Seven audit kinds registered (29→36); the proto-marker test passes; operator-driven kinds emit; residency transitions do not.
 5. Pool/backend RPCs at tags 70–77, all `PoolManage`-gated, dispatched with the `UNAVAILABLE`-when-absent arm; `pool_registry` wired into the kernel.
 6. `proxenos-test-client backend` and `pool` subcommands work end-to-end.
@@ -622,7 +622,7 @@ These land in `docs/architecture/invariants.md` (and the CLAUDE.md checklist poi
 
 - **Over-building for mesh.** The node-id type and `CrossNodeBackendView` are v2 scaffolding landing in v1. Mitigation: the type costs ~nothing (a string newtype) and the view is a struct with no runtime path; both prevent a migration/contract change later (the whole point of the "build mesh in from the ground up" decision). If milestone 1.2 finds the view adds real complexity, stub it to a doc note instead.
 - **Descriptor blob vs columns split could be wrong.** If phase-6 turns out to filter on a field that's in the blob (not a column), it pays a deserialize cost or wants a new index. Mitigation: the routing hot-query keys (node, model, enabled, residency, reachability) are columns by design; everything phase-6 *ranks* on (cost, throughput, acceleration) is read after the prefilter narrows the set, so blob-resident is fine. Revisit if phase-6 surfaces a filter need.
-- **`0.1.0` bump placement.** This PRD or phase-2? Phase-2 is "the first real *product feature*" (it serves inference); phase-1 is infrastructure. Lean: bump at phase-2, keep phase-1 a `0.0.x` patch — but confirm at phase-1 close. (Milestone 1.7 flags it.)
+- **`0.1.0` bump placement — settled.** `0.1.0` lands at v1.0/phase-2 (the first real *product feature*; it serves inference); phase-1 is infrastructure and closes in the `0.0.x` line, per CLAUDE.md's versioning convention. The seeded `PoolManage` template carries `introduced_in_version = "0.0.4"` accordingly.
 - **Class-override keyed by exact model id** won't match across quant variants (`gpt-oss-120b` vs `gpt-oss-120b-mxfp4`). Mitigation: v1 keys on the exact backend-reported id; pattern-matching class overrides are a phase-6 concern if needed. Documented.
 
 ## What this phase does NOT cover

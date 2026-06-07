@@ -108,7 +108,8 @@ See also `docs/architecture/capabilities.md`,
   reused for anything else; **`v1.0/phase-3` network-policy management RPCs occupy
   60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
-  `network_policy = 22` in the `oneof variant` (append-only, per the rule above). The
+  `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
+  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant. The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only.
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they

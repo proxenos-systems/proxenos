@@ -91,8 +91,8 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     let open_resp = send_open_session(&mut conn, 1).await?;
     assert_eq!(open_resp.bindings[0].role_id, "owner");
     assert_eq!(
-        open_resp.capabilities_issued, 5,
-        "expected SystemMetadata + CapabilityIssue + TaskManage + CredentialManage + SandboxLifecycle"
+        open_resp.capabilities_issued, 6,
+        "expected SystemMetadata + CapabilityIssue + TaskManage + CredentialManage + SandboxLifecycle + PoolManage"
     );
 
     // ---- Find the CredentialManage cap -----------------------------------

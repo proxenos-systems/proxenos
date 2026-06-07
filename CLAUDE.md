@@ -131,8 +131,8 @@ qualify the track:
   feature (the inference backend, `v1.0/phase-2`).
 - `capability_templates.introduced_in_version` records the workspace version at which a
   template was first defined (Phase 1+2 set carries `"0.0.1"` retroactively; 0.0.2
-  templates `"0.0.2"`; the `SandboxLifecycle` template `"0.0.3"`; future templates take
-  the then-current version). Forensic-only column — nothing branches on it at runtime.
+  templates `"0.0.2"`; the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage`
+  template `"0.0.4"`; future templates take the then-current version). Forensic-only column — nothing branches on it at runtime.
 - Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary;
   the append-only invariant resets there (see invariants.md).
 
@@ -200,13 +200,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
-  60–61 (+ the `NetworkPolicyGrant` grant variant at 22); `ExecCommandProto` /
+  60–61 (+ grant variants: `NetworkPolicyGrant` at 22, `pool_manage` at 23);
+  `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
-- Capability templates are append-only; owner set = **6** (5 session-bound ⇒ a fresh
-  owner session's `capabilities_issued` = **5**); `SandboxExec` is NOT seeded (minted
+- Capability templates are append-only; owner set = **7** (6 session-bound ⇒ a fresh
+  owner session's `capabilities_issued` = **6**); `SandboxExec` is NOT seeded (minted
   per-sandbox via `IssueCapability`, like `CredentialUse`).
 - `CapabilityIssue` is intentionally UNBOUNDED in v1 (ADR 0007 D2, an owner-admin
   primitive); do NOT add a delegation bound to the wire RPC.
