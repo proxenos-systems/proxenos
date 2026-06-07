@@ -158,7 +158,7 @@ impl PoolRegistry for SqlitePoolRegistry {
             sovereignty_default: config.sovereignty_default,
             trust_class_isolation: config.trust_class_isolation,
             backend_management: config.backend_management,
-            // The phase-2 probe fills these in.
+            // The v1.0/phase-2 probe fills these in.
             reachability: Reachability::Unreachable,
             last_probed_at: None,
             backend_version: None,

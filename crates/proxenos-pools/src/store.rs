@@ -294,7 +294,7 @@ impl PoolStore {
                 None => {
                     let pid = PoolId(Uuid::new_v4());
                     // last_probed_at stays None in v1.3 — ProbedPool does not
-                    // carry it; the phase-2 probe will thread it through when
+                    // carry it; the v1.0/phase-2 probe will thread it through when
                     // the real probe lands (an additive change).
                     let pool = Pool {
                         id: pid,

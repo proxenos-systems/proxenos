@@ -343,8 +343,11 @@ message PoolDiscoveredPayload {
 // AUDITED: kind = "pool.removed"
 // Emitted when a pool is removed. The reason discriminant strings are the
 // append-only set in proxenos-audit::POOL_REMOVAL_REASONS:
-//   backend_removed   (cascade from backend.removed)
-//   probe_unserved    (the probe no longer sees this model on the backend)
+//   probe_unserved    the probe no longer sees this model on the backend — the
+//                     ONLY reason emitted in v1.0/phase-1 (by remove_pool)
+//   backend_removed   RESERVED — the remove_backend cascade emits one
+//                     backend.removed (with a pools_removed count), NOT a
+//                     per-pool pool.removed; reserved for a future per-pool path
 message PoolRemovedPayload {
   string pool_id = 1;
   string reason = 2;

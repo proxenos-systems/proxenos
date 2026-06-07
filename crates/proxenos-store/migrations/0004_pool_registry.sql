@@ -14,7 +14,7 @@
 -- transaction.
 --
 -- At this migration's commit the tables are populated only by tests and the
--- 1.3 registry methods. The probe that drives pool discovery is phase-2; the
+-- 1.3 registry methods. The probe that drives pool discovery is v1.0/phase-2; the
 -- IPC surface and capability gate are 1.5. Schema lands up front so the
 -- migration log stays monotonic, matching 0003.
 --
@@ -71,10 +71,10 @@ CREATE INDEX idx_pools_routable ON pools(enabled, residency);                 --
 -- 3. model_class_overrides — the thin, flexible capability-class layer
 -- =============================================================================
 -- Operator-editable model -> capability-class mapping, precedence over
--- phase-6's facts->class default. Reclassifying edits this table; it never
+-- v1.0/phase-6's facts->class default. Reclassifying edits this table; it never
 -- rewrites pool rows. Keyed by model id (not pool id) so the label follows the
 -- model across pools/backends. Unclassified = row absence (-> conservative
--- default, owned by phase-6). capability_class is one of the append-only
+-- default, owned by v1.0/phase-6). capability_class is one of the append-only
 -- discriminants in crates/proxenos-pools/src/types.rs::capability_class_str
 -- ('small' | 'mid' | 'large' | 'frontier'); no CHECK constraint, matching the
 -- handle.use_denied / NETWORK_DENIAL_REASONS precedent.

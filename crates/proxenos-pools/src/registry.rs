@@ -5,8 +5,8 @@
 //! pipeline routes over (v1.0/phase-1 milestone 1.3) — and its operator/probe
 //! input types.
 //!
-//! Three method groups: **read** (phase-6 routing + management observability),
-//! **write** (the phase-2 probe drives these; the audit-emission code lives in
+//! Three method groups: **read** (v1.0/phase-6 routing + management observability),
+//! **write** (the v1.0/phase-2 probe drives these; the audit-emission code lives in
 //! the impl), and **management** (operator-initiated; 1.5's kernel dispatch
 //! gates these on `PoolManage` and passes the acting `actor` for audit
 //! attribution — the trait itself is capability-unaware).
@@ -22,7 +22,7 @@ use proxenos_types::{BackendInstanceId, NodeId, PoolId, SessionId};
 
 /// Operator-supplied configuration to register a backend instance. The registry
 /// generates the [`BackendInstanceId`] and sets `reachability = Unreachable` /
-/// `last_probed_at = None` (the phase-2 probe fills those in later).
+/// `last_probed_at = None` (the v1.0/phase-2 probe fills those in later).
 pub struct BackendConfig {
     /// The node this backend runs on (`local` in v1.0).
     pub node: NodeId,
@@ -48,7 +48,7 @@ pub struct BackendConfig {
     pub backend_management: BackendManagement,
 }
 
-/// What a phase-2 probe discovered about one model on a backend. The registry
+/// What a v1.0/phase-2 probe discovered about one model on a backend. The registry
 /// upserts this into a [`Pool`], generating the [`PoolId`] on first sight and
 /// preserving the operator `enabled` flag on a repeat sight.
 pub struct ProbedPool {
@@ -89,7 +89,7 @@ pub struct PoolFilter {
 /// `actor: SessionId` solely for audit attribution.
 #[async_trait]
 pub trait PoolRegistry: Send + Sync {
-    // ---- READ (phase-6 routing; also management observability) --------------
+    // ---- READ (v1.0/phase-6 routing; also management observability) --------------
 
     /// Routable pools (enabled, on a reachable backend), optionally narrowed.
     /// Includes `paged_out` pools — the router weights residency; the registry
@@ -111,7 +111,7 @@ pub trait PoolRegistry: Send + Sync {
     /// All backend instances.
     async fn list_backends(&self) -> Result<Vec<BackendInstance>, PoolError>;
 
-    // ---- WRITE (the phase-2 probe drives these; emission code is in the impl)
+    // ---- WRITE (the v1.0/phase-2 probe drives these; emission code is in the impl)
 
     /// Upsert a probe result, returning the pool's id. Emits `pool.discovered`
     /// only on first sight; a repeat sight preserves the operator `enabled`

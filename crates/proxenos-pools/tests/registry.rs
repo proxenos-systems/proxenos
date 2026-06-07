@@ -4,7 +4,7 @@
 //! Integration tests for [`SqlitePoolRegistry`] over a tempdir-backed
 //! [`proxenos_store::Store`] (migration `0004`) composed with a real
 //! [`SqliteAuditLog`]. No daemon, IPC, or probe — the registry is exercised by
-//! calling its methods directly, exactly how the phase-2 probe and 1.5 dispatch
+//! calling its methods directly, exactly how the v1.0/phase-2 probe and 1.5 dispatch
 //! will drive it.
 
 use prost::Message;

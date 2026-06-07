@@ -215,15 +215,18 @@ pub trait PoolRegistry: Send + Sync {
 
 ## `SqlitePoolRegistry` impl notes
 
-`registry_impl.rs`. Mirrors `CapabilityStore` / `SandboxRegistryImpl`: a thin handle over the shared pool plus the audit log.
+`registry_impl.rs` + `store.rs`. As built, the **two-layer house split** (mirroring `CapabilityEngineImpl` + `CapabilityStore`, per the impl-shape note): a private `PoolStore` owns the SQL; `SqlitePoolRegistry` adds audit emission. `new` still takes a `SqlitePool` and builds the store internally, so `proxenos-store` stays a non-dep.
 
 ```rust
+struct PoolStore { pool: SqlitePool }   // store.rs: raw SQL + blob/mirror-column sync
 pub struct SqlitePoolRegistry {
-    pool: SqlitePool,            // from proxenos_store::Store::pool()
+    store: PoolStore,
     audit: Arc<dyn AuditLog>,
 }
 impl SqlitePoolRegistry {
-    pub fn new(pool: SqlitePool, audit: Arc<dyn AuditLog>) -> Self { Self { pool, audit } }
+    pub fn new(pool: SqlitePool, audit: Arc<dyn AuditLog>) -> Self {
+        Self { store: PoolStore::new(pool), audit }
+    }
 }
 ```
 
@@ -231,8 +234,8 @@ New `proxenos-pools` deps (the `proxenos-sandbox` precedent — the types+regist
 
 Implementation points that matter:
 
-- **Transaction discipline.** All writes use `BEGIN IMMEDIATE` / `COMMIT` (the `CapabilityStore` pattern) so the reserved lock is taken atomically. Audit `append` happens **inside** the same transaction where the schema supports it, so a row write and its audit entry commit together (match how capabilities emit).
-- **Column-list consts.** `const BACKEND_COLUMNS`, `const POOL_COLUMNS` (the `CAP_COLUMNS` pattern).
+- **Transaction discipline.** All read-modify-writes use `BEGIN IMMEDIATE` / `COMMIT` (the `CapabilityStore` pattern) so the reserved lock is taken atomically. Audit `append` happens **after** the row commits (recon 1) — `AuditLog::append` takes its own connection and can't enlist in the store's transaction, so the registry commits then appends (the `CapabilityEngineImpl::revoke` pattern); the single-process row-committed-but-audit-pending window is accepted, as in capabilities/sandbox.
+- **Column-list consts — not as-built.** Reads `SELECT descriptor_blob` only (the columns are never the source of truth), so no `BACKEND_COLUMNS` / `POOL_COLUMNS` const or `FromRow` struct is needed — the codec rebuilds the whole value from the blob.
 - **`upsert_pool_from_probe` must preserve operator state.** Look up by `(backend_instance_id, model_variant_id, serving_variant)`. On **insert**: generate `PoolId`, `enabled = true`, encode the full `PoolProto`, write blob + mirror columns, emit `pool.discovered`. On **update**: rewrite only probe-derived fields (`model_facts`, `acceleration`, `cost_vector`, `residency`, `effective_throughput`, `last_probed_at`) — **preserve the existing `enabled` flag**; do **not** emit `pool.discovered` (it's not new). Re-encode the blob from the merged value so blob and the `residency`/`enabled` columns stay consistent.
 - **`set_backend_reachability` emits only on transition.** Read current reachability, compare, write (blob re-encode + column), and emit `backend.reachability_changed` **only if it changed**. No-op writes (probe confirms still-reachable) emit nothing — keeps the hash chain free of advisory churn.
 - **`set_pool_residency` / `record_pool_throughput` emit nothing.** Advisory state; row-only (blob re-encode + the `residency` mirror column for residency; blob-only for throughput). This is the normative "residency transitions are not audited" line.
@@ -255,7 +258,7 @@ Seven payloads. Add the proto messages to `proto/audit_events.proto` (each with 
 | `pool.override_set` | `set_class_override` | model_variant_id, override_kind (`"class"`), value (or empty when cleared) |
 | `pool.enablement_changed` | `set_pool_enablement` | pool_id, enabled |
 
-`actor_user`/`actor_session` on the `AuditEvent` come from the `actor: SessionId` the management methods receive (resolve the user from the session as the other subsystems do). The probe-driven emitters (`backend.reachability_changed`, `pool.discovered`, `pool.removed` when probe-initiated) have no operator session; set `actor_session`/`actor_user` to `None` (a system/probe event), consistent with how reconcile-style events are attributed.
+Attribution (recon 2 — no identity dependency): operator methods emit `build_event(payload, None, Some(actor), None, None)` — `actor_session` = the received `SessionId`, `actor_user = None` (the session→user join recovers it; the egress-proxy precedent). The `audit_entries.actor_session` FK to `sessions` is satisfied by the kernel's authenticated session in production (tests seed one). Probe-driven emitters (`backend.reachability_changed`, `pool.discovered`, probe-initiated `pool.removed`) have no session and pools are ownerless, so they emit `(None, None)` — fully system-attributed.
 
 ## Testing strategy
 
@@ -267,7 +270,7 @@ All against a temp SQLite DB via `proxenos_store::Store::open` (which runs `0004
 - **Read surface:** `list_routable_pools` excludes disabled pools and pools on unreachable backends, includes `paged_out` pools, honors the model/node filter; `get_pool`/`get_backend` round-trip the full value through the blob.
 - **Management:** `register_backend` → `get_backend` round-trips the config; `remove_backend` cascades and emits one `backend.removed` with the right `pools_removed`; `set_pool_enablement` flips the flag and the routable set; `set_class_override` upsert/clear + `get_class_override`.
 - **Audit:** each operator-driven kind appears in the hash chain in order; advisory writes do **not**; the proto-marker test passes at 36; `verify_chain` stays valid across a sequence of registry ops.
-- **`CapabilityClass` codec:** round-trips through `CapabilityClassProto`; `*_UNSPECIFIED` rejected on decode.
+- **`CapabilityClass` string mapping (recon 4):** `capability_class_str` / `capability_class_from_str` round-trip; an unknown discriminant is rejected. (The `CapabilityClassProto` *wire* codec is deferred to 1.5.)
 
 ## Acceptance criteria
 
@@ -276,7 +279,7 @@ All against a temp SQLite DB via `proxenos_store::Store::open` (which runs `0004
 3. `PoolRegistry` trait (`registry.rs`) + `SqlitePoolRegistry` (`registry_impl.rs`) implement all three method groups per the surface above; `proxenos-pools` gains `sqlx`/`async-trait`/`proxenos-audit`/`time`.
 4. `upsert_pool_from_probe` preserves `enabled` and emits `pool.discovered` only on insert; `set_backend_reachability` emits only on transition; advisory writes emit nothing; blob/column sync holds.
 5. Seven audit payloads registered (29 → 36); emission code in the registry; proto-marker test passes.
-6. `CapabilityClass` codec + `model_class_overrides` read/write shipped.
+6. `CapabilityClass` string discriminants (`capability_class_str` / `_from_str`) + `model_class_overrides` read/write shipped (the `CapabilityClassProto` wire codec defers to 1.5 — recon 4).
 7. `backend_memory_state` and `set_pool_override` are absent from the trait (deferred / dropped per decisions 2 and 6), with a one-line rationale in the design notes.
 8. The registry is capability-unaware (takes `actor` for audit; no `PoolManage` check) — gating is 1.5.
 9. Standard acceptance gate (`fmt` + `clippy --workspace --all-targets -D warnings` + `test --workspace` + `doc -D warnings`) green. Workspace version unchanged at `0.0.4` (the `0.1.0` bump is phase close, 1.7).
@@ -286,12 +289,22 @@ All against a temp SQLite DB via `proxenos_store::Store::open` (which runs `0004
 - **`PoolManage` capability** — 1.4.
 - **IPC RPCs + the capability gate** — 1.5 (the registry methods take `actor` but don't check).
 - **`proxenos-test-client` subcommands** — 1.6.
-- **Backend probing / discovery / calibration** — phase-2 (which *drives* the write surface this milestone ships).
-- **`backend_memory_state` / admission control** — phase-6.
-- **Routing / ranking** — phase-6 (consumes `list_routable_pools`).
+- **Backend probing / discovery / calibration** — v1.0/phase-2 (which *drives* the write surface this milestone ships).
+- **`backend_memory_state` / admission control** — v1.0/phase-6.
+- **Routing / ranking** — v1.0/phase-6 (consumes `list_routable_pools`).
 
 ## Open questions deferred to implementation
 
-- **Audit-inside-transaction vs after-commit.** Match whatever the capabilities engine does (it composes store + audit); if `AuditLog::append` can't enlist in the caller's sqlx transaction, emit immediately after the row `COMMIT` and accept the (tiny, single-process) window — document which.
-- **`update_backend_policy`** (post-register sovereignty/isolation mutation) — deferred; re-register in v1. Add if a concrete need appears.
-- **Reason strings for `pool.removed`** (`"backend_removed"` vs `"probe_unserved"`) — a small append-only set like `NETWORK_DENIAL_REASONS`; define the two v1 values in `proxenos-audit`.
+- **Audit-inside-transaction vs after-commit — resolved (recon 1).** `AuditLog::append` can't enlist in the caller's transaction, so emission is after-commit; the tiny single-process window is accepted and documented.
+- **`update_backend_policy`** (post-register sovereignty/isolation mutation) — still deferred; re-register in v1. Add if a concrete need appears.
+- **Reason strings for `pool.removed` — resolved.** `POOL_REMOVAL_REASONS = ["backend_removed", "probe_unserved"]` shipped in `proxenos-audit` (+ round-trip smoke test). In v1.3 only `probe_unserved` is emitted (by `remove_pool`); `backend_removed` is **reserved** — the `remove_backend` cascade emits one `backend.removed`, not per-pool `pool.removed`.
+
+## Carry-forward obligations (raised in the 1.3 review)
+
+Recorded here so they become explicit line items in the milestones that own them — the detailed sketches above are the original plan, and where they differ from the shipped code (`store.rs` / `registry_impl.rs` / `0004_pool_registry.sql`), **the code is authoritative**.
+
+- **`last_probed_at` is inert in 1.3 → v1.0/phase-2 (top obligation).** Neither `last_probed_at` field is ever written: `ProbedPool` doesn't carry it, the upsert insert path sets `None` and the update path preserves the prior `None`, and `set_backend_reachability` doesn't touch the backend's. The staleness contract ("advisory, point-in-time") has no timestamp to be stale against until v1.0/phase-2 designs the surface. Two options, **decision deferred to the phase-2 PRD** (must be an explicit line item there or the field rots): (a) the registry stamps `now()` on every probe-driven write — simplest, kills the obligation, but weaker for batched probes; or (b) the probe supplies the timestamp (a `ProbedPool` field + a `probed_at` param on `set_backend_reachability`) — better for batching. The review leans (a).
+- **Backend natural-key uniqueness + `PoolError::Conflict`'s first real caller → 1.5.** The upsert is check-then-insert under `BEGIN IMMEDIATE` (race-free; the `UNIQUE` can't fire through it) and `register_backend` mints fresh UUIDs, so `map_unique`'s `Conflict` branch has no live caller in v1.3 (only the raw-SQL sentinel test exercises the constraint). Worse, two `register_backend` calls with the same `(node, endpoint_url)` create twin backends — made a plausible *accident* by the `Err(Audit)`-after-commit window (an operator retries a "failed" register that actually committed). Nothing declared that tuple unique, and `endpoint_url` lives only in the blob so a SQL `UNIQUE` isn't free. Cheapest fix: the 1.5 register handler checks `list_backends` for a same-`(node, endpoint_url)` backend and returns `Conflict` — giving the variant its first real caller. Add to the 1.5 scope.
+- **`introduced_in_version` + the prover correction → 1.4.** The seeded `PoolManage` template's `introduced_in_version` should be **`"0.1.0"`** (the version the phase whose close *is* 0.1.0 ships at), not the dev-time `0.0.4`. And design-note recon A comes due: fix the PRD's prover claims (goal #8, acceptance #3, the proposed invariant) — the differential test models only the `HostPattern` lattice, so a unit grant needs only its `Attenuable` arm, not an entry in a grant enumeration.
+- **Smaller notes (no 1.3 action; recorded).** `actor_user = None` means audit tooling that filters by user won't surface pool-management events (recoverable via the session→user join) — don't forget it when audit-query UX is built. `set_pool_enablement` always emits, including no-ops, while reachability is transition-only (operator *intent* vs probe *churn*) — now de-facto policy. Residency-vs-`paging_policy` consistency is unenforced (nothing stops `set_pool_residency(PagedOut)` on a `Pinned` backend's pool) — make "the probe respects Amendment 07 §3's per-policy residency states" an explicit **v1.0/phase-2** responsibility rather than adding a backend lookup to every residency write. Test gap: no upsert-path test that `(backend, model, None)` and `(backend, model, Some("draft"))` yield two distinct routable pools (the serving-variant discriminator is only proven at raw-SQL level) — fold one into the 1.4/1.5 suite.
+- **1.7 cleanup.** Strike the PRD §1.7 hedge "phase-2 may be the more natural 0.1.0 marker" — settled: `0.1.0` is the version the phase whose close it is ships at.
