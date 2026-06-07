@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-1 — Pool registry (single-machine)
 
-> **Status:** In progress — milestones 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec), 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)), and 1.3 (the `0004` migration + `SqlitePoolRegistry` + 7 audit kinds, expanded in [`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)) shipped. Milestones 1.4–1.7 remain.
+> **Status:** In progress — milestones 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec), 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)), 1.3 (the `0004` migration + `SqlitePoolRegistry` + 7 audit kinds, expanded in [`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)), and 1.4 (the `PoolManage` capability + owner template, expanded in [`phase-1-milestone-1.4.md`](phase-1-milestone-1.4.md)) shipped. Milestones 1.5–1.7 remain.
 > **Priority:** v1.0 (hard prerequisite for v1.0/phase-2 oMLX adapter, which populates what this defines; the routing engine in phase-6 reads this contract)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for milestone 1.2, the schema/trait contract decisions)
 > **Sequencing:** Independent of v1.0/phase-3 (network policy) — per the v1.0 README, phases 1, 2, 3 are parallel after foundation close-out. Phase-1 lands before phase-2. Migration number is `0004` (`0003_network_policy.sql` shipped in v1.0/3.1).
@@ -550,7 +550,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 - Integration tests against a temp SQLite DB: register backend → upsert pools via the write surface → assert routable list, memory-state sum, override application, enablement filtering, cascade-on-backend-remove.
 - Acceptance gate.
 
-### Milestone 1.4 — `PoolManage` capability (1-2 days)
+### Milestone 1.4 — `PoolManage` capability (1-2 days) — **SHIPPED 2026-06-06** (PR #19 → `0060235`)
 
 - Add `PoolManage` to `proto/capabilities.proto` (tag 23), the `CapabilityGrant` enum, the `grant_kind` discriminant, the codec, and the `Attenuable` impl (reflexive unit-grant row).
 - Seed a `PoolManage` template for the `owner` role (`introduced_in_version` = `"0.0.4"`, the then-current workspace version; `0.1.0` stays reserved for phase-2).

@@ -1,6 +1,6 @@
 # Milestone 1.4 — `PoolManage` capability
 
-> **Status:** **Implemented in PR #19** (pending merge; flips to SHIPPED + SHA at merge, the 1.3 precedent). Expands milestone 1.4 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes [`phase-1-design-notes.md`](phase-1-design-notes.md) (recon A comes due here) and the 1.3 as-built state ([`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)). **Read "As-built reconciliations (1.4)" first — the body below is the original plan; where it differs (notably the `0.1.0`→`0.0.4` stamp), the shipped code is authoritative.**
+> **Status:** **SHIPPED 2026-06-06** (PR #19 → `0060235`). Expands milestone 1.4 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes [`phase-1-design-notes.md`](phase-1-design-notes.md) (recon A comes due here) and the 1.3 as-built state ([`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)). **Read "As-built reconciliations (1.4)" first — the body below is the original plan; where it differs (notably the `0.1.0`→`0.0.4` stamp), the shipped code is authoritative.**
 > **Target executor:** Claude Code (Opus 4.8, xhigh; no max-reasoning turns — the pattern is mechanical, but read §"The Attenuable arm" carefully: it is the one step the compiler will not catch if skipped).
 > **Estimated effort:** 1 day including the docs pre-work.
 > **Sequencing:** Lands after 1.3 (`f7afa5f`), before 1.5 (IPC + kernel gate). Workspace version stays `0.0.4`; audit kinds stay 36 (1.4 adds no kinds).
