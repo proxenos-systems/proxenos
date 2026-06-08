@@ -254,3 +254,28 @@ message CrossNodeBackendViewProto {
   TrustClassIsolationProto trust_class_isolation = 6;
   ReachabilityProto reachability = 7;
 }
+
+// =============================================================================
+// BackendConfig — the operator-supplied register-backend input (v1.0/1.5)
+// =============================================================================
+//
+// The BackendConfig Rust struct minus `node` (the dispatch handler stamps the
+// daemon's pinned node identity — clients never assert node identity) and minus
+// the server-assigned id / probe-written reachability / last_probed_at /
+// backend_version. Field tags mirror BackendInstanceProto's overlapping fields
+// for readability; 1, 2 (id, node) and 13+ (server/probe fields) are reserved so
+// the two messages never silently diverge.
+message BackendConfigProto {
+  BackendKindProto kind = 3;
+  PagingPolicyProto paging_policy = 4;
+  string endpoint_url = 5;
+  uint64 memory_ceiling_bytes = 6;                // 0 = None (unknown/unbounded)
+  uint32 concurrency_budget = 7;
+  ConcurrencyProfileProto concurrency_profile = 8;
+  BatchBehaviorProto batch_behavior = 9;
+  SovereigntyClassProto sovereignty_default = 10;
+  TrustClassIsolationProto trust_class_isolation = 11;
+  BackendManagementProto backend_management = 12;
+  reserved 1, 2;
+  reserved 13 to 24;
+}

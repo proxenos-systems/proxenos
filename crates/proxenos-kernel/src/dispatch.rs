@@ -25,12 +25,17 @@ use proxenos_credentials::{
 };
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
 use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
+use proxenos_pools::codec as pool_codec;
+use proxenos_pools::{CapabilityClass, PoolError, PoolFilter};
 use proxenos_proto::ipc as proto;
 use proxenos_sandbox::{
     NetworkConnectionRow, NetworkingMode, Sandbox, SandboxError, SandboxRegistry, Signal,
     codec as sandbox_codec,
 };
-use proxenos_types::{CapabilityId, CredentialId, HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{
+    BackendInstanceId, CapabilityId, CredentialId, HandleId, NodeId, PoolId, SandboxId, SessionId,
+    TaskId, UserId,
+};
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -419,6 +424,44 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::ListRecentNetworkEvents(req)) => {
                 handle_list_recent_network_events(kernel, conn, request_id, user.id, req).await?;
+            }
+            // ---- v1.0/phase-1 (pool registry management) ----
+            // All PoolManage-gated, reads included (the registry is global
+            // infrastructure; design-note decision 4). Grouped after the
+            // network handlers, mirroring the proto tag order (70-79).
+            Some(proto::client_frame::Body::RegisterBackend(req)) => {
+                handle_register_backend(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::RemoveBackend(req)) => {
+                handle_remove_backend(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::ListBackends(req)) => {
+                handle_list_backends(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::GetBackend(req)) => {
+                handle_get_backend(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::ListPools(req)) => {
+                handle_list_pools(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::GetPool(req)) => {
+                handle_get_pool(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::ListRoutablePools(req)) => {
+                handle_list_routable_pools(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::SetPoolEnablement(req)) => {
+                handle_set_pool_enablement(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::GetClassOverride(req)) => {
+                handle_get_class_override(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::SetClassOverride(req)) => {
+                handle_set_class_override(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
             }
             None => {
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
@@ -2389,5 +2432,670 @@ async fn map_sandbox_error_to_wire(
         }
     };
     send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-1: pool-registry management handlers
+// =============================================================================
+//
+// Ten RPCs over the `SqlitePoolRegistry`, all `PoolManage`-gated (reads
+// included: the registry is global infrastructure with no owner-scoped read
+// fallback, design-note decision 4). Each handler: gate -> registry-absent
+// guard -> decode -> registry call -> encode / map_pool_error_to_wire. Reads
+// and writes gate through two distinguishable wrappers so a future
+// `PoolObserve` grant is a one-function edit, not a scatter of call-site edits.
+
+/// Authorize a pool-registry READ. Today this requires `PoolManage`; splitting
+/// reads onto a future `PoolObserve` grant is a one-line change here (swap the
+/// required grant). `Ok(true)` when authorized; `Ok(false)` after an error
+/// frame was already sent.
+async fn gate_pool_read(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    capability_id: &str,
+    op: &str,
+) -> Result<bool, KernelError> {
+    Ok(check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        capability_id,
+        &CapabilityGrant::PoolManage,
+        op,
+    )
+    .await?
+    .is_some())
+}
+
+/// Authorize a pool-registry MANAGE (write). Requires `PoolManage`. Same
+/// machinery as [`gate_pool_read`]; kept a distinct function so the future
+/// `PoolObserve` read/write split is a one-function edit.
+async fn gate_pool_manage(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    capability_id: &str,
+    op: &str,
+) -> Result<bool, KernelError> {
+    Ok(check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        capability_id,
+        &CapabilityGrant::PoolManage,
+        op,
+    )
+    .await?
+    .is_some())
+}
+
+/// The registry-absent arm (kernel-level tests construct `pool_registry =
+/// None`; the daemon always has one). Mirrors the `sandbox_registry` guard.
+async fn pool_unavailable(conn: &mut Connection, request_id: u64) -> Result<(), KernelError> {
+    send_error(
+        conn,
+        request_id,
+        error_codes::UNAVAILABLE,
+        "pool registry not available",
+    )
+    .await?;
+    Ok(())
+}
+
+/// Send a pool-registry success response frame.
+async fn send_pool_frame(
+    conn: &mut Connection,
+    request_id: u64,
+    body: proto::server_frame::Body,
+) -> Result<(), KernelError> {
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(body),
+    })
+    .await?;
+    Ok(())
+}
+
+fn parse_backend_instance_id(s: &str) -> Option<BackendInstanceId> {
+    Uuid::parse_str(s).ok().map(BackendInstanceId)
+}
+
+fn parse_pool_id(s: &str) -> Option<PoolId> {
+    Uuid::parse_str(s).ok().map(PoolId)
+}
+
+/// Map a [`PoolError`] to a wire error code. Every currently-known variant is
+/// mapped explicitly; the trailing arm exists only because `PoolError` is
+/// `#[non_exhaustive]` (a foreign enum cannot be matched exhaustively from this
+/// crate) and it fails safe with a `warn!`, never silently.
+async fn map_pool_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: PoolError,
+) -> Result<(), KernelError> {
+    let (code, message) = match &err {
+        PoolError::InvalidDescriptor(m) | PoolError::InvalidEncoding(m) => {
+            (error_codes::BAD_REQUEST, (*m).to_string())
+        }
+        PoolError::Conflict(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
+        PoolError::NotFound(m) => (error_codes::NOT_FOUND, format!("{m} not found")),
+        PoolError::Decode(_) | PoolError::Storage(_) => {
+            tracing::warn!(error = %err, "internal pool registry error");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+        PoolError::Audit(_) => {
+            // The audit append happens AFTER the row commits, so an Audit error
+            // means the change persisted — say so, so an operator doesn't
+            // blind-retry and double-write.
+            tracing::warn!(error = %err, "pool registry audit write failed after commit");
+            (
+                error_codes::INTERNAL,
+                "the change persisted but its audit write failed; do not blindly retry".to_string(),
+            )
+        }
+        other => {
+            tracing::warn!(error = %other, "unhandled pool registry error variant");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+async fn handle_register_backend(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RegisterBackendRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "register_backend",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    let Some(config_proto) = req.config else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "config is required",
+        )
+        .await?;
+        return Ok(());
+    };
+    // The client never asserts node identity; the daemon stamps its own.
+    let config = match pool_codec::proto_to_backend_config(config_proto, kernel.node.clone()) {
+        Ok(c) => c,
+        Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+    };
+    match registry.register_backend(config, session_id).await {
+        Ok(id) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::RegisterBackend(proto::RegisterBackendResponse {
+                    backend_id: id.0.to_string(),
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_remove_backend(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RemoveBackendRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "remove_backend",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_backend_instance_id(&req.backend_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "backend_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry.remove_backend(&id, session_id).await {
+        Ok(()) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::RemoveBackend(proto::RemoveBackendResponse {}),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_list_backends(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::ListBackendsRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "list_backends",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    match registry.list_backends().await {
+        Ok(backends) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::ListBackends(proto::ListBackendsResponse {
+                    backends: backends
+                        .iter()
+                        .map(pool_codec::backend_instance_to_proto)
+                        .collect(),
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_get_backend(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::GetBackendRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "get_backend",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_backend_instance_id(&req.backend_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "backend_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry.get_backend(&id).await {
+        Ok(Some(b)) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::GetBackend(proto::GetBackendResponse {
+                    backend: Some(pool_codec::backend_instance_to_proto(&b)),
+                }),
+            )
+            .await?;
+        }
+        Ok(None) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "backend not found",
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_list_pools(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::ListPoolsRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "list_pools",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    match registry.list_pools(req.include_disabled).await {
+        Ok(pools) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::ListPools(proto::ListPoolsResponse {
+                    pools: pools.iter().map(pool_codec::pool_to_proto).collect(),
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_get_pool(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::GetPoolRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "get_pool",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_pool_id(&req.pool_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "pool_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry.get_pool(&id).await {
+        Ok(Some(p)) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::GetPool(proto::GetPoolResponse {
+                    pool: Some(pool_codec::pool_to_proto(&p)),
+                }),
+            )
+            .await?;
+        }
+        Ok(None) => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "pool not found").await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_list_routable_pools(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::ListRoutablePoolsRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "list_routable_pools",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    // Inline PoolFilter: "" = unset (the Option-sentinel house pattern).
+    let node = if req.node.is_empty() {
+        None
+    } else {
+        match NodeId::new(&req.node) {
+            Ok(n) => Some(n),
+            Err(_) => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "node is not a valid node name",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    };
+    let filter = PoolFilter {
+        model_variant_id: (!req.model_variant_id.is_empty()).then_some(req.model_variant_id),
+        node,
+    };
+    match registry.list_routable_pools(filter).await {
+        Ok(pools) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::ListRoutablePools(proto::ListRoutablePoolsResponse {
+                    pools: pools.iter().map(pool_codec::pool_to_proto).collect(),
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_set_pool_enablement(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SetPoolEnablementRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "set_pool_enablement",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_pool_id(&req.pool_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "pool_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry
+        .set_pool_enablement(&id, req.enabled, session_id)
+        .await
+    {
+        Ok(()) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::SetPoolEnablement(proto::SetPoolEnablementResponse {}),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_get_class_override(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::GetClassOverrideRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "get_class_override",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    match registry.get_class_override(&req.model_variant_id).await {
+        Ok(opt) => {
+            // present = false => class = UNSPECIFIED (0), per the proto's
+            // explicit-bool encoding.
+            let (present, class) = match opt {
+                Some(c) => (true, pool_codec::capability_class_to_proto(c) as i32),
+                None => (false, 0),
+            };
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::GetClassOverride(proto::GetClassOverrideResponse {
+                    present,
+                    class,
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_set_class_override(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SetClassOverrideRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "set_class_override",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    // Explicit-bool clear/set encoding: clear=true requires class=UNSPECIFIED
+    // (0); clear=false requires a valid class. The decoder enforces both.
+    let class: Option<CapabilityClass> = if req.clear {
+        if req.class != 0 {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "clear=true requires class=UNSPECIFIED",
+            )
+            .await?;
+            return Ok(());
+        }
+        None
+    } else {
+        match pool_codec::proto_to_capability_class(req.class) {
+            Ok(c) => Some(c),
+            Err(_) => {
+                send_error(
+                    conn,
+                    request_id,
+                    error_codes::BAD_REQUEST,
+                    "clear=false requires a valid capability class",
+                )
+                .await?;
+                return Ok(());
+            }
+        }
+    };
+    match registry
+        .set_class_override(&req.model_variant_id, class, session_id)
+        .await
+    {
+        Ok(()) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::SetClassOverride(proto::SetClassOverrideResponse {}),
+            )
+            .await?;
+        }
+        Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
     Ok(())
 }

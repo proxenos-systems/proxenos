@@ -25,6 +25,7 @@ use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityEngine;
 use proxenos_credentials::Broker;
 use proxenos_identity::IdentityStore;
+use proxenos_pools::PoolRegistry;
 use proxenos_sandbox::SandboxRegistry;
 use proxenos_types::NodeId;
 use std::sync::Arc;
@@ -57,6 +58,12 @@ pub struct Kernel {
     /// "additive-not-refactor" forward-compat rule the broker already
     /// follows.
     pub sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
+    /// Pool registry (v1.0/phase-1). The single management surface for
+    /// backend/pool registration, enablement, and class overrides over IPC,
+    /// gated on `PoolManage`. `None` only in kernel-level tests; the daemon
+    /// constructs a `SqlitePoolRegistry` unconditionally (SQLite is always
+    /// present) — the `Option` is parity with `sandbox_registry`.
+    pub pool_registry: Option<Arc<dyn PoolRegistry>>,
     /// This daemon's pinned node identity (v1.0: typically `local`). The
     /// pool-management dispatch stamps it into every registered
     /// `BackendConfig.node` — clients never assert node identity — so the
@@ -68,12 +75,16 @@ pub struct Kernel {
 
 impl Kernel {
     /// Construct a new kernel.
+    // A constructor aggregating the daemon's subsystem handles; a builder would
+    // be premature abstraction for the two call sites (daemon + handshake test).
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         identity: Arc<dyn IdentityStore>,
         audit: Arc<dyn AuditLog>,
         capabilities: Arc<dyn CapabilityEngine>,
         broker: Arc<dyn Broker>,
         sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
+        pool_registry: Option<Arc<dyn PoolRegistry>>,
         node: NodeId,
         daemon_version: &'static str,
     ) -> Self {
@@ -83,6 +94,7 @@ impl Kernel {
             capabilities,
             broker,
             sandbox_registry,
+            pool_registry,
             node,
             daemon_version,
         }

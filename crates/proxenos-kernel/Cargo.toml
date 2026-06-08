@@ -14,6 +14,7 @@ proxenos-proto.workspace = true
 proxenos-ipc.workspace = true
 proxenos-capabilities.workspace = true
 proxenos-credentials.workspace = true
+proxenos-pools.workspace = true
 proxenos-sandbox.workspace = true
 prost.workspace = true
 tokio.workspace = true

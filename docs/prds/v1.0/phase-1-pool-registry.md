@@ -381,22 +381,23 @@ Seeded template: a `PoolManage` template bound to the `owner` role, `introduced_
 
 ### IPC additions
 
-Pool/backend RPCs take the **70-band** (40–45 sandbox, 60–61 network). All are `PoolManage`-gated (the registry is global infra; there is no owner-scoped read fallback).
+Pool/backend RPCs take the **70-band** (40–45 sandbox, 60–61 network). All are `PoolManage`-gated (the registry is global infra; there is no owner-scoped read fallback). **Ten** request/response pairs at tags 70–79, mirroring the as-built trait. (This supersedes an earlier eight-at-70–77 sketch that predated 1.3's decision-6 drop of `set_pool_override` and the `get_backend` / `list_routable_pools` / `get_class_override` trait methods.)
 
 ```protobuf
-// proto/ipc.proto — ClientFrame.body oneof
-    RegisterBackendRequest  register_backend   = 70;
-    RemoveBackendRequest    remove_backend     = 71;
-    ListBackendsRequest     list_backends      = 72;
-    ListPoolsRequest        list_pools         = 73;
-    GetPoolRequest          get_pool           = 74;
-    SetPoolOverrideRequest  set_pool_override  = 75;
-    SetPoolEnablementRequest set_pool_enablement = 76;
-    SetClassOverrideRequest set_class_override = 77;
-// ... matching responses at the same tags in ServerFrame.body ...
+// proto/ipc.proto — ClientFrame.body oneof (+ matching responses at the same tags)
+    RegisterBackendRequest   register_backend     = 70;  // manage
+    RemoveBackendRequest     remove_backend       = 71;  // manage
+    ListBackendsRequest      list_backends        = 72;  // read
+    GetBackendRequest        get_backend          = 73;  // read
+    ListPoolsRequest         list_pools           = 74;  // read
+    GetPoolRequest           get_pool             = 75;  // read
+    ListRoutablePoolsRequest list_routable_pools  = 76;  // read
+    SetPoolEnablementRequest set_pool_enablement  = 77;  // manage
+    GetClassOverrideRequest  get_class_override   = 78;  // read
+    SetClassOverrideRequest  set_class_override   = 79;  // manage
 ```
 
-Request/response message bodies mirror the management-surface trait methods. The pool and backend proto messages (`PoolProto`, `BackendInstanceProto`, `ModelFactsProto`, the enums) live in a new `proto/pools.proto`; the IPC messages reference them. Append-only tag discipline as everywhere.
+`ipc.proto` imports `pools.proto` (the `capabilities.proto` precedent + an `extern_path` in the proto build): list/get responses carry full `BackendInstanceProto` / `PoolProto` descriptors, `register_backend` carries a `BackendConfigProto` (operator-input fields, **no node** — the handler stamps the daemon's pinned node), and the class-override RPCs carry `CapabilityClassProto`. Every request carries a `string capability_id`; reads and writes gate through two wrappers (the future-`PoolObserve` seam). Append-only tag discipline as everywhere.
 
 ### Audit kinds
 
@@ -560,7 +561,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 
 ### Milestone 1.5 — IPC + kernel dispatch (2-3 days)
 
-- `proto/ipc.proto`: the eight RPC request/response pairs at tags 70–77, referencing `proto/pools.proto` messages.
+- `proto/ipc.proto`: the ten RPC request/response pairs at tags 70–79, referencing `proto/pools.proto` messages (`ipc.proto` imports `pools.proto`).
 - `proxenos_kernel::Kernel.pool_registry: Option<Arc<dyn PoolRegistry>>`; wire in `Kernel::new`.
 - Dispatch handlers in `proxenos-kernel/src/dispatch.rs` following the `handle_sandbox_*` template; each gates via `check_supplied_capability(..., &CapabilityGrant::PoolManage, "…")`, then calls the management surface, then maps errors to wire. An `UNAVAILABLE` arm for when `pool_registry` is `None` (mirrors the `sandbox_registry` guard).
 - The seven audit kinds are already registered in `proxenos-audit` (`const KIND`, `REGISTERED_AUDIT_KINDS`, `// AUDITED` proto markers) as of 1.3; the proto-marker-vs-array test passes at 36 kinds.
@@ -612,7 +613,7 @@ These land in `docs/architecture/invariants.md` (and the CLAUDE.md checklist poi
 2. `0004_pool_registry.sql` lands the three-table schema; `SqlitePoolRegistry` implements all three method groups; the write surface is exercised by tests (no backend needed).
 3. `PoolManage` grant at proto tag 23, in the enum, discriminant, codec, and `Attenuable` (the explicit reflexive arm + its unit test), and a seeded `owner` template (`introduced_in_version` 0.1.0); **no `proxenos-prover` change**.
 4. Seven audit kinds registered (29→36); the proto-marker test passes; operator-driven kinds emit; residency transitions do not.
-5. Pool/backend RPCs at tags 70–77, all `PoolManage`-gated, dispatched with the `UNAVAILABLE`-when-absent arm; `pool_registry` wired into the kernel.
+5. Pool/backend RPCs at tags 70–79, all `PoolManage`-gated, dispatched with the `UNAVAILABLE`-when-absent arm; `pool_registry` wired into the kernel.
 6. `proxenos-test-client backend` and `pool` subcommands work end-to-end.
 7. Amendment 07 landed and indexed in `principles.md`; `future/0014` landed and indexed; `docs/architecture/pool-registry.md` exists; `CLAUDE.md` and `invariants.md` updated.
 8. The liveness-advisory contract, three-axes rule, probe-only-creates rule, node-local-`endpoint_url` rule, and class-conservatism are written into `invariants.md`.

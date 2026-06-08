@@ -14,8 +14,9 @@
 //! `validate`, which the decode path re-runs.
 
 use crate::error::PoolError;
+use crate::registry::BackendConfig;
 use crate::types::{
-    Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior,
+    Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior, CapabilityClass,
     ConcurrencyProfile, CostVector, CrossNodeBackendView, Modality, ModelFacts, PagingPolicy, Pool,
     Reachability, Residency, SovereigntyClass, ThroughputSample, TrustClassIsolation,
 };
@@ -91,7 +92,11 @@ pub fn proto_to_cross_node_view(
 // BackendInstance <-> proto
 // =============================================================================
 
-fn backend_instance_to_proto(b: &BackendInstance) -> proto::BackendInstanceProto {
+/// Convert a [`BackendInstance`] to its proto form — the descriptor the IPC
+/// list/get responses carry. The value comes from the registry already
+/// validated, so this does not re-run `validate` (unlike
+/// [`encode_backend_instance`], which guards the persistence boundary).
+pub fn backend_instance_to_proto(b: &BackendInstance) -> proto::BackendInstanceProto {
     proto::BackendInstanceProto {
         id: b.id.to_string(),
         node: b.node.to_string(),
@@ -137,7 +142,9 @@ fn proto_to_backend_instance(p: proto::BackendInstanceProto) -> Result<BackendIn
 // Pool <-> proto
 // =============================================================================
 
-fn pool_to_proto(p: &Pool) -> proto::PoolProto {
+/// Convert a [`Pool`] to its proto form — the descriptor the IPC list/get
+/// responses carry. See [`backend_instance_to_proto`] re: validation.
+pub fn pool_to_proto(p: &Pool) -> proto::PoolProto {
     proto::PoolProto {
         id: p.id.to_string(),
         backend_instance: p.backend_instance.to_string(),
@@ -183,6 +190,80 @@ fn proto_to_pool(p: proto::PoolProto) -> Result<Pool, PoolError> {
     };
     pool.validate()?;
     Ok(pool)
+}
+
+// =============================================================================
+// BackendConfig <-> proto (the register-backend wire input; v1.0/1.5)
+// =============================================================================
+
+/// Convert a [`BackendConfig`] to its proto form (used by the test-client and
+/// the round-trip test; the daemon only decodes the inbound direction).
+pub fn backend_config_to_proto(c: &BackendConfig) -> proto::BackendConfigProto {
+    proto::BackendConfigProto {
+        kind: backend_kind_to_proto(c.kind) as i32,
+        paging_policy: paging_policy_to_proto(c.paging_policy) as i32,
+        endpoint_url: c.endpoint_url.clone(),
+        memory_ceiling_bytes: c.memory_ceiling_bytes.unwrap_or(0),
+        concurrency_budget: c.concurrency_budget,
+        concurrency_profile: Some(concurrency_profile_to_proto(&c.concurrency_profile)),
+        batch_behavior: batch_behavior_to_proto(c.batch_behavior) as i32,
+        sovereignty_default: sovereignty_class_to_proto(c.sovereignty_default) as i32,
+        trust_class_isolation: trust_class_isolation_to_proto(c.trust_class_isolation) as i32,
+        backend_management: backend_management_to_proto(c.backend_management) as i32,
+    }
+}
+
+/// Reconstruct a [`BackendConfig`] from its proto form, stamping `node` (the
+/// dispatch handler supplies the daemon's pinned node — the proto carries no
+/// node, clients never assert one). Enum fields reject UNSPECIFIED.
+pub fn proto_to_backend_config(
+    p: proto::BackendConfigProto,
+    node: NodeId,
+) -> Result<BackendConfig, PoolError> {
+    Ok(BackendConfig {
+        node,
+        kind: proto_to_backend_kind(p.kind)?,
+        paging_policy: proto_to_paging_policy(p.paging_policy)?,
+        endpoint_url: p.endpoint_url,
+        memory_ceiling_bytes: opt_u64(p.memory_ceiling_bytes),
+        concurrency_budget: p.concurrency_budget,
+        concurrency_profile: proto_to_concurrency_profile(p.concurrency_profile)?,
+        batch_behavior: proto_to_batch_behavior(p.batch_behavior)?,
+        sovereignty_default: proto_to_sovereignty_class(p.sovereignty_default)?,
+        trust_class_isolation: proto_to_trust_class_isolation(p.trust_class_isolation)?,
+        backend_management: proto_to_backend_management(p.backend_management)?,
+    })
+}
+
+// =============================================================================
+// CapabilityClass <-> proto (deferred from 1.1; first consumer is 1.5's
+// get/set_class_override RPCs)
+// =============================================================================
+
+/// Convert a [`CapabilityClass`] to its proto enum.
+pub fn capability_class_to_proto(c: CapabilityClass) -> proto::CapabilityClassProto {
+    use proto::CapabilityClassProto as P;
+    match c {
+        CapabilityClass::Small => P::CapabilityClassSmall,
+        CapabilityClass::Mid => P::CapabilityClassMid,
+        CapabilityClass::Large => P::CapabilityClassLarge,
+        CapabilityClass::Frontier => P::CapabilityClassFrontier,
+    }
+}
+
+/// Reconstruct a [`CapabilityClass`] from its proto enum value, rejecting the
+/// `UNSPECIFIED` zero value.
+pub fn proto_to_capability_class(i: i32) -> Result<CapabilityClass, PoolError> {
+    use proto::CapabilityClassProto as P;
+    match P::try_from(i).unwrap_or(P::CapabilityClassUnspecified) {
+        P::CapabilityClassSmall => Ok(CapabilityClass::Small),
+        P::CapabilityClassMid => Ok(CapabilityClass::Mid),
+        P::CapabilityClassLarge => Ok(CapabilityClass::Large),
+        P::CapabilityClassFrontier => Ok(CapabilityClass::Frontier),
+        P::CapabilityClassUnspecified => {
+            Err(PoolError::InvalidEncoding("capability_class UNSPECIFIED"))
+        }
+    }
 }
 
 // =============================================================================
@@ -584,6 +665,23 @@ mod tests {
         }
     }
 
+    fn sample_config() -> BackendConfig {
+        let b = sample_backend();
+        BackendConfig {
+            node: b.node,
+            kind: b.kind,
+            paging_policy: b.paging_policy,
+            endpoint_url: b.endpoint_url,
+            memory_ceiling_bytes: b.memory_ceiling_bytes,
+            concurrency_budget: b.concurrency_budget,
+            concurrency_profile: b.concurrency_profile,
+            batch_behavior: b.batch_behavior,
+            sovereignty_default: b.sovereignty_default,
+            trust_class_isolation: b.trust_class_isolation,
+            backend_management: b.backend_management,
+        }
+    }
+
     fn rt_backend(b: BackendInstance) {
         let bytes = encode_backend_instance(&b).unwrap();
         let decoded = decode_backend_instance(&bytes).unwrap();
@@ -697,6 +795,35 @@ mod tests {
             proto_to_cross_node_view(proto::CrossNodeBackendViewProto::decode(&bytes[..]).unwrap())
                 .unwrap();
         assert_eq!(back, v);
+    }
+
+    #[test]
+    fn capability_class_roundtrips_and_rejects_unspecified() {
+        for c in [
+            CapabilityClass::Small,
+            CapabilityClass::Mid,
+            CapabilityClass::Large,
+            CapabilityClass::Frontier,
+        ] {
+            let i = capability_class_to_proto(c) as i32;
+            assert_eq!(proto_to_capability_class(i).unwrap(), c);
+        }
+        // 0 = UNSPECIFIED is rejected.
+        assert!(matches!(
+            proto_to_capability_class(0),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+    }
+
+    #[test]
+    fn backend_config_round_trips_and_stamps_node() {
+        let cfg = sample_config();
+        let p1 = backend_config_to_proto(&cfg);
+        // The decoder stamps the node the handler supplies (the proto has none).
+        let back = proto_to_backend_config(p1.clone(), NodeId::local()).unwrap();
+        assert_eq!(back.node, NodeId::local());
+        // Re-encoding the decoded config reproduces the proto bit-for-bit.
+        assert_eq!(p1, backend_config_to_proto(&back));
     }
 
     #[test]
