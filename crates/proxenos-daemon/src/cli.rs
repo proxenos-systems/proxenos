@@ -47,6 +47,13 @@ pub struct Args {
     /// `memory` (requires the `test-memory-backend` feature).
     #[arg(long, value_enum, default_value_t = BackendChoice::Keyring)]
     pub backend: BackendChoice,
+
+    /// Logical node name (a DNS label). Pinned to `<state_dir>/node-name`
+    /// on first run; thereafter the pin file is authoritative and a
+    /// differing value here is a startup error. Defaults to the sanitized
+    /// OS hostname, or `local`.
+    #[arg(long, env = "PROXENOS_NODE_NAME")]
+    pub node_name: Option<String>,
 }
 
 #[cfg(test)]
@@ -86,6 +93,12 @@ mod tests {
     fn parse_backend_memory() {
         let args = Args::try_parse_from(["proxd", "--backend", "memory"]).unwrap();
         assert_eq!(args.backend, BackendChoice::Memory);
+    }
+
+    #[test]
+    fn parse_node_name() {
+        let args = Args::try_parse_from(["proxd", "--node-name", "node-7"]).unwrap();
+        assert_eq!(args.node_name.as_deref(), Some("node-7"));
     }
 
     #[test]

@@ -122,8 +122,9 @@ See also `docs/architecture/capabilities.md`,
   deletes. A future daemon writing into the same database leaves older rows alone,
   and an older daemon leaves newer rows alone. The owner-role set grew to **7**
   templates by v1.0/phase-1 (`SandboxLifecycle`, session-bound, at 4.8 /
-  `introduced_in_version` 0.0.3; then `PoolManage`, session-bound, at v1.0/1.4 /
-  `introduced_in_version` 0.0.4); 6 are session-bound, so a fresh owner session's
+  `introduced_in_version` 0.0.3; then `PoolManage`, session-bound, seeded at v1.0/1.4 /
+  `introduced_in_version` 0.1.0 — v1.0/phase-1's close version per CLAUDE.md); 6 are
+  session-bound, so a fresh owner session's
   `capabilities_issued` is **6**. `SandboxExec` is deliberately NOT seeded — like
   `CredentialUse`, it is
   minted per-resource via `IssueCapability`.

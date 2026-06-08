@@ -213,7 +213,8 @@ impl PoolRegistry for SqlitePoolRegistry {
         &self,
         model_variant_id: &str,
     ) -> Result<Option<CapabilityClass>, PoolError> {
-        self.store.get_class_override(model_variant_id).await
+        let key = trim_model_variant_id(model_variant_id)?;
+        self.store.get_class_override(key).await
     }
 
     async fn set_class_override(
@@ -222,11 +223,10 @@ impl PoolRegistry for SqlitePoolRegistry {
         class: Option<CapabilityClass>,
         actor: SessionId,
     ) -> Result<(), PoolError> {
-        self.store
-            .set_class_override(model_variant_id, class)
-            .await?;
+        let key = trim_model_variant_id(model_variant_id)?;
+        self.store.set_class_override(key, class).await?;
         let payload = audit_proto::PoolOverrideSetPayload {
-            model_variant_id: model_variant_id.to_string(),
+            model_variant_id: key.to_string(),
             override_kind: "class".to_string(),
             value: class.map(capability_class_str).unwrap_or("").to_string(),
         };
@@ -235,4 +235,15 @@ impl PoolRegistry for SqlitePoolRegistry {
             .await?;
         Ok(())
     }
+}
+
+/// Trim an operator-supplied `model_variant_id` and reject empty-after-trim.
+/// The override table is exact-string-keyed, so a stray space would silently
+/// never match — fail it loudly (`InvalidDescriptor`) instead.
+fn trim_model_variant_id(raw: &str) -> Result<&str, PoolError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(PoolError::InvalidDescriptor("model_variant_id is empty"));
+    }
+    Ok(trimmed)
 }

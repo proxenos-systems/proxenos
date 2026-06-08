@@ -15,6 +15,7 @@
 | 5 | Id placement | All three ids (`PoolId`, `BackendInstanceId` UUID; `NodeId` string) live in **`proxenos-types`** — the house pattern (cross-crate ids there) + the PRD's "depends on `proxenos-types` for the node-id." `NodeId` is a documented string-newtype exception to that crate's UUID family. |
 | 6 | `proto/pools.proto` granularity | **Full** descriptor messages (`BackendInstanceProto`/`PoolProto` carry every field); the 1.1 codec round-trips full-domain ↔ full-proto. The 1.3 column-vs-blob split does not change them — recommend storing the full proto as the blob, columns as a denormalized cache. |
 | 7 | `BackendKind` tag convention | Proto tags **1–99 = node-local engines, 100+ = hosted/remote API providers** (`kind >= 100` ⇒ remote API). "Hosted" dropped from the native-provider names. Authoritative locality stays on `sovereignty_default`; the tag range is a convenience signal. |
+| 8 | Node identity (1.5) | Operator-**pinned logical label** (a DNS label), never an address or live-resolved. Resolution: `--node-name`/`PROXENOS_NODE_NAME` → `<state_dir>/node-name` pin (authoritative; a differing override is a startup error) → sanitized OS hostname → `local`. `NodeId` tightened to a normalized DNS label; `Kernel.node` stamps `BackendConfig.node`. `local` stays valid; no row migration. |
 
 The rest is rationale + the PRD reconciliations.
 
@@ -41,6 +42,18 @@ The PRD's 0004 migration comments imply `descriptor_blob = prost BackendInstance
 The proto enum encodes a durable split in its tag *values*: node-local inference engines take tags **1–99** (there will not be many — MLX, Lemonade, vLLM, room for a few more), hosted/remote API providers take **100+** (there may be a hundred-plus; `OPENAI_COMPATIBLE = 100` anchors the range, the native-protocol adapters follow at 101–103). So `kind >= 100` cheaply signals "remote API" and the two spaces grow independently under the append-only rule. The "Hosted" prefix is dropped from the native-provider names (Anthropic/OpenAI/Google are hosted by nature; the range conveys it).
 
 This is the *engine-identity* axis only. A backend instance's authoritative trust/locality is carried by `sovereignty_default` (Local / HostedTrusted / HostedAggregator), so a self-hosted OpenAI-compatible engine is `OPENAI_COMPATIBLE` with `sovereignty_default = Local` and routes as local regardless of the kind's tag — the tag range is a convenience default, not the source of truth. (This supersedes the PRD §"Data model" sketch, which used `HostedAnthropic`/`HostedOpenAi`/`HostedGoogle` at sequential tags 5–7.)
+
+## 8. Node identity — pinned logical label (1.5)
+
+A node's identity is an **operator-pinned logical name**, not an address and not live-resolved. Addresses are locators and live elsewhere (the v2 `nodes` table will map name → Tailscale/IP); the name is the stable join key registry rows carry.
+
+`NodeId` (already a string newtype, decision 2) is tightened in 1.5 to a **normalized DNS label**: construction lowercases ASCII, then requires `[a-z0-9-]`, length 1–63, no leading/trailing hyphen — so a node name is safe to use unescaped in cgroup/systemd scope names, filesystem paths, and (v2) mesh addressing. `NodeIdError` gains `TooLong`/`HyphenEdge`/`InvalidCharacter` beside `Empty`. `"local"` — the v1.0 default and the 1.3 fixture — passes unchanged, so **no row migration**.
+
+The daemon resolves its name **once at startup** and pins it to `<state_dir>/node-name`:
+- Pin file exists → authoritative. A differing `--node-name` / `PROXENOS_NODE_NAME` is a **startup error** (renaming a pinned node would orphan its registry rows) — fail closed beats silent split-brain.
+- First run → `--node-name`/env if supplied; else the sanitized OS hostname (strip trailing `.` and `.local`, lowercase, map invalid → `-`, collapse/trim hyphens, truncate 63); else `local`. Validate, then write the pin.
+
+`Kernel` carries `node: NodeId` (core identity, not optional). The pool register handler stamps it into `BackendConfig.node` (1.5 §"Wire decisions"); clients never assert node identity (cross-node registration is a v2 question). Because node identity is daemon-authoritative from 1.5 and there were **no pre-1.5 production rows** (the pool IPC surface didn't exist before 1.5), the mesh-join rename migration is reduced to a footnote for test databases.
 
 ## PRD reconciliations (drifts found against the tree)
 

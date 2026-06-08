@@ -3,6 +3,7 @@ syntax = "proto3";
 package proxenos.ipc.v1;
 
 import "capabilities.proto";
+import "pools.proto";
 
 message ClientFrame {
   uint64 request_id = 1;
@@ -49,6 +50,19 @@ message ClientFrame {
     // up.
     GetNetworkPolicyForRecipeRequest get_network_policy_for_recipe = 60;
     ListRecentNetworkEventsRequest list_recent_network_events = 61;
+    // ---- v1.0/phase-1 (pool registry management) ----
+    // All PoolManage-gated (the registry is global infra; no owner-scoped
+    // read fallback). Descriptor types come from proxenos.pools.v1.
+    RegisterBackendRequest register_backend = 70;
+    RemoveBackendRequest remove_backend = 71;
+    ListBackendsRequest list_backends = 72;
+    GetBackendRequest get_backend = 73;
+    ListPoolsRequest list_pools = 74;
+    GetPoolRequest get_pool = 75;
+    ListRoutablePoolsRequest list_routable_pools = 76;
+    SetPoolEnablementRequest set_pool_enablement = 77;
+    GetClassOverrideRequest get_class_override = 78;
+    SetClassOverrideRequest set_class_override = 79;
   }
 }
 
@@ -84,6 +98,17 @@ message ServerFrame {
     // ---- v1.0/phase-3 (network policy management) ----
     GetNetworkPolicyForRecipeResponse get_network_policy_for_recipe = 60;
     ListRecentNetworkEventsResponse list_recent_network_events = 61;
+    // ---- v1.0/phase-1 (pool registry management) ----
+    RegisterBackendResponse register_backend = 70;
+    RemoveBackendResponse remove_backend = 71;
+    ListBackendsResponse list_backends = 72;
+    GetBackendResponse get_backend = 73;
+    ListPoolsResponse list_pools = 74;
+    GetPoolResponse get_pool = 75;
+    ListRoutablePoolsResponse list_routable_pools = 76;
+    SetPoolEnablementResponse set_pool_enablement = 77;
+    GetClassOverrideResponse get_class_override = 78;
+    SetClassOverrideResponse set_class_override = 79;
     Error error = 100;
     Event event = 101;
   }
@@ -518,3 +543,105 @@ message SandboxSummary {
   uint64 memory_bytes = 11;              // limits projection
   uint32 cpu_millicores = 12;            // effective cpu allocation
 }
+
+// =============================================================================
+// v1.0/phase-1: pool-registry management RPCs
+// =============================================================================
+//
+// Expose the SqlitePoolRegistry to a HOST client (the operator's CLI). Like the
+// sandbox RPCs, a sandboxed process never reaches these. Every request carries a
+// PoolManage capability id: the registry is global system infrastructure with no
+// owner-scoped read fallback, so reads are gated too (design-note decision 4).
+// Descriptor types (BackendInstanceProto / PoolProto / BackendConfigProto /
+// CapabilityClassProto) come from proxenos.pools.v1.
+
+// Register a backend instance. The request carries NO node: the dispatch handler
+// stamps the daemon's pinned node identity into BackendConfig.node (clients never
+// assert node identity; cross-node registration is a v2 question). A duplicate
+// (node, endpoint_url) is rejected with bad_request.
+message RegisterBackendRequest {
+  string capability_id = 1;
+  proxenos.pools.v1.BackendConfigProto config = 2;
+}
+message RegisterBackendResponse {
+  string backend_id = 1;
+}
+
+message RemoveBackendRequest {
+  string capability_id = 1;
+  string backend_id = 2;
+}
+message RemoveBackendResponse {}
+
+message ListBackendsRequest {
+  string capability_id = 1;
+}
+message ListBackendsResponse {
+  repeated proxenos.pools.v1.BackendInstanceProto backends = 1;
+}
+
+message GetBackendRequest {
+  string capability_id = 1;
+  string backend_id = 2;
+}
+message GetBackendResponse {
+  proxenos.pools.v1.BackendInstanceProto backend = 1;
+}
+
+message ListPoolsRequest {
+  string capability_id = 1;
+  bool include_disabled = 2;
+}
+message ListPoolsResponse {
+  repeated proxenos.pools.v1.PoolProto pools = 1;
+}
+
+message GetPoolRequest {
+  string capability_id = 1;
+  string pool_id = 2;
+}
+message GetPoolResponse {
+  proxenos.pools.v1.PoolProto pool = 1;
+}
+
+// "routable" = enabled AND on a reachable backend (residency is NOT filtered).
+// Exposed deliberately: re-deriving it client-side from list_pools +
+// list_backends would drift from the canonical JOIN. model_variant_id / node
+// narrow the result; "" = unset (the Option-sentinel house pattern).
+message ListRoutablePoolsRequest {
+  string capability_id = 1;
+  string model_variant_id = 2;
+  string node = 3;
+}
+message ListRoutablePoolsResponse {
+  repeated proxenos.pools.v1.PoolProto pools = 1;
+}
+
+message SetPoolEnablementRequest {
+  string capability_id = 1;
+  string pool_id = 2;
+  bool enabled = 3;
+}
+message SetPoolEnablementResponse {}
+
+message GetClassOverrideRequest {
+  string capability_id = 1;
+  string model_variant_id = 2;
+}
+// present = false => class = UNSPECIFIED (no override set for this model).
+message GetClassOverrideResponse {
+  bool present = 1;
+  proxenos.pools.v1.CapabilityClassProto class = 2;
+}
+
+// Explicit-bool clear/set encoding (no "UNSPECIFIED means something" exception):
+//   clear = true  requires class = UNSPECIFIED  -> delete the override
+//   clear = false requires a valid class         -> set it
+// The decoder enforces both directions.
+message SetClassOverrideRequest {
+  string capability_id = 1;
+  string model_variant_id = 2;
+  bool clear = 3;
+  proxenos.pools.v1.CapabilityClassProto class = 4;
+}
+message SetClassOverrideResponse {}

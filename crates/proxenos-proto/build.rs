@@ -29,9 +29,15 @@ fn main() {
     // generated files. ipc.proto picked up the capabilities import
     // in v1.0/3.1 (NetworkPolicyProto carried by the new
     // GetNetworkPolicyForRecipeResponse RPC).
+    // ipc.proto also imports `proxenos.pools.v1.*` (v1.0/1.5: the
+    // pool-registry management RPCs carry BackendConfigProto /
+    // BackendInstanceProto / PoolProto / CapabilityClassProto). Those types
+    // are generated in the base batch above and live at `crate::pools`, so
+    // the same `extern_path` treatment as capabilities applies.
     let dependent_protos = &["../../proto/sandbox.proto", "../../proto/ipc.proto"];
     let mut dep_cfg = prost_build::Config::new();
     dep_cfg.extern_path(".proxenos.capabilities.v1", "crate::capabilities");
+    dep_cfg.extern_path(".proxenos.pools.v1", "crate::pools");
     dep_cfg
         .compile_protos(dependent_protos, &["../../proto"])
         .expect("compile dependent protos");

@@ -7,8 +7,8 @@
 //! engine instantiates into concrete capabilities at session/task
 //! creation. Each template carries `introduced_in_version` — the
 //! version era the template belongs to (for pre-1.0 phase work, the
-//! then-current workspace version per the versioning convention in
-//! CLAUDE.md).
+//! owning v1.0 phase's close version per the phase-tracked versioning
+//! convention in CLAUDE.md).
 //!
 //! Seeding is idempotent: the engine's
 //! [`crate::CapabilityEngineImpl::seed_default_templates`] checks the
@@ -43,14 +43,15 @@ const CREDENTIALS_BASELINE: &str = "0.0.2";
 /// handle.
 const SANDBOX_BASELINE: &str = "0.0.3";
 
-/// Workspace version that introduces the pool-registry template
-/// (`PoolManage`, v1.0/phase-1). Stamped `"0.0.4"` — the then-current
-/// workspace version when the template was defined — per CLAUDE.md's
-/// versioning convention ("future templates take the then-current
-/// version"). Deliberately NOT `"0.1.0"`: that minor is reserved for the
-/// first real product feature (the inference backend, v1.0/phase-2), so
-/// phase-1 infrastructure stays in the `0.0.x` line.
-const POOL_REGISTRY_BASELINE: &str = "0.0.4";
+/// Version era of the pool-registry template (`PoolManage`,
+/// v1.0/phase-1). Stamped `"0.1.0"` — its owning phase's close version —
+/// per CLAUDE.md's phase-tracked versioning convention (the pre-1.0
+/// minor tracks the v1.0 phase number; phase-work templates take the
+/// owning phase's close version, regardless of when during the phase
+/// they land in code). v1.0/phase-1 closes at `0.1.0` (milestone 1.7);
+/// the stamp records that era even though the template was authored
+/// while the workspace was still `0.0.4`.
+const POOL_REGISTRY_BASELINE: &str = "0.1.0";
 
 /// Build the default template set. The returned list is passed to
 /// [`crate::CapabilityEngineImpl::seed_default_templates`].
@@ -124,7 +125,7 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
             "owner.sandbox_lifecycle.session.",
             SANDBOX_BASELINE,
         ),
-        // v1.0/phase-1 (workspace 0.0.4): owner gains the pool-registry
+        // v1.0/phase-1 (0.1.0 era): owner gains the pool-registry
         // management surface. Reads are PoolManage-gated too (global
         // infrastructure; no owner scoping) -- see the v1.0/phase-1 PRD. The
         // gate itself is wired in milestone 1.5; the grant is seeded here.
@@ -193,7 +194,7 @@ mod tests {
         let templates = default_templates();
         let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
         // owner: 4 pre-versioned + CredentialManage (0.0.2) +
-        // SandboxLifecycle (0.0.3) + PoolManage (0.0.4) = 7 total (6
+        // SandboxLifecycle (0.0.3) + PoolManage (0.1.0) = 7 total (6
         // session-bound, 1 task-bound SystemMetadata).
         assert_eq!(count_for("owner"), 7);
         assert_eq!(count_for("operator"), 2);
@@ -218,7 +219,7 @@ mod tests {
     fn pre_versioned_templates_carry_baseline_version() {
         // Every template that's not a post-0.0.1 addition
         // (CredentialManage in 0.0.2, SandboxLifecycle in 0.0.3,
-        // PoolManage in 0.0.4) should carry the PRE_VERSIONED_BASELINE
+        // PoolManage in 0.1.0) should carry the PRE_VERSIONED_BASELINE
         // stamp.
         let templates = default_templates();
         for t in &templates {
@@ -285,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn pool_manage_seeded_owner_only_at_0_0_4() {
+    fn pool_manage_seeded_owner_only_at_0_1_0() {
         let templates = default_templates();
         let pool: Vec<_> = templates
             .iter()

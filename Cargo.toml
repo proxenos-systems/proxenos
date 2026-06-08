@@ -26,7 +26,7 @@ repository = "https://github.com/proxenos-systems/proxenos"
 
 [workspace.dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 prost = "0.13"
 prost-build = "0.13"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
@@ -42,11 +42,19 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 thiserror = "2"
 rustix = { version = "1", features = ["fs", "net", "process"] }
 libc = "0.2"
+# v1.0/1.5: OS hostname for the default node-name derivation (the daemon
+# pins its node identity; the hostname is only the first-run fallback).
+# Tiny, cross-platform (Linux/macOS), MIT — `nix` is not a workspace dep,
+# so this single-purpose crate is lighter than pulling `nix` in for one call.
+gethostname = "1"
 tempfile = "3"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 sha2 = "0.10"
 async-trait = "0.1"
 base64 = "0.22"
+# v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
+# register time (the `(node, endpoint_url)` registry natural key).
+url = "2"
 proptest = "1"
 # proxenos-prover (Integration Brief, Work Item B): high-level bindings
 # for the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature

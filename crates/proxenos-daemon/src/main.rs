@@ -11,6 +11,7 @@
 //! timeout), then close the store pool to flush WAL.
 
 mod cli;
+mod node;
 
 use anyhow::Context;
 use clap::Parser;
@@ -22,6 +23,7 @@ use proxenos_credentials::{Broker, BrokerImpl};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
+use proxenos_pools::{PoolRegistry, SqlitePoolRegistry};
 use proxenos_store::Store;
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +50,13 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
+    // pin file -> sanitized hostname -> `local`). Written to
+    // `<state_dir>/node-name`; a later conflicting --node-name fails closed.
+    let node = node::resolve_and_pin_node_name(&state_dir, args.node_name.as_deref())
+        .context("resolve node identity")?;
+    tracing::info!(node = %node, "resolved node identity");
 
     // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
     // if the embedded archive's hash differs from the on-disk
@@ -361,12 +370,21 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = None;
 
+    // The pool registry is always present (SQLite is always open); the
+    // Option is for kernel-level tests + parity with sandbox_registry.
+    let pool_registry: Option<Arc<dyn PoolRegistry>> = Some(Arc::new(SqlitePoolRegistry::new(
+        store.pool().clone(),
+        audit.clone(),
+    )));
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
         capabilities,
         broker,
         sandbox_registry,
+        pool_registry,
+        node,
         env!("CARGO_PKG_VERSION"),
     ));
 

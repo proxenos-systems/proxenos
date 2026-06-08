@@ -1,6 +1,6 @@
 # Milestone 1.4 — `PoolManage` capability
 
-> **Status:** **SHIPPED 2026-06-06** (PR #19 → `0060235`). Expands milestone 1.4 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes [`phase-1-design-notes.md`](phase-1-design-notes.md) (recon A comes due here) and the 1.3 as-built state ([`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)). **Read "As-built reconciliations (1.4)" first — the body below is the original plan; where it differs (notably the `0.1.0`→`0.0.4` stamp), the shipped code is authoritative.**
+> **Status:** **SHIPPED 2026-06-06** (PR #19 → `0060235`). Expands milestone 1.4 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes [`phase-1-design-notes.md`](phase-1-design-notes.md) (recon A comes due here) and the 1.3 as-built state ([`phase-1-milestone-1.3.md`](phase-1-milestone-1.3.md)). **Read "As-built reconciliations (1.4)" first — the body below is the original plan; where it differs, the shipped code is authoritative (note: 1.5 pre-work A flipped the template stamp back to `0.1.0`; see the dated update at the end of that section).**
 > **Target executor:** Claude Code (Opus 4.8, xhigh; no max-reasoning turns — the pattern is mechanical, but read §"The Attenuable arm" carefully: it is the one step the compiler will not catch if skipped).
 > **Estimated effort:** 1 day including the docs pre-work.
 > **Sequencing:** Lands after 1.3 (`f7afa5f`), before 1.5 (IPC + kernel gate). Workspace version stays `0.0.4`; audit kinds stay 36 (1.4 adds no kinds).
@@ -28,6 +28,8 @@ below is the **original plan**; where it differs, the **shipped code is authorit
    comment; no proto change here.
 5. **The owner-count fan-out (6→7 / 5→6) is wider than "seed.rs + skip-list":** four daemon
    e2e suites + `CLAUDE.md` + `invariants.md` owner-count invariants, all updated in lockstep.
+
+**Update — 1.5 pre-work A (2026-06-07): the template stamp is `0.1.0` again; recon #1 above is the why-record.** The phase-tracked versioning convention (the pre-1.0 minor tracks the v1.0 phase number; phase-1 close = `0.1.0`) was actually decided *before* 1.4 was briefed — but the CLAUDE.md update that should have carried it was gated out at the time, so CLAUDE.md still read the old "reserve `0.1.0` for the first product feature" convention. Recon #1 was therefore **correct against the tree it saw**: it trusted the written convention, which was the drifted artifact — not the brief. 1.5 pre-work A landed the phase-tracked convention into CLAUDE.md and flipped `POOL_REGISTRY_BASELINE` and the seed-test name back to `"0.1.0"`. So this was **not a reversal** — it is the original decision finally landing in the file that should have carried it, and the body's original `0.1.0` stamps stand again. Recon #1 stays on the record as the explanation for the brief window when the stamp read `0.0.4`.
 
 ## Scope
 

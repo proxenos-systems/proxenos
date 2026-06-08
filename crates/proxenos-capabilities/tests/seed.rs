@@ -34,7 +34,7 @@ async fn first_seed_inserts_baseline_set() {
         .seed_default_templates(default_templates())
         .await
         .unwrap();
-    let expected = default_templates().len() as u32; // 10 at 0.0.4 (owner gained PoolManage)
+    let expected = default_templates().len() as u32; // 10 (owner gained PoolManage at 1.4)
     assert_eq!(inserted, expected, "expected {expected} new rows");
 
     // Verify the per-role counts persisted.
