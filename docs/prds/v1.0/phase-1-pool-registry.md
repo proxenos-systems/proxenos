@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-1 — Pool registry (single-machine)
 
-> **Status:** **CLOSED — v1.0/phase-1 shipped at version `0.1.0`.** All seven milestones landed: 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec), 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)), 1.3 (the `0004` migration + `SqlitePoolRegistry` + 7 audit kinds, [`1.3`](phase-1-milestone-1.3.md)), 1.4 (the `PoolManage` capability + owner template, [`1.4`](phase-1-milestone-1.4.md)), 1.5 (the IPC surface + `PoolManage` gate + register-time hardening, [`1.5`](phase-1-milestone-1.5.md)), 1.6 (the `proxenos-test-client` `backend`/`pool` subcommands + live e2e, [`1.6`](phase-1-milestone-1.6.md) → PR #21), and 1.7 (the [`pool-registry.md`](../../architecture/pool-registry.md) subsystem deep-dive, the five normative invariants, and the `0.0.4 → 0.1.0` version bump). Subsystem deep-dive: [`docs/architecture/pool-registry.md`](../../architecture/pool-registry.md).
+> **Status:** **CLOSED — v1.0/phase-1 shipped at version `0.1.0`.** All seven milestones landed: 1.1 (the `proxenos-pools` types + `proto/pools.proto` + codec), 1.2 (contract decisions, locked in [`phase-1-design-notes.md`](phase-1-design-notes.md)), 1.3 (the `0004` migration + `SqlitePoolRegistry` + 7 audit kinds, [`1.3`](phase-1-milestone-1.3.md)), 1.4 (the `PoolManage` capability + owner template, [`1.4`](phase-1-milestone-1.4.md)), 1.5 (the IPC surface + `PoolManage` gate + register-time hardening, [`1.5`](phase-1-milestone-1.5.md)), 1.6 (the `proxenos-test-client` `backend`/`pool` subcommands + live e2e, [`1.6`](phase-1-milestone-1.6.md) → PR #21), and 1.7 (the [`pool-registry.md`](../../architecture/pool-registry.md) subsystem deep-dive, the five normative invariants, and the `0.0.4 → 0.1.0` version bump, → PR #22). Subsystem deep-dive: [`docs/architecture/pool-registry.md`](../../architecture/pool-registry.md).
 > **Priority:** v1.0 (hard prerequisite for v1.0/phase-2 oMLX adapter, which populates what this defines; the routing engine in phase-6 reads this contract)
 > **Target executor:** Claude Code (Opus 4.7, xhigh reasoning by default; bump to max for milestone 1.2, the schema/trait contract decisions)
 > **Sequencing:** Independent of v1.0/phase-3 (network policy) — per the v1.0 README, phases 1, 2, 3 are parallel after foundation close-out. Phase-1 lands before phase-2. Migration number is `0004` (`0003_network_policy.sql` shipped in v1.0/3.1).
@@ -574,7 +574,7 @@ Estimated 1.5–2 weeks. Single phase; milestones organize the work.
 - A scripted integration test: register a backend, insert a pool via the write surface (test helper), list/get/override/disable through the client, assert observable effects.
 - Acceptance gate.
 
-### Milestone 1.7 — Docs + amendment + future doc + phase close (1-2 days) — **SHIPPED** (phase close; version `0.1.0`)
+### Milestone 1.7 — Docs + amendment + future doc + phase close (1-2 days) — **SHIPPED 2026-06-08** (PR #22 → `e28ed4a`; phase close, version `0.1.0`)
 
 > As-built reconciliation: **Amendment 07 and `future/0014` were pulled forward** — both
 > landed (and were indexed in `principles.md` / `future/README.md`) during the earlier
