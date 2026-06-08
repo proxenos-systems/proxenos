@@ -12,13 +12,15 @@ exclude = ["third_party/arcbox-vz"]
 # while the public API is unstable -- minor for feature sets, patch for
 # fixes/housekeeping; 1.0.0 is the first stable release of the v1.0
 # product. Roadmap generations align with SemVer releases by design
-# (v1.0 -> 1.0.0, v1.1 -> 1.1.0, v2.0 -> 2.0.0). History: 0.0.2 foundation
-# phase 3, 0.0.3 the foundation/v1.0 boundary, 0.0.4 this housekeeping
-# pass; the next minor 0.1.0 lands with the first product feature.
+# (v1.0 -> 1.0.0, v1.1 -> 1.1.0, v2.0 -> 2.0.0). Within 0.x the minor
+# tracks the v1.0 phase number (0.N.0 at v1.0/phase-N close). History:
+# 0.0.2 foundation phase 3, 0.0.3 the foundation/v1.0 boundary, 0.0.4 a
+# housekeeping pass; 0.1.0 is v1.0/phase-1 (pool registry) close. The next
+# minor 0.2.0 lands at v1.0/phase-2 close.
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.0.4"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"

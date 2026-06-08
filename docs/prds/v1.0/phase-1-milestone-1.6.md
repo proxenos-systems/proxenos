@@ -1,6 +1,6 @@
 # Milestone 1.6 — `proxenos-test-client` pool/backend subcommands
 
-> **Status:** Ready for implementation. Expands milestone 1.6 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes the 1.5 as-built IPC surface (ten RPCs at tags 70–79, all `PoolManage`-gated).
+> **Status:** **SHIPPED 2026-06-08** (PR #21 → `f07762c`). Expands milestone 1.6 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes the 1.5 as-built IPC surface (ten RPCs at tags 70–79, all `PoolManage`-gated).
 > **Target executor:** Claude Code (Opus 4.8, xhigh; no max-reasoning turns — this is mechanical against the `sandbox`/`network` command precedent).
 > **Estimated effort:** 1–1.5 days.
 > **Sequencing:** After 1.5 (`710c2b9`), before 1.7 (phase close). Workspace version stays `0.0.4`; audit kinds stay 36; no proto, migration, or capability changes.
