@@ -532,6 +532,35 @@ See also `docs/architecture/sandboxing.md`,
   `backend_removed` / `probe_unserved` in `proxenos-audit`) are append-only;
   `pool_removal_reason_strings_round_trip` is the tripwire. These seven are the
   pool-registry slice of the audit-kind total counted above.
+- **Pool-registry liveness is advisory, never ground truth.** `residency`,
+  `reachability`, `effective_throughput`, and `last_probed_at` are point-in-time hints
+  written by the phase-2 probe (Amendment 07 §3; `proxenos-pools`). Routing must treat an
+  expected-resident-but-cold pool as a latency miss, never an error — authoritative
+  readiness is known only at dispatch. A future metrics-fed source
+  ([`future/0014`](../future/0014-pool-observability-and-orchestrated-multiplexing.md) §1)
+  satisfies the same contract with fresher data, so it is additive. Full subsystem
+  treatment: `docs/architecture/pool-registry.md`.
+- **`reachability`, `residency`, and `enabled` are three orthogonal axes — never collapsed
+  into one health enum.** `reachability` (backend: process up/answering), `residency` (pool:
+  the model's serving state), and `enabled` (the operator toggle) are independent. A pool is
+  **routable** iff it is `enabled` AND on a `Reachable` backend (`list_routable_pools` is that
+  JOIN); residency is returned for the router to *weight*, never to filter (a `PagedOut` pool
+  is routable at a cold-load cost). Collapsing the axes re-introduces the mis-routing
+  Amendment 07 §3 calls out.
+- **Pools are created only by the probe write surface.** `upsert_pool_from_probe` is the sole
+  pool-creation path; `PoolManage` and the management RPCs never create a pool. An
+  operator-created pool would be permanently cold (`backend_management: external` means the
+  daemon cannot load models), so operators register *backends* and set *overrides* while the
+  probe discovers *pools*.
+- **`endpoint_url` is node-local and never crosses a node boundary.** It is a loopback address
+  (`http://127.0.0.1:<port>/v1`) meaningful only on the owning node. The only cross-node
+  projection is `CrossNodeBackendView`, which **structurally omits** `endpoint_url` (and
+  `memory_ceiling`) — the compiler enforces the omission, there is no URL field to leak.
+  Remote inference, when mesh lands, routes through the owning daemon, never a leaked URL.
+- **Unclassified models route conservatively.** Absence from `model_class_overrides`, combined
+  with phase-6's facts→class default, must never claim high capability from missing
+  information — an unclassified model gets the conservative class, never `Frontier` by
+  default. The override table never rewrites pool rows; reclassification edits only the table.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.

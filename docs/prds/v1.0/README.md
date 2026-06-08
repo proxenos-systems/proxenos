@@ -65,7 +65,7 @@ Phases 1, 2, and 3 can run in parallel after foundation close-out lands. Phase 4
 
 Per [`docs/foundation/phase-4-summary.md`](../../foundation/phase-4-summary.md): the substrate is shipped through 4.5e and needs 4.7 (registry composition), 4.8 (IPC RPCs for sandbox management), 4.9 (e2e demo), and 4.10 (docs pass) to close. **4.6 (Wasmtime backend) is recommended for deferral to v1.x or v3+** because the v1.0 platform-with-sandboxed-harnesses framing makes WASM execution less urgent — harnesses run in native containers/VMs, not WASM. This close-out unblocks the v1.0 product phases.
 
-### v1.0/phase-1 — Pool registry (single-machine)
+### v1.0/phase-1 — Pool registry (single-machine) — **SHIPPED `0.1.0`** ([PRD](phase-1-pool-registry.md) · [deep-dive](../../architecture/pool-registry.md))
 
 The data structure that drives routing. A pool descriptor is `(host × model × backend)` per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md) and [Amendment 02](../../architecture/amendments/02-inference-backends.md), with attributes for cost vector, sovereignty class, batch behavior, concurrency profile, effective throughput, acceleration features, endpoint URL, endpoint concurrency limit, and trust-class isolation. In v1.0, all pools have `host = local`; the multi-host generalization arrives at v2.0 mesh. Registry is durable (a new SQLite migration; specific number determined at PRD-write time — `0003_network_policy.sql` already shipped in v1.0/3.1, so this will be `0004` or later) and observable in the Mac app. Capability-gated via a new `PoolManage` grant for the management surface; the registry's *read* surface (which the routing engine consumes) is internal.
 

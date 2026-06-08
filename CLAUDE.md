@@ -54,10 +54,17 @@ downgraded to plaintext — `docs/future/0013`). **3.10 shipped** — the phase-
 close-out (the `docs/architecture/network-policy.md` subsystem deep-dive + this doc/invariant
 reconciliation), so **v1.0/phase-3 is substantially complete (3.1–3.10)**; the one open item,
 `get_network_policy_for_recipe` (tag 60), is a **v1.0/phase-4** deliverable by nature (it needs the
-recipe registry) — a documented `bad_request` stub until then, not a phase-3 gap. The other v1.0
-phases are PRD-staged in `docs/prds/v1.0/`.
+recipe registry) — a documented `bad_request` stub until then, not a phase-3 gap.
 
-Registered audit kinds total **36**; workspace version **0.0.4**.
+**`v1.0/phase-1` (pool registry) closed (1.1–1.7, version `0.1.0`)** — the `proxenos-pools` crate
++ `0004` migration, `SqlitePoolRegistry` (read/write/management surfaces), the `PoolManage`
+capability (grant tag 23, owner-seeded), the ten `PoolManage`-gated IPC RPCs (tags 70–79) with
+daemon-stamped node identity, and the `proxenos-test-client` `backend`/`pool` subcommands. The
+durable contract the inference pipeline routes over (phase-2 probes populate it; phase-6 routes;
+phase-5 prices hosted pools); subsystem deep-dive in `docs/architecture/pool-registry.md`. The
+other v1.0 phases are PRD-staged in `docs/prds/v1.0/`.
+
+Registered audit kinds total **36**; workspace version **0.1.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -128,9 +135,9 @@ qualify the track:
   SemVer version is what ships.
 - **Progression** (the foundation milestones predate this convention — they bumped
   patch-only per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
-  (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping).
-  Under the phase-tracked scheme the next **minor** `0.1.0` lands at **v1.0/phase-1 close**
-  (milestone 1.7), then `0.2.0` at v1.0/phase-2, and so on.
+  (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping)
+  → `0.1.0` (**v1.0/phase-1 close**, milestone 1.7 — the first **minor** under the
+  phase-tracked scheme). The next minor `0.2.0` lands at v1.0/phase-2 close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor catches up as phases close in order: `0.3.0` is the retroactive marker
@@ -278,6 +285,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `pool.{discovered,removed,override_set,enablement_changed}`) and their discriminant +
   `POOL_REMOVAL_REASONS` strings are append-only (v1.0/phase-1 pool registry; parity with
   `sandbox.*`/`network.*`); advisory residency/throughput writes are NOT audited.
+- Pool-registry contract (v1.0/phase-1): liveness (`residency`/`reachability`/
+  `effective_throughput`/`last_probed_at`) is advisory, not ground truth;
+  `reachability`/`residency`/`enabled` are three orthogonal axes (routable = enabled AND
+  reachable); pools are created ONLY by the probe write surface (`PoolManage` never creates);
+  `endpoint_url` is node-local and never crosses a node boundary (`CrossNodeBackendView`
+  structurally omits it); unclassified models route conservatively. Subsystem deep-dive:
+  `docs/architecture/pool-registry.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs
@@ -396,11 +410,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   the specs the implementation matches) plus per-phase summaries
   (`phase-N-summary.md`, the durable "what shipped + invariants" — read these for
   status detail rather than this file).
-- `docs/architecture/principles.md` + `amendments/01–06-*.md` — the canonical design
-  principles and their six refinements (worker pools/provider boundary, inference
+- `docs/architecture/principles.md` + `amendments/01–07-*.md` — the canonical design
+  principles and their seven refinements (worker pools/provider boundary, inference
   backends, fleet product v1, harness-neutral platform, capability keystone,
-  sandboxed harnesses).
-- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy}.md` —
+  sandboxed harnesses, paging-policy/residency pool model).
+- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and
