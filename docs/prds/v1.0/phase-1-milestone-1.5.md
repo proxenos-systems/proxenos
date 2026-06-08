@@ -1,6 +1,6 @@
 # Milestone 1.5 — IPC surface + kernel gate (+ versioning pre-work, node identity)
 
-> **Status:** Ready for implementation. Expands milestone 1.5 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes [`phase-1-design-notes.md`](phase-1-design-notes.md), the 1.3/1.4 as-built state, and two decisions from the post-1.4 design review: **Option A on versioning** (the pre-1.0 minor tracks the v1.0 phase number) and the **pinned-label node identity**.
+> **Status:** **SHIPPED 2026-06-07** (PR #20 → `710c2b9`). Expands milestone 1.5 of [`phase-1-pool-registry.md`](phase-1-pool-registry.md). Consumes [`phase-1-design-notes.md`](phase-1-design-notes.md), the 1.3/1.4 as-built state, and two decisions from the post-1.4 design review: **Option A on versioning** (the pre-1.0 minor tracks the v1.0 phase number) and the **pinned-label node identity**.
 > **Target executor:** Claude Code (Opus 4.8, xhigh; no max-reasoning turns — the dispatch work is mechanical against the sandbox precedent; the decisions below are settled).
 > **Estimated effort:** 3–4 days including pre-work.
 > **Sequencing:** Lands after 1.4 (`0060235`), before 1.6 (test-client). Workspace version stays `0.0.4` (the `0.1.0` bump is phase close, 1.7). Audit kinds stay 36 — 1.5 adds none.
