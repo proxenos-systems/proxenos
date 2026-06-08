@@ -101,6 +101,88 @@ async fn get_class_override(
     })
 }
 
+/// All ten pool RPC frames carrying `cap` — for the gate-denial sweep. The
+/// non-capability fields are dummies: the gate runs first, before any decode.
+fn all_pool_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)> {
+    use proto::client_frame::Body;
+    let uuid = "00000000-0000-4000-8000-0000000000bb";
+    vec![
+        (
+            "register_backend",
+            Body::RegisterBackend(proto::RegisterBackendRequest {
+                capability_id: cap.into(),
+                config: Some(backend_config("http://127.0.0.1:8080/v1")),
+            }),
+        ),
+        (
+            "remove_backend",
+            Body::RemoveBackend(proto::RemoveBackendRequest {
+                capability_id: cap.into(),
+                backend_id: uuid.into(),
+            }),
+        ),
+        (
+            "list_backends",
+            Body::ListBackends(proto::ListBackendsRequest {
+                capability_id: cap.into(),
+            }),
+        ),
+        (
+            "get_backend",
+            Body::GetBackend(proto::GetBackendRequest {
+                capability_id: cap.into(),
+                backend_id: uuid.into(),
+            }),
+        ),
+        (
+            "list_pools",
+            Body::ListPools(proto::ListPoolsRequest {
+                capability_id: cap.into(),
+                include_disabled: true,
+            }),
+        ),
+        (
+            "get_pool",
+            Body::GetPool(proto::GetPoolRequest {
+                capability_id: cap.into(),
+                pool_id: uuid.into(),
+            }),
+        ),
+        (
+            "list_routable_pools",
+            Body::ListRoutablePools(proto::ListRoutablePoolsRequest {
+                capability_id: cap.into(),
+                model_variant_id: String::new(),
+                node: String::new(),
+            }),
+        ),
+        (
+            "set_pool_enablement",
+            Body::SetPoolEnablement(proto::SetPoolEnablementRequest {
+                capability_id: cap.into(),
+                pool_id: uuid.into(),
+                enabled: false,
+            }),
+        ),
+        (
+            "get_class_override",
+            Body::GetClassOverride(proto::GetClassOverrideRequest {
+                capability_id: cap.into(),
+                model_variant_id: "m".into(),
+            }),
+        ),
+        (
+            "set_class_override",
+            Body::SetClassOverride(proto::SetClassOverrideRequest {
+                capability_id: cap.into(),
+                model_variant_id: "m".into(),
+                clear: false,
+                class: 1,
+            }),
+        ),
+    ]
+}
+
 #[tokio::test]
 async fn pool_management_through_ipc() -> Result<()> {
     // Serialize daemon spawns: on macOS `spawn` ad-hoc-signs the shared proxd
@@ -319,18 +401,26 @@ async fn pool_rpcs_require_pool_manage() -> Result<()> {
     let _open = open_session(&mut d).await?;
     let caps = list_capabilities(&mut d, "session").await?;
 
-    // A valid-but-wrong-grant capability (sandbox_lifecycle) is permission_denied.
+    // Every one of the ten RPCs gates on PoolManage: a valid-but-wrong-grant
+    // capability (sandbox_lifecycle) is permission_denied on each. The gate runs
+    // before any decode/registry work, so the other request fields are
+    // irrelevant — this catches a future edit that drops a gate from any handler.
     let wrong = find_cap(&caps, "sandbox_lifecycle")?;
-    match register_backend(&mut d, &wrong, "http://127.0.0.1:8080/v1").await? {
-        proto::server_frame::Body::Error(e) => {
-            anyhow::ensure!(
+    for (name, body) in all_pool_frames(&wrong) {
+        let id = d.req_id();
+        match round_trip(&mut d.conn, id, body).await? {
+            proto::server_frame::Body::Error(e) => anyhow::ensure!(
                 e.code == "permission_denied",
-                "got {} {}",
+                "{name}: expected permission_denied, got {} {}",
                 e.code,
                 e.message
-            );
+            ),
+            other => {
+                return Err(anyhow!(
+                    "{name} with a wrong-grant cap should be permission_denied: {other:?}"
+                ));
+            }
         }
-        other => return Err(anyhow!("wrong-grant should be denied: {other:?}")),
     }
 
     // An unknown capability id is not_found (opacity).
