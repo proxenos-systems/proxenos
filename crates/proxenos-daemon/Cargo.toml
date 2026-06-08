@@ -51,6 +51,7 @@ gethostname.workspace = true
 anyhow.workspace = true
 prost.workspace = true
 proxenos-proto.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 time.workspace = true

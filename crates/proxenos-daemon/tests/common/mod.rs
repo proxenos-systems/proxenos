@@ -183,6 +183,19 @@ impl Drop for LiveDaemon {
     }
 }
 
+/// Locate the `proxenos-test-client` binary as a sibling of the `proxd` test
+/// binary in `target/<profile>/`. `cargo test --workspace` (the project gate)
+/// builds every workspace bin before any test runs, so it is present there;
+/// under a narrow `cargo test -p proxenos-daemon` it may be absent, in which
+/// case the CLI e2e self-skips (the AVF/youki-skip idiom). `Cargo` only sets
+/// `CARGO_BIN_EXE_*` for the package's own bins, so the test-client path can't
+/// be an `env!` — it is derived from `proxd`'s.
+pub fn locate_test_client_bin() -> Option<PathBuf> {
+    let proxd = PathBuf::from(env!("CARGO_BIN_EXE_proxd"));
+    let bin = proxd.parent()?.join("proxenos-test-client");
+    bin.exists().then_some(bin)
+}
+
 /// macOS: ad-hoc sign `proxd` with the virtualization entitlement so AVF
 /// `create()` can validate/start a VM. Idempotent (`--force`); the entitlements
 /// plist is located relative to the workspace root.
