@@ -123,24 +123,57 @@ impl PoolStore {
 
     /// Persist a freshly-assembled backend instance (the caller generates the
     /// id and sets `reachability` / `last_probed_at`).
+    ///
+    /// The `endpoint_url` is URL-parsed and normalized here (so the stored
+    /// blob, and every later read, sees the canonical form), and a duplicate
+    /// `(node, endpoint_url)` on the same node is rejected with
+    /// [`PoolError::Conflict`] — the registry's natural key. The
+    /// select-then-insert runs in one `BEGIN IMMEDIATE` transaction so two
+    /// concurrent registers can't both pass the scan.
     pub async fn insert_backend(&self, b: &BackendInstance) -> Result<(), PoolError> {
-        let blob = encode_backend_instance(b)?;
+        let normalized_url = normalize_endpoint_url(&b.endpoint_url)?;
+        // Store the normalized URL so the blob matches the key we dedup on.
+        let mut to_store = b.clone();
+        to_store.endpoint_url = normalized_url.clone();
+        let blob = encode_backend_instance(&to_store)?;
         let now = now_ts()?;
-        sqlx::query(
-            "INSERT INTO backend_instances \
-                (id, node_id, reachability, descriptor_blob, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(b.id.0.to_string())
-        .bind(b.node.as_str())
-        .bind(reachability_str(b.reachability))
-        .bind(blob)
-        .bind(&now)
-        .bind(&now)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| map_unique(e, "backend id"))?;
-        Ok(())
+
+        let mut conn = self.pool.acquire().await?;
+        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let result = async {
+            // Reject a duplicate (node, endpoint_url): scan this node's existing
+            // backends (a handful at v1 scale), decode, compare normalized URLs.
+            let existing: Vec<(Vec<u8>,)> =
+                sqlx::query_as("SELECT descriptor_blob FROM backend_instances WHERE node_id = ?")
+                    .bind(to_store.node.as_str())
+                    .fetch_all(&mut *conn)
+                    .await?;
+            for (eb,) in &existing {
+                if decode_backend_instance(eb)?.endpoint_url == normalized_url {
+                    return Err(PoolError::Conflict(
+                        "backend already registered for this endpoint on this node",
+                    ));
+                }
+            }
+            sqlx::query(
+                "INSERT INTO backend_instances \
+                    (id, node_id, reachability, descriptor_blob, created_at, updated_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(to_store.id.0.to_string())
+            .bind(to_store.node.as_str())
+            .bind(reachability_str(to_store.reachability))
+            .bind(&blob)
+            .bind(&now)
+            .bind(&now)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| map_unique(e, "backend id"))?;
+            Ok(())
+        }
+        .await;
+        finish_txn(&mut conn, result.is_ok()).await?;
+        result
     }
 
     /// Remove a backend instance, cascading its pools (FK `ON DELETE CASCADE`).
@@ -525,4 +558,24 @@ fn now_ts() -> Result<String, PoolError> {
 
 fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, PoolError> {
     Uuid::parse_str(s).map_err(|_| PoolError::InvalidEncoding(ctx))
+}
+
+/// Parse and normalize an operator-supplied endpoint URL into its canonical
+/// serialization (the `(node, endpoint_url)` dedup key). Requires an
+/// `http`/`https` scheme and a host; rejects anything else with
+/// [`PoolError::InvalidDescriptor`]. The `url` crate lowercases the host and
+/// drops a scheme-default port, so `HTTP://Host:80/v1` and `http://host/v1`
+/// normalize equal and collide.
+fn normalize_endpoint_url(raw: &str) -> Result<String, PoolError> {
+    let parsed = url::Url::parse(raw.trim())
+        .map_err(|_| PoolError::InvalidDescriptor("endpoint_url is not a valid URL"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(PoolError::InvalidDescriptor(
+            "endpoint_url must be an http or https URL",
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(PoolError::InvalidDescriptor("endpoint_url has no host"));
+    }
+    Ok(parsed.to_string())
 }

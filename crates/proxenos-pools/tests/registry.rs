@@ -689,3 +689,84 @@ async fn serving_variant_discriminates_pools_through_the_write_path() {
         "both variants are independently routable"
     );
 }
+
+// =============================================================================
+// Register-time hardening (v1.0/1.5): (node, endpoint_url) natural key,
+// URL normalization, model_variant_id trim
+// =============================================================================
+
+#[tokio::test]
+async fn duplicate_endpoint_same_node_conflicts() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    reg.register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    // Same (node, endpoint_url) — the registry's natural key — is rejected:
+    // the first live caller of PoolError::Conflict.
+    let err = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, PoolError::Conflict(_)), "got {err:?}");
+}
+
+#[tokio::test]
+async fn same_endpoint_different_node_is_allowed() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    reg.register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    // Same endpoint URL but a different node is a different key — allowed.
+    reg.register_backend(sample_config("other"), actor)
+        .await
+        .unwrap();
+    assert_eq!(reg.list_backends().await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn endpoint_url_is_normalized_and_collides_case_insensitively() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let mut cfg = sample_config("local");
+    cfg.endpoint_url = "HTTP://LocalHost:80/v1".to_string();
+    let id = reg.register_backend(cfg, actor).await.unwrap();
+    // Stored canonical form: lowercased host, scheme-default port dropped.
+    let stored = reg.get_backend(&id).await.unwrap().unwrap();
+    assert_eq!(stored.endpoint_url, "http://localhost/v1");
+    // A differently-spelled but normalize-equal URL on the same node collides.
+    let mut dup = sample_config("local");
+    dup.endpoint_url = "http://localhost/v1".to_string();
+    let err = reg.register_backend(dup, actor).await.unwrap_err();
+    assert!(matches!(err, PoolError::Conflict(_)), "got {err:?}");
+}
+
+#[tokio::test]
+async fn malformed_endpoint_url_is_rejected() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let mut not_a_url = sample_config("local");
+    not_a_url.endpoint_url = "not a url".to_string();
+    assert!(matches!(
+        reg.register_backend(not_a_url, actor).await.unwrap_err(),
+        PoolError::InvalidDescriptor(_)
+    ));
+    let mut bad_scheme = sample_config("local");
+    bad_scheme.endpoint_url = "ftp://host/v1".to_string();
+    assert!(matches!(
+        reg.register_backend(bad_scheme, actor).await.unwrap_err(),
+        PoolError::InvalidDescriptor(_)
+    ));
+}
+
+#[tokio::test]
+async fn class_override_rejects_blank_model_variant_id() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    assert!(matches!(
+        reg.set_class_override("  ", Some(CapabilityClass::Mid), actor)
+            .await
+            .unwrap_err(),
+        PoolError::InvalidDescriptor(_)
+    ));
+    assert!(matches!(
+        reg.get_class_override("").await.unwrap_err(),
+        PoolError::InvalidDescriptor(_)
+    ));
+}
