@@ -19,6 +19,7 @@ use prost::Message;
 use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
+use proxenos_proto::pools as poolproto;
 use proxenos_proto::sandbox as sbx;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -43,6 +44,8 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Handle(cmd) => handle_dispatch(&mut conn, cmd).await?,
         cli::Command::Sandbox(cmd) => sandbox_dispatch(&mut conn, cmd).await?,
         cli::Command::Network(cmd) => network_dispatch(&mut conn, cmd).await?,
+        cli::Command::Backend(cmd) => backend_dispatch(&mut conn, cmd).await?,
+        cli::Command::Pool(cmd) => pool_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -1019,5 +1022,709 @@ fn network_event_to_json(e: &proto::NetworkEvent) -> Value {
         "bytes_downloaded": e.bytes_downloaded,
         "started_at": e.started_at,
         "ended_at": opt_string(&e.ended_at),
+    })
+}
+
+// =============================================================================
+// Pool-registry dispatch (v1.0/phase-1 milestone 1.6)
+// =============================================================================
+
+/// Discover the calling session's `pool_manage` capability id. Every backend/pool
+/// RPC is `PoolManage`-gated, but owner caps are session-bound: a cap id obtained
+/// in an earlier invocation is rejected here (the engine checks `bound_to_session`
+/// against this fresh session). So each gated command looks up its own session's
+/// cap rather than taking a (cross-invocation-unusable) `--cap` flag.
+async fn pool_manage_cap(conn: &mut Connection) -> anyhow::Result<String> {
+    let frame = proto::ClientFrame {
+        request_id: 69,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    };
+    conn.send(&frame)
+        .await
+        .context("send ListCapabilities (pool_manage discovery)")?;
+    let resp = recv_or_eof(conn, "ListCapabilities").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListCapabilities(r)) => r
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == "pool_manage" && !c.revoked)
+            .map(|c| c.id.clone())
+            .ok_or_else(|| {
+                anyhow!("no pool_manage capability in this session (are you the owner?)")
+            }),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to ListCapabilities: {other:?}"
+        )),
+    }
+}
+
+async fn backend_dispatch(
+    conn: &mut Connection,
+    cmd: &cli::BackendCommand,
+) -> anyhow::Result<Value> {
+    match cmd {
+        cli::BackendCommand::Register {
+            kind,
+            paging_policy,
+            endpoint,
+            memory_ceiling_bytes,
+            concurrency_budget,
+            concurrency_profile,
+            queue_depth,
+            batch_behavior,
+            sovereignty,
+            isolation,
+            management,
+        } => {
+            let config = build_backend_config(
+                *kind,
+                *paging_policy,
+                endpoint,
+                *memory_ceiling_bytes,
+                *concurrency_budget,
+                *concurrency_profile,
+                *queue_depth,
+                *batch_behavior,
+                *sovereignty,
+                *isolation,
+                *management,
+            )?;
+            backend_register(conn, config).await
+        }
+        cli::BackendCommand::Remove { backend_id } => backend_remove(conn, backend_id).await,
+        cli::BackendCommand::List => backend_list(conn).await,
+        cli::BackendCommand::Get { backend_id } => backend_get(conn, backend_id).await,
+    }
+}
+
+async fn pool_dispatch(conn: &mut Connection, cmd: &cli::PoolCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::PoolCommand::List { include_disabled } => pool_list(conn, *include_disabled).await,
+        cli::PoolCommand::Get { pool_id } => pool_get(conn, pool_id).await,
+        cli::PoolCommand::Routable { model, node } => {
+            pool_routable(conn, model.as_deref(), node.as_deref()).await
+        }
+        cli::PoolCommand::Enable { pool_id } => pool_set_enablement(conn, pool_id, true).await,
+        cli::PoolCommand::Disable { pool_id } => pool_set_enablement(conn, pool_id, false).await,
+        cli::PoolCommand::Class(c) => match c {
+            cli::PoolClassCommand::Get { model } => pool_class_get(conn, model).await,
+            cli::PoolClassCommand::Set { model, class } => {
+                pool_class_set(conn, model, Some(*class)).await
+            }
+            cli::PoolClassCommand::Clear { model } => pool_class_set(conn, model, None).await,
+        },
+    }
+}
+
+/// Assemble a `BackendConfigProto` from the register flags, enforcing that
+/// `--queue-depth` is present iff the profile is `queue` (mirrors the oneof).
+#[allow(clippy::too_many_arguments)]
+fn build_backend_config(
+    kind: cli::BackendKindArg,
+    paging_policy: cli::PagingPolicyArg,
+    endpoint: &str,
+    memory_ceiling_bytes: u64,
+    concurrency_budget: u32,
+    concurrency_profile: cli::ConcurrencyProfileArg,
+    queue_depth: Option<u32>,
+    batch_behavior: cli::BatchBehaviorArg,
+    sovereignty: cli::SovereigntyArg,
+    isolation: cli::IsolationArg,
+    management: cli::ManagementArg,
+) -> anyhow::Result<poolproto::BackendConfigProto> {
+    use poolproto::concurrency_profile_proto::Profile;
+    let profile = match concurrency_profile {
+        cli::ConcurrencyProfileArg::Queue => {
+            let depth = queue_depth.ok_or_else(|| {
+                anyhow!("--queue-depth is required when --concurrency-profile=queue")
+            })?;
+            Profile::SerializesWithQueue(poolproto::QueueDepthProto { depth })
+        }
+        other => {
+            if queue_depth.is_some() {
+                return Err(anyhow!(
+                    "--queue-depth is only valid with --concurrency-profile=queue"
+                ));
+            }
+            match other {
+                cli::ConcurrencyProfileArg::ConcurrentOk => {
+                    Profile::ConcurrentOk(poolproto::UnitProto {})
+                }
+                cli::ConcurrencyProfileArg::SerializesStrict => {
+                    Profile::SerializesStrict(poolproto::UnitProto {})
+                }
+                cli::ConcurrencyProfileArg::Queue => unreachable!("handled above"),
+            }
+        }
+    };
+    Ok(poolproto::BackendConfigProto {
+        kind: backend_kind_to_i32(kind),
+        paging_policy: paging_policy_to_i32(paging_policy),
+        endpoint_url: endpoint.to_string(),
+        memory_ceiling_bytes,
+        concurrency_budget,
+        concurrency_profile: Some(poolproto::ConcurrencyProfileProto {
+            profile: Some(profile),
+        }),
+        batch_behavior: batch_behavior_to_i32(batch_behavior),
+        sovereignty_default: sovereignty_to_i32(sovereignty),
+        trust_class_isolation: isolation_to_i32(isolation),
+        backend_management: management_to_i32(management),
+    })
+}
+
+async fn backend_register(
+    conn: &mut Connection,
+    config: poolproto::BackendConfigProto,
+) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 70,
+        body: Some(proto::client_frame::Body::RegisterBackend(
+            proto::RegisterBackendRequest {
+                capability_id,
+                config: Some(config),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RegisterBackend")?;
+    let resp = recv_or_eof(conn, "RegisterBackend").await?;
+    let backend_id = match resp.body {
+        Some(proto::server_frame::Body::RegisterBackend(r)) => r.backend_id,
+        Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
+        other => return Err(anyhow!("unexpected response to RegisterBackend: {other:?}")),
+    };
+    // Follow up with a get so the output shows the daemon-stamped node + the
+    // realized descriptor (the register response carries only the id).
+    match backend_get(conn, &backend_id).await? {
+        Value::Null => Ok(json!({ "backend_id": backend_id })),
+        descriptor => Ok(descriptor),
+    }
+}
+
+async fn backend_remove(conn: &mut Connection, backend_id: &str) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 71,
+        body: Some(proto::client_frame::Body::RemoveBackend(
+            proto::RemoveBackendRequest {
+                capability_id,
+                backend_id: backend_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RemoveBackend")?;
+    let resp = recv_or_eof(conn, "RemoveBackend").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::RemoveBackend(_)) => Ok(json!({ "ok": true })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to RemoveBackend: {other:?}")),
+    }
+}
+
+async fn backend_list(conn: &mut Connection) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 72,
+        body: Some(proto::client_frame::Body::ListBackends(
+            proto::ListBackendsRequest { capability_id },
+        )),
+    };
+    conn.send(&frame).await.context("send ListBackends")?;
+    let resp = recv_or_eof(conn, "ListBackends").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListBackends(r)) => Ok(Value::Array(
+            r.backends
+                .iter()
+                .map(backend_instance_summary_json)
+                .collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to ListBackends: {other:?}")),
+    }
+}
+
+async fn backend_get(conn: &mut Connection, backend_id: &str) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 73,
+        body: Some(proto::client_frame::Body::GetBackend(
+            proto::GetBackendRequest {
+                capability_id,
+                backend_id: backend_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send GetBackend")?;
+    let resp = recv_or_eof(conn, "GetBackend").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetBackend(r)) => Ok(r
+            .backend
+            .as_ref()
+            .map(backend_instance_to_json)
+            .unwrap_or(Value::Null)),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to GetBackend: {other:?}")),
+    }
+}
+
+async fn pool_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 74,
+        body: Some(proto::client_frame::Body::ListPools(
+            proto::ListPoolsRequest {
+                capability_id,
+                include_disabled,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send ListPools")?;
+    let resp = recv_or_eof(conn, "ListPools").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListPools(r)) => Ok(Value::Array(
+            r.pools.iter().map(pool_summary_json).collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to ListPools: {other:?}")),
+    }
+}
+
+async fn pool_get(conn: &mut Connection, pool_id: &str) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 75,
+        body: Some(proto::client_frame::Body::GetPool(proto::GetPoolRequest {
+            capability_id,
+            pool_id: pool_id.to_string(),
+        })),
+    };
+    conn.send(&frame).await.context("send GetPool")?;
+    let resp = recv_or_eof(conn, "GetPool").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetPool(r)) => {
+            Ok(r.pool.as_ref().map(pool_to_json).unwrap_or(Value::Null))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to GetPool: {other:?}")),
+    }
+}
+
+async fn pool_routable(
+    conn: &mut Connection,
+    model: Option<&str>,
+    node: Option<&str>,
+) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 76,
+        body: Some(proto::client_frame::Body::ListRoutablePools(
+            proto::ListRoutablePoolsRequest {
+                capability_id,
+                model_variant_id: model.unwrap_or_default().to_string(),
+                node: node.unwrap_or_default().to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send ListRoutablePools")?;
+    let resp = recv_or_eof(conn, "ListRoutablePools").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListRoutablePools(r)) => Ok(Value::Array(
+            r.pools.iter().map(pool_summary_json).collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to ListRoutablePools: {other:?}"
+        )),
+    }
+}
+
+async fn pool_set_enablement(
+    conn: &mut Connection,
+    pool_id: &str,
+    enabled: bool,
+) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 77,
+        body: Some(proto::client_frame::Body::SetPoolEnablement(
+            proto::SetPoolEnablementRequest {
+                capability_id,
+                pool_id: pool_id.to_string(),
+                enabled,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SetPoolEnablement")?;
+    let resp = recv_or_eof(conn, "SetPoolEnablement").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SetPoolEnablement(_)) => {
+            Ok(json!({ "ok": true, "enabled": enabled }))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to SetPoolEnablement: {other:?}"
+        )),
+    }
+}
+
+async fn pool_class_get(conn: &mut Connection, model: &str) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 78,
+        body: Some(proto::client_frame::Body::GetClassOverride(
+            proto::GetClassOverrideRequest {
+                capability_id,
+                model_variant_id: model.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send GetClassOverride")?;
+    let resp = recv_or_eof(conn, "GetClassOverride").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetClassOverride(r)) => Ok(json!({
+            "model_variant_id": model,
+            "class": if r.present { json!(capability_class_str(r.class)) } else { Value::Null },
+        })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to GetClassOverride: {other:?}"
+        )),
+    }
+}
+
+/// `Some(class)` sets the override (`clear=false`); `None` clears it
+/// (`clear=true` + `UNSPECIFIED`) — the explicit-bool wire encoding from 1.5.
+async fn pool_class_set(
+    conn: &mut Connection,
+    model: &str,
+    class: Option<cli::ClassArg>,
+) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let (clear, class_i32) = match class {
+        Some(c) => (false, class_to_i32(c)),
+        None => (
+            true,
+            poolproto::CapabilityClassProto::CapabilityClassUnspecified as i32,
+        ),
+    };
+    let frame = proto::ClientFrame {
+        request_id: 79,
+        body: Some(proto::client_frame::Body::SetClassOverride(
+            proto::SetClassOverrideRequest {
+                capability_id,
+                model_variant_id: model.to_string(),
+                clear,
+                class: class_i32,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SetClassOverride")?;
+    let resp = recv_or_eof(conn, "SetClassOverride").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SetClassOverride(_)) => Ok(json!({ "ok": true })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to SetClassOverride: {other:?}"
+        )),
+    }
+}
+
+// -----------------------------------------------------------------------------
+// CLI ValueEnum -> proto enum i32 (input). The daemon decodes these into the
+// Rust enum whose append-only discriminant string it stores/audits.
+// -----------------------------------------------------------------------------
+
+fn backend_kind_to_i32(k: cli::BackendKindArg) -> i32 {
+    use poolproto::BackendKindProto as P;
+    (match k {
+        cli::BackendKindArg::Mlx => P::BackendKindMlx,
+        cli::BackendKindArg::Lemonade => P::BackendKindLemonade,
+        cli::BackendKindArg::Vllm => P::BackendKindVllm,
+        cli::BackendKindArg::OpenaiCompatible => P::BackendKindOpenaiCompatible,
+        cli::BackendKindArg::Anthropic => P::BackendKindAnthropic,
+        cli::BackendKindArg::Openai => P::BackendKindOpenai,
+        cli::BackendKindArg::Google => P::BackendKindGoogle,
+    }) as i32
+}
+
+fn paging_policy_to_i32(p: cli::PagingPolicyArg) -> i32 {
+    use poolproto::PagingPolicyProto as P;
+    (match p {
+        cli::PagingPolicyArg::Pinned => P::PagingPolicyPinned,
+        cli::PagingPolicyArg::DemandPaged => P::PagingPolicyDemandPaged,
+        cli::PagingPolicyArg::Fronted => P::PagingPolicyFronted,
+    }) as i32
+}
+
+fn batch_behavior_to_i32(b: cli::BatchBehaviorArg) -> i32 {
+    use poolproto::BatchBehaviorProto as P;
+    (match b {
+        cli::BatchBehaviorArg::RewardsBatch => P::BatchBehaviorRewardsBatch,
+        cli::BatchBehaviorArg::Neutral => P::BatchBehaviorNeutral,
+        cli::BatchBehaviorArg::PenaltyOnBatch => P::BatchBehaviorPenaltyOnBatch,
+    }) as i32
+}
+
+fn sovereignty_to_i32(s: cli::SovereigntyArg) -> i32 {
+    use poolproto::SovereigntyClassProto as P;
+    (match s {
+        cli::SovereigntyArg::Local => P::SovereigntyClassLocal,
+        cli::SovereigntyArg::HostedTrusted => P::SovereigntyClassHostedTrusted,
+        cli::SovereigntyArg::HostedAggregator => P::SovereigntyClassHostedAggregator,
+    }) as i32
+}
+
+fn isolation_to_i32(t: cli::IsolationArg) -> i32 {
+    use poolproto::TrustClassIsolationProto as P;
+    (match t {
+        cli::IsolationArg::Shared => P::TrustClassIsolationShared,
+        cli::IsolationArg::Partitioned => P::TrustClassIsolationPartitioned,
+    }) as i32
+}
+
+fn management_to_i32(m: cli::ManagementArg) -> i32 {
+    use poolproto::BackendManagementProto as P;
+    (match m {
+        cli::ManagementArg::External => P::BackendManagementExternal,
+        cli::ManagementArg::Managed => P::BackendManagementManaged,
+    }) as i32
+}
+
+fn class_to_i32(c: cli::ClassArg) -> i32 {
+    use poolproto::CapabilityClassProto as P;
+    (match c {
+        cli::ClassArg::Small => P::CapabilityClassSmall,
+        cli::ClassArg::Mid => P::CapabilityClassMid,
+        cli::ClassArg::Large => P::CapabilityClassLarge,
+        cli::ClassArg::Frontier => P::CapabilityClassFrontier,
+    }) as i32
+}
+
+// -----------------------------------------------------------------------------
+// proto enum i32 -> discriminant string (output). These match the append-only
+// `*_str` discriminants in `proxenos_pools` so what the CLI prints names the
+// same thing the daemon stored.
+// -----------------------------------------------------------------------------
+
+fn backend_kind_str(i: i32) -> &'static str {
+    use poolproto::BackendKindProto as P;
+    match P::try_from(i).unwrap_or(P::BackendKindUnspecified) {
+        P::BackendKindMlx => "mlx",
+        P::BackendKindLemonade => "lemonade",
+        P::BackendKindVllm => "vllm",
+        P::BackendKindOpenaiCompatible => "openai_compatible",
+        P::BackendKindAnthropic => "anthropic",
+        P::BackendKindOpenai => "openai",
+        P::BackendKindGoogle => "google",
+        P::BackendKindUnspecified => "unspecified",
+    }
+}
+
+fn paging_policy_str(i: i32) -> &'static str {
+    use poolproto::PagingPolicyProto as P;
+    match P::try_from(i).unwrap_or(P::PagingPolicyUnspecified) {
+        P::PagingPolicyPinned => "pinned",
+        P::PagingPolicyDemandPaged => "demand_paged",
+        P::PagingPolicyFronted => "fronted",
+        P::PagingPolicyUnspecified => "unspecified",
+    }
+}
+
+fn reachability_str(i: i32) -> &'static str {
+    use poolproto::ReachabilityProto as P;
+    match P::try_from(i).unwrap_or(P::ReachabilityUnspecified) {
+        P::ReachabilityReachable => "reachable",
+        P::ReachabilityUnreachable => "unreachable",
+        P::ReachabilityUnspecified => "unspecified",
+    }
+}
+
+fn residency_str(i: i32) -> &'static str {
+    use poolproto::ResidencyProto as P;
+    match P::try_from(i).unwrap_or(P::ResidencyUnspecified) {
+        P::ResidencyResident => "resident",
+        P::ResidencyEvictable => "evictable",
+        P::ResidencyPagedOut => "paged_out",
+        P::ResidencyNotServed => "not_served",
+        P::ResidencyUnspecified => "unspecified",
+    }
+}
+
+fn sovereignty_str(i: i32) -> &'static str {
+    use poolproto::SovereigntyClassProto as P;
+    match P::try_from(i).unwrap_or(P::SovereigntyClassUnspecified) {
+        P::SovereigntyClassLocal => "local",
+        P::SovereigntyClassHostedTrusted => "hosted_trusted",
+        P::SovereigntyClassHostedAggregator => "hosted_aggregator",
+        P::SovereigntyClassUnspecified => "unspecified",
+    }
+}
+
+fn isolation_str(i: i32) -> &'static str {
+    use poolproto::TrustClassIsolationProto as P;
+    match P::try_from(i).unwrap_or(P::TrustClassIsolationUnspecified) {
+        P::TrustClassIsolationShared => "shared",
+        P::TrustClassIsolationPartitioned => "partitioned",
+        P::TrustClassIsolationUnspecified => "unspecified",
+    }
+}
+
+fn management_str(i: i32) -> &'static str {
+    use poolproto::BackendManagementProto as P;
+    match P::try_from(i).unwrap_or(P::BackendManagementUnspecified) {
+        P::BackendManagementExternal => "external",
+        P::BackendManagementManaged => "managed",
+        P::BackendManagementUnspecified => "unspecified",
+    }
+}
+
+fn batch_behavior_str(i: i32) -> &'static str {
+    use poolproto::BatchBehaviorProto as P;
+    match P::try_from(i).unwrap_or(P::BatchBehaviorUnspecified) {
+        P::BatchBehaviorRewardsBatch => "rewards_batch",
+        P::BatchBehaviorNeutral => "neutral",
+        P::BatchBehaviorPenaltyOnBatch => "penalty_on_batch",
+        P::BatchBehaviorUnspecified => "unspecified",
+    }
+}
+
+fn capability_class_str(i: i32) -> &'static str {
+    use poolproto::CapabilityClassProto as P;
+    match P::try_from(i).unwrap_or(P::CapabilityClassUnspecified) {
+        P::CapabilityClassSmall => "small",
+        P::CapabilityClassMid => "mid",
+        P::CapabilityClassLarge => "large",
+        P::CapabilityClassFrontier => "frontier",
+        P::CapabilityClassUnspecified => "unspecified",
+    }
+}
+
+fn modality_str(i: i32) -> &'static str {
+    use poolproto::ModalityProto as P;
+    match P::try_from(i).unwrap_or(P::ModalityUnspecified) {
+        P::ModalityText => "text",
+        P::ModalityVision => "vision",
+        P::ModalityAudio => "audio",
+        P::ModalityUnspecified => "unspecified",
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Descriptor -> JSON renderers
+// -----------------------------------------------------------------------------
+
+fn opt_u64_json(v: u64) -> Value {
+    if v == 0 { Value::Null } else { Value::from(v) }
+}
+
+fn opt_u32_json(v: u32) -> Value {
+    if v == 0 { Value::Null } else { Value::from(v) }
+}
+
+fn concurrency_profile_to_json(p: &Option<poolproto::ConcurrencyProfileProto>) -> Value {
+    use poolproto::concurrency_profile_proto::Profile as P;
+    match p.as_ref().and_then(|x| x.profile.as_ref()) {
+        Some(P::ConcurrentOk(_)) => json!("concurrent_ok"),
+        Some(P::SerializesWithQueue(q)) => json!({ "serializes_with_queue": q.depth }),
+        Some(P::SerializesStrict(_)) => json!("serializes_strict"),
+        None => Value::Null,
+    }
+}
+
+fn backend_instance_to_json(b: &poolproto::BackendInstanceProto) -> Value {
+    json!({
+        "id": b.id,
+        "node": b.node,
+        "kind": backend_kind_str(b.kind),
+        "paging_policy": paging_policy_str(b.paging_policy),
+        "endpoint_url": b.endpoint_url,
+        "memory_ceiling_bytes": opt_u64_json(b.memory_ceiling_bytes),
+        "concurrency_budget": b.concurrency_budget,
+        "concurrency_profile": concurrency_profile_to_json(&b.concurrency_profile),
+        "batch_behavior": batch_behavior_str(b.batch_behavior),
+        "sovereignty_default": sovereignty_str(b.sovereignty_default),
+        "trust_class_isolation": isolation_str(b.trust_class_isolation),
+        "backend_management": management_str(b.backend_management),
+        "reachability": reachability_str(b.reachability),
+        "last_probed_at": opt_string(&b.last_probed_at),
+        "backend_version": opt_string(&b.backend_version),
+    })
+}
+
+fn backend_instance_summary_json(b: &poolproto::BackendInstanceProto) -> Value {
+    json!({
+        "id": b.id,
+        "kind": backend_kind_str(b.kind),
+        "paging_policy": paging_policy_str(b.paging_policy),
+        "reachability": reachability_str(b.reachability),
+        "endpoint_url": b.endpoint_url,
+    })
+}
+
+fn pool_to_json(p: &poolproto::PoolProto) -> Value {
+    json!({
+        "id": p.id,
+        "backend_instance": p.backend_instance,
+        "node": p.node,
+        "model_variant_id": p.model_variant_id,
+        "serving_variant": opt_string(&p.serving_variant),
+        "model_facts": p.model_facts.as_ref().map(model_facts_to_json).unwrap_or(Value::Null),
+        "acceleration": p.acceleration.as_ref().map(acceleration_to_json).unwrap_or(Value::Null),
+        "cost_vector": p.cost_vector.as_ref().map(cost_vector_to_json).unwrap_or(Value::Null),
+        "residency": residency_str(p.residency),
+        "effective_throughput": p.effective_throughput.as_ref().map(throughput_to_json).unwrap_or(Value::Null),
+        "enabled": p.enabled,
+        "last_probed_at": opt_string(&p.last_probed_at),
+    })
+}
+
+fn pool_summary_json(p: &poolproto::PoolProto) -> Value {
+    json!({
+        "id": p.id,
+        "model_variant_id": p.model_variant_id,
+        "serving_variant": opt_string(&p.serving_variant),
+        "residency": residency_str(p.residency),
+        "enabled": p.enabled,
+        "backend_instance": p.backend_instance,
+    })
+}
+
+fn model_facts_to_json(m: &poolproto::ModelFactsProto) -> Value {
+    json!({
+        "total_params": opt_u64_json(m.total_params),
+        "active_params": opt_u64_json(m.active_params),
+        "context_window": opt_u32_json(m.context_window),
+        "modality": m.modality.iter().map(|x| modality_str(*x)).collect::<Vec<_>>(),
+        "quantization": opt_string(&m.quantization),
+        "mtp_capable": m.mtp_capable,
+        "family": opt_string(&m.family),
+    })
+}
+
+fn acceleration_to_json(a: &poolproto::AccelerationProto) -> Value {
+    json!({
+        "mtp_active": a.mtp_active,
+        "draft_model": opt_string(&a.draft_model),
+    })
+}
+
+fn cost_vector_to_json(c: &poolproto::CostVectorProto) -> Value {
+    json!({
+        "input_usd_per_mtok": c.input_usd_per_mtok,
+        "output_usd_per_mtok": c.output_usd_per_mtok,
+        "free_tier_quota_tok": opt_u64_json(c.free_tier_quota_tok),
+    })
+}
+
+fn throughput_to_json(t: &poolproto::ThroughputSampleProto) -> Value {
+    json!({
+        "tok_per_s": t.tok_per_s,
+        "measured_at_concurrency": t.measured_at_concurrency,
     })
 }

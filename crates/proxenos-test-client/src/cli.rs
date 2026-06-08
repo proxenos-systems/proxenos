@@ -3,7 +3,7 @@
 
 //! CLI parser for `proxenos-test-client`.
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -60,6 +60,12 @@ pub enum Command {
     /// Network observability (recent egress events).
     #[command(subcommand)]
     Network(NetworkCommand),
+    /// Backend-instance registry operations (register / remove / list / get).
+    #[command(subcommand)]
+    Backend(BackendCommand),
+    /// Pool registry operations (list / get / routable / enable / class).
+    #[command(subcommand)]
+    Pool(PoolCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -291,6 +297,170 @@ pub enum NetworkCommand {
         #[arg(long, default_value = "")]
         after: String,
     },
+}
+
+// =============================================================================
+// Pool-registry dispatch (v1.0/phase-1 milestone 1.6)
+// =============================================================================
+//
+// Every backend/pool RPC is `PoolManage`-gated. None of these commands takes a
+// capability flag: each invocation opens a fresh session whose owner caps are
+// re-minted bound to *that* session, so a cap id from an earlier invocation is
+// unusable here (the engine's binding check rejects it). Instead each gated
+// command auto-discovers its session's `pool_manage` cap at dispatch time. See
+// `main.rs::pool_manage_cap`.
+
+#[derive(Debug, Subcommand)]
+pub enum BackendCommand {
+    /// Register a backend instance. The daemon stamps its pinned node identity
+    /// (there is deliberately no `--node` flag); the output prints the assigned
+    /// id and the full descriptor.
+    Register {
+        /// Backend engine / provider identity.
+        #[arg(long, value_enum)]
+        kind: BackendKindArg,
+        /// How the backend manages its loaded model set.
+        #[arg(long, value_enum)]
+        paging_policy: PagingPolicyArg,
+        /// Backend endpoint URL (e.g. `http://127.0.0.1:8080/v1`).
+        #[arg(long)]
+        endpoint: String,
+        /// Memory ceiling in bytes; 0 = unknown/unbounded.
+        #[arg(long, default_value_t = 0)]
+        memory_ceiling_bytes: u64,
+        /// Max concurrent requests the backend will accept.
+        #[arg(long)]
+        concurrency_budget: u32,
+        /// Concurrency profile. `queue` additionally requires `--queue-depth`.
+        #[arg(long, value_enum)]
+        concurrency_profile: ConcurrencyProfileArg,
+        /// Queue depth — required iff `--concurrency-profile queue`.
+        #[arg(long)]
+        queue_depth: Option<u32>,
+        /// Batch behavior. Default: neutral.
+        #[arg(long, value_enum, default_value = "neutral")]
+        batch_behavior: BatchBehaviorArg,
+        /// Sovereignty class. Default: local.
+        #[arg(long, value_enum, default_value = "local")]
+        sovereignty: SovereigntyArg,
+        /// Trust-class isolation. Default: shared.
+        #[arg(long, value_enum, default_value = "shared")]
+        isolation: IsolationArg,
+        /// Backend management. Default: external.
+        #[arg(long, value_enum, default_value = "external")]
+        management: ManagementArg,
+    },
+    /// Remove a backend instance (cascades to its pools).
+    Remove { backend_id: String },
+    /// List all registered backend instances.
+    List,
+    /// Fetch a single backend instance by id.
+    Get { backend_id: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PoolCommand {
+    /// List pools (probe-derived). Disabled pools are hidden unless asked for.
+    List {
+        /// Include operator-disabled pools in the listing.
+        #[arg(long, default_value_t = false)]
+        include_disabled: bool,
+    },
+    /// Fetch a single pool by id.
+    Get { pool_id: String },
+    /// List routable pools (enabled AND on a reachable backend). The canonical
+    /// routable view.
+    Routable {
+        /// Narrow to one model variant id; omit for all.
+        #[arg(long)]
+        model: Option<String>,
+        /// Narrow to one node; omit for all.
+        #[arg(long)]
+        node: Option<String>,
+    },
+    /// Enable a pool for routing.
+    Enable { pool_id: String },
+    /// Disable a pool (excluded from routable).
+    Disable { pool_id: String },
+    /// Model-class override operations (get / set / clear).
+    #[command(subcommand)]
+    Class(PoolClassCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PoolClassCommand {
+    /// Print the class override for a model variant, or "no override".
+    Get { model: String },
+    /// Set the class override for a model variant.
+    Set {
+        model: String,
+        #[arg(value_enum)]
+        class: ClassArg,
+    },
+    /// Clear the class override for a model variant.
+    Clear { model: String },
+}
+
+/// Backend engine / provider identity. Clap renders these kebab-case; the
+/// `main.rs` mapper translates to the proto enum (whose stored discriminant the
+/// daemon records).
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum BackendKindArg {
+    Mlx,
+    Lemonade,
+    Vllm,
+    OpenaiCompatible,
+    Anthropic,
+    Openai,
+    Google,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum PagingPolicyArg {
+    Pinned,
+    DemandPaged,
+    Fronted,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ClassArg {
+    Small,
+    Mid,
+    Large,
+    Frontier,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SovereigntyArg {
+    Local,
+    HostedTrusted,
+    HostedAggregator,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum IsolationArg {
+    Shared,
+    Partitioned,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ManagementArg {
+    External,
+    Managed,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum BatchBehaviorArg {
+    RewardsBatch,
+    Neutral,
+    PenaltyOnBatch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ConcurrencyProfileArg {
+    ConcurrentOk,
+    SerializesStrict,
+    Queue,
 }
 
 #[cfg(test)]
@@ -567,6 +737,119 @@ mod tests {
                 assert_eq!(wall_time_ms, 30_000);
             }
             other => panic!("expected Sandbox Exec, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_backend_register_defaults() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "backend",
+            "register",
+            "--kind",
+            "mlx",
+            "--paging-policy",
+            "demand-paged",
+            "--endpoint",
+            "http://127.0.0.1:8080/v1",
+            "--concurrency-budget",
+            "4",
+            "--concurrency-profile",
+            "concurrent-ok",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Backend(BackendCommand::Register {
+                kind,
+                paging_policy,
+                endpoint,
+                concurrency_budget,
+                concurrency_profile,
+                queue_depth,
+                batch_behavior,
+                sovereignty,
+                isolation,
+                management,
+                ..
+            }) => {
+                assert!(matches!(kind, BackendKindArg::Mlx));
+                assert!(matches!(paging_policy, PagingPolicyArg::DemandPaged));
+                assert_eq!(endpoint, "http://127.0.0.1:8080/v1");
+                assert_eq!(concurrency_budget, 4);
+                assert!(matches!(
+                    concurrency_profile,
+                    ConcurrencyProfileArg::ConcurrentOk
+                ));
+                assert_eq!(queue_depth, None);
+                // PRD §37 defaults.
+                assert!(matches!(batch_behavior, BatchBehaviorArg::Neutral));
+                assert!(matches!(sovereignty, SovereigntyArg::Local));
+                assert!(matches!(isolation, IsolationArg::Shared));
+                assert!(matches!(management, ManagementArg::External));
+            }
+            other => panic!("expected Backend Register, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn backend_register_rejects_unknown_kind() {
+        let err = Args::try_parse_from([
+            "proxenos-test-client",
+            "backend",
+            "register",
+            "--kind",
+            "frobnicate",
+            "--paging-policy",
+            "pinned",
+            "--endpoint",
+            "http://x/v1",
+            "--concurrency-budget",
+            "1",
+            "--concurrency-profile",
+            "concurrent-ok",
+        ])
+        .unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[test]
+    fn parses_pool_routable_filters() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "pool",
+            "routable",
+            "--model",
+            "llama-3.3",
+            "--node",
+            "thor",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Pool(PoolCommand::Routable { model, node }) => {
+                assert_eq!(model.as_deref(), Some("llama-3.3"));
+                assert_eq!(node.as_deref(), Some("thor"));
+            }
+            other => panic!("expected Pool Routable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_pool_class_set() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "pool",
+            "class",
+            "set",
+            "some-model",
+            "large",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Pool(PoolCommand::Class(PoolClassCommand::Set { model, class })) => {
+                assert_eq!(model, "some-model");
+                assert!(matches!(class, ClassArg::Large));
+            }
+            other => panic!("expected Pool Class Set, got {other:?}"),
         }
     }
 
