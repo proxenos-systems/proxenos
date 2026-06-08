@@ -113,8 +113,10 @@ qualify the track:
 - **We follow [SemVer](https://semver.org/): the version reflects API stability and
   compatibility, not the roadmap generation.** We are **pre-1.0 (`0.x`)** — the public
   surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly what
-  `0.y.z` signals. Within `0.x`: bump **minor** (`0.1.0`, `0.2.0`, …) when a feature set
-  lands, **patch** (`0.0.x`, `0.1.x`) for fixes / docs / housekeeping. `1.0.0` is the
+  `0.y.z` signals. **Within `0.x`, the minor digit tracks the v1.0 phase number:** bump to
+  `0.N.0` when **v1.0/phase-N closes**; patches (`0.N.x`) are fixes / docs / housekeeping
+  during that phase's development. The version is a progress ledger — `0.5.0` means
+  v1.0/phase-5 is done. `1.0.0` is the
   **first stable public release** — the v1.0 product feature-complete and the API
   committed stable (the acceptance gate in `docs/prds/v1.0/README.md`). After `1.0.0`,
   strict SemVer: breaking → major, compatible feature → minor, fix → patch. Applies to
@@ -124,15 +126,22 @@ qualify the track:
   backwards-compatible additions → **`1.1.0`** / **`1.2.0`** (minor); **v2.0** (mesh) is
   the next major generation → **`2.0.0`**. The `vX.Y` name is the roadmap label; the
   SemVer version is what ships.
-- **Progression** (earlier milestones predate this convention — they bumped patch-only
-  per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
-  (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (this doc-census /
-  housekeeping pass). The next **minor** `0.1.0` lands with the first real product
-  feature (the inference backend, `v1.0/phase-2`).
-- `capability_templates.introduced_in_version` records the workspace version at which a
-  template was first defined (Phase 1+2 set carries `"0.0.1"` retroactively; 0.0.2
-  templates `"0.0.2"`; the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage`
-  template `"0.0.4"`; future templates take the then-current version). Forensic-only column — nothing branches on it at runtime.
+- **Progression** (the foundation milestones predate this convention — they bumped
+  patch-only per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
+  (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping).
+  Under the phase-tracked scheme the next **minor** `0.1.0` lands at **v1.0/phase-1 close**
+  (milestone 1.7), then `0.2.0` at v1.0/phase-2, and so on.
+- **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
+  the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
+  stands). The minor catches up as phases close in order: `0.3.0` is the retroactive marker
+  where phase-3's already-present code reconciles. Between `0.1.0` and `0.3.0` the version
+  understates progress by that one already-shipped phase — expected, and self-resolving at
+  `0.3.0`.
+- `capability_templates.introduced_in_version` records the version era a template belongs
+  to (foundation phases 1+2 set carries `"0.0.1"` retroactively; 0.0.2 templates `"0.0.2"`;
+  the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` — its
+  owning v1.0/phase-1's close version; phase-work templates take the **owning phase's close
+  version**). Forensic-only column — nothing branches on it at runtime.
 - Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary;
   the append-only invariant resets there (see invariants.md).
 
