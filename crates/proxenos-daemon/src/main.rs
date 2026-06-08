@@ -11,6 +11,7 @@
 //! timeout), then close the store pool to flush WAL.
 
 mod cli;
+mod node;
 
 use anyhow::Context;
 use clap::Parser;
@@ -48,6 +49,13 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::open(&state_dir)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
+
+    // v1.0/1.5: resolve and pin this daemon's node identity (flag/env ->
+    // pin file -> sanitized hostname -> `local`). Written to
+    // `<state_dir>/node-name`; a later conflicting --node-name fails closed.
+    let node = node::resolve_and_pin_node_name(&state_dir, args.node_name.as_deref())
+        .context("resolve node identity")?;
+    tracing::info!(node = %node, "resolved node identity");
 
     // Phase 4 / milestone 4.3: unpack the bundled base-image rootfs
     // if the embedded archive's hash differs from the on-disk
@@ -367,6 +375,7 @@ async fn main() -> anyhow::Result<()> {
         capabilities,
         broker,
         sandbox_registry,
+        node,
         env!("CARGO_PKG_VERSION"),
     ));
 

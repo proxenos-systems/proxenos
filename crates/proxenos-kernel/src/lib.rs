@@ -26,6 +26,7 @@ use proxenos_capabilities::CapabilityEngine;
 use proxenos_credentials::Broker;
 use proxenos_identity::IdentityStore;
 use proxenos_sandbox::SandboxRegistry;
+use proxenos_types::NodeId;
 use std::sync::Arc;
 
 /// Shared state for every per-connection task.
@@ -56,6 +57,11 @@ pub struct Kernel {
     /// "additive-not-refactor" forward-compat rule the broker already
     /// follows.
     pub sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
+    /// This daemon's pinned node identity (v1.0: typically `local`). The
+    /// pool-management dispatch stamps it into every registered
+    /// `BackendConfig.node` — clients never assert node identity — so the
+    /// registry's `(node, endpoint_url)` natural key is daemon-authoritative.
+    pub node: NodeId,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
 }
@@ -68,6 +74,7 @@ impl Kernel {
         capabilities: Arc<dyn CapabilityEngine>,
         broker: Arc<dyn Broker>,
         sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
+        node: NodeId,
         daemon_version: &'static str,
     ) -> Self {
         Self {
@@ -76,6 +83,7 @@ impl Kernel {
             capabilities,
             broker,
             sandbox_registry,
+            node,
             daemon_version,
         }
     }

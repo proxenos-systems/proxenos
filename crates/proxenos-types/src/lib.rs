@@ -134,13 +134,16 @@ id_type!(PoolId);
 /// Unlike the UUID identifier family above, `NodeId` wraps a [`String`]: a
 /// node identity is an operator-meaningful name (`local`), not a random
 /// UUID, so it intentionally does not use the `id_type!` macro. Its
-/// `FromStr` / [`NodeId::new`] reject the empty string so a blank column
-/// value can never masquerade as a valid node.
+/// `FromStr` / [`NodeId::new`] normalize case and validate the value as a
+/// single DNS label (`[a-z0-9-]`, 1–63 chars, no leading/trailing hyphen),
+/// so a blank or structurally-invalid value can never masquerade as a valid
+/// node and the name is safe to use unescaped in cgroup/systemd scope names,
+/// filesystem paths, and (v2.0) mesh addressing.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 // NOT `transparent`: serde must route the inbound value through
-// `TryFrom<String>` so the empty-string guard holds on the deserialize path (a
-// DB row / wire value in 1.3), not only through `new` / `FromStr`. `into =
-// "String"` keeps the serialized form a bare string.
+// `TryFrom<String>` so the normalize-and-validate guard holds on the
+// deserialize path (a DB row / wire value), not only through `new` /
+// `FromStr`. `into = "String"` keeps the serialized form a bare string.
 #[serde(into = "String", try_from = "String")]
 pub struct NodeId(String);
 
@@ -164,11 +167,28 @@ impl NodeId {
         NodeId("local".to_string())
     }
 
-    /// Construct from a raw node name, rejecting the empty string.
+    /// Construct from a raw node name, normalizing case and validating
+    /// the result as a single DNS label.
+    ///
+    /// Lowercases ASCII (DNS is case-insensitive), then requires: 1–63
+    /// characters, each of `[a-z0-9-]`, with no leading or trailing
+    /// hyphen. `"local"` — the v1.0 default — passes unchanged.
     pub fn new(name: impl Into<String>) -> Result<Self, NodeIdError> {
-        let name = name.into();
+        let name = name.into().to_ascii_lowercase();
         if name.is_empty() {
             return Err(NodeIdError::Empty);
+        }
+        if name.len() > 63 {
+            return Err(NodeIdError::TooLong);
+        }
+        if name.starts_with('-') || name.ends_with('-') {
+            return Err(NodeIdError::HyphenEdge);
+        }
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(NodeIdError::InvalidCharacter);
         }
         Ok(NodeId(name))
     }
@@ -198,13 +218,22 @@ impl FromStr for NodeId {
 pub enum NodeIdError {
     /// The node name was the empty string.
     Empty,
+    /// The node name exceeded the 63-character DNS-label limit.
+    TooLong,
+    /// The node name began or ended with a hyphen.
+    HyphenEdge,
+    /// The node name contained a character outside `[a-z0-9-]`.
+    InvalidCharacter,
 }
 
 impl fmt::Display for NodeIdError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            NodeIdError::Empty => f.write_str("node id cannot be empty"),
-        }
+        f.write_str(match self {
+            NodeIdError::Empty => "node id cannot be empty",
+            NodeIdError::TooLong => "node id exceeds 63 characters",
+            NodeIdError::HyphenEdge => "node id cannot start or end with a hyphen",
+            NodeIdError::InvalidCharacter => "node id must contain only [a-z0-9-]",
+        })
     }
 }
 
@@ -285,6 +314,37 @@ mod tests {
         fn rejects_empty() {
             assert_eq!(NodeId::new(""), Err(NodeIdError::Empty));
             assert!(NodeId::from_str("").is_err());
+        }
+
+        #[test]
+        fn accepts_valid_dns_labels() {
+            assert!(NodeId::new("local").is_ok());
+            assert!(NodeId::new("node-1").is_ok());
+            assert!(NodeId::new("a").is_ok());
+            assert!(NodeId::new("host-name-2").is_ok());
+            assert!(NodeId::new("a".repeat(63)).is_ok()); // 63 = the label max
+        }
+
+        #[test]
+        fn normalizes_case() {
+            assert_eq!(NodeId::new("Node-A").unwrap().as_str(), "node-a");
+            // The serde deserialize path routes through `TryFrom<String>` ->
+            // `new`, so it normalizes identically.
+            assert_eq!(
+                NodeId::try_from("LOCAL".to_string()).unwrap().as_str(),
+                "local"
+            );
+        }
+
+        #[test]
+        fn rejects_invalid_dns_labels() {
+            use NodeIdError::*;
+            assert_eq!(NodeId::new("a".repeat(64)), Err(TooLong));
+            assert_eq!(NodeId::new("-x"), Err(HyphenEdge));
+            assert_eq!(NodeId::new("x-"), Err(HyphenEdge));
+            assert_eq!(NodeId::new("a.b"), Err(InvalidCharacter));
+            assert_eq!(NodeId::new("under_score"), Err(InvalidCharacter));
+            assert_eq!(NodeId::new("two words"), Err(InvalidCharacter));
         }
 
         #[test]

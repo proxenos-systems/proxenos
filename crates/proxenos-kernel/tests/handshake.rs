@@ -60,6 +60,7 @@ impl Harness {
             capabilities,
             broker,
             None, // sandbox_registry: not needed for the handshake test
+            proxenos_types::NodeId::local(),
             "0.0.1-test",
         ));
 

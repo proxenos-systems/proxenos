@@ -37,18 +37,19 @@ proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 proxenos-kernel.workspace = true
 proxenos-sandbox.workspace = true
 proxenos-ipc.workspace = true
+proxenos-types.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 rustix.workspace = true
 uuid.workspace = true
+gethostname.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
 prost.workspace = true
 proxenos-proto.workspace = true
-proxenos-types.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
 time.workspace = true
