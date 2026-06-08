@@ -1728,3 +1728,111 @@ fn throughput_to_json(t: &poolproto::ThroughputSampleProto) -> Value {
         "measured_at_concurrency": t.measured_at_concurrency,
     })
 }
+
+#[cfg(test)]
+mod pool_discriminant_tests {
+    //! The client renders pool enums at the proto layer, so it carries its own
+    //! `*_str(i32)` copy of the append-only discriminant strings rather than
+    //! depending on `proxenos-pools`. Those strings are locked there (with their
+    //! own round-trip tripwires), so the residual risk is a typo in *this* crate's
+    //! copy. These golden tests pin each rendered string and prove the CLI
+    //! `ValueEnum` → proto-i32 → string path is self-consistent, so a register
+    //! flag and the descriptor it reads back name the same thing. Adding a
+    //! `ValueEnum` variant makes the matching arm non-exhaustive → compile error,
+    //! forcing the golden to be updated in lockstep with the input mapper.
+
+    use super::*;
+    use clap::ValueEnum;
+
+    /// Each CLI `ValueEnum` variant round-trips input-map → render to its expected
+    /// append-only discriminant (the string the daemon stores/audits).
+    #[test]
+    fn cli_value_enums_round_trip_to_discriminants() {
+        for v in cli::BackendKindArg::value_variants() {
+            let expected = match v {
+                cli::BackendKindArg::Mlx => "mlx",
+                cli::BackendKindArg::Lemonade => "lemonade",
+                cli::BackendKindArg::Vllm => "vllm",
+                cli::BackendKindArg::OpenaiCompatible => "openai_compatible",
+                cli::BackendKindArg::Anthropic => "anthropic",
+                cli::BackendKindArg::Openai => "openai",
+                cli::BackendKindArg::Google => "google",
+            };
+            assert_eq!(backend_kind_str(backend_kind_to_i32(*v)), expected);
+        }
+        for v in cli::PagingPolicyArg::value_variants() {
+            let expected = match v {
+                cli::PagingPolicyArg::Pinned => "pinned",
+                cli::PagingPolicyArg::DemandPaged => "demand_paged",
+                cli::PagingPolicyArg::Fronted => "fronted",
+            };
+            assert_eq!(paging_policy_str(paging_policy_to_i32(*v)), expected);
+        }
+        for v in cli::ClassArg::value_variants() {
+            let expected = match v {
+                cli::ClassArg::Small => "small",
+                cli::ClassArg::Mid => "mid",
+                cli::ClassArg::Large => "large",
+                cli::ClassArg::Frontier => "frontier",
+            };
+            assert_eq!(capability_class_str(class_to_i32(*v)), expected);
+        }
+        for v in cli::SovereigntyArg::value_variants() {
+            let expected = match v {
+                cli::SovereigntyArg::Local => "local",
+                cli::SovereigntyArg::HostedTrusted => "hosted_trusted",
+                cli::SovereigntyArg::HostedAggregator => "hosted_aggregator",
+            };
+            assert_eq!(sovereignty_str(sovereignty_to_i32(*v)), expected);
+        }
+        for v in cli::IsolationArg::value_variants() {
+            let expected = match v {
+                cli::IsolationArg::Shared => "shared",
+                cli::IsolationArg::Partitioned => "partitioned",
+            };
+            assert_eq!(isolation_str(isolation_to_i32(*v)), expected);
+        }
+        for v in cli::ManagementArg::value_variants() {
+            let expected = match v {
+                cli::ManagementArg::External => "external",
+                cli::ManagementArg::Managed => "managed",
+            };
+            assert_eq!(management_str(management_to_i32(*v)), expected);
+        }
+        for v in cli::BatchBehaviorArg::value_variants() {
+            let expected = match v {
+                cli::BatchBehaviorArg::RewardsBatch => "rewards_batch",
+                cli::BatchBehaviorArg::Neutral => "neutral",
+                cli::BatchBehaviorArg::PenaltyOnBatch => "penalty_on_batch",
+            };
+            assert_eq!(batch_behavior_str(batch_behavior_to_i32(*v)), expected);
+        }
+    }
+
+    /// The probe-written, output-only enums (no CLI input) — pin each proto value
+    /// to its expected discriminant directly.
+    #[test]
+    fn output_only_enums_render_to_discriminants() {
+        use poolproto::ModalityProto as Md;
+        use poolproto::ReachabilityProto as Re;
+        use poolproto::ResidencyProto as Rs;
+
+        assert_eq!(
+            reachability_str(Re::ReachabilityReachable as i32),
+            "reachable"
+        );
+        assert_eq!(
+            reachability_str(Re::ReachabilityUnreachable as i32),
+            "unreachable"
+        );
+
+        assert_eq!(residency_str(Rs::ResidencyResident as i32), "resident");
+        assert_eq!(residency_str(Rs::ResidencyEvictable as i32), "evictable");
+        assert_eq!(residency_str(Rs::ResidencyPagedOut as i32), "paged_out");
+        assert_eq!(residency_str(Rs::ResidencyNotServed as i32), "not_served");
+
+        assert_eq!(modality_str(Md::ModalityText as i32), "text");
+        assert_eq!(modality_str(Md::ModalityVision as i32), "vision");
+        assert_eq!(modality_str(Md::ModalityAudio as i32), "audio");
+    }
+}
