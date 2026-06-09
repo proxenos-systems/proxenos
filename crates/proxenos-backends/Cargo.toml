@@ -17,3 +17,12 @@ reqwest.workspace = true
 thiserror.workspace = true
 # Derive the oMLX server origin from the registered `/v1` endpoint URL.
 url.workspace = true
+# Deserialize the oMLX probe responses (/openapi.json, /v1/models/status). The
+# response structs are allow-unknown (no deny_unknown_fields) so a patch bump
+# that adds a field does not fail the probe.
+serde = { workspace = true }
+
+[dev-dependencies]
+# Parse the committed oMLX 0.4.2 fixtures in the adapter unit tests (the probe
+# path itself reaches serde_json only transitively via reqwest's `json`).
+serde_json = { workspace = true }
