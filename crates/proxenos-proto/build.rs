@@ -34,10 +34,19 @@ fn main() {
     // BackendInstanceProto / PoolProto / CapabilityClassProto). Those types
     // are generated in the base batch above and live at `crate::pools`, so
     // the same `extern_path` treatment as capabilities applies.
+    // ipc.proto also imports `proxenos.recipes.v1.*` (v1.0/4.5: the recipe
+    // management RPCs carry HarnessRecipeProto / MountRoleProto). recipes.proto
+    // is generated in the THIRD pass below and lives at `crate::recipes`, so
+    // it gets the same `extern_path` treatment here — without it, prost would
+    // try to (re)generate the recipes module in this pass and collide with the
+    // third pass. (recipes.proto transitively imports sandbox.proto, which IS
+    // a first-class generated file in this pass, so no sandbox extern_path is
+    // needed for ipc.)
     let dependent_protos = &["../../proto/sandbox.proto", "../../proto/ipc.proto"];
     let mut dep_cfg = prost_build::Config::new();
     dep_cfg.extern_path(".proxenos.capabilities.v1", "crate::capabilities");
     dep_cfg.extern_path(".proxenos.pools.v1", "crate::pools");
+    dep_cfg.extern_path(".proxenos.recipes.v1", "crate::recipes");
     dep_cfg
         .compile_protos(dependent_protos, &["../../proto"])
         .expect("compile dependent protos");

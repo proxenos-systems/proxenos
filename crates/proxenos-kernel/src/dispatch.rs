@@ -12,6 +12,7 @@
 //! always emits `session.closed` via the identity store.
 
 use crate::error_codes;
+use crate::recipe_launch::{RecipeLaunchError, recipe_launch};
 use crate::sandbox_create::{
     CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value, create_sandbox_in_process,
 };
@@ -31,13 +32,15 @@ use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
 use proxenos_pools::codec as pool_codec;
 use proxenos_pools::{CapabilityClass, PoolError, PoolFilter};
 use proxenos_proto::ipc as proto;
+use proxenos_recipes::{LaunchParams, RecipeError, codec as recipe_codec};
 use proxenos_sandbox::{
     NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
 };
 use proxenos_types::{
-    BackendInstanceId, CapabilityId, CredentialId, HandleId, NodeId, PoolId, SandboxId, SessionId,
-    TaskId, UserId,
+    BackendInstanceId, CapabilityId, CredentialId, HandleId, NodeId, PoolId, RecipeId, SandboxId,
+    SessionId, TaskId, UserId,
 };
+use std::path::PathBuf;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -410,17 +413,15 @@ async fn run_dispatch(
             // v1.0/3.1 staged the wire shapes for the network-policy
             // management RPCs here so the client could probe the
             // daemon's surface ahead of their handlers.
-            // `get_network_policy_for_recipe` (tag 60) still waits on the
-            // recipe registry (v1.0/phase-4); its bad_request stub is the
-            // documented placeholder. `list_recent_network_events`
-            // (tag 61) is live as of v1.0/3.8 (the proxy now writes the
+            // `get_network_policy_for_recipe` (tag 60) is live as of
+            // v1.0/4.5: the recipe registry it waited on now exists, so it
+            // resolves a recipe's declared policy (RecipeManage-gated, the
+            // GetRecipe sibling). `list_recent_network_events` (tag 61) is
+            // live as of v1.0/3.8 (the proxy writes the
             // `network_connections` table the handler pages over).
-            Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(_)) => {
-                send_error(
-                    conn,
-                    request_id,
-                    error_codes::BAD_REQUEST,
-                    "get_network_policy_for_recipe is deferred to v1.0/phase-4 (recipe registry)",
+            Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(req)) => {
+                handle_get_network_policy_for_recipe(
+                    kernel, conn, request_id, user.id, session_id, req,
                 )
                 .await?;
             }
@@ -464,6 +465,25 @@ async fn run_dispatch(
             Some(proto::client_frame::Body::SetClassOverride(req)) => {
                 handle_set_class_override(kernel, conn, request_id, user.id, session_id, req)
                     .await?;
+            }
+            // ---- v1.0/phase-4 (harness recipe management + launch) ----
+            // All RecipeManage-gated (reads included; the registry is global
+            // infrastructure, the pool precedent). Grouped after the pool
+            // handlers, mirroring the proto tag order (80-84).
+            Some(proto::client_frame::Body::RegisterRecipe(req)) => {
+                handle_register_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::RemoveRecipe(req)) => {
+                handle_remove_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::ListRecipes(req)) => {
+                handle_list_recipes(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::GetRecipe(req)) => {
+                handle_get_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::LaunchRecipe(req)) => {
+                handle_launch_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
             }
             None => {
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
@@ -1898,10 +1918,26 @@ async fn handle_sandbox_create(
             })
             .await?;
         }
-        Err(CreateRefusal::BadRequest(msg)) => {
+        Err(refusal) => map_create_refusal_to_wire(conn, request_id, refusal).await?,
+    }
+    Ok(())
+}
+
+/// Map a [`CreateRefusal`] from the shared create core onto its wire frame.
+/// Both callers of [`create_sandbox_in_process`] use it: the wire
+/// `handle_sandbox_create` (since v1.0/4.3) and `handle_launch_recipe` (the
+/// second caller, v1.0/4.5) — one copy of the refusal→frame mapping, no
+/// drift. The frames are byte-identical to the pre-extraction handler's.
+async fn map_create_refusal_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    refusal: CreateRefusal,
+) -> Result<(), KernelError> {
+    match refusal {
+        CreateRefusal::BadRequest(msg) => {
             send_error(conn, request_id, error_codes::BAD_REQUEST, msg).await?;
         }
-        Err(CreateRefusal::CapabilityNotFound) => {
+        CreateRefusal::CapabilityNotFound => {
             send_error(
                 conn,
                 request_id,
@@ -1910,10 +1946,8 @@ async fn handle_sandbox_create(
             )
             .await?;
         }
-        Err(CreateRefusal::Capability(e)) => {
-            map_capability_error_to_wire(conn, request_id, e).await?;
-        }
-        Err(CreateRefusal::Unavailable) => {
+        CreateRefusal::Capability(e) => map_capability_error_to_wire(conn, request_id, e).await?,
+        CreateRefusal::Unavailable => {
             send_error(
                 conn,
                 request_id,
@@ -1922,7 +1956,7 @@ async fn handle_sandbox_create(
             )
             .await?;
         }
-        Err(CreateRefusal::Sandbox(e)) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+        CreateRefusal::Sandbox(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
 }
@@ -3019,6 +3053,562 @@ async fn handle_set_class_override(
             .await?;
         }
         Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-4: harness-recipe management + launch handlers
+// =============================================================================
+//
+// Six RPCs over the SqliteRecipeRegistry + recipe_launch, all RecipeManage-
+// gated (reads included: the registry is global infrastructure with no
+// owner-scoped read fallback, the pool-registry precedent). Reads, management,
+// and launch gate through three distinguishable wrappers so a future
+// RecipeLaunch-vs-RecipeManage split (delegated principals that may launch but
+// not manage) is a one-function edit, not a scatter of call-site changes.
+
+/// Authorize a recipe-registry READ (list/get/tag-60). Today requires
+/// `RecipeManage`; splitting reads onto a future `RecipeObserve` grant is a
+/// one-line change here. `Ok(true)` when authorized; `Ok(false)` after an
+/// error frame was already sent.
+async fn gate_recipe_read(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    capability_id: &str,
+    op: &str,
+) -> Result<bool, KernelError> {
+    Ok(check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        capability_id,
+        &CapabilityGrant::RecipeManage,
+        op,
+    )
+    .await?
+    .is_some())
+}
+
+/// Authorize a recipe-registry MANAGE (register/remove). Requires
+/// `RecipeManage`. Kept distinct from [`gate_recipe_read`] /
+/// [`gate_recipe_launch`] for the future grant split.
+async fn gate_recipe_manage(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    capability_id: &str,
+    op: &str,
+) -> Result<bool, KernelError> {
+    Ok(check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        capability_id,
+        &CapabilityGrant::RecipeManage,
+        op,
+    )
+    .await?
+    .is_some())
+}
+
+/// Authorize a recipe LAUNCH. Requires `RecipeManage` in v1; the v2
+/// non-owner-launcher refinement is the distinguishable site that would
+/// move to a narrower `RecipeLaunch` grant.
+async fn gate_recipe_launch(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    capability_id: &str,
+    op: &str,
+) -> Result<bool, KernelError> {
+    Ok(check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        capability_id,
+        &CapabilityGrant::RecipeManage,
+        op,
+    )
+    .await?
+    .is_some())
+}
+
+/// The registry-absent arm (kernel-level tests construct `recipe_registry =
+/// None`; the daemon always has one). Mirrors `pool_unavailable`.
+async fn recipe_unavailable(conn: &mut Connection, request_id: u64) -> Result<(), KernelError> {
+    send_error(
+        conn,
+        request_id,
+        error_codes::UNAVAILABLE,
+        "recipe registry not available",
+    )
+    .await?;
+    Ok(())
+}
+
+fn parse_recipe_id(s: &str) -> Option<RecipeId> {
+    Uuid::parse_str(s).ok().map(RecipeId)
+}
+
+/// Map a [`RecipeError`] to a wire error code. Every current variant is
+/// mapped explicitly; the trailing arm exists only because `RecipeError` is a
+/// foreign `#[non_exhaustive]` enum (it cannot be matched exhaustively from
+/// this crate) and fails safe with a `warn!`, never silently — the
+/// `map_pool_error_to_wire` precedent.
+async fn map_recipe_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: RecipeError,
+) -> Result<(), KernelError> {
+    let (code, message) = match &err {
+        RecipeError::InvalidDescriptor(m)
+        | RecipeError::InvalidEncoding(m)
+        | RecipeError::InvalidLaunchParams(m)
+        | RecipeError::Unsupported(m)
+        | RecipeError::Conflict(m) => (error_codes::BAD_REQUEST, (*m).to_string()),
+        RecipeError::NotFound(m) => (error_codes::NOT_FOUND, format!("{m} not found")),
+        // A bad embedded NetworkPolicy / CredentialOperation in the
+        // descriptor is a malformed request, not a server fault.
+        RecipeError::Policy(_) => (error_codes::BAD_REQUEST, err.to_string()),
+        RecipeError::Decode(_) | RecipeError::Storage(_) => {
+            tracing::warn!(error = %err, "internal recipe registry error");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+        RecipeError::Audit(_) => {
+            // Audit appends AFTER the row commits, so an Audit error means the
+            // change persisted — say so, so an operator doesn't blind-retry.
+            tracing::warn!(error = %err, "recipe registry audit write failed after commit");
+            (
+                error_codes::INTERNAL,
+                "the change persisted but its audit write failed; do not blindly retry".to_string(),
+            )
+        }
+        other => {
+            tracing::warn!(error = %other, "unhandled recipe registry error variant");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+/// Map a [`RecipeLaunchError`] to a wire error code. Delegates to the shared
+/// mappers for the embedded `RecipeError` / `CreateRefusal` / capability /
+/// sandbox errors so the launch path reports identically to the direct RPCs.
+async fn map_recipe_launch_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: RecipeLaunchError,
+) -> Result<(), KernelError> {
+    match err {
+        RecipeLaunchError::RecipeRegistryUnavailable => {
+            recipe_unavailable(conn, request_id).await?;
+        }
+        RecipeLaunchError::SandboxBackendUnavailable => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::UNAVAILABLE,
+                "sandbox backend not available on this host",
+            )
+            .await?;
+        }
+        RecipeLaunchError::RecipeNotFound => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "recipe not found").await?;
+        }
+        // The recipe exists but the operator disabled it: a client-correctable
+        // condition (enable it, or pick another), so bad_request — not the
+        // not_found opacity the per-user sandbox/credential surfaces use
+        // (recipes are global, un-scoped infrastructure).
+        RecipeLaunchError::RecipeDisabled => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "recipe is disabled",
+            )
+            .await?;
+        }
+        RecipeLaunchError::Recipe(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+        RecipeLaunchError::Capability(e) => {
+            map_capability_error_to_wire(conn, request_id, e).await?;
+        }
+        RecipeLaunchError::Create(refusal) => {
+            map_create_refusal_to_wire(conn, request_id, refusal).await?;
+        }
+        RecipeLaunchError::Sandbox(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+        e @ RecipeLaunchError::LifecycleTemplateMissing => {
+            // A server seed/schema fault, not a caller error.
+            tracing::warn!(error = %e, "recipe_launch: owner SandboxLifecycle template missing");
+            send_error(conn, request_id, error_codes::INTERNAL, "internal error").await?;
+        }
+        e @ RecipeLaunchError::SetupCommandFailed { .. } => {
+            // The sandbox WAS created and is still running; the failure is the
+            // recipe's own setup step (e.g. an `npm install`). Report it with
+            // the detail (sandbox id + exit + stderr tail) so the operator can
+            // inspect/destroy it via the caller-held lifecycle capability.
+            tracing::warn!(error = %e, "recipe_launch setup command failed");
+            send_error(conn, request_id, error_codes::INTERNAL, &e.to_string()).await?;
+        }
+        e @ RecipeLaunchError::Audit(_) => {
+            // The launch fully succeeded; only the audit append failed.
+            tracing::warn!(error = %e, "recipe_launch succeeded but its audit append failed");
+            send_error(
+                conn,
+                request_id,
+                error_codes::INTERNAL,
+                "the launch succeeded but its audit write failed; do not blindly retry",
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Tag-60 (v1.0/phase-3, resolved at v1.0/4.5): return the `NetworkPolicy` a
+/// recipe would launch with — a strict subset of `GetRecipe`, so gated
+/// identically on `RecipeManage`. A recipe's policy is the single source for
+/// both this preview and the policy `recipe_launch` issues a capability from.
+async fn handle_get_network_policy_for_recipe(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::GetNetworkPolicyForRecipeRequest,
+) -> Result<(), KernelError> {
+    if !gate_recipe_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "get_network_policy_for_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_recipe_id(&req.recipe_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry.get_recipe(&id).await {
+        Ok(Some(recipe)) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::GetNetworkPolicyForRecipe(
+                    proto::GetNetworkPolicyForRecipeResponse {
+                        policy: Some(proxenos_capabilities::network_policy_to_proto(
+                            &recipe.network_policy,
+                        )),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Ok(None) => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "recipe not found").await?
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_register_recipe(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RegisterRecipeRequest,
+) -> Result<(), KernelError> {
+    if !gate_recipe_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "register_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    let Some(recipe_proto) = req.recipe else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe is required",
+        )
+        .await?;
+        return Ok(());
+    };
+    // Structural decode here; the registry's encode-on-insert runs the full
+    // domain validation (an invalid descriptor surfaces as bad_request).
+    let recipe = match recipe_codec::proto_to_recipe(recipe_proto) {
+        Ok(r) => r,
+        Err(e) => return map_recipe_error_to_wire(conn, request_id, e).await,
+    };
+    match registry.register_recipe(recipe, session_id).await {
+        Ok(id) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::RegisterRecipe(
+                    proto::RegisterRecipeResponse {
+                        recipe_id: id.0.to_string(),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_remove_recipe(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RemoveRecipeRequest,
+) -> Result<(), KernelError> {
+    if !gate_recipe_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "remove_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_recipe_id(&req.recipe_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry.remove_recipe(&id, session_id).await {
+        Ok(()) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::RemoveRecipe(
+                    proto::RemoveRecipeResponse {},
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_list_recipes(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::ListRecipesRequest,
+) -> Result<(), KernelError> {
+    if !gate_recipe_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "list_recipes",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    match registry.list_recipes(req.include_disabled).await {
+        Ok(recipes) => {
+            let recipes = recipes.iter().map(recipe_codec::recipe_to_proto).collect();
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::ListRecipes(
+                    proto::ListRecipesResponse { recipes },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_get_recipe(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::GetRecipeRequest,
+) -> Result<(), KernelError> {
+    if !gate_recipe_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "get_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.recipe_registry.as_ref() else {
+        return recipe_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_recipe_id(&req.recipe_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match registry.get_recipe(&id).await {
+        Ok(Some(recipe)) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::GetRecipe(
+                    proto::GetRecipeResponse {
+                        recipe: Some(recipe_codec::recipe_to_proto(&recipe)),
+                    },
+                )),
+            })
+            .await?;
+        }
+        Ok(None) => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "recipe not found").await?
+        }
+        Err(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_launch_recipe(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::LaunchRecipeRequest,
+) -> Result<(), KernelError> {
+    if !gate_recipe_launch(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "launch_recipe",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(recipe_id) = parse_recipe_id(&req.recipe_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "recipe_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    let mut host_paths = Vec::with_capacity(req.mounts.len());
+    for m in req.mounts {
+        let role = match recipe_codec::proto_to_mount_role(m.role) {
+            Ok(r) => r,
+            Err(e) => return map_recipe_error_to_wire(conn, request_id, e).await,
+        };
+        host_paths.push((role, PathBuf::from(m.host_path)));
+    }
+    let params = LaunchParams { host_paths };
+    // recipe_launch does its own registry-absent / backend-absent fail-fast
+    // (before any capability is minted), so there is no registry guard here.
+    match recipe_launch(kernel, user_id, session_id, recipe_id, params).await {
+        Ok(outcome) => {
+            let setup_report_payload = outcome
+                .setup_report
+                .as_ref()
+                .map(sandbox_codec::encode_execution_report)
+                .unwrap_or_default();
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::LaunchRecipe(
+                    proto::LaunchRecipeResponse {
+                        sandbox_id: outcome.sandbox.id.0.to_string(),
+                        kind: sandbox_codec::kind_str(outcome.sandbox.kind).to_string(),
+                        effective_cpu_millicores: outcome.sandbox.limits.cpu_millicores,
+                        lifecycle_capability_id: outcome.lifecycle_capability_id.0.to_string(),
+                        network_policy_capability_id: outcome
+                            .network_policy_capability_id
+                            .0
+                            .to_string(),
+                        exec_capability_id: outcome.exec_capability_id.0.to_string(),
+                        entrypoint: outcome.entrypoint,
+                        setup_report_payload,
+                    },
+                )),
+            })
+            .await?;
+        }
+        Err(e) => map_recipe_launch_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
 }

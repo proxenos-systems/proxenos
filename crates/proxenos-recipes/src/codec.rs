@@ -48,7 +48,12 @@ pub fn decode_recipe(bytes: &[u8]) -> Result<HarnessRecipe, RecipeError> {
     Ok(r)
 }
 
-fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
+/// Map a [`HarnessRecipe`] to its prost wire message. The 4.5 recipe RPCs
+/// carry `HarnessRecipeProto` typed (the pool precedent), so the kernel
+/// dispatch layer needs this conversion in addition to the byte-blob
+/// [`encode_recipe`]. Does NOT validate (encode/the registry validate at
+/// their boundaries); the mapping is total.
+pub fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
     proto::HarnessRecipeProto {
         id: r.id.0.to_string(),
         name: r.name.clone(),
@@ -83,7 +88,13 @@ fn recipe_to_proto(r: &HarnessRecipe) -> proto::HarnessRecipeProto {
     }
 }
 
-fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, RecipeError> {
+/// Map a prost [`HarnessRecipeProto`](proto::HarnessRecipeProto) to a
+/// [`HarnessRecipe`], rejecting `*_UNSPECIFIED` enums, absent required
+/// sub-messages, and non-UUID id fields. Does NOT run the domain
+/// [`validate`](HarnessRecipe::validate) — the typed RPC path (4.5) hands
+/// the result to the registry, whose `encode_recipe` validates before the
+/// write; the blob path's [`decode_recipe`] re-validates explicitly.
+pub fn proto_to_recipe(p: proto::HarnessRecipeProto) -> Result<HarnessRecipe, RecipeError> {
     let limits = match &p.limits {
         Some(l) => proxenos_sandbox::codec::proto_to_limits(l),
         None => return Err(RecipeError::InvalidEncoding("limits missing")),
@@ -153,7 +164,12 @@ fn mount_role_to_proto(r: MountRole) -> proto::MountRoleProto {
     }
 }
 
-fn proto_to_mount_role(i: i32) -> Result<MountRole, RecipeError> {
+/// Map a wire [`MountRoleProto`](proto::MountRoleProto) discriminant
+/// (`i32`) to a domain [`MountRole`], rejecting `UNSPECIFIED`/unknown. The
+/// 4.5 `LaunchRecipe` RPC carries mount roles on the wire (one host path
+/// per role), so the dispatch layer needs this beyond the embedded
+/// `mount_spec` decode.
+pub fn proto_to_mount_role(i: i32) -> Result<MountRole, RecipeError> {
     use proto::MountRoleProto as P;
     match P::try_from(i) {
         Ok(P::MountRoleProject) => Ok(MountRole::Project),

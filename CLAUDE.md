@@ -52,9 +52,12 @@ guest image gaining `ca-certificates`+`git` (the Linux base already shipped them
 `SandboxCreate` whose policy sets `mitm_enabled=true` is refused at the gate, never silently
 downgraded to plaintext — `docs/future/0013`). **3.10 shipped** — the phase-3 docs pass +
 close-out (the `docs/architecture/network-policy.md` subsystem deep-dive + this doc/invariant
-reconciliation), so **v1.0/phase-3 is substantially complete (3.1–3.10)**; the one open item,
-`get_network_policy_for_recipe` (tag 60), is a **v1.0/phase-4** deliverable by nature (it needs the
-recipe registry) — a documented `bad_request` stub until then, not a phase-3 gap.
+reconciliation). The one item it left open — `get_network_policy_for_recipe` (tag 60), a
+**v1.0/phase-4** deliverable by nature (it needs the recipe registry) — **resolved at v1.0/4.5**
+(the handler now returns a recipe's declared `NetworkPolicy`, `RecipeManage`-gated like its
+`GetRecipe` sibling), so **v1.0/phase-3 is now fully closed (3.1–3.10) and the workspace is
+stamped `0.3.0`** — the early-shipped network-policy reconcile the versioning convention
+anticipated.
 
 **`v1.0/phase-1` (pool registry) closed (1.1–1.7, version `0.1.0`)** — the `proxenos-pools` crate
 + `0004` migration, `SqlitePoolRegistry` (read/write/management surfaces), the `PoolManage`
@@ -79,7 +82,7 @@ no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter
 component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
 no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
 
-Registered audit kinds total **39**; workspace version **0.2.0**.
+Registered audit kinds total **39**; workspace version **0.3.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -153,14 +156,16 @@ qualify the track:
   (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping)
   → `0.1.0` (**v1.0/phase-1 close**, milestone 1.7 — the first **minor** under the
   phase-tracked scheme) → `0.2.0` (**v1.0/phase-2 close**, milestone 2.5 — the oMLX backend
-  adapter). The next minor `0.3.0` is the v1.0/phase-3 reconcile (see the one-time artifact
-  below), and so on.
+  adapter) → `0.3.0` (**v1.0/phase-3 close**, stamped at v1.0/4.5 when tag-60 resolved — the
+  early-shipped network-policy reconcile, see the one-time artifact below). The next minor
+  `0.4.0` lands at v1.0/phase-4 (harness recipes) close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
-  stands). The minor catches up as phases close in order: `0.3.0` is the retroactive marker
-  where phase-3's already-present code reconciles. Between `0.1.0` and `0.3.0` the version
-  understates progress by that one already-shipped phase — expected, and self-resolving at
-  `0.3.0`.
+  stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
+  where phase-3's already-present code reconciled — stamped at v1.0/4.5, the milestone that
+  closed phase-3's last open item (tag-60). Between `0.1.0` and `0.3.0` the version
+  understated progress by that one already-shipped phase — expected, and **resolved at
+  `0.3.0`** as anticipated.
 - `capability_templates.introduced_in_version` records the version era a template belongs
   to (foundation phases 1+2 set carries `"0.0.1"` retroactively; 0.0.2 templates `"0.0.2"`;
   the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` — its

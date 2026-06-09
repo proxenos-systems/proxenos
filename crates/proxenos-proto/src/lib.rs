@@ -12,7 +12,15 @@
 
 /// Wire frames exchanged between client and daemon over the IPC socket.
 /// Generated from `proto/ipc.proto`.
-#[allow(missing_docs)]
+//
+// `large_enum_variant`: the `ClientFrame`/`ServerFrame` `Body` oneofs union
+// every request/response type, so the enum is necessarily as large as its
+// biggest member (since v1.0/4.5, the `HarnessRecipeProto`-carrying recipe
+// RPCs). These are transient wire frames decoded one-per-request — boxing a
+// oneof member to shave a transient stack allocation isn't worth rippling
+// `Box::new`/deref through every construction site; allow it on the generated
+// union, the idiomatic call for a protobuf oneof.
+#[allow(missing_docs, clippy::large_enum_variant)]
 pub mod ipc {
     include!(concat!(env!("OUT_DIR"), "/proxenos.ipc.v1.rs"));
 }
