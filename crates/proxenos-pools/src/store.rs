@@ -207,15 +207,27 @@ impl PoolStore {
         result
     }
 
-    /// Set a backend's advisory reachability. Reads the current value first;
-    /// returns `Some(old)` if it actually changed (the registry emits
-    /// `backend.reachability_changed` only then) and `None` for a no-op write
-    /// (probe confirms still-reachable). `NotFound` if the backend is gone.
-    pub async fn set_backend_reachability(
+    /// Record a backend probe's observations in one transaction: set
+    /// `reachability` (returning `Some(old)` only on an actual transition, so the
+    /// registry emits `backend.reachability_changed` only then), overwrite
+    /// `backend_version` / `memory_ceiling_bytes` when the probe supplied them
+    /// (`None` leaves the stored value — an unreachable probe must not clobber the
+    /// last-known facts), and stamp `last_probed_at = now()`. Unlike a pure
+    /// reachability set this ALWAYS writes — the probe timestamp advances every
+    /// pass. `NotFound` if the backend is gone.
+    pub async fn record_backend_probe(
         &self,
         id: &BackendInstanceId,
-        r: Reachability,
+        reachable: bool,
+        backend_version: Option<String>,
+        observed_ceiling: Option<u64>,
     ) -> Result<Option<Reachability>, PoolError> {
+        let r = if reachable {
+            Reachability::Reachable
+        } else {
+            Reachability::Unreachable
+        };
+        let now = now_ts()?;
         let mut conn = self.pool.acquire().await?;
         sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
         let result = async {
@@ -226,11 +238,16 @@ impl PoolStore {
                     .await?;
             let (blob,) = row.ok_or(PoolError::NotFound("backend"))?;
             let mut backend = decode_backend_instance(&blob)?;
-            if backend.reachability == r {
-                return Ok(None);
-            }
             let old = backend.reachability;
             backend.reachability = r;
+            // Overwrite version / ceiling only when the probe supplied them.
+            if let Some(v) = backend_version {
+                backend.backend_version = Some(v);
+            }
+            if let Some(c) = observed_ceiling {
+                backend.memory_ceiling_bytes = Some(c);
+            }
+            backend.last_probed_at = Some(now.clone());
             let new_blob = encode_backend_instance(&backend)?;
             sqlx::query(
                 "UPDATE backend_instances \
@@ -238,11 +255,11 @@ impl PoolStore {
             )
             .bind(new_blob)
             .bind(reachability_str(r))
-            .bind(now_ts()?)
+            .bind(&now)
             .bind(id.0.to_string())
             .execute(&mut *conn)
             .await?;
-            Ok(Some(old))
+            Ok(if old == r { None } else { Some(old) })
         }
         .await;
         finish_txn(&mut conn, result.is_ok()).await?;
@@ -290,8 +307,9 @@ impl PoolStore {
             match existing {
                 Some((id_str, blob)) => {
                     let prev = decode_pool(&blob)?;
-                    // Preserve id + enabled + last_probed_at; refresh the
-                    // probe-derived fields.
+                    // Preserve id + the operator `enabled` flag; refresh the
+                    // probe-derived fields and stamp a fresh `last_probed_at`
+                    // (the registry owns the probe timestamp).
                     let pool = Pool {
                         id: prev.id,
                         backend_instance: probed.backend_instance,
@@ -304,7 +322,7 @@ impl PoolStore {
                         residency: probed.residency,
                         effective_throughput: probed.effective_throughput,
                         enabled: prev.enabled,
-                        last_probed_at: prev.last_probed_at.clone(),
+                        last_probed_at: Some(now.clone()),
                     };
                     let new_blob = encode_pool(&pool)?;
                     sqlx::query(
@@ -326,9 +344,9 @@ impl PoolStore {
                 }
                 None => {
                     let pid = PoolId(Uuid::new_v4());
-                    // last_probed_at stays None in v1.3 — ProbedPool does not
-                    // carry it; the v1.0/phase-2 probe will thread it through when
-                    // the real probe lands (an additive change).
+                    // The registry stamps `last_probed_at` (the settled phase-2
+                    // decision — oMLX supplies no probe timestamp, and stamping
+                    // here is forgetting-proof for every future adapter).
                     let pool = Pool {
                         id: pid,
                         backend_instance: probed.backend_instance,
@@ -341,7 +359,7 @@ impl PoolStore {
                         residency: probed.residency,
                         effective_throughput: probed.effective_throughput,
                         enabled: true,
-                        last_probed_at: None,
+                        last_probed_at: Some(now.clone()),
                     };
                     let blob = encode_pool(&pool)?;
                     sqlx::query(
@@ -372,20 +390,23 @@ impl PoolStore {
         result
     }
 
-    /// Set a pool's advisory residency (blob + mirror column). No audit.
+    /// Set a pool's advisory residency (blob + mirror column) and stamp
+    /// `last_probed_at = now()`. No audit (advisory state).
     pub async fn set_pool_residency(&self, id: &PoolId, r: Residency) -> Result<(), PoolError> {
+        let now = now_ts()?;
         let mut conn = self.pool.acquire().await?;
         sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
         let result = async {
             let mut pool = decode_pool(&pool_blob(&mut conn, id).await?)?;
             pool.residency = r;
+            pool.last_probed_at = Some(now.clone());
             let new_blob = encode_pool(&pool)?;
             sqlx::query(
                 "UPDATE pools SET descriptor_blob = ?, residency = ?, updated_at = ? WHERE id = ?",
             )
             .bind(new_blob)
             .bind(residency_str(r))
-            .bind(now_ts()?)
+            .bind(&now)
             .bind(id.0.to_string())
             .execute(&mut *conn)
             .await?;
@@ -397,21 +418,24 @@ impl PoolStore {
     }
 
     /// Record a pool's latest effective-throughput sample (blob only — there is
-    /// no throughput mirror column). No audit.
+    /// no throughput mirror column) and stamp `last_probed_at = now()`. No audit
+    /// (advisory state).
     pub async fn record_pool_throughput(
         &self,
         id: &PoolId,
         sample: ThroughputSample,
     ) -> Result<(), PoolError> {
+        let now = now_ts()?;
         let mut conn = self.pool.acquire().await?;
         sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
         let result = async {
             let mut pool = decode_pool(&pool_blob(&mut conn, id).await?)?;
             pool.effective_throughput = Some(sample);
+            pool.last_probed_at = Some(now.clone());
             let new_blob = encode_pool(&pool)?;
             sqlx::query("UPDATE pools SET descriptor_blob = ?, updated_at = ? WHERE id = ?")
                 .bind(new_blob)
-                .bind(now_ts()?)
+                .bind(&now)
                 .bind(id.0.to_string())
                 .execute(&mut *conn)
                 .await?;

@@ -26,7 +26,7 @@ use common::*;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_pools::{
     Acceleration, BackendInstanceId, CostVector, Modality, ModelFacts, PoolId, PoolRegistry,
-    ProbedPool, Reachability, Residency, SqlitePoolRegistry,
+    ProbedPool, Residency, SqlitePoolRegistry,
 };
 use serde_json::Value;
 use std::path::Path;
@@ -112,8 +112,7 @@ async fn seed_routable_pool(state_dir: &Path, backend_id: &str) -> Result<PoolId
     let reg = SqlitePoolRegistry::new(side.clone(), audit);
     let bid = BackendInstanceId::from_str(backend_id)?;
     let pool_id = reg.upsert_pool_from_probe(sample_probe(bid)).await?;
-    reg.set_backend_reachability(&bid, Reachability::Reachable)
-        .await?;
+    reg.record_backend_probe(&bid, true, None, None).await?;
     Ok(pool_id)
 }
 

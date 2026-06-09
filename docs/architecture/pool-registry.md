@@ -102,8 +102,11 @@ downstream phase touches exactly one group:
   `list_routable_pools(filter)`, `get_pool`, `get_backend`, `list_pools(include_disabled)`,
   `list_backends`.
 - **WRITE** (the phase-2 probe drives these) — `upsert_pool_from_probe` (the
-  **only** path that creates a pool), `set_backend_reachability`,
-  `set_pool_residency`, `record_pool_throughput`, `remove_pool`.
+  **only** path that creates a pool), `record_backend_probe` (reachability +
+  observed version/ceiling; v1.0/phase-2 milestone 2.2 extended the original
+  `set_backend_reachability` here), `set_pool_residency`,
+  `record_pool_throughput`, `remove_pool`. Every probe write stamps
+  `last_probed_at = now()` — the registry owns the timestamp.
 - **MANAGEMENT** (the `PoolManage`-gated RPCs back these; the impl records the
   acting `actor: SessionId`) — `register_backend`, `remove_backend`,
   `set_pool_enablement`, `get_class_override`, `set_class_override`.

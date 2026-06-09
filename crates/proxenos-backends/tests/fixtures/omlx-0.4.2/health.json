@@ -1,0 +1,11 @@
+{
+  "status": "healthy",
+  "default_model": "Qwen3.6-35B-A3B-OptiQ-4bit",
+  "engine_pool": {
+    "model_count": 13,
+    "loaded_count": 1,
+    "final_ceiling": 115448725504,
+    "current_model_memory": 24969411908
+  },
+  "mcp": null
+}

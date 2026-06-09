@@ -87,6 +87,12 @@ impl LiveDaemon {
             .arg("--backend")
             .arg("memory")
             .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
+            // Pin the v1.0/phase-2 pool-probe loop far out (1 day). The pool
+            // e2e tests register a backend at a dead endpoint and drive its
+            // reachability by hand via a side registry; a background probe pass
+            // would race those manual writes. The immediate first tick still
+            // fires, but no backend is registered yet, so it is a no-op.
+            .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -159,6 +165,12 @@ impl LiveDaemon {
             .arg("--backend")
             .arg("memory")
             .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
+            // Pin the v1.0/phase-2 pool-probe loop far out (1 day). The pool
+            // e2e tests register a backend at a dead endpoint and drive its
+            // reachability by hand via a side registry; a background probe pass
+            // would race those manual writes. The immediate first tick still
+            // fires, but no backend is registered yet, so it is a no-op.
+            .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()

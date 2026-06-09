@@ -164,6 +164,14 @@ async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
         .len()
 }
 
+/// Parse a `last_probed_at` value as an [`OffsetDateTime`] for ordering
+/// comparisons (lexical compare of RFC 3339 strings is wrong across mixed
+/// fractional-second precision, so always parse).
+fn parse_ts(s: &Option<String>) -> OffsetDateTime {
+    OffsetDateTime::parse(s.as_deref().expect("last_probed_at is Some"), &Rfc3339)
+        .expect("last_probed_at is valid RFC 3339")
+}
+
 // =============================================================================
 // Management round-trips
 // =============================================================================
@@ -252,11 +260,11 @@ async fn reachability_emits_only_on_transition() {
         .unwrap();
 
     // Unreachable -> Reachable: a transition.
-    reg.set_backend_reachability(&backend, Reachability::Reachable)
+    reg.record_backend_probe(&backend, true, None, None)
         .await
         .unwrap();
     // Reachable -> Reachable: a no-op, emits nothing.
-    reg.set_backend_reachability(&backend, Reachability::Reachable)
+    reg.record_backend_probe(&backend, true, None, None)
         .await
         .unwrap();
 
@@ -315,6 +323,157 @@ async fn advisory_writes_are_silent_and_keep_blob_and_column_in_sync() {
 }
 
 // =============================================================================
+// Probe-write observations (v1.0/phase-2 milestone 2.2)
+// =============================================================================
+
+#[tokio::test]
+async fn record_backend_probe_stamps_version_ceiling_and_timestamp() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+
+    // Registration leaves the probe-owned fields unset; the ceiling is the
+    // operator-supplied one.
+    let before = reg.get_backend(&backend).await.unwrap().unwrap();
+    assert_eq!(before.last_probed_at, None);
+    assert_eq!(before.backend_version, None);
+    assert_eq!(before.memory_ceiling_bytes, Some(96 << 30));
+
+    // A reachable probe reports a version and a (larger) observed ceiling.
+    reg.record_backend_probe(&backend, true, Some("0.4.2".to_string()), Some(107 << 30))
+        .await
+        .unwrap();
+
+    let after = reg.get_backend(&backend).await.unwrap().unwrap();
+    assert_eq!(after.reachability, Reachability::Reachable);
+    assert_eq!(after.backend_version.as_deref(), Some("0.4.2"));
+    assert_eq!(
+        after.memory_ceiling_bytes,
+        Some(107 << 30),
+        "the observed ceiling overrides the registered one"
+    );
+    assert!(
+        after.last_probed_at.is_some(),
+        "the probe stamps last_probed_at"
+    );
+}
+
+#[tokio::test]
+async fn unreachable_probe_keeps_last_known_version_and_ceiling() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+
+    // A reachable probe records the facts.
+    reg.record_backend_probe(&backend, true, Some("0.4.2".to_string()), Some(107 << 30))
+        .await
+        .unwrap();
+
+    // A later unreachable probe (None version/ceiling) flips reachability but must
+    // NOT clobber the last-known facts.
+    reg.record_backend_probe(&backend, false, None, None)
+        .await
+        .unwrap();
+
+    let b = reg.get_backend(&backend).await.unwrap().unwrap();
+    assert_eq!(b.reachability, Reachability::Unreachable);
+    assert_eq!(
+        b.backend_version.as_deref(),
+        Some("0.4.2"),
+        "version survives an unreachable probe"
+    );
+    assert_eq!(
+        b.memory_ceiling_bytes,
+        Some(107 << 30),
+        "ceiling survives an unreachable probe"
+    );
+    assert!(
+        b.last_probed_at.is_some(),
+        "the unreachable probe still stamps last_probed_at"
+    );
+}
+
+#[tokio::test]
+async fn probe_writes_restamp_last_probed_at() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(backend, "m", None, Residency::Resident))
+        .await
+        .unwrap();
+    reg.record_backend_probe(&backend, true, None, None)
+        .await
+        .unwrap();
+
+    let pool_t0 = parse_ts(&reg.get_pool(&pid).await.unwrap().unwrap().last_probed_at);
+    let backend_t0 = parse_ts(
+        &reg.get_backend(&backend)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_probed_at,
+    );
+
+    // Cross a wall-clock second so even a second-resolution stamp must differ: a
+    // *re-stamp* yields a strictly later value, while a (regressed) *preserve*
+    // would still equal t0.
+    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+
+    // The upsert UPDATE branch re-stamps (it must not preserve prev.last_probed_at).
+    reg.upsert_pool_from_probe(sample_probe(backend, "m", None, Residency::Evictable))
+        .await
+        .unwrap();
+    assert!(
+        parse_ts(&reg.get_pool(&pid).await.unwrap().unwrap().last_probed_at) > pool_t0,
+        "upsert update re-stamps last_probed_at"
+    );
+
+    reg.set_pool_residency(&pid, Residency::PagedOut)
+        .await
+        .unwrap();
+    assert!(
+        parse_ts(&reg.get_pool(&pid).await.unwrap().unwrap().last_probed_at) > pool_t0,
+        "set_pool_residency re-stamps last_probed_at"
+    );
+
+    reg.record_pool_throughput(
+        &pid,
+        ThroughputSample {
+            tok_per_s: 10.0,
+            measured_at_concurrency: 1,
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        parse_ts(&reg.get_pool(&pid).await.unwrap().unwrap().last_probed_at) > pool_t0,
+        "record_pool_throughput re-stamps last_probed_at"
+    );
+
+    // A no-op reachability probe still advances the backend timestamp.
+    reg.record_backend_probe(&backend, true, None, None)
+        .await
+        .unwrap();
+    assert!(
+        parse_ts(
+            &reg.get_backend(&backend)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_probed_at
+        ) > backend_t0,
+        "record_backend_probe re-stamps last_probed_at even on a no-op reachability write"
+    );
+}
+
+// =============================================================================
 // Read surface
 // =============================================================================
 
@@ -327,7 +486,7 @@ async fn list_routable_filters_disabled_unreachable_and_honors_filter() {
         .register_backend(sample_config("local"), actor)
         .await
         .unwrap();
-    reg.set_backend_reachability(&live, Reachability::Reachable)
+    reg.record_backend_probe(&live, true, None, None)
         .await
         .unwrap();
     let dead = reg
@@ -532,7 +691,7 @@ async fn missing_rows_yield_none_or_not_found() {
 
     // Mutations of a missing row are NotFound.
     assert!(matches!(
-        reg.set_backend_reachability(&no_backend, Reachability::Reachable)
+        reg.record_backend_probe(&no_backend, true, None, None)
             .await,
         Err(PoolError::NotFound(_))
     ));
@@ -610,7 +769,7 @@ async fn audit_chain_stays_valid_and_records_kinds_in_order() {
         .await
         .unwrap();
     reg.set_pool_enablement(&pid, false, actor).await.unwrap();
-    reg.set_backend_reachability(&backend, Reachability::Reachable)
+    reg.record_backend_probe(&backend, true, None, None)
         .await
         .unwrap();
 
@@ -652,7 +811,7 @@ async fn serving_variant_discriminates_pools_through_the_write_path() {
         .register_backend(sample_config("local"), actor)
         .await
         .unwrap();
-    reg.set_backend_reachability(&backend, Reachability::Reachable)
+    reg.record_backend_probe(&backend, true, None, None)
         .await
         .unwrap();
 

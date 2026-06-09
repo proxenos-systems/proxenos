@@ -561,6 +561,51 @@ See also `docs/architecture/sandboxing.md`,
   with phase-6's facts→class default, must never claim high capability from missing
   information — an unclassified model gets the conservative class, never `Frontier` by
   default. The override table never rewrites pool rows; reclassification edits only the table.
+- **A probe never faults a model into memory to measure it.** oMLX is demand-paged: loading
+  a model to benchmark it evicts whatever is resident — the exact cold-load churn the
+  liveness-advisory contract exists to avoid. So `MlxAdapter::probe` (`proxenos-backends`)
+  reads metadata only; `effective_throughput` is populated **solely** from a *prior*,
+  operator-triggered benchmark a backend already exposes, and is otherwise `None` (its first
+  consumer is phase-6 routing). The probe MUST NOT trigger a load or a bench. This is the
+  load-bearing behavioral commitment of the adapter (`phase-2-omlx-adapter.md`); a future
+  adapter that measured by faulting a model in would break the operator's working set.
+  Subsystem treatment: `docs/architecture/omlx-adapter.md`.
+- **A `BackendAdapter` is the only component that talks to a backend's endpoint.** The
+  registry and the daemon make no network calls; all backend I/O is a `BackendAdapter::probe`
+  (`proxenos-backends`), which returns a registry-unaware `ProbeResult` that `reconcile_pools`
+  applies through the phase-1 write surface. This keeps the registry a pure store, confines
+  the outbound HTTP surface to one auditable crate, and is what makes the whole pipeline
+  testable against recorded fixtures (the adapter is the only component that needs a live
+  backend). Adding a network call elsewhere — a registry that phones a backend, a router that
+  probes — is a structural violation.
+- **A pool is created only for a generative model, by an allow-list `{llm, vlm}`.** `map_model`
+  (`proxenos-backends/src/mlx.rs`) yields a pool only for `model_type ∈ {llm, vlm}`; every
+  other oMLX `model_type` — `embedding`, `audio_tts`, `reranker`, the 0.4.2 `markitdown`
+  builtin, and any future type — is skipped. It is an **allow-list, not a deny-list**: a new
+  non-generative type is filtered for free, where a deny-list would wrongly admit it (validated
+  against the real 0.4.2 `markitdown` type). Embedding/rerank/TTS routing needs a `pool_kind`
+  discriminant deferred until it is a committed item; until then they get no pool. The modality
+  mapping (`llm → [Text]`, `vlm → [Text, Vision]`) keys on the same field.
+- **A clean down-probe never churns a backend's pools (down-backend no-churn).** A
+  `reachable: false` probe records the Unreachable transition via `record_backend_probe` and
+  leaves the backend's pools exactly as they were (`reconcile.rs`) — a transient outage MUST
+  NOT wipe pools. Routability (reachable AND enabled) already stops a down backend's pools
+  being served, so removal on a down probe would only force a needless rediscover on recovery.
+  Pool *removal* happens only on a **reachable** probe, for a model that has vanished from the
+  backend's live set (reason `probe_unserved`). An adapter parse-`Err` is treated like a down
+  probe for churn purposes (Unreachable, pools preserved) — see the stamp invariant below.
+- **`last_probed_at` is stamped by the registry, never threaded from the adapter.** Every
+  probe-driven write stamps `last_probed_at = now()` in `proxenos-pools` (the
+  `record_backend_probe` path and `upsert_pool_from_probe`), **including the failure path**:
+  `reconcile_pools` routes both a clean down and an adapter `Err` through
+  `record_backend_probe(id, false, None, None)`, so a down or erroring backend always shows a
+  *fresh* probe time, while the `None` version/ceiling arguments leave the last-known
+  descriptive facts intact. oMLX exposes no probe timestamp of its own (`last_access` is
+  per-model LRU usage), and registry-stamping is forgetting-proof for every future adapter
+  (locked decision 3, `phase-2-design-notes.md`). A known boundary of the `None`-leaves-intact
+  rule (it doubles as "couldn't read" and "read, genuinely absent") is recorded as a phase-5
+  watch-item in `phase-2-design-notes.md`; it is safe in phase-2 because a reachable oMLX
+  always yields `Some(version)` + `Some(ceiling)`.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.

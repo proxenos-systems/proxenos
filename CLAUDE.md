@@ -64,7 +64,22 @@ durable contract the inference pipeline routes over (phase-2 probes populate it;
 phase-5 prices hosted pools); subsystem deep-dive in `docs/architecture/pool-registry.md`. The
 other v1.0 phases are PRD-staged in `docs/prds/v1.0/`.
 
-Registered audit kinds total **36**; workspace version **0.1.0**.
+**`v1.0/phase-2` (oMLX backend adapter) closed (2.1–2.5, version `0.2.0`)** — the
+`proxenos-backends` crate: a `BackendAdapter` trait + `MlxAdapter` that probes a registered oMLX
+backend (`/health` liveness, `/openapi.json` → `.info.version`, `/v1/models/status` per-model
+load state) and maps it onto the phase-1 registry — backend reachability/version/ceiling, one
+pool per generative model with residency + facts. `reconcile_pools` (a pure fn over a registry
+handle + an adapter slice, so the `wiremock` E2E drives it directly) is the daemon's **first
+periodic background task** (`PROXENOS_POOL_PROBE_INTERVAL`, default 30s; the `tokio::interval`'s
+immediate first tick doubles as the startup probe), failure-isolated per backend. The first
+*producer* of pool-registry data (phase-1 defined the contract, phase-6 will route over it). The
+2.2 write-surface extension (`record_backend_probe` replacing `set_backend_reachability`;
+`last_probed_at` stamping) was the only touch to closed phase-1 code — blob-only, no migration,
+no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter is the only
+component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
+no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
+
+Registered audit kinds total **36**; workspace version **0.2.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -137,7 +152,9 @@ qualify the track:
   patch-only per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
   (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping)
   → `0.1.0` (**v1.0/phase-1 close**, milestone 1.7 — the first **minor** under the
-  phase-tracked scheme). The next minor `0.2.0` lands at v1.0/phase-2 close, and so on.
+  phase-tracked scheme) → `0.2.0` (**v1.0/phase-2 close**, milestone 2.5 — the oMLX backend
+  adapter). The next minor `0.3.0` is the v1.0/phase-3 reconcile (see the one-time artifact
+  below), and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor catches up as phases close in order: `0.3.0` is the retroactive marker
@@ -292,6 +309,17 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `endpoint_url` is node-local and never crosses a node boundary (`CrossNodeBackendView`
   structurally omits it); unclassified models route conservatively. Subsystem deep-dive:
   `docs/architecture/pool-registry.md`.
+- oMLX adapter / reconcile (v1.0/phase-2): a probe NEVER faults a model in to measure it
+  (`effective_throughput` reads a prior bench or stays `None`; the probe triggers no load/bench
+  — the load-bearing commitment); a `BackendAdapter` is the ONLY component that talks to a
+  backend endpoint (registry/daemon make no network calls; probe → `ProbeResult` →
+  `reconcile_pools` → write surface); pools are generative-only (`map_model` admits
+  `model_type ∈ {llm,vlm}` via an allow-list — new types skipped, never wrongly admitted);
+  down-backend no-churn (a `reachable:false` probe or an adapter `Err` records Unreachable and
+  leaves pools; removal happens ONLY on a reachable probe for a vanished model, `probe_unserved`);
+  `last_probed_at` is registry-stamped (`now()`) on every probe write incl. the failure path
+  (`record_backend_probe(_, false, None, None)`), never threaded from the adapter, and `None`
+  args keep last-known version/ceiling. Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs

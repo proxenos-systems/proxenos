@@ -1,0 +1,45 @@
+[package]
+name = "proxenos-backends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The registry types the adapter produces (BackendKind, ModelFacts, Residency,
+# …) — also re-exports the id newtypes, so no direct proxenos-types dep.
+proxenos-pools.workspace = true
+async-trait.workspace = true
+# v1.0/phase-2: the async JSON HTTP client for the oMLX probe (loopback-only in
+# v1). See the workspace dep comment for the rustls/default-features rationale.
+reqwest.workspace = true
+thiserror.workspace = true
+# Derive the oMLX server origin from the registered `/v1` endpoint URL.
+url.workspace = true
+# Deserialize the oMLX probe responses (/openapi.json, /v1/models/status). The
+# response structs are allow-unknown (no deny_unknown_fields) so a patch bump
+# that adds a field does not fail the probe.
+serde = { workspace = true }
+# 2.4 reconcile: per-backend probe-failure logging (the loop runs in the
+# background; a down/erroring backend must leave a trace).
+tracing = { workspace = true }
+
+[dev-dependencies]
+# Parse the committed oMLX 0.4.2 fixtures in the adapter unit tests (the probe
+# path itself reaches serde_json only transitively via reqwest's `json`).
+serde_json = { workspace = true }
+# The 2.4 reconcile tests (and the 2.5 wiremock test) drive a real
+# SqlitePoolRegistry over a tempdir Store + audit log, with a seeded FK-valid
+# session for the operator-attributed `backend.registered` event.
+proxenos-store = { workspace = true }
+proxenos-audit = { workspace = true }
+proxenos-types = { workspace = true }
+tokio = { workspace = true }
+tempfile = { workspace = true }
+sqlx = { workspace = true }
+time = { workspace = true }
+uuid = { workspace = true }
+# 2.5: an in-process HTTP mock server for the end-to-end probe → reconcile test
+# (serves the committed 0.4.2 fixtures to the real `MlxAdapter`).
+wiremock = { workspace = true }
