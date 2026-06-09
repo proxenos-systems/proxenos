@@ -14,8 +14,8 @@
 use crate::error::PoolError;
 use crate::types::{
     Acceleration, BackendInstance, BackendKind, BackendManagement, BatchBehavior, CapabilityClass,
-    ConcurrencyProfile, CostVector, ModelFacts, PagingPolicy, Pool, Reachability, Residency,
-    SovereigntyClass, ThroughputSample, TrustClassIsolation,
+    ConcurrencyProfile, CostVector, ModelFacts, PagingPolicy, Pool, Residency, SovereigntyClass,
+    ThroughputSample, TrustClassIsolation,
 };
 use async_trait::async_trait;
 use proxenos_types::{BackendInstanceId, NodeId, PoolId, SessionId};
@@ -118,12 +118,18 @@ pub trait PoolRegistry: Send + Sync {
     /// flag and emits nothing.
     async fn upsert_pool_from_probe(&self, probed: ProbedPool) -> Result<PoolId, PoolError>;
 
-    /// Set a backend's advisory reachability. Emits
-    /// `backend.reachability_changed` only on an actual transition.
-    async fn set_backend_reachability(
+    /// Record a backend probe's observations in one write: advisory reachability
+    /// (emits `backend.reachability_changed` only on an actual transition), the
+    /// observed `backend_version` and `memory_ceiling_bytes` when the probe
+    /// determined them (`None` = leave the last-known value, so an unreachable
+    /// probe never clobbers the facts), and always a fresh `last_probed_at`
+    /// stamp. The registry owns the timestamp — the probe never supplies one.
+    async fn record_backend_probe(
         &self,
         id: &BackendInstanceId,
-        reachability: Reachability,
+        reachable: bool,
+        backend_version: Option<String>,
+        observed_ceiling: Option<u64>,
     ) -> Result<(), PoolError>;
 
     /// Set a pool's advisory residency. Not audited (advisory state).

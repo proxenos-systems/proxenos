@@ -92,20 +92,27 @@ impl PoolRegistry for SqlitePoolRegistry {
         Ok(id)
     }
 
-    async fn set_backend_reachability(
+    async fn record_backend_probe(
         &self,
         id: &BackendInstanceId,
-        reachability: Reachability,
+        reachable: bool,
+        backend_version: Option<String>,
+        observed_ceiling: Option<u64>,
     ) -> Result<(), PoolError> {
+        let to = if reachable {
+            Reachability::Reachable
+        } else {
+            Reachability::Unreachable
+        };
         if let Some(old) = self
             .store
-            .set_backend_reachability(id, reachability)
+            .record_backend_probe(id, reachable, backend_version, observed_ceiling)
             .await?
         {
             let payload = audit_proto::BackendReachabilityChangedPayload {
                 backend_id: id.0.to_string(),
                 from_state: reachability_str(old).to_string(),
-                to_state: reachability_str(reachability).to_string(),
+                to_state: reachability_str(to).to_string(),
             };
             self.audit
                 .append(build_event(payload, None, None, None, None))
