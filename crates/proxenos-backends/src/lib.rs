@@ -21,8 +21,10 @@
 #![deny(missing_docs)]
 
 pub mod mlx;
+pub mod reconcile;
 
 pub use mlx::MlxAdapter;
+pub use reconcile::{ReconcileReport, reconcile_pools};
 
 use async_trait::async_trait;
 use proxenos_pools::{Acceleration, BackendKind, ModelFacts, Residency, ThroughputSample};

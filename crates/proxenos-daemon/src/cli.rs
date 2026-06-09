@@ -54,6 +54,11 @@ pub struct Args {
     /// OS hostname, or `local`.
     #[arg(long, env = "PROXENOS_NODE_NAME")]
     pub node_name: Option<String>,
+
+    /// Seconds between pool-registry probe passes (the v1.0/phase-2 reconcile).
+    /// The first pass runs immediately at startup. `0` is treated as `1`.
+    #[arg(long, env = "PROXENOS_POOL_PROBE_INTERVAL", default_value_t = 30)]
+    pub pool_probe_interval_secs: u64,
 }
 
 #[cfg(test)]
@@ -99,6 +104,15 @@ mod tests {
     fn parse_node_name() {
         let args = Args::try_parse_from(["proxd", "--node-name", "node-7"]).unwrap();
         assert_eq!(args.node_name.as_deref(), Some("node-7"));
+    }
+
+    #[test]
+    fn parse_pool_probe_interval() {
+        let args = Args::try_parse_from(["proxd", "--pool-probe-interval-secs", "5"]).unwrap();
+        assert_eq!(args.pool_probe_interval_secs, 5);
+        // Default.
+        let dflt = Args::try_parse_from(["proxd"]).unwrap();
+        assert_eq!(dflt.pool_probe_interval_secs, 30);
     }
 
     #[test]

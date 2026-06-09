@@ -17,6 +17,7 @@ use anyhow::Context;
 use clap::Parser;
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
+use proxenos_backends::{BackendAdapter, MlxAdapter, reconcile_pools};
 use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
 use proxenos_credentials::{Broker, BrokerImpl};
@@ -370,12 +371,12 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = None;
 
-    // The pool registry is always present (SQLite is always open); the
-    // Option is for kernel-level tests + parity with sandbox_registry.
-    let pool_registry: Option<Arc<dyn PoolRegistry>> = Some(Arc::new(SqlitePoolRegistry::new(
-        store.pool().clone(),
-        audit.clone(),
-    )));
+    // The pool registry is always present (SQLite is always open). Built as a
+    // concrete `Arc<dyn PoolRegistry>` so a clone can drive the periodic probe
+    // task before the original moves into the kernel (the kernel takes an
+    // `Option` for parity with `sandbox_registry` + kernel-level tests).
+    let pool_registry: Arc<dyn PoolRegistry> =
+        Arc::new(SqlitePoolRegistry::new(store.pool().clone(), audit.clone()));
 
     let kernel = Arc::new(Kernel::new(
         identity,
@@ -383,7 +384,7 @@ async fn main() -> anyhow::Result<()> {
         capabilities,
         broker,
         sandbox_registry,
-        pool_registry,
+        Some(pool_registry.clone()),
         node,
         env!("CARGO_PKG_VERSION"),
     ));
@@ -438,6 +439,47 @@ async fn main() -> anyhow::Result<()> {
 
     let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
     let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+
+    // v1.0/phase-2 (2.4): the periodic pool-registry reconcile — the daemon's
+    // first background task (cross-platform; plain HTTP, not a sandbox backend).
+    // A tokio interval's first tick fires immediately, so this doubles as the
+    // startup probe; `reconcile_pools` is failure-isolated per backend, so a
+    // slow/down backend never blocks startup or starves the others.
+    {
+        let registry = pool_registry.clone();
+        let shutdown = shutdown.clone();
+        let interval = Duration::from_secs(args.pool_probe_interval_secs.max(1));
+        // The only backend kind with a v1 adapter is oMLX; dispatch is by kind,
+        // so a slice keeps room for vLLM/Lemonade adapters without a HashMap.
+        let adapters: Vec<Box<dyn BackendAdapter>> = vec![Box::new(
+            MlxAdapter::new().context("init oMLX backend adapter")?,
+        )];
+        tasks.spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            // Don't burst missed ticks after a slow pass — wait `interval`
+            // between passes.
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        match reconcile_pools(&registry, &adapters).await {
+                            Ok(r) => tracing::debug!(
+                                backends = r.backends_probed,
+                                reachable = r.backends_reachable,
+                                upserted = r.pools_upserted,
+                                removed = r.pools_removed,
+                                "pool reconcile pass complete"
+                            ),
+                            Err(e) => tracing::warn!(error = %e, "pool reconcile pass failed"),
+                        }
+                    }
+                }
+            }
+            tracing::debug!("pool probe loop stopped");
+        });
+    }
 
     tracing::info!(
         state_dir = %state_dir.display(),

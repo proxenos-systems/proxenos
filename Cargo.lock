@@ -2331,12 +2331,21 @@ name = "proxenos-backends"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "proxenos-audit",
  "proxenos-pools",
+ "proxenos-store",
+ "proxenos-types",
  "reqwest",
  "serde",
  "serde_json",
+ "sqlx",
+ "tempfile",
  "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -2395,6 +2404,7 @@ dependencies = [
  "gethostname",
  "prost",
  "proxenos-audit",
+ "proxenos-backends",
  "proxenos-capabilities",
  "proxenos-credentials",
  "proxenos-identity",

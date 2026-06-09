@@ -21,8 +21,22 @@ url.workspace = true
 # response structs are allow-unknown (no deny_unknown_fields) so a patch bump
 # that adds a field does not fail the probe.
 serde = { workspace = true }
+# 2.4 reconcile: per-backend probe-failure logging (the loop runs in the
+# background; a down/erroring backend must leave a trace).
+tracing = { workspace = true }
 
 [dev-dependencies]
 # Parse the committed oMLX 0.4.2 fixtures in the adapter unit tests (the probe
 # path itself reaches serde_json only transitively via reqwest's `json`).
 serde_json = { workspace = true }
+# The 2.4 reconcile tests (and the 2.5 wiremock test) drive a real
+# SqlitePoolRegistry over a tempdir Store + audit log, with a seeded FK-valid
+# session for the operator-attributed `backend.registered` event.
+proxenos-store = { workspace = true }
+proxenos-audit = { workspace = true }
+proxenos-types = { workspace = true }
+tokio = { workspace = true }
+tempfile = { workspace = true }
+sqlx = { workspace = true }
+time = { workspace = true }
+uuid = { workspace = true }
