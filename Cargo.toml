@@ -15,12 +15,13 @@ exclude = ["third_party/arcbox-vz"]
 # (v1.0 -> 1.0.0, v1.1 -> 1.1.0, v2.0 -> 2.0.0). Within 0.x the minor
 # tracks the v1.0 phase number (0.N.0 at v1.0/phase-N close). History:
 # 0.0.2 foundation phase 3, 0.0.3 the foundation/v1.0 boundary, 0.0.4 a
-# housekeeping pass; 0.1.0 is v1.0/phase-1 (pool registry) close. The next
-# minor 0.2.0 lands at v1.0/phase-2 close.
+# housekeeping pass; 0.1.0 is v1.0/phase-1 (pool registry) close; 0.2.0 is
+# v1.0/phase-2 (oMLX backend adapter) close. The next minor 0.3.0 lands at
+# v1.0/phase-3 close (the early-shipped network-policy reconcile).
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -65,6 +66,11 @@ url = "2"
 # only to the loopback oMLX endpoint (plain HTTP), so TLS is forward-compat only.
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 proptest = "1"
+# v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
+# integration test stands up a wiremock instance serving the committed 0.4.2
+# fixtures and drives the real `MlxAdapter` + `reconcile_pools` against it over the
+# wire (no live oMLX in CI). MIT/Apache-2.0; test-tree only.
+wiremock = "0.6"
 # proxenos-prover (Integration Brief, Work Item B): high-level bindings
 # for the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature
 # is deliberately NOT enabled — see crates/proxenos-prover/README.md and

@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-2 — oMLX backend adapter
 
-> **Status:** Draft, ready for implementation
+> **Status:** **SHIPPED `0.2.0`** (milestones 2.1–2.5). As-built deep-dive: [`docs/architecture/omlx-adapter.md`](../../architecture/omlx-adapter.md); empirical mapping: [`phase-2-design-notes.md`](phase-2-design-notes.md). This PRD is the spec the implementation matches; deviations resolved during build are recorded in the commit bodies and the design-notes "Boundaries recorded at phase-2 close" section.
 > **Priority:** v1.0 — the first backend adapter; the first *producer* of pool-registry data (phase-1 defined the contract, phase-6 will consume it). Phase-2 close bumps the workspace to **`0.2.0`** (the minor tracks the v1.0 phase number).
 > **Target executor:** Claude Code (Opus 4.8, xhigh; bump to max for milestone 2.2, the write-surface extension to closed code).
 > **Sequencing:** After v1.0/phase-1 (pool registry, closed at `0.1.0`, PR #22). Independent of phase-3 (network policy). Builds directly on the phase-1 write surface and the daemon's reconcile seam. The empirical foundation is [`phase-2-design-notes.md`](phase-2-design-notes.md) (the locked oMLX 0.4.2 mapping).

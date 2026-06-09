@@ -1,6 +1,6 @@
 # Phase-2 design notes — oMLX mapping (locked)
 
-> **Status:** Locked. The empirical foundation for [`phase-2-omlx-adapter.md`](phase-2-omlx-adapter.md). The initial field mapping was drawn at oMLX **0.4.0**; the adapter targets the operator's current **0.4.2**, re-verified by milestone 2.3's fixture capture against the running server. The mapping keys on structural fields (`final_ceiling`, `.models[].loaded/is_loading/pinned`, `model_type`, `config_model_type`, `max_context_window`, `.info.version`) that a patch release does not rename; the realistic delta from a patch bump is additive fields or new `model_type` values, both absorbed by the adapter's allow-unknown-fields rule. If a future version moves a *structural* field, update this doc and the response models together.
+> **Status:** Locked; as-built and reconciled at **`0.2.0`** (v1.0/phase-2 close, milestone 2.5). The empirical foundation for [`phase-2-omlx-adapter.md`](phase-2-omlx-adapter.md); the shipped mapping is in `proxenos-backends/src/mlx.rs` and the subsystem deep-dive is [`docs/architecture/omlx-adapter.md`](../../architecture/omlx-adapter.md). The initial field mapping was drawn at oMLX **0.4.0**; the adapter targets the operator's current **0.4.2**, re-verified by milestone 2.3's fixture capture against the running server. The mapping keys on structural fields (`final_ceiling`, `.models[].loaded/is_loading/pinned`, `model_type`, `config_model_type`, `max_context_window`, `.info.version`) that a patch release does not rename; the realistic delta from a patch bump is additive fields or new `model_type` values, both absorbed by the adapter's allow-unknown-fields rule. If a future version moves a *structural* field, update this doc and the response models together.
 > **Date:** 2026-06-07
 > **Source:** direct inspection of a running oMLX (`jundot/omlx`, Apache-2.0) — `/health`, `/openapi.json`, `/v1/models`, `/v1/models/status`, `/admin/api/*`.
 
@@ -59,3 +59,19 @@
 ## Credentials (deferred)
 
 oMLX runs keyless on loopback in v1 (the operator disables the token). The probe makes unauthenticated GETs. A credential reference on `BackendConfig` and the broker wiring are a **phase-5** addition — no inert field is added in phase-2.
+
+## Boundaries recorded at phase-2 close
+
+Two semantics worth naming explicitly so a later phase doesn't rediscover them. Neither changed any phase-2 code; both are deferred, revisitable decisions.
+
+### `None`-leaves-intact is safe in phase-2 but is a phase-5 boundary
+
+`record_backend_probe(id, reachable, version, ceiling)` treats a `None` `version`/`ceiling` as "leave the last-known value." That `None` does **double duty**: it means both *"couldn't read it"* (the backend was unreachable) and *"read it, and the field is genuinely absent"* (reachable, but the value isn't present). Preserve-on-`None` is exactly right for the first case. For the second it would preserve a **stale value while the backend is reachable** — and reachable descriptive facts *are* consumed downstream — so it would be subtly wrong.
+
+It is safe in phase-2 only because a reachable oMLX **always** yields `Some(version)` (`.info.version`) and `Some(ceiling)` (`final_ceiling`), so for this adapter `None ⟺ unreachable` and the two meanings never diverge. The reconcile reinforces this by only ever passing `None`/`None` on the unreachable path. A future adapter with a *reachable-but-legitimately-absent* field wants one of: **reachable-gated preservation** (preserve only when unreachable; trust the probe verbatim when reachable), or a **tri-state** (`present` / `absent` / `unknown`) so the write surface can distinguish "clear it" from "leave it." This is a **phase-5 watch-item** (the first non-oMLX, possibly-hosted adapter), not a phase-2 change. The same boundary is noted in `invariants.md` alongside the `last_probed_at` rule.
+
+### Why `backend_version` is recorded but not audited
+
+The probe writes `backend_version` to the backend row, but no audit kind fires when it changes — only `backend.reachability_changed` (a routability transition) is audited. The reason is a **category line**, not a noise argument: `backend_version` is a *descriptive fact*, and v1 does not audit descriptive-fact changes; reachability is a *routability transition*, which is the kind of event the audit log exists to capture. (The "it would be noisy" objection doesn't hold up — it dissolves under the same transition-only discipline reachability already uses: audit `Some(old) → Some(new)` only where they differ, skip first-discovery. So noise is not the real reason.)
+
+Recorded as **deferred, revisitable**: if version bumps ever prove forensically valuable, a transition-only `backend.version_changed` kind is a clean, append-only future addition (the audit-kind set is append-only by invariant, so adding it later breaks nothing). The review leans mildly toward eventually adding it. Until there is a consumer, the descriptive-fact category line holds and no kind is minted.
