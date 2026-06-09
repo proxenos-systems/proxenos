@@ -320,3 +320,75 @@ async fn recipe_rpcs_require_recipe_manage() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn seeded_claude_code_recipe_is_present_and_removal_survives_restart() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // The daemon seeds the Claude Code default recipe on first boot.
+    let seeded = list_recipes(&mut d, &cap, true).await?;
+    let claude = seeded
+        .recipes
+        .iter()
+        .find(|r| r.name == "claude-code")
+        .ok_or_else(|| anyhow!("the daemon should seed the claude-code default recipe"))?;
+    anyhow::ensure!(claude.enabled, "the seeded recipe should be enabled");
+    let claude_id = claude.id.clone();
+
+    // tag-60 resolves its policy (a non-empty allow-list: npm + github + oMLX).
+    let policy = {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::GetNetworkPolicyForRecipe(
+                proto::GetNetworkPolicyForRecipeRequest {
+                    recipe_id: claude_id.clone(),
+                    capability_id: cap.clone(),
+                },
+            ),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
+            _ => None,
+        })?
+    };
+    anyhow::ensure!(
+        !policy.allowed_destinations.is_empty(),
+        "the seeded recipe's policy must permit at least the npm registry"
+    );
+
+    // Remove it, then RESTART the daemon: the state-dir sentinel must keep it
+    // gone — a removed default recipe is NOT re-seeded (operator-removable).
+    {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::RemoveRecipe(proto::RemoveRecipeRequest {
+                capability_id: cap.clone(),
+                recipe_id: claude_id.clone(),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::RemoveRecipe(_) => Some(()),
+            _ => None,
+        })?;
+    }
+    d.restart().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+    let after = list_recipes(&mut d, &cap, true).await?;
+    anyhow::ensure!(
+        !after.recipes.iter().any(|r| r.id == claude_id),
+        "a removed default recipe must NOT be re-seeded on restart (the sentinel respects removal)"
+    );
+    Ok(())
+}

@@ -2707,6 +2707,7 @@ dependencies = [
  "prost",
  "proxenos-ipc",
  "proxenos-proto",
+ "proxenos-recipes",
  "proxenos-store",
  "rpassword",
  "serde",

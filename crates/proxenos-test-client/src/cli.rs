@@ -66,6 +66,9 @@ pub enum Command {
     /// Pool registry operations (list / get / routable / enable / class).
     #[command(subcommand)]
     Pool(PoolCommand),
+    /// Harness-recipe operations (register / remove / list / get / policy / launch).
+    #[command(subcommand)]
+    Recipe(RecipeCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -399,6 +402,50 @@ pub enum PoolClassCommand {
     },
     /// Clear the class override for a model variant.
     Clear { model: String },
+}
+
+// =============================================================================
+// Harness-recipe dispatch (v1.0/phase-4 milestone 4.6)
+// =============================================================================
+//
+// Every recipe RPC is `RecipeManage`-gated. Like the pool commands, none takes
+// a capability flag: each invocation opens a fresh session and auto-discovers
+// that session's `recipe_manage` cap at dispatch time (`main.rs::recipe_manage_cap`).
+
+#[derive(Debug, Subcommand)]
+pub enum RecipeCommand {
+    /// Register the built-in Claude Code default recipe (optionally renamed).
+    /// The daemon assigns a fresh server-side id and prints the descriptor.
+    Register {
+        /// Name to register the recipe under (must be unique among enabled).
+        #[arg(long, default_value = "claude-code")]
+        name: String,
+    },
+    /// Remove a recipe by id.
+    Remove { recipe_id: String },
+    /// List recipes. Disabled recipes are hidden unless asked for.
+    List {
+        /// Include operator-disabled recipes in the listing.
+        #[arg(long, default_value_t = false)]
+        include_disabled: bool,
+    },
+    /// Fetch a single recipe by id.
+    Get { recipe_id: String },
+    /// Show the `NetworkPolicy` a recipe would launch with (tag-60).
+    Policy { recipe_id: String },
+    /// Launch a sandbox from a recipe. `--project` supplies the project mount's
+    /// host path; `--work` supplies the work mount's host path (required iff the
+    /// recipe declares a `work` mount — the seeded Claude Code recipe does).
+    Launch {
+        /// The recipe id to launch.
+        recipe_id: String,
+        /// Host path bound at the recipe's `project` mount role.
+        #[arg(long)]
+        project: String,
+        /// Host path bound at the recipe's `work` mount role, if it has one.
+        #[arg(long)]
+        work: Option<String>,
+    },
 }
 
 /// Backend engine / provider identity. Clap renders these kebab-case; the

@@ -18,8 +18,10 @@ use clap::Parser;
 use prost::Message;
 use proxenos_ipc::Connection;
 use proxenos_proto::audit as audit_proto;
+use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::pools as poolproto;
+use proxenos_proto::recipes as recipesproto;
 use proxenos_proto::sandbox as sbx;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -46,6 +48,7 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Network(cmd) => network_dispatch(&mut conn, cmd).await?,
         cli::Command::Backend(cmd) => backend_dispatch(&mut conn, cmd).await?,
         cli::Command::Pool(cmd) => pool_dispatch(&mut conn, cmd).await?,
+        cli::Command::Recipe(cmd) => recipe_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -1727,6 +1730,320 @@ fn throughput_to_json(t: &poolproto::ThroughputSampleProto) -> Value {
         "tok_per_s": t.tok_per_s,
         "measured_at_concurrency": t.measured_at_concurrency,
     })
+}
+
+// =============================================================================
+// Harness-recipe dispatch (v1.0/phase-4 milestone 4.6)
+// =============================================================================
+//
+// Every recipe RPC is `RecipeManage`-gated. Like the pool commands, each
+// invocation auto-discovers this session's `recipe_manage` cap at dispatch
+// time (a cap id from an earlier invocation is bound to that session and would
+// be rejected here). `recipe register` builds the built-in Claude Code default
+// descriptor client-side; the daemon assigns the server id.
+
+async fn recipe_manage_cap(conn: &mut Connection) -> anyhow::Result<String> {
+    let frame = proto::ClientFrame {
+        request_id: 79,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    };
+    conn.send(&frame)
+        .await
+        .context("send ListCapabilities (recipe_manage discovery)")?;
+    let resp = recv_or_eof(conn, "ListCapabilities").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListCapabilities(r)) => r
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == "recipe_manage" && !c.revoked)
+            .map(|c| c.id.clone())
+            .ok_or_else(|| {
+                anyhow!("no recipe_manage capability in this session (are you the owner?)")
+            }),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to ListCapabilities: {other:?}"
+        )),
+    }
+}
+
+async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::RecipeCommand::Register { name } => recipe_register(conn, name).await,
+        cli::RecipeCommand::Remove { recipe_id } => recipe_remove(conn, recipe_id).await,
+        cli::RecipeCommand::List { include_disabled } => recipe_list(conn, *include_disabled).await,
+        cli::RecipeCommand::Get { recipe_id } => recipe_get(conn, recipe_id).await,
+        cli::RecipeCommand::Policy { recipe_id } => recipe_policy(conn, recipe_id).await,
+        cli::RecipeCommand::Launch {
+            recipe_id,
+            project,
+            work,
+        } => recipe_launch(conn, recipe_id, project, work.as_deref()).await,
+    }
+}
+
+async fn recipe_register(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    // The built-in Claude Code default descriptor, optionally renamed. The
+    // daemon ignores the descriptor's id and assigns a server-side one.
+    let mut recipe = proxenos_recipes::claude_code_recipe();
+    recipe.name = name.to_string();
+    let recipe = proxenos_recipes::codec::recipe_to_proto(&recipe);
+    let frame = proto::ClientFrame {
+        request_id: 80,
+        body: Some(proto::client_frame::Body::RegisterRecipe(
+            proto::RegisterRecipeRequest {
+                capability_id,
+                recipe: Some(recipe),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RegisterRecipe")?;
+    let resp = recv_or_eof(conn, "RegisterRecipe").await?;
+    let recipe_id = match resp.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
+        other => return Err(anyhow!("unexpected response to RegisterRecipe: {other:?}")),
+    };
+    // Follow up with a get so the output shows the realized descriptor under
+    // its server-assigned id (the register response carries only the id).
+    match recipe_get(conn, &recipe_id).await? {
+        Value::Null => Ok(json!({ "recipe_id": recipe_id })),
+        descriptor => Ok(descriptor),
+    }
+}
+
+async fn recipe_remove(conn: &mut Connection, recipe_id: &str) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 81,
+        body: Some(proto::client_frame::Body::RemoveRecipe(
+            proto::RemoveRecipeRequest {
+                capability_id,
+                recipe_id: recipe_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RemoveRecipe")?;
+    let resp = recv_or_eof(conn, "RemoveRecipe").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::RemoveRecipe(_)) => Ok(json!({ "ok": true })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to RemoveRecipe: {other:?}")),
+    }
+}
+
+async fn recipe_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 82,
+        body: Some(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id,
+                include_disabled,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send ListRecipes")?;
+    let resp = recv_or_eof(conn, "ListRecipes").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListRecipes(r)) => Ok(Value::Array(
+            r.recipes.iter().map(recipe_summary_json).collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to ListRecipes: {other:?}")),
+    }
+}
+
+async fn recipe_get(conn: &mut Connection, recipe_id: &str) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 83,
+        body: Some(proto::client_frame::Body::GetRecipe(
+            proto::GetRecipeRequest {
+                capability_id,
+                recipe_id: recipe_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send GetRecipe")?;
+    let resp = recv_or_eof(conn, "GetRecipe").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetRecipe(r)) => Ok(r
+            .recipe
+            .as_ref()
+            .map(recipe_summary_json)
+            .unwrap_or(Value::Null)),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to GetRecipe: {other:?}")),
+    }
+}
+
+async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 60,
+        body: Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(
+            proto::GetNetworkPolicyForRecipeRequest {
+                recipe_id: recipe_id.to_string(),
+                capability_id,
+            },
+        )),
+    };
+    conn.send(&frame)
+        .await
+        .context("send GetNetworkPolicyForRecipe")?;
+    let resp = recv_or_eof(conn, "GetNetworkPolicyForRecipe").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetNetworkPolicyForRecipe(r)) => Ok(r
+            .policy
+            .as_ref()
+            .map(network_policy_json)
+            .unwrap_or(Value::Null)),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to GetNetworkPolicyForRecipe: {other:?}"
+        )),
+    }
+}
+
+async fn recipe_launch(
+    conn: &mut Connection,
+    recipe_id: &str,
+    project: &str,
+    work: Option<&str>,
+) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    let mut mounts = vec![proto::RecipeLaunchMount {
+        role: recipesproto::MountRoleProto::MountRoleProject as i32,
+        host_path: project.to_string(),
+    }];
+    if let Some(w) = work {
+        mounts.push(proto::RecipeLaunchMount {
+            role: recipesproto::MountRoleProto::MountRoleWork as i32,
+            host_path: w.to_string(),
+        });
+    }
+    let frame = proto::ClientFrame {
+        request_id: 84,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id,
+                recipe_id: recipe_id.to_string(),
+                mounts,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send LaunchRecipe")?;
+    let resp = recv_or_eof(conn, "LaunchRecipe").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::LaunchRecipe(r)) => {
+            let setup_report = if r.setup_report_payload.is_empty() {
+                Value::Null
+            } else {
+                let report = sbx::ExecutionReportProto::decode(r.setup_report_payload.as_slice())
+                    .context("decode setup-command ExecutionReport")?;
+                execution_report_to_json(&report)
+            };
+            Ok(json!({
+                "sandbox_id": r.sandbox_id,
+                "kind": r.kind,
+                "effective_cpu_millicores": r.effective_cpu_millicores,
+                "lifecycle_capability_id": r.lifecycle_capability_id,
+                "network_policy_capability_id": r.network_policy_capability_id,
+                "exec_capability_id": r.exec_capability_id,
+                "entrypoint": r.entrypoint,
+                "setup_report": setup_report,
+            }))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to LaunchRecipe: {other:?}")),
+    }
+}
+
+fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
+    let endpoint = r.endpoint_config.as_ref().map(|e| {
+        json!({
+            "base_url": e.base_url,
+            "api_flavor": recipe_api_flavor_str(e.api_flavor),
+            "model_override": if e.model_override.is_empty() {
+                Value::Null
+            } else {
+                Value::from(e.model_override.clone())
+            },
+        })
+    });
+    json!({
+        "id": r.id,
+        "name": r.name,
+        "recipe_version": r.recipe_version,
+        "enabled": r.enabled,
+        "lifetime": recipe_lifetime_str(r.lifetime),
+        "entrypoint": r.entrypoint,
+        "setup_command": r.setup_command.as_ref().map(|s| Value::from(s.argv.clone())),
+        "mounts": r
+            .mount_spec
+            .iter()
+            .map(|m| {
+                json!({
+                    "role": recipe_mount_role_str(m.role),
+                    "guest_path": m.guest_path,
+                    "read_write": m.read_write,
+                })
+            })
+            .collect::<Vec<_>>(),
+        "endpoint": endpoint,
+        "network_policy": r.network_policy.as_ref().map(network_policy_json),
+    })
+}
+
+fn network_policy_json(p: &cap_proto::NetworkPolicyProto) -> Value {
+    use cap_proto::allowed_destination_proto::HostPattern;
+    let destinations = p
+        .allowed_destinations
+        .iter()
+        .map(|d| {
+            let host = match &d.host_pattern {
+                Some(HostPattern::Exact(h)) => h.clone(),
+                Some(HostPattern::SubdomainGlob(h)) => format!("*.{h}"),
+                None => String::new(),
+            };
+            json!({ "host": host, "ports": d.ports })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "allowed_destinations": destinations,
+        "allow_http": p.allow_http,
+        "mitm_enabled": p.mitm_enabled,
+    })
+}
+
+fn recipe_lifetime_str(v: i32) -> &'static str {
+    match recipesproto::LifetimeProto::try_from(v) {
+        Ok(recipesproto::LifetimeProto::LifetimeSession) => "session",
+        Ok(recipesproto::LifetimeProto::LifetimeOneShot) => "one_shot",
+        _ => "unspecified",
+    }
+}
+
+fn recipe_api_flavor_str(v: i32) -> &'static str {
+    match recipesproto::ApiFlavorProto::try_from(v) {
+        Ok(recipesproto::ApiFlavorProto::ApiFlavorAnthropic) => "anthropic",
+        Ok(recipesproto::ApiFlavorProto::ApiFlavorOpenaiCompatible) => "openai_compatible",
+        _ => "unspecified",
+    }
+}
+
+fn recipe_mount_role_str(v: i32) -> &'static str {
+    match recipesproto::MountRoleProto::try_from(v) {
+        Ok(recipesproto::MountRoleProto::MountRoleProject) => "project",
+        Ok(recipesproto::MountRoleProto::MountRoleWork) => "work",
+        _ => "unspecified",
+    }
 }
 
 #[cfg(test)]

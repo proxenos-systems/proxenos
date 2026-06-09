@@ -41,6 +41,32 @@ impl SqliteRecipeRegistry {
             audit,
         }
     }
+
+    /// Insert the v1.0 default recipes ([`claude_code_recipe`]) if absent,
+    /// returning the number inserted (v1.0/phase-4 milestone 4.6).
+    ///
+    /// **Silent** — no `recipe.registered` audit (the capability-template-seed
+    /// precedent: a startup system action, not an operator request, and there
+    /// is no acting session to attribute). Self-idempotent: a name conflict
+    /// (the recipe already exists) is treated as already-seeded, not an error.
+    /// The **daemon** gates this on a state-dir sentinel so that an operator
+    /// who deletes a default recipe does NOT get it back on the next restart;
+    /// this method only guarantees it never duplicates within a single seed.
+    ///
+    /// [`claude_code_recipe`]: crate::claude_code_recipe
+    pub async fn seed_default_recipes(&self) -> Result<u32, RecipeError> {
+        let mut inserted = 0;
+        for recipe in [crate::claude_code_recipe()] {
+            match self.store.insert_recipe(&recipe).await {
+                Ok(()) => inserted += 1,
+                // Already present (an enabled recipe of that name exists) —
+                // idempotent, not an error.
+                Err(RecipeError::Conflict(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(inserted)
+    }
 }
 
 #[async_trait]

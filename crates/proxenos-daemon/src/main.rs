@@ -380,9 +380,37 @@ async fn main() -> anyhow::Result<()> {
 
     // The recipe registry is likewise always present (v1.0/phase-4). No
     // periodic task — recipes are admin-driven, not ambient state.
-    let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> = Arc::new(
-        proxenos_recipes::SqliteRecipeRegistry::new(store.pool().clone(), audit.clone()),
-    );
+    let recipe_registry_concrete =
+        proxenos_recipes::SqliteRecipeRegistry::new(store.pool().clone(), audit.clone());
+    // Seed the v1.0 default recipes (Claude Code) on FIRST start only. A
+    // state-dir sentinel (the node-name-pin precedent) makes the seed
+    // idempotent AND operator-removable: a "seed if absent by name" would
+    // re-add a recipe the operator deleted on the next boot; the sentinel
+    // persists even after the row is gone, so removal sticks. A failed seed or
+    // sentinel write is non-fatal and self-heals (the next boot retries; the
+    // insert is conflict-idempotent), so neither aborts startup.
+    let recipe_seed_sentinel = state_dir.join("default-recipes.seeded");
+    if !recipe_seed_sentinel.exists() {
+        match recipe_registry_concrete.seed_default_recipes().await {
+            Ok(n) => {
+                if let Err(e) = std::fs::write(&recipe_seed_sentinel, "claude-code\n") {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the default-recipes seed sentinel; the seed will be \
+                         re-attempted next start (the insert is conflict-idempotent)"
+                    );
+                } else {
+                    tracing::info!(recipes_seeded = n, "seeded default recipes");
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "default recipe seed failed; will retry on next start"
+            ),
+        }
+    }
+    let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
+        Arc::new(recipe_registry_concrete);
 
     let kernel = Arc::new(Kernel::new(
         identity,
