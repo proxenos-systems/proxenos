@@ -26,6 +26,7 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0012 | `youki-loopback-bring-up` | Optimization | Not blocking; security hardening. Patch youki to bring `lo` up before the cap drop, removing the transient `CAP_NET_ADMIN` grant the v1.0/3.4 egress fix needs. Bundle with the next youki-vendor / guest-image work |
 | 0013 | `mitm-deep-audit-mode` | Deferred feature | Not blocking v1.0 (the phase-3 PRD defers MITM to v1.x). v1.0 ships CONNECT-passthrough + **refuses** `mitm_enabled` at sandbox-create (v1.0/3.9 guardrail); this is the engine spec-in-waiting. Revisit on a concrete deep-audit requirement that accepts the no-brokered-credentials tradeoff |
 | 0014 | `pool-observability-and-orchestrated-multiplexing` | Deferred feature | Not blocking v1.0; the design seam for phase-1's advisory-liveness fields. Metrics-fed liveness (§1) + orchestrated multiplexing of pinned backends (§2) are v1.x+. |
+| 0015 | `recipe-base-image-layering` | Deferred refinement | Not blocking v1.0; v1.0/phase-4 ships option A (Node in the base image). Build-time harness layer (§1, v1.x) once a non-harness sandbox population emerges or the 200 MB base ceiling strains; recipe-time/operator-supplied userland composition (§2, v2+). |
 
 ## When to add a note here
 
