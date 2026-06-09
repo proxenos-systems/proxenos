@@ -57,6 +57,13 @@ base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).
 url = "2"
+# v1.0/phase-2: the oMLX backend adapter's async JSON HTTP client — the FIRST
+# HTTP client in the tree (the phase-3 egress proxy is a CONNECT TCP-splicer,
+# not a usable client). `default-features = false` drops reqwest's default
+# native-tls/openssl; `rustls-tls` keeps the build free of a system TLS dep and
+# gives phase-5 hosted HTTPS for free; `json` enables response decoding. v1 talks
+# only to the loopback oMLX endpoint (plain HTTP), so TLS is forward-compat only.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 proptest = "1"
 # proxenos-prover (Integration Brief, Work Item B): high-level bindings
 # for the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature
@@ -148,6 +155,7 @@ proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
 proxenos-pools = { path = "crates/proxenos-pools" }
+proxenos-backends = { path = "crates/proxenos-backends" }
 
 # Interim vendored fix for the arcbox-vz 0.1.6 dispatch-queue-affinity bug
 # (sandbox-teardown SIGTRAP) — see the dep comment above and
