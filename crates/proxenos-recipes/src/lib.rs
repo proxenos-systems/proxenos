@@ -22,12 +22,14 @@
 
 pub mod codec;
 pub mod error;
+pub mod launch;
 pub mod registry;
 pub mod registry_impl;
 mod store;
 pub mod types;
 
 pub use error::RecipeError;
+pub use launch::{KEYLESS_LOCAL_API_KEY, LaunchParams, ResolvedLaunch, resolve_launch};
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
 pub use types::{

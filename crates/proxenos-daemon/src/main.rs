@@ -378,6 +378,12 @@ async fn main() -> anyhow::Result<()> {
     let pool_registry: Arc<dyn PoolRegistry> =
         Arc::new(SqlitePoolRegistry::new(store.pool().clone(), audit.clone()));
 
+    // The recipe registry is likewise always present (v1.0/phase-4). No
+    // periodic task — recipes are admin-driven, not ambient state.
+    let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> = Arc::new(
+        proxenos_recipes::SqliteRecipeRegistry::new(store.pool().clone(), audit.clone()),
+    );
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
@@ -385,6 +391,7 @@ async fn main() -> anyhow::Result<()> {
         broker,
         sandbox_registry,
         Some(pool_registry.clone()),
+        Some(recipe_registry),
         node,
         env!("CARGO_PKG_VERSION"),
     ));

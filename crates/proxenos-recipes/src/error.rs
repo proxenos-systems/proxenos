@@ -69,4 +69,18 @@ pub enum RecipeError {
     /// capabilities engine and pool registry accept.
     #[error("recipe registry audit error: {0}")]
     Audit(#[from] proxenos_audit::AuditError),
+
+    /// The launch-time params supplied to
+    /// [`resolve_launch`](crate::launch::resolve_launch) do not satisfy the
+    /// recipe's mount structure (a role with no host path, a duplicate or
+    /// unused role, a relative host path).
+    #[error("invalid launch params: {0}")]
+    InvalidLaunchParams(&'static str),
+
+    /// The recipe declares a feature the launch path does not wire yet.
+    /// v1: `credential_handles` — the schema field round-trips and is
+    /// validated, but handle issuance at launch lands with its first
+    /// consumer (v1.0/phase-5 hosted backends).
+    #[error("unsupported by the v1 launch path: {0}")]
+    Unsupported(&'static str),
 }

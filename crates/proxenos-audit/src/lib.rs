@@ -341,14 +341,18 @@ impl AuditPayload for proxenos_proto::audit::PoolEnablementChangedPayload {
     const KIND: &'static str = "pool.enablement_changed";
 }
 
-// v1.0/phase-4 harness-recipe registry (4.2). Both operator-driven,
-// session-attributed. recipe.launched lands with recipe_launch in 4.3.
+// v1.0/phase-4 harness recipes (4.2 registry kinds + the 4.3 launch
+// kind). All operator/session-attributed.
 impl AuditPayload for proxenos_proto::audit::RecipeRegisteredPayload {
     const KIND: &'static str = "recipe.registered";
 }
 
 impl AuditPayload for proxenos_proto::audit::RecipeRemovedPayload {
     const KIND: &'static str = "recipe.removed";
+}
+
+impl AuditPayload for proxenos_proto::audit::RecipeLaunchedPayload {
+    const KIND: &'static str = "recipe.launched";
 }
 
 /// All audit event kinds that have a registered [`AuditPayload`] type
@@ -394,6 +398,7 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::PoolEnablementChangedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RecipeRegisteredPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RecipeRemovedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::RecipeLaunchedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for

@@ -79,7 +79,7 @@ no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter
 component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
 no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
 
-Registered audit kinds total **38**; workspace version **0.2.0**.
+Registered audit kinds total **39**; workspace version **0.2.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -214,7 +214,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **38** (test `proto_audited_markers_match_registered_kinds`).
+  **39** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.

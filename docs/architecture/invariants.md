@@ -51,9 +51,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   grew 9 (Phase 1+2) → 16 (Phase 3, +`credential.*`/`handle.*`) → 25 (Phase 4,
   +9 `sandbox.*`) → **29** (+4 `network.*` from the network-policy work) → **36** (+7
   `backend.*`/`pool.*` from the v1.0/phase-1 pool registry) → **38** (+2
-  `recipe.registered`/`recipe.removed` from the v1.0/phase-4 recipe registry;
-  `recipe.launched` lands with its emitter, `recipe_launch`). New kinds extend the
-  registry; they never rename or renumber.
+  `recipe.registered`/`recipe.removed` from the v1.0/phase-4 recipe registry) →
+  **39** (+`recipe.launched` with its emitter, `recipe_launch`, v1.0/4.3). New
+  kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,

@@ -397,3 +397,21 @@ message RecipeRemovedPayload {
   string recipe_id = 1;
   string name = 2;
 }
+
+// AUDITED: kind = "recipe.launched"
+// Emitted by recipe_launch (v1.0/4.3) on a fully-provisioned launch: the
+// sandbox exists and the setup command (if any) succeeded. This is the
+// recipe -> sandbox -> issued-capabilities link; the pre-issued
+// capabilities each emit their own capability.issued, and the sandbox its
+// own sandbox.created — a failed launch leaves that partial trail plus the
+// returned error, never a recipe.launched.
+message RecipeLaunchedPayload {
+  string recipe_id = 1;
+  string name = 2;
+  string sandbox_id = 3;
+  string lifecycle_capability_id = 4;
+  string network_policy_capability_id = 5;
+  // The per-sandbox SandboxExec capability minted for the setup command
+  // and returned for the interactive entrypoint exec.
+  string exec_capability_id = 6;
+}

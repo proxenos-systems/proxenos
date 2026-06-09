@@ -12,6 +12,9 @@
 //! always emits `session.closed` via the identity store.
 
 use crate::error_codes;
+use crate::sandbox_create::{
+    CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value, create_sandbox_in_process,
+};
 use crate::{Kernel, KernelError};
 
 use proxenos_audit::AuditQuery;
@@ -29,8 +32,7 @@ use proxenos_pools::codec as pool_codec;
 use proxenos_pools::{CapabilityClass, PoolError, PoolFilter};
 use proxenos_proto::ipc as proto;
 use proxenos_sandbox::{
-    NetworkConnectionRow, NetworkingMode, Sandbox, SandboxError, SandboxRegistry, Signal,
-    codec as sandbox_codec,
+    NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
 };
 use proxenos_types::{
     BackendInstanceId, CapabilityId, CredentialId, HandleId, NodeId, PoolId, SandboxId, SessionId,
@@ -1077,9 +1079,23 @@ async fn check_supplied_capability(
     required: &CapabilityGrant,
     operation_summary: &str,
 ) -> Result<Option<proxenos_capabilities::CapabilityCheckPass>, KernelError> {
-    let cap_id = match Uuid::parse_str(cap_id_str) {
-        Ok(u) => CapabilityId(u),
-        Err(_) => {
+    // The check itself (uuid parse, same-user ownership for cross-user
+    // opacity, engine.check with its capability.checked/denied audits)
+    // lives connection-free in `sandbox_create` since v1.0/4.3, where
+    // `recipe_launch` is its second caller; this wrapper only maps the
+    // refusals to the same frames it sent before the extraction.
+    match check_supplied_capability_value(
+        kernel,
+        user_id,
+        session_id,
+        cap_id_str,
+        required,
+        operation_summary,
+    )
+    .await?
+    {
+        Ok(pass) => Ok(Some(pass)),
+        Err(SuppliedCapRefusal::NotAUuid) => {
             send_error(
                 conn,
                 request_id,
@@ -1087,16 +1103,9 @@ async fn check_supplied_capability(
                 "capability_id is not a UUID",
             )
             .await?;
-            return Ok(None);
+            Ok(None)
         }
-    };
-    // Confirm ownership by user before delegating to engine.check.
-    // Engine.check does its own binding validation but doesn't
-    // know about cross-user opacity -- we want NotFound, not
-    // PermissionDenied, for caps owned by a different user.
-    let cap = match kernel.capabilities.get(cap_id).await? {
-        Some(c) if c.owner_user == user_id => c,
-        Some(_) | None => {
+        Err(SuppliedCapRefusal::NotFound) => {
             send_error(
                 conn,
                 request_id,
@@ -1104,23 +1113,9 @@ async fn check_supplied_capability(
                 "capability not found",
             )
             .await?;
-            return Ok(None);
+            Ok(None)
         }
-    };
-    // engine.check honors the binding (capability must be bound to
-    // this session if session-bound), runs the lattice check
-    // against `required`, and emits capability.checked /
-    // capability.denied audits. Any error -> wire mapping.
-    let _ = cap; // shape-check only; engine.check does the real work
-    let ctx = CheckContext {
-        calling_task: None,
-        calling_session: session_id,
-        calling_sandbox: None,
-        operation_summary: operation_summary.to_string(),
-    };
-    match kernel.capabilities.check(cap_id, required, ctx).await {
-        Ok(pass) => Ok(Some(pass)),
-        Err(e) => {
+        Err(SuppliedCapRefusal::Check(e)) => {
             map_capability_error_to_wire(conn, request_id, e).await?;
             Ok(None)
         }
@@ -1875,116 +1870,20 @@ async fn handle_sandbox_create(
             return Ok(());
         }
     };
-    // Authorize BEFORE the backend-availability guard: an unauthorized
-    // caller gets `permission_denied` on every host, never a leak of
-    // whether this host has a sandbox backend.
-    let Some(pass) = check_supplied_capability(
+    // The capability checks, the network-policy gate, and the create
+    // call live connection-free in `sandbox_create` since v1.0/4.3
+    // (recipe_launch is the second caller); the mapping below sends the
+    // exact frames the pre-extraction handler sent.
+    match create_sandbox_in_process(
         kernel,
-        conn,
-        request_id,
         user_id,
         session_id,
+        spec,
+        owning_task,
         &req.lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle,
-        "sandbox_create",
+        &req.network_policy_capability_id,
     )
     .await?
-    else {
-        return Ok(());
-    };
-    // v1.0/3.7: network-policy gate. The spec's networking mode is the
-    // source of truth for whether an egress policy is requested. A
-    // `DnsAllowList` spec REQUIRES a `NetworkPolicy` capability whose
-    // grant is at-least-as-permissive-as the requested policy: the
-    // engine's lattice check enforces `requested ⊆ grant`, and the
-    // egress proxy re-checks the same capability on every connection.
-    // Kept before the backend-availability guard so an unauthorized
-    // caller never learns whether this host has a sandbox backend.
-    let network_policy_cap = match &spec.networking {
-        NetworkingMode::DnsAllowList(requested_policy) => {
-            // v1.0/3.9: MITM deep-audit (TLS termination) is deferred to
-            // v1.x. The TLS-terminating engine, the CA-on-disk that would
-            // mint per-host certs, and the guest trust-store wiring all
-            // wait on a concrete deep-audit requirement (docs/future/0013).
-            // The wire field is reserved (`NetworkPolicyProto.mitm_enabled =
-            // 3`), but v1.0 ships CONNECT-passthrough only; refuse a mitm
-            // request rather than silently downgrade it to plaintext
-            // passthrough (which is what leaving the flag unhandled does).
-            if requested_policy.mitm_enabled {
-                send_error(
-                    conn,
-                    request_id,
-                    error_codes::BAD_REQUEST,
-                    "mitm_enabled is reserved for a future release and not supported in v1.0",
-                )
-                .await?;
-                return Ok(());
-            }
-            if req.network_policy_capability_id.is_empty() {
-                send_error(
-                    conn,
-                    request_id,
-                    error_codes::BAD_REQUEST,
-                    "a DnsAllowList sandbox requires network_policy_capability_id",
-                )
-                .await?;
-                return Ok(());
-            }
-            let Some(np_pass) = check_supplied_capability(
-                kernel,
-                conn,
-                request_id,
-                user_id,
-                session_id,
-                &req.network_policy_capability_id,
-                &CapabilityGrant::NetworkPolicy(requested_policy.clone()),
-                "sandbox_create_network_policy",
-            )
-            .await?
-            else {
-                return Ok(());
-            };
-            Some(np_pass.capability_id())
-        }
-        // None / DaemonOnly / Host (and any future non-egress mode):
-        // no egress policy is requested, so a supplied cap id is an
-        // evidently-confused client — reject rather than silently
-        // ignore it. `NetworkingMode` is `#[non_exhaustive]`, so the
-        // wildcard is required.
-        _ => {
-            if !req.network_policy_capability_id.is_empty() {
-                send_error(
-                    conn,
-                    request_id,
-                    error_codes::BAD_REQUEST,
-                    "network_policy_capability_id is only valid for a DnsAllowList sandbox",
-                )
-                .await?;
-                return Ok(());
-            }
-            None
-        }
-    };
-    let Some(registry) = kernel.sandbox_registry.as_ref() else {
-        send_error(
-            conn,
-            request_id,
-            error_codes::UNAVAILABLE,
-            "sandbox backend not available on this host",
-        )
-        .await?;
-        return Ok(());
-    };
-    match registry
-        .create(
-            pass,
-            spec,
-            user_id,
-            owning_task,
-            session_id,
-            network_policy_cap,
-        )
-        .await
     {
         Ok(sandbox) => {
             conn.send(&proto::ServerFrame {
@@ -1999,7 +1898,31 @@ async fn handle_sandbox_create(
             })
             .await?;
         }
-        Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+        Err(CreateRefusal::BadRequest(msg)) => {
+            send_error(conn, request_id, error_codes::BAD_REQUEST, msg).await?;
+        }
+        Err(CreateRefusal::CapabilityNotFound) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "capability not found",
+            )
+            .await?;
+        }
+        Err(CreateRefusal::Capability(e)) => {
+            map_capability_error_to_wire(conn, request_id, e).await?;
+        }
+        Err(CreateRefusal::Unavailable) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::UNAVAILABLE,
+                "sandbox backend not available on this host",
+            )
+            .await?;
+        }
+        Err(CreateRefusal::Sandbox(e)) => map_sandbox_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
 }

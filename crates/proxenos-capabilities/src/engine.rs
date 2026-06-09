@@ -104,6 +104,22 @@ pub trait CapabilityEngine: Send + Sync {
     /// All capabilities owned by `user` (any binding).
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError>;
 
+    /// Find a role's session-bound template carrying the given
+    /// `grant_kind` discriminant (the [`crate::grant_kind_str`] string),
+    /// or `None` if the role has no such template.
+    ///
+    /// Added in v1.0/4.3 for the kernel's `recipe_launch`: it pre-issues
+    /// a `SandboxLifecycle` capability via [`Self::issue_from_template`]
+    /// (so a launch-minted lifecycle capability is provenance-identical
+    /// to a session-open-instantiated one) and needs the template id,
+    /// which only [`Self::instantiate_session_capabilities`] could reach
+    /// before. Read-only; an additive extension of the closed trait.
+    async fn find_session_template(
+        &self,
+        role_id: &str,
+        grant_kind: &str,
+    ) -> Result<Option<CapabilityTemplate>, CapabilityError>;
+
     /// Instantiate the session-bound capability templates attached to
     /// each role in `role_ids` for the new session. Returns the
     /// freshly-issued capability ids in template-traversal order. Each
@@ -418,6 +434,20 @@ impl CapabilityEngine for CapabilityEngineImpl {
 
     async fn list_for_user(&self, user: UserId) -> Result<Vec<Capability>, CapabilityError> {
         self.store.list_by_user(user).await
+    }
+
+    async fn find_session_template(
+        &self,
+        role_id: &str,
+        grant_kind: &str,
+    ) -> Result<Option<CapabilityTemplate>, CapabilityError> {
+        let templates = self
+            .store
+            .list_templates_for_role_binding(role_id, BindingKind::SessionBound)
+            .await?;
+        Ok(templates
+            .into_iter()
+            .find(|t| grant_kind_str(&t.grant) == grant_kind))
     }
 
     async fn instantiate_session_capabilities(

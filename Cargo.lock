@@ -2494,6 +2494,7 @@ dependencies = [
  "proxenos-kernel",
  "proxenos-pools",
  "proxenos-proto",
+ "proxenos-recipes",
  "proxenos-sandbox",
  "proxenos-store",
  "proxenos-types",
@@ -2565,6 +2566,7 @@ dependencies = [
 name = "proxenos-kernel"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "prost",
  "proxenos-audit",
  "proxenos-capabilities",
@@ -2573,9 +2575,11 @@ dependencies = [
  "proxenos-ipc",
  "proxenos-pools",
  "proxenos-proto",
+ "proxenos-recipes",
  "proxenos-sandbox",
  "proxenos-store",
  "proxenos-types",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.18",
  "time",

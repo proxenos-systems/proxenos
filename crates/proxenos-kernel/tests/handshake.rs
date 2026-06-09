@@ -61,6 +61,7 @@ impl Harness {
             broker,
             None, // sandbox_registry: not needed for the handshake test
             None, // pool_registry: not needed for the handshake test
+            None, // recipe_registry: not needed for the handshake test
             proxenos_types::NodeId::local(),
             "0.0.1-test",
         ));
