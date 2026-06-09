@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Harness-recipe domain types (v1.0/phase-4).
+//!
+//! A [`HarnessRecipe`] is the declarative spec for launching an agentic
+//! harness in a sandbox: everything the foundation + phase-3 already made
+//! launchable (kind, limits, mount structure, network policy, credential
+//! references, lifetime) plus the harness-specific bits (setup command,
+//! entrypoint, inference-endpoint config). `recipe_launch` resolves a
+//! stored recipe + launch-time params (the host paths for the mount roles)
+//! into the existing `SandboxCreateRequest` — the recipe stores structure,
+//! never host paths.
+//!
+//! Validation philosophy (the `proxenos-pools` precedent): `validate()`
+//! enforces the round-trip guards (`Some("")` sentinels) and the
+//! recipe-local sanity rules. It deliberately does NOT duplicate gates
+//! owned elsewhere — sandbox-create validates limits and refuses
+//! `mitm_enabled` (the v1.0/3.9 guardrail); duplicating those here would
+//! create a second source of truth.
+
+use crate::error::RecipeError;
+use proxenos_capabilities::{CredentialOperation, NetworkPolicy};
+use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
+use proxenos_types::{CredentialId, RecipeId};
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+/// Which launch-time host path a [`RecipeMount`] binds. The recipe bakes
+/// the guest-side structure; `recipe_launch`'s params supply one host path
+/// per role used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MountRole {
+    /// The project/workspace directory the harness operates on — a launch
+    /// argument, never stored in the recipe.
+    Project,
+    /// A scratch/work directory.
+    Work,
+}
+
+/// One mount-structure entry: target path + writability + which launch
+/// param supplies the host side. Always realized as a bind mount.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeMount {
+    /// Which launch-time host path this mount binds.
+    pub role: MountRole,
+    /// Absolute path inside the sandbox.
+    pub guest_path: PathBuf,
+    /// `true` mounts read-write; `false` read-only.
+    pub read_write: bool,
+}
+
+/// Which env-var vocabulary the endpoint config is injected as. The
+/// design-notes env-injection table is keyed by this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ApiFlavor {
+    /// `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL`.
+    Anthropic,
+    /// `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL`.
+    OpenAiCompatible,
+}
+
+/// Inference-endpoint config a recipe declares; injected into the sandbox
+/// env at launch (merged with `extra_env`, endpoint vars winning). v1
+/// points at the operator's local backend directly; phase-7 flips the
+/// target to the daemon's brokered endpoint with no schema change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndpointConfig {
+    /// The endpoint base URL (`http`/`https`).
+    pub base_url: String,
+    /// Which env-var vocabulary to inject.
+    pub api_flavor: ApiFlavor,
+    /// Model name the harness should request, if pinned. `None` lets the
+    /// harness use its default (the Claude-Code-against-local model-name
+    /// friction lives here).
+    pub model_override: Option<String>,
+}
+
+/// How the launched sandbox's `owning_task` is scoped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Lifetime {
+    /// Session-scoped (empty `owning_task`): the sandbox lives with the
+    /// launching session.
+    Session,
+    /// One-shot: launch mints a fresh task UUID for `owning_task`.
+    OneShot,
+}
+
+/// A credential the launch issues a fresh handle for. A stored recipe
+/// cannot reference a `HandleId` (handles are minted per-issuance, at
+/// launch) — so the recipe names the credential + operation, and
+/// `recipe_launch` issues the handle and injects an
+/// `EnvValue::Credential` entry at `env_name` into the sandbox spec (the
+/// foundation `split_env` → `CredentialEnv` path resolves it
+/// post-handshake, unchanged).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialHandleRef {
+    /// The credential the handle is issued for.
+    pub credential_id: CredentialId,
+    /// The operation the handle permits (and the spec entry names).
+    pub operation: CredentialOperation,
+    /// The env var the resolved secret is injected as.
+    pub env_name: String,
+}
+
+/// A literal-only env entry. Deliberately not the sandbox `EnvEntry`:
+/// credential-derived env comes exclusively from
+/// [`HarnessRecipe::credential_handles`] (see [`CredentialHandleRef`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeEnvEntry {
+    /// Variable name as it appears to the harness.
+    pub name: String,
+    /// Literal value.
+    pub value: String,
+}
+
+/// The declarative spec for launching an agentic harness in a sandbox.
+/// Stored blob-authoritative in the `recipes` table (migration 0005) with
+/// denormalized `name` / `enabled` columns; managed through the
+/// `RecipeManage`-gated IPC surface.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessRecipe {
+    /// Unique id.
+    pub id: RecipeId,
+    /// Human-meaningful name (e.g. `claude-code`); unique among enabled
+    /// recipes.
+    pub name: String,
+    /// The recipe's own version, not the harness's.
+    pub recipe_version: String,
+    /// Run once at sandbox provision (e.g. `npm install -g
+    /// @anthropic-ai/claude-code@<v>`); `None` = no setup step. The
+    /// recipe's network policy must permit whatever this fetches.
+    pub setup_command: Option<Vec<String>>,
+    /// The harness invocation (e.g. `["claude"]`), recorded for
+    /// interactive exec after provisioning.
+    pub entrypoint: Vec<String>,
+    /// Sandbox kind to request at create (native by default).
+    pub kind_requested: SandboxKindRequest,
+    /// Resource caps copied verbatim into the `SandboxSpec`; the create
+    /// path validates them.
+    pub limits: ResourceLimits,
+    /// Mount structure; host paths are supplied at launch per role.
+    pub mount_spec: Vec<RecipeMount>,
+    /// The egress allow-list. The single source for both launches
+    /// (`recipe_launch` issues the `NetworkPolicy` capability from it)
+    /// and `get_network_policy_for_recipe` (tag 60) — they never diverge.
+    pub network_policy: NetworkPolicy,
+    /// Credentials to issue handles for at launch.
+    pub credential_handles: Vec<CredentialHandleRef>,
+    /// Endpoint env-injection config.
+    pub endpoint_config: EndpointConfig,
+    /// How the launched sandbox's `owning_task` is scoped.
+    pub lifetime: Lifetime,
+    /// Additional literal env beyond the injected endpoint vars (which
+    /// win on name collision).
+    pub extra_env: Vec<RecipeEnvEntry>,
+    /// Operator toggle (the pool-registry `enabled` precedent). A
+    /// disabled recipe is not launchable and its name is reusable.
+    pub enabled: bool,
+}
+
+impl HarnessRecipe {
+    /// Validate the recipe-local sanity rules and proto round-trip guards.
+    ///
+    /// Rejects: blank `name` / `recipe_version`; a `Some` but empty (or
+    /// blank-led) `setup_command`; an empty (or blank-led) `entrypoint`;
+    /// a relative or duplicate mount `guest_path`; a blank or duplicate
+    /// `CredentialHandleRef::env_name`; a `base_url` that is not an
+    /// `http`/`https` URL; `model_override == Some("")`; a blank or
+    /// duplicate `extra_env` name; an embedded policy violating
+    /// [`NetworkPolicy::new`]'s rules (empty destinations or
+    /// `bandwidth_cap_bps == Some(0)` — re-checked here because the
+    /// fields are `pub`).
+    pub fn validate(&self) -> Result<(), RecipeError> {
+        if self.name.trim().is_empty() {
+            return Err(RecipeError::InvalidDescriptor("name is empty"));
+        }
+        if self.recipe_version.trim().is_empty() {
+            return Err(RecipeError::InvalidDescriptor("recipe_version is empty"));
+        }
+        if let Some(argv) = &self.setup_command {
+            validate_argv(
+                argv,
+                "setup_command Some but empty; use None",
+                "setup_command argv[0] is blank",
+            )?;
+        }
+        validate_argv(
+            &self.entrypoint,
+            "entrypoint is empty",
+            "entrypoint argv[0] is blank",
+        )?;
+
+        let mut guests = HashSet::new();
+        for m in &self.mount_spec {
+            if !m.guest_path.is_absolute() {
+                return Err(RecipeError::InvalidDescriptor(
+                    "mount guest_path is not absolute",
+                ));
+            }
+            if !guests.insert(m.guest_path.as_path()) {
+                return Err(RecipeError::InvalidDescriptor("duplicate mount guest_path"));
+            }
+        }
+
+        let mut env_names = HashSet::new();
+        for h in &self.credential_handles {
+            if h.env_name.trim().is_empty() {
+                return Err(RecipeError::InvalidDescriptor(
+                    "credential handle env_name is empty",
+                ));
+            }
+            if !env_names.insert(h.env_name.as_str()) {
+                return Err(RecipeError::InvalidDescriptor(
+                    "duplicate credential handle env_name",
+                ));
+            }
+        }
+
+        match url::Url::parse(self.endpoint_config.base_url.trim()) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") => {}
+            _ => {
+                return Err(RecipeError::InvalidDescriptor(
+                    "endpoint base_url is not an http(s) URL",
+                ));
+            }
+        }
+        if let Some(m) = &self.endpoint_config.model_override {
+            if m.trim().is_empty() {
+                return Err(RecipeError::InvalidDescriptor(
+                    "model_override Some(\"\"); use None",
+                ));
+            }
+        }
+
+        let mut extra_names = HashSet::new();
+        for e in &self.extra_env {
+            if e.name.trim().is_empty() {
+                return Err(RecipeError::InvalidDescriptor("extra_env name is empty"));
+            }
+            if !extra_names.insert(e.name.as_str()) {
+                return Err(RecipeError::InvalidDescriptor("duplicate extra_env name"));
+            }
+        }
+
+        // Re-check NetworkPolicy::new's documented rules: the policy's
+        // fields are `pub`, so a hand-built recipe can carry a policy
+        // that never went through the constructor.
+        if self.network_policy.allowed_destinations.is_empty() {
+            return Err(RecipeError::InvalidDescriptor(
+                "network_policy allows no destinations",
+            ));
+        }
+        if self.network_policy.bandwidth_cap_bps == Some(0) {
+            return Err(RecipeError::InvalidDescriptor(
+                "network_policy bandwidth_cap_bps Some(0); use None",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn validate_argv(
+    argv: &[String],
+    empty_msg: &'static str,
+    blank_msg: &'static str,
+) -> Result<(), RecipeError> {
+    if argv.is_empty() {
+        return Err(RecipeError::InvalidDescriptor(empty_msg));
+    }
+    if argv[0].trim().is_empty() {
+        return Err(RecipeError::InvalidDescriptor(blank_msg));
+    }
+    Ok(())
+}
+
+// =============================================================================
+// Discriminant strings (append-only; CLI vocabulary + audit payloads)
+// =============================================================================
+
+/// Stable string for a [`MountRole`]. **Append-only** — the strings appear
+/// in CLI vocabulary and audit payloads.
+pub fn mount_role_str(r: MountRole) -> &'static str {
+    match r {
+        MountRole::Project => "project",
+        MountRole::Work => "work",
+    }
+}
+
+/// Reverse of [`mount_role_str`].
+pub fn mount_role_from_str(s: &str) -> Result<MountRole, RecipeError> {
+    match s {
+        "project" => Ok(MountRole::Project),
+        "work" => Ok(MountRole::Work),
+        _ => Err(RecipeError::InvalidEncoding("unknown mount role")),
+    }
+}
+
+/// Stable string for an [`ApiFlavor`]. **Append-only.**
+pub fn api_flavor_str(f: ApiFlavor) -> &'static str {
+    match f {
+        ApiFlavor::Anthropic => "anthropic",
+        ApiFlavor::OpenAiCompatible => "openai_compatible",
+    }
+}
+
+/// Reverse of [`api_flavor_str`].
+pub fn api_flavor_from_str(s: &str) -> Result<ApiFlavor, RecipeError> {
+    match s {
+        "anthropic" => Ok(ApiFlavor::Anthropic),
+        "openai_compatible" => Ok(ApiFlavor::OpenAiCompatible),
+        _ => Err(RecipeError::InvalidEncoding("unknown api flavor")),
+    }
+}
+
+/// Stable string for a [`Lifetime`]. **Append-only.**
+pub fn lifetime_str(l: Lifetime) -> &'static str {
+    match l {
+        Lifetime::Session => "session",
+        Lifetime::OneShot => "one_shot",
+    }
+}
+
+/// Reverse of [`lifetime_str`].
+pub fn lifetime_from_str(s: &str) -> Result<Lifetime, RecipeError> {
+    match s {
+        "session" => Ok(Lifetime::Session),
+        "one_shot" => Ok(Lifetime::OneShot),
+        _ => Err(RecipeError::InvalidEncoding("unknown lifetime")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discriminant_strings_roundtrip() {
+        for r in [MountRole::Project, MountRole::Work] {
+            assert_eq!(mount_role_from_str(mount_role_str(r)).unwrap(), r);
+        }
+        for f in [ApiFlavor::Anthropic, ApiFlavor::OpenAiCompatible] {
+            assert_eq!(api_flavor_from_str(api_flavor_str(f)).unwrap(), f);
+        }
+        for l in [Lifetime::Session, Lifetime::OneShot] {
+            assert_eq!(lifetime_from_str(lifetime_str(l)).unwrap(), l);
+        }
+        assert!(mount_role_from_str("garbage").is_err());
+        assert!(api_flavor_from_str("garbage").is_err());
+        assert!(lifetime_from_str("garbage").is_err());
+    }
+}

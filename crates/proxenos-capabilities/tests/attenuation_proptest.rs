@@ -477,6 +477,8 @@ fn anchor_set() -> Vec<CapabilityGrant> {
         // v1.0/phase-1 (pool registry) — unit grant; keeps the proptest's
         // cross-variant sweep in lockstep with the table test.
         CapabilityGrant::PoolManage,
+        // v1.0/phase-4 (harness recipes) — unit grant; same lockstep.
+        CapabilityGrant::RecipeManage,
     ]
 }
 

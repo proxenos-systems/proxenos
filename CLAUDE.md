@@ -233,14 +233,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
-  60–61 (+ grant variants: `NetworkPolicyGrant` at 22, `pool_manage` at 23);
-  `ExecCommandProto` /
+  60–61 (+ grant variants: `NetworkPolicyGrant` at 22, `pool_manage` at 23,
+  `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
-- Capability templates are append-only; owner set = **7** (6 session-bound ⇒ a fresh
-  owner session's `capabilities_issued` = **6**); `SandboxExec` is NOT seeded (minted
+- Capability templates are append-only; owner set = **8** (7 session-bound ⇒ a fresh
+  owner session's `capabilities_issued` = **7**); `SandboxExec` is NOT seeded (minted
   per-sandbox via `IssueCapability`, like `CredentialUse`).
 - `CapabilityIssue` is intentionally UNBOUNDED in v1 (ADR 0007 D2, an owner-admin
   primitive); do NOT add a delegation bound to the wire RPC.

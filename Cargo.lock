@@ -2624,6 +2624,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-recipes"
+version = "0.2.0"
+dependencies = [
+ "prost",
+ "proxenos-capabilities",
+ "proxenos-proto",
+ "proxenos-sandbox",
+ "proxenos-types",
+ "thiserror 2.0.18",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "proxenos-sandbox"
 version = "0.2.0"
 dependencies = [

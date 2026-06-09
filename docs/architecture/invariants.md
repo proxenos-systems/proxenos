@@ -109,7 +109,8 @@ See also `docs/architecture/capabilities.md`,
   60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
-  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant. The
+  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
+  the `recipe_manage = 24` unit-grant variant. The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only.
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
@@ -120,12 +121,14 @@ See also `docs/architecture/capabilities.md`,
   (`CapabilityEngineImpl::seed_default_templates`) inserts only when no row matches
   `(role_id, grant_kind, binding_kind, encoded grant_payload)`; it never updates or
   deletes. A future daemon writing into the same database leaves older rows alone,
-  and an older daemon leaves newer rows alone. The owner-role set grew to **7**
-  templates by v1.0/phase-1 (`SandboxLifecycle`, session-bound, at 4.8 /
+  and an older daemon leaves newer rows alone. The owner-role set grew to **8**
+  templates by v1.0/phase-4 (`SandboxLifecycle`, session-bound, at 4.8 /
   `introduced_in_version` 0.0.3; then `PoolManage`, session-bound, seeded at v1.0/1.4 /
-  `introduced_in_version` 0.1.0 — v1.0/phase-1's close version per CLAUDE.md); 6 are
+  `introduced_in_version` 0.1.0 — v1.0/phase-1's close version per CLAUDE.md; then
+  `RecipeManage`, session-bound, seeded at v1.0/4.1 / `introduced_in_version` 0.4.0 —
+  v1.0/phase-4's close version, same convention); 7 are
   session-bound, so a fresh owner session's
-  `capabilities_issued` is **6**. `SandboxExec` is deliberately NOT seeded — like
+  `capabilities_issued` is **7**. `SandboxExec` is deliberately NOT seeded — like
   `CredentialUse`, it is
   minted per-resource via `IssueCapability`.
 - **`CapabilityIssue` issuance is intentionally UNBOUNDED in v1 (ADR 0007 D2); it

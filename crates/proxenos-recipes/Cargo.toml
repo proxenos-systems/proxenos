@@ -1,0 +1,21 @@
+[package]
+name = "proxenos-recipes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+proxenos-types.workspace = true
+proxenos-proto.workspace = true
+# The NetworkPolicy a recipe embeds + the CredentialOperation a
+# CredentialHandleRef names (and their shared proto codecs).
+proxenos-capabilities.workspace = true
+# The spec types a recipe stores verbatim (SandboxKindRequest,
+# ResourceLimits) and their shared proto codecs.
+proxenos-sandbox.workspace = true
+prost.workspace = true
+thiserror.workspace = true
+url.workspace = true
+uuid.workspace = true

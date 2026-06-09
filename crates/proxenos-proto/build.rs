@@ -42,7 +42,25 @@ fn main() {
         .compile_protos(dependent_protos, &["../../proto"])
         .expect("compile dependent protos");
 
-    for p in base_protos.iter().chain(dependent_protos.iter()) {
+    // recipes.proto (v1.0/phase-4) imports BOTH capabilities.proto AND
+    // sandbox.proto (it reuses NetworkPolicyProto plus the sandbox
+    // ResourceLimitsProto / SandboxKindRequestProto wire shapes so the
+    // stored forms can never drift). sandbox.proto is itself generated in
+    // the pass above, so recipes gets a third pass that `extern_path`s
+    // both — the same treatment as capabilities/pools.
+    let recipe_protos = &["../../proto/recipes.proto"];
+    let mut recipe_cfg = prost_build::Config::new();
+    recipe_cfg.extern_path(".proxenos.capabilities.v1", "crate::capabilities");
+    recipe_cfg.extern_path(".proxenos.sandbox.v1", "crate::sandbox");
+    recipe_cfg
+        .compile_protos(recipe_protos, &["../../proto"])
+        .expect("compile recipe protos");
+
+    for p in base_protos
+        .iter()
+        .chain(dependent_protos.iter())
+        .chain(recipe_protos.iter())
+    {
         println!("cargo:rerun-if-changed={p}");
     }
 }

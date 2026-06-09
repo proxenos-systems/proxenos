@@ -55,6 +55,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         MemoryAttest { .. } => "memory_attest",
         NetworkPolicy(_) => "network_policy",
         PoolManage => "pool_manage",
+        RecipeManage => "recipe_manage",
     }
 }
 
@@ -196,6 +197,7 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
             policy: Some(network_policy_to_proto(policy)),
         }),
         CapabilityGrant::PoolManage => V::PoolManage(unit()),
+        CapabilityGrant::RecipeManage => V::RecipeManage(unit()),
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -305,6 +307,7 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
             CapabilityGrant::NetworkPolicy(proto_to_network_policy(policy)?)
         }
         V::PoolManage(_) => CapabilityGrant::PoolManage,
+        V::RecipeManage(_) => CapabilityGrant::RecipeManage,
     })
 }
 
@@ -537,6 +540,7 @@ mod tests {
             CapabilityGrant::A2APeerManage,
             CapabilityGrant::Checkpoint,
             CapabilityGrant::PoolManage,
+            CapabilityGrant::RecipeManage,
         ] {
             roundtrip(g);
         }
@@ -678,5 +682,13 @@ mod tests {
     #[test]
     fn pool_manage_discriminant_is_stable() {
         assert_eq!(grant_kind_str(&CapabilityGrant::PoolManage), "pool_manage");
+    }
+
+    #[test]
+    fn recipe_manage_discriminant_is_stable() {
+        assert_eq!(
+            grant_kind_str(&CapabilityGrant::RecipeManage),
+            "recipe_manage"
+        );
     }
 }

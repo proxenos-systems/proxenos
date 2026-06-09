@@ -126,6 +126,14 @@ id_type!(BackendInstanceId);
 pub struct PoolId(pub Uuid);
 id_type!(PoolId);
 
+/// Identifier for a harness recipe — one declarative spec for launching an
+/// agentic harness in a sandbox (setup command, entrypoint, mounts, network
+/// policy, endpoint config). Introduced in v1.0/phase-4 (harness recipes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RecipeId(pub Uuid);
+id_type!(RecipeId);
+
 /// A mesh-routable node identity. v1.0 constructs exactly one,
 /// [`NodeId::local`]; the type is used everywhere a pool or backend is
 /// addressed so the v2.0 mesh generalization adds rows (more nodes), not
@@ -282,6 +290,7 @@ mod tests {
     test_id_type!(capability_template_id, CapabilityTemplateId);
     test_id_type!(backend_instance_id, BackendInstanceId);
     test_id_type!(pool_id, PoolId);
+    test_id_type!(recipe_id, RecipeId);
 
     mod node_id {
         use crate::{NodeId, NodeIdError};

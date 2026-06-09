@@ -262,7 +262,13 @@ fn proto_to_spec(p: proto::SandboxSpecProto) -> Result<SandboxSpec, SandboxError
     })
 }
 
-fn limits_to_proto(l: &ResourceLimits) -> proto::ResourceLimitsProto {
+/// Convert a [`ResourceLimits`] to its wire message. `pub` since
+/// v1.0/phase-4: the `proxenos-recipes` codec embeds the SAME
+/// `ResourceLimitsProto` inside `HarnessRecipeProto` (so recipe limits and
+/// sandbox-spec limits can never drift) — the
+/// [`proxenos_capabilities::network_policy_to_proto`] cross-crate-reuse
+/// precedent.
+pub fn limits_to_proto(l: &ResourceLimits) -> proto::ResourceLimitsProto {
     proto::ResourceLimitsProto {
         memory_bytes: l.memory_bytes,
         cpu_millicores: l.cpu_millicores,
@@ -273,7 +279,9 @@ fn limits_to_proto(l: &ResourceLimits) -> proto::ResourceLimitsProto {
     }
 }
 
-fn proto_to_limits(p: &proto::ResourceLimitsProto) -> ResourceLimits {
+/// Reverse of [`limits_to_proto`] (`0 = unset` maps back to `None`).
+/// `pub` since v1.0/phase-4 — see [`limits_to_proto`].
+pub fn proto_to_limits(p: &proto::ResourceLimitsProto) -> ResourceLimits {
     ResourceLimits {
         memory_bytes: p.memory_bytes,
         cpu_millicores: p.cpu_millicores,
@@ -296,7 +304,11 @@ fn proto_to_limits(p: &proto::ResourceLimitsProto) -> ResourceLimits {
     }
 }
 
-fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequestProto {
+/// Convert a [`SandboxKindRequest`] to its wire enum. `pub` since
+/// v1.0/phase-4 (the `proxenos-recipes` codec reuses the enum) — keeping
+/// the conversion here means a future kind variant updates encode/decode
+/// in its owning crate, where the match is exhaustive.
+pub fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequestProto {
     use proto::SandboxKindRequestProto as P;
     match k {
         SandboxKindRequest::Native => P::SandboxKindRequestNative,
@@ -304,7 +316,11 @@ fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequestProt
     }
 }
 
-fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
+/// Reverse of [`kind_request_to_proto`]. UNSPECIFIED and NATIVE both
+/// decode to `Native` per the sandbox.proto comment — the one decode rule
+/// for this enum everywhere it appears (sandbox specs and recipes alike).
+/// `pub` since v1.0/phase-4 — see [`kind_request_to_proto`].
+pub fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
     use proto::SandboxKindRequestProto as P;
     match P::try_from(i).unwrap_or(P::SandboxKindRequestUnspecified) {
         P::SandboxKindRequestWasm => SandboxKindRequest::Wasm,

@@ -61,3 +61,14 @@ pub mod sandbox_control {
 pub mod pools {
     include!(concat!(env!("OUT_DIR"), "/proxenos.pools.v1.rs"));
 }
+
+/// Harness-recipe descriptor types (v1.0/phase-4). `HarnessRecipeProto`
+/// is the stable storage/wire encoding of the Rust
+/// `proxenos_recipes::HarnessRecipe`; the `proxenos-recipes` codec
+/// converts to and from it. Reuses [`crate::capabilities`] and
+/// [`crate::sandbox`] sub-messages via `extern_path`. See
+/// `proto/recipes.proto`.
+#[allow(missing_docs)]
+pub mod recipes {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.recipes.v1.rs"));
+}

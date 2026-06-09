@@ -88,8 +88,8 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     let open = send_open_session(&mut conn, 1).await?;
     assert_eq!(open.bindings[0].role_id, "owner");
     assert_eq!(
-        open.capabilities_issued, 6,
-        "owner should hold SandboxLifecycle + PoolManage as of v1.0/phase-1; got {}",
+        open.capabilities_issued, 7,
+        "owner should hold SandboxLifecycle + PoolManage + RecipeManage as of v1.0/phase-4; got {}",
         open.capabilities_issued
     );
     let user_a = open.user_id.clone();
