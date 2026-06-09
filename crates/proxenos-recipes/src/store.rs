@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! SQLite persistence for the harness-recipe registry (v1.0/phase-4
+//! milestone 4.2).
+//!
+//! `RecipeStore` is a thin wrapper around the shared `proxenos_store::Store`
+//! pool — it holds no state of its own and is unaware of capabilities and
+//! the audit log. [`crate::registry_impl::SqliteRecipeRegistry`] composes it
+//! with an `Arc<dyn AuditLog>` to add audit emission and actor attribution
+//! (the `PoolStore` / `SqlitePoolRegistry` split).
+//!
+//! **Storage shape.** Each row stores the FULL prost `HarnessRecipeProto`
+//! in `descriptor_blob` — the authoritative value, decoded (and
+//! re-validated) on every read. The duplicated columns (`name`, `enabled`)
+//! are a denormalized cache used only for `WHERE` filtering and the
+//! enabled-name uniqueness rule (the partial unique index in migration
+//! `0005`); blob and columns are written from the same descriptor in one
+//! statement so they cannot drift.
+
+use crate::codec::{decode_recipe, encode_recipe};
+use crate::error::RecipeError;
+use crate::types::HarnessRecipe;
+use proxenos_types::RecipeId;
+use sqlx::SqlitePool;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+
+/// SQLite-backed persistence for the recipe registry. Public to the crate;
+/// the `SqliteRecipeRegistry` in `registry_impl.rs` owns access (other
+/// crates go through the registry).
+pub struct RecipeStore {
+    pool: SqlitePool,
+}
+
+impl RecipeStore {
+    /// Construct a store over `pool`, which must come from
+    /// `proxenos_store::Store::open` (so migration `0005` has been applied).
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    // ---- reads --------------------------------------------------------------
+
+    /// Fetch a recipe by id (decoding — and thereby re-validating — its
+    /// descriptor blob). `None` if the row does not exist.
+    pub async fn get_recipe(&self, id: &RecipeId) -> Result<Option<HarnessRecipe>, RecipeError> {
+        let row: Option<(Vec<u8>,)> =
+            sqlx::query_as("SELECT descriptor_blob FROM recipes WHERE id = ?")
+                .bind(id.0.to_string())
+                .fetch_optional(&self.pool)
+                .await?;
+        row.map(|(b,)| decode_recipe(&b)).transpose()
+    }
+
+    /// All recipes. `include_disabled = false` excludes operator-disabled
+    /// recipes.
+    pub async fn list_recipes(
+        &self,
+        include_disabled: bool,
+    ) -> Result<Vec<HarnessRecipe>, RecipeError> {
+        let sql = if include_disabled {
+            "SELECT descriptor_blob FROM recipes ORDER BY created_at"
+        } else {
+            "SELECT descriptor_blob FROM recipes WHERE enabled = 1 ORDER BY created_at"
+        };
+        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(sql).fetch_all(&self.pool).await?;
+        rows.into_iter().map(|(b,)| decode_recipe(&b)).collect()
+    }
+
+    // ---- writes -------------------------------------------------------------
+
+    /// Persist a freshly-assembled recipe (the caller — the registry —
+    /// assigns the id). Encoding validates the descriptor; the migration's
+    /// partial unique index rejects a duplicate enabled name as
+    /// [`RecipeError::Conflict`].
+    pub async fn insert_recipe(&self, r: &HarnessRecipe) -> Result<(), RecipeError> {
+        let blob = encode_recipe(r)?;
+        let now = now_ts()?;
+        sqlx::query(
+            "INSERT INTO recipes (id, name, enabled, descriptor_blob, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(r.id.0.to_string())
+        .bind(&r.name)
+        .bind(r.enabled)
+        .bind(&blob)
+        .bind(&now)
+        .bind(&now)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| map_unique(e, "an enabled recipe with this name already exists"))?;
+        Ok(())
+    }
+
+    /// Delete a recipe, returning its name for the `recipe.removed` audit
+    /// payload. [`RecipeError::NotFound`] if the row does not exist.
+    pub async fn remove_recipe(&self, id: &RecipeId) -> Result<String, RecipeError> {
+        let row: Option<(String,)> =
+            sqlx::query_as("DELETE FROM recipes WHERE id = ? RETURNING name")
+                .bind(id.0.to_string())
+                .fetch_optional(&self.pool)
+                .await?;
+        row.map(|(name,)| name)
+            .ok_or(RecipeError::NotFound("recipe"))
+    }
+}
+
+/// Map a SQLite `UNIQUE`-constraint violation to a typed
+/// [`RecipeError::Conflict`]; any other database error stays a
+/// [`RecipeError::Storage`]. (The recipe id is a server-assigned v4 UUID, so
+/// the only realistic unique violation is the enabled-name index.)
+fn map_unique(e: sqlx::Error, ctx: &'static str) -> RecipeError {
+    if let sqlx::Error::Database(db) = &e {
+        if db.is_unique_violation() {
+            return RecipeError::Conflict(ctx);
+        }
+    }
+    RecipeError::Storage(e)
+}
+
+/// The current instant as an RFC 3339 `Z` string (the `created_at` /
+/// `updated_at` bookkeeping columns; the audit hash commits to its own
+/// timestamp separately).
+fn now_ts() -> Result<String, RecipeError> {
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .map_err(|_| RecipeError::InvalidEncoding("timestamp format failed"))
+}

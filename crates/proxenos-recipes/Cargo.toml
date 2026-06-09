@@ -9,13 +9,24 @@ repository.workspace = true
 [dependencies]
 proxenos-types.workspace = true
 proxenos-proto.workspace = true
+proxenos-audit.workspace = true
 # The NetworkPolicy a recipe embeds + the CredentialOperation a
 # CredentialHandleRef names (and their shared proto codecs).
 proxenos-capabilities.workspace = true
 # The spec types a recipe stores verbatim (SandboxKindRequest,
 # ResourceLimits) and their shared proto codecs.
 proxenos-sandbox.workspace = true
+async-trait.workspace = true
 prost.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
+time.workspace = true
 url.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+# 4.2 exercises the registry against a real migrated SQLite DB via
+# proxenos_store::Store::open(TempDir); no daemon / IPC / launch.
+proxenos-store.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

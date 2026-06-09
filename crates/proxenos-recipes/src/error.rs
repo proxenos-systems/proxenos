@@ -10,9 +10,11 @@ use thiserror::Error;
 /// The codec/validation variants ([`RecipeError::InvalidDescriptor`],
 /// [`RecipeError::InvalidEncoding`], [`RecipeError::Decode`],
 /// [`RecipeError::Policy`]) cover the type/codec layer (milestone 4.1); the
-/// storage variants arrive with the `SqliteRecipeRegistry` in 4.2. The enum
-/// is `#[non_exhaustive]`, so later milestones add variants without a
-/// breaking change (the `PoolError` precedent).
+/// storage variants ([`RecipeError::NotFound`], [`RecipeError::Conflict`],
+/// [`RecipeError::Storage`], [`RecipeError::Audit`]) cover the
+/// `SqliteRecipeRegistry` persistence layer (milestone 4.2). The enum is
+/// `#[non_exhaustive]`, so later milestones add variants without a breaking
+/// change (the `PoolError` precedent).
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum RecipeError {
@@ -43,4 +45,28 @@ pub enum RecipeError {
     /// capability error so the offending rule is preserved verbatim.
     #[error("invalid recipe network policy or credential operation: {0}")]
     Policy(#[from] proxenos_capabilities::CapabilityError),
+
+    /// No row exists for the requested id.
+    #[error("recipe registry: {0} not found")]
+    NotFound(&'static str),
+
+    /// A `UNIQUE`-constraint violation — an enabled recipe with the same
+    /// name already exists (names are unique among enabled recipes).
+    /// Surfaced as a typed error so callers can tell a duplicate apart from
+    /// an arbitrary storage failure.
+    #[error("recipe registry conflict: {0}")]
+    Conflict(&'static str),
+
+    /// An underlying storage failure from the SQLite layer.
+    #[error("recipe registry storage error: {0}")]
+    Storage(#[from] sqlx::Error),
+
+    /// Emitting an audit event for a registry write failed. Audit is
+    /// appended *after* the row commits (the
+    /// [`AuditLog`](proxenos_audit::AuditLog) takes its own connection and
+    /// cannot enlist in the registry's transaction), so the row persists
+    /// even when this is returned — the same post-commit window the
+    /// capabilities engine and pool registry accept.
+    #[error("recipe registry audit error: {0}")]
+    Audit(#[from] proxenos_audit::AuditError),
 }

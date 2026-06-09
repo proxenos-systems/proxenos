@@ -50,7 +50,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `proto_audited_markers_match_registered_kinds` enforces it. The registered total
   grew 9 (Phase 1+2) → 16 (Phase 3, +`credential.*`/`handle.*`) → 25 (Phase 4,
   +9 `sandbox.*`) → **29** (+4 `network.*` from the network-policy work) → **36** (+7
-  `backend.*`/`pool.*` from the v1.0/phase-1 pool registry). New kinds extend the
+  `backend.*`/`pool.*` from the v1.0/phase-1 pool registry) → **38** (+2
+  `recipe.registered`/`recipe.removed` from the v1.0/phase-4 recipe registry;
+  `recipe.launched` lands with its emitter, `recipe_launch`). New kinds extend the
   registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:

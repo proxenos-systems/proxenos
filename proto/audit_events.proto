@@ -369,3 +369,31 @@ message PoolEnablementChangedPayload {
   string pool_id = 1;
   bool enabled = 2;
 }
+
+// =============================================================================
+// v1.0/phase-4: harness-recipe registry events
+// =============================================================================
+//
+// Operator-driven kinds; both carry the acting session (the
+// backend.registered precedent). recipe.launched (the recipe -> sandbox ->
+// issued-capabilities link) lands with its emitter, recipe_launch, in
+// milestone 4.3.
+
+// AUDITED: kind = "recipe.registered"
+// Emitted when an operator registers a harness recipe. The id is
+// server-assigned at registration; the name is the operator-facing key
+// (unique among enabled recipes).
+message RecipeRegisteredPayload {
+  string recipe_id = 1;
+  string name = 2;
+  string recipe_version = 3;
+}
+
+// AUDITED: kind = "recipe.removed"
+// Emitted when an operator removes a recipe. Operator removal is the only
+// removal path in v1 (no reason discriminant; a future cause adds an
+// append-only field).
+message RecipeRemovedPayload {
+  string recipe_id = 1;
+  string name = 2;
+}

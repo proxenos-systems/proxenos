@@ -12,18 +12,24 @@
 //! pre-issuing the capabilities the recipe declares; the design basis is
 //! `docs/prds/v1.0/phase-4-harness-recipes.md` and its design notes.
 //!
-//! Milestone 4.1 ships the types + proto + codec; milestone 4.2 adds the
-//! durable `RecipeRegistry` (the `SqliteRecipeRegistry` over the `0005`
-//! migration) plus its audit kinds. The `RecipeManage` capability gate,
-//! `recipe_launch`, and the IPC surface arrive in 4.3 / 4.5.
+//! Milestone 4.1 shipped the types + proto + codec; milestone 4.2 adds the
+//! durable [`RecipeRegistry`] (the [`SqliteRecipeRegistry`] over the `0005`
+//! migration) plus its `recipe.registered` / `recipe.removed` audit kinds.
+//! The `RecipeManage` capability gate, `recipe_launch`, and the IPC surface
+//! arrive in 4.3 / 4.5.
 
 #![deny(missing_docs)]
 
 pub mod codec;
 pub mod error;
+pub mod registry;
+pub mod registry_impl;
+mod store;
 pub mod types;
 
 pub use error::RecipeError;
+pub use registry::RecipeRegistry;
+pub use registry_impl::SqliteRecipeRegistry;
 pub use types::{
     ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
     RecipeEnvEntry, RecipeMount,

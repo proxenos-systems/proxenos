@@ -2627,12 +2627,19 @@ dependencies = [
 name = "proxenos-recipes"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
  "prost",
+ "proxenos-audit",
  "proxenos-capabilities",
  "proxenos-proto",
  "proxenos-sandbox",
+ "proxenos-store",
  "proxenos-types",
+ "sqlx",
+ "tempfile",
  "thiserror 2.0.18",
+ "time",
+ "tokio",
  "url",
  "uuid",
 ]
