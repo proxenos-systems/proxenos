@@ -43,8 +43,9 @@ Phase-3's own README sketch said `get_network_policy_for_recipe` "is a v1.0/phas
 ### What it integrates
 
 - **Sandboxing** (foundation): `SandboxSpec` = kind/limits/mounts/env/networking/label/name_hint; `SandboxCreateRequest` = spec + `owning_task` + `lifecycle_capability_id` + `network_policy_capability_id`. A recipe produces all of this.
-- **Credentials** (foundation): the broker mints a `CredentialUse` per handle at create — the precedent for `recipe_launch` minting capabilities on the caller's behalf.
-- **Network policy** (phase-3): `NetworkingMode::DnsAllowList(NetworkPolicy)` with a create-time `requested ⊆ grant` gate + per-connection recheck. A recipe declares the policy; launch mints the capability; tag-60 reads it.
+- **Credentials** (foundation): the broker mints a `CredentialUse` per handle *inside* the create flow — the precedent for the **one** create-internal mint `recipe_launch` relies on (the lifecycle/network capabilities are *not* minted by create; see below).
+- **Capability issuance** (foundation): the `CapabilityEngine` exposes `issue` (direct, explicit grant), `issue_from_template` (a template's fixed grant), and `attenuate` (child ⊆ held parent). The as-built `handle_sandbox_create` **checks** supplied `lifecycle_capability_id`/`network_policy_capability_id` against the requested grant (`requested ⊆ grant` lattice check) — it does not issue them. So `recipe_launch` must *pre-issue* both via the engine, then feed their IDs into create.
+- **Network policy** (phase-3): `NetworkingMode::DnsAllowList(NetworkPolicy)` with a create-time `requested ⊆ grant` gate + per-connection recheck. A recipe declares the policy; launch issues the capability from it; tag-60 reads it.
 - **Guest images**: `assets/base-image/Containerfile` (debian trixie-slim, digest-pinned, `include_bytes!` into `proxenos-sandbox`, bind-mounted read-only) and `assets/macos-guest/Containerfile`, with a reproducibility hash and image-hash sentinel. The base currently **omits Node deliberately** — phase-4 reverses that per decision 4.
 
 ### The Claude Code empirical risk (carried into acceptance)
@@ -65,20 +66,20 @@ Per the design-notes schema. `RecipeId` joins the `proxenos-types` UUID family. 
 
 A unit grant at proto tag 24 (next after `pool_manage = 23`), the `PoolManage` shape exactly: enum variant + `"recipe_manage"` discriminant + codec arm + the reflexive `Attenuable` arm (**the `(RecipeManage, RecipeManage) => true` arm is mandatory and compiler-silent — the same `_ => false` trap as PoolManage; pin it with a unit test**) + a seeded owner template at `introduced_in_version = "0.4.0"`. It gates the whole recipe surface (register/remove/list/get/launch); a future `RecipeLaunch`-vs-`RecipeManage` split is the `PoolObserve` precedent (gate reads/manage/launch at distinguishable call sites so the split is local).
 
-### `recipe_launch` (server-side resolution + minting)
+### `recipe_launch` (server-side resolution + capability pre-issuance)
 
-The load-bearing addition. `recipe_launch(recipe_id, launch_params)` (gated `RecipeManage`):
+The load-bearing addition. `recipe_launch(recipe_id, launch_params)` (gated `RecipeManage`). The create path *checks* supplied capability IDs, so the capabilities are issued **first**, then create validates them:
 
 1. Fetch the recipe; reject if disabled/absent (`not_found`).
 2. Build the `SandboxSpec` from the recipe + `launch_params` (host paths for the `mount_spec` roles; the project dir is a launch argument). Inject the endpoint env per flavor (design-notes table), merged with `extra_env`.
-3. Mint a `SandboxLifecycle` capability from the principal's authority → `lifecycle_capability_id`.
-4. Mint a `NetworkPolicy` capability from the recipe's `network_policy` (v1: directly; v2: attenuated ⊆ principal) → `network_policy_capability_id`.
-5. Mint a `CredentialUse` per `credential_handles` entry (the existing handle path).
-6. Set `owning_task` from `lifetime` (`Session` → session-scoped; `OneShot` → a task UUID).
-7. Call the existing create path; on the provisioned sandbox, run `setup_command` via the existing exec path; record the `entrypoint` for interactive exec.
-8. Emit `recipe.launched` (recipe id → sandbox id → minted capability ids). The capability mints emit their own `capability.issued`; create emits `sandbox.created`.
+3. Pre-issue `SandboxLifecycle` via `issue_from_template` (the seeded owner template; `SessionBound`, `owner` = launching user, `issued_by` = launching session) → `lifecycle_capability_id`.
+4. Pre-issue `NetworkPolicy` via `issue` (direct, scoped — grant = the recipe's `network_policy`; no template exists for this scoped grant, matching how phase-3 mints NetworkPolicy capabilities today) → `network_policy_capability_id`.
+5. Set `owning_task` from `lifetime` (`Session` → session-scoped; `OneShot` → a task UUID).
+6. Call the existing create path with the spec + those two IDs + the `credential_handles`; **create internally mints a `CredentialUse` per handle** (the existing broker step — the only create-internal mint). Create's `requested ⊆ grant` check on the network capability is equality (spec policy = granted policy = recipe policy).
+7. On the provisioned sandbox, run `setup_command` via the existing exec path; record the `entrypoint` for interactive exec.
+8. Emit `recipe.launched` (recipe id → sandbox id → issued capability ids). The two pre-issues emit their own `capability.issued`; create emits `sandbox.created`.
 
-The minting is gated and bounded: `RecipeManage` authorizes it, and in v1 the single owner can grant anything the recipe declares. The capability-minting-on-behalf pattern is the credential broker's, not a new trust primitive.
+The issuance is gated and bounded: `RecipeManage` authorizes `recipe_launch`, and the v1 scoping is that it issues **exactly the recipe's declared grants — no more** (the caller cannot request a policy beyond the recipe). This is not escalation: it does server-side what the owner can already do via the same `issue` path. The "bounded by the launching principal's own authority" property is the v2 layer (non-owner launchers), where `attenuate`-from-a-held-parent replaces direct `issue` — needing a `NetworkPolicy` authority-root that isn't seeded today.
 
 ### Endpoint env-injection
 
@@ -107,10 +108,11 @@ Implement `get_network_policy_for_recipe` (the request/response messages already
 - Integration tests against a temp DB (the pool-registry test shape).
 - Acceptance gate.
 
-### Milestone 4.3 — `recipe_launch` resolution + minting (3-4 days; max reasoning)
+### Milestone 4.3 — `recipe_launch` resolution + capability pre-issuance (3-4 days; max reasoning)
 
-- The resolution + capability-minting in the kernel per §`recipe_launch`. The endpoint env-injection. The `recipe.launched` audit kind.
-- Tests: resolution produces the expected `SandboxSpec` from a recipe + launch params; the minted capabilities match the recipe's declarations; `Session`/`OneShot` → `owning_task`; env injection per flavor. (Mock or in-process the create path where a full sandbox is heavy; a real-create path is exercised in 4.7's integration test.)
+- The resolution + **pre-issuance** in the kernel per §`recipe_launch`: `issue_from_template` for `SandboxLifecycle`, `issue` (direct, scoped to the recipe's policy) for `NetworkPolicy`, then create (which validates them and mints `CredentialUse` per handle internally). The endpoint env-injection. The `recipe.launched` audit kind.
+- **Settle the authority model** (the load-bearing call): v1 uses direct `issue` by the launching principal, scoped to exactly the recipe's declared grants; confirm against the tree that this matches phase-3's existing NetworkPolicy issuance path (so `recipe_launch` reuses it server-side rather than inventing one). Record the v2 `attenuate`-from-held-parent refinement (and its missing `NetworkPolicy` authority-root) as deferred.
+- Tests: resolution produces the expected `SandboxSpec` from a recipe + launch params; the pre-issued capabilities carry exactly the recipe's declared grants (the network capability's grant == the recipe's policy; the caller cannot widen it); `Session`/`OneShot` → `owning_task`; env injection per flavor. (Mock or in-process the create path where a full sandbox is heavy; a real-create path is exercised in 4.7's integration test.)
 - Acceptance gate.
 
 ### Milestone 4.4 — Guest-image Node.js (1-2 days)
@@ -141,8 +143,8 @@ Implement `get_network_policy_for_recipe` (the request/response messages already
 
 ## Normative invariants (what reviewers must protect)
 
-- **`recipe_launch` mints only what the recipe declares, gated by `RecipeManage`, bounded by the principal's authority.** It is not an unbounded capability factory; the v2 refinement is `recipe.grants ⊆ principal.grants`.
-- **A recipe's network policy is the single source for both its launches and tag-60.** `recipe_launch` mints the `NetworkPolicy` capability from it and `get_network_policy_for_recipe` returns it — they never diverge.
+- **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by `RecipeManage`.** It issues `SandboxLifecycle` (from template) + `NetworkPolicy` (direct, scoped to the recipe's policy) *before* create, which validates them; the caller cannot widen the policy beyond the recipe. It is not an unbounded capability factory. The v2 refinement bounds issuance by the launching principal's own authority (`attenuate`-from-held-parent) for non-owner launchers.
+- **A recipe's network policy is the single source for both its launches and tag-60.** `recipe_launch` issues the `NetworkPolicy` capability from it and `get_network_policy_for_recipe` returns it — they never diverge.
 - **Phase-4 maps onto the existing sandbox lifecycle; it does not re-implement execution.** Create/exec/destroy stay the foundation RPCs.
 - **The endpoint target is operator-set and forward-compatible.** v1 points at the backend directly (policy-bounded, not brokered); phase-7 flips it without a recipe-schema change.
 - **`RecipeManage` has an explicit reflexive `Attenuable` arm** (the `_ => false` trap; unit-tested), and `map_recipe_error_to_wire` is an explicit match with a warned catch-all.
