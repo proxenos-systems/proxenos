@@ -36,6 +36,7 @@ enum PagingPolicyProto {
   PAGING_POLICY_PINNED = 1;        // vLLM: one model/process, no fault-in
   PAGING_POLICY_DEMAND_PAGED = 2;  // oMLX: faults models in/out under pressure
   PAGING_POLICY_FRONTED = 3;       // Lemonade: many engines behind one endpoint
+  PAGING_POLICY_HOSTED = 4;        // hosted API: provider keeps everything resident
 }
 
 // A model's current serving state on its pool. Advisory. Amendment 07 §3.
@@ -214,7 +215,16 @@ message BackendInstanceProto {
   ReachabilityProto reachability = 13;            // advisory; probe writes (v1.0/phase-2)
   string last_probed_at = 14;                     // "" = None; RFC 3339 'Z'
   string backend_version = 15;                    // "" = None
-  reserved 16 to 24;
+  // The credential the probe authenticates with (v1.0/phase-5). "" = None
+  // (keyless local backends). CredentialId UUID string; the secret bytes
+  // never appear here — the daemon-internal resolver reads them through the
+  // broker at probe time.
+  string credential = 16;
+  // Case-sensitive prefix filters against model_variant_id (v1.0/phase-5,
+  // design-notes decision 4). Empty = no filter. Applied by the reconcile,
+  // never by the adapter; a filtered-out model is unserved.
+  repeated string model_filter = 17;
+  reserved 18 to 24;
 }
 
 // =============================================================================
@@ -263,8 +273,8 @@ message CrossNodeBackendViewProto {
 // daemon's pinned node identity — clients never assert node identity) and minus
 // the server-assigned id / probe-written reachability / last_probed_at /
 // backend_version. Field tags mirror BackendInstanceProto's overlapping fields
-// for readability; 1, 2 (id, node) and 13+ (server/probe fields) are reserved so
-// the two messages never silently diverge.
+// for readability; 1, 2 (id, node) and 13–15 (probe-written fields) are
+// reserved so the two messages never silently diverge.
 message BackendConfigProto {
   BackendKindProto kind = 3;
   PagingPolicyProto paging_policy = 4;
@@ -276,6 +286,9 @@ message BackendConfigProto {
   SovereigntyClassProto sovereignty_default = 10;
   TrustClassIsolationProto trust_class_isolation = 11;
   BackendManagementProto backend_management = 12;
+  string credential = 16;                         // "" = None; see BackendInstanceProto
+  repeated string model_filter = 17;              // see BackendInstanceProto
   reserved 1, 2;
-  reserved 13 to 24;
+  reserved 13 to 15;
+  reserved 18 to 24;
 }

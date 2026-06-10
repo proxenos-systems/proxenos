@@ -18,7 +18,7 @@ use crate::types::{
     ThroughputSample, TrustClassIsolation,
 };
 use async_trait::async_trait;
-use proxenos_types::{BackendInstanceId, NodeId, PoolId, SessionId};
+use proxenos_types::{BackendInstanceId, CredentialId, NodeId, PoolId, SessionId};
 
 /// Operator-supplied configuration to register a backend instance. The registry
 /// generates the [`BackendInstanceId`] and sets `reachability = Unreachable` /
@@ -46,6 +46,12 @@ pub struct BackendConfig {
     pub trust_class_isolation: TrustClassIsolation,
     /// Who owns the backend's process lifecycle.
     pub backend_management: BackendManagement,
+    /// The credential the probe authenticates with (v1.0/phase-5). `None` =
+    /// keyless (local backends).
+    pub credential: Option<CredentialId>,
+    /// Case-sensitive prefix filters against `model_variant_id`
+    /// (v1.0/phase-5). Empty = no filter.
+    pub model_filter: Vec<String>,
 }
 
 /// What a v1.0/phase-2 probe discovered about one model on a backend. The registry

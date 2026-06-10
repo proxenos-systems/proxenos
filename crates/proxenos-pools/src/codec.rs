@@ -22,7 +22,7 @@ use crate::types::{
 };
 use prost::Message;
 use proxenos_proto::pools as proto;
-use proxenos_types::{BackendInstanceId, NodeId, PoolId};
+use proxenos_types::{BackendInstanceId, CredentialId, NodeId, PoolId};
 use uuid::Uuid;
 
 // =============================================================================
@@ -113,6 +113,8 @@ pub fn backend_instance_to_proto(b: &BackendInstance) -> proto::BackendInstanceP
         reachability: reachability_to_proto(b.reachability) as i32,
         last_probed_at: b.last_probed_at.clone().unwrap_or_default(),
         backend_version: b.backend_version.clone().unwrap_or_default(),
+        credential: b.credential.map(|c| c.to_string()).unwrap_or_default(),
+        model_filter: b.model_filter.clone(),
     }
 }
 
@@ -133,6 +135,8 @@ fn proto_to_backend_instance(p: proto::BackendInstanceProto) -> Result<BackendIn
         reachability: proto_to_reachability(p.reachability)?,
         last_probed_at: opt_string(p.last_probed_at),
         backend_version: opt_string(p.backend_version),
+        credential: parse_opt_credential(&p.credential)?,
+        model_filter: p.model_filter,
     };
     b.validate()?;
     Ok(b)
@@ -210,6 +214,8 @@ pub fn backend_config_to_proto(c: &BackendConfig) -> proto::BackendConfigProto {
         sovereignty_default: sovereignty_class_to_proto(c.sovereignty_default) as i32,
         trust_class_isolation: trust_class_isolation_to_proto(c.trust_class_isolation) as i32,
         backend_management: backend_management_to_proto(c.backend_management) as i32,
+        credential: c.credential.map(|cr| cr.to_string()).unwrap_or_default(),
+        model_filter: c.model_filter.clone(),
     }
 }
 
@@ -232,6 +238,8 @@ pub fn proto_to_backend_config(
         sovereignty_default: proto_to_sovereignty_class(p.sovereignty_default)?,
         trust_class_isolation: proto_to_trust_class_isolation(p.trust_class_isolation)?,
         backend_management: proto_to_backend_management(p.backend_management)?,
+        credential: parse_opt_credential(&p.credential)?,
+        model_filter: p.model_filter,
     })
 }
 
@@ -389,6 +397,7 @@ fn paging_policy_to_proto(p: PagingPolicy) -> proto::PagingPolicyProto {
         PagingPolicy::Pinned => P::PagingPolicyPinned,
         PagingPolicy::DemandPaged => P::PagingPolicyDemandPaged,
         PagingPolicy::Fronted => P::PagingPolicyFronted,
+        PagingPolicy::Hosted => P::PagingPolicyHosted,
     }
 }
 
@@ -398,6 +407,7 @@ fn proto_to_paging_policy(i: i32) -> Result<PagingPolicy, PoolError> {
         P::PagingPolicyPinned => Ok(PagingPolicy::Pinned),
         P::PagingPolicyDemandPaged => Ok(PagingPolicy::DemandPaged),
         P::PagingPolicyFronted => Ok(PagingPolicy::Fronted),
+        P::PagingPolicyHosted => Ok(PagingPolicy::Hosted),
         P::PagingPolicyUnspecified => Err(PoolError::InvalidEncoding("paging_policy UNSPECIFIED")),
     }
 }
@@ -598,6 +608,17 @@ fn parse_node(s: &str) -> Result<NodeId, PoolError> {
     NodeId::new(s).map_err(|_| PoolError::InvalidEncoding("node id is empty"))
 }
 
+/// `"" = None`; anything non-empty must be a UUID (the recipes-codec
+/// `credential_id` convention).
+fn parse_opt_credential(s: &str) -> Result<Option<CredentialId>, PoolError> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    Uuid::parse_str(s)
+        .map(|u| Some(CredentialId(u)))
+        .map_err(|_| PoolError::InvalidEncoding("credential id is not a UUID"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +629,9 @@ mod tests {
     }
     fn pid() -> PoolId {
         PoolId::from_str("00000000-0000-4000-8000-000000000002").unwrap()
+    }
+    fn cid() -> CredentialId {
+        CredentialId::from_str("00000000-0000-4000-8000-000000000003").unwrap()
     }
 
     fn sample_backend() -> BackendInstance {
@@ -627,6 +651,8 @@ mod tests {
             reachability: Reachability::Reachable,
             last_probed_at: Some("2026-06-05T00:00:00Z".to_string()),
             backend_version: Some("0.1.0".to_string()),
+            credential: Some(cid()),
+            model_filter: vec!["claude-".to_string(), "gpt-".to_string()],
         }
     }
 
@@ -679,6 +705,8 @@ mod tests {
             sovereignty_default: b.sovereignty_default,
             trust_class_isolation: b.trust_class_isolation,
             backend_management: b.backend_management,
+            credential: b.credential,
+            model_filter: b.model_filter,
         }
     }
 
@@ -700,18 +728,21 @@ mod tests {
             PagingPolicy::Pinned,
             PagingPolicy::DemandPaged,
             PagingPolicy::Fronted,
+            PagingPolicy::Hosted,
         ] {
             for profile in [
                 ConcurrencyProfile::ConcurrentOk,
                 ConcurrencyProfile::SerializesWithQueue { depth: 7 },
                 ConcurrencyProfile::SerializesStrict,
             ] {
-                for (ceiling, last, ver) in [
-                    (None, None, None),
+                for (ceiling, last, ver, cred, filter) in [
+                    (None, None, None, None, vec![]),
                     (
                         Some(96u64 << 30),
                         Some("2026-06-05T00:00:00Z".to_string()),
                         Some("0.1.0".to_string()),
+                        Some(cid()),
+                        vec!["claude-".to_string(), "gpt-".to_string()],
                     ),
                 ] {
                     let mut b = sample_backend();
@@ -720,6 +751,8 @@ mod tests {
                     b.memory_ceiling_bytes = ceiling;
                     b.last_probed_at = last.clone();
                     b.backend_version = ver.clone();
+                    b.credential = cred;
+                    b.model_filter = filter.clone();
                     rt_backend(b);
                 }
             }
@@ -864,6 +897,24 @@ mod tests {
             decode_backend_instance(&pb.encode_to_vec()),
             Err(PoolError::InvalidEncoding(_))
         ));
+    }
+
+    #[test]
+    fn decode_rejects_non_uuid_credential() {
+        let mut pb = backend_instance_to_proto(&sample_backend());
+        pb.credential = "not-a-uuid".to_string();
+        assert!(matches!(
+            decode_backend_instance(&pb.encode_to_vec()),
+            Err(PoolError::InvalidEncoding(_))
+        ));
+        // "" decodes to None, not an error.
+        pb.credential = String::new();
+        assert_eq!(
+            decode_backend_instance(&pb.encode_to_vec())
+                .unwrap()
+                .credential,
+            None
+        );
     }
 
     #[test]

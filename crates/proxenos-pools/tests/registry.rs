@@ -107,6 +107,8 @@ fn sample_config(node: &str) -> BackendConfig {
         sovereignty_default: SovereigntyClass::Local,
         trust_class_isolation: TrustClassIsolation::Shared,
         backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
     }
 }
 
@@ -394,6 +396,42 @@ async fn unreachable_probe_keeps_last_known_version_and_ceiling() {
     assert!(
         b.last_probed_at.is_some(),
         "the unreachable probe still stamps last_probed_at"
+    );
+}
+
+/// The phase-2 `None`-boundary watch-item, verified for the hosted shape
+/// (phase-5 design-notes decision 5): a hosted backend registers with a `None`
+/// ceiling, its probe legitimately reports `None` version/ceiling while
+/// REACHABLE, and `record_backend_probe`'s leave-intact semantics must
+/// preserve `None` = `None` — not invent a value, not error. Confirms the
+/// `omlx-adapter.md` watch-item language stands unamended.
+#[tokio::test]
+async fn reachable_probe_with_none_facts_preserves_hosted_nones() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let mut config = sample_config("local");
+    config.kind = BackendKind::Anthropic;
+    config.paging_policy = PagingPolicy::Hosted;
+    config.endpoint_url = "https://api.anthropic.com".to_string();
+    config.memory_ceiling_bytes = None;
+    config.sovereignty_default = SovereigntyClass::HostedTrusted;
+    let backend = reg.register_backend(config, actor).await.unwrap();
+
+    // A reachable probe that reports no version and no ceiling — the hosted
+    // steady state, not a failure.
+    reg.record_backend_probe(&backend, true, None, None)
+        .await
+        .unwrap();
+
+    let b = reg.get_backend(&backend).await.unwrap().unwrap();
+    assert_eq!(b.reachability, Reachability::Reachable);
+    assert_eq!(b.backend_version, None, "None stays None while reachable");
+    assert_eq!(
+        b.memory_ceiling_bytes, None,
+        "None stays None while reachable"
+    );
+    assert!(
+        b.last_probed_at.is_some(),
+        "the probe still stamps last_probed_at"
     );
 }
 

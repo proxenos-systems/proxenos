@@ -59,6 +59,8 @@ pub fn backend_config(node: &str, endpoint_url: &str) -> BackendConfig {
         sovereignty_default: SovereigntyClass::Local,
         trust_class_isolation: TrustClassIsolation::Shared,
         backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
     }
 }
 

@@ -308,7 +308,7 @@ message BackendRegisteredPayload {
   string backend_id = 1;
   string node_id = 2;
   string backend_kind = 3;               // 'mlx'|'lemonade'|'vllm'|'openai_compatible'|'anthropic'|'openai'|'google'
-  string paging_policy = 4;              // 'pinned'|'demand_paged'|'fronted'
+  string paging_policy = 4;              // 'pinned'|'demand_paged'|'fronted'|'hosted'
 }
 
 // AUDITED: kind = "backend.removed"

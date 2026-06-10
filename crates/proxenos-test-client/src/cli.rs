@@ -352,6 +352,10 @@ pub enum BackendCommand {
         /// Backend management. Default: external.
         #[arg(long, value_enum, default_value = "external")]
         management: ManagementArg,
+        /// Model-id prefix filter; repeatable. Empty = no filter
+        /// (v1.0/phase-5; applied by the reconcile, not the adapter).
+        #[arg(long = "model-filter")]
+        model_filter: Vec<String>,
     },
     /// Remove a backend instance (cascades to its pools).
     Remove { backend_id: String },
@@ -467,6 +471,7 @@ pub enum PagingPolicyArg {
     Pinned,
     DemandPaged,
     Fronted,
+    Hosted,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -817,6 +822,7 @@ mod tests {
                 sovereignty,
                 isolation,
                 management,
+                model_filter,
                 ..
             }) => {
                 assert!(matches!(kind, BackendKindArg::Mlx));
@@ -833,6 +839,44 @@ mod tests {
                 assert!(matches!(sovereignty, SovereigntyArg::Local));
                 assert!(matches!(isolation, IsolationArg::Shared));
                 assert!(matches!(management, ManagementArg::External));
+                assert!(model_filter.is_empty());
+            }
+            other => panic!("expected Backend Register, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_backend_register_repeatable_model_filter() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "backend",
+            "register",
+            "--kind",
+            "anthropic",
+            "--paging-policy",
+            "hosted",
+            "--endpoint",
+            "https://api.anthropic.com",
+            "--concurrency-budget",
+            "4",
+            "--concurrency-profile",
+            "concurrent-ok",
+            "--model-filter",
+            "claude-",
+            "--model-filter",
+            "gpt-",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Backend(BackendCommand::Register {
+                kind,
+                paging_policy,
+                model_filter,
+                ..
+            }) => {
+                assert!(matches!(kind, BackendKindArg::Anthropic));
+                assert!(matches!(paging_policy, PagingPolicyArg::Hosted));
+                assert_eq!(model_filter, ["claude-", "gpt-"]);
             }
             other => panic!("expected Backend Register, got {other:?}"),
         }

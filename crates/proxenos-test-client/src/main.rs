@@ -1083,6 +1083,7 @@ async fn backend_dispatch(
             sovereignty,
             isolation,
             management,
+            model_filter,
         } => {
             let config = build_backend_config(
                 *kind,
@@ -1096,6 +1097,7 @@ async fn backend_dispatch(
                 *sovereignty,
                 *isolation,
                 *management,
+                model_filter.clone(),
             )?;
             backend_register(conn, config).await
         }
@@ -1139,6 +1141,7 @@ fn build_backend_config(
     sovereignty: cli::SovereigntyArg,
     isolation: cli::IsolationArg,
     management: cli::ManagementArg,
+    model_filter: Vec<String>,
 ) -> anyhow::Result<poolproto::BackendConfigProto> {
     use poolproto::concurrency_profile_proto::Profile;
     let profile = match concurrency_profile {
@@ -1178,6 +1181,10 @@ fn build_backend_config(
         sovereignty_default: sovereignty_to_i32(sovereignty),
         trust_class_isolation: isolation_to_i32(isolation),
         backend_management: management_to_i32(management),
+        // `--credential <label>` lands with the v1.0/5.2 resolver (label->id
+        // via the credential list RPC); until then registers are keyless.
+        credential: String::new(),
+        model_filter,
     })
 }
 
@@ -1462,6 +1469,7 @@ fn paging_policy_to_i32(p: cli::PagingPolicyArg) -> i32 {
         cli::PagingPolicyArg::Pinned => P::PagingPolicyPinned,
         cli::PagingPolicyArg::DemandPaged => P::PagingPolicyDemandPaged,
         cli::PagingPolicyArg::Fronted => P::PagingPolicyFronted,
+        cli::PagingPolicyArg::Hosted => P::PagingPolicyHosted,
     }) as i32
 }
 
@@ -1535,6 +1543,7 @@ fn paging_policy_str(i: i32) -> &'static str {
         P::PagingPolicyPinned => "pinned",
         P::PagingPolicyDemandPaged => "demand_paged",
         P::PagingPolicyFronted => "fronted",
+        P::PagingPolicyHosted => "hosted",
         P::PagingPolicyUnspecified => "unspecified",
     }
 }
@@ -1657,6 +1666,8 @@ fn backend_instance_to_json(b: &poolproto::BackendInstanceProto) -> Value {
         "reachability": reachability_str(b.reachability),
         "last_probed_at": opt_string(&b.last_probed_at),
         "backend_version": opt_string(&b.backend_version),
+        "credential": opt_string(&b.credential),
+        "model_filter": b.model_filter,
     })
 }
 
@@ -2082,6 +2093,7 @@ mod pool_discriminant_tests {
                 cli::PagingPolicyArg::Pinned => "pinned",
                 cli::PagingPolicyArg::DemandPaged => "demand_paged",
                 cli::PagingPolicyArg::Fronted => "fronted",
+                cli::PagingPolicyArg::Hosted => "hosted",
             };
             assert_eq!(paging_policy_str(paging_policy_to_i32(*v)), expected);
         }
