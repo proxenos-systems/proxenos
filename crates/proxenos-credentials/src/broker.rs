@@ -45,9 +45,39 @@ use uuid::Uuid;
 
 use crate::backend::StorageBackend;
 use crate::error::CredentialError;
+use crate::resolver::ResolveConsumer;
 use crate::secret::Secret;
 use crate::store::{CredentialStore, credential_kind_str, operation_str};
 use crate::{Credential, CredentialHandle, CredentialKind};
+
+/// Subscription OAuth tokens (Claude Pro/Max, `sk-ant-oat*`) are never
+/// brokered — Anthropic's consumer terms (clarified 2026-02-19,
+/// enforced from 2026-01-09 / 2026-04-04) prohibit their use in any
+/// non-official product, and keychain/credential-file
+/// extraction-for-reuse is exactly the banned pattern brokering would
+/// mechanize (phase-5 design-notes decision 2). The compliant path is
+/// the mount-based subscription recipe: the official binary inside the
+/// sandbox manages its own OAuth state and Proxenos never touches it.
+/// A narrow, documented prefix refusal — applied at `enroll` AND
+/// `rotate` (the invariant is the broker never *stores* one; an
+/// enroll-only check would let a rotate smuggle one in under an
+/// existing id). Removable only with the policy basis re-verified.
+const SUBSCRIPTION_TOKEN_PREFIX: &[u8] = b"sk-ant-oat";
+
+/// The refusal message; names the compliant pattern and where it is
+/// documented (the `claude-code-subscription` runbook, v1.0/5.5).
+const SUBSCRIPTION_TOKEN_REFUSED: &str = "subscription OAuth tokens (sk-ant-oat*) are never brokered; use the mount-based \
+     subscription recipe instead (docs/architecture/harness-recipes.md, claude-code-subscription)";
+
+/// Whether `secret` is a subscription OAuth token by prefix. Leading
+/// ASCII whitespace is ignored (a pasted token with a stray leading
+/// space must not dodge the refusal).
+fn is_subscription_token(secret: &Secret) -> bool {
+    secret
+        .as_bytes()
+        .trim_ascii_start()
+        .starts_with(SUBSCRIPTION_TOKEN_PREFIX)
+}
 
 /// The credential broker's public surface. Every method that mutates
 /// state is gated by a Phase 2 capability pass and emits an audit
@@ -178,6 +208,33 @@ pub trait Broker: Send + Sync + std::fmt::Debug {
         operation: CredentialOperation,
         calling_task: Option<TaskId>,
         calling_sandbox: SandboxId,
+    ) -> Result<Secret, CredentialError>;
+
+    /// Read the secret bytes for `id` on the daemon's own behalf
+    /// (v1.0/phase-5) — the store-egress path behind
+    /// [`crate::CredentialResolver`], serving daemon-internal consumers
+    /// (the backend probe) that act on operator-bound configuration
+    /// rather than through a session or handle.
+    ///
+    /// AUTHORITY MODEL: there is deliberately no capability pass here.
+    /// The capability check happens at *bind* time — attaching a
+    /// credential to its consumer is itself capability-gated and
+    /// audited (`BackendConfig.credential` rides the
+    /// `PoolManage`-gated register RPC) — and every plaintext egress
+    /// through this method is audited as `credential.resolved`. This
+    /// method is DAEMON-INTERNAL ONLY: it must never be reachable from
+    /// IPC dispatch, directly or transitively. v1 is single-owner;
+    /// multi-user ownership semantics are a recorded v2 design
+    /// question (phase-5 design-notes decision 2).
+    ///
+    /// Fails with [`CredentialError::NotFound`] /
+    /// [`CredentialError::Revoked`] before touching the storage
+    /// backend. The audit append is fail-closed: no audit record ⇒ no
+    /// plaintext returned.
+    async fn resolve_for_daemon(
+        &self,
+        id: CredentialId,
+        consumer: &ResolveConsumer,
     ) -> Result<Secret, CredentialError>;
 }
 
@@ -412,6 +469,9 @@ impl Broker for BrokerImpl {
         actor_session: SessionId,
     ) -> Result<Credential, CredentialError> {
         validate_pass_authorizes(&self.capabilities, &manage_pass, ManageOrUse::Manage).await?;
+        if is_subscription_token(&secret) {
+            return Err(CredentialError::InvalidInput(SUBSCRIPTION_TOKEN_REFUSED));
+        }
 
         let cred_id = CredentialId(Uuid::new_v4());
         let now = OffsetDateTime::now_utc();
@@ -489,6 +549,9 @@ impl Broker for BrokerImpl {
         actor_session: SessionId,
     ) -> Result<(), CredentialError> {
         validate_pass_authorizes(&self.capabilities, &manage_pass, ManageOrUse::Manage).await?;
+        if is_subscription_token(&new_secret) {
+            return Err(CredentialError::InvalidInput(SUBSCRIPTION_TOKEN_REFUSED));
+        }
 
         // Acquire the per-credential mutex so we don't race a concurrent
         // `use_handle` that's mid-fetch.
@@ -749,6 +812,60 @@ impl Broker for BrokerImpl {
     ) -> Result<Secret, CredentialError> {
         self.use_handle_internal(id, operation, calling_task, Some(calling_sandbox))
             .await
+    }
+
+    async fn resolve_for_daemon(
+        &self,
+        id: CredentialId,
+        consumer: &ResolveConsumer,
+    ) -> Result<Secret, CredentialError> {
+        // 1. Metadata; refuse missing/revoked before any backend touch.
+        let (cred, backend_ref) = self
+            .store
+            .get_credential(id)
+            .await?
+            .ok_or(CredentialError::NotFound)?;
+        if cred.revoked_at.is_some() {
+            return Err(CredentialError::Revoked);
+        }
+
+        // 2. Backend read under the per-credential mutex (serializes
+        // against a concurrent rotate mid-put; mirrors use_handle
+        // steps 6–8).
+        let secret = {
+            let lock = self.acquire_lock(id).await;
+            let _guard = lock.lock().await;
+            self.backend.get(&backend_ref.reference).await?
+        };
+
+        // 3. Audit the store egress — fail-closed: if the append
+        // fails, `secret` drops (zeroized) and is never returned.
+        // Kernel-attributed (no session — the daemon acts as itself
+        // on operator-bound configuration); actor_user carries the
+        // credential's owner.
+        let payload = audit_proto::CredentialResolvedPayload {
+            credential_id: id.0.to_string(),
+            consumer: consumer.consumer_str().to_string(),
+            context: consumer.context().unwrap_or_default(),
+        };
+        self.audit
+            .append(build_event(
+                payload,
+                Some(cred.owner_user),
+                None,
+                None,
+                None,
+            ))
+            .await?;
+
+        // 4. Best-effort last_used_at (mirrors use_handle; the audit
+        // entry is the canonical usage record).
+        let now = OffsetDateTime::now_utc();
+        if let Err(e) = self.store.update_last_used(id, now).await {
+            tracing::warn!(error = %e, "failed to update last_used_at");
+        }
+
+        Ok(secret)
     }
 }
 

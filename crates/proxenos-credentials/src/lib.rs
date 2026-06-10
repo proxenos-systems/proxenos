@@ -20,6 +20,11 @@
 //! - [`backend`] — the [`StorageBackend`](backend::StorageBackend)
 //!   trait and its production (`KeyringBackend`, milestone 3.3) and
 //!   test (`MemoryBackend`, milestone 3.2) implementations.
+//! - [`resolver`] — [`CredentialResolver`] + [`ResolveConsumer`]
+//!   (v1.0/phase-5): the daemon-internal resolve-and-cache layer over
+//!   [`Broker::resolve_for_daemon`] for consumers (the backend probe)
+//!   that act on operator-bound configuration rather than through a
+//!   session or handle.
 //! - Future milestones: `store` (3.4), `broker` + `audit` (3.5–3.6),
 //!   `reconcile` (3.7), `doctor` (3.8).
 //!
@@ -38,11 +43,13 @@
 pub mod backend;
 pub mod broker;
 pub mod error;
+pub mod resolver;
 pub mod secret;
 pub mod store;
 
 pub use broker::{Broker, BrokerImpl, ReconcileReport};
 pub use error::{BackendError, CredentialError};
+pub use resolver::{CredentialResolver, ResolveConsumer};
 pub use secret::Secret;
 pub use store::{
     BackendRef, CredentialStore, credential_kind_from_str, credential_kind_str, operation_from_str,

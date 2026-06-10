@@ -356,6 +356,12 @@ pub enum BackendCommand {
         /// (v1.0/phase-5; applied by the reconcile, not the adapter).
         #[arg(long = "model-filter")]
         model_filter: Vec<String>,
+        /// Credential the probe authenticates with (v1.0/phase-5):
+        /// a credential label (resolved via the list RPC; labels are
+        /// unique per (owner, provider) — an ambiguous label errors)
+        /// or a raw CredentialId UUID. Omit for keyless backends.
+        #[arg(long)]
+        credential: Option<String>,
     },
     /// Remove a backend instance (cascades to its pools).
     Remove { backend_id: String },
@@ -846,6 +852,32 @@ mod tests {
     }
 
     #[test]
+    fn backend_register_credential_defaults_to_none() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "backend",
+            "register",
+            "--kind",
+            "mlx",
+            "--paging-policy",
+            "demand-paged",
+            "--endpoint",
+            "http://127.0.0.1:8080/v1",
+            "--concurrency-budget",
+            "4",
+            "--concurrency-profile",
+            "concurrent-ok",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Backend(BackendCommand::Register { credential, .. }) => {
+                assert_eq!(credential, None);
+            }
+            other => panic!("expected Backend Register, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn parses_backend_register_repeatable_model_filter() {
         let args = Args::try_parse_from([
             "proxenos-test-client",
@@ -865,6 +897,8 @@ mod tests {
             "claude-",
             "--model-filter",
             "gpt-",
+            "--credential",
+            "work",
         ])
         .unwrap();
         match args.command {
@@ -872,11 +906,13 @@ mod tests {
                 kind,
                 paging_policy,
                 model_filter,
+                credential,
                 ..
             }) => {
                 assert!(matches!(kind, BackendKindArg::Anthropic));
                 assert!(matches!(paging_policy, PagingPolicyArg::Hosted));
                 assert_eq!(model_filter, ["claude-", "gpt-"]);
+                assert_eq!(credential.as_deref(), Some("work"));
             }
             other => panic!("expected Backend Register, got {other:?}"),
         }

@@ -102,7 +102,14 @@ works, validated live**; in-sandbox plain-http inference is a documented v1.0 li
 `recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
 `docs/architecture/harness-recipes.md`.
 
-Registered audit kinds total **39**; workspace version **0.4.0**.
+Registered audit kinds total **40**; workspace version **0.4.0**.
+
+**`v1.0/phase-5` (hosted adapters) is IN PROGRESS on branch `v1.0-phase-5-hosted-adapters`** —
+5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`) and 5.2
+(the daemon-internal credential resolver: `Broker::resolve_for_daemon` + `CredentialResolver`
+resolve-and-cache, `credential.resolved` kind 40, the `sk-ant-oat*` enroll/rotate refusal,
+`--credential` flag) are committed; 5.3 (Anthropic + OpenAI-compatible adapters), 5.4 (recipe
+credential-handle wiring), and 5.5 (recipes/live validation/close, `0.5.0`) remain.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -241,7 +248,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **39** (test `proto_audited_markers_match_registered_kinds`).
+  **40** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
@@ -285,8 +292,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   load→binding→operation→`engine.check`→increment→get order is load-bearing.
 - Service-name segregation: prod `"proxenos"`, tests `"proxenos-test"`
   (`PRODUCTION_SERVICE` / `TEST_SERVICE`).
-- `credential.*` / `handle.*` audit kinds and `handle.use_denied` reasons are
-  append-only.
+- `credential.*` / `handle.*` audit kinds, `handle.use_denied` reasons, and the
+  `credential.resolved` `consumer` set (`CREDENTIAL_RESOLVE_CONSUMERS`) are append-only;
+  `credential.resolved` fires per store egress (resolver cache miss), never per probe/hit,
+  and `Broker::resolve_for_daemon` is daemon-internal — never reachable from IPC dispatch.
+- The broker never stores a subscription OAuth token: `enroll` AND `rotate` hard-refuse
+  `sk-ant-oat*` (leading-whitespace-trimmed prefix) naming the runbook; `sk-ant-api*`
+  keys MUST pass.
 - Credential bytes never reach the OCI spec env / kernel cmdline: `split_env` routes
   `EnvValue::Credential` entries to `pending_credentials`, resolved post-handshake
   via the `CredentialEnv` control frame and zeroized (`split_env` unit tests

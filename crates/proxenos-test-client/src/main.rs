@@ -1084,7 +1084,12 @@ async fn backend_dispatch(
             isolation,
             management,
             model_filter,
+            credential,
         } => {
+            let credential_id = match credential {
+                Some(label_or_id) => Some(resolve_credential_flag(conn, label_or_id).await?),
+                None => None,
+            };
             let config = build_backend_config(
                 *kind,
                 *paging_policy,
@@ -1098,6 +1103,7 @@ async fn backend_dispatch(
                 *isolation,
                 *management,
                 model_filter.clone(),
+                credential_id,
             )?;
             backend_register(conn, config).await
         }
@@ -1142,6 +1148,7 @@ fn build_backend_config(
     isolation: cli::IsolationArg,
     management: cli::ManagementArg,
     model_filter: Vec<String>,
+    credential_id: Option<String>,
 ) -> anyhow::Result<poolproto::BackendConfigProto> {
     use poolproto::concurrency_profile_proto::Profile;
     let profile = match concurrency_profile {
@@ -1181,11 +1188,54 @@ fn build_backend_config(
         sovereignty_default: sovereignty_to_i32(sovereignty),
         trust_class_isolation: isolation_to_i32(isolation),
         backend_management: management_to_i32(management),
-        // `--credential <label>` lands with the v1.0/5.2 resolver (label->id
-        // via the credential list RPC); until then registers are keyless.
-        credential: String::new(),
+        credential: credential_id.unwrap_or_default(),
         model_filter,
     })
+}
+
+/// Resolve the `--credential` flag for `backend register`: a raw
+/// CredentialId UUID passes through; anything else is treated as a
+/// label and resolved client-side via the list RPC. Labels are unique
+/// only per (owner, provider), so an ambiguous label errors listing
+/// the matching (id, provider) pairs.
+async fn resolve_credential_flag(
+    conn: &mut Connection,
+    label_or_id: &str,
+) -> anyhow::Result<String> {
+    if uuid::Uuid::parse_str(label_or_id).is_ok() {
+        return Ok(label_or_id.to_string());
+    }
+    let frame = proto::ClientFrame {
+        request_id: 38,
+        body: Some(proto::client_frame::Body::ListCredentials(
+            proto::ListCredentialsRequest {},
+        )),
+    };
+    conn.send(&frame).await.context("send ListCredentials")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "ListCredentials").await?;
+    let creds = match resp.body {
+        Some(proto::server_frame::Body::ListCredentials(r)) => r.credentials,
+        Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
+        other => {
+            return Err(anyhow!("unexpected response to ListCredentials: {other:?}"));
+        }
+    };
+    let matches: Vec<_> = creds.iter().filter(|c| c.label == label_or_id).collect();
+    match matches.as_slice() {
+        [] => Err(anyhow!(
+            "no credential labeled `{label_or_id}` — enroll one first (`credential enroll`) \
+             or pass a credential id"
+        )),
+        [one] => Ok(one.id.clone()),
+        many => Err(anyhow!(
+            "credential label `{label_or_id}` is ambiguous across providers: {}; \
+             pass the credential id instead",
+            many.iter()
+                .map(|c| format!("{} ({})", c.id, c.provider))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 async fn backend_register(

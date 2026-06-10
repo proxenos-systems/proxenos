@@ -244,6 +244,13 @@ impl AuditPayload for proxenos_proto::audit::HandleUseDeniedPayload {
     const KIND: &'static str = "handle.use_denied";
 }
 
+// v1.0/phase-5 daemon-internal credential resolution (5.2). Emitted per
+// resolution (store egress), not per probe; see the payload's proto
+// comment and CREDENTIAL_RESOLVE_CONSUMERS below.
+impl AuditPayload for proxenos_proto::audit::CredentialResolvedPayload {
+    const KIND: &'static str = "credential.resolved";
+}
+
 // Phase 4 sandbox lifecycle (milestone 4.4).
 impl AuditPayload for proxenos_proto::audit::SandboxCreatedPayload {
     const KIND: &'static str = "sandbox.created";
@@ -376,6 +383,7 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::HandleRevokedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::HandleUsedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::HandleUseDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::CredentialResolvedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::SandboxCreatedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::SandboxCreateFailedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::SandboxExecStartedPayload as AuditPayload>::KIND,
@@ -424,6 +432,13 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
 /// `proto/audit_events.proto`. Adding a reason here is permitted; renaming or
 /// removing one is forbidden by the audit-stability invariant.
 pub const POOL_REMOVAL_REASONS: &[&str] = &["backend_removed", "probe_unserved"];
+
+/// Append-only `consumer` discriminant set for
+/// [`proxenos_proto::audit::CredentialResolvedPayload`] (v1.0/phase-5).
+/// Mirrors the payload's comment block in `proto/audit_events.proto`.
+/// Adding a consumer here is permitted; renaming or removing one is
+/// forbidden by the audit-stability invariant.
+pub const CREDENTIAL_RESOLVE_CONSUMERS: &[&str] = &["backend_probe"];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via
 /// `prost::Message::encode_to_vec` and stamps the event kind from
@@ -498,6 +513,26 @@ mod tests {
             let decoded = proxenos_proto::audit::PoolRemovedPayload::decode(bytes.as_slice())
                 .expect("decode pool.removed payload");
             assert_eq!(decoded.reason, *reason);
+        }
+    }
+
+    #[test]
+    fn credential_resolve_consumer_strings_round_trip() {
+        use prost::Message;
+        // Tripwire against silent renames of the append-only
+        // CREDENTIAL_RESOLVE_CONSUMERS discriminants (mirrors
+        // pool_removal_reason_strings_round_trip).
+        for consumer in CREDENTIAL_RESOLVE_CONSUMERS {
+            let payload = proxenos_proto::audit::CredentialResolvedPayload {
+                credential_id: "00000000-0000-0000-0000-000000000000".to_string(),
+                consumer: (*consumer).to_string(),
+                context: String::new(),
+            };
+            let bytes = payload.encode_to_vec();
+            let decoded =
+                proxenos_proto::audit::CredentialResolvedPayload::decode(bytes.as_slice())
+                    .expect("decode credential.resolved payload");
+            assert_eq!(decoded.consumer, *consumer);
         }
     }
 

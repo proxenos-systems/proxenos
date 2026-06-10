@@ -52,8 +52,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   +9 `sandbox.*`) → **29** (+4 `network.*` from the network-policy work) → **36** (+7
   `backend.*`/`pool.*` from the v1.0/phase-1 pool registry) → **38** (+2
   `recipe.registered`/`recipe.removed` from the v1.0/phase-4 recipe registry) →
-  **39** (+`recipe.launched` with its emitter, `recipe_launch`, v1.0/4.3). New
-  kinds extend the registry; they never rename or renumber.
+  **39** (+`recipe.launched` with its emitter, `recipe_launch`, v1.0/4.3) →
+  **40** (+`credential.resolved` with its emitter, `Broker::resolve_for_daemon`,
+  v1.0/5.2). New kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,
@@ -206,7 +207,37 @@ See also `docs/architecture/credentials.md`,
   sixteen; the `reason` strings used in `handle.use_denied` payloads (`not_found`,
   `expired`, `revoked`, `binding_mismatch`, `operation_not_permitted`,
   `use_limit_exceeded`, `authorizing_capability_invalid`, `credential_revoked`,
-  `credential_not_found`, `internal`) are also append-only.
+  `credential_not_found`, `internal`) are also append-only. v1.0/5.2 added
+  `credential.resolved` (the daemon-internal `Broker::resolve_for_daemon` egress
+  record); its `consumer` discriminant set
+  (`proxenos_audit::CREDENTIAL_RESOLVE_CONSUMERS`, starts `backend_probe`) is
+  append-only on the same terms, tripwired by
+  `credential_resolve_consumer_strings_round_trip`. `credential.resolved` is
+  emitted **per store egress** (a resolver cache miss), deliberately not per
+  probe pass or per cache hit — the chain records plaintext leaving the store
+  without a probe-interval drumbeat; the resolver re-validates metadata on every
+  call (hits included) so a cached secret never outlives revocation.
+- **`Broker::resolve_for_daemon` is daemon-internal only** (v1.0/5.2). It is the
+  one secret-read path with no session, handle, or capability pass: the
+  capability check happens at *bind* time (attaching a credential to its
+  consumer is itself capability-gated and audited — `BackendConfig.credential`
+  rides the `PoolManage`-gated register RPC), and every plaintext egress is
+  audited as `credential.resolved`. The method must never be reachable from IPC
+  dispatch, directly or transitively — exposing it over the wire would turn the
+  bind-time authority model into an unauthenticated secret oracle. v1 is
+  single-owner; multi-user ownership semantics are a recorded v2 design question
+  (phase-5 design-notes decision 2).
+- **The broker never stores a subscription OAuth token** (v1.0/5.2, phase-5
+  design-notes decision 2). `enroll` AND `rotate` hard-refuse secrets whose
+  bytes (after leading-ASCII-whitespace trim) start with `sk-ant-oat`, with an
+  error naming the mount-based `claude-code-subscription` runbook pattern —
+  rotate is included because an enroll-only check would let a rotate smuggle a
+  token in under an existing id. Real Anthropic API keys (`sk-ant-api*`) share
+  the `sk-ant-` prefix and MUST pass (`enroll_accepts_anthropic_api_keys` pins
+  it). The check is a narrow, documented prefix refusal; the policy basis
+  (Anthropic consumer-terms clarification 2026-02-19, enforcement 2026-01-09 /
+  2026-04-04) is recorded in the design notes — remove or extend only with that
+  basis re-verified.
 - **Credential bytes do not flow through the OCI spec / kernel cmdline.**
   v1-prelim-housekeeping H.3 closed the previously documented `oci_spec` env
   zeroization gap by deferring credential resolution out of `create()` and onto a
