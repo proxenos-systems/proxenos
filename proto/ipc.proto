@@ -4,6 +4,7 @@ package proxenos.ipc.v1;
 
 import "capabilities.proto";
 import "pools.proto";
+import "recipes.proto";
 
 message ClientFrame {
   uint64 request_id = 1;
@@ -63,6 +64,14 @@ message ClientFrame {
     SetPoolEnablementRequest set_pool_enablement = 77;
     GetClassOverrideRequest get_class_override = 78;
     SetClassOverrideRequest set_class_override = 79;
+    // ---- v1.0/phase-4 (harness recipe management + launch) ----
+    // All RecipeManage-gated (the registry is global infra; the pool
+    // precedent). Descriptor types come from proxenos.recipes.v1.
+    RegisterRecipeRequest register_recipe = 80;
+    RemoveRecipeRequest remove_recipe = 81;
+    ListRecipesRequest list_recipes = 82;
+    GetRecipeRequest get_recipe = 83;
+    LaunchRecipeRequest launch_recipe = 84;
   }
 }
 
@@ -109,6 +118,12 @@ message ServerFrame {
     SetPoolEnablementResponse set_pool_enablement = 77;
     GetClassOverrideResponse get_class_override = 78;
     SetClassOverrideResponse set_class_override = 79;
+    // ---- v1.0/phase-4 (harness recipe management + launch) ----
+    RegisterRecipeResponse register_recipe = 80;
+    RemoveRecipeResponse remove_recipe = 81;
+    ListRecipesResponse list_recipes = 82;
+    GetRecipeResponse get_recipe = 83;
+    LaunchRecipeResponse launch_recipe = 84;
     Error error = 100;
     Event event = 101;
   }
@@ -402,10 +417,15 @@ message SandboxControlReady {}
 
 // Returns the NetworkPolicy that a recipe would launch a sandbox
 // with. Used by the management surface to preview what a recipe
-// would do before invoking it. Recipe-id resolution lives in the
-// recipe registry (phase-4); for now this RPC returns `not_found`.
+// would do before invoking it. Resolved against the recipe registry
+// as of v1.0/phase-4 (the bad_request stub it replaced waited on that
+// registry). `capability_id` (added v1.0/4.5) carries the RecipeManage
+// capability: this returns a strict subset of what GetRecipe (tag 83)
+// returns, so it is gated identically — leaving it ungated would leak
+// the gated recipe's policy.
 message GetNetworkPolicyForRecipeRequest {
   string recipe_id = 1;
+  string capability_id = 2;
 }
 message GetNetworkPolicyForRecipeResponse {
   proxenos.capabilities.v1.NetworkPolicyProto policy = 1;
@@ -645,3 +665,81 @@ message SetClassOverrideRequest {
   proxenos.pools.v1.CapabilityClassProto class = 4;
 }
 message SetClassOverrideResponse {}
+
+// =============================================================================
+// v1.0/phase-4: harness-recipe management + launch RPCs
+// =============================================================================
+//
+// Expose the SqliteRecipeRegistry + recipe_launch to a HOST client (the
+// operator's CLI). Like the pool RPCs, a sandboxed process never reaches
+// these. Every request carries a RecipeManage capability id: the registry is
+// global system infrastructure with no owner-scoped read fallback, so reads
+// are gated too (the pool-registry precedent). The full descriptor type
+// (HarnessRecipeProto) comes from proxenos.recipes.v1.
+
+// Register a recipe. The descriptor's `id` field is IGNORED: the handler
+// assigns a server-side RecipeId (clients never assert server-assigned
+// identity; the RegisterBackend precedent). An enabled recipe whose `name`
+// collides with an existing enabled recipe is rejected with bad_request.
+message RegisterRecipeRequest {
+  string capability_id = 1;
+  proxenos.recipes.v1.HarnessRecipeProto recipe = 2;
+}
+message RegisterRecipeResponse {
+  string recipe_id = 1;
+}
+
+message RemoveRecipeRequest {
+  string capability_id = 1;
+  string recipe_id = 2;
+}
+message RemoveRecipeResponse {}
+
+message ListRecipesRequest {
+  string capability_id = 1;
+  bool include_disabled = 2;
+}
+message ListRecipesResponse {
+  repeated proxenos.recipes.v1.HarnessRecipeProto recipes = 1;
+}
+
+message GetRecipeRequest {
+  string capability_id = 1;
+  string recipe_id = 2;
+}
+message GetRecipeResponse {
+  proxenos.recipes.v1.HarnessRecipeProto recipe = 1;
+}
+
+// Launch a sandbox from a stored recipe (recipe_launch). The handler
+// PRE-ISSUES the SandboxLifecycle / NetworkPolicy / SandboxExec capabilities
+// the recipe declares, creates the sandbox, runs the recipe's setup command,
+// and returns the sandbox id, the issued capability ids, the entrypoint argv
+// (for a follow-up SandboxExec), and the setup command's report. `mounts`
+// supplies one host path per mount role the recipe uses (the recipe stores
+// mount STRUCTURE only; the host paths are launch arguments, never persisted).
+message LaunchRecipeRequest {
+  string capability_id = 1;
+  string recipe_id = 2;
+  repeated RecipeLaunchMount mounts = 3;
+}
+
+// One (role, host path) launch argument. The role enum is the recipe's
+// MountRoleProto; the host path is absolute and never persisted.
+message RecipeLaunchMount {
+  proxenos.recipes.v1.MountRoleProto role = 1;
+  string host_path = 2;
+}
+
+message LaunchRecipeResponse {
+  string sandbox_id = 1;
+  string kind = 2;                       // kind_str discriminant
+  uint32 effective_cpu_millicores = 3;
+  string lifecycle_capability_id = 4;
+  string network_policy_capability_id = 5;
+  string exec_capability_id = 6;
+  repeated string entrypoint = 7;        // the harness invocation, for a follow-up exec
+  // prost-encoded proxenos.sandbox.v1.ExecutionReportProto for the setup
+  // command; empty when the recipe declares no setup step.
+  bytes setup_report_payload = 8;
+}

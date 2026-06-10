@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Integration tests for [`SqliteRecipeRegistry`] over a tempdir-backed
+//! [`proxenos_store::Store`] (migration `0005`) composed with a real
+//! [`SqliteAuditLog`]. No daemon, IPC, or launch — the registry is exercised
+//! by calling its methods directly, exactly how the 4.5 dispatch and the
+//! 4.3 `recipe_launch` will drive it (the `proxenos-pools` test shape).
+
+use prost::Message;
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
+use proxenos_capabilities::{
+    AllowedDestination, CredentialOperation, DnsHostPattern, NetworkPolicy, Protocol,
+};
+use proxenos_proto::audit as audit_proto;
+use proxenos_recipes::{
+    ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
+    RecipeEnvEntry, RecipeError, RecipeId, RecipeMount, RecipeRegistry, SqliteRecipeRegistry,
+};
+use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
+use proxenos_store::Store;
+use proxenos_types::{CredentialId, SessionId};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+// =============================================================================
+// Fixtures
+// =============================================================================
+
+async fn open_registry() -> (
+    TempDir,
+    Store,
+    Arc<dyn AuditLog>,
+    SqliteRecipeRegistry,
+    SessionId,
+) {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let audit =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    // Operator-attributed audit events carry a session id, and
+    // `audit_entries.actor_session` has an FK to `sessions(id)` — so seed a
+    // real session (production passes an authenticated one through the
+    // kernel).
+    let actor = seed_session(store.pool()).await;
+    let registry = SqliteRecipeRegistry::new(store.pool().clone(), audit.clone());
+    (tmp, store, audit, registry, actor)
+}
+
+async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let user_id = Uuid::new_v4();
+    let auth_id = Uuid::new_v4();
+    let session_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, ?, ?, 'active', ?, ?)",
+    )
+    .bind(user_id.to_string())
+    .bind(format!("user-{}", &user_id.to_string()[..8]))
+    .bind("Recipe Fixture")
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?, ?, 'local_os', ?, ?)",
+    )
+    .bind(auth_id.to_string())
+    .bind(user_id.to_string())
+    .bind(format!("{{\"uid_or_sid\":\"{auth_id}\"}}"))
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+            client_host, opened_at, expires_at) \
+         VALUES (?, ?, ?, 'recipe-fixture', '0.0.0', 'localhost', ?, ?)",
+    )
+    .bind(session_id.to_string())
+    .bind(user_id.to_string())
+    .bind(auth_id.to_string())
+    .bind(&now)
+    .bind(&later)
+    .execute(pool)
+    .await
+    .unwrap();
+    SessionId(session_id)
+}
+
+fn policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("registry.npmjs.org").unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+            AllowedDestination::new(
+                DnsHostPattern::parse("github.com").unwrap(),
+                vec![],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+fn sample_recipe(name: &str) -> HarnessRecipe {
+    HarnessRecipe {
+        // Deliberately a recognizable non-nil id: the registry must IGNORE
+        // it and assign its own.
+        id: RecipeId(Uuid::from_u128(0xDEAD_BEEF)),
+        name: name.to_string(),
+        recipe_version: "1".into(),
+        setup_command: Some(vec![
+            "npm".into(),
+            "install".into(),
+            "-g".into(),
+            "@anthropic-ai/claude-code".into(),
+        ]),
+        entrypoint: vec!["claude".into()],
+        kind_requested: SandboxKindRequest::Native,
+        limits: ResourceLimits {
+            memory_bytes: 4 << 30,
+            cpu_millicores: 2000,
+            pids_max: Some(512),
+            wall_time: Duration::from_secs(4 * 60 * 60),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mount_spec: vec![
+            RecipeMount {
+                role: MountRole::Project,
+                guest_path: PathBuf::from("/workspace"),
+                read_write: true,
+            },
+            RecipeMount {
+                role: MountRole::Work,
+                guest_path: PathBuf::from("/work"),
+                read_write: true,
+            },
+        ],
+        network_policy: policy(),
+        credential_handles: vec![CredentialHandleRef {
+            credential_id: CredentialId(Uuid::from_u128(0x22)),
+            operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
+            env_name: "GIT_TOKEN".into(),
+        }],
+        endpoint_config: EndpointConfig {
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            api_flavor: ApiFlavor::Anthropic,
+            model_override: Some("Qwen3.6-35B-A3B-OptiQ-4bit".into()),
+        },
+        lifetime: Lifetime::Session,
+        extra_env: vec![RecipeEnvEntry {
+            name: "NO_COLOR".into(),
+            value: "1".into(),
+        }],
+        enabled: true,
+    }
+}
+
+async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
+    audit
+        .query(AuditQuery {
+            event_kind: Some(kind.to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .len()
+}
+
+// =============================================================================
+// Management round-trips
+// =============================================================================
+
+#[tokio::test]
+async fn register_then_get_round_trips_and_emits() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let descriptor = sample_recipe("claude-code");
+    let id = reg
+        .register_recipe(descriptor.clone(), actor)
+        .await
+        .unwrap();
+
+    // The id is server-assigned; everything else round-trips verbatim.
+    assert_ne!(id, descriptor.id, "registry must assign its own id");
+    let got = reg.get_recipe(&id).await.unwrap().expect("recipe present");
+    assert_eq!(
+        got,
+        HarnessRecipe {
+            id,
+            ..descriptor.clone()
+        }
+    );
+
+    let registered = audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.registered".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(registered.len(), 1);
+    let payload =
+        audit_proto::RecipeRegisteredPayload::decode(registered[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.recipe_id, id.0.to_string());
+    assert_eq!(payload.name, "claude-code");
+    assert_eq!(payload.recipe_version, "1");
+}
+
+#[tokio::test]
+async fn register_rejects_invalid_descriptor() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let mut bad = sample_recipe("bad");
+    bad.entrypoint = vec![];
+    let err = reg.register_recipe(bad, actor).await.unwrap_err();
+    assert!(matches!(err, RecipeError::InvalidDescriptor(_)), "{err}");
+    // Nothing persisted, nothing audited.
+    assert!(reg.list_recipes(true).await.unwrap().is_empty());
+    assert_eq!(count_kind(&audit, "recipe.registered").await, 0);
+}
+
+#[tokio::test]
+async fn enabled_name_is_unique_but_disabled_frees_it() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    reg.register_recipe(sample_recipe("claude-code"), actor)
+        .await
+        .unwrap();
+
+    // A second ENABLED recipe with the same name conflicts.
+    let err = reg
+        .register_recipe(sample_recipe("claude-code"), actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::Conflict(_)), "{err}");
+
+    // A DISABLED duplicate is fine (the partial unique index covers
+    // enabled rows only)...
+    let mut disabled = sample_recipe("claude-code");
+    disabled.enabled = false;
+    reg.register_recipe(disabled, actor).await.unwrap();
+
+    // ...and a different name is fine too.
+    reg.register_recipe(sample_recipe("aider"), actor)
+        .await
+        .unwrap();
+    assert_eq!(reg.list_recipes(true).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn list_filters_disabled() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    reg.register_recipe(sample_recipe("claude-code"), actor)
+        .await
+        .unwrap();
+    let mut disabled = sample_recipe("staged");
+    disabled.enabled = false;
+    reg.register_recipe(disabled, actor).await.unwrap();
+
+    let enabled_only = reg.list_recipes(false).await.unwrap();
+    assert_eq!(enabled_only.len(), 1);
+    assert_eq!(enabled_only[0].name, "claude-code");
+
+    let all = reg.list_recipes(true).await.unwrap();
+    assert_eq!(all.len(), 2);
+}
+
+#[tokio::test]
+async fn remove_deletes_frees_name_and_emits() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let id = reg
+        .register_recipe(sample_recipe("claude-code"), actor)
+        .await
+        .unwrap();
+
+    reg.remove_recipe(&id, actor).await.unwrap();
+    assert!(reg.get_recipe(&id).await.unwrap().is_none());
+
+    let removed = audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.removed".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+    let payload = audit_proto::RecipeRemovedPayload::decode(removed[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.recipe_id, id.0.to_string());
+    assert_eq!(payload.name, "claude-code");
+
+    // Removal frees the enabled name for re-registration.
+    reg.register_recipe(sample_recipe("claude-code"), actor)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn remove_unknown_is_not_found_and_emits_nothing() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let err = reg
+        .remove_recipe(&RecipeId(Uuid::new_v4()), actor)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeError::NotFound(_)), "{err}");
+    assert_eq!(count_kind(&audit, "recipe.removed").await, 0);
+}
+
+#[tokio::test]
+async fn get_unknown_is_none() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    assert!(
+        reg.get_recipe(&RecipeId(Uuid::new_v4()))
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

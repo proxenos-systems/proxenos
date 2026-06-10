@@ -18,13 +18,15 @@
 
 use anyhow::{Context, Result, anyhow};
 use prost::Message;
-use proxenos_audit::SqliteAuditLog;
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
     AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
 };
 use proxenos_ipc::Connection;
+use proxenos_proto::audit as audit_proto;
 use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::ipc as proto;
+use proxenos_proto::recipes as recipes_proto;
 use proxenos_proto::sandbox as sbx;
 use proxenos_store::Store;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -83,7 +85,15 @@ impl LiveDaemon {
             .arg("--state-dir")
             .arg(state_dir.path())
             .arg("--log-level")
-            .arg("warn")
+            // Overridable for live-suite debugging: at `info` the AVF
+            // console drainer surfaces the guest's boot + entrypoint
+            // stderr ("guest console: ..."), which is the only window
+            // into an in-VM failure.
+            .arg(
+                std::env::var("PROXENOS_TEST_PROXD_LOG")
+                    .as_deref()
+                    .unwrap_or("warn"),
+            )
             .arg("--backend")
             .arg("memory")
             .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
@@ -936,5 +946,427 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
         .execute(pool)
         .await
         .context("reassign owner_user")?;
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-4 (4.7): live recipe-launch drivers
+// =============================================================================
+//
+// The full launch path — register → tag-84 launch (pre-issuance + create +
+// setup exec) → in-guest asserts via the RETURNED capabilities → tag-60 →
+// destroy → audit — is backend-neutral, so the whole drive lives here and the
+// per-OS suites (`recipes_live_e2e.rs` / `recipes_live_e2e_macos.rs`) are thin
+// wrappers contributing only their platform gate and expected backend kind.
+
+/// The seeded Claude Code descriptor reshaped into a NO-INTERNET
+/// launch-validation variant: renamed, with `setup_command` swapped to
+/// `node --version` — which doubles as the in-VM proof of the 4.4 Node guest
+/// payload. Everything else (mounts, policy, endpoint env, the npm-prefix
+/// `extra_env`) stays the seeded shape, so the resolution under test is the
+/// shipping one.
+pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
+    let mut r = proxenos_recipes::claude_code_recipe();
+    r.name = name.into();
+    r.setup_command = Some(vec!["node".into(), "--version".into()]);
+    proxenos_recipes::codec::recipe_to_proto(&r)
+}
+
+/// Register a recipe through tag 80, returning the server-assigned id.
+pub async fn recipe_register(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe: recipes_proto::HarnessRecipeProto,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::RegisterRecipe(proto::RegisterRecipeRequest {
+            capability_id: cap.into(),
+            recipe: Some(recipe),
+        }),
+    )
+    .await?;
+    let resp = expect_ok(body, |b| match b {
+        proto::server_frame::Body::RegisterRecipe(r) => Some(r),
+        _ => None,
+    })?;
+    Ok(resp.recipe_id)
+}
+
+/// Launch through tag 84 with one host dir per mount role. Returns `Ok(None)`
+/// when the launch errors: the live backends' prerequisites (signed proxd +
+/// entitlement / non-empty embedded image on macOS; youki-able kernel + base
+/// image on Linux) surface as the create failing inside the launch, and the
+/// caller self-skips — the `sandbox_create` skip contract, launch-shaped.
+pub async fn recipe_launch_or_skip(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+    project: &Path,
+    work: &Path,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.into(),
+            recipe_id: recipe_id.into(),
+            mounts: vec![
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleProject as i32,
+                    host_path: project.display().to_string(),
+                },
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleWork as i32,
+                    host_path: work.display().to_string(),
+                },
+            ],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
+        // ONLY backend-trouble codes self-skip: missing live prerequisites
+        // (unsigned proxd / no virtualization entitlement / empty embedded
+        // image / no youki-able kernel) surface from the create as
+        // `internal` or `unavailable`. Anything else (`not_found`,
+        // `bad_request`, `permission_denied`) is a launch-path LOGIC error
+        // and must fail the test loudly — an earlier broader skip masked a
+        // real exec-before-handshake bug.
+        proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
+            eprintln!(
+                "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
+                 missing): {} {}",
+                e.code, e.message
+            );
+            Ok(None)
+        }
+        proto::server_frame::Body::Error(e) => Err(anyhow!(
+            "LaunchRecipe failed with a non-prerequisite error: {} {}",
+            e.code,
+            e.message
+        )),
+        other => Err(anyhow!("unexpected LaunchRecipe response: {other:?}")),
+    }
+}
+
+/// A `/bin/sh -c <script>` exec capturing BOTH streams (the recipe drives
+/// assert on stdout bytes), with a caller-chosen wall clock.
+pub fn recipe_sh(script: &str, wall_time_ms: u64) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms,
+    }
+}
+
+/// The launch-provisions-sandbox drive (the 4.7 PRD integration test), shared
+/// verbatim by the Linux and macOS live suites: a registered no-internet
+/// variant of the seeded recipe launches into a REAL sandbox; the setup report
+/// proves Node in-guest; the returned exec capability proves the resolved
+/// mounts + injected env; tag-60 resolves the policy; the returned lifecycle
+/// capability destroys; the audit trail links recipe → sandbox → capabilities.
+pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> Result<()> {
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+    let marker = b"proxenos recipe project marker\n";
+    std::fs::write(project.path().join("marker.txt"), marker).context("write marker.txt")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    let recipe_proto = no_internet_launch_recipe_proto("claude-code-live");
+    let expected_policy = recipe_proto.network_policy.clone();
+    let recipe_id = recipe_register(&mut d, &cap, recipe_proto).await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // ---- response shape: the sandbox + the three pre-issued capabilities ----
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    anyhow::ensure!(!launched.sandbox_id.is_empty(), "sandbox_id empty");
+    let cap_ids = [
+        ("lifecycle", &launched.lifecycle_capability_id),
+        ("network-policy", &launched.network_policy_capability_id),
+        ("exec", &launched.exec_capability_id),
+    ];
+    for (label, id) in &cap_ids {
+        anyhow::ensure!(!id.is_empty(), "{label} capability id empty");
+    }
+    anyhow::ensure!(
+        cap_ids
+            .iter()
+            .map(|(_, id)| id)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == 3,
+        "the three issued capability ids must be distinct: {cap_ids:?}"
+    );
+    anyhow::ensure!(
+        launched.entrypoint == vec!["claude".to_string()],
+        "entrypoint: {:?}",
+        launched.entrypoint
+    );
+
+    // ---- the setup report IS the in-VM Node proof (4.4's guest payload) ----
+    anyhow::ensure!(
+        !launched.setup_report_payload.is_empty(),
+        "setup_report_payload empty though the recipe declares a setup_command"
+    );
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `node --version` failed (exit {}): {setup_stderr}",
+        setup.exit_code
+    );
+    let node_version = String::from_utf8_lossy(&setup.stdout).trim().to_string();
+    anyhow::ensure!(
+        node_version.starts_with('v'),
+        "unexpected `node --version` output: {node_version}"
+    );
+    eprintln!("{test_name}: in-guest node {node_version}");
+
+    // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
+    let seed = proxenos_recipes::claude_code_recipe();
+    let npm_prefix = seed
+        .extra_env
+        .iter()
+        .find(|e| e.name == "npm_config_prefix")
+        .map(|e| e.value.clone())
+        .expect("the seeded recipe declares npm_config_prefix");
+    let script = format!(
+        "cat /workspace/marker.txt && \
+         echo rw-probe > /work/probe.txt && \
+         test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
+         test \"$npm_config_prefix\" = \"{npm_prefix}\"",
+        base = seed.endpoint_config.base_url,
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &launched.sandbox_id,
+        &recipe_sh(&script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest assertions failed (exit {}): {stderr}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        report.stdout == marker,
+        "stdout should be the project marker bytes (Project mount resolved)"
+    );
+
+    // ---- tag-60 returns the registered recipe's policy verbatim ----
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::GetNetworkPolicyForRecipe(
+            proto::GetNetworkPolicyForRecipeRequest {
+                recipe_id: recipe_id.clone(),
+                capability_id: cap.clone(),
+            },
+        ),
+    )
+    .await?;
+    let policy = expect_ok(body, |b| match b {
+        proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
+        _ => None,
+    })?;
+    anyhow::ensure!(
+        Some(policy) == expected_policy,
+        "tag-60 should return the recipe's policy verbatim"
+    );
+
+    // ---- destroy via the returned lifecycle capability ----
+    sandbox_destroy(
+        &mut d,
+        &launched.sandbox_id,
+        &launched.lifecycle_capability_id,
+    )
+    .await?;
+
+    // ---- audit: the trail links recipe → sandbox → the issued capabilities ----
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let kinds: std::collections::HashSet<&str> =
+        entries.iter().map(|e| e.event_kind.as_str()).collect();
+    for k in [
+        "recipe.registered",
+        "recipe.launched",
+        "capability.issued",
+        "sandbox.created",
+        "sandbox.exec_started",
+        "sandbox.exec_completed",
+        "sandbox.destroyed",
+    ] {
+        anyhow::ensure!(
+            kinds.contains(k),
+            "missing audit kind {k}; present: {kinds:?}"
+        );
+    }
+    let launched_payload = entries
+        .iter()
+        .filter(|e| e.event_kind == "recipe.launched")
+        .filter_map(|e| audit_proto::RecipeLaunchedPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.sandbox_id == launched.sandbox_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no recipe.launched payload for sandbox {}",
+                launched.sandbox_id
+            )
+        })?;
+    anyhow::ensure!(
+        launched_payload.recipe_id == recipe_id
+            && launched_payload.lifecycle_capability_id == launched.lifecycle_capability_id
+            && launched_payload.network_policy_capability_id
+                == launched.network_policy_capability_id
+            && launched_payload.exec_capability_id == launched.exec_capability_id,
+        "recipe.launched must link recipe → sandbox → the issued capability ids"
+    );
+    store.close().await;
+    Ok(())
+}
+
+/// The opt-in REAL-INTERNET drive (`PROXENOS_LIVE_INTERNET_TESTS`, layered on
+/// the live-backend skips like the git-clone E2Es): launch the daemon-SEEDED
+/// `claude-code` recipe so its real `npm install -g @anthropic-ai/claude-code`
+/// setup runs in-guest through the egress proxy (registry.npmjs.org is in the
+/// recipe's policy; npm lands in the Work mount via the seeded
+/// `npm_config_prefix`), then the installed harness answers `claude --version`
+/// through the returned exec capability. Running Claude Code against a live
+/// oMLX is the manual validation beyond this (`docs/architecture/
+/// harness-recipes.md` runbook).
+pub async fn drive_live_seeded_claude_code_install(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // The daemon seeded `claude-code` at first boot; launch THAT one.
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
+            capability_id: cap.clone(),
+            include_disabled: false,
+        }),
+    )
+    .await?;
+    let list = expect_ok(body, |b| match b {
+        proto::server_frame::Body::ListRecipes(r) => Some(r),
+        _ => None,
+    })?;
+    let recipe_id = list
+        .recipes
+        .iter()
+        .find(|r| r.name == "claude-code")
+        .map(|r| r.id.clone())
+        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+
+    // The setup report is the REAL `npm install -g` through the egress proxy.
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "seeded setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {setup_stderr}",
+        setup.exit_code
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    // The installed harness answers --version via the returned exec capability
+    // (PATH carries the seeded npm prefix's bin dir). Generous wall clock: a
+    // first `claude` invocation cold-starts node against the Work mount.
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &launched.sandbox_id,
+        &recipe_sh("claude --version", 60_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "`claude --version` failed (exit {}): {stderr}",
+        report.exit_code
+    );
+    let version = String::from_utf8_lossy(&report.stdout).trim().to_string();
+    anyhow::ensure!(!version.is_empty(), "`claude --version` printed nothing");
+    eprintln!("{test_name}: in-guest claude {version}");
+
+    sandbox_destroy(
+        &mut d,
+        &launched.sandbox_id,
+        &launched.lifecycle_capability_id,
+    )
+    .await?;
     Ok(())
 }

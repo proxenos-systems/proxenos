@@ -64,9 +64,12 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
 }
 
 async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
-    // 1. Wait for the discovery file (≤5 s).
+    // 1. Wait for the discovery file (≤30 s, parity with the live-suite
+    //    harness: a fresh state dir's first start unpacks the embedded
+    //    guest image — >5s on macOS since the image gained Node at
+    //    v1.0/4.4).
     let discovery = state_dir.join("socket-path");
-    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(5)).await?;
+    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
 
     // 2. Walk the lifecycle.
     let mut conn = Connection::connect(&socket_path)
@@ -81,12 +84,12 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     assert_eq!(open_resp.bindings[0].role_id, "owner");
     // opening a session as `owner` instantiates the session-bound
     // templates: SystemMetadata + CapabilityIssue + TaskManage +
-    // CredentialManage + SandboxLifecycle + PoolManage = 6. The
-    // owner.SystemMetadata.task template is task-bound and not
+    // CredentialManage + SandboxLifecycle + PoolManage + RecipeManage
+    // = 7. The owner.SystemMetadata.task template is task-bound and not
     // instantiated at session-open time.
     assert_eq!(
-        open_resp.capabilities_issued, 6,
-        "expected 6 session-bound caps for owner; got {}",
+        open_resp.capabilities_issued, 7,
+        "expected 7 session-bound caps for owner; got {}",
         open_resp.capabilities_issued
     );
 
@@ -114,13 +117,13 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
         "missing session.opened: {kinds:?}"
     );
     // Each instantiated session-bound capability emits its own
-    // capability.issued audit entry. Owner gets 6 session-bound caps
+    // capability.issued audit entry. Owner gets 7 session-bound caps
     // at session open (SystemMetadata, CapabilityIssue, TaskManage,
-    // CredentialManage, SandboxLifecycle, PoolManage).
+    // CredentialManage, SandboxLifecycle, PoolManage, RecipeManage).
     let issued_count = kinds.iter().filter(|k| **k == "capability.issued").count();
     assert_eq!(
-        issued_count, 6,
-        "expected 6 capability.issued entries for owner session; got {issued_count} in {kinds:?}"
+        issued_count, 7,
+        "expected 7 capability.issued entries for owner session; got {issued_count} in {kinds:?}"
     );
     // Phase 2.7: QueryAudit now requires SystemMetadata, so the call
     // we just made emitted exactly one capability.checked audit

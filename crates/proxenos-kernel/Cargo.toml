@@ -15,6 +15,7 @@ proxenos-ipc.workspace = true
 proxenos-capabilities.workspace = true
 proxenos-credentials.workspace = true
 proxenos-pools.workspace = true
+proxenos-recipes.workspace = true
 proxenos-sandbox.workspace = true
 prost.workspace = true
 tokio.workspace = true
@@ -29,3 +30,7 @@ zeroize.workspace = true
 proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
+# recipe_launch tests: a fake SandboxRegistry impl (the trait is
+# #[async_trait]) over a raw-SQL-seeded session (the pools test shape).
+async-trait.workspace = true
+sqlx.workspace = true

@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Harness-recipe domain types and their prost codec (v1.0/phase-4).
+//!
+//! A [`HarnessRecipe`] is the declarative spec for launching an agentic
+//! harness in a sandbox — everything the foundation + phase-3 already made
+//! launchable (kind, limits, mount structure, network policy, credential
+//! references, lifetime) plus the harness-specific bits (setup command,
+//! entrypoint, inference-endpoint config). The daemon's `recipe_launch`
+//! resolves a stored recipe into the existing `SandboxCreateRequest`,
+//! pre-issuing the capabilities the recipe declares; the design basis is
+//! `docs/prds/v1.0/phase-4-harness-recipes.md` and its design notes.
+//!
+//! Milestone 4.1 shipped the types + proto + codec; milestone 4.2 adds the
+//! durable [`RecipeRegistry`] (the [`SqliteRecipeRegistry`] over the `0005`
+//! migration) plus its `recipe.registered` / `recipe.removed` audit kinds.
+//! The `RecipeManage` capability gate, `recipe_launch`, and the IPC surface
+//! arrive in 4.3 / 4.5.
+
+#![deny(missing_docs)]
+
+pub mod codec;
+pub mod defaults;
+pub mod error;
+pub mod launch;
+pub mod registry;
+pub mod registry_impl;
+mod store;
+pub mod types;
+
+pub use defaults::claude_code_recipe;
+pub use error::RecipeError;
+pub use launch::{KEYLESS_LOCAL_API_KEY, LaunchParams, ResolvedLaunch, resolve_launch};
+pub use registry::RecipeRegistry;
+pub use registry_impl::SqliteRecipeRegistry;
+pub use types::{
+    ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
+    RecipeEnvEntry, RecipeMount,
+};
+// Re-export the id newtype so downstream crates import it from one place.
+pub use proxenos_types::RecipeId;

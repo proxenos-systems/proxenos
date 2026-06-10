@@ -1,0 +1,116 @@
+syntax = "proto3";
+
+package proxenos.recipes.v1;
+
+import "capabilities.proto";
+import "sandbox.proto";
+
+// FULL descriptor encoding of the Rust `proxenos_recipes::HarnessRecipe`
+// (v1.0/phase-4, harness recipes). The message carries every field of its
+// domain counterpart; the migration-0005 storage split (blob-authoritative
+// plus denormalized `name` / `enabled` columns) does NOT change this
+// message — the store assembles columns from a decoded full descriptor.
+//
+// Conventions (mirrors proto/pools.proto):
+//   - Tag numbers are append-only: never renumber, never reuse. New fields
+//     get a new tag in their owning milestone; `reserved` ranges hold
+//     growth room.
+//   - Every recipe-owned enum has a `*_UNSPECIFIED = 0` proto3 default that
+//     is never a valid domain value; the decoder rejects it. The imported
+//     `SandboxKindRequestProto` keeps its OWNING file's decode convention
+//     (sandbox.proto: UNSPECIFIED decodes as NATIVE) — one decode rule per
+//     enum across the codebase, not two subtly different ones.
+//   - Option<String> maps to a bare string with `"" = None`; the Rust
+//     validator rejects `Some("")`.
+//   - A message-typed field is always optional in prost. Required
+//     sub-descriptors (limits, network_policy, endpoint_config) are
+//     rejected-if-None on decode; `setup_command` legitimately decodes
+//     None = no setup step.
+//
+// Cross-package reuse (the sandbox.proto / capabilities.proto precedent):
+// `kind_requested` and `limits` reuse the sandbox wire shapes so a recipe's
+// stored limits and a sandbox spec's stored limits can never drift;
+// `network_policy` reuses the capability wire shape so the policy a recipe
+// declares is byte-identical to the grant `recipe_launch` issues from it.
+
+// Where a credential-derived env value in the recipe's launch resolution
+// comes from. A stored recipe cannot reference a HandleId (handles are
+// minted per-issuance, at launch) — so the recipe names the CREDENTIAL and
+// the operation, and `recipe_launch` issues a fresh handle for it, then
+// injects an `EnvValue::Credential` entry at `env_name` into the sandbox
+// spec (the foundation split_env -> CredentialEnv path resolves it
+// post-handshake, unchanged).
+message CredentialHandleRefProto {
+  string credential_id = 1;        // CredentialId UUID string
+  proxenos.capabilities.v1.CredentialOperationProto operation = 2;
+  string env_name = 3;             // env var the resolved handle is injected as
+}
+
+// One mount STRUCTURE entry: the guest-side shape is baked into the recipe;
+// the host path for each role is supplied at launch time (`launch_params`),
+// never stored. Always realized as a bind mount at launch.
+message RecipeMountProto {
+  MountRoleProto role = 1;
+  string guest_path = 2;           // absolute path inside the sandbox
+  bool read_write = 3;             // false = read-only bind
+}
+
+enum MountRoleProto {
+  MOUNT_ROLE_UNSPECIFIED = 0;      // rejected on decode
+  MOUNT_ROLE_PROJECT = 1;          // the project/workspace dir (a launch argument)
+  MOUNT_ROLE_WORK = 2;             // scratch/work dir
+}
+
+// Inference-endpoint config injected as env at launch (per api_flavor; see
+// the phase-4 design notes' env-injection table). v1 points at the local
+// backend directly; phase-7 flips the target with no schema change.
+message EndpointConfigProto {
+  string base_url = 1;
+  ApiFlavorProto api_flavor = 2;
+  string model_override = 3;       // "" = None
+}
+
+enum ApiFlavorProto {
+  API_FLAVOR_UNSPECIFIED = 0;      // rejected on decode
+  API_FLAVOR_ANTHROPIC = 1;        // ANTHROPIC_BASE_URL / _API_KEY / _MODEL
+  API_FLAVOR_OPENAI_COMPATIBLE = 2; // OPENAI_BASE_URL / _API_KEY / _MODEL
+}
+
+enum LifetimeProto {
+  LIFETIME_UNSPECIFIED = 0;        // rejected on decode
+  LIFETIME_SESSION = 1;            // sandbox is session-scoped (empty owning_task)
+  LIFETIME_ONE_SHOT = 2;           // launch mints a task UUID for owning_task
+}
+
+// A literal-only env entry. Deliberately NOT the sandbox EnvEntryProto: a
+// stored recipe must not carry `EnvValue::Credential` (its HandleId is a
+// per-issuance value that cannot exist before launch). Credential-derived
+// env comes exclusively from `credential_handles`.
+message RecipeEnvEntryProto {
+  string name = 1;
+  string value = 2;
+}
+
+// Wrapper so `Option<Vec<String>>` round-trips: absent message = None (no
+// setup step); present = Some(argv), validated non-empty.
+message SetupCommandProto {
+  repeated string argv = 1;
+}
+
+message HarnessRecipeProto {
+  string id = 1;                                  // RecipeId UUID string
+  string name = 2;                                // unique among enabled recipes
+  string recipe_version = 3;                      // the recipe's own version
+  SetupCommandProto setup_command = 4;            // absent = None
+  repeated string entrypoint = 5;                 // the harness invocation argv
+  proxenos.sandbox.v1.SandboxKindRequestProto kind_requested = 6;
+  proxenos.sandbox.v1.ResourceLimitsProto limits = 7;
+  repeated RecipeMountProto mount_spec = 8;
+  proxenos.capabilities.v1.NetworkPolicyProto network_policy = 9;
+  repeated CredentialHandleRefProto credential_handles = 10;
+  EndpointConfigProto endpoint_config = 11;
+  LifetimeProto lifetime = 12;
+  repeated RecipeEnvEntryProto extra_env = 13;    // endpoint vars win on merge
+  bool enabled = 14;
+  reserved 15 to 24;
+}

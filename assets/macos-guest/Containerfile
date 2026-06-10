@@ -23,6 +23,18 @@
 # across both backends, which is what the PRD calls for ("same
 # `proxenos-agent-entrypoint` runs in both").
 
+# ---- Stage 0: Node.js LTS donor ----
+# v1.0 ships Node in the guest image (v1.0/phase-4 design-notes
+# decision 4 — every first-class harness is Node; layering refinement
+# tracked in docs/future/0015). Same multi-arch index digest as
+# `assets/base-image/Containerfile`'s donor stage (captured 2026-06-09;
+# Node v24.16.0, Active LTS until 2028-04) — Docker resolves the arm64
+# manifest under `--platform linux/arm64`; bump both pins in lockstep.
+# Donor-only, COPY'd below — trixie's packaged nodejs is 20.x (past
+# upstream EOL), and the donor's trixie userland means the binary's
+# shared-lib needs are already met by the rootfs stage.
+FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+
 # ---- Stage 1: rootfs (packaged into rootdisk.raw) ----
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
 
@@ -63,6 +75,17 @@ RUN apt-get update \
         git \
  && rm -rf /var/lib/apt/lists/*
 
+# Node.js LTS runtime from the donor stage: the `node` binary plus the
+# npm/corepack module tree, with the bin symlinks recreated (a whole-
+# directory COPY of the donor's /usr/local/bin would also drag in its
+# docker-entrypoint.sh and yarn shims). Mirrors the Linux base image's
+# Node install so a recipe's userland is identical across backends.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+
 # The static-pie aarch64-musl entrypoint, staged into the build
 # context by build.sh from
 # `target/aarch64-unknown-linux-musl/release/`.
@@ -76,8 +99,9 @@ RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 # destinations must be one of these (arbitrary guest paths would need a
 # writable-root overlay, which would relax the read-only-rootfs posture
 # — deferred). Extend this set in lockstep with the spec mounts a
-# deployment relies on.
-RUN mkdir -p /workspace /scratch
+# deployment relies on: /work is the seeded Claude Code recipe's Work
+# mount (v1.0/phase-4; `proxenos-recipes/src/defaults.rs`).
+RUN mkdir -p /workspace /scratch /work
 
 # Trampoline `init=` target: load vsock modules (which the cloud
 # kernel ships as .ko but doesn't auto-load), then `exec` the

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! v1.0/phase-4 milestone 4.7 LIVE end-to-end test (native-Linux half): drive
+//! `recipe_launch` (tag 84) against a real `proxd` running the libcontainer
+//! backend, proving the whole integration the phase exists for — register →
+//! launch (capability pre-issuance + create + setup exec) → in-guest asserts
+//! via the RETURNED capabilities → tag-60 → destroy → the audit trail linking
+//! recipe → sandbox → capabilities. The drive itself is backend-neutral and
+//! lives in `common::drive_live_recipe_launch`; this file contributes the
+//! kernel-feature gate and the expected backend kind. The macOS twin is
+//! `recipes_live_e2e_macos.rs`.
+//!
+//! The no-internet variant's `node --version` setup doubles as the in-sandbox
+//! proof of the 4.4 Node base-image payload. The opt-in real-internet test
+//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code` recipe,
+//! running its real `npm install -g @anthropic-ai/claude-code` through the
+//! egress proxy and then `claude --version` in-sandbox.
+//!
+//! Prerequisites (else self-skip, keeping `cargo test --workspace` green):
+//! cgroup v2 + unprivileged user namespaces (the rootless youki path) and a
+//! `proxd` with a non-empty embedded base image. To run for real:
+//!   cargo test -p proxenos-daemon --test recipes_live_e2e -- --nocapture
+
+#![cfg(target_os = "linux")]
+
+mod common;
+
+use anyhow::Result;
+use common::*;
+use proxenos_sandbox::backend::kernel_features::KernelFeatures;
+
+/// Cheap kernel-feature pre-check (mirrors `sandbox_live_e2e.rs`). The
+/// base-image / cgroups / systemd availability is probed by the launch itself
+/// instead (`common::recipe_launch_or_skip` self-skips on a failed create).
+fn kernel_skip_reason() -> Option<&'static str> {
+    let f = KernelFeatures::probe();
+    if !f.cgroup_v2 {
+        return Some("cgroup v2 not mounted at /sys/fs/cgroup");
+    }
+    if !f.user_namespaces {
+        return Some("unprivileged user namespaces are blocked");
+    }
+    None
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_provisions_sandbox() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_recipe_launch_provisions_sandbox: {reason}");
+        return Ok(());
+    }
+    drive_live_recipe_launch("native_linux", "live_recipe_launch_provisions_sandbox").await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_seeded_claude_code_install() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_recipe_launch_seeded_claude_code_install: {reason}");
+        return Ok(());
+    }
+    drive_live_seeded_claude_code_install(
+        "native_linux",
+        "live_recipe_launch_seeded_claude_code_install",
+    )
+    .await
+}

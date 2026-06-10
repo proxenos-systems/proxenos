@@ -82,9 +82,10 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
     let open_resp = send_open_session(&mut conn, 1).await?;
     assert_eq!(open_resp.bindings[0].role_id, "owner");
     // owner gets SystemMetadata + CapabilityIssue + TaskManage +
-    // CredentialManage + SandboxLifecycle + PoolManage on session open
-    // (task-bound SystemMetadata is not instantiated at session time).
-    assert_eq!(open_resp.capabilities_issued, 6);
+    // CredentialManage + SandboxLifecycle + PoolManage + RecipeManage on
+    // session open (task-bound SystemMetadata is not instantiated at
+    // session time).
+    assert_eq!(open_resp.capabilities_issued, 7);
 
     // ---- Pre-seed user B + cap directly via SQLite (side-channel,
     //      bypassing daemon.lock). Done after the daemon is up so the
@@ -93,9 +94,10 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
 
     // ---- ListCapabilities (session scope) ----
     let list = send_list(&mut conn, 2, "session").await?;
-    // 6 session-bound caps for owner (SystemMetadata, CapabilityIssue,
-    // TaskManage, CredentialManage, SandboxLifecycle, PoolManage).
-    assert_eq!(list.capabilities.len(), 6);
+    // 7 session-bound caps for owner (SystemMetadata, CapabilityIssue,
+    // TaskManage, CredentialManage, SandboxLifecycle, PoolManage,
+    // RecipeManage).
+    assert_eq!(list.capabilities.len(), 7);
     let session_kinds: Vec<&str> = list
         .capabilities
         .iter()

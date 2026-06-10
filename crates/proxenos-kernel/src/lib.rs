@@ -17,15 +17,20 @@
 mod dispatch;
 mod error;
 pub mod error_codes;
+pub mod recipe_launch;
+mod sandbox_create;
 
 pub use dispatch::handle_connection;
 pub use error::KernelError;
+pub use recipe_launch::{LaunchOutcome, RecipeLaunchError, recipe_launch};
+pub use sandbox_create::CreateRefusal;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityEngine;
 use proxenos_credentials::Broker;
 use proxenos_identity::IdentityStore;
 use proxenos_pools::PoolRegistry;
+use proxenos_recipes::RecipeRegistry;
 use proxenos_sandbox::SandboxRegistry;
 use proxenos_types::NodeId;
 use std::sync::Arc;
@@ -64,6 +69,12 @@ pub struct Kernel {
     /// constructs a `SqlitePoolRegistry` unconditionally (SQLite is always
     /// present) — the `Option` is parity with `sandbox_registry`.
     pub pool_registry: Option<Arc<dyn PoolRegistry>>,
+    /// Recipe registry (v1.0/phase-4). Stores the harness-launch recipes
+    /// `recipe_launch` resolves and the 4.5 management RPCs administer,
+    /// gated on `RecipeManage`. `None` only in kernel-level tests; the
+    /// daemon constructs a `SqliteRecipeRegistry` unconditionally — the
+    /// `Option` is parity with `pool_registry`.
+    pub recipe_registry: Option<Arc<dyn RecipeRegistry>>,
     /// This daemon's pinned node identity (v1.0: typically `local`). The
     /// pool-management dispatch stamps it into every registered
     /// `BackendConfig.node` — clients never assert node identity — so the
@@ -85,6 +96,7 @@ impl Kernel {
         broker: Arc<dyn Broker>,
         sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
         pool_registry: Option<Arc<dyn PoolRegistry>>,
+        recipe_registry: Option<Arc<dyn RecipeRegistry>>,
         node: NodeId,
         daemon_version: &'static str,
     ) -> Self {
@@ -95,6 +107,7 @@ impl Kernel {
             broker,
             sandbox_registry,
             pool_registry,
+            recipe_registry,
             node,
             daemon_version,
         }

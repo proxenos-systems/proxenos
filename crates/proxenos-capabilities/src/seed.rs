@@ -53,6 +53,13 @@ const SANDBOX_BASELINE: &str = "0.0.3";
 /// while the workspace was still `0.0.4`.
 const POOL_REGISTRY_BASELINE: &str = "0.1.0";
 
+/// Version era of the harness-recipe template (`RecipeManage`,
+/// v1.0/phase-4). Stamped `"0.4.0"` — its owning phase's close version —
+/// per the same phase-tracked convention as `POOL_REGISTRY_BASELINE`:
+/// the stamp records the era the template belongs to, regardless of the
+/// workspace version at the moment it lands in code.
+const RECIPE_REGISTRY_BASELINE: &str = "0.4.0";
+
 /// Build the default template set. The returned list is passed to
 /// [`crate::CapabilityEngineImpl::seed_default_templates`].
 ///
@@ -136,6 +143,19 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
             "owner.pool_manage.session.",
             POOL_REGISTRY_BASELINE,
         ),
+        // v1.0/phase-4 (0.4.0 era): owner gains the harness-recipe
+        // surface (register/remove/list/get/launch). Reads are
+        // RecipeManage-gated too (global infrastructure; no owner
+        // scoping), the PoolManage precedent. The dispatch gate and
+        // recipe_launch are wired in milestones 4.3/4.5; the grant is
+        // seeded here.
+        template(
+            "owner",
+            CapabilityGrant::RecipeManage,
+            BindingKind::SessionBound,
+            "owner.recipe_manage.session.",
+            RECIPE_REGISTRY_BASELINE,
+        ),
     ]
 }
 
@@ -194,9 +214,10 @@ mod tests {
         let templates = default_templates();
         let count_for = |role: &str| templates.iter().filter(|t| t.role_id == role).count();
         // owner: 4 pre-versioned + CredentialManage (0.0.2) +
-        // SandboxLifecycle (0.0.3) + PoolManage (0.1.0) = 7 total (6
-        // session-bound, 1 task-bound SystemMetadata).
-        assert_eq!(count_for("owner"), 7);
+        // SandboxLifecycle (0.0.3) + PoolManage (0.1.0) + RecipeManage
+        // (0.4.0) = 8 total (7 session-bound, 1 task-bound
+        // SystemMetadata).
+        assert_eq!(count_for("owner"), 8);
         assert_eq!(count_for("operator"), 2);
         assert_eq!(count_for("observer"), 1);
         assert_eq!(count_for("agent_admin"), 0);
@@ -219,8 +240,8 @@ mod tests {
     fn pre_versioned_templates_carry_baseline_version() {
         // Every template that's not a post-0.0.1 addition
         // (CredentialManage in 0.0.2, SandboxLifecycle in 0.0.3,
-        // PoolManage in 0.1.0) should carry the PRE_VERSIONED_BASELINE
-        // stamp.
+        // PoolManage in 0.1.0, RecipeManage in 0.4.0) should carry the
+        // PRE_VERSIONED_BASELINE stamp.
         let templates = default_templates();
         for t in &templates {
             if matches!(
@@ -228,6 +249,7 @@ mod tests {
                 CapabilityGrant::CredentialManage
                     | CapabilityGrant::SandboxLifecycle
                     | CapabilityGrant::PoolManage
+                    | CapabilityGrant::RecipeManage
             ) {
                 continue;
             }
@@ -301,5 +323,23 @@ mod tests {
         assert_eq!(pool[0].binding_kind, BindingKind::SessionBound);
         assert_eq!(pool[0].introduced_in_version, POOL_REGISTRY_BASELINE);
         assert_eq!(pool[0].label_prefix, "owner.pool_manage.session.");
+    }
+
+    #[test]
+    fn recipe_manage_seeded_owner_only_at_0_4_0() {
+        let templates = default_templates();
+        let recipe: Vec<_> = templates
+            .iter()
+            .filter(|t| matches!(t.grant, CapabilityGrant::RecipeManage))
+            .collect();
+        assert_eq!(
+            recipe.len(),
+            1,
+            "expected exactly one RecipeManage template (owner, session-bound)"
+        );
+        assert_eq!(recipe[0].role_id, "owner");
+        assert_eq!(recipe[0].binding_kind, BindingKind::SessionBound);
+        assert_eq!(recipe[0].introduced_in_version, RECIPE_REGISTRY_BASELINE);
+        assert_eq!(recipe[0].label_prefix, "owner.recipe_manage.session.");
     }
 }

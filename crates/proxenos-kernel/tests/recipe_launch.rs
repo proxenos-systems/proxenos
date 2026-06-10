@@ -1,0 +1,743 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Integration tests for [`proxenos_kernel::recipe_launch`] over a real
+//! capability engine, audit log, and recipe registry (tempdir SQLite) with
+//! a FAKE sandbox registry capturing the create/exec calls — the
+//! pre-issuance and resolution are real; only the heavyweight backend is
+//! faked (the real-create path is 4.7's live e2e).
+
+use prost::Message;
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
+use proxenos_capabilities::{
+    AllowedDestination, CapabilityCheckPass, CapabilityEngine, CapabilityEngineImpl,
+    CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, default_templates,
+};
+use proxenos_credentials::backend::MemoryBackend;
+use proxenos_credentials::{Broker, BrokerImpl};
+use proxenos_identity::{IdentityStore, SqliteIdentityStore};
+use proxenos_kernel::{Kernel, RecipeLaunchError, recipe_launch};
+use proxenos_proto::audit as audit_proto;
+use proxenos_recipes::{
+    ApiFlavor, EndpointConfig, HarnessRecipe, LaunchParams, Lifetime, MountRole, RecipeEnvEntry,
+    RecipeId, RecipeMount, RecipeRegistry, SqliteRecipeRegistry,
+};
+use proxenos_sandbox::{
+    EnvValue, ExecCommand, ExecutionReport, Mount, NetworkConnectionRow, NetworkingMode,
+    ResourceLimits, Sandbox, SandboxError, SandboxKind, SandboxKindRequest, SandboxRegistry,
+    Signal,
+};
+use proxenos_store::Store;
+use proxenos_types::{CapabilityId, NodeId, SandboxId, SessionId, TaskId, UserId};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tempfile::TempDir;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use uuid::Uuid;
+
+// =============================================================================
+// The fake sandbox registry
+// =============================================================================
+
+struct CreateCall {
+    spec_env_names: Vec<String>,
+    spec_env_values: Vec<(String, String)>,
+    spec_mounts: Vec<Mount>,
+    spec_networking_is_dns_allow_list: bool,
+    spec_label: String,
+    spec_name_hint: String,
+    owner: UserId,
+    owning_task: Option<TaskId>,
+    by_session: SessionId,
+    network_policy_cap: Option<CapabilityId>,
+    lifecycle_cap: CapabilityId,
+}
+
+struct FakeSandboxRegistry {
+    creates: Mutex<Vec<CreateCall>>,
+    execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
+    exec_exit_code: i32,
+    /// How many leading `exec_in` calls report `NotFound` before one
+    /// succeeds — models a live backend whose control channel hasn't
+    /// completed its handshake yet (a VM still booting). The launch path's
+    /// bounded ready-wait must absorb these.
+    exec_not_ready_first: Mutex<u32>,
+}
+
+impl FakeSandboxRegistry {
+    fn new(exec_exit_code: i32) -> Self {
+        Self {
+            creates: Mutex::new(Vec::new()),
+            execs: Mutex::new(Vec::new()),
+            exec_exit_code,
+            exec_not_ready_first: Mutex::new(0),
+        }
+    }
+
+    fn not_ready_for_first(self, n: u32) -> Self {
+        *self.exec_not_ready_first.lock().unwrap() = n;
+        self
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxRegistry for FakeSandboxRegistry {
+    async fn create(
+        &self,
+        pass: CapabilityCheckPass,
+        spec: proxenos_sandbox::SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
+    ) -> Result<Sandbox, SandboxError> {
+        let sandbox = Sandbox {
+            id: SandboxId(Uuid::new_v4()),
+            kind: SandboxKind::NativeLinux,
+            name: format!("{}-0", spec.name_hint),
+            owner_user: owner,
+            owning_task,
+            created_by_session: by_session,
+            authorizing_capability: pass.capability_id(),
+            created_at: OffsetDateTime::now_utc(),
+            terminated_at: None,
+            termination_reason: None,
+            limits: spec.limits,
+        };
+        self.creates.lock().unwrap().push(CreateCall {
+            spec_env_names: spec.env.iter().map(|e| e.name.clone()).collect(),
+            spec_env_values: spec
+                .env
+                .iter()
+                .map(|e| {
+                    let EnvValue::Literal(v) = &e.value else {
+                        panic!("recipe-resolved env must be Literal");
+                    };
+                    (e.name.clone(), v.clone())
+                })
+                .collect(),
+            spec_mounts: spec.mounts.clone(),
+            spec_networking_is_dns_allow_list: matches!(
+                spec.networking,
+                NetworkingMode::DnsAllowList(_)
+            ),
+            spec_label: spec.label.clone(),
+            spec_name_hint: spec.name_hint.clone(),
+            owner,
+            owning_task,
+            by_session,
+            network_policy_cap,
+            lifecycle_cap: pass.capability_id(),
+        });
+        Ok(sandbox)
+    }
+
+    async fn exec_in(
+        &self,
+        _pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError> {
+        {
+            let mut not_ready = self.exec_not_ready_first.lock().unwrap();
+            if *not_ready > 0 {
+                *not_ready -= 1;
+                return Err(SandboxError::NotFound);
+            }
+        }
+        self.execs.lock().unwrap().push((sandbox_id, command));
+        Ok(ExecutionReport {
+            exit_code: Some(self.exec_exit_code),
+            termination: None,
+            stdout: Some(b"setup-stdout".to_vec()),
+            stderr: Some(b"setup-stderr".to_vec()),
+            wall_time_elapsed: Duration::from_millis(5),
+            peak_memory_bytes: 0,
+        })
+    }
+
+    async fn invoke_wasm(
+        &self,
+        _pass: CapabilityCheckPass,
+        _sandbox_id: SandboxId,
+        _function: &str,
+        _input: &[u8],
+    ) -> Result<Vec<u8>, SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+
+    async fn signal(
+        &self,
+        _pass: CapabilityCheckPass,
+        _sandbox_id: SandboxId,
+        _signal: Signal,
+    ) -> Result<(), SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+
+    async fn destroy(
+        &self,
+        _pass: CapabilityCheckPass,
+        _sandbox_id: SandboxId,
+        _reason: String,
+    ) -> Result<(), SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+
+    async fn get(&self, _id: SandboxId) -> Result<Option<Sandbox>, SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+
+    async fn list(
+        &self,
+        _owner: UserId,
+        _include_terminated: bool,
+    ) -> Result<Vec<Sandbox>, SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+
+    async fn attribute_connection(&self, _pid: i32) -> Option<SandboxId> {
+        None
+    }
+
+    async fn attribute_connection_vsock(&self, _cid: u32) -> Option<SandboxId> {
+        None
+    }
+
+    async fn list_recent_network_events(
+        &self,
+        _owner: UserId,
+        _sandbox_filter: Option<SandboxId>,
+        _after_event_id: Option<&str>,
+        _limit: u32,
+    ) -> Result<Vec<NetworkConnectionRow>, SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+}
+
+// =============================================================================
+// Fixture
+// =============================================================================
+
+struct Harness {
+    _tmp: TempDir,
+    audit: Arc<dyn AuditLog>,
+    recipes: Arc<dyn RecipeRegistry>,
+    kernel: Kernel,
+    user: UserId,
+    session: SessionId,
+}
+
+async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let audit: Arc<dyn AuditLog> =
+        Arc::new(SqliteAuditLog::open(store.pool().clone()).await.unwrap());
+    let identity: Arc<dyn IdentityStore> = Arc::new(SqliteIdentityStore::new(
+        store.pool().clone(),
+        audit.clone(),
+    ));
+    let engine = CapabilityEngineImpl::new(store.pool().clone(), audit.clone());
+    engine
+        .seed_default_templates(default_templates())
+        .await
+        .unwrap();
+    let capabilities: Arc<dyn CapabilityEngine> = Arc::new(engine);
+    let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+        store.pool().clone(),
+        Box::new(MemoryBackend::new()),
+        Arc::clone(&capabilities),
+        audit.clone(),
+    ));
+    let recipes: Arc<dyn RecipeRegistry> = Arc::new(SqliteRecipeRegistry::new(
+        store.pool().clone(),
+        audit.clone(),
+    ));
+    let (user, session) = seed_session(store.pool()).await;
+    let kernel = Kernel::new(
+        identity,
+        audit.clone(),
+        capabilities,
+        broker,
+        sandbox.clone().map(|f| f as Arc<dyn SandboxRegistry>),
+        None, // pool_registry: not exercised here
+        Some(recipes.clone()),
+        NodeId::local(),
+        "0.0.0-test",
+    );
+    Harness {
+        _tmp: tmp,
+        audit,
+        recipes,
+        kernel,
+        user,
+        session,
+    }
+}
+
+async fn seed_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
+        .format(&Rfc3339)
+        .unwrap();
+    let user_id = Uuid::new_v4();
+    let auth_id = Uuid::new_v4();
+    let session_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, ?, ?, 'active', ?, ?)",
+    )
+    .bind(user_id.to_string())
+    .bind(format!("user-{}", &user_id.to_string()[..8]))
+    .bind("Launch Fixture")
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?, ?, 'local_os', ?, ?)",
+    )
+    .bind(auth_id.to_string())
+    .bind(user_id.to_string())
+    .bind(format!("{{\"uid_or_sid\":\"{auth_id}\"}}"))
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+            client_host, opened_at, expires_at) \
+         VALUES (?, ?, ?, 'launch-fixture', '0.0.0', 'localhost', ?, ?)",
+    )
+    .bind(session_id.to_string())
+    .bind(user_id.to_string())
+    .bind(auth_id.to_string())
+    .bind(&now)
+    .bind(&later)
+    .execute(pool)
+    .await
+    .unwrap();
+    (UserId(user_id), SessionId(session_id))
+}
+
+fn policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("registry.npmjs.org").unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+fn recipe(name: &str) -> HarnessRecipe {
+    HarnessRecipe {
+        id: RecipeId(Uuid::nil()), // server-assigned at register
+        name: name.to_string(),
+        recipe_version: "1".into(),
+        setup_command: Some(vec!["npm".into(), "install".into(), "-g".into()]),
+        entrypoint: vec!["claude".into()],
+        kind_requested: SandboxKindRequest::Native,
+        limits: ResourceLimits {
+            memory_bytes: 4 << 30,
+            cpu_millicores: 2000,
+            pids_max: Some(512),
+            wall_time: Duration::from_secs(4 * 60 * 60),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mount_spec: vec![RecipeMount {
+            role: MountRole::Project,
+            guest_path: PathBuf::from("/workspace"),
+            read_write: true,
+        }],
+        network_policy: policy(),
+        credential_handles: vec![],
+        endpoint_config: EndpointConfig {
+            base_url: "http://127.0.0.1:8080/v1".into(),
+            api_flavor: ApiFlavor::Anthropic,
+            model_override: Some("Qwen3.6-35B-A3B-OptiQ-4bit".into()),
+        },
+        lifetime: Lifetime::Session,
+        extra_env: vec![RecipeEnvEntry {
+            name: "NO_COLOR".into(),
+            value: "1".into(),
+        }],
+        enabled: true,
+    }
+}
+
+fn params() -> LaunchParams {
+    LaunchParams {
+        host_paths: vec![(MountRole::Project, PathBuf::from("/home/op/proj"))],
+    }
+}
+
+async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
+    audit
+        .query(AuditQuery {
+            event_kind: Some(kind.to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .len()
+}
+
+// =============================================================================
+// Tests
+// =============================================================================
+
+#[tokio::test]
+async fn launch_provisions_pre_issues_and_emits() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("claude-code"), h.session)
+        .await
+        .unwrap();
+
+    let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+
+    // ---- the pre-issued capabilities carry EXACTLY the recipe's grants --
+    let lifecycle = h
+        .kernel
+        .capabilities
+        .get(outcome.lifecycle_capability_id)
+        .await
+        .unwrap()
+        .expect("lifecycle cap exists");
+    assert_eq!(lifecycle.grant, CapabilityGrant::SandboxLifecycle);
+    assert!(
+        lifecycle
+            .label
+            .starts_with("owner.sandbox_lifecycle.session."),
+        "issued from the seeded owner template (got label {})",
+        lifecycle.label
+    );
+
+    let np = h
+        .kernel
+        .capabilities
+        .get(outcome.network_policy_capability_id)
+        .await
+        .unwrap()
+        .expect("network policy cap exists");
+    assert_eq!(
+        np.grant,
+        CapabilityGrant::NetworkPolicy(policy()),
+        "the issued policy grant is byte-for-byte the recipe's policy — the caller cannot widen it"
+    );
+
+    let exec = h
+        .kernel
+        .capabilities
+        .get(outcome.exec_capability_id)
+        .await
+        .unwrap()
+        .expect("exec cap exists");
+    assert_eq!(
+        exec.grant,
+        CapabilityGrant::SandboxExec {
+            sandbox_patterns: vec![outcome.sandbox.name.clone()],
+        },
+        "the exec grant names exactly the created sandbox"
+    );
+
+    // ---- the create call got the resolved spec + the pre-issued ids -----
+    // (Block-scoped: the await_holding_lock lint is lexical.)
+    {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 1);
+        let call = &creates[0];
+        assert_eq!(call.owner, h.user);
+        assert_eq!(call.by_session, h.session);
+        assert_eq!(call.owning_task, None, "Session lifetime");
+        assert_eq!(call.lifecycle_cap, outcome.lifecycle_capability_id);
+        assert_eq!(
+            call.network_policy_cap,
+            Some(outcome.network_policy_capability_id)
+        );
+        assert!(call.spec_networking_is_dns_allow_list);
+        assert_eq!(call.spec_label, "recipe:claude-code");
+        assert_eq!(call.spec_name_hint, "claude-code");
+        assert_eq!(
+            call.spec_mounts,
+            vec![
+                Mount::Bind {
+                    host: PathBuf::from("/home/op/proj"),
+                    guest: PathBuf::from("/workspace"),
+                    readonly: false,
+                },
+                // resolve_launch injects the control-channel mount — the
+                // Linux backend realizes it; AVF ignores it (vsock).
+                Mount::DaemonSocket,
+            ]
+        );
+        assert!(
+            call.spec_env_values.contains(&(
+                "ANTHROPIC_BASE_URL".to_string(),
+                "http://127.0.0.1:8080/v1".to_string()
+            )),
+            "endpoint env injected: {:?}",
+            call.spec_env_names
+        );
+        assert!(
+            call.spec_env_values
+                .contains(&("NO_COLOR".to_string(), "1".to_string()))
+        );
+    }
+
+    // ---- the setup command ran through the exec path --------------------
+    {
+        let execs = fake.execs.lock().unwrap();
+        assert_eq!(execs.len(), 1);
+        assert_eq!(execs[0].0, outcome.sandbox.id);
+        assert_eq!(execs[0].1.argv, vec!["npm", "install", "-g"]);
+        assert!(
+            execs[0].1.env.is_empty(),
+            "setup exec inherits the sandbox env; no per-exec env"
+        );
+    }
+    assert_eq!(
+        outcome.setup_report.as_ref().and_then(|r| r.exit_code),
+        Some(0)
+    );
+    assert_eq!(outcome.entrypoint, vec!["claude"]);
+
+    // ---- recipe.launched links recipe -> sandbox -> capabilities --------
+    let launched = h
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("recipe.launched".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(launched.len(), 1);
+    let payload =
+        audit_proto::RecipeLaunchedPayload::decode(launched[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.recipe_id, id.0.to_string());
+    assert_eq!(payload.name, "claude-code");
+    assert_eq!(payload.sandbox_id, outcome.sandbox.id.0.to_string());
+    assert_eq!(
+        payload.lifecycle_capability_id,
+        outcome.lifecycle_capability_id.0.to_string()
+    );
+    assert_eq!(
+        payload.network_policy_capability_id,
+        outcome.network_policy_capability_id.0.to_string()
+    );
+    assert_eq!(
+        payload.exec_capability_id,
+        outcome.exec_capability_id.0.to_string()
+    );
+    // The three pre-issues each emitted their own capability.issued.
+    assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
+}
+
+#[tokio::test]
+async fn one_shot_lifetime_mints_an_owning_task() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = recipe("one-shot");
+    r.lifetime = Lifetime::OneShot;
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    assert!(fake.creates.lock().unwrap()[0].owning_task.is_some());
+}
+
+#[tokio::test]
+async fn no_setup_command_skips_the_exec_but_still_emits() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = recipe("no-setup");
+    r.setup_command = None;
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+    assert!(fake.execs.lock().unwrap().is_empty());
+    assert!(outcome.setup_report.is_none());
+    assert_eq!(count_kind(&h.audit, "recipe.launched").await, 1);
+}
+
+#[tokio::test]
+async fn disabled_recipe_is_refused_before_any_mint() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = recipe("staged");
+    r.enabled = false;
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RecipeLaunchError::RecipeDisabled), "{err}");
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        before,
+        "a refused launch must not leave orphan capabilities"
+    );
+    assert!(fake.creates.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn unknown_recipe_is_not_found() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake)).await;
+    let err = recipe_launch(
+        &h.kernel,
+        h.user,
+        h.session,
+        RecipeId(Uuid::new_v4()),
+        params(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, RecipeLaunchError::RecipeNotFound), "{err}");
+}
+
+#[tokio::test]
+async fn missing_sandbox_backend_fails_fast_without_minting() {
+    let h = harness(None).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("claude-code"), h.session)
+        .await
+        .unwrap();
+
+    let before = count_kind(&h.audit, "capability.issued").await;
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, RecipeLaunchError::SandboxBackendUnavailable),
+        "{err}"
+    );
+    assert_eq!(
+        count_kind(&h.audit, "capability.issued").await,
+        before,
+        "the availability check runs BEFORE the pre-issues"
+    );
+}
+
+#[tokio::test]
+async fn setup_failure_keeps_the_sandbox_and_emits_no_launched() {
+    let fake = Arc::new(FakeSandboxRegistry::new(1));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("claude-code"), h.session)
+        .await
+        .unwrap();
+
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        fake.creates.lock().unwrap().len(),
+        1,
+        "the create happened before the setup failed"
+    );
+    match &err {
+        RecipeLaunchError::SetupCommandFailed {
+            sandbox_id,
+            exit_code,
+            stderr_tail,
+            ..
+        } => {
+            let execs = fake.execs.lock().unwrap();
+            assert_eq!(*sandbox_id, execs[0].0, "the error names the live sandbox");
+            assert_eq!(*exit_code, Some(1));
+            assert!(stderr_tail.contains("setup-stderr"));
+        }
+        other => panic!("expected SetupCommandFailed, got {other}"),
+    }
+    assert_eq!(
+        count_kind(&h.audit, "recipe.launched").await,
+        0,
+        "recipe.launched is the full-success record"
+    );
+    // The three mints remain (harmless, session-bound).
+    assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
+}
+
+/// A live backend's `exec_in` reports `NotFound` until the in-sandbox
+/// entrypoint's control handshake lands (a VM still booting on AVF). The
+/// setup exec's bounded ready-wait must absorb those leading refusals and
+/// land the setup once the sandbox is ready — found by the 4.7 live AVF
+/// e2e, pinned here against the fake.
+#[tokio::test]
+async fn setup_exec_waits_out_the_control_handshake() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(2));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("claude-code"), h.session)
+        .await
+        .unwrap();
+
+    let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect("the ready-wait should absorb the leading NotFounds");
+
+    assert!(
+        outcome.setup_report.is_some(),
+        "the setup ran after the handshake window"
+    );
+    assert_eq!(
+        fake.execs.lock().unwrap().len(),
+        1,
+        "exactly one setup exec landed (the NotFound rounds never recorded)"
+    );
+    assert_eq!(
+        *fake.exec_not_ready_first.lock().unwrap(),
+        0,
+        "both not-ready rounds were consumed"
+    );
+    assert_eq!(count_kind(&h.audit, "recipe.launched").await, 1);
+}
+
+#[tokio::test]
+async fn mitm_recipe_is_refused_by_the_create_gate() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let mut r = recipe("mitm");
+    r.network_policy.mitm_enabled = true;
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    let err = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap_err();
+    match &err {
+        RecipeLaunchError::Create(refusal) => {
+            assert!(
+                refusal.to_string().contains("mitm_enabled"),
+                "the v1.0/3.9 guardrail holds for recipe launches: {refusal}"
+            );
+        }
+        other => panic!("expected Create(BadRequest(mitm)), got {other}"),
+    }
+    assert!(fake.creates.lock().unwrap().is_empty());
+    assert_eq!(count_kind(&h.audit, "recipe.launched").await, 0);
+}

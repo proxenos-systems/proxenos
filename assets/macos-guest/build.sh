@@ -31,11 +31,11 @@
 #      rootfs + kernel + entrypoint) and `builder` (rootfs +
 #      e2fsprogs, for mkfs.ext4).
 #   3. Create a Docker volume. Run `rootfs` once to seed it
-#      with the trimmed rootfs at `/work/rootfs` plus the
-#      kernel + initrd at `/work/stage/{vmlinuz,initrd.img}`.
+#      with the trimmed rootfs at `/proxenos-build/rootfs` plus the
+#      kernel + initrd at `/proxenos-build/stage/{vmlinuz,initrd.img}`.
 #   4. Run `builder` against the volume to truncate +
-#      mkfs.ext4 -d the rootdisk.raw at `/work/stage/`.
-#   5. Run `builder` to tar `/work/stage/*` to stdout; the
+#      mkfs.ext4 -d the rootdisk.raw at `/proxenos-build/stage/`.
+#   5. Run `builder` to tar `/proxenos-build/stage/*` to stdout; the
 #      host pipes that into `zstd --ultra -22` and writes the
 #      final artifact directly.
 #
@@ -207,14 +207,21 @@ log "  done ($(elapsed "$T_STEP")s)"
 T_STEP=$(date +%s)
 log "[3/7] staging rootfs + kernel + initrd into Docker volume"
 "$ENGINE" volume create "$VOLUME" >/dev/null
+# The build volume mounts at /proxenos-build — namespaced so it can NEVER
+# collide with a guest mountpoint baked into the image. (It originally
+# mounted at /work; when v1.0/phase-4 baked /work into the guest as the
+# seeded recipe's Work mountpoint, the volume shadowed it and the staging
+# tar's exclude silently DROPPED it from the rootfs — the guest then
+# kernel-panicked at boot mounting the Work share. Keep this path out of
+# the guest filesystem namespace.)
 "$ENGINE" run --rm \
     --platform linux/arm64 \
     -e SOURCE_DATE_EPOCH \
-    -v "$VOLUME:/work" \
+    -v "$VOLUME:/proxenos-build" \
     "$ROOTFS_TAG" \
     bash -c '
         set -euo pipefail
-        mkdir -p /work/rootfs /work/stage
+        mkdir -p /proxenos-build/rootfs /proxenos-build/stage
 
         # Trim volatile dirs + apt caches as we copy. tar -> tar
         # is fast inside one fs and lets us use one combined
@@ -229,8 +236,8 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
             --exclude=./tmp/* \
             --exclude=./var/cache/apt/* \
             --exclude=./var/lib/apt/lists/* \
-            --exclude=./work \
-            . | tar -C /work/rootfs -xf -
+            --exclude=./proxenos-build \
+            . | tar -C /proxenos-build/rootfs -xf -
 
         # Reproducibility (mirrors assets/base-image/build.sh):
         #   (B) scrub/normalize non-deterministic artifacts the
@@ -245,40 +252,40 @@ log "[3/7] staging rootfs + kernel + initrd into Docker volume"
         #   cmdline, so these are only sane defaults. (The Linux base
         #   image sidesteps this by exporting a *created*, never-run
         #   container; we trade that for build speed inside the volume.)
-        printf "proxenos-guest\n" > /work/rootfs/etc/hostname
+        printf "proxenos-guest\n" > /proxenos-build/rootfs/etc/hostname
         printf "127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n" \
-            > /work/rootfs/etc/hosts
-        : > /work/rootfs/etc/resolv.conf
-        rm -f /work/rootfs/.dockerenv
+            > /proxenos-build/rootfs/etc/hosts
+        : > /proxenos-build/rootfs/etc/resolv.conf
+        rm -f /proxenos-build/rootfs/.dockerenv
         #
         #   apt/dpkg logs carry install timestamps (the /var/log/*.log
         #   glob does not recurse into var/log/apt/); ldconfig aux-cache
         #   encodes mtimes + scan order. Files only; the dirs stay so the
         #   tools recreate logs at runtime.
-        find /work/rootfs/var/log -type f -delete 2>/dev/null || true
-        rm -f /work/rootfs/var/cache/ldconfig/aux-cache
+        find /proxenos-build/rootfs/var/log -type f -delete 2>/dev/null || true
+        rm -f /proxenos-build/rootfs/var/cache/ldconfig/aux-cache
         #   (C) normalize every rootfs mtime to SOURCE_DATE_EPOCH. Unlike
         #       the base image (which re-tars with --mtime), here
         #       mkfs.ext4 -d copies source mtimes straight into the ext4
         #       inodes, so the disk image would otherwise embed wall-clock
         #       times. -h also covers symlinks.
-        find /work/rootfs -depth -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+        find /proxenos-build/rootfs -depth -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
 
         # Kernel + initrd ship as separate files alongside the
         # rootdisk (AVF`LinuxBootLoader` takes them by path).
         KERNEL=$(ls /boot/vmlinuz-* | grep -v rescue | head -1)
         INITRD=$(ls /boot/initrd.img-* | grep -v rescue | head -1)
-        cp "$KERNEL" /work/stage/vmlinuz
-        cp "$INITRD" /work/stage/initrd.img
+        cp "$KERNEL" /proxenos-build/stage/vmlinuz
+        cp "$INITRD" /proxenos-build/stage/initrd.img
     ' >&2
 
 # Sizes — read via a one-shot container so we don't need the
 # host to walk the volume.
-SIZES=$("$ENGINE" run --rm --platform linux/arm64 -v "$VOLUME:/work" "$BUILDER_TAG" \
+SIZES=$("$ENGINE" run --rm --platform linux/arm64 -v "$VOLUME:/proxenos-build" "$BUILDER_TAG" \
     bash -c '
-        echo "vmlinuz=$(du -h /work/stage/vmlinuz | cut -f1)"
-        echo "initrd=$(du -h /work/stage/initrd.img | cut -f1)"
-        echo "rootfs_kb=$(du -sk --apparent-size /work/rootfs | cut -f1)"
+        echo "vmlinuz=$(du -h /proxenos-build/stage/vmlinuz | cut -f1)"
+        echo "initrd=$(du -h /proxenos-build/stage/initrd.img | cut -f1)"
+        echo "rootfs_kb=$(du -sk --apparent-size /proxenos-build/rootfs | cut -f1)"
     ')
 eval "$SIZES"
 log "  vmlinuz=$vmlinuz initrd=$initrd rootfs=${rootfs_kb}KB ($(elapsed "$T_STEP")s)"
@@ -299,11 +306,11 @@ log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
 "$ENGINE" run --rm \
     --platform linux/arm64 \
     -e SOURCE_DATE_EPOCH \
-    -v "$VOLUME:/work" \
+    -v "$VOLUME:/proxenos-build" \
     "$BUILDER_TAG" \
     bash -c "
         set -euo pipefail
-        truncate -s '${DISK_KB}K' /work/stage/rootdisk.raw
+        truncate -s '${DISK_KB}K' /proxenos-build/stage/rootdisk.raw
         # SOURCE_DATE_EPOCH (passed via -e) makes e2fsprogs write a fixed
         # superblock mkfs/check time instead of wall-clock; combined with
         # -U clear + fixed hash_seed and the normalized rootfs mtimes
@@ -319,8 +326,8 @@ log "[4/7] mkfs.ext4 -d (rootfs ${rootfs_kb}KB + 64MB = ${DISK_KB}KB)"
             -L proxenos-rootfs \
             -U clear \
             -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
-            -d /work/rootfs \
-            /work/stage/rootdisk.raw
+            -d /proxenos-build/rootfs \
+            /proxenos-build/stage/rootdisk.raw
     " >&2
 log "  done ($(elapsed "$T_STEP")s)"
 
@@ -329,16 +336,16 @@ T_STEP=$(date +%s)
 log "[5/7] tar (in container, → volume)"
 "$ENGINE" run --rm \
     --platform linux/arm64 \
-    -v "$VOLUME:/work" \
+    -v "$VOLUME:/proxenos-build" \
     "$BUILDER_TAG" \
     bash -c "
         set -euo pipefail
-        cd /work/stage
+        cd /proxenos-build/stage
         tar --sort=name \
             --mtime='@$SOURCE_DATE_EPOCH' \
             --owner=0 --group=0 --numeric-owner \
             --pax-option=exthdr.name=%d/PaxHeaders/%f,delete=atime,delete=ctime \
-            -cf /work/macos-guest.tar vmlinuz initrd.img rootdisk.raw
+            -cf /proxenos-build/macos-guest.tar vmlinuz initrd.img rootdisk.raw
     " >&2
 log "  done ($(elapsed "$T_STEP")s)"
 
@@ -348,8 +355,8 @@ log "  done ($(elapsed "$T_STEP")s)"
 # than stdout streaming for large payloads on Docker Desktop.
 T_STEP=$(date +%s)
 log "[6/7] docker cp tar (~196MB) → host"
-CP_CID=$("$ENGINE" create --platform linux/arm64 -v "$VOLUME:/work" "$BUILDER_TAG" /bin/true)
-"$ENGINE" cp "$CP_CID:/work/macos-guest.tar" "$OUT_DIR/macos-guest.tar"
+CP_CID=$("$ENGINE" create --platform linux/arm64 -v "$VOLUME:/proxenos-build" "$BUILDER_TAG" /bin/true)
+"$ENGINE" cp "$CP_CID:/proxenos-build/macos-guest.tar" "$OUT_DIR/macos-guest.tar"
 "$ENGINE" rm "$CP_CID" >/dev/null
 log "  done ($(elapsed "$T_STEP")s)"
 

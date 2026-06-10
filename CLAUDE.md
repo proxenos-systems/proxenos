@@ -46,15 +46,19 @@ cap gate) pages over it, plus the `proxenos-test-client network events` subcomma
 real-internet validation shipped** — a `git clone` over verified HTTPS allow/deny E2E on BOTH
 backends (opt-in `PROXENOS_LIVE_INTERNET_TESTS`, layered on the youki/AVF skips) + the macOS AVF
 guest image gaining `ca-certificates`+`git` (the Linux base already shipped them), closing the
-3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding stays deferred to phase-4 (harness recipes
-+ a Node image layer + phase-2 inference). **3.9 reconciled** — the MITM deep-audit *engine*
+3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding deferred to v1.0/phase-4 (harness recipes
++ a Node image layer + phase-2 inference — delivered there up to the in-sandbox plain-http
+inference hop, `docs/future/0016`). **3.9 reconciled** — the MITM deep-audit *engine*
 (a TLS-terminating proxy) is deferred to v1.x; the create-time **guardrail shipped** (a
 `SandboxCreate` whose policy sets `mitm_enabled=true` is refused at the gate, never silently
 downgraded to plaintext — `docs/future/0013`). **3.10 shipped** — the phase-3 docs pass +
 close-out (the `docs/architecture/network-policy.md` subsystem deep-dive + this doc/invariant
-reconciliation), so **v1.0/phase-3 is substantially complete (3.1–3.10)**; the one open item,
-`get_network_policy_for_recipe` (tag 60), is a **v1.0/phase-4** deliverable by nature (it needs the
-recipe registry) — a documented `bad_request` stub until then, not a phase-3 gap.
+reconciliation). The one item it left open — `get_network_policy_for_recipe` (tag 60), a
+**v1.0/phase-4** deliverable by nature (it needs the recipe registry) — **resolved at v1.0/4.5**
+(the handler now returns a recipe's declared `NetworkPolicy`, `RecipeManage`-gated like its
+`GetRecipe` sibling), so **v1.0/phase-3 is now fully closed (3.1–3.10) and the workspace is
+stamped `0.3.0`** — the early-shipped network-policy reconcile the versioning convention
+anticipated.
 
 **`v1.0/phase-1` (pool registry) closed (1.1–1.7, version `0.1.0`)** — the `proxenos-pools` crate
 + `0004` migration, `SqlitePoolRegistry` (read/write/management surfaces), the `PoolManage`
@@ -79,7 +83,26 @@ no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter
 component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
 no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
 
-Registered audit kinds total **36**; workspace version **0.2.0**.
+**`v1.0/phase-4` (harness recipes) closed (4.1–4.7, version `0.4.0`)** — the `proxenos-recipes`
+crate: `HarnessRecipe` (the declarative harness-launch spec: mounts, env, network policy,
+endpoint config, lifetime) + migration `0005` + `RecipeStore`/`RecipeRegistry`, the
+`RecipeManage` capability (grant tag 24, owner-seeded), recipe IPC at tags 80–84 (+ the tag-60
+closure that stamped `0.3.0`), and `recipe_launch` — `resolve_launch` (the pure half; injects
+the `DaemonSocket` control mount — platform plumbing, never recipe content) + **capability
+pre-issuance** (the launch mints and returns the lifecycle/exec/network caps from the recipe's
+declared grants; the caller cannot widen them) over the create core shared with sandbox-create.
+The seeded Claude Code default recipe (stable id; `npm install -g @anthropic-ai/claude-code`
+setup; `HOME`/`TMPDIR=/work`; `base_url` WITHOUT `/v1` — see the suffix convention in the
+deep-dive) and Node 24 LTS in both guest images via a digest-pinned donor stage (Linux artifact
+68 MB, well under the 200 MB ceiling — `future/0015` §1 stays deferred). **Live-proven on BOTH
+backends** (AVF 3/3 + youki 2/2, incl. the real npm install through the egress proxy and
+in-guest `claude --version` = 2.1.170 on each); the 4.7 validation: **host-level claude → oMLX
+works, validated live**; in-sandbox plain-http inference is a documented v1.0 limitation
+(`docs/future/0016` — phase-7's brokered endpoint is the designed resolution). Audit kinds
+`recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
+`docs/architecture/harness-recipes.md`.
+
+Registered audit kinds total **39**; workspace version **0.4.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -153,19 +176,23 @@ qualify the track:
   (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping)
   → `0.1.0` (**v1.0/phase-1 close**, milestone 1.7 — the first **minor** under the
   phase-tracked scheme) → `0.2.0` (**v1.0/phase-2 close**, milestone 2.5 — the oMLX backend
-  adapter). The next minor `0.3.0` is the v1.0/phase-3 reconcile (see the one-time artifact
-  below), and so on.
+  adapter) → `0.3.0` (**v1.0/phase-3 close**, stamped at v1.0/4.5 when tag-60 resolved — the
+  early-shipped network-policy reconcile, see the one-time artifact below) → `0.4.0`
+  (**v1.0/phase-4 close**, milestone 4.7 — harness recipes). The next minor `0.5.0` lands at
+  v1.0/phase-5 (hosted pools) close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
-  stands). The minor catches up as phases close in order: `0.3.0` is the retroactive marker
-  where phase-3's already-present code reconciles. Between `0.1.0` and `0.3.0` the version
-  understates progress by that one already-shipped phase — expected, and self-resolving at
-  `0.3.0`.
+  stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
+  where phase-3's already-present code reconciled — stamped at v1.0/4.5, the milestone that
+  closed phase-3's last open item (tag-60). Between `0.1.0` and `0.3.0` the version
+  understated progress by that one already-shipped phase — expected, and **resolved at
+  `0.3.0`** as anticipated.
 - `capability_templates.introduced_in_version` records the version era a template belongs
   to (foundation phases 1+2 set carries `"0.0.1"` retroactively; 0.0.2 templates `"0.0.2"`;
-  the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` — its
-  owning v1.0/phase-1's close version; phase-work templates take the **owning phase's close
-  version**). Forensic-only column — nothing branches on it at runtime.
+  the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` and the
+  `RecipeManage` template `"0.4.0"` — each its owning phase's close version; phase-work
+  templates take the **owning phase's close version**). Forensic-only column — nothing
+  branches on it at runtime.
 - Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary;
   the append-only invariant resets there (see invariants.md).
 
@@ -214,7 +241,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **36** (test `proto_audited_markers_match_registered_kinds`).
+  **39** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
@@ -233,14 +260,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
-  60–61 (+ grant variants: `NetworkPolicyGrant` at 22, `pool_manage` at 23);
-  `ExecCommandProto` /
+  60–61, pool registry 70–79, recipes 80–84 (+ grant variants: `NetworkPolicyGrant`
+  at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
-- Capability templates are append-only; owner set = **7** (6 session-bound ⇒ a fresh
-  owner session's `capabilities_issued` = **6**); `SandboxExec` is NOT seeded (minted
+- Capability templates are append-only; owner set = **8** (7 session-bound ⇒ a fresh
+  owner session's `capabilities_issued` = **7**); `SandboxExec` is NOT seeded (minted
   per-sandbox via `IssueCapability`, like `CredentialUse`).
 - `CapabilityIssue` is intentionally UNBOUNDED in v1 (ADR 0007 D2, an owner-admin
   primitive); do NOT add a delegation bound to the wire RPC.
@@ -320,6 +347,18 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `last_probed_at` is registry-stamped (`now()`) on every probe write incl. the failure path
   (`record_backend_probe(_, false, None, None)`), never threaded from the adapter, and `None`
   args keep last-known version/ceiling. Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
+- Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
+  grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
+  direct-scoped to the recipe's policy, before the shared create core validates them;
+  `SandboxExec` name-scoped after — never an unbounded factory; `recipe.launched` only on full
+  provision); a recipe's `NetworkPolicy` is the single source for launches AND tag-60; phase-4
+  maps onto the foundation lifecycle (shared `create_sandbox_in_process`; the setup exec
+  absorbs `exec_in` `NotFound` with a bounded ready-wait — post-create it means "not ready",
+  never "gone"); the endpoint target is operator-set + forward-compatible (phase-7 flips it,
+  no schema change); `RecipeManage` has an explicit reflexive `Attenuable` arm and the recipe
+  error maps warn on catch-all; the 3 `recipe.*` audit kinds are append-only and the default
+  seed is silent + sentinel-gated (operator removal survives restart). Subsystem deep-dive:
+  `docs/architecture/harness-recipes.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs

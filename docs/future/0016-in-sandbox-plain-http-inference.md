@@ -1,0 +1,77 @@
+# Future 0016 — In-sandbox harness → host-local plain-HTTP inference
+
+> **Status:** Deferred (the v1.0 posture holds; resolution is phase-7 by design).
+> **Severity:** Functional limitation of the v1.0 flagship path, fully diagnosed
+> and bounded. The recipe machinery itself is unaffected; the host-level
+> Claude-Code-against-oMLX path is live-validated working.
+> **First flagged:** 2026-06-09, during the v1.0/4.7 live Claude Code validation.
+> **Owner:** founder
+> **Related:** `docs/architecture/network-policy.md`,
+> `docs/architecture/harness-recipes.md`,
+> `prds/v1.0/phase-7-*` (the brokered endpoint),
+> `crates/proxenos-daemon/tests/recipes_live_e2e_macos.rs`
+> (`live_macos_recipe_launch_claude_code_against_omlx`, the opt-in probe that
+> auto-promotes to a full assertion when this lifts).
+
+## The finding (live-validated at v1.0/4.7)
+
+An **in-sandbox** harness cannot reach a **host-local plain-HTTP** inference
+endpoint (the seeded recipe's oMLX default) through the v1.0 egress path, for
+two independent client-side reasons:
+
+1. **Loopback proxy bypass.** Proxy-aware HTTP clients (Claude Code's included)
+   do not route loopback targets through `http(s)_proxy` — they dial
+   `127.0.0.1` directly, which inside the sandbox is the GUEST's own loopback
+   (connection refused). Workaround proven live: a hostname that resolves to
+   `127.0.0.1` on the HOST (where the daemon-side proxy dials), e.g.
+   `http://127-0-0-1.nip.io:8000` or an operator hosts-file alias — the client
+   then hands the name to the relay via CONNECT and the daemon resolves it
+   host-side.
+2. **Absolute-form HTTP proxying.** For a plain-`http://` target, Claude Code's
+   HTTP stack speaks classic absolute-form proxying (`POST http://host:port/...`),
+   NOT a CONNECT tunnel. The v1.0 egress proxy is **CONNECT-only by normative
+   invariant** (`allow_http` is lattice-only/inert) and answers a bodyless
+   `400 Bad Request` — surfaced by claude as `API Error: 400 status code
+   (no body)`.
+
+Everything up to that hop is live-proven on AVF: the recipe launch, the
+`npm install -g @anthropic-ai/claude-code` through the proxy, Claude Code
+starting under the recipe env (`HOME`/`TMPDIR`/`npm_config_prefix`/`PATH` on
+the Work mount), the loud-but-nonfatal telemetry denial
+(`api.anthropic.com` not in policy), and the attempted inference call. The
+same claude → oMLX request succeeds OUTSIDE the sandbox (host-level,
+`ANTHROPIC_BASE_URL=http://127.0.0.1:8000` — note: host ROOT, no `/v1`
+suffix; the SDK appends `/v1/messages`), replying correctly.
+
+## Why v1.0 ships with the limitation
+
+- The CONNECT-only posture is the **credential-safety invariant** (the proxy
+  never sees request content); plain-HTTP absolute-form proxying inherently
+  reads the request line + headers. Activating `allow_http` is a normative
+  invariant change, not a bug fix.
+- **Phase-7 is the designed resolution**: the brokered inference endpoint
+  terminates the harness's API traffic at the daemon (the harness never talks
+  to a raw backend), which dissolves both halves of this finding at once — no
+  loopback hop and no plain-HTTP egress from the sandbox. The recipe schema
+  already carries `endpoint_config` forward-compatibly for that flip.
+
+## Resolution options (in preference order)
+
+1. **Phase-7 brokered endpoint** (planned) — the proper fix; both halves
+   disappear.
+2. **v1.x `allow_http`** — implement absolute-form HTTP proxying in the egress
+   proxy, gated on the policy's existing `allow_http` flag (per-recipe opt-in;
+   the lattice and proto already carry it). Requires the invariant text update
+   and a documented content-visibility caveat. Does NOT fix the loopback
+   bypass on its own (still needs a host-resolving alias).
+3. **TLS on the local backend** — out of Proxenos's hands (oMLX is http-only
+   today); would make the client CONNECT naturally.
+
+## What "addressed" looks like
+
+- `live_macos_recipe_launch_claude_code_against_omlx` (and the Linux twin's
+  equivalent, when added) passes WITHOUT its documented-limitation skip arm —
+  the skip recognizes exactly the bodyless-400 outcome, so the test
+  auto-promotes the day the limitation lifts.
+- The runbook section of `docs/architecture/harness-recipes.md` drops its
+  in-sandbox caveat.

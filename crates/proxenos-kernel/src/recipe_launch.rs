@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! `recipe_launch` — resolve a stored recipe into a running sandbox
+//! (v1.0/phase-4 milestone 4.3).
+//!
+//! The server-side one-call launch: fetch the recipe, resolve it with the
+//! launch params ([`proxenos_recipes::resolve_launch`], the pure half),
+//! **pre-issue** the capabilities the create path validates, call the
+//! shared create core, run the recipe's `setup_command` through the
+//! foundation exec path, and emit `recipe.launched`.
+//!
+//! ## The pre-issuance authority model (v1, locked in the phase-4 PRD)
+//!
+//! The as-built create path *checks* supplied capability ids — it does not
+//! mint them — so `recipe_launch` issues them first:
+//!
+//! - `SandboxLifecycle` via [`issue_from_template`] from the seeded owner
+//!   template, so a launch-minted lifecycle capability is
+//!   provenance-identical to a session-open-instantiated one.
+//! - `NetworkPolicy` via direct scoped [`issue`] — its grant is EXACTLY
+//!   the recipe's declared policy (there is no `NetworkPolicy` template;
+//!   this matches how phase-3 mints these). Create's `requested ⊆ grant`
+//!   lattice check then holds by construction (spec policy = granted
+//!   policy = recipe policy); the caller cannot widen it.
+//! - `SandboxExec` scoped to the created sandbox's NAME (exec capabilities
+//!   are name-pattern-scoped), used for the setup command and returned for
+//!   the interactive entrypoint exec.
+//!
+//! Direct issuance by the launching principal is the ADR-0007 scoped-
+//! minting pattern (the credential broker / the 4.8 per-sandbox
+//! `SandboxExec` precedent); the v1 bound is that `recipe_launch` issues
+//! exactly the recipe's declared grants, no more. The dispatch layer
+//! (4.5) gates the whole call on `RecipeManage`. The v2 refinement for
+//! non-owner launchers (`attenuate`-from-held-parent) is recorded in the
+//! PRD, not built.
+//!
+//! A failed create after the pre-issues leaves the freshly-minted,
+//! caller-owned capabilities behind — harmless (session-bound, they
+//! cascade-revoke at session close) and deliberately not compensated. A
+//! failed setup command leaves the CREATED SANDBOX behind too: the error
+//! carries its id, the caller holds the lifecycle capability to destroy
+//! it, and the evidence is worth more than the tidiness. `recipe.launched`
+//! is emitted only on a fully-provisioned launch.
+//!
+//! [`issue_from_template`]: proxenos_capabilities::CapabilityEngine::issue_from_template
+//! [`issue`]: proxenos_capabilities::CapabilityEngine::issue
+
+use crate::Kernel;
+use crate::sandbox_create::{CreateRefusal, create_sandbox_in_process};
+use proxenos_audit::build_event;
+use proxenos_capabilities::{
+    CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext, grant_kind_str,
+};
+use proxenos_proto::audit as audit_proto;
+use proxenos_recipes::{LaunchParams, RecipeError, resolve_launch};
+use proxenos_sandbox::{
+    ExecCommand, ExecutionReport, Sandbox, SandboxError, codec as sandbox_codec,
+};
+use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
+use std::time::Duration;
+use thiserror::Error;
+
+/// Wall-clock cap for the recipe's one-shot `setup_command` exec. Sized
+/// for an `npm install -g` cold start (the v1 Claude Code recipe's setup;
+/// the pre-baked-layer refinement in `docs/future/0015` §1 removes it).
+/// The sandbox's own `limits.wall_time` still bounds its total lifetime.
+const SETUP_COMMAND_WALL_TIME: Duration = Duration::from_secs(600);
+
+/// How much trailing stderr a failed setup command carries back in
+/// [`RecipeLaunchError::SetupCommandFailed`].
+const SETUP_STDERR_TAIL_BYTES: usize = 1024;
+
+/// How long the setup exec waits for the in-sandbox entrypoint's control
+/// handshake (`exec_in` reports `NotFound` until it lands — a VM boot on
+/// AVF takes ~5-7s). Bounded so a sandbox destroyed mid-boot cannot wedge
+/// the launch.
+const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
+
+/// Poll interval while waiting out [`SETUP_READY_WAIT`].
+const SETUP_READY_POLL: Duration = Duration::from_millis(200);
+
+/// A fully-provisioned launch: the sandbox, the three issued
+/// capabilities, and what the caller runs next.
+#[derive(Debug)]
+pub struct LaunchOutcome {
+    /// The created sandbox record.
+    pub sandbox: Sandbox,
+    /// The pre-issued `SandboxLifecycle` capability (destroy/signal).
+    pub lifecycle_capability_id: CapabilityId,
+    /// The pre-issued `NetworkPolicy` capability — its grant is exactly
+    /// the recipe's policy; the egress proxy re-checks it per connection.
+    pub network_policy_capability_id: CapabilityId,
+    /// The per-sandbox `SandboxExec` capability (name-scoped) used for
+    /// the setup command and returned for the interactive entrypoint.
+    pub exec_capability_id: CapabilityId,
+    /// The recipe's harness invocation, for the caller's follow-up exec.
+    pub entrypoint: Vec<String>,
+    /// The setup command's report; `None` when the recipe has no setup
+    /// step.
+    pub setup_report: Option<ExecutionReport>,
+}
+
+/// Why a launch failed. The 4.5 dispatch layer maps these onto the
+/// canonical wire codes.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum RecipeLaunchError {
+    /// The kernel has no recipe registry (kernel-level tests only; the
+    /// daemon always constructs one).
+    #[error("recipe registry not available")]
+    RecipeRegistryUnavailable,
+
+    /// No sandbox backend on this host. Checked BEFORE any capability is
+    /// issued, so a doomed launch never leaves orphan capabilities.
+    #[error("sandbox backend not available on this host")]
+    SandboxBackendUnavailable,
+
+    /// No recipe with the requested id.
+    #[error("recipe not found")]
+    RecipeNotFound,
+
+    /// The recipe exists but the operator disabled it.
+    #[error("recipe is disabled")]
+    RecipeDisabled,
+
+    /// The registry read or the launch resolution failed (invalid
+    /// descriptor, bad launch params, the v1 `credential_handles`
+    /// rejection).
+    #[error(transparent)]
+    Recipe(#[from] RecipeError),
+
+    /// The seeded owner `SandboxLifecycle` template is missing from this
+    /// database — an out-of-band schema/seed problem, not a caller error.
+    #[error("the owner SandboxLifecycle template is missing; re-seed the capability templates")]
+    LifecycleTemplateMissing,
+
+    /// A capability engine operation failed (pre-issue, the exec check,
+    /// or a storage-level failure inside the create core's checks).
+    #[error("capability operation failed: {0}")]
+    Capability(#[from] CapabilityError),
+
+    /// The shared create core refused or failed the create. The
+    /// pre-issued capabilities remain (harmless, session-bound).
+    #[error("sandbox create refused: {0}")]
+    Create(CreateRefusal),
+
+    /// The setup command ran and failed. The sandbox EXISTS and keeps
+    /// running — the caller holds the lifecycle capability to inspect or
+    /// destroy it. No `recipe.launched` is emitted.
+    #[error(
+        "setup command failed in sandbox {sandbox_id} (exit {exit_code:?}, \
+         termination {termination:?}); stderr tail: {stderr_tail}"
+    )]
+    SetupCommandFailed {
+        /// The created (and still-running) sandbox.
+        sandbox_id: SandboxId,
+        /// The command's exit code, if it exited.
+        exit_code: Option<i32>,
+        /// The termination-reason discriminant, if the supervisor killed it.
+        termination: Option<String>,
+        /// Up to `SETUP_STDERR_TAIL_BYTES` (1 KiB) of trailing stderr.
+        stderr_tail: String,
+    },
+
+    /// The exec transport itself failed (not the command's own exit).
+    #[error("sandbox error during setup exec: {0}")]
+    Sandbox(#[from] SandboxError),
+
+    /// The `recipe.launched` audit append failed AFTER full provisioning
+    /// — the sandbox is up; do not blindly retry the launch.
+    #[error("recipe.launched audit append failed (the launch itself succeeded): {0}")]
+    Audit(#[from] proxenos_audit::AuditError),
+}
+
+/// Launch `recipe_id` with `params` on behalf of the calling principal.
+///
+/// The caller (the 4.5 dispatch handler) must already have gated the
+/// request on `RecipeManage`; this function is the post-gate body.
+pub async fn recipe_launch(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    recipe_id: RecipeId,
+    params: LaunchParams,
+) -> Result<LaunchOutcome, RecipeLaunchError> {
+    // Fail fast on missing infrastructure BEFORE issuing anything: a
+    // doomed launch must not leave orphan capabilities.
+    let Some(recipes) = kernel.recipe_registry.as_ref() else {
+        return Err(RecipeLaunchError::RecipeRegistryUnavailable);
+    };
+    if kernel.sandbox_registry.is_none() {
+        return Err(RecipeLaunchError::SandboxBackendUnavailable);
+    }
+
+    let recipe = recipes
+        .get_recipe(&recipe_id)
+        .await?
+        .ok_or(RecipeLaunchError::RecipeNotFound)?;
+    if !recipe.enabled {
+        return Err(RecipeLaunchError::RecipeDisabled);
+    }
+
+    let resolved = resolve_launch(&recipe, &params)?;
+
+    // ---- pre-issuance (see the module doc for the authority model) ------
+    let lifecycle_template = kernel
+        .capabilities
+        .find_session_template("owner", grant_kind_str(&CapabilityGrant::SandboxLifecycle))
+        .await?
+        .ok_or(RecipeLaunchError::LifecycleTemplateMissing)?;
+    let lifecycle = kernel
+        .capabilities
+        .issue_from_template(
+            lifecycle_template.id,
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+        )
+        .await?;
+    let network_policy = kernel
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(recipe.network_policy.clone()),
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            None,
+            format!("recipe_launch.{}.network_policy", recipe.name),
+        )
+        .await?;
+
+    // ---- create (the shared gate validates the two pre-issues) ----------
+    let lifecycle_id_str = lifecycle.id.0.to_string();
+    let network_policy_id_str = network_policy.id.0.to_string();
+    let sandbox = match create_sandbox_in_process(
+        kernel,
+        user_id,
+        session_id,
+        resolved.spec,
+        resolved.owning_task,
+        &lifecycle_id_str,
+        &network_policy_id_str,
+    )
+    .await?
+    {
+        Ok(s) => s,
+        Err(refusal) => return Err(RecipeLaunchError::Create(refusal)),
+    };
+
+    // ---- the per-sandbox exec capability ---------------------------------
+    // Exec capabilities are scoped to sandbox NAMES (glob patterns), so
+    // the grant names the just-created sandbox exactly.
+    let exec = kernel
+        .capabilities
+        .issue(
+            CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec![sandbox.name.clone()],
+            },
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            None,
+            format!("recipe_launch.{}.exec", recipe.name),
+        )
+        .await?;
+
+    // ---- setup command (env inherits the sandbox's spec env) -------------
+    let mut setup_report = None;
+    if let Some(argv) = &recipe.setup_command {
+        let pass = kernel
+            .capabilities
+            .check(
+                exec.id,
+                &CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec![sandbox.name.clone()],
+                },
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "recipe_launch_setup".to_string(),
+                },
+            )
+            .await?;
+        let Some(registry) = kernel.sandbox_registry.as_ref() else {
+            // Unreachable (checked above; the registry handle is fixed at
+            // construction) — kept as a refusal rather than a panic.
+            return Err(RecipeLaunchError::SandboxBackendUnavailable);
+        };
+        let command = ExecCommand {
+            argv: argv.clone(),
+            // Empty: the exec child inherits the entrypoint's
+            // process env, which carries the spec env (the
+            // injected endpoint vars) — verified against the
+            // agent-entrypoint's ExecRequest handling.
+            env: Vec::new(),
+            cwd: None,
+            stdin: None,
+            capture_stdout: true,
+            capture_stderr: true,
+            wall_time: SETUP_COMMAND_WALL_TIME,
+        };
+        // A live backend's exec resolves through the in-sandbox control
+        // channel, which reports `NotFound` until the entrypoint completes
+        // its handshake (a VM boot on AVF, a container start on Linux).
+        // Right after a successful create the id is known-good, so
+        // `NotFound` here means "not ready yet" — poll bounded. (Found by
+        // the 4.7 live AVF e2e; the fake-registry kernel tests are ready
+        // instantly, which is why 4.3 never saw it.)
+        let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
+        let report = loop {
+            match registry
+                .exec_in(pass.clone(), sandbox.id, command.clone())
+                .await
+            {
+                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(SETUP_READY_POLL).await;
+                }
+                other => break other,
+            }
+        }?;
+        if report.exit_code != Some(0) {
+            return Err(RecipeLaunchError::SetupCommandFailed {
+                sandbox_id: sandbox.id,
+                exit_code: report.exit_code,
+                termination: report
+                    .termination
+                    .as_ref()
+                    .map(sandbox_codec::termination_reason_str),
+                stderr_tail: stderr_tail(&report),
+            });
+        }
+        setup_report = Some(report);
+    }
+
+    // ---- recipe.launched --------------------------------------------------
+    let payload = audit_proto::RecipeLaunchedPayload {
+        recipe_id: recipe_id.0.to_string(),
+        name: recipe.name.clone(),
+        sandbox_id: sandbox.id.0.to_string(),
+        lifecycle_capability_id: lifecycle.id.0.to_string(),
+        network_policy_capability_id: network_policy.id.0.to_string(),
+        exec_capability_id: exec.id.0.to_string(),
+    };
+    kernel
+        .audit
+        .append(build_event(payload, None, Some(session_id), None, None))
+        .await?;
+
+    Ok(LaunchOutcome {
+        sandbox,
+        lifecycle_capability_id: lifecycle.id,
+        network_policy_capability_id: network_policy.id,
+        exec_capability_id: exec.id,
+        entrypoint: recipe.entrypoint.clone(),
+        setup_report,
+    })
+}
+
+/// Up to the last [`SETUP_STDERR_TAIL_BYTES`] of captured stderr, lossily
+/// decoded.
+fn stderr_tail(report: &ExecutionReport) -> String {
+    let bytes = report.stderr.as_deref().unwrap_or_default();
+    let start = bytes.len().saturating_sub(SETUP_STDERR_TAIL_BYTES);
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
+}

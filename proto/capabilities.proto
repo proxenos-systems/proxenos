@@ -56,6 +56,9 @@ message CapabilityGrantProto {
 
     // ---- v1.0/phase-1 (pool registry) ----
     UnitGrant pool_manage = 23;
+
+    // ---- v1.0/phase-4 (harness recipes) ----
+    UnitGrant recipe_manage = 24;
   }
 }
 

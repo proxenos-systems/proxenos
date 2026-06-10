@@ -12,7 +12,15 @@
 
 /// Wire frames exchanged between client and daemon over the IPC socket.
 /// Generated from `proto/ipc.proto`.
-#[allow(missing_docs)]
+//
+// `large_enum_variant`: the `ClientFrame`/`ServerFrame` `Body` oneofs union
+// every request/response type, so the enum is necessarily as large as its
+// biggest member (since v1.0/4.5, the `HarnessRecipeProto`-carrying recipe
+// RPCs). These are transient wire frames decoded one-per-request — boxing a
+// oneof member to shave a transient stack allocation isn't worth rippling
+// `Box::new`/deref through every construction site; allow it on the generated
+// union, the idiomatic call for a protobuf oneof.
+#[allow(missing_docs, clippy::large_enum_variant)]
 pub mod ipc {
     include!(concat!(env!("OUT_DIR"), "/proxenos.ipc.v1.rs"));
 }
@@ -60,4 +68,15 @@ pub mod sandbox_control {
 #[allow(missing_docs)]
 pub mod pools {
     include!(concat!(env!("OUT_DIR"), "/proxenos.pools.v1.rs"));
+}
+
+/// Harness-recipe descriptor types (v1.0/phase-4). `HarnessRecipeProto`
+/// is the stable storage/wire encoding of the Rust
+/// `proxenos_recipes::HarnessRecipe`; the `proxenos-recipes` codec
+/// converts to and from it. Reuses [`crate::capabilities`] and
+/// [`crate::sandbox`] sub-messages via `extern_path`. See
+/// `proto/recipes.proto`.
+#[allow(missing_docs)]
+pub mod recipes {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.recipes.v1.rs"));
 }

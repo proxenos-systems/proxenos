@@ -14,6 +14,8 @@ normative specs).
 | [sandboxing.md]      | Sandbox backends, isolation, control channel, RPCs     | 4     |
 | [pool-registry.md]   | Backend instances, pools, residency/reachability axes, `PoolManage` | v1.0/1 |
 | [omlx-adapter.md]    | `BackendAdapter` trait, oMLX probe → registry mapping, reconcile loop | v1.0/2 |
+| [network-policy.md]  | Egress proxy, CONNECT-passthrough, allow-list enforcement, `network.*` audit | v1.0/3 |
+| [harness-recipes.md] | `HarnessRecipe`, `recipe_launch` pre-issuance, the seeded Claude Code default, `RecipeManage` | v1.0/4 |
 | [invariants.md]      | Consolidated normative "do-not-break" rules (all subsystems) | — |
 | [licensing-and-contribution.md] | Open-core/AGPL boundary, ownership + aggregation shields, dual-license, CLA, cross-repo rules | — |
 
@@ -39,6 +41,8 @@ Not subsystem deep-dives, but they reason at the architecture level:
 [sandboxing.md]: ./sandboxing.md
 [pool-registry.md]: ./pool-registry.md
 [omlx-adapter.md]: ./omlx-adapter.md
+[network-policy.md]: ./network-policy.md
+[harness-recipes.md]: ./harness-recipes.md
 [invariants.md]: ./invariants.md
 [licensing-and-contribution.md]: ./licensing-and-contribution.md
 [landscape.md]: ./landscape.md

@@ -150,6 +150,17 @@ fn reflexive_v1_phase_1_variants() {
     assert!(CapabilityGrant::PoolManage.is_at_most_as_permissive_as(&CapabilityGrant::PoolManage));
 }
 
+#[test]
+fn reflexive_v1_phase_4_variants() {
+    // RecipeManage is a unit grant: reflexive, not comparable to any
+    // other variant. Without the explicit (RecipeManage, RecipeManage)
+    // arm in `Attenuable`, this falls through `_ => false` and fails
+    // closed.
+    assert!(
+        CapabilityGrant::RecipeManage.is_at_most_as_permissive_as(&CapabilityGrant::RecipeManage)
+    );
+}
+
 // =============================================================================
 // Narrowing: a structurally smaller child should be ≤ parent;
 // a strict superset sibling should not.
@@ -307,6 +318,7 @@ fn cross_variant_pairs_are_never_comparable() {
             CapabilityGrant::PoolManage,
             CapabilityGrant::CredentialManage,
         ),
+        (CapabilityGrant::RecipeManage, CapabilityGrant::PoolManage),
     ];
 
     for (a, b) in pairs {

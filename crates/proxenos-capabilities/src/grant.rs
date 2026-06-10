@@ -363,6 +363,18 @@ pub enum CapabilityGrant {
     /// reads are gated here too (design-note decision 4), unlike the
     /// owner-scoped sandbox/credential list paths.
     PoolManage,
+
+    // ---- v1.0/phase-4 (harness recipes) ----
+    /// Authority over the harness-recipe surface: register, remove, list,
+    /// and get recipes — and launch one (`recipe_launch`, which pre-issues
+    /// the capabilities the recipe declares). Like the pool registry, the
+    /// recipe registry is global system infrastructure with no per-user
+    /// scoping, so reads are gated here too. A future `RecipeLaunch` /
+    /// `RecipeManage` split (launch-without-manage for delegated
+    /// principals) is the `PoolObserve` precedent — the dispatch gates
+    /// reads/manage/launch at distinguishable call sites so the split
+    /// stays local.
+    RecipeManage,
 }
 
 // =============================================================================
@@ -511,6 +523,9 @@ impl Attenuable for CapabilityGrant {
 
             // ---- v1.0/phase-1 (pool registry) ----
             (PoolManage, PoolManage) => true,
+
+            // ---- v1.0/phase-4 (harness recipes) ----
+            (RecipeManage, RecipeManage) => true,
 
             // Cross-variant pairs are never comparable.
             _ => false,

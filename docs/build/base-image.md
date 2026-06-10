@@ -16,7 +16,7 @@ they need to:
 
 | Path | Purpose |
 |---|---|
-| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
+| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS donor stage; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
 | `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
 | `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
 | `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
@@ -25,7 +25,11 @@ they need to:
 ## What's in the rootfs
 
 The base image is a stripped Debian-slim: glibc, dpkg, apt, bash,
-coreutils, ca-certificates, plus the entrypoint binary. The
+coreutils, ca-certificates, plus Node.js LTS (with npm/npx/corepack;
+`COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
+v1.0/phase-4 design-notes decision 4, every first-class harness is
+Node; the layering refinement is `docs/future/0015`) and the
+entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
 locales except `en`/`en@boldquot`/`en@quot`/`en_US`/`en_US.UTF-8`,
 and apt's package-list / archive caches.
@@ -57,13 +61,19 @@ Not Distroless: forecloses tenant-driven `apt install` workflows.
 
 ## Pinned digest
 
-Current pin (in `assets/base-image/Containerfile`):
+Current pins (in `assets/base-image/Containerfile`):
 
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
 ```
 
-Captured 2026-05-07 via `skopeo inspect docker://debian:trixie-slim`.
+Debian digest captured 2026-05-07 via `skopeo inspect
+docker://debian:trixie-slim`. Node donor digest (multi-arch index;
+Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
+imagetools inspect node:24-trixie-slim`; the same digest is pinned in
+`assets/macos-guest/Containerfile` — bump the two Node pins in
+lockstep.
 
 To bump:
 
@@ -170,11 +180,19 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# Captured 2026-05-31 on x86_64 Aurora. Image: trixie-slim +
-# ca-certificates curl git wget bash. Verified byte-reproducible: two
-# independent `build.sh` runs and a cargo rebuild of both proxenos-sandbox
-# build configs all produced this hash.
+# Node-bearing baseline — captured 2026-06-09 on x86_64 Aurora at the
+# v1.0/4.7 devbox pass. Image: trixie-slim + ca-certificates curl git
+# wget bash + the node:24-trixie-slim donor payload (node v24.16.0,
+# npm 11.13.0). Artifact 68 MB compressed (pre-Node 35 MB; +33 MB is
+# the Node payload) — well under the 200 MB ceiling, so future/0015 §1
+# stays deferred. Verified byte-reproducible: two independent
+# `build.sh` runs and the cargo-embedded proxenos-sandbox OUT_DIR
+# artifact all produced this hash.
 #   $ sha256sum target/debug/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst
+#   1057b33cc8afe3a11288d248786d2a49841c3a7c1a24731abe55117f78931dc4  proxenos-base-image.tar.zst
+#
+# Pre-Node baseline (bisect reference) — captured 2026-05-31 on x86_64
+# Aurora, before the v1.0/4.4 Node donor stage:
 #   ec85ee13afa073bebebd175cef2e45572998835450a6aab16bd6fad50f5509fd  proxenos-base-image.tar.zst
 ```
 

@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! v1.0/phase-4 milestone 4.6 end-to-end test: drive the `proxenos-test-client`
+//! `recipe` subcommands as a real subprocess against a live `proxd`.
+//!
+//! Where `recipes_e2e.rs` exercises the RPCs at the IPC frame level, this suite
+//! exercises the operator-facing CLI on top of them: argument parsing, the
+//! per-invocation `recipe_manage` cap auto-discovery, and the JSON rendering. It
+//! also confirms the daemon **seeds the Claude Code default recipe** (the CLI
+//! `recipe list` sees it). The CLI binary is located as a sibling of `proxd`;
+//! under a narrow `-p proxenos-daemon` run it may be unbuilt, so the test
+//! self-skips (CI runs `--workspace`, where it is present).
+//!
+//! `recipe launch` is NOT exercised here — it needs a real sandbox backend
+//! (the device-tier 4.7 e2e); the launch RPC's gate + resolution are covered by
+//! `recipes_e2e.rs` and the kernel `recipe_launch` integration tests.
+
+mod common;
+
+use anyhow::Result;
+use common::*;
+use serde_json::Value;
+use std::path::Path;
+use std::process::Output;
+
+/// Run the CLI against the live daemon's state dir (it discovers the socket from
+/// `<state_dir>/socket-path`), returning the raw process output.
+fn run_cli(state_dir: &Path, args: &[&str]) -> Output {
+    let bin = locate_test_client_bin().expect("test-client bin located by the caller");
+    std::process::Command::new(&bin)
+        .arg("--state-dir")
+        .arg(state_dir)
+        .args(args)
+        .output()
+        .expect("spawn proxenos-test-client")
+}
+
+fn cli_ok(out: &Output) -> Value {
+    assert!(
+        out.status.success(),
+        "expected success; stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("parse CLI stdout as JSON")
+}
+
+fn cli_err(out: &Output) -> String {
+    assert!(
+        !out.status.success(),
+        "expected failure; stdout={}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[tokio::test]
+async fn recipe_management_through_cli() -> Result<()> {
+    let _serial = serial_guard().await;
+    if locate_test_client_bin().is_none() {
+        eprintln!(
+            "skipping recipe_management_through_cli: proxenos-test-client binary not found \
+             (run via `cargo test --workspace`)"
+        );
+        return Ok(());
+    }
+    let d = LiveDaemon::spawn().await?;
+    let state_dir = d.state_dir.path().to_path_buf();
+
+    // --- the daemon seeded the Claude Code default; the CLI lists it.
+    let seeded = cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "list", "--include-disabled"],
+    ));
+    let claude = seeded
+        .as_array()
+        .expect("recipe list is a JSON array")
+        .iter()
+        .find(|r| r["name"] == "claude-code")
+        .expect("the daemon should seed the claude-code default recipe");
+    assert_eq!(claude["enabled"], Value::Bool(true));
+    assert_eq!(claude["lifetime"], "session");
+    // The endpoint defaults are surfaced (operator-tunable).
+    assert_eq!(claude["endpoint"]["api_flavor"], "anthropic");
+    assert_eq!(claude["endpoint"]["model_override"], Value::Null);
+
+    // --- register the built-in default under a fresh name; the daemon assigns
+    //     a server-side id and the output is the realized descriptor.
+    let reg = cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "register", "--name", "cli-test"],
+    ));
+    let recipe_id = reg["id"]
+        .as_str()
+        .expect("register prints the id")
+        .to_string();
+    assert_eq!(reg["name"], "cli-test");
+    assert_eq!(reg["entrypoint"][0], "claude");
+
+    // --- get round-trips under the server id.
+    let got = cli_ok(&run_cli(&state_dir, &["recipe", "get", &recipe_id]));
+    assert_eq!(got["id"], recipe_id);
+    assert_eq!(got["name"], "cli-test");
+
+    // --- policy (tag-60) resolves the recipe's egress allow-list.
+    let policy = cli_ok(&run_cli(&state_dir, &["recipe", "policy", &recipe_id]));
+    let dests = policy["allowed_destinations"]
+        .as_array()
+        .expect("policy carries allowed_destinations");
+    assert!(
+        dests.iter().any(|d| d["host"] == "registry.npmjs.org"),
+        "the seeded policy must permit the npm registry: {policy}"
+    );
+
+    // --- a duplicate enabled name conflicts (bad_request).
+    let dup = cli_err(&run_cli(
+        &state_dir,
+        &["recipe", "register", "--name", "cli-test"],
+    ));
+    assert!(
+        dup.contains("bad_request"),
+        "duplicate enabled name should be bad_request: {dup}"
+    );
+
+    // --- remove, then get -> not_found.
+    cli_ok(&run_cli(&state_dir, &["recipe", "remove", &recipe_id]));
+    let gone = cli_err(&run_cli(&state_dir, &["recipe", "get", &recipe_id]));
+    assert!(
+        gone.contains("not_found"),
+        "get after remove should be not_found: {gone}"
+    );
+
+    Ok(())
+}

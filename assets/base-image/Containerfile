@@ -7,6 +7,25 @@
 #   `skopeo inspect docker://debian:trixie-slim`
 # Bump the digest in lockstep with the apt cleanup script and the
 # reproducibility hash documented in docs/build/base-image.md.
+
+# ---- Donor stage: Node.js LTS ----
+# v1.0 ships Node in the base image (v1.0/phase-4 design-notes
+# decision 4: every first-class harness is Node, so harness sandboxes
+# dominate; the leaner-base + per-harness-layer refinement is tracked
+# in docs/future/0015). Donor-only — we COPY the runtime out rather
+# than apt-install, because trixie's packaged nodejs is 20.x (past
+# upstream EOL) while harnesses target the active LTS.
+#
+# Pinning: multi-arch index digest captured 2026-06-09 via
+#   `docker buildx imagetools inspect node:24-trixie-slim`
+# (Node v24.16.0; 24 'Krypton' is Active LTS until 2028-04). The SAME
+# digest pins the arm64 manifest in assets/macos-guest/Containerfile —
+# bump both in lockstep. The donor's base is the same Debian release
+# as the pin above, so the node binary's shared-lib needs (libstdc++,
+# libgcc_s) are satisfied by the trixie userland as-is.
+FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+
+# ---- The base image ----
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 
 # Base userland installed at build time. Tenants can `apt install`
@@ -27,9 +46,12 @@ FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f547
 #   bash             -- harness shell-script compatibility (trixie-slim
 #                       ships only dash as /bin/sh). Priority: required,
 #                       so usually already present; listed for intent.
-# Node.js is deliberately NOT here: it is large and harness-coupled,
-# and per Amendment 06 belongs in a per-harness image layer added at
-# the recipes phase, not the common slim base.
+# Node.js comes from the donor stage above (COPY --from=node after
+# the cleanup), not apt — see the donor-stage comment. This reverses
+# the pre-phase-4 "Node deliberately not here" stance now that the
+# recipes phase makes harness sandboxes the dominant population
+# (v1.0/phase-4 design-notes decision 4; layering refinement in
+# docs/future/0015).
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git wget bash \
@@ -57,6 +79,17 @@ RUN rm -rf \
       ! -name 'en' ! -name 'en@boldquot' ! -name 'en@quot' \
       ! -name 'en_US' ! -name 'en_US.UTF-8' \
       -exec rm -rf {} + 2>/dev/null || true
+
+# Node.js LTS runtime from the donor stage: the `node` binary plus the
+# npm/corepack module tree, with the bin symlinks recreated. A whole-
+# directory COPY of the donor's /usr/local/bin would also drag in its
+# docker-entrypoint.sh and yarn shims, so the binary and the symlinks
+# are taken piecemeal.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
 
 # Inject the statically-linked entrypoint built earlier in the
 # pipeline (build.sh stages it into the build context as

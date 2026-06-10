@@ -689,9 +689,18 @@ impl NativeMacOsVmBackend {
              init=/sbin/proxenos-init",
             sandbox_id, nonce_hex
         );
-        for lit in &literal_env {
+        // Literal env rides as NAMESPACED `proxenos.env.<i>=` tokens, the
+        // same scheme as the mount plan. Raw `NAME=value` cmdline entries
+        // are consumed by the guest's initramfs boot and never reach PID
+        // 1's environment (found at v1.0/4.7: the recipe-injected env —
+        // PATH, the endpoint vars — silently vanished, while the prior
+        // live suites masked it by passing per-exec env explicitly);
+        // `proxenos.*` tokens survive in /proc/cmdline, where the
+        // entrypoint's `apply_env_from_cmdline` applies them before any
+        // exec.
+        for (i, lit) in literal_env.iter().enumerate() {
             cmdline.push(' ');
-            cmdline.push_str(lit);
+            cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
         }
         for tok in &mount_tokens {
             cmdline.push(' ');
