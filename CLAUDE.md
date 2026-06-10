@@ -23,7 +23,7 @@ the AVF virtio-fs/writable-scratch milestone + 4.10 (phase close)** — native-L
 composed behind `SandboxRegistry` on the kernel; per-sandbox control-channel-only
 listeners (no in-sandbox daemon session); host-facing sandbox-management IPC RPCs at
 tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
-**Remaining:** 4.6 (WASM backend, deferred to v1.x) and a pre-release degraded-host
+**Remaining:** 4.6 (WASM backend, deferred to v1.x — now positioned as the sibling component-host primitive + `strategos` resident orchestrator; see `docs/future/0017`) and a pre-release degraded-host
 warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
 
 **v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
@@ -259,7 +259,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - The `Attenuable` partial order is canonical (proptest + table tests in lockstep;
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
-  30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
+  30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM (`future/0017`)**, network-policy mgmt RPCs
   60–61, pool registry 70–79, recipes 80–84 (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well

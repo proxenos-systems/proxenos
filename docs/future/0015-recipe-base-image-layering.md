@@ -56,4 +56,4 @@ A daemon-side (or daemon-adjacent) build pipeline that composes a per-recipe ima
 - A rebuild/patch-cadence mechanism so composed layers don't silently rot.
 - Cross-backend composition (Linux overlay + AVF disk image).
 
-This is a v2+ capability that likely lands alongside the broader "daemon owns more of the substrate" era (cf. the managed-backend / orchestrator work in [`future/0014`](./0014-pool-observability-and-orchestrated-multiplexing.md) §2) — both are the daemon taking on build/lifecycle responsibility it deliberately avoids in v1.
+This is a v2+ capability that likely lands alongside the broader "daemon owns more of the substrate" era (cf. the managed-backend / orchestrator work in [`future/0014`](./0014-pool-observability-and-orchestrated-multiplexing.md) §2 and the component-host era in [`future/0017`](./0017-wasm-component-host.md)) — all three are the daemon taking on build/lifecycle responsibility it deliberately avoids in v1.

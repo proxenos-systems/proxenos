@@ -17,8 +17,8 @@
 //! This module is gated to `any(target_os = "linux", target_os =
 //! "macos")`; a hypothetical port without a native backend gets no
 //! registry (the daemon holds `None` for it on such ports).
-//! The WASM backend (4.6) is deferred: `invoke_wasm` and a `Wasm`
-//! create request both return [`SandboxError::FeatureUnsupported`].
+//! The WASM component host (`docs/future/0017`) is deferred: `invoke_wasm`
+//! and a `Wasm` create request both return [`SandboxError::FeatureUnsupported`].
 
 use crate::attribution::Attribution;
 use crate::error::SandboxError;
@@ -126,6 +126,7 @@ impl SandboxRegistry for SandboxRegistryImpl {
                     )
                     .await
             }
+            // future/0017: component host, not a process-trait backend.
             SandboxKindRequest::Wasm => Err(SandboxError::FeatureUnsupported(
                 "wasm sandbox backend is deferred to milestone 4.6".into(),
             )),
@@ -149,6 +150,7 @@ impl SandboxRegistry for SandboxRegistryImpl {
         _function: &str,
         _input: &[u8],
     ) -> Result<Vec<u8>, SandboxError> {
+        // future/0017: invoke surface for the component host.
         Err(SandboxError::FeatureUnsupported(
             "wasm sandbox backend is deferred to milestone 4.6".into(),
         ))

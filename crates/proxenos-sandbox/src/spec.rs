@@ -29,7 +29,9 @@ pub enum SandboxKindRequest {
     /// `NativeMacOsVm` on macOS, based on host OS and available
     /// features.
     Native,
-    /// Explicit WASM. Fails on platforms without a Wasmtime build.
+    /// Reserved for the WASM component host (`docs/future/0017`) — a sibling
+    /// execution primitive sharing the management plane, not a process-trait
+    /// backend; fails today without a Wasmtime build.
     Wasm,
 }
 
@@ -51,12 +53,14 @@ pub struct ResourceLimits {
     /// supervisor sends SIGKILL (native) or stops the VM (macOS) or
     /// trips the Wasmtime epoch (WASM).
     pub wall_time: Duration,
-    /// Wasmtime fuel budget. `None` disables fuel metering;
+    /// Wasmtime fuel budget. Inert for native kinds; the metering surface for
+    /// the `docs/future/0017` component host. `None` disables fuel metering;
     /// non-`None` only valid when the request resolves to
     /// [`SandboxKind::WasmInstance`](crate::SandboxKind::WasmInstance).
     pub wasm_fuel: Option<u64>,
     /// Wasmtime epoch-deadline cooperative-interruption cadence in
-    /// milliseconds. WASM-only.
+    /// milliseconds. Inert for native kinds; the `docs/future/0017` component
+    /// host's epoch-budget surface. WASM-only.
     pub wasm_epoch_deadline_ms: Option<u64>,
 }
 

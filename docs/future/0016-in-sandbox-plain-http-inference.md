@@ -75,3 +75,11 @@ suffix; the SDK appends `/v1/messages`), replying correctly.
   auto-promotes the day the limitation lifts.
 - The runbook section of `docs/architecture/harness-recipes.md` drops its
   in-sandbox caveat.
+
+## Second resolution path (future/0017)
+
+For **component-hosted orchestrators** (`strategos` and invocation-shaped plugins),
+this finding does not arise: inference is a host import terminating at the daemon,
+so there is no proxy-awareness, loopback bypass, or CONNECT-form question. The
+limitation **remains live** for native-sandboxed harnesses (Claude Code et al.);
+phase-7's brokered endpoint stays their resolution.

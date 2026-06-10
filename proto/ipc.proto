@@ -28,17 +28,17 @@ message ClientFrame {
     GetCredentialMetadataRequest get_credential_metadata = 36;
     // ---- Phase 4 / 4.8: host-facing sandbox-management RPCs ----
     // Tags 40-45 are the PRD-normative assignment (phase-4 §"IPC
-    // additions"). 46-49 are RESERVED for the milestone 4.6 WASM
-    // RPCs (WasmModuleLoad/Unload/List, WasmInvoke); their shapes
-    // are not committed until 4.6 lands, so the tags stay unused
-    // here rather than being defined speculatively.
+    // additions"). 46-49 are RESERVED for future/0017 (the WASM
+    // component host: sketched names WasmModuleLoad/Unload/List,
+    // WasmInvoke may change under the component model); tags stay
+    // unused here until that primitive lands.
     SandboxCreateRequest sandbox_create = 40;
     SandboxDestroyRequest sandbox_destroy = 41;
     SandboxSignalRequest sandbox_signal = 42;
     SandboxListRequest sandbox_list = 43;
     SandboxGetRequest sandbox_get = 44;
     SandboxExecRequest sandbox_exec = 45;
-    // 46-49 reserved for the 4.6 WASM RPCs (shapes TBD).
+    // 46-49 reserved for future/0017 (WASM component host; shapes TBD).
     // Phase 4 / 4.4c: sandbox control-channel handshake. The
     // `proxenos-agent-entrypoint` binary inside a sandbox sends
     // this as its first frame on the bind-mounted daemon socket.

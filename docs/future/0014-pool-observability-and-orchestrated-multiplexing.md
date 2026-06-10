@@ -75,7 +75,7 @@ v1 treats vLLM models as pinned (the operator runs one process per model they wa
 
 ### The evolution path
 
-A future **model orchestrator** would front several vLLM processes behind one logical endpoint and page model processes in and out on demand — giving a vLLM-fronting backend `demand_paged` behavior instead of `pinned`. The orchestrator would:
+A future **model orchestrator** would front several vLLM processes behind one logical endpoint and page model processes in and out on demand — giving a vLLM-fronting backend `demand_paged` behavior instead of `pinned`. The entity that would conduct this pinned-backend multiplexing is the `strategos` brain (see [`future/0017`](./0017-wasm-component-host.md)). The orchestrator would:
 
 - Hold a pool of GPU memory and a set of loadable model-variants.
 - Start/stop vLLM processes to fault models in and evict them under pressure.

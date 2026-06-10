@@ -63,7 +63,7 @@ Phases 1, 2, and 3 can run in parallel after foundation close-out lands. Phase 4
 
 ### foundation close-out (prerequisite)
 
-Per [`docs/foundation/phase-4-summary.md`](../../foundation/phase-4-summary.md): the substrate is shipped through 4.5e and needs 4.7 (registry composition), 4.8 (IPC RPCs for sandbox management), 4.9 (e2e demo), and 4.10 (docs pass) to close. **4.6 (Wasmtime backend) is recommended for deferral to v1.x or v3+** because the v1.0 platform-with-sandboxed-harnesses framing makes WASM execution less urgent — harnesses run in native containers/VMs, not WASM. This close-out unblocks the v1.0 product phases.
+Per [`docs/foundation/phase-4-summary.md`](../../foundation/phase-4-summary.md): the substrate is shipped through 4.5e and needs 4.7 (registry composition), 4.8 (IPC RPCs for sandbox management), 4.9 (e2e demo), and 4.10 (docs pass) to close. **4.6 (Wasmtime backend) is recommended for deferral to v1.x or v3+** because the v1.0 platform-with-sandboxed-harnesses framing makes WASM execution less urgent — harnesses run in native containers/VMs, not WASM. When built, 4.6 is the sibling component-host primitive per [`future/0017`](../../future/0017-wasm-component-host.md). This close-out unblocks the v1.0 product phases.
 
 ### v1.0/phase-1 — Pool registry (single-machine) — **SHIPPED `0.1.0`** ([PRD](phase-1-pool-registry.md) · [deep-dive](../../architecture/pool-registry.md))
 
@@ -102,7 +102,7 @@ Per-provider adapters for hosted LLM providers per [Amendment 01](../../architec
 
 ### v1.0/phase-6 — Routing engine + policy
 
-The decision layer. Given an inbound request and current pool registry state, pick a target pool. Routing dimensions per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): capability class, prefill/decode ratio, latency requirement, cost ceiling, current load. Policy table user-configurable in the Mac app; v1.0 ships defaults: prefer-local, prefer-fastest, prefer-cheapest, prefer-largest-model, route-hosted-only-when-flagged. Fallback chains explicit per-policy. Decisions audited with full requestor attribution ([Principle 14](../../architecture/principles.md)).
+The decision layer. Given an inbound request and current pool registry state, pick a target pool. Routing dimensions per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): capability class, prefill/decode ratio, latency requirement, cost ceiling, current load. Policy table user-configurable in the Mac app; v1.0 ships defaults: prefer-local, prefer-fastest, prefer-cheapest, prefer-largest-model, route-hosted-only-when-flagged. Fallback chains explicit per-policy. Decisions audited with full requestor attribution ([Principle 14](../../architecture/principles.md)). Routing ships **mechanism + a conservative default policy in proxd**; the policy-scorer seam is reserved for `strategos` ([`future/0017`](../../future/0017-wasm-component-host.md)), which assumes the policy layer only once fully integrated.
 
 ### v1.0/phase-7 — Unified OpenAI-compatible endpoint
 

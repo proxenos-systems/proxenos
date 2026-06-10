@@ -105,9 +105,10 @@ See also `docs/architecture/capabilities.md`,
   wire-side `oneof body` slots in `proto/ipc.proto`: Phase 2 RPCs occupy tags
   20–24 permanently; Phase 3 credential RPCs occupy 30–36; **Phase 4.8
   sandbox-management RPCs occupy 40–45** (`SandboxCreate`=40, `Destroy`=41,
-  `Signal`=42, `List`=43, `Get`=44, `Exec`=45); **tags 46–49 are RESERVED for the
-  4.6 WASM RPCs** (`WasmModuleLoad`/`Unload`/`List`, `WasmInvoke`) and must not be
-  reused for anything else; **`v1.0/phase-3` network-policy management RPCs occupy
+  `Signal`=42, `List`=43, `Get`=44, `Exec`=45); **tags 46–49 are RESERVED →
+  `future/0017`** (the WASM component host; sketched RPC names
+  `WasmModuleLoad`/`Unload`/`List`, `WasmInvoke` may evolve under the component
+  model) and must not be reused for anything else; **`v1.0/phase-3` network-policy management RPCs occupy
   60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61);
   **`v1.0/phase-1` pool-registry RPCs occupy 70–79**; **`v1.0/phase-4` recipe RPCs
   occupy 80–84** (`RegisterRecipe`=80, `RemoveRecipe`=81, `ListRecipes`=82,
