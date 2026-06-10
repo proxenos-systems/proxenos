@@ -16,13 +16,21 @@ the comparison instead of re-deriving it.
 > "divergence" gets resolved — by us adopting it or by it failing — move
 > it to the ledger with a note rather than deleting it.
 
-**Last reviewed:** 2026-06-03 (sources captured same day).
+**Last reviewed:** 2026-06-10 (IronClaw entry added; MXC/OpenShell
+sections unchanged from the 2026-06-03 pass).
 
 ## The systems
 
-Two relevant systems launched at Microsoft Build 2026 (2026-06-02). They
-are **cooperating layers, not competitors**, and together they span the
-same stack Proxenos occupies as one vertically-integrated system.
+Three systems are tracked. The first two are **substrate-layer**
+(they occupy the same stack position as proxd); the third is
+**runtime-layer** (it occupies the position `strategos` will occupy in
+the v2/v3 era, and is therefore validation for a *deferred* bet rather
+than competition for a current one).
+
+Two relevant substrate systems launched at Microsoft Build 2026
+(2026-06-02). They are **cooperating layers, not competitors**, and
+together they span the same stack Proxenos occupies as one
+vertically-integrated system.
 
 - **MXC — Microsoft eXecution Containers.** An OS-level, kernel-enforced
   agent-sandbox *substrate*. Exposes a composable isolation spectrum —
@@ -37,16 +45,52 @@ same stack Proxenos occupies as one vertically-integrated system.
   Engine**, and a **Privacy Router** (inference routing + context/PII
   control). Rust (~89%). Linux-first; on Windows it *rides on MXC*.
   Alpha, single-player.
+- **IronClaw (NEAR AI).** A personal AI **agent runtime** — the agent
+  itself, not the substrate. A Rust reimplementation of OpenClaw
+  (launched 2026-02, v0.29.x as of this review, MIT/Apache): agent loop
+  with intent routing, parallel-job scheduler, routines engine
+  (cron/event/webhook), heartbeat for proactive background execution,
+  persistent memory with hybrid FTS+vector search over
+  PostgreSQL/pgvector, and multi-channel access (REPL, web gateway,
+  Telegram/Slack/WeChat as WASM channel components). Security model:
+  untrusted tools run in WASM sandboxes with capability-based
+  permissions and endpoint allowlists; credentials are injected at the
+  host boundary with request/response **leak scanning**; prompt-injection
+  defense is pattern detection + sanitization with severity policies;
+  heavy work runs in Docker under an orchestrator/worker pattern. The
+  agent loop itself runs as a trusted native process. Monetization is
+  hosted: one-click deployment into a TEE on NEAR AI Cloud, free
+  single-agent Starter tier, paid tiers for additional instances;
+  inference defaults to NEAR AI's serving infrastructure. A parallel
+  ground-up rewrite ("Reborn," separate binary and state root) is in
+  flight on a branch, suggesting the legacy architecture is mid-restructure.
 
-**Where Proxenos sits:** it is *both layers fused* — its own substrate
-(`libcontainer`/youki on Linux, Apple Virtualization Framework on macOS,
-seccomp + landlock + cgroups) **and** its own warden (`proxd`, the
-capability engine, the credential broker, the hash-chained audit log, the
-per-sandbox control-channel listener). It is "MXC's substrate role +
-OpenShell's runtime role, minus the OS-vendor kernel/IdP advantages, plus
-object-capabilities and a tamper-evident audit chain."
+**Where Proxenos sits relative to the substrate systems:** it is *both
+layers fused* — its own substrate (`libcontainer`/youki on Linux, Apple
+Virtualization Framework on macOS, seccomp + landlock + cgroups) **and**
+its own warden (`proxd`, the capability engine, the credential broker,
+the hash-chained audit log, the per-sandbox control-channel listener).
+It is "MXC's substrate role + OpenShell's runtime role, minus the
+OS-vendor kernel/IdP advantages, plus object-capabilities and a
+tamper-evident audit chain."
+
+**Where Proxenos sits relative to IronClaw:** *underneath it.* IronClaw
+is the tenant shape, not the landlord shape — it is what
+[`future/0017`](../future/0017-wasm-component-host.md) calls a
+Claw-style runtime, and its nearest-term relationship to Proxenos is as
+a **candidate harness recipe** (single Rust binary, enumerable
+endpoints, black-box containment under youki/AVF, credential handles at
+phase 5). Product collision begins only when the `strategos` agent loop
+exists; until then IronClaw is the reference for what the strategos
+import surface must cover, not a competitor. Its lineage is also the
+origin of ADR
+[0002](../decisions/0002-no-local-tcp-boundary.md)'s motivating
+incident: the *ClawJacked* localhost-hijack class was demonstrated
+against OpenClaw, the system IronClaw reimplements.
 
 ## Convergence ledger — bets the industry independently matched
+
+### Substrate layer (MXC / OpenShell)
 
 Arrived at separately, these are the same load-bearing decisions:
 
@@ -61,31 +105,92 @@ Arrived at separately, these are the same load-bearing decisions:
 | **Sandbox-by-default** for harnesses | Amendment 06 | MXC frames *unsandboxed* agents as the threat |
 | **Every action attributed to a principal** | `Requestor` on every consequential audit event | MXC: local/Entra identity attribution |
 
+### Runtime layer (IronClaw)
+
+IronClaw's convergences land on the **0017 surface** — they validate the
+deferred WASM-component-host design, not the v1.0 inference product:
+
+| Bet | Proxenos (0017, deferred) | IronClaw (shipped) |
+| --- | --- | --- |
+| **WASM for invocation-shaped extension**, with capability-gated, deny-by-default imports | Component host: curated host imports, per-call fuel + epoch budgets, deny-by-default HTTP | WASM tool sandbox: explicit capability opt-in (HTTP, secrets, tool invocation), endpoint allowlists, per-tool rate/resource limits |
+| **WASM is not a process sandbox**; process trees go in OS containers | "Not backend #3" — youki/AVF for process-shaped workloads | Docker orchestrator/worker for heavy jobs; WASM reserved for tools and channels |
+| **Channels/extensions as drop-in WASM components** | strategos limbs + invocation plugins over a versioned WIT world | Telegram/Slack/WeChat shipped as WASM channels; "dynamic tool building" compiles agent-described tools to WASM without restart |
+| **Secrets never appear in extension code** | Credential handles; plaintext never enters component linear memory | Credentials injected at host boundary, never exposed to WASM code |
+| **Rust** for the runtime | strategos: Rust → `wasm32-wasip2` | Whole runtime Rust (~90%), explicitly contrasted against the TypeScript original |
+
+Two systems with different goals partitioning the substrate identically
+— WASM for invocation-shaped extension, OS containers for process trees
+— is shipped-evidence validation of 0017's central claim, independent of
+the MXC/OpenShell convergence already recorded.
+
 The convergence is the proof of direction. It does **not** close the
 ecosystem/distribution gap (Microsoft + NVIDIA + OpenAI + Windows
-distribution + RTX/DGX hardware vs. a 0.0.x project) — "more rigorous
-architecture" and "will win the market" are different claims; hold them
-separately.
+distribution + RTX/DGX hardware on the substrate side; NEAR's ecosystem
+treasury, token-incentivized builder funding, and an installed
+OpenClaw-heritage community on the runtime side — vs. a 0.0.x project).
+"More rigorous architecture" and "will win the market" are different
+claims; hold them separately. The funding signal cuts both ways: that a
+well-resourced player built a security-first agent runtime validates the
+market's appetite for the security posture; that it monetizes via
+**cloud TEE hosting and inference serving** means the position Proxenos
+occupies — local-first substrate, heterogeneous-fleet inference
+brokering, coordination as the paid layer — remains unoccupied by it.
 
 ## Divergences & open bets
 
 - **Object-capabilities vs declarative policy — our one contrarian,
   un-validated bet.** MXC and OpenShell both chose declarative allow/deny
   policy (JSON/YAML; host/method/path/binary; hot-reload), *not*
-  capabilities. Principle 16 is theory-stronger (POLA by construction,
-  attenuation, delegation) but adoption-riskier; the market voted the
-  other way. The gap is narrower in practice than in theory (OpenShell's
-  "binary identity matching" is a crude caller-attribution capabilities
-  generalize). The strongest reconciliation is likely a **declarative
-  policy *surface* compiled onto the capability *core*** — operator
-  ergonomics over a rigorous substrate, a strict superset of theirs.
-- **Inference privacy / context-redaction — the clearest gap.** OpenShell's
-  **Privacy Router** (force model traffic through `inference.local`, keep
-  provider keys broker-side, disguise PII before cloud calls) is a
-  first-class component; Proxenos has the right substrate (daemon = sole
-  egress; broker custody) but frames the problem as *credential custody*,
-  not *inference governance*. The v1.0 inference proxy (phases 6–7) is the
-  natural place to elevate this. Validated as a top-tier concern.
+  capabilities. IronClaw's WASM permissions are likewise a declarative
+  manifest (capability *opt-ins* + allowlists), not object-capabilities —
+  a third independent vote for the declarative surface. Principle 16 is
+  theory-stronger (POLA by construction, attenuation, delegation) but
+  adoption-riskier; the market voted the other way, now 3–0. The gap is
+  narrower in practice than in theory (OpenShell's "binary identity
+  matching" is a crude caller-attribution capabilities generalize). The
+  strongest reconciliation is likely a **declarative policy *surface*
+  compiled onto the capability *core*** — operator ergonomics over a
+  rigorous substrate, a strict superset of theirs.
+- **Trusted-native orchestrator vs contained orchestrator.** IronClaw's
+  agent loop, memory, and routing run as a trusted host process; only
+  tools are contained. 0017's resident-component model inverts this:
+  strategos is a white box with zero ambient authority, every effect
+  brokered through host imports by construction. Theirs is the pragmatic
+  posture (shipping today); ours is the structurally stronger one
+  (deferred). Same shape as the capabilities split above — and the same
+  caveat: at v1.0 we ship neither, because v1.0 does not execute agents.
+- **Detective vs preventive credential controls.** IronClaw injects
+  secrets at the host boundary and then **scans** outbound traffic for
+  leaks — a detective control, marketed as such ("exfiltration gets
+  caught before it leaves"). Proxenos's broker custody is preventive:
+  plaintext structurally never enters the sandbox (or, per 0017,
+  component linear memory), so there is nothing to scan for. Scanning is
+  bypassable by encoding; custody is not. This is the clearest
+  architectural divergence at the runtime layer and the one to hold the
+  line on.
+- **Heuristic vs structural injection defense.** IronClaw ships
+  pattern-based injection detection + sanitization now; Proxenos's
+  answer (trust labels, taint propagation) is structural but deferred to
+  agent-OS resumption. They have a shipping heuristic; we have an
+  unshipped invariant. Honest scoreboard: at present, neither system has
+  a structural defense in users' hands.
+- **Loopback-TCP control surfaces persist in the wild.** IronClaw
+  Reborn's WebUI is a TCP listener on `127.0.0.1:3000` with an
+  env-bearer token and origin allowlists — a *careful* instance of the
+  exact surface class whose careless instance produced ClawJacked, in
+  the same product lineage. Configuration discipline vs structural
+  elimination (ADR 0002's UDS-only boundary). Validation that the
+  boundary decision still differentiates.
+- **Inference privacy / context-redaction — the clearest substrate gap.**
+  OpenShell's **Privacy Router** (force model traffic through
+  `inference.local`, keep provider keys broker-side, disguise PII before
+  cloud calls) is a first-class component; Proxenos has the right
+  substrate (daemon = sole egress; broker custody) but frames the
+  problem as *credential custody*, not *inference governance*. IronClaw's
+  TEE pitch ("not even the cloud provider can see your data") attacks the
+  same buyer anxiety from the hosted side. The v1.0 inference proxy
+  (phases 6–7) is the natural place to elevate this. Validated as a
+  top-tier concern, now from two directions.
 - **OS-vendor advantages we structurally cannot match.** MXC's
   kernel-enforced session isolation, Entra IdP binding, and cloud-PC
   containment exist because Microsoft owns the kernel and the identity
@@ -96,11 +201,33 @@ separately.
   identity binding, however, is a genuine OS-vendor edge a native port
   should *adopt*, not reimplement.
 
+## IronClaw as input to strategos (forward reference)
+
+When strategos work begins, IronClaw is the live checklist for the
+brain/limbs decomposition (0017 §"Brain/limbs"):
+
+- **Channel set to cover:** Telegram, Slack, WeChat — including the SILK
+  voice path, which requires a standalone native decoder
+  (libclang/bindgen-bound) shipped *beside* the main binary. That an
+  all-Rust, WASM-forward project was forced to a native sidecar for a
+  codec is direct evidence for the native-sandboxed-limbs split over
+  porting everything into the component.
+- **Capability checklist:** routines (cron/event/webhook), heartbeat
+  (proactive background execution), parallel jobs with self-repair,
+  hybrid memory search, identity files. Each maps to a host import or a
+  limb recipe; none requires moving the agent loop into proxd.
+- **Stack contrast to preserve:** PostgreSQL + pgvector (server-grade,
+  install-heavy) vs SQLite (+ Litestream) — their choice reflects
+  cloud-deployment intent; ours reflects local-first. Not a gap to close.
+
 ## Sandbox-hardening primitives, per platform (corrected 2026-06-03)
 
-A primitives-level read of who has the stronger isolation boundary. (An
-earlier informal pass understated Proxenos's Linux posture; this section
-is checked against the shipped backend code.)
+A primitives-level read of who has the stronger isolation boundary
+*at the substrate layer* (IronClaw is excluded: its host process is
+trusted by design, so it does not compete on this axis — its WASM tool
+sandbox is an extension mechanism, not a harness boundary). (An earlier
+informal pass understated Proxenos's Linux posture; this section is
+checked against the shipped backend code.)
 
 **macOS — Proxenos's AVF VM is the categorically stronger primitive.** The
 only options a non-OS-vendor has are Seatbelt (TrustedBSD MAC, *shared*
@@ -113,10 +240,10 @@ native macOS hardening (it would run inside a Linux VM via Docker/Podman
 Desktop). The VM tax (weight, Apple-Silicon-only) is the correct price
 because macOS offers a third party nothing better in-kernel.
 
-**Linux — best-in-class *default tier*, one real gap.** All three are
-shared-host-kernel containers by default; the ceiling is identical
-("the host kernel has no bug reachable from the allowed syscall set").
-Proxenos's default tier is, if anything, ahead:
+**Linux — best-in-class *default tier*, one real gap.** All three
+substrate systems are shared-host-kernel containers by default; the
+ceiling is identical ("the host kernel has no bug reachable from the
+allowed syscall set"). Proxenos's default tier is, if anything, ahead:
 
 - **seccomp allow-list** (`default_action = ERRNO(EPERM)`,
   `backend/seccomp.rs`) — deny-by-default, so future kernel syscalls are
@@ -148,8 +275,8 @@ Proxenos's default tier is, if anything, ahead:
 **Net:** macOS → Proxenos's AVF choice is the stronger primitive, full
 stop. Linux → Proxenos owns the strongest *default-tier* hardening
 (allow-list seccomp + Landlock + cgroups + userns + capability-gated
-egress); the only thing both rivals can reach and Proxenos can't is a
-separate-kernel micro-VM escalation tier.
+egress); the only thing both substrate rivals can reach and Proxenos
+can't is a separate-kernel micro-VM escalation tier.
 
 ## Sources
 
@@ -159,11 +286,24 @@ separate-kernel micro-VM escalation tier.
 - Build 2026 — <https://blogs.windows.com/windowsdeveloper/2026/06/02/build-2026-furthering-windows-as-the-trusted-platform-for-development/>
 - NVIDIA × Microsoft — <https://nvidianews.nvidia.com/news/nvidia-microsoft-windows-pcs-agents-rtx-spark>
 - Coverage — VentureBeat (MXC launch), abhs.in (MXC technical)
+- IronClaw — <https://github.com/nearai/ironclaw> (README, captured
+  2026-06-10, v0.29.1), docs <https://docs.ironclaw.com/>, product
+  <https://www.ironclaw.com/> (TEE hosting + tier structure), launch
+  coverage 2026-02 (aithority.com), NEAR governance forum (builder-funding
+  proposals, gov.near.org)
 
 ## See also
 
 - [`strong-isolation-linux-microvm.md`](strong-isolation-linux-microvm.md)
   — design sketch for the Linux micro-VM tier (the one real Linux gap).
 - [`sandboxing.md`](sandboxing.md) — the shipped sandbox architecture.
+- [`harness-recipes.md`](harness-recipes.md) — the mechanism by which
+  IronClaw-class runtimes are hosted today, ahead of strategos.
+- ADR [0002](../decisions/0002-no-local-tcp-boundary.md) — the UDS-only
+  boundary; ClawJacked originates in IronClaw's product lineage.
 - ADR [0007](../decisions/0007-sandbox-session-authority-hardening.md) —
-  the no-in-sandbox-session hardening the ledger's top row refers to.
+  the no-in-sandbox-session hardening the substrate ledger's top row
+  refers to.
+- [`../future/0017-wasm-component-host.md`](../future/0017-wasm-component-host.md)
+  — the deferred component host IronClaw's WASM architecture
+  independently validates; strategos brain/limbs.
