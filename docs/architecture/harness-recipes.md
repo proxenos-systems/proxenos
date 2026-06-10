@@ -1,0 +1,239 @@
+# Harness recipes
+
+The v1.0/phase-4 subsystem: a **`HarnessRecipe`** is the declarative spec for
+launching an agentic harness (Claude Code, and later others) in a sandbox, and
+**`recipe_launch`** is the server-side one-call that resolves a recipe into the
+*existing* foundation create/exec machinery. Phase-4 is the integration phase —
+it ties sandboxing (foundation/phase-4), credentials (foundation/phase-3),
+network policy (v1.0/phase-3), and the guest images into "launch a harness",
+and it closed v1.0/phase-3's last open item (tag-60,
+`get_network_policy_for_recipe`).
+
+The normative spec is the phase PRD
+([`prds/v1.0/phase-4-harness-recipes.md`](../prds/v1.0/phase-4-harness-recipes.md))
+with its empirical grounding in
+[`phase-4-design-notes.md`](../prds/v1.0/phase-4-design-notes.md); this
+document is the as-built cross-crate shape.
+
+## The concept model
+
+A recipe bundles what the foundation already made launchable, plus the
+harness-specific bits:
+
+| Field | What it carries |
+|---|---|
+| `name`, `recipe_version`, `enabled` | Identity + the operator kill-switch (`UNIQUE(name)` among enabled). |
+| `kind_requested`, `limits` | The sandbox shape (`SandboxKindRequest`, `ResourceLimits`) — passed through to create. |
+| `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Project`, `Work`) are bound to host paths at **launch time** — the recipe never stores host paths. |
+| `network_policy` | A full `NetworkPolicy` (the phase-3 type). The single source for both launches and tag-60. |
+| `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
+| `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
+| `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
+| `credential_handles` | Reserved; **must be empty in v1** (keyless-local inference; the launch path rejects a non-empty list until phase-5 wires issuance). |
+| `lifetime` | `Session` (lives with the launching session) or `OneShot` (a fresh `owning_task`). |
+| `extra_env` | Literal env merged AFTER the injected endpoint vars; **endpoint vars win** on a name collision. |
+
+Persistence is the pool-registry shape: blob-authoritative prost descriptor in
+migration `0005` (`recipes` table) with denormalized `name`/`enabled` filter
+columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
+(`types`/`codec`/`store`/`registry`/`registry_impl`). The codec rejects
+`*_UNSPECIFIED` enums and re-validates on decode.
+
+## `resolve_launch`: the pure half
+
+`proxenos_recipes::resolve_launch(recipe, params) -> ResolvedLaunch` is a pure
+function from a recipe + launch params to a foundation `SandboxSpec` +
+`owning_task`:
+
+- **Mounts** are all-or-nothing and loud: every `mount_spec` role needs exactly
+  one absolute host path in the params; a duplicate, missing, or unreferenced
+  role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`.
+- **Env** is the injected endpoint set (per `api_flavor`; the keyless local
+  placeholder for the key var) followed by non-colliding `extra_env`.
+- **Networking** is always `DnsAllowList(recipe.network_policy)`.
+- `Lifetime::OneShot` mints a fresh `TaskId`; `Session` leaves `owning_task`
+  empty.
+
+Being pure, the resolution is unit-tested exhaustively in
+`proxenos-recipes/src/launch.rs` without any sandbox machinery.
+
+## `recipe_launch`: pre-issuance + the shared create core
+
+The as-built foundation create path **checks** supplied capability ids — it
+does not mint them. So `recipe_launch`
+(`proxenos-kernel/src/recipe_launch.rs`), gated on `RecipeManage` at dispatch,
+**pre-issues** before calling create:
+
+1. `SandboxLifecycle` via `issue_from_template` from the seeded owner template
+   — provenance-identical to a session-open-instantiated one.
+2. `NetworkPolicy` via direct scoped `issue` whose grant is EXACTLY the
+   recipe's declared policy — create's `requested ⊆ grant` lattice check then
+   holds by construction; the caller cannot widen the policy beyond the
+   recipe.
+3. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
+   the setup command and returned for the interactive entrypoint exec.
+
+This is the ADR-0007 scoped-minting pattern (the credential broker and the
+per-sandbox `SandboxExec` precedents): a surface gate (`RecipeManage`)
+authorizes issuance of exactly the recipe's declared grants, no more — not an
+unbounded capability factory. The v2 refinement for non-owner launchers
+(`attenuate`-from-held-parent) is recorded in the PRD, deliberately not built.
+
+Create itself goes through `create_sandbox_in_process` — the same core
+`handle_sandbox_create` uses (extracted at 4.3, behavior-preserving), so the
+mitm-refusal gate, the policy lattice check, and `registry.create` are one
+implementation with two callers.
+
+**The setup exec waits out the control handshake.** A live backend's `exec_in`
+reports `NotFound` until the in-sandbox entrypoint completes its
+control-channel handshake (a VM boot on AVF takes ~5-7s). Right after a
+successful create the id is known-good, so the launch path absorbs `NotFound`
+with a bounded poll (30s) before failing. This was found by the 4.7 live AVF
+e2e — the fake-registry kernel tests are ready instantly — and is pinned by
+`setup_exec_waits_out_the_control_handshake`.
+
+**Failure semantics** (deliberate, documented in the module):
+
+- A failed create after the two pre-issues leaves two session-bound,
+  caller-owned capabilities behind — harmless (they cascade-revoke at session
+  close), not compensated.
+- A failed setup command leaves the CREATED sandbox behind: the error carries
+  its id, the caller holds the lifecycle capability to destroy it, and the
+  evidence is worth more than the tidiness.
+- `recipe.launched` is emitted ONLY on a fully-provisioned launch; the partial
+  trail (`capability.issued` × N + `sandbox.created`) plus the returned error
+  is the failure record.
+
+## The IPC surface and the CLI
+
+Recipe RPCs sit at ClientFrame/ServerFrame tags **80–84** (register / remove /
+list / get / launch), all gated on `RecipeManage` (grant tag 24; reads, manage,
+and launch share the grant in v1 but gate at distinguishable dispatch sites for
+a future split). Tag **60** (`get_network_policy_for_recipe`, reserved by
+phase-3) resolves a recipe's declared policy — the same descriptor field
+launches use, so they can never diverge. `LaunchRecipeRequest` carries the
+recipe id plus one `(role, host_path)` pair per mount role;
+`LaunchRecipeResponse` returns the sandbox id/kind, the three issued capability
+ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
+
+`proxenos-test-client recipe register|remove|list|get|policy|launch` is the
+operator surface (the `pool`/`backend` subcommand precedent; each invocation
+auto-discovers the session's `recipe_manage` capability).
+
+## The seeded Claude Code default
+
+v1.0 ships exactly ONE default recipe — **`claude-code`**
+(`proxenos-recipes/src/defaults.rs`) — because the machinery is
+harness-agnostic and more harnesses are operator-registered config, not code.
+Its operator-tunable values carry documented generic defaults: an UNPINNED
+`npm install -g @anthropic-ai/claude-code` setup (`docs/future/0015` pre-bakes
+the harness into an image layer, removing the install), the well-known local
+oMLX endpoint (`http://127.0.0.1:8000/v1`, Anthropic flavor, no
+`model_override`), an npm+GitHub+oMLX-host egress policy, and `extra_env`
+pointing npm's global prefix into the Work mount
+(`npm_config_prefix=/work/.npm-global`, with PATH carrying its bin dir) — the
+sandbox rootfs is read-only on both backends, so a global npm install must
+land in a writable mount.
+
+**Seeding is idempotent AND operator-removable**: the daemon gates the silent
+seed (no audit — a startup system action, the capability-template precedent)
+on a state-dir sentinel (`<state_dir>/default-recipes.seeded`), so a default
+the operator deletes does NOT come back on restart — the sentinel persists
+after the row is gone.
+
+## Guest images
+
+Both guest images carry **Node.js LTS** (v1.0/4.4): a digest-pinned
+`node:24-trixie-slim` donor stage feeds `COPY --from` of the node binary + the
+npm/corepack tree into the Linux base image and the macOS AVF guest — one
+multi-arch index digest pins both; bump in lockstep
+(`docs/build/base-image.md`). This reversed the pre-phase-4 "Node deliberately
+not here" stance (design-notes decision 4); the leaner-base/per-harness-layer
+refinement stays tracked in `docs/future/0015`.
+
+On AVF, mount destinations must be pre-baked guest mountpoints; the guest
+bakes `/workspace`, `/scratch`, and — for the seeded recipe's Work mount —
+`/work`. (The guest-image build volume deliberately mounts at
+`/proxenos-build`, NOT a path a recipe might use: a `/work` collision once
+silently dropped the baked mountpoint from the rootfs and the guest panicked
+at boot. See the comment in `assets/macos-guest/build.sh`.)
+
+## Audit
+
+Three `recipe.*` kinds (registered audit total: **39**):
+
+- `recipe.registered` / `recipe.removed` — operator-driven registry changes.
+- `recipe.launched` — links recipe id → name → sandbox id → the THREE issued
+  capability ids. Emitted only on full provision (see failure semantics).
+
+All three are append-only (parity with `sandbox.*` / `network.*` /
+`backend.*` / `pool.*`).
+
+## Running Claude Code against a local oMLX (the operator runbook)
+
+The launch machinery is validated by the live e2e suites
+(`recipes_live_e2e{,_macos}.rs`: a no-internet variant whose `node --version`
+setup proves the guest Node payload; an opt-in `PROXENOS_LIVE_INTERNET_TESTS`
+launch of the real seeded recipe that npm-installs Claude Code through the
+egress proxy and runs `claude --version` in-guest; and an opt-in
+`PROXENOS_LIVE_OMLX_TESTS` probe that runs `claude -p` against a live oMLX).
+The 4.7 live validation established:
+
+- **Host-level claude → oMLX WORKS** (validated 2026-06-09): with
+  `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the host ROOT — never append
+  `/v1`; the SDK adds `/v1/messages` itself, and a `/v1` suffix 404s
+  silently), `ANTHROPIC_API_KEY` set to any value (oMLX is keyless; claude
+  just needs the var), and `ANTHROPIC_MODEL` (the recipe's
+  `model_override`) naming a model the oMLX serves — oMLX 404s unknown
+  model names, so this knob is REQUIRED. Claude Code replied correctly
+  through a real inference round-trip.
+- **In-sandbox claude → host-local plain-HTTP oMLX is a documented v1.0
+  limitation** ([`future/0016`](../future/0016-in-sandbox-plain-http-inference.md)):
+  HTTP clients bypass the egress relay for loopback targets, and for a
+  plain-`http://` base URL claude speaks absolute-form proxying, which the
+  CONNECT-only v1.0 egress refuses (a bodyless 400). Everything up to that
+  hop is live-proven (install through the proxy; claude runs under the
+  recipe env; telemetry denial is loud but non-fatal; the inference call is
+  attempted). Phase-7's brokered endpoint is the designed resolution.
+
+Operator steps (host-level inference, the validated v1.0 flagship path):
+
+1. Start oMLX serving a model (port 8000, its default — the seeded recipe's
+   `http://127.0.0.1:8000`; override `endpoint_config.base_url` + the
+   policy's oMLX destination for another host/port).
+2. Register a variant of the seeded recipe with `model_override` set to a
+   served model (check `/v1/models/status`).
+3. `proxenos-test-client recipe launch <id> --project <dir> [--work <dir>]`,
+   then exec the returned entrypoint (`claude`) via the returned exec
+   capability — e.g. `claude -p 'hello' --output-format text` for a
+   non-interactive probe. NOTE: launch-returned capabilities are
+   session-bound — a one-shot CLI invocation's session closes on exit and
+   cascade-revokes them (including the sandbox's egress re-check); drive
+   launch + exec from one session (the e2e harness shape) or issue
+   user-bound capabilities for cross-invocation operation.
+
+## Deferred
+
+- **Credential handles on recipes** — phase-5 wires issuance; until then a
+  non-empty `credential_handles` is rejected at launch.
+- **The brokered endpoint** — phase-7 flips `endpoint_config` from
+  direct-to-backend to the daemon's inference endpoint; policy-bounded either
+  way, no schema change.
+- **Non-owner launchers** — v2 bounds pre-issuance by the launching
+  principal's own authority (`attenuate`-from-held-parent).
+- **A `RecipeRead` split** — reads gate on `RecipeManage` in v1 at
+  distinguishable sites.
+- **Per-harness image layers / operator userland** — `docs/future/0015`.
+
+## Where to look
+
+- `crates/proxenos-recipes/` — types, codec, store/registry, defaults,
+  `resolve_launch`.
+- `crates/proxenos-kernel/src/recipe_launch.rs` — pre-issuance + the launch
+  flow; `src/sandbox_create.rs` — the shared create core.
+- `crates/proxenos-kernel/src/dispatch.rs` — tags 80–84 + tag-60 handlers.
+- `crates/proxenos-daemon/tests/recipes_e2e.rs` (IPC),
+  `recipes_cli_e2e.rs` (CLI), `recipes_live_e2e{,_macos}.rs` (live).
+- `docs/prds/v1.0/phase-4-harness-recipes.md` + `phase-4-design-notes.md` —
+  the normative spec + the locked decisions.
+- `docs/architecture/invariants.md` — the phase-4 normative invariants.

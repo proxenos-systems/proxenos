@@ -64,9 +64,12 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
 }
 
 async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
-    // 1. Wait for the discovery file (≤5 s).
+    // 1. Wait for the discovery file (≤30 s, parity with the live-suite
+    //    harness: a fresh state dir's first start unpacks the embedded
+    //    guest image — >5s on macOS since the image gained Node at
+    //    v1.0/4.4).
     let discovery = state_dir.join("socket-path");
-    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(5)).await?;
+    let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
 
     // 2. Walk the lifecycle.
     let mut conn = Connection::connect(&socket_path)

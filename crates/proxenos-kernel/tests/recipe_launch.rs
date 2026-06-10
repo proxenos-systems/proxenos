@@ -59,6 +59,11 @@ struct FakeSandboxRegistry {
     creates: Mutex<Vec<CreateCall>>,
     execs: Mutex<Vec<(SandboxId, ExecCommand)>>,
     exec_exit_code: i32,
+    /// How many leading `exec_in` calls report `NotFound` before one
+    /// succeeds — models a live backend whose control channel hasn't
+    /// completed its handshake yet (a VM still booting). The launch path's
+    /// bounded ready-wait must absorb these.
+    exec_not_ready_first: Mutex<u32>,
 }
 
 impl FakeSandboxRegistry {
@@ -67,7 +72,13 @@ impl FakeSandboxRegistry {
             creates: Mutex::new(Vec::new()),
             execs: Mutex::new(Vec::new()),
             exec_exit_code,
+            exec_not_ready_first: Mutex::new(0),
         }
+    }
+
+    fn not_ready_for_first(self, n: u32) -> Self {
+        *self.exec_not_ready_first.lock().unwrap() = n;
+        self
     }
 }
 
@@ -129,6 +140,13 @@ impl SandboxRegistry for FakeSandboxRegistry {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
+        {
+            let mut not_ready = self.exec_not_ready_first.lock().unwrap();
+            if *not_ready > 0 {
+                *not_ready -= 1;
+                return Err(SandboxError::NotFound);
+            }
+        }
         self.execs.lock().unwrap().push((sandbox_id, command));
         Ok(ExecutionReport {
             exit_code: Some(self.exec_exit_code),
@@ -657,6 +675,42 @@ async fn setup_failure_keeps_the_sandbox_and_emits_no_launched() {
     );
     // The three mints remain (harmless, session-bound).
     assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
+}
+
+/// A live backend's `exec_in` reports `NotFound` until the in-sandbox
+/// entrypoint's control handshake lands (a VM still booting on AVF). The
+/// setup exec's bounded ready-wait must absorb those leading refusals and
+/// land the setup once the sandbox is ready — found by the 4.7 live AVF
+/// e2e, pinned here against the fake.
+#[tokio::test]
+async fn setup_exec_waits_out_the_control_handshake() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0).not_ready_for_first(2));
+    let h = harness(Some(fake.clone())).await;
+    let id = h
+        .recipes
+        .register_recipe(recipe("claude-code"), h.session)
+        .await
+        .unwrap();
+
+    let outcome = recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .expect("the ready-wait should absorb the leading NotFounds");
+
+    assert!(
+        outcome.setup_report.is_some(),
+        "the setup ran after the handshake window"
+    );
+    assert_eq!(
+        fake.execs.lock().unwrap().len(),
+        1,
+        "exactly one setup exec landed (the NotFound rounds never recorded)"
+    );
+    assert_eq!(
+        *fake.exec_not_ready_first.lock().unwrap(),
+        0,
+        "both not-ready rounds were consumed"
+    );
+    assert_eq!(count_kind(&h.audit, "recipe.launched").await, 1);
 }
 
 #[tokio::test]

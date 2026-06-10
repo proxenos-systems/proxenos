@@ -238,8 +238,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM**, network-policy mgmt RPCs
-  60–61 (+ grant variants: `NetworkPolicyGrant` at 22, `pool_manage` at 23,
-  `recipe_manage` at 24); `ExecCommandProto` /
+  60–61, pool registry 70–79, recipes 80–84 (+ grant variants: `NetworkPolicyGrant`
+  at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
@@ -325,6 +325,18 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `last_probed_at` is registry-stamped (`now()`) on every probe write incl. the failure path
   (`record_backend_probe(_, false, None, None)`), never threaded from the adapter, and `None`
   args keep last-known version/ceiling. Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
+- Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
+  grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
+  direct-scoped to the recipe's policy, before the shared create core validates them;
+  `SandboxExec` name-scoped after — never an unbounded factory; `recipe.launched` only on full
+  provision); a recipe's `NetworkPolicy` is the single source for launches AND tag-60; phase-4
+  maps onto the foundation lifecycle (shared `create_sandbox_in_process`; the setup exec
+  absorbs `exec_in` `NotFound` with a bounded ready-wait — post-create it means "not ready",
+  never "gone"); the endpoint target is operator-set + forward-compatible (phase-7 flips it,
+  no schema change); `RecipeManage` has an explicit reflexive `Attenuable` arm and the recipe
+  error maps warn on catch-all; the 3 `recipe.*` audit kinds are append-only and the default
+  seed is silent + sentinel-gated (operator removal survives restart). Subsystem deep-dive:
+  `docs/architecture/harness-recipes.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs

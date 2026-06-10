@@ -108,7 +108,10 @@ See also `docs/architecture/capabilities.md`,
   `Signal`=42, `List`=43, `Get`=44, `Exec`=45); **tags 46–49 are RESERVED for the
   4.6 WASM RPCs** (`WasmModuleLoad`/`Unload`/`List`, `WasmInvoke`) and must not be
   reused for anything else; **`v1.0/phase-3` network-policy management RPCs occupy
-  60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61). The
+  60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61);
+  **`v1.0/phase-1` pool-registry RPCs occupy 70–79**; **`v1.0/phase-4` recipe RPCs
+  occupy 80–84** (`RegisterRecipe`=80, `RemoveRecipe`=81, `ListRecipes`=82,
+  `GetRecipe`=83, `LaunchRecipe`=84). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
@@ -210,7 +213,10 @@ See also `docs/architecture/credentials.md`,
   `docs/future/0001-oci-spec-env-zeroization.md` for the option trade-off). The
   create-time discipline: backends iterate `spec.env` once, dispatch each entry by
   variant — `Literal` entries flow into the OCI spec env (Linux) or the kernel
-  cmdline string (macOS AVF), `Credential` entries are stashed in a per-sandbox
+  cmdline as namespaced `proxenos.env.<i>=NAME=value` tokens that the entrypoint's
+  `apply_env_from_cmdline` applies at boot (macOS AVF; raw `NAME=value` cmdline
+  entries are consumed by the initramfs and never reach PID 1's environment —
+  found at v1.0/4.7), `Credential` entries are stashed in a per-sandbox
   `pending_credentials` map keyed by `SandboxId`. The broker is NOT called from
   `create()`. After the entrypoint completes its handshake, the backend pops the
   pending entry, resolves each via `Broker::use_handle_from_sandbox`, packs the
@@ -611,6 +617,48 @@ See also `docs/architecture/sandboxing.md`,
   rule (it doubles as "couldn't read" and "read, genuinely absent") is recorded as a phase-5
   watch-item in `phase-2-design-notes.md`; it is safe in phase-2 because a reachable oMLX
   always yields `Some(version)` + `Some(ceiling)`.
+- **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
+  `RecipeManage`.** It issues `SandboxLifecycle` (via `issue_from_template` from the seeded
+  owner template) and `NetworkPolicy` (direct scoped `issue`, grant = EXACTLY the recipe's
+  declared policy) *before* calling the shared create core, which validates them — the
+  `requested ⊆ grant` lattice check holds by construction and the caller cannot widen the
+  policy beyond the recipe. After create it mints `SandboxExec` scoped to the created
+  sandbox's name (the ADR-0007 scoped-minting pattern: a surface gate authorizing issuance
+  of declared grants, never an unbounded capability factory). The v2 refinement for
+  non-owner launchers (`attenuate`-from-held-parent) is recorded in the phase-4 PRD, not
+  built. `recipe.launched` is emitted ONLY on a fully-provisioned launch; a failed create
+  leaves the (harmless, session-bound) pre-issues uncompensated and a failed setup leaves
+  the created sandbox + an error carrying its id — evidence over tidiness.
+  (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests +
+  the `recipes_live_e2e{,_macos}` daemon suites.)
+- **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
+  `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
+  `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.
+  Both are `RecipeManage`-gated (tag-60 returns a strict subset of what `GetRecipe` returns
+  behind the same gate).
+- **Phase-4 maps onto the foundation sandbox lifecycle; it never re-implements execution.**
+  `recipe_launch` resolves into the existing `SandboxSpec` and calls the SAME create core as
+  `handle_sandbox_create` (`create_sandbox_in_process`, the 4.3 extraction) and the SAME
+  `exec_in` path for the setup command; create/exec/destroy stay the foundation RPCs. The
+  setup exec absorbs `exec_in`'s `NotFound` with a bounded ready-wait (the control handshake
+  lands ~5-7s after an AVF create; found by the live e2e) — right after a successful create,
+  `NotFound` means "not ready yet", never "gone".
+- **The recipe endpoint target is operator-set and forward-compatible.** v1 recipes point
+  `endpoint_config` at the backend directly (policy-bounded, not brokered); v1.0/phase-7
+  flips the target to the daemon's inference endpoint with no recipe-schema change. The
+  injected env var set per `api_flavor` (the design-notes table) is the stable contract.
+- **`RecipeManage` has an explicit reflexive `Attenuable` arm** (the `_ => false` trap;
+  unit-tested in `proxenos-capabilities`), and `map_recipe_error_to_wire` /
+  `map_recipe_launch_error_to_wire` are explicit matches whose catch-alls warn and map to
+  `internal` (the `map_pool_error_to_wire` precedent).
+- **The three `recipe.*` audit kinds and their semantics are append-only.**
+  `recipe.registered` / `recipe.removed` (operator-driven, session-attributed) and
+  `recipe.launched` (links recipe id → name → sandbox id → the three issued capability ids).
+  Parity with the `sandbox.*` / `network.*` / `backend.*` / `pool.*` kind rules; these three
+  are the recipe slice of the audit-kind total. The daemon's default-recipe seed is
+  deliberately SILENT (no audit — a startup system action, the capability-template-seed
+  precedent) and gated on the `<state_dir>/default-recipes.seeded` sentinel so an
+  operator-deleted default never returns on restart.
 - **`vm_<cid>` is the canonical `backend_handle` format for macOS AVF sandboxes.**
   Set in `NativeMacOsVmBackend::create` per 4.5c (e.g. `vm_3`, `vm_4`, …). The
   `reconcile_at_startup` path parses this format to walk the sandboxes table.
@@ -637,7 +685,8 @@ See also `docs/architecture/sandboxing.md`,
   `Mount::DaemonSocket` is intentionally NOT honored on AVF — the guest reaches
   the daemon over vsock and the shared host socket is never bind-mounted into a
   sandbox (ADR 0007 D1). AVF mount destinations must be pre-provisioned guest
-  mount points (`/workspace`, `/scratch` baked into the image): the rootdisk is
+  mount points (`/workspace`, `/scratch`, and — since v1.0/phase-4, for the seeded
+  Claude Code recipe's Work mount — `/work` baked into the image): the rootdisk is
   read-only, so the entrypoint cannot mkdir mount points at boot, but `mount`
   overlays an existing empty dir on a RO rootfs (arbitrary guest paths would need
   a writable-root overlay — deferred). RO enforcement on AVF is `EROFS` at the

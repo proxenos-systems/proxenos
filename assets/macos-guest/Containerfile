@@ -99,8 +99,9 @@ RUN chmod 0755 /sbin/proxenos-agent-entrypoint
 # destinations must be one of these (arbitrary guest paths would need a
 # writable-root overlay, which would relax the read-only-rootfs posture
 # — deferred). Extend this set in lockstep with the spec mounts a
-# deployment relies on.
-RUN mkdir -p /workspace /scratch
+# deployment relies on: /work is the seeded Claude Code recipe's Work
+# mount (v1.0/phase-4; `proxenos-recipes/src/defaults.rs`).
+RUN mkdir -p /workspace /scratch /work
 
 # Trampoline `init=` target: load vsock modules (which the cloud
 # kernel ships as .ko but doesn't auto-load), then `exec` the

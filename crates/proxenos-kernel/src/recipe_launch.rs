@@ -71,6 +71,15 @@ const SETUP_COMMAND_WALL_TIME: Duration = Duration::from_secs(600);
 /// [`RecipeLaunchError::SetupCommandFailed`].
 const SETUP_STDERR_TAIL_BYTES: usize = 1024;
 
+/// How long the setup exec waits for the in-sandbox entrypoint's control
+/// handshake (`exec_in` reports `NotFound` until it lands — a VM boot on
+/// AVF takes ~5-7s). Bounded so a sandbox destroyed mid-boot cannot wedge
+/// the launch.
+const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
+
+/// Poll interval while waiting out [`SETUP_READY_WAIT`].
+const SETUP_READY_POLL: Duration = Duration::from_millis(200);
+
 /// A fully-provisioned launch: the sandbox, the three issued
 /// capabilities, and what the caller runs next.
 #[derive(Debug)]
@@ -279,25 +288,38 @@ pub async fn recipe_launch(
             // construction) — kept as a refusal rather than a panic.
             return Err(RecipeLaunchError::SandboxBackendUnavailable);
         };
-        let report = registry
-            .exec_in(
-                pass,
-                sandbox.id,
-                ExecCommand {
-                    argv: argv.clone(),
-                    // Empty: the exec child inherits the entrypoint's
-                    // process env, which carries the spec env (the
-                    // injected endpoint vars) — verified against the
-                    // agent-entrypoint's ExecRequest handling.
-                    env: Vec::new(),
-                    cwd: None,
-                    stdin: None,
-                    capture_stdout: true,
-                    capture_stderr: true,
-                    wall_time: SETUP_COMMAND_WALL_TIME,
-                },
-            )
-            .await?;
+        let command = ExecCommand {
+            argv: argv.clone(),
+            // Empty: the exec child inherits the entrypoint's
+            // process env, which carries the spec env (the
+            // injected endpoint vars) — verified against the
+            // agent-entrypoint's ExecRequest handling.
+            env: Vec::new(),
+            cwd: None,
+            stdin: None,
+            capture_stdout: true,
+            capture_stderr: true,
+            wall_time: SETUP_COMMAND_WALL_TIME,
+        };
+        // A live backend's exec resolves through the in-sandbox control
+        // channel, which reports `NotFound` until the entrypoint completes
+        // its handshake (a VM boot on AVF, a container start on Linux).
+        // Right after a successful create the id is known-good, so
+        // `NotFound` here means "not ready yet" — poll bounded. (Found by
+        // the 4.7 live AVF e2e; the fake-registry kernel tests are ready
+        // instantly, which is why 4.3 never saw it.)
+        let deadline = tokio::time::Instant::now() + SETUP_READY_WAIT;
+        let report = loop {
+            match registry
+                .exec_in(pass.clone(), sandbox.id, command.clone())
+                .await
+            {
+                Err(SandboxError::NotFound) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(SETUP_READY_POLL).await;
+                }
+                other => break other,
+            }
+        }?;
         if report.exit_code != Some(0) {
             return Err(RecipeLaunchError::SetupCommandFailed {
                 sandbox_id: sandbox.id,

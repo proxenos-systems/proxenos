@@ -70,6 +70,17 @@ pub fn run() {
         eprintln!("proxenos-agent-entrypoint: mount setup failed: {e}");
         std::process::exit(64);
     }
+    // Apply the literal spec env the AVF backend declared as
+    // `proxenos.env.<i>=` cmdline tokens. Raw `NAME=value` cmdline
+    // entries do NOT survive into PID 1's environment on a Debian
+    // initramfs boot (run-init constructs its own env), so the tokens
+    // are namespaced like the mount plan and applied here — before the
+    // control loop, while the process is still single-threaded. No-op
+    // on the Linux container path (libcontainer carries the OCI env).
+    if let Err(e) = apply_env_from_cmdline() {
+        eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
+        std::process::exit(64);
+    }
     if let Err(e) = apply_landlock_from_env() {
         eprintln!("proxenos-agent-entrypoint: landlock setup failed: {e}");
         std::process::exit(64);
@@ -318,6 +329,45 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
             .ok_or_else(|| format!("malformed proxenos.tmpfs token: {spec:?}"))?;
         let data = format!("size={size}");
         mount_one("tmpfs", guest, "tmpfs", 0, Some(&data))?;
+    }
+    Ok(())
+}
+
+/// Apply the literal spec env the AVF backend declared as
+/// `proxenos.env.<i>=<NAME>=<value>` kernel-cmdline tokens (the same
+/// namespaced-token scheme as the mount plan; values must be
+/// whitespace-free, which the backend's cmdline carry already
+/// requires). Raw `NAME=value` cmdline entries are consumed by the
+/// initramfs boot and never reach PID 1's environment, so the env that
+/// execs must inherit (the recipe-injected endpoint vars, PATH) rides
+/// these tokens instead. Sorted by index; later entries win on a
+/// duplicate name (`set_var` overwrites).
+///
+/// No-op on the Linux container path (no `proxenos.transport=vsock`):
+/// libcontainer delivers that backend's env through the OCI process
+/// spec.
+fn apply_env_from_cmdline() -> Result<(), String> {
+    let cmdline = read_proc_cmdline();
+    let toks = parse_cmdline(&cmdline);
+    if toks.get("proxenos.transport").copied() != Some("vsock") {
+        return Ok(());
+    }
+    let mut entries = prefixed_tokens(&toks, "proxenos.env.");
+    entries.sort_by_key(|(i, _)| *i);
+    for (_, spec) in entries {
+        let (name, value) = spec
+            .split_once('=')
+            .ok_or_else(|| format!("malformed proxenos.env token: {spec:?}"))?;
+        if name.is_empty() {
+            return Err(format!("malformed proxenos.env token: {spec:?}"));
+        }
+        // SAFETY: std::env::set_var mutates a process-global table that
+        // is not thread-safe; `run()` calls this before the control
+        // loop spawns any thread, so the process is single-threaded
+        // here (the same argument as the CredentialEnv set_var).
+        unsafe {
+            std::env::set_var(name, value);
+        }
     }
     Ok(())
 }
@@ -925,9 +975,34 @@ fn handle_exec_request(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("spawn {}: {e}", req.argv[0]))?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            // A spawn failure MUST still produce a report: the daemon
+            // awaits this exec's exit frame, so bailing without one
+            // would hang the exec (and a recipe launch waiting on its
+            // setup command) until the daemon-side wall clock — or
+            // forever. Surface the OS error as a stderr chunk + the
+            // -1 exit sentinel instead.
+            let msg = format!("spawn {}: {e}\n", req.argv[0]);
+            let _ = send_control_frame(
+                &writer,
+                proxenos_proto::sandbox_control::SandboxControlFrame {
+                    body: Some(
+                        proxenos_proto::sandbox_control::sandbox_control_frame::Body::ExecOutput(
+                            proxenos_proto::sandbox_control::ExecOutput {
+                                exec_id: req.exec_id,
+                                stream: proxenos_proto::sandbox_control::exec_output::Stream::Stderr
+                                    as i32,
+                                chunk: msg.into_bytes(),
+                            },
+                        ),
+                    ),
+                },
+            );
+            return send_exit(&writer, req.exec_id, -1, 0);
+        }
+    };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -1402,6 +1477,32 @@ mod tests {
         // splitn(2, '=') keeps everything after the first '='.
         let m = parse_cmdline("env=KEY=VALUE");
         assert_eq!(m.get("env"), Some(&"KEY=VALUE"));
+    }
+
+    #[test]
+    fn env_tokens_parse_in_index_order_with_real_shapes() {
+        // The `proxenos.env.<i>=<NAME>=<value>` carry (v1.0/4.7): the
+        // values the seeded recipe actually injects — a URL with ':',
+        // '/', and '=' -free, plus a colon-heavy PATH — must survive
+        // the cmdline round-trip, and `prefixed_tokens` + the first-'='
+        // split must recover (name, value) pairs in index order.
+        let cmdline = "proxenos.transport=vsock console=hvc0 \
+             proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:8000/v1 \
+             proxenos.env.1=PATH=/work/.npm-global/bin:/usr/local/bin:/usr/bin:/bin";
+        let toks = parse_cmdline(cmdline);
+        let mut entries = prefixed_tokens(&toks, "proxenos.env.");
+        entries.sort_by_key(|(i, _)| *i);
+        let pairs: Vec<(&str, &str)> = entries
+            .iter()
+            .map(|(_, spec)| spec.split_once('=').expect("NAME=value"))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("ANTHROPIC_BASE_URL", "http://127.0.0.1:8000/v1"),
+                ("PATH", "/work/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"),
+            ]
+        );
     }
 
     #[test]

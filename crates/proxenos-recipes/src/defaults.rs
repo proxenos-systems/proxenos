@@ -20,7 +20,9 @@
 //!
 //! [`SqliteRecipeRegistry::seed_default_recipes`]: crate::SqliteRecipeRegistry::seed_default_recipes
 
-use crate::types::{ApiFlavor, EndpointConfig, HarnessRecipe, Lifetime, MountRole, RecipeMount};
+use crate::types::{
+    ApiFlavor, EndpointConfig, HarnessRecipe, Lifetime, MountRole, RecipeEnvEntry, RecipeMount,
+};
 use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
 use proxenos_types::RecipeId;
@@ -35,11 +37,17 @@ use uuid::Uuid;
 /// (the sentinel does not re-seed).
 const CLAUDE_CODE_RECIPE_ID: u128 = 0xC1A0_DEC0_DE00_4000_8000_0000_0000_0001;
 
-/// The default operator-local oMLX endpoint (Amendment 02's well-known
-/// default; oMLX exposes an Anthropic-compatible `/v1/messages` Claude Code
-/// speaks). An operator pointing at a different host/port overrides
-/// `endpoint_config.base_url` and the matching `network_policy` destination.
-const DEFAULT_OMLX_BASE_URL: &str = "http://127.0.0.1:8080/v1";
+/// The default operator-local oMLX endpoint — port 8000, oMLX's OWN serve
+/// default, so the seed works against an out-of-box oMLX (Amendment 02's
+/// illustrative `8080/v1` predates the oMLX port choice; live-verified at
+/// v1.0/4.7). NO path suffix: the Anthropic flavor's `ANTHROPIC_BASE_URL`
+/// is a host root — the SDK appends `/v1/messages` itself, and a `/v1`
+/// suffix here produced a silent `/v1/v1/messages` 404 in the live
+/// validation. oMLX answers that Anthropic-compatible endpoint keyless.
+/// An operator pointing at a different host/port overrides
+/// `endpoint_config.base_url` and the matching `network_policy`
+/// destination.
+const DEFAULT_OMLX_BASE_URL: &str = "http://127.0.0.1:8000";
 
 /// The v1.0 seeded **Claude Code** default recipe (design-notes definition).
 ///
@@ -49,7 +57,8 @@ const DEFAULT_OMLX_BASE_URL: &str = "http://127.0.0.1:8080/v1";
 ///   version for reproducibility, and `docs/future/0015` pre-bakes the
 ///   harness into an image layer (removing the per-launch install entirely).
 /// - `endpoint_config.base_url` points at the local oMLX default
-///   (`http://127.0.0.1:8080/v1`); `model_override` is `None` (Claude Code
+///   (`http://127.0.0.1:8000` — a host root, the SDK appends `/v1/messages`);
+///   `model_override` is `None` (Claude Code
 ///   uses its default model name — the documented local-model-name friction;
 ///   an operator sets it to a model their oMLX serves).
 /// - `network_policy` permits the npm registry (setup), GitHub (harness git
@@ -103,7 +112,38 @@ pub fn claude_code_recipe() -> HarnessRecipe {
             model_override: None,
         },
         lifetime: Lifetime::Session,
-        extra_env: vec![],
+        // The sandbox rootfs is read-only on both backends, so everything
+        // the harness writes must land in a writable mount — the Work
+        // mount is its home: HOME=/work gives npm its cache (`/work/.npm`,
+        // else `mkdir /.npm` ENOENTs the install — live-proven) and Claude
+        // Code its `~/.claude*` state; npm_config_prefix points the
+        // `npm install -g` into /work/.npm-global with its bin dir on
+        // PATH so the `claude` entrypoint resolves. Spec env reaches
+        // every exec (the agent-entrypoint's children inherit its process
+        // env), so one declaration covers setup + entrypoint.
+        extra_env: vec![
+            RecipeEnvEntry {
+                name: "HOME".into(),
+                value: "/work".into(),
+            },
+            // The guest /tmp sits on the read-only rootfs (no tmpfs in the
+            // recipe's mounts), and Claude Code dies SILENTLY at startup
+            // when its embedded-ripgrep first-use test can't write the
+            // temp dir (live-proven at 4.7). TMPDIR keeps node/npm/claude
+            // temp files on the writable Work mount.
+            RecipeEnvEntry {
+                name: "TMPDIR".into(),
+                value: "/work".into(),
+            },
+            RecipeEnvEntry {
+                name: "npm_config_prefix".into(),
+                value: "/work/.npm-global".into(),
+            },
+            RecipeEnvEntry {
+                name: "PATH".into(),
+                value: "/work/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
+            },
+        ],
         enabled: true,
     }
 }
@@ -135,7 +175,7 @@ fn claude_code_policy() -> NetworkPolicy {
             .expect("valid destination"),
             AllowedDestination::new(
                 DnsHostPattern::parse("127.0.0.1").expect("valid host"),
-                vec![8080],
+                vec![8000],
                 vec![Protocol::Https],
             )
             .expect("valid destination"),
