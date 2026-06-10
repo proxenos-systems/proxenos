@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-4 — Harness recipes
 
-> **Status:** Draft, ready for implementation
+> **Status:** **SHIPPED `0.4.0`** (milestones 4.1–4.7). As-built deep-dive: [`docs/architecture/harness-recipes.md`](../../architecture/harness-recipes.md) (incl. the validated operator runbook); empirical foundation: [`phase-4-design-notes.md`](phase-4-design-notes.md). The validation outcome is recorded in §"The Claude Code empirical risk" below; integration deviations live in the commit bodies (the 4.7 AVF + youki halves each carry a numbered fix list).
 > **Priority:** v1.0 — the integration phase. It ties together sandboxing (foundation), credentials (foundation), network policy (phase-3), and the guest images into a one-call "launch a harness," and it closes phase-3's last open item. It is the gate for phase-6 (routing depends on 1, 2, 4, 5).
 > **Target executor:** Claude Code (Opus 4.8, xhigh; bump to max for milestone 4.3, the recipe→create resolution + capability-minting).
 > **Sequencing:** After phase-1 (`0.1.0`) and phase-2 (`0.2.0`); depends on phase-3 (network policy, substantially complete). Closes phase-3's tag-60 stub, which **reconciles the `0.3.0` version marker** (the catch-up the versioning convention anticipated), then phase-4 close bumps to **`0.4.0`**. Empirical foundation: [`phase-4-design-notes.md`](phase-4-design-notes.md) (the recipe schema, the recipe→create mapping, the Claude Code default, the four locked decisions).
@@ -52,6 +52,8 @@ Phase-3's own README sketch said `get_network_policy_for_recipe` "is a v1.0/phas
 
 Pointing `ANTHROPIC_BASE_URL` at a local Anthropic-compatible server (oMLX's `/v1/messages`) may not fully satisfy Claude Code's auth/model-name expectations. Phase-4 does not depend on it: the recipe machinery ships regardless, and acceptance treats "Claude Code against local" as a goal-with-fallback — if it won't cooperate, its recipe is best-effort and a genuinely local-only harness becomes the validated flagship. See design-notes decision 2.
 
+**Outcome (recorded at close, 2026-06-09): the goal held — host-level claude → oMLX works, live-validated.** `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the host root — never `/v1`; the SDK appends `/v1/messages`), any `ANTHROPIC_API_KEY`, and `ANTHROPIC_MODEL` naming a served model produced a real inference round-trip (runbook in the deep-dive). The remaining hop — *in-sandbox* claude → host-local **plain-http** oMLX — is a documented v1.0 limitation ([`docs/future/0016`](../../future/0016-in-sandbox-plain-http-inference.md)): HTTP clients bypass the proxy for loopback targets, and for plain-http base URLs claude speaks absolute-form proxying, which the CONNECT-only egress refuses (normative; not changed by this phase). Everything up to that hop is live-proven on BOTH backends — the real `npm install -g @anthropic-ai/claude-code` through the egress proxy and in-guest `claude --version` = 2.1.170 on each. Phase-7's brokered endpoint is the designed resolution; v1.x `allow_http` is the recorded alternative. The Claude Code recipe ships **validated**, not best-effort; the fallback was not needed.
+
 ## Architecture
 
 ### Crate placement
@@ -95,45 +97,45 @@ Implement `get_network_policy_for_recipe` (the request/response messages already
 
 ## Implementation plan
 
-### Milestone 4.1 — `proxenos-recipes` crate: types + proto + codec + `RecipeManage` (2-3 days)
+### Milestone 4.1 — `proxenos-recipes` crate: types + proto + codec + `RecipeManage` (2-3 days) — **SHIPPED 2026-06-09** (`6382ee7`)
 
 - `RecipeId` in `proxenos-types`. The `HarnessRecipe` + sub-types (`RecipeMount`, `EndpointConfig`, `Lifetime`, `CredentialHandleRef`) per the design-notes. `recipes.proto` + codec (the `proxenos-pools` validation/codec discipline: reject `*_UNSPECIFIED`, `Option`↔sentinel, `validate()` on decode).
 - `RecipeManage` grant (tag 24): enum + discriminant + codec + the reflexive `Attenuable` arm + **its unit test** + seeded owner template at `"0.4.0"`.
 - Acceptance gate.
 
-### Milestone 4.2 — Migration `0005` + `RecipeStore` + `RecipeRegistry` (2-3 days)
+### Milestone 4.2 — Migration `0005` + `RecipeStore` + `RecipeRegistry` (2-3 days) — **SHIPPED 2026-06-09** (`497212f`)
 
 - `0005_harness_recipes.sql` (blob + `name`/`enabled` columns; `UNIQUE(name)` among enabled). The `RecipeRegistry` trait + `SqliteRecipeRegistry` over `RecipeStore`, register/remove/get/list, the pool-registry store/registry split.
 - Audit kinds `recipe.registered` / `recipe.removed` (operator-driven), registered in `proxenos-audit` + `audit_events.proto` (the count guard bumps — see 4.5 for the total).
 - Integration tests against a temp DB (the pool-registry test shape).
 - Acceptance gate.
 
-### Milestone 4.3 — `recipe_launch` resolution + capability pre-issuance (3-4 days; max reasoning)
+### Milestone 4.3 — `recipe_launch` resolution + capability pre-issuance (3-4 days; max reasoning) — **SHIPPED 2026-06-09** (`22d4c58`)
 
 - The resolution + **pre-issuance** in the kernel per §`recipe_launch`: `issue_from_template` for `SandboxLifecycle`, `issue` (direct, scoped to the recipe's policy) for `NetworkPolicy`, then create (which validates them and mints `CredentialUse` per handle internally). The endpoint env-injection. The `recipe.launched` audit kind.
 - **Settle the authority model** (the load-bearing call): v1 uses direct `issue` by the launching principal, scoped to exactly the recipe's declared grants; confirm against the tree that this matches phase-3's existing NetworkPolicy issuance path (so `recipe_launch` reuses it server-side rather than inventing one). Record the v2 `attenuate`-from-held-parent refinement (and its missing `NetworkPolicy` authority-root) as deferred.
 - Tests: resolution produces the expected `SandboxSpec` from a recipe + launch params; the pre-issued capabilities carry exactly the recipe's declared grants (the network capability's grant == the recipe's policy; the caller cannot widen it); `Session`/`OneShot` → `owning_task`; env injection per flavor. (Mock or in-process the create path where a full sandbox is heavy; a real-create path is exercised in 4.7's integration test.)
 - Acceptance gate.
 
-### Milestone 4.4 — Guest-image Node.js (1-2 days)
+### Milestone 4.4 — Guest-image Node.js (1-2 days) — **SHIPPED 2026-06-09** (`85087cb`; Linux hash recapture in the 4.7 youki half)
 
 - Extend both Containerfiles (multi-stage, LTS Node + npm), update the reproducibility hash, bump the image-hash sentinels, verify the base stays under 200 MB. Replace the "Node deliberately not here" comment with the decision-4/`future/0015` pointer.
 - Acceptance gate (image build + the existing image-hash lockstep).
 
-### Milestone 4.5 — IPC + dispatch + tag-60 (2-3 days)
+### Milestone 4.5 — IPC + dispatch + tag-60 (2-3 days) — **SHIPPED 2026-06-09** (`d01259a`; **`0.3.0` stamped**)
 
 - Recipe RPCs at tags 80+ (register / remove / list / get / launch), referencing `recipes.proto`. Kernel dispatch handlers per the `handle_pool_*` template, gated via a `gate_recipe_manage` wrapper (reads/manage/launch at distinguishable sites for the future split), with the registry-absent `UNAVAILABLE` arm and a `map_recipe_error_to_wire` (explicit match; the cross-crate `#[non_exhaustive]` forces a warned catch-all → `internal`, the `map_pool_error_to_wire` precedent).
 - **Tag-60**: implement `get_network_policy_for_recipe` (replace the stub) — resolve the recipe's `NetworkPolicy`. **This milestone stamps `0.3.0`** (phase-3 fully closed) and updates the phase-3 PRD/README/CLAUDE.md to mark 3.x complete.
 - Register the three new audit kinds (`recipe.registered`/`removed`/`launched`): 36 → **39**; the proto-marker + count-guard tests pass at 39.
 - Acceptance gate.
 
-### Milestone 4.6 — Claude Code default recipe + test-client (1-2 days)
+### Milestone 4.6 — Claude Code default recipe + test-client (1-2 days) — **SHIPPED 2026-06-09** (`fc3b01c`)
 
 - Seed the Claude Code recipe (design-notes definition); seeding is idempotent and operator-removable.
 - `proxenos-test-client recipe register|remove|list|get|launch` (the `pool`/`backend` subcommand precedent; CLI enum vocabulary = the discriminant strings; `launch` takes the project-dir path).
 - Acceptance gate.
 
-### Milestone 4.7 — Integration test + Claude Code validation + docs + phase close (2-3 days)
+### Milestone 4.7 — Integration test + Claude Code validation + docs + phase close (2-3 days) — **SHIPPED 2026-06-09** (`ae197f3` the AVF half, five integration fixes; `23d007f` the youki half, fix #6 + the hash recapture; the close commit stamps `0.4.0`)
 
 - **Integration test**: `recipe_launch` the seeded Claude Code recipe against a real create path → assert the sandbox is created with the resolved spec (mounts, injected env, `DnsAllowList` policy), the minted capabilities exist, `recipe.launched` + `sandbox.created` fire, and `get_network_policy_for_recipe` returns the recipe's policy. No live oMLX or live Claude Code needed for this test (it asserts the *launch resolution + sandbox*, not the harness running).
 - **Claude Code validation (the empirical risk)**: a manual/ignored test (or a documented operator runbook) that launches the recipe and runs Claude Code against the local oMLX endpoint. If it works → the local-harness path is validated and documented. If it doesn't → record the failure mode, mark the Claude Code recipe best-effort, and note that a local-only harness is the path to a validated flagship. **Either outcome closes the phase** — the recipe machinery is what ships.
@@ -168,7 +170,7 @@ Implement `get_network_policy_for_recipe` (the request/response messages already
 5. Recipe RPCs at tags 80+, `RecipeManage`-gated through distinguishable wrappers, `UNAVAILABLE`-when-absent, explicit error mapping.
 6. Guest images carry Node under the 200 MB ceiling; hash sentinels bumped; the reproducibility hash updated; the Containerfile comment reversed with a `future/0015` pointer.
 7. `get_network_policy_for_recipe` (tag 60) resolves a recipe's policy — phase-3 fully closed, **`0.3.0` stamped**.
-8. The Claude Code default recipe seeded; `proxenos-test-client recipe` subcommands work; the local validation run (pass → documented; fail → best-effort + fallback noted) — phase closes either way.
+8. The Claude Code default recipe seeded; `proxenos-test-client recipe` subcommands work; the local validation run (pass → documented; fail → best-effort + fallback noted) — phase closes either way. **As built: PASS** — host-level claude → oMLX validated live and documented (the deep-dive runbook); the in-sandbox plain-http hop is `docs/future/0016` (phase-7 resolves). The fallback was not needed.
 9. Three audit kinds added (36 → 39); the count guard passes.
 10. `harness-recipes.md` deep-dive, `phase-4-design-notes.md`, and `future/0015` landed; README/CLAUDE.md/invariants updated.
 11. Standard gate green; workspace version **`0.4.0`** at close (with `0.3.0` reconciled in 4.5).

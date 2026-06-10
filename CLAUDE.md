@@ -46,8 +46,9 @@ cap gate) pages over it, plus the `proxenos-test-client network events` subcomma
 real-internet validation shipped** — a `git clone` over verified HTTPS allow/deny E2E on BOTH
 backends (opt-in `PROXENOS_LIVE_INTERNET_TESTS`, layered on the youki/AVF skips) + the macOS AVF
 guest image gaining `ca-certificates`+`git` (the Linux base already shipped them), closing the
-3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding stays deferred to phase-4 (harness recipes
-+ a Node image layer + phase-2 inference). **3.9 reconciled** — the MITM deep-audit *engine*
+3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding deferred to v1.0/phase-4 (harness recipes
++ a Node image layer + phase-2 inference — delivered there up to the in-sandbox plain-http
+inference hop, `docs/future/0016`). **3.9 reconciled** — the MITM deep-audit *engine*
 (a TLS-terminating proxy) is deferred to v1.x; the create-time **guardrail shipped** (a
 `SandboxCreate` whose policy sets `mitm_enabled=true` is refused at the gate, never silently
 downgraded to plaintext — `docs/future/0013`). **3.10 shipped** — the phase-3 docs pass +
@@ -82,7 +83,26 @@ no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter
 component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
 no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
 
-Registered audit kinds total **39**; workspace version **0.3.0**.
+**`v1.0/phase-4` (harness recipes) closed (4.1–4.7, version `0.4.0`)** — the `proxenos-recipes`
+crate: `HarnessRecipe` (the declarative harness-launch spec: mounts, env, network policy,
+endpoint config, lifetime) + migration `0005` + `RecipeStore`/`RecipeRegistry`, the
+`RecipeManage` capability (grant tag 24, owner-seeded), recipe IPC at tags 80–84 (+ the tag-60
+closure that stamped `0.3.0`), and `recipe_launch` — `resolve_launch` (the pure half; injects
+the `DaemonSocket` control mount — platform plumbing, never recipe content) + **capability
+pre-issuance** (the launch mints and returns the lifecycle/exec/network caps from the recipe's
+declared grants; the caller cannot widen them) over the create core shared with sandbox-create.
+The seeded Claude Code default recipe (stable id; `npm install -g @anthropic-ai/claude-code`
+setup; `HOME`/`TMPDIR=/work`; `base_url` WITHOUT `/v1` — see the suffix convention in the
+deep-dive) and Node 24 LTS in both guest images via a digest-pinned donor stage (Linux artifact
+68 MB, well under the 200 MB ceiling — `future/0015` §1 stays deferred). **Live-proven on BOTH
+backends** (AVF 3/3 + youki 2/2, incl. the real npm install through the egress proxy and
+in-guest `claude --version` = 2.1.170 on each); the 4.7 validation: **host-level claude → oMLX
+works, validated live**; in-sandbox plain-http inference is a documented v1.0 limitation
+(`docs/future/0016` — phase-7's brokered endpoint is the designed resolution). Audit kinds
+`recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
+`docs/architecture/harness-recipes.md`.
+
+Registered audit kinds total **39**; workspace version **0.4.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -157,8 +177,9 @@ qualify the track:
   → `0.1.0` (**v1.0/phase-1 close**, milestone 1.7 — the first **minor** under the
   phase-tracked scheme) → `0.2.0` (**v1.0/phase-2 close**, milestone 2.5 — the oMLX backend
   adapter) → `0.3.0` (**v1.0/phase-3 close**, stamped at v1.0/4.5 when tag-60 resolved — the
-  early-shipped network-policy reconcile, see the one-time artifact below). The next minor
-  `0.4.0` lands at v1.0/phase-4 (harness recipes) close, and so on.
+  early-shipped network-policy reconcile, see the one-time artifact below) → `0.4.0`
+  (**v1.0/phase-4 close**, milestone 4.7 — harness recipes). The next minor `0.5.0` lands at
+  v1.0/phase-5 (hosted pools) close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
@@ -168,9 +189,10 @@ qualify the track:
   `0.3.0`** as anticipated.
 - `capability_templates.introduced_in_version` records the version era a template belongs
   to (foundation phases 1+2 set carries `"0.0.1"` retroactively; 0.0.2 templates `"0.0.2"`;
-  the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` — its
-  owning v1.0/phase-1's close version; phase-work templates take the **owning phase's close
-  version**). Forensic-only column — nothing branches on it at runtime.
+  the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` and the
+  `RecipeManage` template `"0.4.0"` — each its owning phase's close version; phase-work
+  templates take the **owning phase's close version**). Forensic-only column — nothing
+  branches on it at runtime.
 - Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary;
   the append-only invariant resets there (see invariants.md).
 

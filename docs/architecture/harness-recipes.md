@@ -33,6 +33,18 @@ harness-specific bits:
 | `lifetime` | `Session` (lives with the launching session) or `OneShot` (a fresh `owning_task`). |
 | `extra_env` | Literal env merged AFTER the injected endpoint vars; **endpoint vars win** on a name collision. |
 
+**The `/v1` suffix convention** (two fields, two conventions, both correct for
+their consumers): `endpoint_config.base_url` **excludes** `/v1` — its consumer
+is the harness's SDK, and the Anthropic SDK appends `/v1/messages` to whatever
+`ANTHROPIC_BASE_URL` holds, so a recipe carrying the suffix produced a silent
+`/v1/v1` 404 (4.7 fix #5; the seeded default is the host root
+`http://127.0.0.1:8000`). v1.0/phase-2's `BackendInstance.endpoint_url`
+**includes** `/v1` — its consumer is the adapter/router side, which treats it as
+the complete OpenAI-compatible API root and joins relative paths under it
+(`/v1/models/status`, …). The phase-7 author wiring a brokered endpoint between
+the two must translate: strip the registry URL's `/v1` (or join from the host
+root) before it becomes a recipe-injected base URL, never concatenate them.
+
 Persistence is the pool-registry shape: blob-authoritative prost descriptor in
 migration `0005` (`recipes` table) with denormalized `name`/`enabled` filter
 columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
@@ -47,7 +59,12 @@ function from a recipe + launch params to a foundation `SandboxSpec` +
 
 - **Mounts** are all-or-nothing and loud: every `mount_spec` role needs exactly
   one absolute host path in the params; a duplicate, missing, or unreferenced
-  role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`.
+  role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`. After the
+  recipe's binds, resolution appends `Mount::DaemonSocket` — the control
+  channel is platform plumbing a recipe never declares: native-Linux realizes
+  it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
+  `egress.sock` both ride it), AVF ignores it (control is vsock). 4.7 fix #6 —
+  without it every recipe-launched youki guest died at `--daemon` connect.
 - **Env** is the injected endpoint set (per `api_flavor`; the keyless local
   placeholder for the key var) followed by non-colliding `extra_env`.
 - **Networking** is always `DnsAllowList(recipe.network_policy)`.
