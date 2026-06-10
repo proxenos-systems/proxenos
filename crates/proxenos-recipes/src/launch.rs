@@ -120,6 +120,14 @@ pub fn resolve_launch(
             readonly: !m.read_write,
         });
     }
+    // The control channel is the platform's, not the recipe author's: a
+    // recipe never declares it, but on native-Linux the per-sandbox control
+    // socket (and the egress socket hard-linked into the same control dir)
+    // enters the guest ONLY through this mount, and the entrypoint's
+    // `--daemon` mode is fatal without it. The AVF backend ignores the
+    // mount (control rides vsock there) — found by the v1.0/4.7 youki
+    // live run, invisible to the AVF one.
+    mounts.push(Mount::DaemonSocket);
 
     // ---- env: injected endpoint vars first; they win on collision -------
     let env = build_env(recipe);
@@ -296,6 +304,7 @@ mod tests {
                     guest: PathBuf::from("/work"),
                     readonly: true,
                 },
+                Mount::DaemonSocket,
             ]
         );
         assert_eq!(
@@ -444,5 +453,22 @@ mod tests {
         let mut r = recipe();
         r.network_policy.mitm_enabled = true;
         assert!(resolve_launch(&r, &params()).is_ok());
+    }
+
+    #[test]
+    fn resolved_spec_always_carries_the_daemon_socket_mount() {
+        // The control channel is platform plumbing, not recipe content: on
+        // native-Linux the per-sandbox control socket (and the egress
+        // socket hard-linked beside it) reaches the guest ONLY via the
+        // `DaemonSocket` spec mount, and the entrypoint's `--daemon` mode
+        // dies when the connect fails — so a resolved launch without it
+        // boots a guest that exits immediately. AVF ignores the mount
+        // (vsock control), which is why the macOS live run couldn't catch
+        // the omission. Pinned by the v1.0/4.7 youki live run.
+        let resolved = resolve_launch(&recipe(), &params()).unwrap();
+        assert!(
+            resolved.spec.mounts.contains(&Mount::DaemonSocket),
+            "resolve_launch must inject the DaemonSocket mount"
+        );
     }
 }

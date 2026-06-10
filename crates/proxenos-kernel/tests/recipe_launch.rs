@@ -477,11 +477,16 @@ async fn launch_provisions_pre_issues_and_emits() {
         assert_eq!(call.spec_name_hint, "claude-code");
         assert_eq!(
             call.spec_mounts,
-            vec![Mount::Bind {
-                host: PathBuf::from("/home/op/proj"),
-                guest: PathBuf::from("/workspace"),
-                readonly: false,
-            }]
+            vec![
+                Mount::Bind {
+                    host: PathBuf::from("/home/op/proj"),
+                    guest: PathBuf::from("/workspace"),
+                    readonly: false,
+                },
+                // resolve_launch injects the control-channel mount — the
+                // Linux backend realizes it; AVF ignores it (vsock).
+                Mount::DaemonSocket,
+            ]
         );
         assert!(
             call.spec_env_values.contains(&(

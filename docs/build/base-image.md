@@ -180,17 +180,19 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# STALE as of v1.0/4.4 (2026-06-09): the Containerfile gained the Node
-# LTS donor stage, which changes the artifact. Recapture on the x86_64
-# devbox at the v1.0/4.7 device pass (the Linux base image builds only
-# on linux targets) and replace this block, keeping the pre-Node hash
-# below for bisect reference.
-#
-# Pre-Node baseline — captured 2026-05-31 on x86_64 Aurora. Image:
-# trixie-slim + ca-certificates curl git wget bash. Verified
-# byte-reproducible: two independent `build.sh` runs and a cargo rebuild
-# of both proxenos-sandbox build configs all produced this hash.
+# Node-bearing baseline — captured 2026-06-09 on x86_64 Aurora at the
+# v1.0/4.7 devbox pass. Image: trixie-slim + ca-certificates curl git
+# wget bash + the node:24-trixie-slim donor payload (node v24.16.0,
+# npm 11.13.0). Artifact 68 MB compressed (pre-Node 35 MB; +33 MB is
+# the Node payload) — well under the 200 MB ceiling, so future/0015 §1
+# stays deferred. Verified byte-reproducible: two independent
+# `build.sh` runs and the cargo-embedded proxenos-sandbox OUT_DIR
+# artifact all produced this hash.
 #   $ sha256sum target/debug/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst
+#   1057b33cc8afe3a11288d248786d2a49841c3a7c1a24731abe55117f78931dc4  proxenos-base-image.tar.zst
+#
+# Pre-Node baseline (bisect reference) — captured 2026-05-31 on x86_64
+# Aurora, before the v1.0/4.4 Node donor stage:
 #   ec85ee13afa073bebebd175cef2e45572998835450a6aab16bd6fad50f5509fd  proxenos-base-image.tar.zst
 ```
 
