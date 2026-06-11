@@ -21,11 +21,14 @@ use crate::error::RoutingError;
 // Policy presets (the scorer seam — decision 5)
 // =============================================================================
 
-/// A routing-policy preset: a named weight table over the five scoring factors
-/// (residency, locality, cost, throughput, headroom). The engine (6.2)
-/// realizes each as a documented weight table behind the `RouteScorer` trait
-/// (the `future/0017` seam). `HostedOnlyWhenFlagged` from the README sketch is
-/// retired — the hosted gate is structural (decision 1), not a policy.
+/// A routing-policy preset: a named weight table over the six scoring factors
+/// (residency, locality, cost, throughput, headroom, capability). The engine
+/// (6.2) realizes each as a documented weight table behind the [`RouteScorer`]
+/// trait (the `future/0017` seam — see [`crate::scorer`] for the tables).
+/// `HostedOnlyWhenFlagged` from the README sketch is retired — the hosted gate
+/// is structural (decision 1), not a policy.
+///
+/// [`RouteScorer`]: crate::RouteScorer
 ///
 /// `#[non_exhaustive]`: strategos and later phases may add presets; the
 /// in-crate `match`es stay exhaustive, downstream consumers carry a wildcard.
@@ -250,10 +253,13 @@ pub enum FilterStage {
 }
 
 /// Per-candidate score breakdown — every scoring factor's contribution. The
-/// engine (6.2) fills these; the fields are the five factors decision 5 fixes.
+/// engine (6.2) fills these; the fields are the six factors decision 5 fixes.
+/// Each is the weighted contribution (preset weight × the factor's sub-score),
+/// so the six sum to [`RouteExplanation::total`]; see [`crate::scorer`] for the
+/// sub-score definitions and the weight tables.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RouteExplanation {
-    /// Residency contribution (resident ▸ evictable ▸ paged_out).
+    /// Residency contribution (resident ▸ evictable ▸ paged_out ▸ not_served).
     pub residency: f64,
     /// Locality contribution (Local sovereignty preferred).
     pub locality: f64,
@@ -263,6 +269,11 @@ pub struct RouteExplanation {
     pub throughput: f64,
     /// Concurrency-headroom contribution (`concurrency_budget` − in-flight).
     pub headroom: f64,
+    /// Capability contribution (class rank + a size bonus; the sixth factor,
+    /// added in 6.2 to give `PreferLargestModel` a dimension to weight —
+    /// scoring-only, it never overrides the unclassified-from-class-floor
+    /// *filtering* contract).
+    pub capability: f64,
     /// The weighted total (the value the chain is ordered by).
     pub total: f64,
 }
