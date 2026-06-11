@@ -149,7 +149,8 @@ message HandleUseDeniedPayload {
 // acts as itself on operator-bound configuration); actor_user carries
 // the credential's owner. `consumer` is an append-only discriminant set
 // (CREDENTIAL_RESOLVE_CONSUMERS in proxenos-audit, starts
-// 'backend_probe'); `context` is consumer-specific (backend_probe: the
+// 'backend_probe', + 'pool_calibrate' at v1.0/6.4); `context` is
+// consumer-specific (backend_probe / pool_calibrate: the
 // BackendInstanceId), empty when none.
 message CredentialResolvedPayload {
   string credential_id = 1;

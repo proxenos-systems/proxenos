@@ -325,7 +325,10 @@ fn proto_to_acceleration(p: proto::AccelerationProto) -> Acceleration {
     }
 }
 
-fn throughput_sample_to_proto(t: &ThroughputSample) -> proto::ThroughputSampleProto {
+/// Encode a [`ThroughputSample`] onto the wire. Public because the v1.0/6.4
+/// `calibrate_pool` RPC returns the just-recorded sample directly (not nested in
+/// a `Pool`).
+pub fn throughput_sample_to_proto(t: &ThroughputSample) -> proto::ThroughputSampleProto {
     proto::ThroughputSampleProto {
         tok_per_s: t.tok_per_s,
         measured_at_concurrency: t.measured_at_concurrency,

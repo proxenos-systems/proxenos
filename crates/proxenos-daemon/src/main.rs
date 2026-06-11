@@ -467,18 +467,40 @@ async fn main() -> anyhow::Result<()> {
         )
     })?;
 
+    // The backend adapters, built once and shared (the same `Arc`) between the
+    // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched) and the
+    // periodic reconcile task below. Dispatch is by kind, so a slice suffices:
+    // oMLX (local) + the v1.0/phase-5 hosted adapters (Anthropic + the
+    // OpenAI-compatible catch-all, e.g. OpenRouter).
+    let backend_adapters: Arc<[Box<dyn BackendAdapter>]> = {
+        let v: Vec<Box<dyn BackendAdapter>> = vec![
+            Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
+            Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
+            Box::new(
+                OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,
+            ),
+        ];
+        Arc::from(v)
+    };
+    // The daemon-internal credential resolver (v1.0/5.2): hosted probes resolve
+    // their key through this resolve-and-cache layer over the broker, and the
+    // v1.0/6.4 calibrate handler resolves a keyed backend's credential through
+    // the SAME instance — so a rotation invalidated by the reconcile's 401 path
+    // is visible to a subsequent calibrate, and vice versa.
+    let credential_resolver = Arc::new(CredentialResolver::new(broker.clone()));
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
         capabilities,
-        // Cloned (Arc) so the daemon-internal credential resolver for the pool
-        // probe (v1.0/phase-5) can share the same broker.
         broker.clone(),
         sandbox_registry,
         Some(pool_registry.clone()),
         Some(recipe_registry),
         Some(route_alias_registry),
         router_state,
+        backend_adapters.clone(),
+        credential_resolver.clone(),
         default_route_preset,
         node,
         env!("CARGO_PKG_VERSION"),
@@ -544,19 +566,10 @@ async fn main() -> anyhow::Result<()> {
         let registry = pool_registry.clone();
         let shutdown = shutdown.clone();
         let interval = Duration::from_secs(args.pool_probe_interval_secs.max(1));
-        // Dispatch is by kind, so a slice keeps room for further adapters without
-        // a HashMap: oMLX (local), plus the v1.0/phase-5 hosted adapters
-        // (Anthropic + the OpenAI-compatible catch-all, e.g. OpenRouter).
-        let adapters: Vec<Box<dyn BackendAdapter>> = vec![
-            Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
-            Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
-            Box::new(
-                OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,
-            ),
-        ];
-        // The daemon-internal credential resolver (v1.0/phase-5): hosted probes
-        // resolve their key through this resolve-and-cache layer over the broker.
-        let resolver = CredentialResolver::new(broker.clone());
+        // The same adapter set + resolver the kernel holds (shared Arc); the
+        // reconcile passes them by slice/ref.
+        let adapters = backend_adapters.clone();
+        let resolver = credential_resolver.clone();
         tasks.spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             // Don't burst missed ticks after a slow pass — wait `interval`
@@ -568,6 +581,8 @@ async fn main() -> anyhow::Result<()> {
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
                         match reconcile_pools(&registry, &adapters, &resolver).await {
+                            // (adapters: Arc<[…]> derefs to the &[…] slice;
+                            // resolver: Arc<CredentialResolver> to &CredentialResolver.)
                             Ok(r) => tracing::debug!(
                                 backends = r.backends_probed,
                                 reachable = r.backends_reachable,

@@ -425,6 +425,13 @@ pub enum PoolCommand {
     Enable { pool_id: String },
     /// Disable a pool (excluded from routable).
     Disable { pool_id: String },
+    /// Trigger an on-demand throughput calibration (the bench trigger).
+    ///
+    /// WARNING: this faults the model into memory and runs real inference,
+    /// which on a demand-paged backend (oMLX) EVICTS whatever is currently
+    /// resident. It is the only writer of `effective_throughput`. Hosted pools
+    /// are not supported (their throughput is never measured).
+    Calibrate { pool_id: String },
     /// Model-class override operations (get / set / clear).
     #[command(subcommand)]
     Class(PoolClassCommand),

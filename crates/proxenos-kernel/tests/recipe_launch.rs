@@ -269,6 +269,10 @@ async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
         audit.clone(),
     ));
     let (user, session) = seed_session(store.pool()).await;
+    let credential_resolver = Arc::new(proxenos_credentials::CredentialResolver::new(
+        broker.clone(),
+    ));
+    let backend_adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]> = Arc::from(Vec::new());
     let kernel = Kernel::new(
         identity,
         audit.clone(),
@@ -279,6 +283,8 @@ async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
         Some(recipes.clone()),
         None, // route_alias_registry: not exercised here
         Arc::new(proxenos_routing::RouterState::new()),
+        backend_adapters, // empty: calibrate not exercised here
+        credential_resolver,
         proxenos_routing::PolicyPreset::PreferLocal,
         NodeId::local(),
         "0.0.0-test",

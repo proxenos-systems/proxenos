@@ -32,8 +32,9 @@ fn preset_i32(p: routing_proto::PolicyPresetProto) -> i32 {
     p as i32
 }
 
-/// All five new routing RPC frames carrying `cap` — for the gate-denial sweep.
-/// Field values are dummies: the gate runs before any decode/registry work.
+/// All six new routing/calibrate RPC frames carrying `cap` — for the gate-denial
+/// sweep. Field values are dummies: the gate runs before any decode/registry
+/// work.
 fn all_route_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)> {
     use proto::client_frame::Body;
     vec![
@@ -46,6 +47,13 @@ fn all_route_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)>
                 min_context: 0,
                 required_modality: 0,
                 policy_override: 0,
+            }),
+        ),
+        (
+            "calibrate_pool",
+            Body::CalibratePool(proto::CalibratePoolRequest {
+                capability_id: cap.into(),
+                pool_id: "00000000-0000-0000-0000-000000000000".into(),
             }),
         ),
         (
@@ -305,6 +313,37 @@ async fn routing_through_ipc() -> Result<()> {
         !remove_alias(&mut d, &cap, "test/fast").await?,
         "idempotent re-remove should report existed=false"
     );
+
+    // --- calibrate_pool (v1.0/6.4): the same PoolManage cap passes the gate, so
+    //     an unknown pool reaches the handler and answers not_found — proving the
+    //     gate admits a valid cap (the wrong-grant sweep proves it denies others)
+    //     and the handler resolves pool-before-backend. Done while the daemon is
+    //     still up (before the shutdown-to-read-audit below). The happy path (a
+    //     real bench) is covered by the backends wiremock + live tests; this e2e
+    //     has no live oMLX backend to produce a pool.
+    let id = d.req_id();
+    match round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::CalibratePool(proto::CalibratePoolRequest {
+            capability_id: cap.clone(),
+            pool_id: "00000000-0000-4000-8000-0000000000aa".into(),
+        }),
+    )
+    .await?
+    {
+        proto::server_frame::Body::Error(e) => anyhow::ensure!(
+            e.code == "not_found",
+            "calibrate unknown pool: expected not_found, got {} {}",
+            e.code,
+            e.message
+        ),
+        other => {
+            return Err(anyhow!(
+                "calibrate unknown pool should be not_found: {other:?}"
+            ));
+        }
+    }
 
     // --- audit: route.decided per dry-run + the alias mutations.
     let (_store, audit) = d.shutdown_and_open_audit().await?;

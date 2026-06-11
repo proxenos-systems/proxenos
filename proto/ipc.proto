@@ -74,12 +74,13 @@ message ClientFrame {
     GetRecipeRequest get_recipe = 83;
     LaunchRecipeRequest launch_recipe = 84;
     // ---- v1.0/phase-6 (routing engine) ----
-    // route_dry_run (85, gate_pool_read) + the alias CRUD (87-90). Tag 86 is
-    // the 6.4 calibrate_pool slot (the bench trigger) — left a numeric gap
-    // here, filled in that milestone. No new grant: routing is pool-registry-
-    // adjacent infra, gated through the existing PoolObserve-split wrappers.
-    // Descriptor types come from proxenos.routing.v1.
+    // route_dry_run (85, gate_pool_read) + calibrate_pool (86, gate_pool_manage,
+    // the 6.4 bench trigger) + the alias CRUD (87-90). No new grant: routing is
+    // pool-registry-adjacent infra, gated through the existing PoolObserve-split
+    // wrappers. Descriptor types come from proxenos.routing.v1; calibrate reuses
+    // proxenos.pools.v1.ThroughputSampleProto.
     RouteDryRunRequest route_dry_run = 85;
+    CalibratePoolRequest calibrate_pool = 86;
     SetRouteAliasRequest set_route_alias = 87;
     RemoveRouteAliasRequest remove_route_alias = 88;
     ListRouteAliasesRequest list_route_aliases = 89;
@@ -137,8 +138,9 @@ message ServerFrame {
     GetRecipeResponse get_recipe = 83;
     LaunchRecipeResponse launch_recipe = 84;
     // ---- v1.0/phase-6 (routing engine) ----
-    // Mirror the request tags above; 86 is the 6.4 calibrate_pool slot.
+    // Mirror the request tags above.
     RouteDryRunResponse route_dry_run = 85;
+    CalibratePoolResponse calibrate_pool = 86;
     SetRouteAliasResponse set_route_alias = 87;
     RemoveRouteAliasResponse remove_route_alias = 88;
     ListRouteAliasesResponse list_route_aliases = 89;
@@ -792,6 +794,24 @@ message RouteDryRunResponse {
     proxenos.routing.v1.NoEligiblePoolProto no_eligible = 2;
     proxenos.routing.v1.UnresolvedProto unresolved = 3;
   }
+}
+
+// Trigger an on-demand throughput calibration for one pool (v1.0/6.4 — the
+// bench trigger; throughput's only writer). gate_pool_manage: it faults the
+// model into memory and runs real inference, which on a demand-paged backend
+// evicts whatever is resident — a backend perturbation, not a read. The kernel
+// resolves the pool → its backend → the adapter for that backend's kind →
+// trigger_bench → record_pool_throughput (which stamps last_probed_at), then
+// returns the recorded sample. Hosted backends answer typed-unsupported (their
+// throughput is never measured). Not audited (advisory throughput write — the
+// pool-registry invariant).
+message CalibratePoolRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_manage)
+  string pool_id = 2;
+}
+message CalibratePoolResponse {
+  // The sample just measured and recorded onto the pool.
+  proxenos.pools.v1.ThroughputSampleProto sample = 1;
 }
 
 // Upsert a route alias. Emits route.alias_set.

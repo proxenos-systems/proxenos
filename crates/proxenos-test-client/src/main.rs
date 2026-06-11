@@ -1141,6 +1141,7 @@ async fn pool_dispatch(conn: &mut Connection, cmd: &cli::PoolCommand) -> anyhow:
         }
         cli::PoolCommand::Enable { pool_id } => pool_set_enablement(conn, pool_id, true).await,
         cli::PoolCommand::Disable { pool_id } => pool_set_enablement(conn, pool_id, false).await,
+        cli::PoolCommand::Calibrate { pool_id } => pool_calibrate(conn, pool_id).await,
         cli::PoolCommand::Class(c) => match c {
             cli::PoolClassCommand::Get { model } => pool_class_get(conn, model).await,
             cli::PoolClassCommand::Set { model, class } => {
@@ -1420,6 +1421,38 @@ async fn pool_routable(
         other => Err(anyhow!(
             "unexpected response to ListRoutablePools: {other:?}"
         )),
+    }
+}
+
+async fn pool_calibrate(conn: &mut Connection, pool_id: &str) -> anyhow::Result<Value> {
+    // State the consequence plainly BEFORE perturbing the backend (the bench
+    // trigger faults the model in and may evict resident models). Stderr so it
+    // never pollutes the JSON result on stdout.
+    eprintln!(
+        "calibrating pool {pool_id}: this faults the model into memory and runs a \
+         real benchmark — on a demand-paged backend (oMLX) it may EVICT currently-\
+         resident models. This can take a while on first model load."
+    );
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 86,
+        body: Some(proto::client_frame::Body::CalibratePool(
+            proto::CalibratePoolRequest {
+                capability_id,
+                pool_id: pool_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send CalibratePool")?;
+    let resp = recv_or_eof(conn, "CalibratePool").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::CalibratePool(r)) => Ok(json!({
+            "ok": true,
+            "pool_id": pool_id,
+            "throughput": r.sample.as_ref().map(throughput_to_json),
+        })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to CalibratePool: {other:?}")),
     }
 }
 

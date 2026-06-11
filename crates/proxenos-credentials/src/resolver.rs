@@ -56,6 +56,18 @@ pub enum ResolveConsumer {
         /// `context`.
         backend_id: String,
     },
+    /// The operator-triggered pool calibration / bench (v1.0/6.4). Distinct
+    /// from [`ResolveConsumer::BackendProbe`] so the `credential.resolved`
+    /// audit honestly attributes the egress to the manage-gated `calibrate_pool`
+    /// RPC rather than the periodic probe. Resolves only the backend's own
+    /// bind-time `BackendConfig.credential` (no caller-supplied id), so the
+    /// bind-time authority model holds (see `invariants.md`, the
+    /// `resolve_for_daemon` rule).
+    PoolCalibrate {
+        /// The `BackendInstanceId` whose credential is resolved to reach its
+        /// admin bench surface, carried as the audit `context`.
+        backend_id: String,
+    },
 }
 
 impl ResolveConsumer {
@@ -63,14 +75,17 @@ impl ResolveConsumer {
     pub fn consumer_str(&self) -> &'static str {
         match self {
             ResolveConsumer::BackendProbe { .. } => "backend_probe",
+            ResolveConsumer::PoolCalibrate { .. } => "pool_calibrate",
         }
     }
 
-    /// The consumer-specific audit `context` (`backend_probe`: the
-    /// backend instance id). `None` encodes as the empty string.
+    /// The consumer-specific audit `context` (the backend instance id for both
+    /// the probe and the calibrate consumers). `None` encodes as the empty
+    /// string.
     pub fn context(&self) -> Option<String> {
         match self {
-            ResolveConsumer::BackendProbe { backend_id } => Some(backend_id.clone()),
+            ResolveConsumer::BackendProbe { backend_id }
+            | ResolveConsumer::PoolCalibrate { backend_id } => Some(backend_id.clone()),
         }
     }
 }

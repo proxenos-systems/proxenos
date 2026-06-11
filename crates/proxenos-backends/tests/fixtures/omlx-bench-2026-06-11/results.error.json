@@ -1,0 +1,16 @@
+{
+    "bench_id": "bench-9090482aa4df",
+    "status": "error",
+    "results": [],
+    "error": "Model type gemma4_assistant not supported.",
+    "upload_state": {
+        "phase": "idle",
+        "results": [],
+        "total": 0,
+        "success_count": 0,
+        "failed_count": 0,
+        "owner_hash": null,
+        "skipped_reason": null,
+        "skipped_features": []
+    }
+}

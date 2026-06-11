@@ -17,6 +17,11 @@ proxenos-credentials.workspace = true
 proxenos-pools.workspace = true
 proxenos-recipes.workspace = true
 proxenos-routing.workspace = true
+# v1.0/6.4: the BackendAdapter trait + AdapterError, so the calibrate_pool
+# handler can resolve a pool's backend to its adapter and drive trigger_bench
+# (the bench trigger). proxenos-backends depends on pools + credentials, neither
+# of which depends on the kernel — no cycle.
+proxenos-backends.workspace = true
 proxenos-sandbox.workspace = true
 prost.workspace = true
 tokio.workspace = true

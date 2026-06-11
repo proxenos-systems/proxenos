@@ -2572,6 +2572,7 @@ dependencies = [
  "async-trait",
  "prost",
  "proxenos-audit",
+ "proxenos-backends",
  "proxenos-capabilities",
  "proxenos-credentials",
  "proxenos-identity",

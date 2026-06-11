@@ -54,6 +54,11 @@ impl Harness {
             Arc::clone(&capabilities),
             audit.clone(),
         ));
+        let credential_resolver = Arc::new(proxenos_credentials::CredentialResolver::new(
+            broker.clone(),
+        ));
+        let backend_adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]> =
+            Arc::from(Vec::new());
         let kernel = Arc::new(Kernel::new(
             identity,
             audit,
@@ -64,6 +69,8 @@ impl Harness {
             None, // recipe_registry: not needed for the handshake test
             None, // route_alias_registry: not needed for the handshake test
             std::sync::Arc::new(proxenos_routing::RouterState::new()),
+            backend_adapters, // empty: calibrate not exercised here
+            credential_resolver,
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",

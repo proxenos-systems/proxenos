@@ -19,13 +19,14 @@ use crate::sandbox_create::{
 use crate::{Kernel, KernelError};
 
 use proxenos_audit::AuditQuery;
+use proxenos_backends::AdapterError;
 use proxenos_capabilities::{
     Attenuable, Capability, CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext,
     CredentialOperation, binding_kind_str, decode_grant, grant_kind_str,
 };
 use proxenos_credentials::{
-    Credential, CredentialError, Secret, credential_kind_from_str, credential_kind_str,
-    operation_from_str,
+    Credential, CredentialError, ResolveConsumer, Secret, credential_kind_from_str,
+    credential_kind_str, operation_from_str,
 };
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
 use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
@@ -497,6 +498,9 @@ async fn run_dispatch(
             // (85, 87-90; 86 is 6.4's calibrate_pool).
             Some(proto::client_frame::Body::RouteDryRun(req)) => {
                 handle_route_dry_run(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::CalibratePool(req)) => {
+                handle_calibrate_pool(kernel, conn, request_id, user.id, session_id, req).await?;
             }
             Some(proto::client_frame::Body::SetRouteAlias(req)) => {
                 handle_set_route_alias(kernel, conn, request_id, user.id, session_id, req).await?;
@@ -2556,6 +2560,54 @@ async fn map_pool_error_to_wire(
     Ok(())
 }
 
+/// Map an [`AdapterError`] (from the v1.0/6.4 `calibrate_pool` bench trigger) to
+/// a wire error code. Explicit per known variant with a warned catch-all for the
+/// `#[non_exhaustive]` enum (the `map_pool_error_to_wire` precedent).
+///
+/// `Unsupported` is the operator's mistake (calibrating a hosted pool, whose
+/// throughput is never measured) → `bad_request`. The backend-side failures
+/// (`MalformedResponse` carrying the bench's own error string, `Unauthorized`
+/// for a keyed backend that rejected the resolved credential) are `unavailable`
+/// — the backend could not produce a measurement, akin to a down probe. The
+/// detail of `MalformedResponse` is surfaced verbatim: it is the bench's
+/// operator-facing error (e.g. "Model type … not supported"), never a secret.
+async fn map_adapter_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: AdapterError,
+) -> Result<(), KernelError> {
+    let (code, message) = match &err {
+        AdapterError::Unsupported { kind } => (
+            error_codes::BAD_REQUEST,
+            format!("throughput calibration is not supported for {kind:?} backends"),
+        ),
+        AdapterError::MalformedResponse { detail, .. } => (
+            error_codes::UNAVAILABLE,
+            format!("calibration failed: {detail}"),
+        ),
+        AdapterError::Unauthorized { .. } => (
+            error_codes::UNAVAILABLE,
+            "the backend rejected the credential during calibration".to_string(),
+        ),
+        AdapterError::InvalidEndpoint { .. } => {
+            // The backend's stored endpoint is unusable — operator/server
+            // misconfiguration, not a client error.
+            tracing::warn!(error = %err, "calibrate: backend endpoint unusable");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+        AdapterError::ClientInit(_) => {
+            tracing::warn!(error = %err, "calibrate: adapter HTTP client init failed");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+        other => {
+            tracing::warn!(error = %other, "unhandled adapter error variant");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
 async fn handle_register_backend(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -2964,6 +3016,148 @@ async fn handle_set_pool_enablement(
         }
         Err(e) => map_pool_error_to_wire(conn, request_id, e).await?,
     }
+    Ok(())
+}
+
+/// `calibrate_pool` (v1.0/6.4 — the bench trigger; tag 86). Resolves the pool →
+/// its backend → the adapter for that backend's kind, drives `trigger_bench`,
+/// and writes the result through `record_pool_throughput` (which stamps
+/// `last_probed_at`). `gate_pool_manage`: it perturbs the backend (faults the
+/// model in, may evict resident models) — a manage op, not a read. Not audited
+/// (advisory throughput write — the pool-registry invariant).
+///
+/// The credential note (see the `Kernel::credential_resolver` doc): when the
+/// backend has a bind-time credential, the handler resolves it through the
+/// daemon-internal resolver and passes it to the adapter. This is the one
+/// dispatch-reachable use of `resolve_for_daemon`, and a deliberate narrowing of
+/// its invariant — the caller names a `pool_id`, never a credential id, so the
+/// only resolvable secret is the operator's own bind-time `BackendConfig`
+/// credential, and the plaintext flows only to the adapter, never back to the
+/// caller. Our oMLX is keyless, so this is normally `None`; hosted backends have
+/// a credential, so a hosted calibrate resolves it before the adapter returns
+/// the typed `Unsupported` — a true (if doomed) `credential.resolved` egress.
+async fn handle_calibrate_pool(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::CalibratePoolRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "calibrate_pool",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.pool_registry.as_ref() else {
+        return pool_unavailable(conn, request_id).await;
+    };
+    let Some(id) = parse_pool_id(&req.pool_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "pool_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    // Resolve the pool, then its backend.
+    let pool = match registry.get_pool(&id).await {
+        Ok(Some(p)) => p,
+        Ok(None) => {
+            send_error(conn, request_id, error_codes::NOT_FOUND, "pool not found").await?;
+            return Ok(());
+        }
+        Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+    };
+    let backend = match registry.get_backend(&pool.backend_instance).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            // A pool referencing a vanished backend is a registry inconsistency,
+            // not a client error.
+            tracing::warn!(
+                pool_id = %id.0,
+                backend_id = %pool.backend_instance.0,
+                "calibrate: pool references a backend that no longer exists"
+            );
+            send_error(conn, request_id, error_codes::INTERNAL, "internal error").await?;
+            return Ok(());
+        }
+        Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+    };
+
+    // Find the adapter for the backend's kind. Hosted kinds have one too (it
+    // returns typed Unsupported); a missing adapter means an unknown kind or the
+    // empty set kernel-level tests construct.
+    let Some(adapter) = kernel
+        .backend_adapters
+        .iter()
+        .find(|a| a.kind() == backend.kind)
+    else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "no backend adapter for this pool's backend kind",
+        )
+        .await?;
+        return Ok(());
+    };
+
+    // Resolve the backend's bind-time credential iff it has one (keyless oMLX →
+    // None). The resolved Secret is held only for the trigger_bench borrow and
+    // zeroizes on drop. See this fn's doc + the invariant narrowing.
+    let credential = match &backend.credential {
+        Some(cid) => {
+            let consumer = ResolveConsumer::PoolCalibrate {
+                backend_id: backend.id.0.to_string(),
+            };
+            match kernel.credential_resolver.resolve(*cid, &consumer).await {
+                Ok(secret) => Some(secret),
+                Err(e) => return map_credential_error_to_wire(conn, request_id, e).await,
+            }
+        }
+        None => None,
+    };
+
+    // The bench itself (trigger → poll to completion). This is the long, faults-
+    // a-model-in operation the CLI warns about.
+    let sample = match adapter
+        .trigger_bench(
+            &backend.endpoint_url,
+            credential.as_ref(),
+            &pool.model_variant_id,
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => return map_adapter_error_to_wire(conn, request_id, e).await,
+    };
+
+    // Write-through: record_pool_throughput stamps last_probed_at (the phase-2
+    // rule). This is throughput's only writer.
+    if let Err(e) = registry.record_pool_throughput(&id, sample).await {
+        return map_pool_error_to_wire(conn, request_id, e).await;
+    }
+
+    send_pool_frame(
+        conn,
+        request_id,
+        proto::server_frame::Body::CalibratePool(proto::CalibratePoolResponse {
+            sample: Some(pool_codec::throughput_sample_to_proto(&sample)),
+        }),
+    )
+    .await?;
     Ok(())
 }
 

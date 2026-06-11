@@ -1,0 +1,38 @@
+{
+    "bench_id": "bench-52536889406b",
+    "status": "completed",
+    "results": [
+        {
+            "test_type": "single",
+            "pp": 1024,
+            "tg": 128,
+            "ttft_ms": 551.3,
+            "tpot_ms": 13.18,
+            "gen_tps": 76.5,
+            "processing_tps": 1857.5,
+            "e2e_latency_s": 2.225,
+            "total_throughput": 517.8,
+            "peak_memory_bytes": 8301026918,
+            "prompt_tokens": 1024,
+            "completion_tokens": 128,
+            "cached_tokens": 0
+        }
+    ],
+    "error": null,
+    "upload_state": {
+        "phase": "done",
+        "results": [
+            {
+                "context_length": 1024,
+                "id": "<upload-id-redacted>",
+                "url": "https://omlx.ai/benchmarks/<upload-id-redacted>"
+            }
+        ],
+        "total": 1,
+        "success_count": 1,
+        "failed_count": 0,
+        "owner_hash": "<owner-hash-redacted>",
+        "skipped_reason": null,
+        "skipped_features": []
+    }
+}
