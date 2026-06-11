@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::{backend_config, count_kind, open_registry};
+use common::{backend_config, count_kind, cred_harness, open_registry};
 use proxenos_backends::{BackendAdapter, MlxAdapter, reconcile_pools};
 use proxenos_pools::{Modality, PoolRegistry, Reachability, Residency};
 use std::sync::Arc;
@@ -70,6 +70,7 @@ async fn full_probe_maps_every_observed_field() {
         .await;
 
     let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
     let id = reg
         .register_backend(
             backend_config("local", &format!("{}/v1", server.uri())),
@@ -79,7 +80,9 @@ async fn full_probe_maps_every_observed_field() {
         .unwrap();
     let registry: Arc<dyn PoolRegistry> = Arc::new(reg);
 
-    let report = reconcile_pools(&registry, &mlx_adapters()).await.unwrap();
+    let report = reconcile_pools(&registry, &mlx_adapters(), &ch.resolver)
+        .await
+        .unwrap();
     assert_eq!(report.backends_probed, 1);
     assert_eq!(report.backends_reachable, 1);
     assert_eq!(report.pools_upserted, 11);
@@ -169,6 +172,7 @@ async fn second_pass_removes_models_that_vanished_from_the_backend() {
         .await;
 
     let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
     reg.register_backend(
         backend_config("local", &format!("{}/v1", server.uri())),
         actor,
@@ -179,13 +183,17 @@ async fn second_pass_removes_models_that_vanished_from_the_backend() {
     let adapters = mlx_adapters();
 
     // Pass 1: the 11 generative models.
-    let r1 = reconcile_pools(&registry, &adapters).await.unwrap();
+    let r1 = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
     assert_eq!(r1.pools_upserted, 11);
     assert_eq!(r1.pools_removed, 0);
     assert_eq!(registry.list_pools(true).await.unwrap().len(), 11);
 
     // Pass 2: only 3 generative models remain; the other 8 are removed.
-    let r2 = reconcile_pools(&registry, &adapters).await.unwrap();
+    let r2 = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
     assert_eq!(r2.pools_upserted, 3);
     assert_eq!(r2.pools_removed, 8);
 
@@ -224,6 +232,7 @@ async fn malformed_status_marks_unreachable_and_preserves_known_state() {
         .await;
 
     let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
     let id = reg
         .register_backend(
             backend_config("local", &format!("{}/v1", server.uri())),
@@ -234,13 +243,17 @@ async fn malformed_status_marks_unreachable_and_preserves_known_state() {
     let registry: Arc<dyn PoolRegistry> = Arc::new(reg);
     let adapters = mlx_adapters();
 
-    reconcile_pools(&registry, &adapters).await.unwrap();
+    reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
 
     // The faulting pass marks the backend Unreachable but is NOT a backend
     // error (an adapter parse fault is isolated), removes nothing, and — via
     // record_backend_probe(_, false, None, None) — leaves a fresh stamp and the
     // last-known version intact.
-    let report = reconcile_pools(&registry, &adapters).await.unwrap();
+    let report = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
     assert_eq!(report.backends_reachable, 0);
     assert_eq!(report.backends_unreachable, 1);
     assert_eq!(report.backend_errors, 0);

@@ -105,11 +105,23 @@ works, validated live**; in-sandbox plain-http inference is a documented v1.0 li
 Registered audit kinds total **40**; workspace version **0.4.0**.
 
 **`v1.0/phase-5` (hosted adapters) is IN PROGRESS on branch `v1.0-phase-5-hosted-adapters`** —
-5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`) and 5.2
+5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
 (the daemon-internal credential resolver: `Broker::resolve_for_daemon` + `CredentialResolver`
 resolve-and-cache, `credential.resolved` kind 40, the `sk-ant-oat*` enroll/rotate refusal,
-`--credential` flag) are committed; 5.3 (Anthropic + OpenAI-compatible adapters), 5.4 (recipe
-credential-handle wiring), and 5.5 (recipes/live validation/close, `0.5.0`) remain.
+`--credential` flag), and 5.3 (the two hosted adapters) are committed; 5.4 (recipe
+credential-handle wiring) and 5.5 (recipes/live validation/close, `0.5.0`) remain.
+**5.3:** `AnthropicAdapter` (paginated `/v1/models`, `x-api-key`+`anthropic-version`) +
+`OpenAiCompatibleAdapter` (OpenRouter first instance: `/models`, `Bearer`, opportunistic
+`context_length`/`pricing`→cost-vector/`modality` enrichment) on the phase-2 `BackendAdapter`
+trait; the probe gained `Option<&Secret>`; `DiscoveredPool` gained a `cost_vector`;
+`AdapterError::Unauthorized` (401). The reconcile resolves the backend's credential through the
+5.2 resolver, applies `model_filter` (prefix, before upsert; adapter stays filter-unaware), and
+runs the 401 → invalidate → re-resolve → retry-once orchestration (credential failure IS probe
+failure: `Unreachable` + fresh stamp, never an abort). **Grounding-forced revision (approved):**
+the live `/v1/models` returns per-model `max_input_tokens` + a `capabilities` tree (the design
+notes assumed neither), so `AnthropicAdapter` populates `context_window` from `max_input_tokens`
+and Vision from `capabilities.image_input.supported`. No proto/wire/audit-kind change (kinds stay
+40). Live-captured fixtures committed under `tests/fixtures/{anthropic,openrouter}-2026-06-10/`.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,

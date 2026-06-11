@@ -20,14 +20,21 @@
 
 #![deny(missing_docs)]
 
+pub mod anthropic;
 pub mod mlx;
+pub mod openai_compatible;
 pub mod reconcile;
 
+pub use anthropic::AnthropicAdapter;
 pub use mlx::MlxAdapter;
+pub use openai_compatible::OpenAiCompatibleAdapter;
 pub use reconcile::{ReconcileReport, reconcile_pools};
 
 use async_trait::async_trait;
-use proxenos_pools::{Acceleration, BackendKind, ModelFacts, Residency, ThroughputSample};
+use proxenos_credentials::Secret;
+use proxenos_pools::{
+    Acceleration, BackendKind, CostVector, ModelFacts, Residency, ThroughputSample,
+};
 
 /// What a probe observed about a backend and the models it serves. The reconcile
 /// routine applies this to the registry; the adapter itself is registry-unaware
@@ -73,6 +80,11 @@ pub struct DiscoveredPool {
     pub residency: Residency,
     /// Effective throughput, only if read from a prior benchmark; else `None`.
     pub effective_throughput: Option<ThroughputSample>,
+    /// The cost vector for this pool. Local backends (oMLX) report zeros; hosted
+    /// adapters supply probe-derived pricing where the provider offers it
+    /// (OpenRouter) and zeros where it does not (Anthropic). The reconcile lifts
+    /// it onto the [`proxenos_pools::ProbedPool`] verbatim (v1.0/phase-5).
+    pub cost_vector: CostVector,
 }
 
 /// An adapter that probes one kind of backend.
@@ -89,15 +101,20 @@ pub trait BackendAdapter: Send + Sync {
     ///
     /// A backend that is simply down yields `Ok(ProbeResult { reachable: false,
     /// .. })`, not an `Err`. An `Err` signals a fault the caller should log and
-    /// treat as unreachable: a response the adapter cannot parse, or a
-    /// misconfigured endpoint.
+    /// treat as unreachable: a response the adapter cannot parse, a
+    /// misconfigured endpoint, or — for hosted backends — a rejected credential
+    /// ([`AdapterError::Unauthorized`], which the reconcile uses to drive a
+    /// single credential re-resolution + retry).
     ///
-    /// The credential slot is reserved for v1.0/phase-5 (hosted providers); v1
-    /// oMLX is keyless on loopback.
+    /// `credential` carries the plaintext the daemon-internal
+    /// [`crate::reconcile`] resolver read for the backend (v1.0/phase-5 hosted
+    /// providers). It is `None` for keyless backends (v1 oMLX on loopback); the
+    /// adapter owns the auth-header shape (`x-api-key` vs `Authorization: Bearer`)
+    /// and borrows the secret only for the duration of the call.
     async fn probe(
         &self,
         endpoint_url: &str,
-        // creds: reserved for v1.0/phase-5
+        credential: Option<&Secret>,
     ) -> Result<ProbeResult, AdapterError>;
 }
 
@@ -127,5 +144,15 @@ pub enum AdapterError {
         endpoint: String,
         /// The parse-error detail.
         detail: String,
+    },
+    /// The backend rejected the credential (HTTP 401, v1.0/phase-5 hosted
+    /// providers). The reconcile drives a single resolver invalidate +
+    /// re-resolve + retry off this variant before recording the backend
+    /// Unreachable. Carries only the endpoint — NEVER the secret (plaintext
+    /// rule).
+    #[error("authentication rejected (HTTP 401) by {endpoint}")]
+    Unauthorized {
+        /// The endpoint that returned the 401.
+        endpoint: String,
     },
 }

@@ -17,10 +17,12 @@ use anyhow::Context;
 use clap::Parser;
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
-use proxenos_backends::{BackendAdapter, MlxAdapter, reconcile_pools};
+use proxenos_backends::{
+    AnthropicAdapter, BackendAdapter, MlxAdapter, OpenAiCompatibleAdapter, reconcile_pools,
+};
 use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
-use proxenos_credentials::{Broker, BrokerImpl};
+use proxenos_credentials::{Broker, BrokerImpl, CredentialResolver};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
@@ -416,7 +418,9 @@ async fn main() -> anyhow::Result<()> {
         identity,
         audit,
         capabilities,
-        broker,
+        // Cloned (Arc) so the daemon-internal credential resolver for the pool
+        // probe (v1.0/phase-5) can share the same broker.
+        broker.clone(),
         sandbox_registry,
         Some(pool_registry.clone()),
         Some(recipe_registry),
@@ -484,11 +488,19 @@ async fn main() -> anyhow::Result<()> {
         let registry = pool_registry.clone();
         let shutdown = shutdown.clone();
         let interval = Duration::from_secs(args.pool_probe_interval_secs.max(1));
-        // The only backend kind with a v1 adapter is oMLX; dispatch is by kind,
-        // so a slice keeps room for vLLM/Lemonade adapters without a HashMap.
-        let adapters: Vec<Box<dyn BackendAdapter>> = vec![Box::new(
-            MlxAdapter::new().context("init oMLX backend adapter")?,
-        )];
+        // Dispatch is by kind, so a slice keeps room for further adapters without
+        // a HashMap: oMLX (local), plus the v1.0/phase-5 hosted adapters
+        // (Anthropic + the OpenAI-compatible catch-all, e.g. OpenRouter).
+        let adapters: Vec<Box<dyn BackendAdapter>> = vec![
+            Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
+            Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
+            Box::new(
+                OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,
+            ),
+        ];
+        // The daemon-internal credential resolver (v1.0/phase-5): hosted probes
+        // resolve their key through this resolve-and-cache layer over the broker.
+        let resolver = CredentialResolver::new(broker.clone());
         tasks.spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             // Don't burst missed ticks after a slow pass — wait `interval`
@@ -499,7 +511,7 @@ async fn main() -> anyhow::Result<()> {
                     biased;
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
-                        match reconcile_pools(&registry, &adapters).await {
+                        match reconcile_pools(&registry, &adapters, &resolver).await {
                             Ok(r) => tracing::debug!(
                                 backends = r.backends_probed,
                                 reachable = r.backends_reachable,
