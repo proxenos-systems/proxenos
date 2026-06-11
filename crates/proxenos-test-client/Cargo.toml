@@ -23,4 +23,5 @@ proxenos-proto.workspace = true
 proxenos-recipes.workspace = true
 proxenos-store.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+uuid.workspace = true
 zeroize.workspace = true

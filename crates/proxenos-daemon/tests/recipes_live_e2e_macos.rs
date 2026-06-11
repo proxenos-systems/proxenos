@@ -13,7 +13,7 @@
 //!
 //! The no-internet variant's `node --version` setup doubles as the in-VM
 //! proof of the 4.4 Node guest payload. The opt-in real-internet test
-//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code` recipe,
+//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code-local` recipe,
 //! running its real `npm install -g @anthropic-ai/claude-code` through the
 //! egress proxy and then `claude --version` in-guest.
 //!
@@ -66,6 +66,27 @@ async fn live_macos_recipe_launch_seeded_claude_code_install() -> Result<()> {
         "live_macos_recipe_launch_seeded_claude_code_install",
     )
     .await
+}
+
+/// The v1.0/phase-5 FLAGSHIP live validation (milestone 5.5, AVF half): the
+/// documented `claude-code-api` recipe registered programmatically (a real
+/// enrolled Anthropic key behind a launch-issued handle), `claude -p`
+/// against `api.anthropic.com` through the CONNECT egress with the brokered
+/// key, plus the 5.4 in-guest exact-value env assertion and the
+/// sandbox-attributed `handle.used`. Gated on
+/// `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`
+/// (haiku-pinned; a fraction of a cent per run). The drive is
+/// backend-neutral (`common::drive_live_claude_code_api_flagship`); the
+/// Linux twin is in `recipes_live_e2e.rs`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_recipe_launch_claude_code_api_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_macos_recipe_launch_claude_code_api_flagship";
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_api_flagship("native_macos_vm", test_name).await
 }
 
 /// The 4.7 "Claude Code against a live oMLX" validation (the phase's
@@ -123,38 +144,16 @@ async fn live_macos_recipe_launch_claude_code_against_omlx() -> Result<()> {
     // the GUEST's 127.0.0.1 (live-proven: claude attempted no egress at
     // all). The runbook's fix is a hostname that resolves to 127.0.0.1 on
     // the HOST, where the daemon-side proxy dials — e.g.
-    // `http://127-0-0-1.nip.io:8000`. The matching policy destination is
-    // derived from the override.
-    let mut recipe = proxenos_recipes::claude_code_recipe();
-    recipe.name = "claude-code-omlx-live".into();
-    recipe.endpoint_config.model_override = Some(model.clone());
-    if let Ok(base) = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL") {
-        let hostport = base
-            .strip_prefix("http://")
-            .or_else(|| base.strip_prefix("https://"))
-            .unwrap_or(&base);
-        let (host, port) = hostport
-            .rsplit_once(':')
-            .map(|(h, p)| (h.to_string(), p.parse::<u16>().expect("port in base url")))
-            .expect("PROXENOS_LIVE_OMLX_BASE_URL must be http://host:port");
-        recipe.endpoint_config.base_url = base.clone();
-        let mut dests = recipe.network_policy.allowed_destinations.clone();
-        dests.push(
-            proxenos_capabilities::AllowedDestination::new(
-                proxenos_capabilities::DnsHostPattern::parse(&host).expect("valid host"),
-                vec![port],
-                vec![proxenos_capabilities::Protocol::Https],
-            )
-            .expect("valid destination"),
-        );
-        recipe.network_policy = proxenos_capabilities::NetworkPolicy::new(
-            dests,
-            recipe.network_policy.allow_http,
-            recipe.network_policy.mitm_enabled,
-            recipe.network_policy.bandwidth_cap_bps,
-        )
-        .expect("valid policy");
-    }
+    // `http://127-0-0-1.nip.io:8000`. `claude_code_variant` derives the
+    // matching policy destination from the override.
+    let base = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL").ok();
+    let recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-omlx-live",
+        base.as_deref(),
+        Some(&model),
+        None,
+    )
+    .expect("the oMLX live variant must build");
     let recipe_id = recipe_register(
         &mut d,
         &cap,

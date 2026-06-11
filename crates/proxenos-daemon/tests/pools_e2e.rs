@@ -24,6 +24,10 @@ use proxenos_pools::{
 use proxenos_proto::ipc as proto;
 use proxenos_proto::pools as pools_proto;
 
+/// A fixed credential id for the register round-trip (v1.0/phase-5: the field
+/// is registry data only — nothing dereferences it until the 5.2 resolver).
+const CREDENTIAL_ID: &str = "00000000-0000-4000-8000-00000000c0fe";
+
 // The proto carries no node (the handler stamps kernel.node), so the `node`
 // here is dropped by `backend_config_to_proto` — whatever we pass is irrelevant.
 fn backend_config(endpoint: &str) -> pools_proto::BackendConfigProto {
@@ -39,6 +43,10 @@ fn backend_config(endpoint: &str) -> pools_proto::BackendConfigProto {
         sovereignty_default: SovereigntyClass::Local,
         trust_class_isolation: TrustClassIsolation::Shared,
         backend_management: BackendManagement::External,
+        credential: Some(proxenos_types::CredentialId(
+            uuid::Uuid::parse_str(CREDENTIAL_ID).unwrap(),
+        )),
+        model_filter: vec!["gpt-oss-".to_string()],
     })
 }
 
@@ -230,6 +238,13 @@ async fn pool_management_through_ipc() -> Result<()> {
         backend.node
     );
     anyhow::ensure!(backend.endpoint_url == "http://127.0.0.1:8080/v1");
+    // The v1.0/phase-5 fields round-trip the register -> store -> get path.
+    anyhow::ensure!(
+        backend.credential == CREDENTIAL_ID,
+        "credential should round-trip, got `{}`",
+        backend.credential
+    );
+    anyhow::ensure!(backend.model_filter == ["gpt-oss-"]);
 
     // list_backends returns it.
     let listed = {

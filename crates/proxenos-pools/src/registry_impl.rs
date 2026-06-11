@@ -169,6 +169,8 @@ impl PoolRegistry for SqlitePoolRegistry {
             reachability: Reachability::Unreachable,
             last_probed_at: None,
             backend_version: None,
+            credential: config.credential,
+            model_filter: config.model_filter,
         };
         self.store.insert_backend(&backend).await?;
         let payload = audit_proto::BackendRegisteredPayload {

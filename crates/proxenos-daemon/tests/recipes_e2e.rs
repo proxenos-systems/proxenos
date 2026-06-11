@@ -334,8 +334,8 @@ async fn seeded_claude_code_recipe_is_present_and_removal_survives_restart() -> 
     let claude = seeded
         .recipes
         .iter()
-        .find(|r| r.name == "claude-code")
-        .ok_or_else(|| anyhow!("the daemon should seed the claude-code default recipe"))?;
+        .find(|r| r.name == "claude-code-local")
+        .ok_or_else(|| anyhow!("the daemon should seed the claude-code-local default recipe"))?;
     anyhow::ensure!(claude.enabled, "the seeded recipe should be enabled");
     let claude_id = claude.id.clone();
 

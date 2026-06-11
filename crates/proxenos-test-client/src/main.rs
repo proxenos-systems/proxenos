@@ -1083,7 +1083,13 @@ async fn backend_dispatch(
             sovereignty,
             isolation,
             management,
+            model_filter,
+            credential,
         } => {
+            let credential_id = match credential {
+                Some(label_or_id) => Some(resolve_credential_flag(conn, label_or_id).await?),
+                None => None,
+            };
             let config = build_backend_config(
                 *kind,
                 *paging_policy,
@@ -1096,6 +1102,8 @@ async fn backend_dispatch(
                 *sovereignty,
                 *isolation,
                 *management,
+                model_filter.clone(),
+                credential_id,
             )?;
             backend_register(conn, config).await
         }
@@ -1139,6 +1147,8 @@ fn build_backend_config(
     sovereignty: cli::SovereigntyArg,
     isolation: cli::IsolationArg,
     management: cli::ManagementArg,
+    model_filter: Vec<String>,
+    credential_id: Option<String>,
 ) -> anyhow::Result<poolproto::BackendConfigProto> {
     use poolproto::concurrency_profile_proto::Profile;
     let profile = match concurrency_profile {
@@ -1178,7 +1188,54 @@ fn build_backend_config(
         sovereignty_default: sovereignty_to_i32(sovereignty),
         trust_class_isolation: isolation_to_i32(isolation),
         backend_management: management_to_i32(management),
+        credential: credential_id.unwrap_or_default(),
+        model_filter,
     })
+}
+
+/// Resolve the `--credential` flag for `backend register`: a raw
+/// CredentialId UUID passes through; anything else is treated as a
+/// label and resolved client-side via the list RPC. Labels are unique
+/// only per (owner, provider), so an ambiguous label errors listing
+/// the matching (id, provider) pairs.
+async fn resolve_credential_flag(
+    conn: &mut Connection,
+    label_or_id: &str,
+) -> anyhow::Result<String> {
+    if uuid::Uuid::parse_str(label_or_id).is_ok() {
+        return Ok(label_or_id.to_string());
+    }
+    let frame = proto::ClientFrame {
+        request_id: 38,
+        body: Some(proto::client_frame::Body::ListCredentials(
+            proto::ListCredentialsRequest {},
+        )),
+    };
+    conn.send(&frame).await.context("send ListCredentials")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "ListCredentials").await?;
+    let creds = match resp.body {
+        Some(proto::server_frame::Body::ListCredentials(r)) => r.credentials,
+        Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
+        other => {
+            return Err(anyhow!("unexpected response to ListCredentials: {other:?}"));
+        }
+    };
+    let matches: Vec<_> = creds.iter().filter(|c| c.label == label_or_id).collect();
+    match matches.as_slice() {
+        [] => Err(anyhow!(
+            "no credential labeled `{label_or_id}` — enroll one first (`credential enroll`) \
+             or pass a credential id"
+        )),
+        [one] => Ok(one.id.clone()),
+        many => Err(anyhow!(
+            "credential label `{label_or_id}` is ambiguous across providers: {}; \
+             pass the credential id instead",
+            many.iter()
+                .map(|c| format!("{} ({})", c.id, c.provider))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
 }
 
 async fn backend_register(
@@ -1462,6 +1519,7 @@ fn paging_policy_to_i32(p: cli::PagingPolicyArg) -> i32 {
         cli::PagingPolicyArg::Pinned => P::PagingPolicyPinned,
         cli::PagingPolicyArg::DemandPaged => P::PagingPolicyDemandPaged,
         cli::PagingPolicyArg::Fronted => P::PagingPolicyFronted,
+        cli::PagingPolicyArg::Hosted => P::PagingPolicyHosted,
     }) as i32
 }
 
@@ -1535,6 +1593,7 @@ fn paging_policy_str(i: i32) -> &'static str {
         P::PagingPolicyPinned => "pinned",
         P::PagingPolicyDemandPaged => "demand_paged",
         P::PagingPolicyFronted => "fronted",
+        P::PagingPolicyHosted => "hosted",
         P::PagingPolicyUnspecified => "unspecified",
     }
 }
@@ -1657,6 +1716,8 @@ fn backend_instance_to_json(b: &poolproto::BackendInstanceProto) -> Value {
         "reachability": reachability_str(b.reachability),
         "last_probed_at": opt_string(&b.last_probed_at),
         "backend_version": opt_string(&b.backend_version),
+        "credential": opt_string(&b.credential),
+        "model_filter": b.model_filter,
     })
 }
 
@@ -1773,7 +1834,21 @@ async fn recipe_manage_cap(conn: &mut Connection) -> anyhow::Result<String> {
 
 async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> anyhow::Result<Value> {
     match cmd {
-        cli::RecipeCommand::Register { name } => recipe_register(conn, name).await,
+        cli::RecipeCommand::Register {
+            name,
+            base_url,
+            model,
+            credential,
+        } => {
+            recipe_register(
+                conn,
+                name,
+                base_url.as_deref(),
+                model.as_deref(),
+                credential.as_deref(),
+            )
+            .await
+        }
         cli::RecipeCommand::Remove { recipe_id } => recipe_remove(conn, recipe_id).await,
         cli::RecipeCommand::List { include_disabled } => recipe_list(conn, *include_disabled).await,
         cli::RecipeCommand::Get { recipe_id } => recipe_get(conn, recipe_id).await,
@@ -1786,12 +1861,26 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
     }
 }
 
-async fn recipe_register(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
+async fn recipe_register(
+    conn: &mut Connection,
+    name: &str,
+    base_url: Option<&str>,
+    model: Option<&str>,
+    credential: Option<&str>,
+) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // The built-in Claude Code default descriptor, optionally renamed. The
-    // daemon ignores the descriptor's id and assigns a server-side one.
-    let mut recipe = proxenos_recipes::claude_code_recipe();
-    recipe.name = name.to_string();
+    // The built-in Claude Code descriptor as an operator variant (base-url
+    // override + derived egress destination, model pin, credential slot).
+    // The daemon ignores the descriptor's id and assigns a server-side one.
+    let credential_id = credential
+        .map(|c| {
+            c.parse::<uuid::Uuid>()
+                .map(proxenos_recipes::CredentialId)
+                .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
+        })
+        .transpose()?;
+    let recipe = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
+        .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
     let recipe = proxenos_recipes::codec::recipe_to_proto(&recipe);
     let frame = proto::ClientFrame {
         request_id: 80,
@@ -1997,6 +2086,18 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             })
             .collect::<Vec<_>>(),
         "endpoint": endpoint,
+        // Handle REFS only — a credential id + target env var; a recipe row
+        // (and so this dump) never holds key material.
+        "credential_handles": r
+            .credential_handles
+            .iter()
+            .map(|h| {
+                json!({
+                    "credential_id": h.credential_id,
+                    "env_name": h.env_name,
+                })
+            })
+            .collect::<Vec<_>>(),
         "network_policy": r.network_policy.as_ref().map(network_policy_json),
     })
 }
@@ -2082,6 +2183,7 @@ mod pool_discriminant_tests {
                 cli::PagingPolicyArg::Pinned => "pinned",
                 cli::PagingPolicyArg::DemandPaged => "demand_paged",
                 cli::PagingPolicyArg::Fronted => "fronted",
+                cli::PagingPolicyArg::Hosted => "hosted",
             };
             assert_eq!(paging_policy_str(paging_policy_to_i32(*v)), expected);
         }

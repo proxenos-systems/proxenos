@@ -96,9 +96,15 @@ The harness integration story, as built:
 
 Capability-gated via the **`RecipeManage`** grant (tag 24, the `PoolManage` precedent; one grant covers manage + launch in v1 — a `RecipeLaunch` split is deferred until delegated principals need launch-without-manage; the sketched `HarnessRun { recipe_patterns }` shape was not built). Full spec: [`docs/prds/v1.0/phase-4-harness-recipes.md`](phase-4-harness-recipes.md).
 
-### v1.0/phase-5 — Hosted-provider adapters
+### v1.0/phase-5 — Hosted-provider adapters — **SHIPPED `0.5.0`** ([PRD](phase-5-hosted-adapters.md) · [design notes](phase-5-design-notes.md) · [deep-dive](../../architecture/backends.md))
 
-Per-provider adapters for hosted LLM providers per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): `proxenos-adapter-anthropic`, `proxenos-adapter-openai`, plus the OpenAI-compatible-aggregator adapter that fronts Google/Cerebras/Groq/Together/OpenRouter. Each consumes credentials from the foundation/phase-3 broker via a new `LlmInference { providers, model_classes }` capability grant and the existing `CredentialUse { credential_ids, operations }` grant chain. Pool descriptors for hosted providers populated from provider-published model lists and cost data. Enables v1.0's "unified local + hosted routing" value proposition.
+Hosted providers as first-class backends, as built:
+
+1. **Two adapters in `proxenos-backends`** (as-built delta from the sketched per-provider crates): **`AnthropicAdapter`** (paginated `/v1/models`, `x-api-key` + `anthropic-version`) and **`OpenAiCompatibleAdapter`** (base shape + opportunistic enrichment; **OpenRouter** is the first registered instance — its `context_length`/`pricing`/`modality` fields become real cost vectors and facts), both on the phase-2 `BackendAdapter` trait. Google/Cerebras/Groq/Together front through the compatible adapter as operator-registered instances; OpenAI-direct/Google-native adapters are v1.x fast-follows (their `BackendKind` variants exist). Hosted pools are always `Resident` under the new `PagingPolicy::Hosted`; `BackendConfig.model_filter` (prefix semantics) tames the ~300-model catalogs at reconcile.
+2. **Credentials via the broker, not a new grant** (as-built delta: no `LlmInference` capability — that authority story belongs to phase-6/7 routing): `BackendConfig.credential` names an enrolled credential; the daemon-internal **`CredentialResolver`** (`Broker::resolve_for_daemon`, `Zeroizing` cache, per-resolution `credential.resolved` audit — kind 40, 401 → re-resolve → retry-once, credential-failure-is-probe-failure) authenticates probes. Harness keys ride recipe `credential_handles` → launch-issued session-bound handles → the foundation-4.9 spawn-time injection (zero new injection code).
+3. **The recipe arc + the flagship validation.** The seed renamed `claude-code-local`; `claude-code-api` documented + registered programmatically (`claude_code_variant`, `recipe register --base-url/--model/--credential`); subscription OAuth **excluded by policy** (`sk-ant-oat*` enrollment refusal; the `claude-code-subscription` mount-pattern runbook, interactive-only, normative). The flagship live e2e — in-sandbox Claude Code → `api.anthropic.com` with a brokered key through the CONNECT egress — **passed on both backends** (AVF + youki, 2026-06-11): the first fully working in-sandbox harness round-trip.
+
+Full spec + the recorded validation outcome: [`docs/prds/v1.0/phase-5-hosted-adapters.md`](phase-5-hosted-adapters.md).
 
 ### v1.0/phase-6 — Routing engine + policy
 

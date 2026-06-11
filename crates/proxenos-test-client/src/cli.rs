@@ -352,6 +352,16 @@ pub enum BackendCommand {
         /// Backend management. Default: external.
         #[arg(long, value_enum, default_value = "external")]
         management: ManagementArg,
+        /// Model-id prefix filter; repeatable. Empty = no filter
+        /// (v1.0/phase-5; applied by the reconcile, not the adapter).
+        #[arg(long = "model-filter")]
+        model_filter: Vec<String>,
+        /// Credential the probe authenticates with (v1.0/phase-5):
+        /// a credential label (resolved via the list RPC; labels are
+        /// unique per (owner, provider) — an ambiguous label errors)
+        /// or a raw CredentialId UUID. Omit for keyless backends.
+        #[arg(long)]
+        credential: Option<String>,
     },
     /// Remove a backend instance (cascades to its pools).
     Remove { backend_id: String },
@@ -414,12 +424,28 @@ pub enum PoolClassCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum RecipeCommand {
-    /// Register the built-in Claude Code default recipe (optionally renamed).
-    /// The daemon assigns a fresh server-side id and prints the descriptor.
+    /// Register the built-in Claude Code recipe, optionally as an operator
+    /// variant (the documented `claude-code-api` shape: a base-url override
+    /// derives the matching egress destination; `--credential` fills the
+    /// flavor's API-key slot with a launch-issued handle). The daemon assigns
+    /// a fresh server-side id and prints the descriptor.
     Register {
         /// Name to register the recipe under (must be unique among enabled).
-        #[arg(long, default_value = "claude-code")]
+        #[arg(long, default_value = "claude-code-local")]
         name: String,
+        /// Endpoint base-url override (`http(s)://host[:port]`, a host root
+        /// — no `/v1` suffix). Also allow-lists `host:port` in the recipe's
+        /// egress policy.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Model the harness should request (`endpoint_config.model_override`).
+        #[arg(long)]
+        model: Option<String>,
+        /// Credential id (from `credential enroll`) to issue a handle for at
+        /// launch, injected as the flavor's API-key env var. The recipe row
+        /// stores only this id — never key material.
+        #[arg(long)]
+        credential: Option<String>,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },
@@ -467,6 +493,7 @@ pub enum PagingPolicyArg {
     Pinned,
     DemandPaged,
     Fronted,
+    Hosted,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -817,6 +844,7 @@ mod tests {
                 sovereignty,
                 isolation,
                 management,
+                model_filter,
                 ..
             }) => {
                 assert!(matches!(kind, BackendKindArg::Mlx));
@@ -833,6 +861,74 @@ mod tests {
                 assert!(matches!(sovereignty, SovereigntyArg::Local));
                 assert!(matches!(isolation, IsolationArg::Shared));
                 assert!(matches!(management, ManagementArg::External));
+                assert!(model_filter.is_empty());
+            }
+            other => panic!("expected Backend Register, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn backend_register_credential_defaults_to_none() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "backend",
+            "register",
+            "--kind",
+            "mlx",
+            "--paging-policy",
+            "demand-paged",
+            "--endpoint",
+            "http://127.0.0.1:8080/v1",
+            "--concurrency-budget",
+            "4",
+            "--concurrency-profile",
+            "concurrent-ok",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Backend(BackendCommand::Register { credential, .. }) => {
+                assert_eq!(credential, None);
+            }
+            other => panic!("expected Backend Register, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_backend_register_repeatable_model_filter() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "backend",
+            "register",
+            "--kind",
+            "anthropic",
+            "--paging-policy",
+            "hosted",
+            "--endpoint",
+            "https://api.anthropic.com",
+            "--concurrency-budget",
+            "4",
+            "--concurrency-profile",
+            "concurrent-ok",
+            "--model-filter",
+            "claude-",
+            "--model-filter",
+            "gpt-",
+            "--credential",
+            "work",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Backend(BackendCommand::Register {
+                kind,
+                paging_policy,
+                model_filter,
+                credential,
+                ..
+            }) => {
+                assert!(matches!(kind, BackendKindArg::Anthropic));
+                assert!(matches!(paging_policy, PagingPolicyArg::Hosted));
+                assert_eq!(model_filter, ["claude-", "gpt-"]);
+                assert_eq!(credential.as_deref(), Some("work"));
             }
             other => panic!("expected Backend Register, got {other:?}"),
         }

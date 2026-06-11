@@ -10,6 +10,12 @@ repository.workspace = true
 # The registry types the adapter produces (BackendKind, ModelFacts, Residency,
 # …) — also re-exports the id newtypes, so no direct proxenos-types dep.
 proxenos-pools.workspace = true
+# v1.0/phase-5: the `Secret` the hosted-adapter probe authenticates with and the
+# `CredentialResolver` the reconcile resolves it through (daemon-internal,
+# resolve-and-cache). proxenos-credentials depends on none of pools/backends, so
+# this edge adds no cycle. Linked WITHOUT the `test-memory-backend` feature in
+# prod (only the dev-dependency below enables it).
+proxenos-credentials.workspace = true
 async-trait.workspace = true
 # v1.0/phase-2: the async JSON HTTP client for the oMLX probe (loopback-only in
 # v1). See the workspace dep comment for the rustls/default-features rationale.
@@ -35,6 +41,11 @@ serde_json = { workspace = true }
 proxenos-store = { workspace = true }
 proxenos-audit = { workspace = true }
 proxenos-types = { workspace = true }
+# v1.0/phase-5 (5.3): the hosted reconcile/401/credential-failure tests build a
+# real BrokerImpl over an in-process MemoryBackend (the `test-memory-backend`
+# feature) and enroll a credential through the capability engine.
+proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+proxenos-capabilities = { workspace = true }
 tokio = { workspace = true }
 tempfile = { workspace = true }
 sqlx = { workspace = true }

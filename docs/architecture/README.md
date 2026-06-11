@@ -13,7 +13,7 @@ normative specs).
 | [credentials.md]     | Credential broker, secret hygiene, handles, backends   | 3     |
 | [sandboxing.md]      | Sandbox backends, isolation, control channel, RPCs     | 4     |
 | [pool-registry.md]   | Backend instances, pools, residency/reachability axes, `PoolManage` | v1.0/1 |
-| [omlx-adapter.md]    | `BackendAdapter` trait, oMLX probe → registry mapping, reconcile loop | v1.0/2 |
+| [backends.md]        | `BackendAdapter` trait, the three adapters (oMLX/Anthropic/OpenAI-compatible), the credential resolver, reconcile loop | v1.0/2+5 |
 | [network-policy.md]  | Egress proxy, CONNECT-passthrough, allow-list enforcement, `network.*` audit | v1.0/3 |
 | [harness-recipes.md] | `HarnessRecipe`, `recipe_launch` pre-issuance, the seeded Claude Code default, `RecipeManage` | v1.0/4 |
 | [invariants.md]      | Consolidated normative "do-not-break" rules (all subsystems) | — |
@@ -40,7 +40,7 @@ Not subsystem deep-dives, but they reason at the architecture level:
 [credentials.md]: ./credentials.md
 [sandboxing.md]: ./sandboxing.md
 [pool-registry.md]: ./pool-registry.md
-[omlx-adapter.md]: ./omlx-adapter.md
+[backends.md]: ./backends.md
 [network-policy.md]: ./network-policy.md
 [harness-recipes.md]: ./harness-recipes.md
 [invariants.md]: ./invariants.md

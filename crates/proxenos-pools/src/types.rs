@@ -23,7 +23,7 @@
 //! `validate` (or let `encode_*` / `decode_*` do it).
 
 use crate::error::PoolError;
-use proxenos_types::{BackendInstanceId, NodeId, PoolId};
+use proxenos_types::{BackendInstanceId, CredentialId, NodeId, PoolId};
 
 // =============================================================================
 // Enums
@@ -41,6 +41,10 @@ pub enum PagingPolicy {
     /// Multiple engines behind one endpoint, load semantics between the other
     /// two (Lemonade).
     Fronted,
+    /// A hosted API provider keeps its whole catalog resident; nothing is
+    /// faulted in or evicted by anyone in this system (v1.0/phase-5). Pools
+    /// are always [`Residency::Resident`].
+    Hosted,
 }
 
 /// A model's current serving state on its pool. Advisory (Amendment 07 §3).
@@ -343,13 +347,22 @@ pub struct BackendInstance {
     pub last_probed_at: Option<String>,
     /// Backend software version. `None` = unknown.
     pub backend_version: Option<String>,
+    /// The credential the probe authenticates with (v1.0/phase-5). `None` =
+    /// keyless (local backends). Secret bytes never live here — the
+    /// daemon-internal resolver reads them through the broker at probe time.
+    pub credential: Option<CredentialId>,
+    /// Case-sensitive prefix filters against `model_variant_id` (v1.0/phase-5,
+    /// design-notes decision 4). Empty = no filter. Applied by the reconcile,
+    /// never by the adapter; a filtered-out model is unserved.
+    pub model_filter: Vec<String>,
 }
 
 impl BackendInstance {
     /// Reject values that can't describe a real backend: an empty
     /// `endpoint_url`, a `SerializesWithQueue` whose `depth` is 0 (use
-    /// `SerializesStrict` for no queue), plus the proto-round-trip guards (a
-    /// `Some(0)` `memory_ceiling_bytes`, `Some("")` optional strings).
+    /// `SerializesStrict` for no queue), a blank `model_filter` entry, plus
+    /// the proto-round-trip guards (a `Some(0)` `memory_ceiling_bytes`,
+    /// `Some("")` optional strings).
     pub fn validate(&self) -> Result<(), PoolError> {
         if self.endpoint_url.trim().is_empty() {
             return Err(PoolError::InvalidDescriptor("endpoint_url is empty"));
@@ -374,6 +387,11 @@ impl BackendInstance {
             self.backend_version.as_deref(),
             "backend_version Some(\"\"); use None",
         )?;
+        if self.model_filter.iter().any(|f| f.trim().is_empty()) {
+            return Err(PoolError::InvalidDescriptor(
+                "model_filter entry is empty; omit it for no filter",
+            ));
+        }
         Ok(())
     }
 }
@@ -584,6 +602,7 @@ pub fn paging_policy_str(p: PagingPolicy) -> &'static str {
         PagingPolicy::Pinned => "pinned",
         PagingPolicy::DemandPaged => "demand_paged",
         PagingPolicy::Fronted => "fronted",
+        PagingPolicy::Hosted => "hosted",
     }
 }
 
@@ -617,6 +636,8 @@ mod tests {
             reachability: Reachability::Reachable,
             last_probed_at: Some("2026-06-05T00:00:00Z".to_string()),
             backend_version: Some("0.1.0".to_string()),
+            credential: None,
+            model_filter: vec![],
         }
     }
 
@@ -673,6 +694,15 @@ mod tests {
         let mut b = valid_backend();
         b.endpoint_url = "   ".to_string();
         assert!(b.validate().is_err());
+    }
+
+    #[test]
+    fn backend_rejects_blank_model_filter_entry() {
+        let mut b = valid_backend();
+        b.model_filter = vec!["claude-".to_string(), "  ".to_string()];
+        assert!(b.validate().is_err());
+        b.model_filter = vec!["claude-".to_string()];
+        b.validate().unwrap();
     }
 
     #[test]

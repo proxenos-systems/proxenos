@@ -293,6 +293,110 @@ async fn enroll_duplicate_label_returns_typed_error() {
 }
 
 // =============================================================================
+// the subscription-token refusal (v1.0/phase-5 design-notes decision 2)
+// =============================================================================
+
+/// Drive `enroll` with the given secret bytes, returning the result.
+async fn enroll_secret(h: &Harness, label: &str, secret: &[u8]) -> Result<(), CredentialError> {
+    let pass = manage_pass(h).await;
+    h.broker
+        .enroll(
+            pass,
+            h.user,
+            "anthropic".to_string(),
+            CredentialKind::ApiKey,
+            label.to_string(),
+            vec![],
+            Secret::new(secret.to_vec()),
+            None,
+            h.session,
+        )
+        .await
+        .map(|_| ())
+}
+
+#[tokio::test]
+async fn enroll_refuses_subscription_oauth_tokens() {
+    let h = open_harness().await;
+
+    for secret in [
+        b"sk-ant-oat01-abcdef".as_slice(),
+        // Leading whitespace must not dodge the prefix check.
+        b"  sk-ant-oat01-abcdef".as_slice(),
+    ] {
+        let err = enroll_secret(&h, "sub", secret).await.unwrap_err();
+        match err {
+            CredentialError::InvalidInput(msg) => {
+                assert!(
+                    msg.contains("claude-code-subscription"),
+                    "the refusal must name the runbook pattern, got: {msg}"
+                );
+                assert!(msg.contains("sk-ant-oat"), "got: {msg}");
+            }
+            other => panic!("expected InvalidInput, got {other:?}"),
+        }
+    }
+
+    // The refusal happens before any write: no credential.enrolled.
+    let kinds = audit_kinds(&h.audit).await;
+    assert!(
+        !kinds.contains(&"credential.enrolled".to_string()),
+        "refused enroll must not write or audit, got {kinds:?}"
+    );
+}
+
+#[tokio::test]
+async fn enroll_accepts_anthropic_api_keys() {
+    // The load-bearing negative: real Anthropic API keys (sk-ant-api*)
+    // share the sk-ant- prefix and MUST pass — the refusal is scoped to
+    // the subscription OAuth prefix only.
+    let h = open_harness().await;
+    enroll_secret(&h, "api", b"sk-ant-api03-perfectly-fine")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn rotate_refuses_subscription_oauth_tokens() {
+    // The invariant is the broker never STORES a subscription token; an
+    // enroll-only check would let a rotate smuggle one in under an
+    // existing credential id.
+    let h = open_harness().await;
+    enroll_secret(&h, "to-rotate", b"sk-ant-api03-v1")
+        .await
+        .unwrap();
+    let cred = &h.broker.list_for_user(h.user).await.unwrap()[0];
+
+    let pass = manage_pass(&h).await;
+    let err = h
+        .broker
+        .rotate(
+            pass,
+            cred.id,
+            Secret::new(b"sk-ant-oat01-smuggled".to_vec()),
+            h.session,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, CredentialError::InvalidInput(_)),
+        "got {err:?}"
+    );
+
+    // A legitimate rotate still works afterwards.
+    let pass2 = manage_pass(&h).await;
+    h.broker
+        .rotate(
+            pass2,
+            cred.id,
+            Secret::new(b"sk-ant-api03-v2".to_vec()),
+            h.session,
+        )
+        .await
+        .unwrap();
+}
+
+// =============================================================================
 // rotate
 // =============================================================================
 

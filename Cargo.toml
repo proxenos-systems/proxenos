@@ -19,11 +19,12 @@ exclude = ["third_party/arcbox-vz"]
 # v1.0/phase-2 (oMLX backend adapter) close; 0.3.0 is v1.0/phase-3 close —
 # stamped at v1.0/4.5 when tag-60 (get_network_policy_for_recipe) resolved,
 # the early-shipped network-policy reconcile the convention anticipated;
-# 0.4.0 is v1.0/phase-4 (harness recipes) close.
+# 0.4.0 is v1.0/phase-4 (harness recipes) close; 0.5.0 is v1.0/phase-5
+# (hosted adapters) close.
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"

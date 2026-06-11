@@ -17,7 +17,8 @@
 
 use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
 use async_trait::async_trait;
-use proxenos_pools::{Acceleration, BackendKind, Modality, ModelFacts, Residency};
+use proxenos_credentials::Secret;
+use proxenos_pools::{Acceleration, BackendKind, CostVector, Modality, ModelFacts, Residency};
 use std::time::Duration;
 
 /// The per-probe HTTP timeout. Generous enough for a cold `/v1/models/status`
@@ -118,7 +119,12 @@ impl BackendAdapter for MlxAdapter {
         BackendKind::Mlx
     }
 
-    async fn probe(&self, endpoint_url: &str) -> Result<ProbeResult, AdapterError> {
+    async fn probe(
+        &self,
+        endpoint_url: &str,
+        // oMLX is keyless on loopback (v1); the credential slot is unused.
+        _credential: Option<&Secret>,
+    ) -> Result<ProbeResult, AdapterError> {
         let origin = Self::origin(endpoint_url)?;
         // /health is the liveness gate. A down backend is a clean
         // Ok(reachable: false) — NOT an Err — so the reconcile marks it
@@ -258,6 +264,13 @@ fn map_model(m: &ModelStatus) -> Option<DiscoveredPool> {
         // The probe NEVER benchmarks (a measurement would fault a model in and
         // evict the working set); throughput stays None until phase-6.
         effective_throughput: None,
+        // oMLX is a local backend — inference is free; the cost vector is zeros
+        // (hosted adapters in v1.0/phase-5 supply real pricing).
+        cost_vector: CostVector {
+            input_usd_per_mtok: 0.0,
+            output_usd_per_mtok: 0.0,
+            free_tier_quota_tok: None,
+        },
     })
 }
 

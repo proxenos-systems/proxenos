@@ -13,12 +13,18 @@
 #![allow(dead_code)]
 
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
+use proxenos_capabilities::{
+    CapabilityBinding, CapabilityCheckPass, CapabilityEngine, CapabilityEngineImpl,
+    CapabilityGrant, CheckContext,
+};
+use proxenos_credentials::backend::{MemoryBackend, StorageBackend};
+use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, CredentialResolver, Secret};
 use proxenos_pools::{
     BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId,
     PagingPolicy, SovereigntyClass, SqlitePoolRegistry, TrustClassIsolation,
 };
 use proxenos_store::Store;
-use proxenos_types::SessionId;
+use proxenos_types::{CredentialId, SessionId, UserId};
 use std::sync::Arc;
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -59,6 +65,139 @@ pub fn backend_config(node: &str, endpoint_url: &str) -> BackendConfig {
         sovereignty_default: SovereigntyClass::Local,
         trust_class_isolation: TrustClassIsolation::Shared,
         backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
+    }
+}
+
+/// A hosted-backend register config: `Hosted` paging, the given kind / endpoint
+/// / credential / model_filter, `HostedTrusted` sovereignty (v1.0/phase-5).
+pub fn hosted_backend_config(
+    node: &str,
+    kind: BackendKind,
+    endpoint_url: &str,
+    credential: Option<CredentialId>,
+    model_filter: Vec<String>,
+) -> BackendConfig {
+    BackendConfig {
+        node: NodeId::new(node).unwrap(),
+        kind,
+        paging_policy: PagingPolicy::Hosted,
+        endpoint_url: endpoint_url.to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 8,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::HostedTrusted,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential,
+        model_filter,
+    }
+}
+
+/// The daemon-internal credential machinery for the resolver-aware reconcile
+/// tests (v1.0/phase-5): a real `BrokerImpl` over an in-process `MemoryBackend`
+/// plus a [`CredentialResolver`] over it. Decoupled from the pool registry — the
+/// only link is the [`CredentialId`] string a backend stores. Keyless reconcile
+/// tests use `harness.resolver` without enrolling anything.
+pub struct CredHarness {
+    /// The resolver to hand `reconcile_pools`.
+    pub resolver: CredentialResolver,
+    /// The broker the resolver reads through (for revoke/rotate in tests).
+    pub broker: Arc<BrokerImpl>,
+    /// The capability engine (mints the `CredentialManage` pass for enroll).
+    pub engine: Arc<dyn CapabilityEngine>,
+    /// The owner the credentials are enrolled under.
+    pub user: UserId,
+    /// The session the enroll/revoke are attributed to.
+    pub session: SessionId,
+    _tmp: TempDir,
+    _store: Store,
+}
+
+/// Build a [`CredHarness`] (own tempdir store; nothing enrolled).
+pub async fn cred_harness() -> CredHarness {
+    let tmp = TempDir::new().unwrap();
+    let store = Store::open(tmp.path()).await.unwrap();
+    let pool = store.pool().clone();
+    let audit = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap()) as Arc<dyn AuditLog>;
+    let engine: Arc<dyn CapabilityEngine> =
+        Arc::new(CapabilityEngineImpl::new(pool.clone(), Arc::clone(&audit)));
+    let backend: Box<dyn StorageBackend> = Box::new(MemoryBackend::new());
+    let (user, session) = seed_session_for_user(&pool).await;
+    let broker = Arc::new(BrokerImpl::new(
+        pool.clone(),
+        backend,
+        Arc::clone(&engine),
+        Arc::clone(&audit),
+    ));
+    let resolver = CredentialResolver::new(broker.clone() as Arc<dyn Broker>);
+    CredHarness {
+        resolver,
+        broker,
+        engine,
+        user,
+        session,
+        _tmp: tmp,
+        _store: store,
+    }
+}
+
+impl CredHarness {
+    /// Enroll an `ApiKey` credential for `provider` (label unique per provider)
+    /// and return its id.
+    pub async fn enroll(&self, provider: &str, secret: &[u8]) -> CredentialId {
+        let pass = self.manage_pass().await;
+        self.broker
+            .enroll(
+                pass,
+                self.user,
+                provider.to_string(),
+                CredentialKind::ApiKey,
+                format!("probe-{provider}"),
+                vec![],
+                Secret::new(secret.to_vec()),
+                None,
+                self.session,
+            )
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// Revoke a credential (drives the credential-failure-isolation path).
+    pub async fn revoke(&self, id: CredentialId) {
+        let pass = self.manage_pass().await;
+        self.broker
+            .revoke(pass, id, "test".to_string(), self.session)
+            .await
+            .unwrap();
+    }
+
+    async fn manage_pass(&self) -> CapabilityCheckPass {
+        let cap = self
+            .engine
+            .issue(
+                CapabilityGrant::CredentialManage,
+                CapabilityBinding::Session(self.session),
+                self.user,
+                self.session,
+                None,
+                "test-cred-manage".to_string(),
+            )
+            .await
+            .unwrap();
+        let ctx = CheckContext {
+            calling_task: None,
+            calling_session: self.session,
+            calling_sandbox: None,
+            operation_summary: "hosted reconcile test".to_string(),
+        };
+        self.engine
+            .check(cap.id, &CapabilityGrant::CredentialManage, ctx)
+            .await
+            .unwrap()
     }
 }
 
@@ -78,6 +217,12 @@ pub async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
 /// id — `register_backend` attributes its `backend.registered` event to it, and
 /// `audit_entries.actor_session` has an FK to `sessions(id)`.
 async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
+    seed_session_for_user(pool).await.1
+}
+
+/// The shared seed: a FK-valid `(user, auth_method, session)` chain. Returns
+/// both ids.
+async fn seed_session_for_user(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
     let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
         .format(&Rfc3339)
@@ -121,5 +266,5 @@ async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
     .execute(pool)
     .await
     .unwrap();
-    SessionId(session_id)
+    (UserId(user_id), SessionId(session_id))
 }

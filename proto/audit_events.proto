@@ -139,6 +139,24 @@ message HandleUseDeniedPayload {
   string calling_task = 4;
 }
 
+// AUDITED: kind = "credential.resolved"
+// Emitted by the daemon-internal resolution path (v1.0/phase-5,
+// Broker::resolve_for_daemon) each time credential plaintext LEAVES THE
+// STORE for a daemon-side consumer — per resolution, not per probe: the
+// resolver's cache means hits read daemon memory and are deliberately
+// silent, so the chain records actual store egress without a
+// probe-interval drumbeat. Kernel-attributed (no session — the daemon
+// acts as itself on operator-bound configuration); actor_user carries
+// the credential's owner. `consumer` is an append-only discriminant set
+// (CREDENTIAL_RESOLVE_CONSUMERS in proxenos-audit, starts
+// 'backend_probe'); `context` is consumer-specific (backend_probe: the
+// BackendInstanceId), empty when none.
+message CredentialResolvedPayload {
+  string credential_id = 1;
+  string consumer = 2;
+  string context = 3;
+}
+
 // =============================================================================
 // Phase 4: sandbox lifecycle events (milestone 4.4).
 //
@@ -308,7 +326,7 @@ message BackendRegisteredPayload {
   string backend_id = 1;
   string node_id = 2;
   string backend_kind = 3;               // 'mlx'|'lemonade'|'vllm'|'openai_compatible'|'anthropic'|'openai'|'google'
-  string paging_policy = 4;              // 'pinned'|'demand_paged'|'fronted'
+  string paging_policy = 4;              // 'pinned'|'demand_paged'|'fronted'|'hosted'
 }
 
 // AUDITED: kind = "backend.removed"

@@ -29,7 +29,7 @@ pub mod registry_impl;
 mod store;
 pub mod types;
 
-pub use defaults::claude_code_recipe;
+pub use defaults::{claude_code_recipe, claude_code_variant};
 pub use error::RecipeError;
 pub use launch::{KEYLESS_LOCAL_API_KEY, LaunchParams, ResolvedLaunch, resolve_launch};
 pub use registry::RecipeRegistry;
@@ -38,5 +38,6 @@ pub use types::{
     ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
     RecipeEnvEntry, RecipeMount,
 };
-// Re-export the id newtype so downstream crates import it from one place.
-pub use proxenos_types::RecipeId;
+// Re-export the id newtypes the public API takes so downstream crates
+// import them from one place.
+pub use proxenos_types::{CredentialId, RecipeId};

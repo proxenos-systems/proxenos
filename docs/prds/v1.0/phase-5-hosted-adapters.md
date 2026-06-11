@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-5 — Hosted adapters
 
-> **Status:** Draft, ready for implementation
+> **Status:** **SHIPPED `0.5.0`** (milestones 5.1–5.5). As-built deep-dive: [`docs/architecture/backends.md`](../../architecture/backends.md) (the trait, all three adapters, the resolver, the plaintext rules; generalized from `omlx-adapter.md`) + the recipe runbooks in [`docs/architecture/harness-recipes.md`](../../architecture/harness-recipes.md); empirical foundation: [`phase-5-design-notes.md`](phase-5-design-notes.md). The flagship validation outcome is recorded in §"5.5 — Recipes, live validation, close" below; integration deviations live in the commit bodies (the 5.3 grounding-forced revision is also summarized in CLAUDE.md).
 > **Priority:** v1.0 — the second producer family for the pool registry, the credential broker's return to the critical path, and the unlock for phase-6 (routing formally depends on 1, 2, 4, 5). Phase-5 close bumps the workspace to **`0.5.0`**.
 > **Executor plan (three sessions, two configurations; switching is an expense):**
 > - **Session A = 5.1 + 5.2** — Claude Fable 5, **xhigh**; escalate the 5.2 design/plan-approval turn to **max** (credential-plaintext handling + audit semantics — the 2.2/4.3 precedent class).
@@ -55,13 +55,13 @@ Anthropic's consumer-terms clarification (Feb 19, 2026) and enforcement (Jan 9 /
 
 ## Architecture
 
-### 5.1 — Groundwork (types/proto)
+### 5.1 — Groundwork (types/proto) — **SHIPPED 2026-06-10** (`1569ffe`)
 
 - `PagingPolicy::Hosted` + `PAGING_POLICY_HOSTED = 4` + `paging_policy_str` arm `"hosted"` (append-only discriminant) + the Amendment 07 variant note. **Explicit-arm discipline**: fix every compile error the new variant raises with an explicit arm, never a widened wildcard; run the `_ =>` audit over `PagingPolicy` matches after the build is green (the `Attenuable`-class trap generalizes).
 - `BackendConfig.credential: Option<CredentialId>`, `BackendConfig.model_filter: Vec<String>`; mirrored on `BackendInstance` (blob); proto fields (append-only tags) on `BackendConfigProto`/`BackendInstanceProto` and the register RPC; codec arms; validation (filter entries non-empty after trim; credential id parseable).
 - The `None`-boundary verification test (design-notes decision 5): hosted-shape register → reachable probe with `None` version/ceiling → preserved `None`; the watch-item language is confirmed, not amended.
 
-### 5.2 — The credential resolver (the load-bearing design)
+### 5.2 — The credential resolver (the load-bearing design) — **SHIPPED 2026-06-10** (`f7db037`)
 
 Per design-notes decision 2. A daemon-side `CredentialResolver` owning a `Zeroizing` cache keyed by `CredentialId`:
 
@@ -72,7 +72,7 @@ Per design-notes decision 2. A daemon-side `CredentialResolver` owning a `Zeroiz
 - The `sk-ant-oat*` enrollment refusal lands here (broker-side, at enroll), error text naming the runbook section.
 - `consumer` discriminant set: append-only, starts `["backend_probe"]` (a tripwire test mirrors `POOL_REMOVAL_REASONS`).
 
-### 5.3 — The two adapters
+### 5.3 — The two adapters — **SHIPPED 2026-06-10** (`2983246`; the grounding-forced revision: live `/v1/models` returns `max_input_tokens` + a `capabilities` tree, so `context_window` and Vision are populated — the design notes assumed neither)
 
 Both implement the phase-2 `BackendAdapter` trait; the probe signature gains the credential parameter the phase-2 comment reserved (`probe(&self, endpoint_url, credential: Option<&Secret>)` or equivalent — adapters own header shape).
 
@@ -81,17 +81,19 @@ Both implement the phase-2 `BackendAdapter` trait; the probe signature gains the
 - **Fixture capture procedure** (the phase-2 pattern, baked in): one authenticated capture each against the live Anthropic API and OpenRouter — `models` first page + a continuation page (Anthropic), the full OpenRouter list (it is the enrichment fixture and the scale fixture) — committed under `tests/fixtures/{anthropic,openrouter}-<date>/`, keys redacted, with the capture commands in the fixture README. Unit tests: mappings, enrichment-present/absent, pagination stitching, modality fallback, free-model zero-cost.
 - The reconcile applies `model_filter` (prefix, design-notes decision 4) to `result.pools` **before** upsert — the adapter stays filter-unaware; a wiremock test pins filtered ⇒ unserved removal on narrowing.
 
-### 5.4 — Recipe credential-handle wiring
+### 5.4 — Recipe credential-handle wiring — **SHIPPED 2026-06-10** (`9b825c8`)
 
-Remove the `RecipeError::Unsupported` rejection. For each `CredentialHandleRef { credential_id, operation, env_name }`, `resolve_launch`: issues a handle through the broker's issuance path (session/task-bound like the pre-issued capabilities; `handle.issued` audits), and appends `EnvEntry { name: env_name, value: EnvValue::Credential { handle_id, operation } }` to the spec env (endpoint-injected vars still win on collision — validate against duplicate names at launch). Create and the supervisor do the rest — **zero new injection code**. Launch-time failures (credential not found / not owned) are clear errors naming the enroll step. Tests: resolution emits the right spec entries; a live-suite case asserts the in-guest env var by exact value (the 4.9 sha256 pattern), `handle.used` fires with the sandbox attribution.
+Remove the `RecipeError::Unsupported` rejection. Issuance is **kernel-side** (the pure `resolve_launch` stays I/O-free): the pure half frees the credential slot, and `recipe_launch` issues the handles — mirroring its `NetworkPolicy` pre-issuance. For each `CredentialHandleRef { credential_id, operation, env_name }`, `recipe_launch` mints a minimal `CredentialUse` cap (the named credential + operation), checks it for the pass `issue_handle` requires, issues a **session-bound** handle (`handle.issued` audits; the supervisor's per-sandbox use tolerates the task-scoped call), and appends `EnvEntry { name: env_name, value: EnvValue::Credential { handle_id, operation } }` to the spec env. **Env precedence per name:** the flavor's API-key var is the *credential slot* — a `credential_handles` entry replaces the keyless placeholder (and any colliding `extra_env` literal) as its sole source; `*_BASE_URL`/`*_MODEL` remain endpoint-controlled, and a credential entry targeting them is a launch error; duplicate `env_name`s within `credential_handles` are a launch error; `extra_env` never overrides either class (a literal cannot carry a key past the placeholder — by design). Create and the supervisor do the rest — **zero new injection code**. Launch-time failures (credential not found / not owned) are clear errors naming the enroll step (`RecipeLaunchError::Credential`). Tests: resolution frees the slot (four-corner precedence) + the kernel integration test pins issuance + injection + `handle.issued`; the in-guest exact-value env assertion (the 4.9 sha256 pattern, `handle.used` with the sandbox attribution) rides the **5.5** `claude-code-api` live run (it *is* the credential-handle recipe).
 
-### 5.5 — Recipes, live validation, close
+### 5.5 — Recipes, live validation, close — **SHIPPED 2026-06-10** (`7519765`; the `0.5.0` close commit carries the youki half of the validation)
 
 - Seed rename → `claude-code-local` (seed-name change only; note for long-lived dev DBs: old row is CLI-removable).
 - `claude-code-api`: the runbook one-liner (enroll → label→id → `recipe register` with the handle-ref flags) and the live e2e registering it programmatically. The live test: launch → in-guest `claude -p` round-trip against `api.anthropic.com` through the CONNECT egress with the brokered key — manual/ignored (`PROXENOS_LIVE_INTERNET_TESTS` + a real key), the 4.7 pattern.
 - `claude-code-subscription` runbook section: the mount pattern (config-dir mount + OAuth/refresh hosts in the allow-list, no `credential_handles`), the policy basis with dates, the **interactive-only / never-strategos** rule stated as normative.
 - Wiremock reconcile e2e: a hosted backend end-to-end (register with credential → resolver → adapter → pools with enrichment → filter behavior → 401 path → credential-failure isolation).
 - Docs: generalize `omlx-adapter.md` → `docs/architecture/backends.md` (the trait, all three adapters, the resolver, the plaintext rules) or a sibling `hosted-adapters.md` — executor's call, note which; invariants below; CLAUDE.md snapshot; **`0.5.0`** + ledger + the PRD as-built pass (the 4.7-close precedent: outcome recorded in-body, not just a SHIPPED stamp).
+
+**Outcome (recorded at close): the flagship live validation PASSED on BOTH backends** — `drive_live_claude_code_api_flagship` (enroll a real Anthropic key → register `claude-code-api` programmatically → launch with the real `npm install -g @anthropic-ai/claude-code` through the CONNECT egress → the 5.4 in-guest exact-value `$ANTHROPIC_API_KEY` sha256 assertion → a real `claude -p` against `api.anthropic.com` with the brokered key → sandbox-attributed `handle.used` + `recipe.launched` + chain verify). **macOS AVF: 2026-06-11 UTC, 22.2s wall** — claude replied `proxenos` via an allowed CONNECT to `api.anthropic.com:443`. **Linux youki (x86_64, rootless): 2026-06-11 UTC, ~13s wall** — the same three assertion lines (`npm install … OK`, in-guest key sha256 match, `claude replied: proxenos`); the suite's other two live tests re-verified the `claude-code-local` rename on the Linux backend (3/3 in 29.76s). The first fully working in-sandbox harness round-trip shipped validated; the acceptance-8 "failure is a finding" clause was not needed. Docs choice: `backends.md` (one file for the trait + all three adapters — chosen over a sibling `hosted-adapters.md`).
 
 ## Normative invariants (what reviewers must protect)
 
@@ -120,7 +122,7 @@ Remove the `RecipeError::Unsupported` rejection. For each `CredentialHandleRef {
 5. Both adapters fixture-tested per the capture procedure; Anthropic pagination stitched; OpenRouter enrichment → real cost vectors; filter applied at reconcile with the narrowing-removes-pools test.
 6. Recipe handle wiring live-proven (in-guest exact-value assertion; `handle.used` attributed); the `Unsupported` rejection gone.
 7. The recipe arc landed: `claude-code-local` rename; `claude-code-api` runbook + e2e-registered; the subscription runbook section with dates and the interactive-only rule.
-8. The flagship live validation run and recorded (pass expected; any failure is a finding, not a phase-blocker — the machinery is what ships).
+8. The flagship live validation run and recorded (pass expected; any failure is a finding, not a phase-blocker — the machinery is what ships). **As-built: PASS on both backends** — outcome recorded in §5.5 above; no finding to triage.
 9. Docs/invariants/CLAUDE.md updated; **`0.5.0`** at close with the as-built PRD pass.
 10. Standard gate green; no credential plaintext anywhere in the repo, fixtures, or CI logs.
 
