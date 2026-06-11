@@ -3943,6 +3943,9 @@ async fn handle_route_dry_run(
         // "" / 0 = unstated (the Option-sentinel house pattern).
         min_context: (req.min_context != 0).then_some(req.min_context),
         required_modality,
+        // The dry-run tool does not constrain by API flavor (v1.0/7.2 — the
+        // live endpoint sets it; an operator what-if routes across both shapes).
+        api_flavor: None,
         policy_override: routing_codec::proto_to_policy_preset_opt(req.policy_override),
         requestor: session_id,
         prefill_decode_ratio: None,
@@ -3999,7 +4002,9 @@ async fn handle_route_dry_run(
     // this is a read-only what-if, so it must still answer; the fail-closed-on-
     // audit posture is for credential plaintext, not decisions (the
     // require_session_grant denial-audit precedent).
-    let payload = routing_codec::route_decided_payload(&outcome, &req.target, scorer.id());
+    // Dry-run is session-based: no structural endpoint context (the calling
+    // session rides the AuditEvent envelope below).
+    let payload = routing_codec::route_decided_payload(&outcome, &req.target, scorer.id(), "");
     if let Err(e) = kernel
         .audit
         .append(proxenos_audit::build_event(

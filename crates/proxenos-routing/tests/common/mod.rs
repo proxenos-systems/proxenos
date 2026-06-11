@@ -245,6 +245,7 @@ pub fn request(target: &str) -> RouteRequest {
         allow_hosted: false,
         min_context: None,
         required_modality: None,
+        api_flavor: None,
         policy_override: None,
         requestor: sid(1),
         prefill_decode_ratio: None,

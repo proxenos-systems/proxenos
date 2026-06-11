@@ -491,16 +491,17 @@ async fn main() -> anyhow::Result<()> {
 
     let kernel = Arc::new(Kernel::new(
         identity,
-        audit,
+        // Cloned (like the registries below) so the variables stay live for the
+        // v1.0/7.x inference-endpoint host listener spawned further down — its
+        // dispatch path emits route.decided (audit) and feeds the router_state.
+        audit.clone(),
         capabilities,
         broker.clone(),
         sandbox_registry,
         Some(pool_registry.clone()),
         Some(recipe_registry),
-        // Cloned (like pool_registry above) so the variable stays live for the
-        // v1.0/7.1 inference-endpoint host listener spawned below.
         Some(route_alias_registry.clone()),
-        router_state,
+        router_state.clone(),
         backend_adapters.clone(),
         credential_resolver.clone(),
         default_route_preset,
@@ -601,12 +602,12 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
-    // v1.0/phase-7 (7.1): the opt-in inference-endpoint host listener — a second
+    // v1.0/phase-7: the opt-in inference-endpoint host listener — a second
     // background task (the pool-probe block above is the first). Off unless
     // PROXENOS_HTTP_LISTEN is set; loopback-only, validated HERE so a bad value
     // fails startup (the task's own guard is defense-in-depth, but a task error
     // only warns). Serves the same axum router the per-sandbox channel feeds in
-    // 7.4; the dispatch surfaces are 7.1 stubs.
+    // 7.4; 7.2 wired live non-streaming dispatch behind these surfaces.
     if let Some(listen) = &args.http_listen {
         let addr: std::net::SocketAddr = listen.parse().with_context(|| {
             format!("parse PROXENOS_HTTP_LISTEN ({listen:?}) as an IP:port socket address")
@@ -617,9 +618,20 @@ async fn main() -> anyhow::Result<()> {
                  the inference endpoint never listens off-box in v1"
             );
         }
+        // The dispatch client: a short connect timeout so a dead backend fails
+        // over quickly, but no overall timeout (a long generation is normal).
+        let dispatch_http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .context("build the inference-dispatch HTTP client")?;
         let state = proxenos_endpoint::EndpointState::new(
             pool_registry.clone(),
             route_alias_registry.clone(),
+            router_state.clone(),
+            credential_resolver.clone(),
+            audit.clone(),
+            default_route_preset,
+            dispatch_http,
         );
         let shutdown = shutdown.clone();
         tasks.spawn(async move {

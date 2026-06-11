@@ -35,7 +35,7 @@ use crate::snapshot::RegistrySnapshot;
 use crate::state::RouterState;
 use crate::types::{
     AliasTarget, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, Resolution, ResolvedKind,
-    RouteCandidate, RouteDecision, RouteRequest, resolve,
+    RouteCandidate, RouteDecision, RouteRequest, flavor_admits_kind, resolve,
 };
 
 /// The terminal outcome of a routing decision. All three are *normal* results
@@ -156,10 +156,9 @@ pub fn decide(
     })
 }
 
-/// Run the four hard filters against one pool in order, returning the scorer
-/// input on a full pass or the first stage that eliminated it. The hosted gate
-/// is last so a hosted pool that otherwise matches reports
-/// [`FilterStage::HostedGate`].
+/// Run the hard filters against one pool in order, returning the scorer input on
+/// a full pass or the first stage that eliminated it. The hosted gate is last so
+/// a hosted pool that otherwise matches reports [`FilterStage::HostedGate`].
 fn evaluate_pool(
     pool: &Pool,
     backend: &BackendInstance,
@@ -188,7 +187,17 @@ fn evaluate_pool(
         }
     }
 
-    // Stage 2 — context-window fit. A stated requirement against unknown facts
+    // Stage 2 — API flavor (v1.0/7.2). When the request names a flavor (the live
+    // endpoint always does; the dry-run path does not), the pool's backend must
+    // speak it. Checked early — a target-matched pool on a wrong-flavor backend
+    // reports `Flavor`, not a later stage.
+    if let Some(flavor) = request.api_flavor {
+        if !flavor_admits_kind(flavor, backend.kind) {
+            return Err(FilterStage::Flavor);
+        }
+    }
+
+    // Stage 3 — context-window fit. A stated requirement against unknown facts
     // is a conservative miss; an unstated requirement always passes.
     if let Some(min) = request.min_context {
         match pool.model_facts.context_window {
@@ -197,14 +206,14 @@ fn evaluate_pool(
         }
     }
 
-    // Stage 3 — modality.
+    // Stage 4 — modality.
     if let Some(m) = request.required_modality {
         if !pool.model_facts.modality.contains(&m) {
             return Err(FilterStage::Modality);
         }
     }
 
-    // Stage 4 — the fail-closed hosted gate.
+    // Stage 5 — the fail-closed hosted gate.
     if backend.sovereignty_default != SovereigntyClass::Local && !allow_hosted {
         return Err(FilterStage::HostedGate);
     }

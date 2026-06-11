@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The non-streaming inference dispatch path (v1.0/7.2).
+//!
+//! Per request: lenient-parse `{model, stream}` → route through the phase-6
+//! engine (flavor-filtered) → emit `route.decided` → **rewrite `model`** (the
+//! only body mutation) → forward to the selected backend with the backend's
+//! bind-time credential (the client's key died at ingress) → pass the response
+//! through verbatim. Connection failures before the first byte fail over down the
+//! ranked chain; a response that has begun (any status) is returned as-is.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use axum::Extension;
+use axum::body::{Body, Bytes};
+use axum::extract::State;
+use axum::http::header;
+use axum::response::{IntoResponse, Response};
+use proxenos_credentials::ResolveConsumer;
+use proxenos_pools::{BackendInstance, BackendInstanceId, BackendKind, PoolFilter};
+use proxenos_routing::{
+    ApiFlavor, DefaultScorer, FilterStage, NoEligiblePool, RegistrySnapshot, RouteCandidate,
+    RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
+};
+use proxenos_types::SessionId;
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::attribution::Attribution;
+use crate::error::EndpointError;
+use crate::state::EndpointState;
+
+/// Anthropic's required API-version header value (mirrors the phase-5 adapter).
+const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+/// `POST /v1/messages` (Anthropic flavor).
+pub async fn messages(
+    State(state): State<EndpointState>,
+    Extension(attribution): Extension<Attribution>,
+    body: Bytes,
+) -> Response {
+    dispatch(state, attribution, ApiFlavor::Anthropic, body).await
+}
+
+/// `POST /v1/chat/completions` (OpenAI-compatible flavor).
+pub async fn chat_completions(
+    State(state): State<EndpointState>,
+    Extension(attribution): Extension<Attribution>,
+    body: Bytes,
+) -> Response {
+    dispatch(state, attribution, ApiFlavor::OpenAiCompatible, body).await
+}
+
+async fn dispatch(
+    state: EndpointState,
+    attribution: Attribution,
+    flavor: ApiFlavor,
+    body: Bytes,
+) -> Response {
+    match dispatch_inner(&state, &attribution, flavor, &body).await {
+        Ok(resp) => resp,
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn dispatch_inner(
+    state: &EndpointState,
+    attribution: &Attribution,
+    flavor: ApiFlavor,
+    body: &Bytes,
+) -> Result<Response, EndpointError> {
+    // 1. Lenient parse — only `model` + `stream` are read; the rest is opaque
+    //    and forwarded verbatim.
+    let parsed: Value = serde_json::from_slice(body)
+        .map_err(|_| EndpointError::bad_request(flavor, "request body is not valid JSON"))?;
+    let model = parsed
+        .get("model")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            EndpointError::bad_request(flavor, "request is missing a string `model` field")
+        })?
+        .to_string();
+    if parsed
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Err(EndpointError::not_yet_available(
+            flavor,
+            "streaming responses are not yet available (milestone 7.3); \
+             retry with \"stream\": false",
+        ));
+    }
+
+    // 2. Route. Session-less — structural attribution rides the audit envelope +
+    //    route.decided's requestor_context; `allow_hosted` is the alias's call
+    //    (no request-level widening surface over HTTP in v1).
+    let route_request = RouteRequest {
+        target: model.clone(),
+        allow_hosted: false,
+        min_context: None,
+        required_modality: None,
+        api_flavor: Some(flavor),
+        policy_override: None,
+        requestor: SessionId(Uuid::nil()),
+        prefill_decode_ratio: None,
+        latency_budget_ms: None,
+    };
+    let snapshot = build_snapshot(state).await.map_err(|e| {
+        tracing::warn!(error = %e, "endpoint dispatch: registry snapshot read failed");
+        EndpointError::internal(flavor, "registry read failed")
+    })?;
+    let scorer = DefaultScorer;
+    let outcome = decide(
+        &route_request,
+        &snapshot,
+        &state.router_state,
+        &scorer,
+        state.default_preset,
+    );
+
+    // 3. route.decided per request (warn-and-continue — the request still serves).
+    emit_route_decided(state, &outcome, &model, scorer.id(), attribution).await;
+
+    // 4. Act on the outcome.
+    let chain = match &outcome {
+        RouteOutcome::Decided(d) => &d.chain,
+        RouteOutcome::NoEligible(n) => return Err(no_eligible_error(flavor, n)),
+        RouteOutcome::Unresolved => {
+            return Err(EndpointError::not_found(
+                flavor,
+                format!("model `{model}` is not a known alias or model"),
+            ));
+        }
+    };
+    forward_chain(state, &snapshot, chain, flavor, &parsed).await
+}
+
+/// Walk the ranked chain, failing over on a connection failure **before the
+/// first response byte**. A response that has begun (any status) is returned
+/// verbatim — no mid-stream/after-first-byte retry, ever (decision 6).
+async fn forward_chain(
+    state: &EndpointState,
+    snapshot: &RegistrySnapshot,
+    chain: &[RouteCandidate],
+    flavor: ApiFlavor,
+    body: &Value,
+) -> Result<Response, EndpointError> {
+    let mut last_err: Option<String> = None;
+    for candidate in chain {
+        let Some(pool) = snapshot.pools.iter().find(|p| p.id == candidate.pool_id) else {
+            continue;
+        };
+        let Some(backend) = snapshot.backend_for(pool) else {
+            continue;
+        };
+
+        // Resolve the backend's bind-time credential iff it has one. The client's
+        // key already died at ingress (never read, never forwarded, never compared).
+        let secret = match &backend.credential {
+            Some(cid) => {
+                let consumer = ResolveConsumer::EndpointDispatch {
+                    backend_id: backend.id.0.to_string(),
+                };
+                match state.credential_resolver.resolve(*cid, &consumer).await {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        tracing::warn!(error = %e, backend = %backend.id.0, "endpoint dispatch: credential resolve failed; skipping candidate");
+                        last_err = Some("credential resolution failed".to_string());
+                        continue;
+                    }
+                }
+            }
+            None => None,
+        };
+        let key: Option<&str> = match &secret {
+            Some(s) => match s.as_str() {
+                Ok(k) => Some(k),
+                Err(_) => {
+                    last_err = Some("backend credential is not valid UTF-8".to_string());
+                    continue;
+                }
+            },
+            None => None,
+        };
+
+        // The model rewrite — the ONLY body mutation; everything else verbatim.
+        let mut out_body = body.clone();
+        out_body["model"] = Value::String(pool.model_variant_id.clone());
+
+        // Hold the in-flight counter raised for this attempt; the guard drops
+        // (decrementing) on failover, error, or once the response is read.
+        let _guard = state.router_state.enter(pool.backend_instance);
+        let url = inference_url(&backend.endpoint_url, flavor);
+        let req = build_request(&state.http, &url, backend.kind, key, &out_body);
+        match req.send().await {
+            // A response began (any status) → pass it through verbatim.
+            Ok(resp) => return passthrough(resp, flavor).await,
+            // Connection failure before the first byte → try the next candidate.
+            Err(e) => {
+                tracing::warn!(error = %e, backend = %backend.id.0, "endpoint dispatch: forward failed before first byte; failing over");
+                last_err = Some(e.to_string());
+            }
+        }
+    }
+    Err(EndpointError::bad_gateway(
+        flavor,
+        match last_err {
+            Some(e) => format!("all candidate backends were unreachable: {e}"),
+            None => "no candidate backend could be reached".to_string(),
+        },
+    ))
+}
+
+/// Build the forward request: the rewritten JSON body + per-**backend-kind** auth
+/// (the request flavor does not pick the auth scheme; the backend does). The
+/// client's auth header is never present here — a fresh request is constructed.
+fn build_request(
+    http: &reqwest::Client,
+    url: &str,
+    kind: BackendKind,
+    key: Option<&str>,
+    body: &Value,
+) -> reqwest::RequestBuilder {
+    let mut req = http.post(url).json(body);
+    if let Some(key) = key {
+        req = match kind {
+            BackendKind::Anthropic => req
+                .header("x-api-key", key)
+                .header("anthropic-version", ANTHROPIC_VERSION),
+            _ => req.header(header::AUTHORIZATION, format!("Bearer {key}")),
+        };
+    }
+    req
+}
+
+/// The backend inference URL for a flavor — the "translate, never concatenate"
+/// rule (the third translation site): strip one trailing `/v1` from the stored
+/// `endpoint_url`, then append the flavor's canonical path. Correct across the
+/// stored conventions — oMLX `http://h/v1`, Anthropic `https://api.anthropic.com`,
+/// OpenRouter `https://openrouter.ai/api/v1`.
+fn inference_url(endpoint_url: &str, flavor: ApiFlavor) -> String {
+    let base = endpoint_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    let path = match flavor {
+        ApiFlavor::Anthropic => "/v1/messages",
+        ApiFlavor::OpenAiCompatible => "/v1/chat/completions",
+    };
+    format!("{base}{path}")
+}
+
+/// Pass a backend response through verbatim — status, content-type, and body
+/// bytes (non-streaming in 7.2; SSE byte pass-through arrives in 7.3).
+async fn passthrough(
+    resp: reqwest::Response,
+    flavor: ApiFlavor,
+) -> Result<Response, EndpointError> {
+    let status = resp.status();
+    let content_type = resp.headers().get(header::CONTENT_TYPE).cloned();
+    let bytes = resp.bytes().await.map_err(|e| {
+        tracing::warn!(error = %e, "endpoint dispatch: reading backend response body failed");
+        EndpointError::bad_gateway(flavor, "backend response body read failed")
+    })?;
+    let mut builder = Response::builder().status(status.as_u16());
+    if let Some(ct) = content_type {
+        builder = builder.header(header::CONTENT_TYPE, ct.as_bytes());
+    }
+    builder
+        .body(Body::from(bytes))
+        .map_err(|_| EndpointError::internal(flavor, "failed to build the response"))
+}
+
+/// Assemble the routing snapshot the same way the kernel's `route_dry_run` does
+/// — routable pools, their backends, per-model class overrides, and the aliases.
+async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, String> {
+    let pools = state
+        .pool_registry
+        .list_routable_pools(PoolFilter::default())
+        .await
+        .map_err(|e| e.to_string())?;
+    let backends: HashMap<BackendInstanceId, BackendInstance> = state
+        .pool_registry
+        .list_backends()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|b| (b.id, b))
+        .collect();
+    let unique_models: BTreeSet<String> =
+        pools.iter().map(|p| p.model_variant_id.clone()).collect();
+    let mut class_overrides = BTreeMap::new();
+    for model in &unique_models {
+        if let Some(c) = state
+            .pool_registry
+            .get_class_override(model)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            class_overrides.insert(model.clone(), c);
+        }
+    }
+    let aliases = state
+        .alias_registry
+        .list_aliases()
+        .await
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|a| (a.name.clone(), a))
+        .collect();
+    Ok(RegistrySnapshot::new(
+        pools,
+        backends,
+        class_overrides,
+        aliases,
+    ))
+}
+
+/// Emit `route.decided` for one request. The structural attribution (decision 5)
+/// rides both the audit envelope (`actor_sandbox` for a sandbox channel) and the
+/// payload's `requestor_context`. Warn-and-continue: a request still serves even
+/// if the audit append fails (the decision, not the credential, is at stake).
+async fn emit_route_decided(
+    state: &EndpointState,
+    outcome: &RouteOutcome,
+    target: &str,
+    scorer: &str,
+    attribution: &Attribution,
+) {
+    let payload = route_decided_payload(outcome, target, scorer, &attribution.context_str());
+    let actor_sandbox = match attribution {
+        Attribution::Sandbox(id) => Some(*id),
+        Attribution::HostLoopback => None,
+    };
+    if let Err(e) = state
+        .audit
+        .append(proxenos_audit::build_event(
+            payload,
+            None,
+            None,
+            None,
+            actor_sandbox,
+        ))
+        .await
+    {
+        tracing::warn!(error = %e, "endpoint dispatch: failed to audit route.decided (continuing)");
+    }
+}
+
+/// Map a `NoEligiblePool` outcome to a flavor-correct 404, naming the
+/// `allow_hosted` escape when a hosted pool matched but was gated (single-operator
+/// v1: topology disclosure to the operator's own sandboxes is acceptable).
+fn no_eligible_error(flavor: ApiFlavor, n: &NoEligiblePool) -> EndpointError {
+    let hosted_gated = n
+        .near_misses
+        .iter()
+        .any(|m| m.eliminated_by == FilterStage::HostedGate);
+    if hosted_gated {
+        EndpointError::not_found(
+            flavor,
+            "no eligible local pool for this model; a hosted pool matched but is gated — \
+             route an alias whose `allow_hosted` is set to use it",
+        )
+    } else {
+        EndpointError::not_found(
+            flavor,
+            format!(
+                "no eligible pool for this model ({} candidate(s) filtered out)",
+                n.near_misses.len()
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inference_url_strips_one_v1_then_appends_flavor_path() {
+        // oMLX: endpoint_url stored WITH /v1.
+        assert_eq!(
+            inference_url("http://127.0.0.1:8080/v1", ApiFlavor::Anthropic),
+            "http://127.0.0.1:8080/v1/messages"
+        );
+        assert_eq!(
+            inference_url("http://127.0.0.1:8080/v1", ApiFlavor::OpenAiCompatible),
+            "http://127.0.0.1:8080/v1/chat/completions"
+        );
+        // Anthropic hosted: stored WITHOUT /v1.
+        assert_eq!(
+            inference_url("https://api.anthropic.com", ApiFlavor::Anthropic),
+            "https://api.anthropic.com/v1/messages"
+        );
+        // OpenRouter: a base path prefix + /v1 (the strip must not eat /api).
+        assert_eq!(
+            inference_url("https://openrouter.ai/api/v1", ApiFlavor::OpenAiCompatible),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        // A trailing slash is tolerated.
+        assert_eq!(
+            inference_url("http://h/v1/", ApiFlavor::Anthropic),
+            "http://h/v1/messages"
+        );
+    }
+}

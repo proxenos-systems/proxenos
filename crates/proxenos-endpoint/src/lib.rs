@@ -19,8 +19,8 @@
 #![deny(missing_docs)]
 
 mod attribution;
+mod dispatch;
 mod error;
-mod flavor;
 mod handlers;
 mod models;
 mod state;
@@ -34,9 +34,11 @@ use tokio_util::sync::CancellationToken;
 
 pub use attribution::Attribution;
 pub use error::EndpointError;
-pub use flavor::Flavor;
 pub use models::models_list_body;
 pub use state::EndpointState;
+// The wire flavor lives in the routing crate (the filter owner); re-exported here
+// so the endpoint's public error surface (`EndpointError`) is self-contained.
+pub use proxenos_routing::ApiFlavor;
 
 /// Build the endpoint router over the shared [`EndpointState`].
 ///
@@ -45,8 +47,8 @@ pub use state::EndpointState;
 /// the serve path injects.
 pub fn router(state: EndpointState) -> Router {
     Router::new()
-        .route("/v1/messages", post(handlers::messages))
-        .route("/v1/chat/completions", post(handlers::chat_completions))
+        .route("/v1/messages", post(dispatch::messages))
+        .route("/v1/chat/completions", post(dispatch::chat_completions))
         .route("/v1/models", get(models::list_models))
         .route("/v1/embeddings", post(handlers::embeddings))
         .route("/healthz", get(handlers::health))

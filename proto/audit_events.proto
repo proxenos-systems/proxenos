@@ -149,8 +149,8 @@ message HandleUseDeniedPayload {
 // acts as itself on operator-bound configuration); actor_user carries
 // the credential's owner. `consumer` is an append-only discriminant set
 // (CREDENTIAL_RESOLVE_CONSUMERS in proxenos-audit, starts
-// 'backend_probe', + 'pool_calibrate' at v1.0/6.4); `context` is
-// consumer-specific (backend_probe / pool_calibrate: the
+// 'backend_probe', + 'pool_calibrate' at v1.0/6.4, + 'endpoint_dispatch'
+// at v1.0/7.2); `context` is consumer-specific (all three: the
 // BackendInstanceId), empty when none.
 message CredentialResolvedPayload {
   string credential_id = 1;
@@ -461,10 +461,13 @@ message RouteAliasRemovedPayload {
 }
 
 // AUDITED: kind = "route.decided"
-// Emitted by the kernel on EVERY decide() — dry-run included (an operator
-// probing routes IS operator action), plus NoEligible and Unresolved.
-// Requestor attribution rides the AuditEvent envelope (the calling session,
-// Principle 14). Built to outlive strategos (design-notes decision 7):
+// Emitted on EVERY decide() — the kernel dry-run (an operator probing routes IS
+// operator action) AND the v1.0/7.2 live inference endpoint (per request), plus
+// NoEligible and Unresolved. Requestor attribution rides the AuditEvent envelope
+// (the calling session for dry-run; actor_sandbox for a sandbox-channel request,
+// Principle 14); `requestor_context` (field 8) additionally carries the endpoint's
+// STRUCTURAL attribution string (`host-loopback` / `sandbox:ID`), "" for the
+// session-based dry-run. Built to outlive strategos (design-notes decision 7):
 // strategos replaces the POLICY (the scorer), never the emission point —
 // decide() in proxd stays where the chain is recorded, and `scorer` names who
 // decided. The discriminant sets are append-only (tripwired in
@@ -484,4 +487,5 @@ message RouteDecidedPayload {
   string preset = 5;             // the preset that scored (or would have)
   uint32 candidate_count = 6;    // chain length (decided) / near-miss count (no_eligible) / 0
   string scorer = 7;             // who decided (append-only set)
+  string requestor_context = 8;  // v1.0/7.2 endpoint structural attribution: host-loopback / sandbox:ID; "" for dry-run
 }

@@ -2480,6 +2480,7 @@ fn filter_stage_str(i: i32) -> &'static str {
     use routingproto::FilterStageProto as P;
     match P::try_from(i).unwrap_or(P::FilterStageUnspecified) {
         P::FilterStageTargetMatch => "target_match",
+        P::FilterStageFlavor => "flavor",
         P::FilterStageContextWindow => "context_window",
         P::FilterStageModality => "modality",
         P::FilterStageHostedGate => "hosted_gate",

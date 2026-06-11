@@ -46,6 +46,8 @@ proxenos-routing.workspace = true
 # `EndpointState` from its pool- + route-alias-registry handles and spawns
 # `serve_host_listener` as a background task when PROXENOS_HTTP_LISTEN is set.
 proxenos-endpoint.workspace = true
+# v1.0/7.2: the daemon builds the dispatch HTTP client passed into EndpointState.
+reqwest.workspace = true
 # v1.0/phase-2 (2.4): the oMLX adapter + the periodic pool-registry reconcile
 # the daemon spawns as its first background task.
 proxenos-backends.workspace = true

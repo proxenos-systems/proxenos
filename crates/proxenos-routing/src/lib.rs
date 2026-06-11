@@ -49,11 +49,11 @@ pub use registry::RouteAliasRegistry;
 pub use registry_impl::{SqliteRouteAliasRegistry, default_aliases};
 pub use scorer::{CandidateInput, DEFAULT_SCORER_ID, DefaultScorer, ROUTE_SCORER_IDS, RouteScorer};
 pub use snapshot::RegistrySnapshot;
-pub use state::RouterState;
+pub use state::{InFlightGuard, RouterState};
 pub use types::{
-    AliasTarget, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, Resolution, ResolvedKind,
-    RouteAlias, RouteCandidate, RouteDecision, RouteExplanation, RouteRequest,
-    policy_preset_from_str, policy_preset_str, resolve,
+    AliasTarget, ApiFlavor, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, Resolution,
+    ResolvedKind, RouteAlias, RouteCandidate, RouteDecision, RouteExplanation, RouteRequest,
+    flavor_admits_kind, policy_preset_from_str, policy_preset_str, resolve,
 };
 // Re-export the pool-registry types that appear in routing's public API so
 // downstream crates import them from one place.

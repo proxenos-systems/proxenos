@@ -16,8 +16,8 @@ mod common;
 use common::*;
 use proxenos_pools::{CapabilityClass, Modality, Residency, SovereigntyClass};
 use proxenos_routing::{
-    AliasTarget, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot, ResolvedKind,
-    RouteAlias, RouteOutcome, RouteRequest, RouterState, decide,
+    AliasTarget, ApiFlavor, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot,
+    ResolvedKind, RouteAlias, RouteOutcome, RouteRequest, RouterState, decide,
 };
 use proxenos_types::PoolId;
 
@@ -273,7 +273,7 @@ fn headroom_exhausted_ranks_last_under_every_preset() {
         .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
         .build();
 
-    let mut state = RouterState::new();
+    let state = RouterState::new();
     state.set_in_flight(bid(2), 4); // backend 2 fully saturated.
 
     for preset in PRESETS {
@@ -377,6 +377,110 @@ fn unknown_target_is_unresolved() {
         route(&snap, &request("nonsense"), PolicyPreset::PreferLocal),
         RouteOutcome::Unresolved
     );
+}
+
+// =============================================================================
+// API-flavor filter (v1.0/7.2)
+// =============================================================================
+
+/// oMLX speaks both wire shapes; a hosted Anthropic backend speaks only
+/// `/v1/messages`; a hosted OpenAI-compatible backend only
+/// `/v1/chat/completions`. The flavor hard-filter admits the right subset under
+/// each flavor (the gate is opened so flavor is the only differentiator).
+#[test]
+fn flavor_filter_admits_only_matching_backends() {
+    let snap = three_flavor_snapshot();
+
+    // OpenAI flavor: oMLX + the OpenAI-compatible pool survive; Anthropic misses.
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true; // isolate the flavor filter from the hosted gate
+    req.api_flavor = Some(ApiFlavor::OpenAiCompatible);
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    assert!(contains(&out, pid(1)), "oMLX serves the OpenAI shape");
+    assert!(
+        contains(&out, pid(3)),
+        "OpenAI-compatible backend serves it"
+    );
+    assert!(!contains(&out, pid(2)), "Anthropic backend filtered out");
+
+    // Anthropic flavor: oMLX + the Anthropic pool survive; OpenAI-compatible misses.
+    req.api_flavor = Some(ApiFlavor::Anthropic);
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    assert!(contains(&out, pid(1)), "oMLX serves the Anthropic shape");
+    assert!(contains(&out, pid(2)), "Anthropic backend serves it");
+    assert!(
+        !contains(&out, pid(3)),
+        "OpenAI-compatible backend filtered out"
+    );
+}
+
+/// With only a wrong-flavor pool target-eligible, the result is NoEligible and
+/// that pool is reported under `FilterStage::Flavor` (not the hosted gate — the
+/// gate is open).
+#[test]
+fn wrong_flavor_only_is_a_flavor_near_miss() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true;
+    req.api_flavor = Some(ApiFlavor::OpenAiCompatible);
+    let report = match route(&snap, &req, PolicyPreset::PreferLocal) {
+        RouteOutcome::NoEligible(r) => r,
+        other => panic!("expected NoEligible, got {other:?}"),
+    };
+    let miss = report
+        .near_misses
+        .iter()
+        .find(|m| m.pool_id == pid(2))
+        .expect("a near-miss for the Anthropic pool");
+    assert_eq!(miss.eliminated_by, FilterStage::Flavor);
+}
+
+/// A dry-run-style request (no flavor constraint) routes across both shapes.
+#[test]
+fn no_flavor_constraint_admits_all_backends() {
+    let snap = three_flavor_snapshot();
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true;
+    // api_flavor stays None — the dry-run default.
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    for id in [pid(1), pid(2), pid(3)] {
+        assert!(contains(&out, id), "no flavor constraint admits {id}");
+    }
+}
+
+/// oMLX (pid 1) + a hosted Anthropic (pid 2) + a hosted OpenAI-compatible
+/// (pid 3) pool, all Mid, all aliased by `proxenos/mid`.
+fn three_flavor_snapshot() -> RegistrySnapshot {
+    SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .backend(BackendBuilder::openrouter(bid(3)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-mid").build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(3), bid(3), "or-mid")
+                .cost(1.0, 2.0)
+                .build(),
+        )
+        .class("local-mid", CapabilityClass::Mid)
+        .class("claude-mid", CapabilityClass::Mid)
+        .class("or-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build()
 }
 
 /// local small + local mid + a hosted (HostedTrusted) frontier; a frontier

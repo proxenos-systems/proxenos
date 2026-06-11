@@ -2562,6 +2562,7 @@ dependencies = [
  "proxenos-sandbox",
  "proxenos-store",
  "proxenos-types",
+ "reqwest",
  "rustix 1.1.4",
  "serde_json",
  "sha2",
@@ -2593,18 +2594,25 @@ name = "proxenos-endpoint"
 version = "0.6.0"
 dependencies = [
  "axum",
+ "prost",
  "proxenos-audit",
+ "proxenos-capabilities",
+ "proxenos-credentials",
  "proxenos-pools",
+ "proxenos-proto",
  "proxenos-routing",
  "proxenos-store",
  "proxenos-types",
  "reqwest",
  "serde_json",
+ "sqlx",
  "tempfile",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

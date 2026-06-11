@@ -8,10 +8,10 @@ use std::collections::HashSet;
 use axum::Json;
 use axum::extract::State;
 use proxenos_pools::PoolFilter;
+use proxenos_routing::ApiFlavor;
 use serde_json::{Value, json};
 
 use crate::error::EndpointError;
-use crate::flavor::Flavor;
 use crate::state::EndpointState;
 
 /// Build the OpenAI `/v1/models` list body: **aliases first** (the recommended
@@ -39,7 +39,7 @@ pub fn models_list_body(alias_names: &[String], model_variant_ids: &[String]) ->
 pub async fn list_models(State(state): State<EndpointState>) -> Result<Json<Value>, EndpointError> {
     let aliases = state.alias_registry.list_aliases().await.map_err(|e| {
         tracing::warn!(error = %e, "/v1/models: alias registry read failed");
-        EndpointError::internal(Flavor::OpenAi, "alias registry read failed")
+        EndpointError::internal(ApiFlavor::OpenAiCompatible, "alias registry read failed")
     })?;
     let pools = state
         .pool_registry
@@ -47,7 +47,7 @@ pub async fn list_models(State(state): State<EndpointState>) -> Result<Json<Valu
         .await
         .map_err(|e| {
             tracing::warn!(error = %e, "/v1/models: pool registry read failed");
-            EndpointError::internal(Flavor::OpenAi, "pool registry read failed")
+            EndpointError::internal(ApiFlavor::OpenAiCompatible, "pool registry read failed")
         })?;
 
     let alias_names: Vec<String> = aliases.into_iter().map(|a| a.name).collect();

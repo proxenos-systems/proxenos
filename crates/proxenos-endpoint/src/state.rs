@@ -5,35 +5,58 @@
 
 use std::sync::Arc;
 
+use proxenos_audit::AuditLog;
+use proxenos_credentials::CredentialResolver;
 use proxenos_pools::PoolRegistry;
-use proxenos_routing::RouteAliasRegistry;
+use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
 
 /// The shared state every endpoint handler reads (an `axum` `State`).
 ///
-/// In v1.0/7.1 it holds exactly what `/v1/models` needs — the pool registry
-/// (routable model ids) and the route-alias registry (the recommended alias
-/// names). Later milestones extend it in place: 7.2 adds the router state,
-/// credential resolver, audit log, backend adapters, and default routing preset
-/// for live dispatch. Cheap to [`Clone`] (it is all `Arc` handles), as `axum`
-/// `State` requires.
+/// 7.1 held only the two registries `/v1/models` needs; 7.2 adds the live
+/// dispatch dependencies (the router state it feeds, the credential resolver for
+/// backend auth, the audit log for `route.decided`, the default preset, and the
+/// forwarding HTTP client). Cheap to [`Clone`] — `Arc` handles + a cloneable
+/// `reqwest::Client` — as `axum` `State` requires.
 #[derive(Clone)]
 pub struct EndpointState {
-    /// Routable pools — the source of `/v1/models`' routable `model_variant_id`s.
+    /// Routable pools — `/v1/models`' routable ids + the dispatch snapshot.
     pub pool_registry: Arc<dyn PoolRegistry>,
-    /// Route aliases — the recommended `/v1/models` names, listed first.
+    /// Route aliases — the recommended `/v1/models` names + the dispatch snapshot.
     pub alias_registry: Arc<dyn RouteAliasRegistry>,
+    /// Per-backend in-flight counters, fed by live dispatch (7.2).
+    pub router_state: Arc<RouterState>,
+    /// Resolves a selected backend's bind-time credential (consumer
+    /// `endpoint_dispatch`); the client's own key never reaches it.
+    pub credential_resolver: Arc<CredentialResolver>,
+    /// The audit log `route.decided` is appended to, per request.
+    pub audit: Arc<dyn AuditLog>,
+    /// The daemon's default routing preset (the `decide()` fallback).
+    pub default_preset: PolicyPreset,
+    /// The HTTP client used to forward requests to backends.
+    pub http: reqwest::Client,
 }
 
 impl EndpointState {
-    /// Construct the 7.1 state from the two registry handles the daemon already
-    /// holds (built from the kernel's fields).
+    /// Construct the dispatch state from the handles the daemon already holds
+    /// (built from the kernel's fields).
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         pool_registry: Arc<dyn PoolRegistry>,
         alias_registry: Arc<dyn RouteAliasRegistry>,
+        router_state: Arc<RouterState>,
+        credential_resolver: Arc<CredentialResolver>,
+        audit: Arc<dyn AuditLog>,
+        default_preset: PolicyPreset,
+        http: reqwest::Client,
     ) -> Self {
         Self {
             pool_registry,
             alias_registry,
+            router_state,
+            credential_resolver,
+            audit,
+            default_preset,
+            http,
         }
     }
 }

@@ -68,6 +68,17 @@ pub enum ResolveConsumer {
         /// admin bench surface, carried as the audit `context`.
         backend_id: String,
     },
+    /// The v1.0/7.2 inference endpoint forwarding a request to a selected
+    /// backend. Distinct from the probe/calibrate consumers so the
+    /// `credential.resolved` audit attributes the egress to live dispatch.
+    /// Resolves only the selected backend's own bind-time
+    /// `BackendConfig.credential` (no caller-supplied id; the client's key dies
+    /// at ingress), so the bind-time authority model holds.
+    EndpointDispatch {
+        /// The selected `BackendInstanceId` whose credential is attached to the
+        /// forwarded request, carried as the audit `context`.
+        backend_id: String,
+    },
 }
 
 impl ResolveConsumer {
@@ -76,6 +87,7 @@ impl ResolveConsumer {
         match self {
             ResolveConsumer::BackendProbe { .. } => "backend_probe",
             ResolveConsumer::PoolCalibrate { .. } => "pool_calibrate",
+            ResolveConsumer::EndpointDispatch { .. } => "endpoint_dispatch",
         }
     }
 
@@ -85,7 +97,8 @@ impl ResolveConsumer {
     pub fn context(&self) -> Option<String> {
         match self {
             ResolveConsumer::BackendProbe { backend_id }
-            | ResolveConsumer::PoolCalibrate { backend_id } => Some(backend_id.clone()),
+            | ResolveConsumer::PoolCalibrate { backend_id }
+            | ResolveConsumer::EndpointDispatch { backend_id } => Some(backend_id.clone()),
         }
     }
 }
