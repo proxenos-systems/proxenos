@@ -3247,6 +3247,12 @@ async fn map_recipe_launch_error_to_wire(
         RecipeLaunchError::Capability(e) => {
             map_capability_error_to_wire(conn, request_id, e).await?;
         }
+        RecipeLaunchError::Credential(e) => {
+            // A recipe-declared credential handle could not be issued (missing /
+            // revoked / not owned). Reuse the credential-error wire mapping (the
+            // RecipeLaunchError Display already names the enroll step for logs).
+            map_credential_error_to_wire(conn, request_id, e).await?;
+        }
         RecipeLaunchError::Create(refusal) => {
             map_create_refusal_to_wire(conn, request_id, refusal).await?;
         }

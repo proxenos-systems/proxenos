@@ -108,8 +108,8 @@ Registered audit kinds total **40**; workspace version **0.4.0**.
 5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
 (the daemon-internal credential resolver: `Broker::resolve_for_daemon` + `CredentialResolver`
 resolve-and-cache, `credential.resolved` kind 40, the `sk-ant-oat*` enroll/rotate refusal,
-`--credential` flag), and 5.3 (the two hosted adapters) are committed; 5.4 (recipe
-credential-handle wiring) and 5.5 (recipes/live validation/close, `0.5.0`) remain.
+`--credential` flag), 5.3 (the two hosted adapters), and 5.4 (recipe credential-handle wiring)
+are committed; 5.5 (recipes/live validation/close, `0.5.0`) remains.
 **5.3:** `AnthropicAdapter` (paginated `/v1/models`, `x-api-key`+`anthropic-version`) +
 `OpenAiCompatibleAdapter` (OpenRouter first instance: `/models`, `Bearer`, opportunistic
 `context_length`/`pricing`→cost-vector/`modality` enrichment) on the phase-2 `BackendAdapter`
@@ -122,6 +122,17 @@ the live `/v1/models` returns per-model `max_input_tokens` + a `capabilities` tr
 notes assumed neither), so `AnthropicAdapter` populates `context_window` from `max_input_tokens`
 and Vision from `capabilities.image_input.supported`. No proto/wire/audit-kind change (kinds stay
 40). Live-captured fixtures committed under `tests/fixtures/{anthropic,openrouter}-2026-06-10/`.
+**5.4:** the phase-4 `RecipeError::Unsupported` credential rejection is gone — `recipe_launch`
+issues a session-bound credential handle per `CredentialHandleRef` (mints a minimal `CredentialUse`
+cap → checks it → `issue_handle`, mirroring the `NetworkPolicy` pre-issuance) and appends the
+`EnvValue::Credential` spec entry; the supervisor's foundation-4.9 spawn-time injection does the
+rest (zero new injection code). **Env precedence per name** (the flavor's api-key var is the
+*credential slot*): `credential_handles` replaces the keyless placeholder (and any colliding
+`extra_env`) as its sole source; `*_BASE_URL`/`*_MODEL` stay endpoint-controlled (a credential
+targeting them is a launch error); duplicate credential `env_name`s are a launch error; `extra_env`
+never carries a key past the placeholder (real keys go through the broker — a `recipe get` dump
+never holds plaintext). `RecipeLaunchError::Credential` names the enroll step. The in-guest
+exact-value env assertion rides the 5.5 `claude-code-api` live run.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,

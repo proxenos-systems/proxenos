@@ -52,10 +52,11 @@ use proxenos_audit::build_event;
 use proxenos_capabilities::{
     CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext, grant_kind_str,
 };
+use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{LaunchParams, RecipeError, resolve_launch};
 use proxenos_sandbox::{
-    ExecCommand, ExecutionReport, Sandbox, SandboxError, codec as sandbox_codec,
+    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::time::Duration;
@@ -79,6 +80,13 @@ const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
 
 /// Poll interval while waiting out [`SETUP_READY_WAIT`].
 const SETUP_READY_POLL: Duration = Duration::from_millis(200);
+
+/// TTL for a recipe-issued credential handle (v1.0/phase-5). The supervisor
+/// resolves it ONCE at spawn (post-handshake) and zeroizes, so this only needs
+/// to outlive sandbox boot → control handshake; 1h is generous so a slow VM
+/// boot never expires it. The handle is session-bound and reachable only
+/// through the per-sandbox control channel, so the window is not an exposure.
+const CREDENTIAL_HANDLE_TTL: Duration = Duration::from_secs(3600);
 
 /// A fully-provisioned launch: the sandbox, the three issued
 /// capabilities, and what the caller runs next.
@@ -139,6 +147,15 @@ pub enum RecipeLaunchError {
     /// or a storage-level failure inside the create core's checks).
     #[error("capability operation failed: {0}")]
     Capability(#[from] CapabilityError),
+
+    /// A credential handle the recipe declares could not be issued — the
+    /// credential is missing, revoked, or not owned by the launching user.
+    /// Enroll it first (`credential enroll`), then re-launch.
+    #[error(
+        "recipe credential handle could not be issued \
+         (enroll the credential first via `credential enroll`): {0}"
+    )]
+    Credential(#[from] CredentialError),
 
     /// The shared create core refused or failed the create. The
     /// pre-issued capabilities remain (harmless, session-bound).
@@ -201,7 +218,7 @@ pub async fn recipe_launch(
         return Err(RecipeLaunchError::RecipeDisabled);
     }
 
-    let resolved = resolve_launch(&recipe, &params)?;
+    let mut resolved = resolve_launch(&recipe, &params)?;
 
     // ---- pre-issuance (see the module doc for the authority model) ------
     let lifecycle_template = kernel
@@ -229,6 +246,67 @@ pub async fn recipe_launch(
             format!("recipe_launch.{}.network_policy", recipe.name),
         )
         .await?;
+
+    // ---- credential handles (v1.0/phase-5) ------------------------------
+    // For each declared handle: mint a minimal CredentialUse cap (the
+    // credential + operation it names), check it for the pass issue_handle
+    // requires, issue a SESSION-bound handle (the supervisor's per-sandbox
+    // use tolerates the task-scoped call), and append the EnvValue::Credential
+    // entry to the spec. The supervisor resolves it post-handshake and
+    // zeroizes (foundation 4.9) — no new injection code. Mirrors the
+    // NetworkPolicy pre-issuance authority model: direct scoped minting by the
+    // launching owner, exactly the recipe's declared grant, no wider. Failures
+    // (credential missing / revoked) abort before create — no orphan sandbox.
+    for cref in &recipe.credential_handles {
+        let use_grant = CapabilityGrant::CredentialUse {
+            credential_ids: vec![cref.credential_id],
+            operations: vec![cref.operation.clone()],
+        };
+        let use_cap = kernel
+            .capabilities
+            .issue(
+                use_grant.clone(),
+                CapabilityBinding::Session(session_id),
+                user_id,
+                session_id,
+                None,
+                format!("recipe_launch.{}.credential_use", recipe.name),
+            )
+            .await?;
+        let use_pass = kernel
+            .capabilities
+            .check(
+                use_cap.id,
+                &use_grant,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: format!("recipe_launch.{}.issue_handle", recipe.name),
+                },
+            )
+            .await?;
+        let handle = kernel
+            .broker
+            .issue_handle(
+                use_pass,
+                cref.credential_id,
+                None,             // granted_to_task
+                Some(session_id), // granted_to_session
+                vec![cref.operation.clone()],
+                CREDENTIAL_HANDLE_TTL,
+                None, // use_count_limit (the supervisor injects once; None avoids a spurious trip)
+                session_id,
+            )
+            .await?;
+        resolved.spec.env.push(EnvEntry {
+            name: cref.env_name.clone(),
+            value: EnvValue::Credential {
+                handle_id: handle.id,
+                operation: cref.operation.clone(),
+            },
+        });
+    }
 
     // ---- create (the shared gate validates the two pre-issues) ----------
     let lifecycle_id_str = lifecycle.id.0.to_string();

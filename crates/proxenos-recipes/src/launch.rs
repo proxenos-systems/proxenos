@@ -18,7 +18,7 @@
 //! (v1.0/3.9) — one enforcement point, never two.
 
 use crate::error::RecipeError;
-use crate::types::{ApiFlavor, HarnessRecipe, Lifetime, MountRole};
+use crate::types::{HarnessRecipe, Lifetime, MountRole, endpoint_vars};
 use proxenos_sandbox::{EnvEntry, EnvValue, Mount, NetworkingMode, SandboxSpec, WasiFeatures};
 use proxenos_types::TaskId;
 use std::path::PathBuf;
@@ -60,28 +60,27 @@ pub struct ResolvedLaunch {
 ///
 /// - **Mounts**: each `mount_spec` entry binds the host path supplied for
 ///   its role, read-only unless the recipe marked it `read_write`.
-/// - **Env**: the endpoint vars for the recipe's [`ApiFlavor`] are
-///   injected first and WIN on a name collision with `extra_env` (the
+/// - **Env**: the endpoint vars for the recipe's [`ApiFlavor`](crate::ApiFlavor)
+///   are injected first and WIN on a name collision with `extra_env` (the
 ///   design-notes merge rule); non-colliding `extra_env` entries follow.
 /// - **Networking**: `DnsAllowList(recipe.network_policy)` — the recipe's
 ///   policy is the single source for both launches and tag-60.
-/// - **`credential_handles`**: rejected ([`RecipeError::Unsupported`]) —
-///   the launch-time handle issuance lands with its first consumer
-///   (v1.0/phase-5); the schema field exists for forward-compat.
+/// - **`credential_handles`** (v1.0/phase-5): the pure half frees the
+///   **credential slot** — `build_env` strips the keyless API-key placeholder
+///   (and any colliding `extra_env` literal) for each declared handle's
+///   `env_name`, so the `EnvValue::Credential` entry the kernel's
+///   `recipe_launch` appends (after issuing the handle) is that var's sole
+///   source. A handle targeting an endpoint-controlled `*_BASE_URL` / `*_MODEL`
+///   var is rejected by `recipe.validate()`.
 pub fn resolve_launch(
     recipe: &HarnessRecipe,
     params: &LaunchParams,
 ) -> Result<ResolvedLaunch, RecipeError> {
     // Defense in depth: the registry validates at write time, but a
     // resolution input may be hand-built (tests, future in-memory paths).
+    // validate() also enforces the credential-handle rules (no protected-var
+    // target, no duplicate env_name).
     recipe.validate()?;
-
-    if !recipe.credential_handles.is_empty() {
-        return Err(RecipeError::Unsupported(
-            "credential_handles launch wiring lands with its first consumer (v1.0/phase-5); \
-             v1 recipes must declare none",
-        ));
-    }
 
     // ---- params ↔ mount_spec reconciliation (all-or-nothing, loud) ------
     let mut seen_param_roles: Vec<MountRole> = Vec::new();
@@ -161,12 +160,19 @@ pub fn resolve_launch(
 }
 
 /// The injected endpoint env (per the design-notes table) merged with the
-/// recipe's `extra_env`; endpoint vars win on a name collision.
+/// recipe's `extra_env`, then with the **credential slot** freed for any
+/// declared `credential_handles`.
+///
+/// Env precedence per name: `credential_handles` > endpoint placeholder >
+/// `extra_env`. The api-key var is seeded with a keyless placeholder (Claude
+/// Code requires the var to exist even against the local endpoint); a declared
+/// credential replaces it. A real key in `extra_env` deliberately CANNOT win
+/// past the placeholder — a literal key would be plaintext in the recipe row
+/// and every `recipe get` dump, so forcing keys through the broker is the point
+/// of this phase. `*_BASE_URL` / `*_MODEL` stay endpoint-controlled
+/// (`validate()` rejects a credential targeting them).
 fn build_env(recipe: &HarnessRecipe) -> Vec<EnvEntry> {
-    let (base_var, key_var, model_var) = match recipe.endpoint_config.api_flavor {
-        ApiFlavor::Anthropic => ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"),
-        ApiFlavor::OpenAiCompatible => ("OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL"),
-    };
+    let (base_var, key_var, model_var) = endpoint_vars(recipe.endpoint_config.api_flavor);
     let mut env = vec![
         literal(base_var, recipe.endpoint_config.base_url.clone()),
         literal(key_var, KEYLESS_LOCAL_API_KEY.to_string()),
@@ -178,11 +184,24 @@ fn build_env(recipe: &HarnessRecipe) -> Vec<EnvEntry> {
     for extra in &recipe.extra_env {
         if injected.iter().any(|n| n == &extra.name) {
             // Endpoint vars win; the colliding extra_env entry is dropped
-            // (the documented merge rule, not an error).
+            // (the documented merge rule, not an error). For the api-key var
+            // this is load-bearing: a literal key in extra_env must NOT survive
+            // — real keys go through the broker, not a plaintext recipe row.
             continue;
         }
         env.push(literal(&extra.name, extra.value.clone()));
     }
+    // Free the credential slot: drop any literal a credential_handle will fill
+    // (the keyless api-key placeholder, or a colliding extra_env literal) so the
+    // EnvValue::Credential entry recipe_launch appends is the var's sole source.
+    // *_BASE_URL / *_MODEL can never be claimed here (validate() rejects a
+    // credential targeting them), so this only ever frees the api-key slot.
+    env.retain(|e| {
+        !recipe
+            .credential_handles
+            .iter()
+            .any(|c| c.env_name == e.name)
+    });
     env
 }
 
@@ -196,7 +215,9 @@ fn literal(name: &str, value: String) -> EnvEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{CredentialHandleRef, EndpointConfig, RecipeEnvEntry, RecipeMount};
+    use crate::types::{
+        ApiFlavor, CredentialHandleRef, EndpointConfig, RecipeEnvEntry, RecipeMount,
+    };
     use proxenos_capabilities::{
         AllowedDestination, CredentialOperation, DnsHostPattern, NetworkPolicy, Protocol,
     };
@@ -432,18 +453,139 @@ mod tests {
         ));
     }
 
+    /// (corner a) A credential handle for the flavor's api-key var frees the
+    /// credential slot: the keyless placeholder is stripped, so the resolved
+    /// spec carries NO `ANTHROPIC_API_KEY` literal (the kernel's `recipe_launch`
+    /// appends the `EnvValue::Credential` entry — see the kernel integration
+    /// test). Assert the placeholder is GONE, not merely that a credential entry
+    /// would be present.
     #[test]
-    fn credential_handles_are_unsupported_in_v1_launch() {
+    fn credential_for_the_api_key_var_strips_the_keyless_placeholder() {
         let mut r = recipe();
         r.credential_handles.push(CredentialHandleRef {
             credential_id: CredentialId(Uuid::from_u128(0x22)),
-            operation: CredentialOperation::EnvInject("GIT_TOKEN".into()),
-            env_name: "GIT_TOKEN".into(),
+            operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+            env_name: "ANTHROPIC_API_KEY".into(),
+        });
+        let resolved = resolve_launch(&r, &params()).unwrap();
+        // The slot is freed: no api-key literal, and the placeholder is absent.
+        assert!(
+            !resolved
+                .spec
+                .env
+                .iter()
+                .any(|e| e.name == "ANTHROPIC_API_KEY"),
+            "the keyless placeholder must be stripped so the credential entry is the sole source"
+        );
+        assert!(
+            !resolved.spec.env.iter().any(|e| matches!(
+                &e.value,
+                EnvValue::Literal(v) if v == KEYLESS_LOCAL_API_KEY
+            )),
+            "the placeholder string must not survive anywhere in the resolved env"
+        );
+        // The endpoint-controlled vars are untouched.
+        assert!(
+            resolved
+                .spec
+                .env
+                .iter()
+                .any(|e| e.name == "ANTHROPIC_BASE_URL")
+        );
+    }
+
+    /// (corner b) A credential handle targeting an endpoint-controlled var is a
+    /// launch error — a silently dropped secret is far worse than a loud error.
+    #[test]
+    fn credential_targeting_a_protected_var_is_an_error() {
+        for protected in ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL"] {
+            let mut r = recipe();
+            r.credential_handles.push(CredentialHandleRef {
+                credential_id: CredentialId(Uuid::from_u128(0x22)),
+                operation: CredentialOperation::EnvInject(protected.into()),
+                env_name: protected.into(),
+            });
+            assert!(
+                matches!(
+                    resolve_launch(&r, &params()).unwrap_err(),
+                    RecipeError::InvalidDescriptor(_)
+                ),
+                "a credential targeting {protected} must be rejected"
+            );
+        }
+    }
+
+    /// (corner c) Two handles naming the same env var is ambiguous intent
+    /// between two secrets — a launch error.
+    #[test]
+    fn duplicate_credential_env_names_are_an_error() {
+        let mut r = recipe();
+        r.credential_handles.push(CredentialHandleRef {
+            credential_id: CredentialId(Uuid::from_u128(0x22)),
+            operation: CredentialOperation::EnvInject("GH_TOKEN".into()),
+            env_name: "GH_TOKEN".into(),
+        });
+        r.credential_handles.push(CredentialHandleRef {
+            credential_id: CredentialId(Uuid::from_u128(0x23)),
+            operation: CredentialOperation::EnvInject("GH_TOKEN".into()),
+            env_name: "GH_TOKEN".into(),
         });
         assert!(matches!(
             resolve_launch(&r, &params()).unwrap_err(),
-            RecipeError::Unsupported(_)
+            RecipeError::InvalidDescriptor(_)
         ));
+    }
+
+    /// (corner d) An `extra_env` literal for the flavor's api-key var loses to
+    /// the keyless placeholder (no credential declared) — a literal key can
+    /// never carry past the placeholder, which is what forces real keys through
+    /// the broker.
+    #[test]
+    fn extra_env_cannot_override_the_api_key_placeholder() {
+        let mut r = recipe();
+        r.extra_env.push(RecipeEnvEntry {
+            name: "ANTHROPIC_API_KEY".into(),
+            value: "sk-ant-should-be-dropped".into(),
+        });
+        let resolved = resolve_launch(&r, &params()).unwrap();
+        let key = resolved
+            .spec
+            .env
+            .iter()
+            .find(|e| e.name == "ANTHROPIC_API_KEY")
+            .expect("the placeholder remains for a keyless recipe");
+        assert!(
+            matches!(&key.value, EnvValue::Literal(v) if v == KEYLESS_LOCAL_API_KEY),
+            "the extra_env literal must lose to the placeholder"
+        );
+    }
+
+    /// A credential handle for a non-flavor var (e.g. a GitHub token) frees its
+    /// own slot without disturbing the endpoint vars.
+    #[test]
+    fn credential_for_an_arbitrary_var_frees_only_its_slot() {
+        let mut r = recipe();
+        // Seed an extra_env literal the credential will then claim.
+        r.extra_env.push(RecipeEnvEntry {
+            name: "GH_TOKEN".into(),
+            value: "placeholder".into(),
+        });
+        r.credential_handles.push(CredentialHandleRef {
+            credential_id: CredentialId(Uuid::from_u128(0x22)),
+            operation: CredentialOperation::EnvInject("GH_TOKEN".into()),
+            env_name: "GH_TOKEN".into(),
+        });
+        let resolved = resolve_launch(&r, &params()).unwrap();
+        // The colliding extra_env literal is stripped (credential > extra_env).
+        assert!(
+            !resolved.spec.env.iter().any(|e| e.name == "GH_TOKEN"),
+            "the credential claims the slot; the extra_env literal is dropped"
+        );
+        // The api-key placeholder (no credential targets it) survives.
+        assert!(resolved.spec.env.iter().any(|e| matches!(
+            &e.value,
+            EnvValue::Literal(v) if v == KEYLESS_LOCAL_API_KEY
+        )));
     }
 
     #[test]

@@ -62,6 +62,19 @@ pub enum ApiFlavor {
     OpenAiCompatible,
 }
 
+/// The `(base_url, api_key, model)` env-var names for a flavor (the
+/// design-notes injection vocabulary). The `base_url` and `model` vars are
+/// endpoint-controlled (a credential handle may not target them); the
+/// `api_key` var is the **credential slot** — `endpoint_config` seeds a
+/// keyless placeholder, a declared `credential_handles` entry replaces it.
+/// Shared by `build_env` (launch) and `validate` (the protected-var guard).
+pub(crate) fn endpoint_vars(flavor: ApiFlavor) -> (&'static str, &'static str, &'static str) {
+    match flavor {
+        ApiFlavor::Anthropic => ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL"),
+        ApiFlavor::OpenAiCompatible => ("OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL"),
+    }
+}
+
 /// Inference-endpoint config a recipe declares; injected into the sandbox
 /// env at launch (merged with `extra_env`, endpoint vars winning). v1
 /// points at the operator's local backend directly; phase-7 flips the
@@ -206,6 +219,7 @@ impl HarnessRecipe {
             }
         }
 
+        let (base_var, _key_var, model_var) = endpoint_vars(self.endpoint_config.api_flavor);
         let mut env_names = HashSet::new();
         for h in &self.credential_handles {
             if h.env_name.trim().is_empty() {
@@ -216,6 +230,16 @@ impl HarnessRecipe {
             if !env_names.insert(h.env_name.as_str()) {
                 return Err(RecipeError::InvalidDescriptor(
                     "duplicate credential handle env_name",
+                ));
+            }
+            // The *_BASE_URL / *_MODEL vars are endpoint-controlled; a
+            // credential handle targeting one would silently drop the secret
+            // (a loud error is far better than a key that didn't land where
+            // the operator thought). The api-key var is NOT protected — it is
+            // the credential slot a handle is meant to fill.
+            if h.env_name == base_var || h.env_name == model_var {
+                return Err(RecipeError::InvalidDescriptor(
+                    "credential handle targets an endpoint-controlled var (*_BASE_URL / *_MODEL)",
                 ));
             }
         }

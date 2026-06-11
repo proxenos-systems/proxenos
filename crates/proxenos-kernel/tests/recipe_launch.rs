@@ -10,17 +10,18 @@
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
-    AllowedDestination, CapabilityCheckPass, CapabilityEngine, CapabilityEngineImpl,
-    CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, default_templates,
+    AllowedDestination, CapabilityBinding, CapabilityCheckPass, CapabilityEngine,
+    CapabilityEngineImpl, CapabilityGrant, CheckContext, CredentialOperation, DnsHostPattern,
+    NetworkPolicy, Protocol, default_templates,
 };
 use proxenos_credentials::backend::MemoryBackend;
-use proxenos_credentials::{Broker, BrokerImpl};
+use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, Secret};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_kernel::{Kernel, RecipeLaunchError, recipe_launch};
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{
-    ApiFlavor, EndpointConfig, HarnessRecipe, LaunchParams, Lifetime, MountRole, RecipeEnvEntry,
-    RecipeId, RecipeMount, RecipeRegistry, SqliteRecipeRegistry,
+    ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, LaunchParams, Lifetime,
+    MountRole, RecipeEnvEntry, RecipeId, RecipeMount, RecipeRegistry, SqliteRecipeRegistry,
 };
 use proxenos_sandbox::{
     EnvValue, ExecCommand, ExecutionReport, Mount, NetworkConnectionRow, NetworkingMode,
@@ -28,7 +29,7 @@ use proxenos_sandbox::{
     Signal,
 };
 use proxenos_store::Store;
-use proxenos_types::{CapabilityId, NodeId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, CredentialId, NodeId, SandboxId, SessionId, TaskId, UserId};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,6 +45,10 @@ use uuid::Uuid;
 struct CreateCall {
     spec_env_names: Vec<String>,
     spec_env_values: Vec<(String, String)>,
+    /// Credential env entries: `(name, handle_id)` from `EnvValue::Credential`
+    /// (v1.0/phase-5). Separate from the literal values; the supervisor resolves
+    /// these post-handshake.
+    spec_env_credentials: Vec<(String, String)>,
     spec_mounts: Vec<Mount>,
     spec_networking_is_dns_allow_list: bool,
     spec_label: String,
@@ -111,11 +116,19 @@ impl SandboxRegistry for FakeSandboxRegistry {
             spec_env_values: spec
                 .env
                 .iter()
-                .map(|e| {
-                    let EnvValue::Literal(v) = &e.value else {
-                        panic!("recipe-resolved env must be Literal");
-                    };
-                    (e.name.clone(), v.clone())
+                .filter_map(|e| match &e.value {
+                    EnvValue::Literal(v) => Some((e.name.clone(), v.clone())),
+                    _ => None,
+                })
+                .collect(),
+            spec_env_credentials: spec
+                .env
+                .iter()
+                .filter_map(|e| match &e.value {
+                    EnvValue::Credential { handle_id, .. } => {
+                        Some((e.name.clone(), handle_id.0.to_string()))
+                    }
+                    _ => None,
                 })
                 .collect(),
             spec_mounts: spec.mounts.clone(),
@@ -395,6 +408,57 @@ async fn count_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> usize {
         .len()
 }
 
+/// Enroll an Anthropic API-key credential for the harness owner and return its
+/// id (mirrors the broker's own test enroll path: mint a `CredentialManage`
+/// pass, then enroll).
+async fn enroll_anthropic_key(h: &Harness) -> CredentialId {
+    let grant = CapabilityGrant::CredentialManage;
+    let cap = h
+        .kernel
+        .capabilities
+        .issue(
+            grant.clone(),
+            CapabilityBinding::Session(h.session),
+            h.user,
+            h.session,
+            None,
+            "test-cred-manage".to_string(),
+        )
+        .await
+        .unwrap();
+    let pass = h
+        .kernel
+        .capabilities
+        .check(
+            cap.id,
+            &grant,
+            CheckContext {
+                calling_task: None,
+                calling_session: h.session,
+                calling_sandbox: None,
+                operation_summary: "enroll".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    h.kernel
+        .broker
+        .enroll(
+            pass,
+            h.user,
+            "anthropic".to_string(),
+            CredentialKind::ApiKey,
+            "claude-code-api".to_string(),
+            vec![],
+            Secret::new(b"sk-ant-api03-recipe-key".to_vec()),
+            None,
+            h.session,
+        )
+        .await
+        .unwrap()
+        .id
+}
+
 // =============================================================================
 // Tests
 // =============================================================================
@@ -548,6 +612,77 @@ async fn launch_provisions_pre_issues_and_emits() {
     );
     // The three pre-issues each emitted their own capability.issued.
     assert_eq!(count_kind(&h.audit, "capability.issued").await, 3);
+}
+
+#[tokio::test]
+async fn launch_with_credential_handle_issues_and_injects() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = harness(Some(fake.clone())).await;
+    let cred = enroll_anthropic_key(&h).await;
+
+    // A claude-code-api-shaped recipe: the brokered key fills ANTHROPIC_API_KEY.
+    let mut r = recipe("claude-code-api");
+    r.endpoint_config.base_url = "https://api.anthropic.com".into();
+    r.credential_handles.push(CredentialHandleRef {
+        credential_id: cred,
+        operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+        env_name: "ANTHROPIC_API_KEY".into(),
+    });
+    let id = h.recipes.register_recipe(r, h.session).await.unwrap();
+
+    recipe_launch(&h.kernel, h.user, h.session, id, params())
+        .await
+        .unwrap();
+
+    {
+        let creates = fake.creates.lock().unwrap();
+        assert_eq!(creates.len(), 1);
+        let call = &creates[0];
+        // The credential slot is filled by an EnvValue::Credential entry with a
+        // real (non-empty) handle id — the supervisor resolves it post-handshake.
+        let cred_entry = call
+            .spec_env_credentials
+            .iter()
+            .find(|(n, _)| n == "ANTHROPIC_API_KEY")
+            .expect("a credential env entry for the api-key var");
+        assert!(!cred_entry.1.is_empty(), "a real issued handle id");
+        // The keyless placeholder is GONE — not present as a literal anywhere.
+        assert!(
+            !call
+                .spec_env_values
+                .iter()
+                .any(|(n, _)| n == "ANTHROPIC_API_KEY"),
+            "no literal for the api-key var (the credential is its sole source)"
+        );
+        assert!(
+            !call
+                .spec_env_values
+                .iter()
+                .any(|(_, v)| v == "proxenos-keyless-local"),
+            "the keyless placeholder string must be absent from the resolved spec"
+        );
+        // The var appears exactly once overall (the credential entry).
+        assert_eq!(
+            call.spec_env_names
+                .iter()
+                .filter(|n| *n == "ANTHROPIC_API_KEY")
+                .count(),
+            1
+        );
+        // The endpoint-controlled base url is untouched.
+        assert!(call.spec_env_values.contains(&(
+            "ANTHROPIC_BASE_URL".to_string(),
+            "https://api.anthropic.com".to_string()
+        )));
+    }
+
+    // The handle issuance is audited exactly once (foundation 4.9's
+    // handle.issued) — the load-bearing signal that the wiring minted a handle.
+    assert_eq!(count_kind(&h.audit, "handle.issued").await, 1);
+    // capability.issued: the CredentialManage cap the test's enroll minted, the
+    // three launch pre-issues (lifecycle / network / exec), and the one
+    // CredentialUse cap recipe_launch minted to issue the handle.
+    assert_eq!(count_kind(&h.audit, "capability.issued").await, 5);
 }
 
 #[tokio::test]
