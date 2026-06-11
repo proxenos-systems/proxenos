@@ -1,0 +1,17 @@
+data: {"type": "progress", "phase": "load", "message": "Loading <model>...", "current": 0, "total": 1}
+
+data: {"type": "progress", "phase": "warmup", "message": "Warming up (JIT compile)...", "current": 0, "total": 1}
+
+data: {"type": "progress", "phase": "single", "message": "Single: pp1024/tg128", "current": 1, "total": 1}
+
+data: {"type": "result", "data": {"test_type": "single", "pp": 1024, "tg": 128, "ttft_ms": 551.3, "tpot_ms": 13.18, "gen_tps": 76.5, "processing_tps": 1857.5, "e2e_latency_s": 2.225, "total_throughput": 517.8, "peak_memory_bytes": 8301026918, "prompt_tokens": 1024, "completion_tokens": 128, "cached_tokens": 0}}
+
+data: {"type": "progress", "phase": "cleanup", "message": "Unloading <model>...", "current": 1, "total": 1}
+
+data: {"type": "done", "summary": {"model_id": "<model>", "total_time": 4.4, "total_tests": 1}}
+
+data: {"type": "progress", "phase": "upload", "message": "Uploading to community benchmarks...", "current": 0, "total": 0}
+
+data: {"type": "upload", "data": {"context_length": 1024, "id": "<upload-id-redacted>", "url": "https://omlx.ai/benchmarks/<upload-id-redacted>"}}
+
+data: {"type": "upload_done", "data": {"owner_hash": "<owner-hash-redacted>", "total": 1, "success": 1, "failed": 0}}

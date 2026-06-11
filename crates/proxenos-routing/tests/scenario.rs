@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The 6.2 scenario table — the milestone's center of mass. Every filter
+//! dimension (local-only, hosted-flagged, class-floor, exact-model,
+//! unclassified-exclusion, context-fit, headroom-exhausted, paged-out-penalty,
+//! no-eligible-with-near-misses), swept across the presets where the preset can
+//! change the outcome.
+//!
+//! Hard filtering is preset-independent (it runs before scoring), so the
+//! filter-dimension tests assert the *survivor set* is identical under every
+//! preset; the scoring-dependent dimensions assert the *ranking*.
+
+mod common;
+
+use common::*;
+use proxenos_pools::{CapabilityClass, Modality, Residency, SovereigntyClass};
+use proxenos_routing::{
+    AliasTarget, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot, ResolvedKind,
+    RouteAlias, RouteOutcome, RouteRequest, RouterState, decide,
+};
+use proxenos_types::PoolId;
+
+fn route(snapshot: &RegistrySnapshot, req: &RouteRequest, preset: PolicyPreset) -> RouteOutcome {
+    decide(req, snapshot, &RouterState::new(), &DefaultScorer, preset)
+}
+
+fn chain_ids(outcome: &RouteOutcome) -> Vec<PoolId> {
+    match outcome {
+        RouteOutcome::Decided(d) => d.chain.iter().map(|c| c.pool_id).collect(),
+        other => panic!("expected Decided, got {other:?}"),
+    }
+}
+
+fn contains(outcome: &RouteOutcome, id: PoolId) -> bool {
+    chain_ids(outcome).contains(&id)
+}
+
+// =============================================================================
+// local-only / hosted-flagged: the fail-closed gate
+// =============================================================================
+
+/// A local + a hosted pool of the same class. Gate closed ⇒ every preset routes
+/// to the local pool only; the hosted pool is silently excluded (no near-miss
+/// report on a successful decision).
+#[test]
+fn local_only_excludes_hosted_under_every_preset() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-mid").build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("local-mid", CapabilityClass::Mid)
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    for preset in PRESETS {
+        let out = route(&snap, &request("proxenos/mid"), preset);
+        assert_eq!(chain_ids(&out), vec![pid(1)], "preset {preset:?}");
+    }
+}
+
+/// The same registry with the request's `allow_hosted` flag set admits the
+/// hosted pool into the chain under every preset.
+#[test]
+fn hosted_flag_admits_hosted_under_every_preset() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-mid").build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("local-mid", CapabilityClass::Mid)
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true;
+
+    for preset in PRESETS {
+        let out = route(&snap, &req, preset);
+        assert!(contains(&out, pid(2)), "hosted missing under {preset:?}");
+        assert_eq!(chain_ids(&out).len(), 2, "preset {preset:?}");
+    }
+}
+
+/// `allow_hosted` may also come from the alias, not just the request (decision
+/// 1's per-alias opt-in). The request keeps the flag default-false.
+#[test]
+fn alias_allow_hosted_opens_the_gate() {
+    let hosted_alias = RouteAlias {
+        name: "mid-any".to_string(),
+        target: AliasTarget::Class(CapabilityClass::Mid),
+        policy: None,
+        allow_hosted: true,
+    };
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(hosted_alias)
+        .build();
+
+    let out = route(&snap, &request("mid-any"), PolicyPreset::PreferLocal);
+    assert_eq!(chain_ids(&out), vec![pid(2)]);
+}
+
+// =============================================================================
+// class-floor / exact-model / unclassified-exclusion
+// =============================================================================
+
+/// A class-floor admits the floor class and above; lower classes are excluded.
+#[test]
+fn class_floor_admits_at_or_above_under_every_preset() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "small").build())
+        .pool(PoolBuilder::new(pid(2), bid(1), "mid").build())
+        .pool(PoolBuilder::new(pid(3), bid(1), "large").build())
+        .pool(PoolBuilder::new(pid(4), bid(1), "frontier").build())
+        .class("small", CapabilityClass::Small)
+        .class("mid", CapabilityClass::Mid)
+        .class("large", CapabilityClass::Large)
+        .class("frontier", CapabilityClass::Frontier)
+        .alias(class_alias("proxenos/large", CapabilityClass::Large))
+        .build();
+
+    for preset in PRESETS {
+        let out = route(&snap, &request("proxenos/large"), preset);
+        let mut ids = chain_ids(&out);
+        ids.sort_by_key(|p| p.to_string());
+        assert_eq!(ids, vec![pid(3), pid(4)], "preset {preset:?}");
+    }
+}
+
+/// An exact-model target bypasses class entirely — even an unclassified model
+/// routes when named exactly.
+#[test]
+fn exact_model_bypasses_class() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        // "mystery" has no override and no params ⇒ unclassified.
+        .pool(PoolBuilder::new(pid(1), bid(1), "mystery").build())
+        .build();
+
+    let out = route(&snap, &request("mystery"), PolicyPreset::PreferLocal);
+    match &out {
+        RouteOutcome::Decided(d) => {
+            assert_eq!(
+                d.resolution,
+                ResolvedKind::ExactModel("mystery".to_string())
+            );
+            assert_eq!(chain_ids(&out), vec![pid(1)]);
+        }
+        other => panic!("expected Decided, got {other:?}"),
+    }
+}
+
+/// Under a class floor, an unclassified pool is excluded while a classified peer
+/// survives (the Amendment 07 filtering contract — distinct from the capability
+/// scoring floor).
+#[test]
+fn unclassified_excluded_from_class_floor() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "classified-large").build())
+        .pool(PoolBuilder::new(pid(2), bid(1), "unclassified").build())
+        .class("classified-large", CapabilityClass::Large)
+        .alias(class_alias("proxenos/large", CapabilityClass::Large))
+        .build();
+
+    for preset in PRESETS {
+        let out = route(&snap, &request("proxenos/large"), preset);
+        assert_eq!(chain_ids(&out), vec![pid(1)], "preset {preset:?}");
+        assert!(
+            !contains(&out, pid(2)),
+            "unclassified routed under {preset:?}"
+        );
+    }
+}
+
+// =============================================================================
+// context-fit
+// =============================================================================
+
+/// `min_context` admits only pools whose stated window is large enough; an
+/// unknown window is a conservative miss.
+#[test]
+fn context_fit_filters_small_and_unknown_windows() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "big-ctx")
+                .context_window(200_000)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(2), bid(1), "small-ctx")
+                .context_window(32_768)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(3), bid(1), "no-ctx")
+                .no_context_window()
+                .build(),
+        )
+        .class("big-ctx", CapabilityClass::Mid)
+        .class("small-ctx", CapabilityClass::Mid)
+        .class("no-ctx", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    let mut req = request("proxenos/mid");
+    req.min_context = Some(100_000);
+
+    for preset in PRESETS {
+        let out = route(&snap, &req, preset);
+        assert_eq!(chain_ids(&out), vec![pid(1)], "preset {preset:?}");
+    }
+}
+
+/// A required modality is enforced.
+#[test]
+fn modality_filter_excludes_text_only_pool() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "vision")
+                .modality(vec![Modality::Text, Modality::Vision])
+                .build(),
+        )
+        .pool(PoolBuilder::new(pid(2), bid(1), "text-only").build())
+        .class("vision", CapabilityClass::Mid)
+        .class("text-only", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    let mut req = request("proxenos/mid");
+    req.required_modality = Some(Modality::Vision);
+
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    assert_eq!(chain_ids(&out), vec![pid(1)]);
+}
+
+// =============================================================================
+// headroom-exhausted / paged-out-penalty (scoring dimensions)
+// =============================================================================
+
+/// Two all-else-equal local pools on different backends; the saturated backend's
+/// pool ranks below the idle one under every preset (all weight headroom > 0).
+#[test]
+fn headroom_exhausted_ranks_last_under_every_preset() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).budget(4).build())
+        .backend(BackendBuilder::local(bid(2)).budget(4).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "idle").build())
+        .pool(PoolBuilder::new(pid(2), bid(2), "saturated").build())
+        .class("idle", CapabilityClass::Mid)
+        .class("saturated", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    let mut state = RouterState::new();
+    state.set_in_flight(bid(2), 4); // backend 2 fully saturated.
+
+    for preset in PRESETS {
+        let out = decide(
+            &request("proxenos/mid"),
+            &snap,
+            &state,
+            &DefaultScorer,
+            preset,
+        );
+        assert_eq!(chain_ids(&out), vec![pid(1), pid(2)], "preset {preset:?}");
+    }
+}
+
+/// Two all-else-equal local pools, one paged out; the resident one ranks first
+/// under every preset (all weight residency > 0).
+#[test]
+fn paged_out_ranks_below_resident_under_every_preset() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "resident")
+                .residency(Residency::Resident)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(2), bid(1), "cold")
+                .residency(Residency::PagedOut)
+                .build(),
+        )
+        .class("resident", CapabilityClass::Mid)
+        .class("cold", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    for preset in PRESETS {
+        let out = route(&snap, &request("proxenos/mid"), preset);
+        assert_eq!(chain_ids(&out), vec![pid(1), pid(2)], "preset {preset:?}");
+    }
+}
+
+// =============================================================================
+// no-eligible-with-near-misses (the fail-closed gate report)
+// =============================================================================
+
+/// Nothing survives a frontier floor with the gate closed: the two local pools
+/// miss on `TargetMatch`, the hosted frontier on `HostedGate`. The near-miss
+/// report names each, and the hosted miss names the gate.
+#[test]
+fn no_eligible_reports_target_and_hosted_gate_near_misses() {
+    let snap = no_frontier_locally_snapshot();
+
+    let out = route(
+        &snap,
+        &request("proxenos/frontier"),
+        PolicyPreset::PreferLocal,
+    );
+    let report = match out {
+        RouteOutcome::NoEligible(r) => r,
+        other => panic!("expected NoEligible, got {other:?}"),
+    };
+    assert_eq!(
+        report.resolution,
+        ResolvedKind::Alias("proxenos/frontier".to_string())
+    );
+
+    let stage = |id: PoolId| {
+        report
+            .near_misses
+            .iter()
+            .find(|m| m.pool_id == id)
+            .unwrap_or_else(|| panic!("no near-miss for {id}"))
+            .eliminated_by
+    };
+    assert_eq!(stage(pid(1)), FilterStage::TargetMatch); // local small
+    assert_eq!(stage(pid(2)), FilterStage::TargetMatch); // local mid
+    assert_eq!(stage(pid(3)), FilterStage::HostedGate); // hosted frontier
+}
+
+/// The same registry with the gate open routes to the hosted frontier pool —
+/// the gate, not the preset, is what excluded it.
+#[test]
+fn opening_the_gate_admits_the_hosted_frontier() {
+    let snap = no_frontier_locally_snapshot();
+    let mut req = request("proxenos/frontier");
+    req.allow_hosted = true;
+
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    assert_eq!(chain_ids(&out), vec![pid(3)]);
+}
+
+/// A target that is neither a registered alias nor a known model is unresolved.
+#[test]
+fn unknown_target_is_unresolved() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "known").build())
+        .build();
+
+    assert_eq!(
+        route(&snap, &request("nonsense"), PolicyPreset::PreferLocal),
+        RouteOutcome::Unresolved
+    );
+}
+
+/// local small + local mid + a hosted (HostedTrusted) frontier; a frontier
+/// floor leaves no local survivor.
+fn no_frontier_locally_snapshot() -> RegistrySnapshot {
+    SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .backend(
+            BackendBuilder::anthropic(bid(2))
+                .sovereignty(SovereigntyClass::HostedTrusted)
+                .build(),
+        )
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-small").build())
+        .pool(PoolBuilder::new(pid(2), bid(1), "local-mid").build())
+        .pool(
+            PoolBuilder::new(pid(3), bid(2), "claude-frontier")
+                .cost(15.0, 75.0)
+                .build(),
+        )
+        .class("local-small", CapabilityClass::Small)
+        .class("local-mid", CapabilityClass::Mid)
+        .class("claude-frontier", CapabilityClass::Frontier)
+        .alias(class_alias("proxenos/frontier", CapabilityClass::Frontier))
+        .build()
+}

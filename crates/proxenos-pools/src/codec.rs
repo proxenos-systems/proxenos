@@ -325,7 +325,10 @@ fn proto_to_acceleration(p: proto::AccelerationProto) -> Acceleration {
     }
 }
 
-fn throughput_sample_to_proto(t: &ThroughputSample) -> proto::ThroughputSampleProto {
+/// Encode a [`ThroughputSample`] onto the wire. Public because the v1.0/6.4
+/// `calibrate_pool` RPC returns the just-recorded sample directly (not nested in
+/// a `Pool`).
+pub fn throughput_sample_to_proto(t: &ThroughputSample) -> proto::ThroughputSampleProto {
     proto::ThroughputSampleProto {
         tok_per_s: t.tok_per_s,
         measured_at_concurrency: t.measured_at_concurrency,
@@ -566,7 +569,12 @@ fn modality_to_proto(m: Modality) -> proto::ModalityProto {
     }
 }
 
-fn proto_to_modality(i: i32) -> Result<Modality, PoolError> {
+/// Reconstruct a [`Modality`] from its proto enum value, rejecting the
+/// `UNSPECIFIED` (0) sentinel. `pub` since v1.0/6.3 so `proxenos-routing`'s
+/// request codec reuses the one canonical modality wire mapping rather than
+/// forking a parallel enum (the discriminant-lockstep rule) — this codec is the
+/// correct home for it.
+pub fn proto_to_modality(i: i32) -> Result<Modality, PoolError> {
     use proto::ModalityProto as P;
     match P::try_from(i).unwrap_or(P::ModalityUnspecified) {
         P::ModalityText => Ok(Modality::Text),

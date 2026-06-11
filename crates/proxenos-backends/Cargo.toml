@@ -30,6 +30,10 @@ serde = { workspace = true }
 # 2.4 reconcile: per-backend probe-failure logging (the loop runs in the
 # background; a down/erroring backend must leave a trace).
 tracing = { workspace = true }
+# v1.0/6.4: `tokio::time::{sleep, Instant}` for the on-demand bench poll loop
+# (trigger → poll /results to completion). The daemon already provides the
+# runtime; only the `time` driver is used here (workspace features are additive).
+tokio = { workspace = true }
 
 [dev-dependencies]
 # Parse the committed oMLX 0.4.2 fixtures in the adapter unit tests (the probe

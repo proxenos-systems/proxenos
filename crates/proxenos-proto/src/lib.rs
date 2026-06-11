@@ -80,3 +80,13 @@ pub mod pools {
 pub mod recipes {
     include!(concat!(env!("OUT_DIR"), "/proxenos.recipes.v1.rs"));
 }
+
+/// Routing-engine wire types (v1.0/phase-6). `RouteDryRunRequest` /
+/// `RouteDecisionProto` / `RouteAliasProto` and the alias-CRUD messages; the
+/// `proxenos-routing` codec converts to and from the domain types. Reuses
+/// [`crate::pools`]'s `ModalityProto` via `extern_path`. See
+/// `proto/routing.proto`.
+#[allow(missing_docs)]
+pub mod routing {
+    include!(concat!(env!("OUT_DIR"), "/proxenos.routing.v1.rs"));
+}

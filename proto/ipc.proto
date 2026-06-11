@@ -5,6 +5,7 @@ package proxenos.ipc.v1;
 import "capabilities.proto";
 import "pools.proto";
 import "recipes.proto";
+import "routing.proto";
 
 message ClientFrame {
   uint64 request_id = 1;
@@ -72,6 +73,18 @@ message ClientFrame {
     ListRecipesRequest list_recipes = 82;
     GetRecipeRequest get_recipe = 83;
     LaunchRecipeRequest launch_recipe = 84;
+    // ---- v1.0/phase-6 (routing engine) ----
+    // route_dry_run (85, gate_pool_read) + calibrate_pool (86, gate_pool_manage,
+    // the 6.4 bench trigger) + the alias CRUD (87-90). No new grant: routing is
+    // pool-registry-adjacent infra, gated through the existing PoolObserve-split
+    // wrappers. Descriptor types come from proxenos.routing.v1; calibrate reuses
+    // proxenos.pools.v1.ThroughputSampleProto.
+    RouteDryRunRequest route_dry_run = 85;
+    CalibratePoolRequest calibrate_pool = 86;
+    SetRouteAliasRequest set_route_alias = 87;
+    RemoveRouteAliasRequest remove_route_alias = 88;
+    ListRouteAliasesRequest list_route_aliases = 89;
+    GetRouteAliasRequest get_route_alias = 90;
   }
 }
 
@@ -124,6 +137,14 @@ message ServerFrame {
     ListRecipesResponse list_recipes = 82;
     GetRecipeResponse get_recipe = 83;
     LaunchRecipeResponse launch_recipe = 84;
+    // ---- v1.0/phase-6 (routing engine) ----
+    // Mirror the request tags above.
+    RouteDryRunResponse route_dry_run = 85;
+    CalibratePoolResponse calibrate_pool = 86;
+    SetRouteAliasResponse set_route_alias = 87;
+    RemoveRouteAliasResponse remove_route_alias = 88;
+    ListRouteAliasesResponse list_route_aliases = 89;
+    GetRouteAliasResponse get_route_alias = 90;
     Error error = 100;
     Event event = 101;
   }
@@ -742,4 +763,88 @@ message LaunchRecipeResponse {
   // prost-encoded proxenos.sandbox.v1.ExecutionReportProto for the setup
   // command; empty when the recipe declares no setup step.
   bytes setup_report_payload = 8;
+}
+
+// =============================================================================
+// v1.0/phase-6: routing-engine RPCs
+// =============================================================================
+//
+// route_dry_run (the operator's what-if tool) + the route-alias CRUD. No new
+// grant: routing is pool-registry-adjacent global infrastructure, gated through
+// the existing PoolObserve-split wrappers (reads on gate_pool_read, writes on
+// gate_pool_manage). Descriptor types (RouteAliasProto, RouteDecisionProto,
+// RouteExplanationProto, PolicyPresetProto, ...) come from proxenos.routing.v1;
+// the dry-run request's `required_modality` reuses proxenos.pools.v1's
+// ModalityProto. route_dry_run ALWAYS emits route.decided (every outcome,
+// including no_eligible and unresolved). The requestor is the calling session
+// (server-derived; never on the wire — Principle 14).
+
+message RouteDryRunRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_read)
+  string target = 2;                     // alias name or model_variant_id
+  bool allow_hosted = 3;                 // request-level hosted opt-in (OR'd with the alias's)
+  uint32 min_context = 4;                // 0 = unstated (no context requirement)
+  proxenos.pools.v1.ModalityProto required_modality = 5;  // UNSPECIFIED = no modality constraint
+  proxenos.routing.v1.PolicyPresetProto policy_override = 6; // UNSPECIFIED = defer to alias/daemon default
+}
+message RouteDryRunResponse {
+  // Exactly one arm is set, matching the engine's RouteOutcome 1:1.
+  oneof outcome {
+    proxenos.routing.v1.RouteDecisionProto decided = 1;
+    proxenos.routing.v1.NoEligiblePoolProto no_eligible = 2;
+    proxenos.routing.v1.UnresolvedProto unresolved = 3;
+  }
+}
+
+// Trigger an on-demand throughput calibration for one pool (v1.0/6.4 — the
+// bench trigger; throughput's only writer). gate_pool_manage: it faults the
+// model into memory and runs real inference, which on a demand-paged backend
+// evicts whatever is resident — a backend perturbation, not a read. The kernel
+// resolves the pool → its backend → the adapter for that backend's kind →
+// trigger_bench → record_pool_throughput (which stamps last_probed_at), then
+// returns the recorded sample. Hosted backends answer typed-unsupported (their
+// throughput is never measured). Not audited (advisory throughput write — the
+// pool-registry invariant).
+message CalibratePoolRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_manage)
+  string pool_id = 2;
+}
+message CalibratePoolResponse {
+  // The sample just measured and recorded onto the pool.
+  proxenos.pools.v1.ThroughputSampleProto sample = 1;
+}
+
+// Upsert a route alias. Emits route.alias_set.
+message SetRouteAliasRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_manage)
+  proxenos.routing.v1.RouteAliasProto alias = 2;
+}
+message SetRouteAliasResponse {}
+
+// Remove a route alias by name. Idempotent; emits route.alias_removed iff a row
+// existed. `existed` reports whether one did.
+message RemoveRouteAliasRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_manage)
+  string name = 2;
+}
+message RemoveRouteAliasResponse {
+  bool existed = 1;
+}
+
+// List all route aliases, name-ordered.
+message ListRouteAliasesRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_read)
+}
+message ListRouteAliasesResponse {
+  repeated proxenos.routing.v1.RouteAliasProto aliases = 1;
+}
+
+// Fetch one route alias by name. present = false => alias unset.
+message GetRouteAliasRequest {
+  string capability_id = 1;              // PoolManage (gate_pool_read)
+  string name = 2;
+}
+message GetRouteAliasResponse {
+  bool present = 1;
+  proxenos.routing.v1.RouteAliasProto alias = 2;  // unset when present = false
 }

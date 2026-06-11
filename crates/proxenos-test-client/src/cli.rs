@@ -69,6 +69,36 @@ pub enum Command {
     /// Harness-recipe operations (register / remove / list / get / policy / launch).
     #[command(subcommand)]
     Recipe(RecipeCommand),
+    /// Dry-run the routing engine for a target (alias name or model id): render
+    /// the resolved target, the scoring preset, and the ranked candidate chain
+    /// with per-candidate explanations — or the near-miss / unresolved report.
+    /// The operator's what-if tool; `PoolManage`-gated, always audited
+    /// (`route.decided`). No capability flag — it auto-discovers the session's
+    /// `pool_manage` cap (the pool/recipe precedent).
+    Route {
+        /// The `model` field to resolve: an alias name (e.g. `proxenos/small`)
+        /// or an exact `model_variant_id`.
+        target: String,
+        /// Opt into hosted pools. Default off — the fail-closed hosted gate
+        /// keeps routing local-only unless asked.
+        #[arg(long)]
+        allow_hosted: bool,
+        /// Minimum context window in tokens the request needs (omit = unstated;
+        /// a pool with unknown context then passes).
+        #[arg(long)]
+        min_context: Option<u32>,
+        /// Require a modality (omit = no modality constraint).
+        #[arg(long, value_enum)]
+        modality: Option<ModalityArg>,
+        /// Override the daemon/alias default preset for this what-if (omit =
+        /// defer to the resolved alias's policy, then the daemon default).
+        #[arg(long, value_enum)]
+        policy: Option<PresetArg>,
+    },
+    /// Route-alias operations (set / remove / list / get). The operator-editable
+    /// named-target table; `PoolManage`-gated (writes audited).
+    #[command(subcommand)]
+    RouteAlias(RouteAliasCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -395,6 +425,13 @@ pub enum PoolCommand {
     Enable { pool_id: String },
     /// Disable a pool (excluded from routable).
     Disable { pool_id: String },
+    /// Trigger an on-demand throughput calibration (the bench trigger).
+    ///
+    /// WARNING: this faults the model into memory and runs real inference,
+    /// which on a demand-paged backend (oMLX) EVICTS whatever is currently
+    /// resident. It is the only writer of `effective_throughput`. Hosted pools
+    /// are not supported (their throughput is never measured).
+    Calibrate { pool_id: String },
     /// Model-class override operations (get / set / clear).
     #[command(subcommand)]
     Class(PoolClassCommand),
@@ -535,6 +572,76 @@ pub enum ConcurrencyProfileArg {
     ConcurrentOk,
     SerializesStrict,
     Queue,
+}
+
+// =============================================================================
+// Routing (v1.0/phase-6 milestone 6.3)
+// =============================================================================
+//
+// Every route / route-alias RPC is `PoolManage`-gated. Like the pool/recipe
+// commands, none takes a capability flag: each invocation opens a fresh session
+// and auto-discovers that session's `pool_manage` cap at dispatch time
+// (`main.rs::pool_manage_cap`).
+
+#[derive(Debug, Subcommand)]
+pub enum RouteAliasCommand {
+    /// Create or update a route alias (upsert). Exactly one of `--class` /
+    /// `--model` names the target.
+    Set {
+        /// The alias name a client puts in the `model` field (e.g.
+        /// `proxenos/haiku`, `fast-local`).
+        name: String,
+        /// A capability-class floor target (mutually exclusive with `--model`).
+        #[arg(long, value_enum, conflicts_with = "model")]
+        class: Option<ClassArg>,
+        /// An exact `model_variant_id` target (mutually exclusive with
+        /// `--class`).
+        #[arg(long, conflicts_with = "class")]
+        model: Option<String>,
+        /// The preset to route through this alias with (omit = the
+        /// request/daemon default).
+        #[arg(long, value_enum)]
+        policy: Option<PresetArg>,
+        /// Allow this alias to select hosted pools (default false — the
+        /// fail-closed gate; the seeded class aliases never set it).
+        #[arg(long)]
+        allow_hosted: bool,
+    },
+    /// Remove a route alias by name (idempotent; reports whether one existed).
+    Remove { name: String },
+    /// List all route aliases (name-ordered).
+    List,
+    /// Fetch one route alias by name.
+    Get { name: String },
+}
+
+/// A required-modality argument for `route`. The value names match the
+/// `proxenos.pools.v1.ModalityProto` discriminants.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ModalityArg {
+    Text,
+    Vision,
+    Audio,
+}
+
+/// A policy-preset argument. The value names are the append-only
+/// `policy_preset_str` discriminants exactly (CLI vocabulary = stored
+/// discriminants), not clap's default kebab-case.
+// The shared `Prefer` prefix mirrors the domain `PolicyPreset` and the
+// `prefer_*` discriminants exactly; dropping it to satisfy the lint would
+// diverge the CLI vocabulary from the canonical names (the domain enum dodges
+// this same lint via `#[non_exhaustive]`, which a clap ValueEnum can't be).
+#[allow(clippy::enum_variant_names)]
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum PresetArg {
+    #[value(name = "prefer_local")]
+    PreferLocal,
+    #[value(name = "prefer_fastest")]
+    PreferFastest,
+    #[value(name = "prefer_cheapest")]
+    PreferCheapest,
+    #[value(name = "prefer_largest_model")]
+    PreferLargestModel,
 }
 
 #[cfg(test)]

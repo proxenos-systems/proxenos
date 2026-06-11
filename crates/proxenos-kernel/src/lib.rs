@@ -26,11 +26,13 @@ pub use recipe_launch::{LaunchOutcome, RecipeLaunchError, recipe_launch};
 pub use sandbox_create::CreateRefusal;
 
 use proxenos_audit::AuditLog;
+use proxenos_backends::BackendAdapter;
 use proxenos_capabilities::CapabilityEngine;
-use proxenos_credentials::Broker;
+use proxenos_credentials::{Broker, CredentialResolver};
 use proxenos_identity::IdentityStore;
 use proxenos_pools::PoolRegistry;
 use proxenos_recipes::RecipeRegistry;
+use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
 use proxenos_sandbox::SandboxRegistry;
 use proxenos_types::NodeId;
 use std::sync::Arc;
@@ -75,6 +77,48 @@ pub struct Kernel {
     /// daemon constructs a `SqliteRecipeRegistry` unconditionally — the
     /// `Option` is parity with `pool_registry`.
     pub recipe_registry: Option<Arc<dyn RecipeRegistry>>,
+    /// Route-alias registry (v1.0/phase-6). The operator-editable named-target
+    /// table (`proxenos/{small,mid,large,frontier}` + operator entries) that
+    /// `route_dry_run` resolves over and the alias-CRUD RPCs (tags 87-90)
+    /// administer, gated on `PoolManage` (routing needs no new grant — it is
+    /// pool-registry-adjacent infrastructure). `None` only in kernel-level
+    /// tests; the daemon constructs a `SqliteRouteAliasRegistry`
+    /// unconditionally — the `Option` is parity with `pool_registry`.
+    pub route_alias_registry: Option<Arc<dyn RouteAliasRegistry>>,
+    /// Per-backend in-flight concurrency counters the routing scorer weighs
+    /// headroom against (v1.0/phase-6; design-notes decision 4). Empty and
+    /// read-only in v1.0/6.3 — `route_dry_run` reads it, nothing writes it yet,
+    /// so every backend scores as fully idle. **Phase-7 swaps this wrapper**
+    /// for shared-mutable access (live `increment`/`decrement` on dispatch) —
+    /// likely `Arc<RwLock<…>>` or sharded atomics, a concurrency design that
+    /// phase owns; a bare `Arc` here is the minimal read-only seam, not a guess
+    /// at that design.
+    pub router_state: Arc<RouterState>,
+    /// The backend adapters, kind-dispatched (v1.0/6.4). The `calibrate_pool`
+    /// handler resolves a pool's backend to the adapter matching its
+    /// `BackendKind` and drives `trigger_bench` (the bench trigger — throughput's
+    /// only writer). Shared (the same `Arc`) with the daemon's periodic reconcile
+    /// task, which holds the identical set; the slice is kind-dispatched, so an
+    /// empty set (kernel-level tests) simply yields a clean "no adapter for this
+    /// backend" error from calibrate. Adapters are stateless beyond their HTTP
+    /// client.
+    pub backend_adapters: Arc<[Box<dyn BackendAdapter>]>,
+    /// The daemon-internal credential resolver (v1.0/5.2; shared with the
+    /// reconcile task). `calibrate_pool` resolves a backend's bind-time
+    /// `BackendConfig.credential` through this layer when it has one — the only
+    /// dispatch-reachable use of the resolver, and a deliberate narrowing of the
+    /// `resolve_for_daemon`-never-from-dispatch invariant: the caller names a
+    /// `pool_id` (never a credential id), so the only resolvable secret is the
+    /// one an operator already bound via the `PoolManage`-gated register RPC, the
+    /// plaintext flows only to the adapter and is never returned, and calibrate
+    /// is itself `PoolManage`-gated — the bind-time authority model holds, so the
+    /// "unauthenticated secret oracle" threat the invariant guards against does
+    /// not arise (see `invariants.md`; the prose narrowing lands at 6.5).
+    pub credential_resolver: Arc<CredentialResolver>,
+    /// The daemon's default routing preset (`PROXENOS_ROUTE_POLICY`,
+    /// default `PreferLocal`). The fallback `decide()` uses when neither the
+    /// request (`route_dry_run`'s `--policy`) nor the resolved alias names one.
+    pub default_route_preset: PolicyPreset,
     /// This daemon's pinned node identity (v1.0: typically `local`). The
     /// pool-management dispatch stamps it into every registered
     /// `BackendConfig.node` — clients never assert node identity — so the
@@ -97,6 +141,11 @@ impl Kernel {
         sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
         pool_registry: Option<Arc<dyn PoolRegistry>>,
         recipe_registry: Option<Arc<dyn RecipeRegistry>>,
+        route_alias_registry: Option<Arc<dyn RouteAliasRegistry>>,
+        router_state: Arc<RouterState>,
+        backend_adapters: Arc<[Box<dyn BackendAdapter>]>,
+        credential_resolver: Arc<CredentialResolver>,
+        default_route_preset: PolicyPreset,
         node: NodeId,
         daemon_version: &'static str,
     ) -> Self {
@@ -108,6 +157,11 @@ impl Kernel {
             sandbox_registry,
             pool_registry,
             recipe_registry,
+            route_alias_registry,
+            router_state,
+            backend_adapters,
+            credential_resolver,
+            default_route_preset,
             node,
             daemon_version,
         }

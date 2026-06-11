@@ -103,7 +103,7 @@ works, validated live**; in-sandbox plain-http inference is a documented v1.0 li
 `recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
 `docs/architecture/harness-recipes.md`.
 
-Registered audit kinds total **40**; workspace version **0.5.0**.
+Registered audit kinds total **43**; workspace version **0.6.0**.
 
 **`v1.0/phase-5` (hosted adapters) closed (5.1–5.5, version `0.5.0`)** —
 5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
@@ -159,6 +159,29 @@ generalized → **`docs/architecture/backends.md`** (chosen over a sibling `host
 — the three adapters share the trait/reconcile/invariant text); invariants updated (hosted
 semantics, `model_filter`, credential-failure-is-probe-failure, the 5.4 slot precedence, the
 subscription rule).
+
+**`v1.0/phase-6` (routing engine) closed (6.1–6.5, version `0.6.0`)** — the
+`proxenos-routing` crate: the pure `decide()` engine (resolve target → hard
+filters → six-factor scorer → ranked chain + per-candidate explanations, or
+`NoEligiblePool` near-misses), the four documented preset weight tables behind the
+`RouteScorer` trait (the `future/0017` seam; `HostedOnlyWhenFlagged` **retired** —
+the hosted gate is structural/fail-closed, not a preset), the operator-editable
+**route-alias** table (migration `0006`, seeded `proxenos/{small,mid,large,frontier}`,
+deterministic alias ▸ exact-model ▸ not-found resolution with documented shadowing),
+and `RouterState` (per-backend in-flight headroom, phase-7-fed). 6.1 types/derivation/
+storage; 6.2 the engine (the scenario table is the phase's center of mass; the sixth
+`capability` factor added here for `PreferLargestModel`); 6.3 kernel + IPC tags 85,
+87–90 + the test-client; **6.4 the bench trigger** — `BackendAdapter::trigger_bench`
+(throughput's only writer; the periodic probe still never benches), `MlxAdapter`
+against oMLX's `/admin/api/bench/*` (grounded live: `start` → poll `/results` →
+`gen_tps`), tag 86 `calibrate_pool` (`gate_pool_manage`), hosted → typed
+`Unsupported`; the calibrate handler is the **one dispatch-reachable
+`resolve_for_daemon` caller** (a narrowing — backend's own bind-time credential,
+`PoolManage`-gated, plaintext never returned; honest `pool_calibrate` consumer); 6.5
+docs + close. Audit kinds `route.{decided,alias_set,alias_removed}` (40 → 43, the
+scorer set `default_v1` append-only). No new audit kind in 6.4 (advisory throughput
+write). Subsystem deep-dive: `docs/architecture/routing.md`. The long-RPC async-status
+pattern (`calibrate_pool` + `recipe_launch`) is recorded as `docs/future/0018`.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -235,8 +258,9 @@ qualify the track:
   adapter) → `0.3.0` (**v1.0/phase-3 close**, stamped at v1.0/4.5 when tag-60 resolved — the
   early-shipped network-policy reconcile, see the one-time artifact below) → `0.4.0`
   (**v1.0/phase-4 close**, milestone 4.7 — harness recipes) → `0.5.0` (**v1.0/phase-5
-  close**, milestone 5.5 — hosted adapters). The next minor `0.6.0` lands at
-  v1.0/phase-6 (routing) close, and so on.
+  close**, milestone 5.5 — hosted adapters) → `0.6.0` (**v1.0/phase-6 close**,
+  milestone 6.5 — routing engine + the bench trigger). The next minor `0.7.0` lands at
+  v1.0/phase-7 (brokered endpoint) close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
@@ -298,7 +322,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **40** (test `proto_audited_markers_match_registered_kinds`).
+  **43** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
@@ -317,7 +341,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `attenuate` is bounded child ≤ parent).
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM (`future/0017`)**, network-policy mgmt RPCs
-  60–61, pool registry 70–79, recipes 80–84 (+ grant variants: `NetworkPolicyGrant`
+  60–61, pool registry 70–79, recipes 80–84, routing 85–90 (`route_dry_run` 85,
+  `calibrate_pool` 86, route-alias CRUD 87–90 — no new grant, `PoolManage`-gated) (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).

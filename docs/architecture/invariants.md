@@ -54,7 +54,10 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `recipe.registered`/`recipe.removed` from the v1.0/phase-4 recipe registry) →
   **39** (+`recipe.launched` with its emitter, `recipe_launch`, v1.0/4.3) →
   **40** (+`credential.resolved` with its emitter, `Broker::resolve_for_daemon`,
-  v1.0/5.2). New kinds extend the registry; they never rename or renumber.
+  v1.0/5.2) → **42** (+2 `route.alias_set`/`route.alias_removed` from the
+  v1.0/phase-6 route-alias registry, v1.0/6.1) → **43** (+`route.decided`, the
+  per-decision kind, with its kernel emitter in `route_dry_run`, v1.0/6.3). New
+  kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,
@@ -210,7 +213,8 @@ See also `docs/architecture/credentials.md`,
   `credential_not_found`, `internal`) are also append-only. v1.0/5.2 added
   `credential.resolved` (the daemon-internal `Broker::resolve_for_daemon` egress
   record); its `consumer` discriminant set
-  (`proxenos_audit::CREDENTIAL_RESOLVE_CONSUMERS`, starts `backend_probe`) is
+  (`proxenos_audit::CREDENTIAL_RESOLVE_CONSUMERS`, starts `backend_probe`; v1.0/6.4
+  appended `pool_calibrate` for the operator-triggered bench) is
   append-only on the same terms, tripwired by
   `credential_resolve_consumer_strings_round_trip`. `credential.resolved` is
   emitted **per store egress** (a resolver cache miss), deliberately not per
@@ -223,10 +227,19 @@ See also `docs/architecture/credentials.md`,
   consumer is itself capability-gated and audited — `BackendConfig.credential`
   rides the `PoolManage`-gated register RPC), and every plaintext egress is
   audited as `credential.resolved`. The method must never be reachable from IPC
-  dispatch, directly or transitively — exposing it over the wire would turn the
-  bind-time authority model into an unauthenticated secret oracle. v1 is
-  single-owner; multi-user ownership semantics are a recorded v2 design question
-  (phase-5 design-notes decision 2).
+  dispatch **as a caller-chosen-credential oracle** — exposing *that* over the
+  wire would turn the bind-time authority model into an unauthenticated secret
+  oracle. The one permitted dispatch-reachable resolution is **`calibrate_pool`**
+  (v1.0/6.4, the bench trigger): it is `PoolManage`-gated, the caller names a
+  `pool_id` (never a credential id), so the only resolvable secret is the one an
+  operator already bound to that backend at register time, and the plaintext
+  flows only into the adapter's `trigger_bench` call and is never returned to the
+  caller. The bind-time authority model therefore holds and no oracle arises —
+  the carve-out is a narrowing of *where* the method may be reached, not of *what
+  authority* gates it. (A keyed local oMLX is a real configuration; a hardwired
+  no-credential calibrate would 401 against its admin bench surface, with nothing
+  pointing at why.) v1 is single-owner; multi-user ownership semantics are a
+  recorded v2 design question (phase-5 design-notes decision 2).
 - **The broker never stores a subscription OAuth token** (v1.0/5.2, phase-5
   design-notes decision 2). `enroll` AND `rotate` hard-refuse secrets whose
   bytes (after leading-ASCII-whitespace trim) start with `sk-ant-oat`, with an
@@ -823,6 +836,73 @@ See also `docs/architecture/sandboxing.md`,
   container engine is reachable. Future hash-mismatch-after-reunpack failures will
   surface as a new `sandbox.create_failed` reason `avf_guest_image_corrupted` —
   append-only, added when the code that emits it lands.
+
+---
+
+## Routing (v1.0/phase-6)
+
+- **The hosted gate is fail-closed.** Absent the explicit `allow_hosted` flag
+  (request-level OR alias-level), pools on `HostedTrusted` / `HostedAggregator`
+  backends are excluded at the *hard-filter* stage — **including when nothing
+  local matches**, where the result is `NoEligiblePool` naming the flag (the
+  near-miss report shows the hosted pools that would have matched), never a
+  silent widening. No prompt egresses to a hosted provider by fallback surprise.
+  The gate is structural, not a policy choice — which is why
+  `HostedOnlyWhenFlagged` was retired as a preset (decision 1). Pinned by the 6.2
+  scenario table.
+- **Unclassified pools never match a class floor, and the facts→class default
+  never upgrades on absent information** (Amendment 07, now enforced in code). A
+  model with neither an override nor a `total_params` fact is *unclassified* and
+  excluded from class-floored selection. The sixth `capability` *scoring* factor
+  (added 6.2 to give `PreferLargestModel` a dimension) is distinct from this
+  *filtering* contract: it ranks eligible candidates and scores an unclassified
+  pool at a floor, but never lets one *match* a class floor it was filtered out
+  of. Exact-model / `Model(..)`-alias requests bypass class entirely.
+- **Stale residency is a latency miss, never a routing error.** A `paged_out`
+  candidate is routable at a weighted load-cost (the `residency` factor), not
+  filtered out; authoritative readiness is known only at dispatch (phase-7).
+- **Alias resolution is deterministic and total-ordered** — registered alias name
+  ▸ exact `model_variant_id` ▸ `NotFound`. An alias may shadow a real model id;
+  that is documented operator choice (the seeded `proxenos/` prefix makes
+  accidents unlikely). `route.alias_set` / `route.alias_removed` audit the
+  mutations (the `pool.override_set` precedent). Pinned by the 6.1 resolution-order
+  tests incl. shadowing.
+- **The probe still never benchmarks; `trigger_bench` is operator-explicit,
+  manage-gated, and the only writer of `effective_throughput`** (v1.0/6.4). The
+  periodic reconcile never calls it (the phase-2 never-fault-in-to-measure rule
+  holds unchanged); the only path to throughput data is `calibrate_pool` (tag 86,
+  `gate_pool_manage` — it perturbs the backend, faulting a model in and possibly
+  evicting resident ones) → `BackendAdapter::trigger_bench` →
+  `record_pool_throughput` (which stamps `last_probed_at`). Hosted adapters return
+  `AdapterError::Unsupported` from the default trait impl — hosted throughput is
+  never measured. `trigger_bench` maps oMLX's single-request `gen_tps` (decode TG)
+  to `ThroughputSample` at `measured_at_concurrency = 1`. No new audit kind: the
+  throughput write is advisory and deliberately unaudited (the pool-registry
+  rule); an operator-perturbation `pool.calibrated` kind is a recorded append-only
+  deferral (`docs/architecture/routing.md`). Pinned by the
+  `proxenos-backends` bench wiremock test + the `#[ignore]`d live bench.
+- **Every `decide()` emits `route.decided`** — dry-run included (an operator
+  probing routes is operator action) — with requestor attribution (Principle 14):
+  requestor session, target string, resolution discriminant, selected `pool_id`
+  (or none + the no-eligible reason), preset, candidate count, and the **`scorer`
+  discriminant**. The scorer set (`proxenos_routing::ROUTE_SCORER_IDS`, starts
+  `"default_v1"`) is append-only — strategos replaces *who scores*, never
+  *whether the chain records it*; tripwired by `scorer_set_is_append_only`. The
+  emitter is warn-and-continue on an audit-append failure (a read-only what-if
+  must still answer; the fail-closed-on-audit posture is for credential plaintext,
+  not decisions).
+- **Routing performs no memory admission** (decision 4). `Pool` carries no
+  footprint field; the backend's own prefill admission control is authoritative,
+  and daemon-side double bookkeeping would diverge from it. Concurrency is the one
+  live interface — `RouterState`'s per-backend in-flight counters, which the
+  scorer weighs as headroom (unconsumed by live traffic until phase-7; fed
+  synthetically in tests). Real memory admission, if ever wanted, belongs to
+  `future/0014`.
+- **`calibrate_pool` is the one dispatch-reachable `resolve_for_daemon` caller**
+  (the credentials-section narrowing): it resolves only the pool's backend's
+  bind-time credential, `PoolManage`-gated, plaintext never returned — see the
+  `Broker::resolve_for_daemon` invariant above. Its `credential.resolved` egress
+  is attributed to the distinct `pool_calibrate` consumer.
 
 ---
 

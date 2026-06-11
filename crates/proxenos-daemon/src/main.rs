@@ -27,6 +27,9 @@ use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
 use proxenos_pools::{PoolRegistry, SqlitePoolRegistry};
+use proxenos_routing::{
+    RouteAliasRegistry, RouterState, SqliteRouteAliasRegistry, policy_preset_from_str,
+};
 use proxenos_store::Store;
 use std::sync::Arc;
 use std::time::Duration;
@@ -414,16 +417,91 @@ async fn main() -> anyhow::Result<()> {
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 
+    // The route-alias registry (v1.0/phase-6) is likewise always present. Seed
+    // the default proxenos/{small,mid,large,frontier} class aliases on FIRST
+    // start only, behind a state-dir sentinel (the recipe-seed precedent): a
+    // "seed if absent by name" would re-add an alias the operator deleted, so
+    // the sentinel — which persists past the row — makes removal stick. A
+    // failed seed or sentinel write is non-fatal and self-heals next start (the
+    // insert is conflict-idempotent), so neither aborts startup.
+    let route_alias_registry_concrete =
+        SqliteRouteAliasRegistry::new(store.pool().clone(), audit.clone());
+    let alias_seed_sentinel = state_dir.join("default-route-aliases.seeded");
+    if !alias_seed_sentinel.exists() {
+        match route_alias_registry_concrete.seed_default_aliases().await {
+            Ok(n) => {
+                if let Err(e) = std::fs::write(
+                    &alias_seed_sentinel,
+                    "proxenos/{small,mid,large,frontier}\n",
+                ) {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the default-route-aliases seed sentinel; the seed will \
+                         be re-attempted next start (the insert is conflict-idempotent)"
+                    );
+                } else {
+                    tracing::info!(aliases_seeded = n, "seeded default route aliases");
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "default route-alias seed failed; will retry on next start"
+            ),
+        }
+    }
+    let route_alias_registry: Arc<dyn RouteAliasRegistry> = Arc::new(route_alias_registry_concrete);
+
+    // The per-backend in-flight counters the routing scorer weighs headroom
+    // against. Empty + read-only in v1.0/6.3 (route_dry_run reads it; nothing
+    // writes it yet); phase-7 feeds it from live request dispatch.
+    let router_state = Arc::new(RouterState::new());
+
+    // The daemon's default routing preset (the fallback decide() uses absent a
+    // request/alias override). An unrecognized PROXENOS_ROUTE_POLICY is a
+    // startup error — fail fast over silently routing under the wrong policy.
+    let default_route_preset = policy_preset_from_str(&args.route_policy).with_context(|| {
+        format!(
+            "invalid --route-policy / PROXENOS_ROUTE_POLICY: {:?} \
+             (expected prefer_local | prefer_fastest | prefer_cheapest | prefer_largest_model)",
+            args.route_policy
+        )
+    })?;
+
+    // The backend adapters, built once and shared (the same `Arc`) between the
+    // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched) and the
+    // periodic reconcile task below. Dispatch is by kind, so a slice suffices:
+    // oMLX (local) + the v1.0/phase-5 hosted adapters (Anthropic + the
+    // OpenAI-compatible catch-all, e.g. OpenRouter).
+    let backend_adapters: Arc<[Box<dyn BackendAdapter>]> = {
+        let v: Vec<Box<dyn BackendAdapter>> = vec![
+            Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
+            Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
+            Box::new(
+                OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,
+            ),
+        ];
+        Arc::from(v)
+    };
+    // The daemon-internal credential resolver (v1.0/5.2): hosted probes resolve
+    // their key through this resolve-and-cache layer over the broker, and the
+    // v1.0/6.4 calibrate handler resolves a keyed backend's credential through
+    // the SAME instance — so a rotation invalidated by the reconcile's 401 path
+    // is visible to a subsequent calibrate, and vice versa.
+    let credential_resolver = Arc::new(CredentialResolver::new(broker.clone()));
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
         capabilities,
-        // Cloned (Arc) so the daemon-internal credential resolver for the pool
-        // probe (v1.0/phase-5) can share the same broker.
         broker.clone(),
         sandbox_registry,
         Some(pool_registry.clone()),
         Some(recipe_registry),
+        Some(route_alias_registry),
+        router_state,
+        backend_adapters.clone(),
+        credential_resolver.clone(),
+        default_route_preset,
         node,
         env!("CARGO_PKG_VERSION"),
     ));
@@ -488,19 +566,10 @@ async fn main() -> anyhow::Result<()> {
         let registry = pool_registry.clone();
         let shutdown = shutdown.clone();
         let interval = Duration::from_secs(args.pool_probe_interval_secs.max(1));
-        // Dispatch is by kind, so a slice keeps room for further adapters without
-        // a HashMap: oMLX (local), plus the v1.0/phase-5 hosted adapters
-        // (Anthropic + the OpenAI-compatible catch-all, e.g. OpenRouter).
-        let adapters: Vec<Box<dyn BackendAdapter>> = vec![
-            Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
-            Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
-            Box::new(
-                OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,
-            ),
-        ];
-        // The daemon-internal credential resolver (v1.0/phase-5): hosted probes
-        // resolve their key through this resolve-and-cache layer over the broker.
-        let resolver = CredentialResolver::new(broker.clone());
+        // The same adapter set + resolver the kernel holds (shared Arc); the
+        // reconcile passes them by slice/ref.
+        let adapters = backend_adapters.clone();
+        let resolver = credential_resolver.clone();
         tasks.spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             // Don't burst missed ticks after a slow pass — wait `interval`
@@ -512,6 +581,8 @@ async fn main() -> anyhow::Result<()> {
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
                         match reconcile_pools(&registry, &adapters, &resolver).await {
+                            // (adapters: Arc<[…]> derefs to the &[…] slice;
+                            // resolver: Arc<CredentialResolver> to &CredentialResolver.)
                             Ok(r) => tracing::debug!(
                                 backends = r.backends_probed,
                                 reachable = r.backends_reachable,

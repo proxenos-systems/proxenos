@@ -18,13 +18,35 @@
 use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
 use async_trait::async_trait;
 use proxenos_credentials::Secret;
-use proxenos_pools::{Acceleration, BackendKind, CostVector, Modality, ModelFacts, Residency};
+use proxenos_pools::{
+    Acceleration, BackendKind, CostVector, Modality, ModelFacts, Residency, ThroughputSample,
+};
 use std::time::Duration;
 
 /// The per-probe HTTP timeout. Generous enough for a cold `/v1/models/status`
 /// (oMLX's admin snapshot is lock-free under load), short enough that a hung
 /// backend never stalls the reconcile interval.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The on-demand bench (v1.0/6.4) request shape — one prompt length, no batch
+/// sizes, so the run produces exactly one single-request result row. The
+/// generation length matches the oMLX admin UI's fixed default. These are not
+/// operator-tunable in v1: a calibration is an idle (concurrency-1) decode-speed
+/// measurement, not a sweep.
+const BENCH_PROMPT_TOKENS: u32 = 1024;
+const BENCH_GENERATION_TOKENS: u32 = 128;
+
+/// How long to wait between `/results` polls while a bench runs. Each poll is a
+/// cheap read of the backend's current bench state; the run itself proceeds in
+/// an oMLX background task.
+const BENCH_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// The overall deadline for a single calibration. A cold model load plus a
+/// warmup + a 1024/128 run is seconds on a warm host but can be much longer on
+/// first load of a large model; this bounds a wedged backend without truncating
+/// a legitimately slow load. (Calibration is operator-explicit and rare, unlike
+/// the interval-bounded probe.)
+const BENCH_DEADLINE: Duration = Duration::from_secs(600);
 
 /// Adapter for an oMLX backend.
 pub struct MlxAdapter {
@@ -111,6 +133,131 @@ impl MlxAdapter {
             .await
             .map_err(|e| malformed(format!("invalid JSON: {e}")))
     }
+
+    /// `POST {origin}/admin/api/bench/start` → the `bench_id`. The body is the
+    /// minimal idle-calibration shape (one prompt length, no batch sizes). A
+    /// keyed oMLX (operator chose `--api-key`) is authenticated with
+    /// `Authorization: Bearer`; our deployment is keyless so this is normally
+    /// absent (the admin-surface keyed-auth header is the OpenAI-compatible
+    /// convention oMLX exposes — unverified against `/admin` in v1, which our
+    /// keyless live test does not exercise). A 401 maps to
+    /// [`AdapterError::Unauthorized`]; a 409 (another bench already running) or
+    /// any other non-success maps to [`AdapterError::MalformedResponse`].
+    async fn bench_start(
+        &self,
+        origin: &str,
+        credential: Option<&Secret>,
+        model_variant_id: &str,
+    ) -> Result<String, AdapterError> {
+        const ENDPOINT: &str = "/admin/api/bench/start";
+        let url = format!("{origin}{ENDPOINT}");
+        let mut req = self.http.post(&url).json(&BenchStartRequest {
+            model_id: model_variant_id,
+            prompt_lengths: &[BENCH_PROMPT_TOKENS],
+            generation_length: BENCH_GENERATION_TOKENS,
+            batch_sizes: &[],
+        });
+        if let Some(secret) = credential {
+            let key = secret
+                .as_str()
+                .map_err(|_| AdapterError::MalformedResponse {
+                    endpoint: ENDPOINT.to_string(),
+                    detail: "credential is not valid UTF-8".to_string(),
+                })?;
+            req = req.bearer_auth(key);
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| AdapterError::MalformedResponse {
+                endpoint: ENDPOINT.to_string(),
+                detail: format!("request failed: {e}"),
+            })?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(AdapterError::Unauthorized {
+                endpoint: ENDPOINT.to_string(),
+            });
+        }
+        if !status.is_success() {
+            return Err(AdapterError::MalformedResponse {
+                endpoint: ENDPOINT.to_string(),
+                detail: format!("non-success status starting benchmark: {status}"),
+            });
+        }
+        let started: BenchStarted =
+            resp.json()
+                .await
+                .map_err(|e| AdapterError::MalformedResponse {
+                    endpoint: ENDPOINT.to_string(),
+                    detail: format!("invalid start response JSON: {e}"),
+                })?;
+        if started.bench_id.trim().is_empty() {
+            return Err(AdapterError::MalformedResponse {
+                endpoint: ENDPOINT.to_string(),
+                detail: "start response carried no bench_id".to_string(),
+            });
+        }
+        Ok(started.bench_id)
+    }
+
+    /// `GET {origin}/admin/api/bench/{bench_id}/results` → the current bench
+    /// state. Returns `Some(sample)` once the run reaches `status:"completed"`
+    /// (mapping the single-request row's `gen_tps`), an `Err` once it reaches
+    /// `status:"error"` (carrying the backend's error message), and `None` while
+    /// it is still running (any non-terminal status) so the caller keeps
+    /// polling.
+    async fn bench_poll(
+        &self,
+        origin: &str,
+        bench_id: &str,
+    ) -> Result<Option<ThroughputSample>, AdapterError> {
+        let endpoint = format!("/admin/api/bench/{bench_id}/results");
+        let url = format!("{origin}{endpoint}");
+        let malformed = |detail: String| AdapterError::MalformedResponse {
+            endpoint: endpoint.clone(),
+            detail,
+        };
+        let resp = self
+            .http
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| malformed(format!("request failed: {e}")))?
+            .error_for_status()
+            .map_err(|e| malformed(format!("non-success status: {e}")))?;
+        let results: BenchResults = resp
+            .json()
+            .await
+            .map_err(|e| malformed(format!("invalid results JSON: {e}")))?;
+        match results.status.as_str() {
+            "completed" => {
+                // The minimal body produces exactly one single-request row; map
+                // its gen_tps (decode throughput — what the routing scorer
+                // weighs) at concurrency 1.
+                let single = results
+                    .results
+                    .iter()
+                    .find(|r| r.test_type.as_deref() == Some("single"))
+                    .ok_or_else(|| {
+                        malformed("completed bench carried no single-request result".to_string())
+                    })?;
+                let gen_tps = single.gen_tps.ok_or_else(|| {
+                    malformed("single-request result carried no gen_tps".to_string())
+                })?;
+                Ok(Some(ThroughputSample {
+                    tok_per_s: gen_tps,
+                    measured_at_concurrency: 1,
+                }))
+            }
+            "error" => Err(malformed(format!(
+                "backend benchmark failed: {}",
+                results.error.as_deref().unwrap_or("(no detail reported)")
+            ))),
+            // "running"/"pending"/anything non-terminal: keep polling.
+            _ => Ok(None),
+        }
+    }
 }
 
 #[async_trait]
@@ -152,11 +299,89 @@ impl BackendAdapter for MlxAdapter {
             pools: status.models.iter().filter_map(map_model).collect(),
         })
     }
+
+    /// Trigger oMLX's own prefix-cache-aware throughput benchmark for one model
+    /// and return the measured decode throughput. This is the operator-explicit
+    /// carve-out from the never-fault-in-to-measure rule (the periodic probe
+    /// never calls it): it loads the model and runs real inference.
+    ///
+    /// The flow is trigger → poll (the path oMLX's own admin UI uses, minus the
+    /// SSE): `POST /admin/api/bench/start` returns a `bench_id`, then
+    /// `GET /admin/api/bench/{bench_id}/results` is polled until the run reaches
+    /// a terminal status. Reading `/results` (plain JSON) rather than the SSE
+    /// stream avoids waiting on oMLX's post-run community upload and needs no
+    /// stream parser.
+    async fn trigger_bench(
+        &self,
+        endpoint_url: &str,
+        credential: Option<&Secret>,
+        model_variant_id: &str,
+    ) -> Result<ThroughputSample, AdapterError> {
+        let origin = Self::origin(endpoint_url)?;
+        let bench_id = self
+            .bench_start(&origin, credential, model_variant_id)
+            .await?;
+        let deadline = tokio::time::Instant::now() + BENCH_DEADLINE;
+        loop {
+            if let Some(sample) = self.bench_poll(&origin, &bench_id).await? {
+                return Ok(sample);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(AdapterError::MalformedResponse {
+                    endpoint: format!("/admin/api/bench/{bench_id}/results"),
+                    detail: format!(
+                        "benchmark did not complete within {}s",
+                        BENCH_DEADLINE.as_secs()
+                    ),
+                });
+            }
+            tokio::time::sleep(BENCH_POLL_INTERVAL).await;
+        }
+    }
 }
 
 // =============================================================================
 // Response models (allow-unknown — only the structural fields are named)
 // =============================================================================
+
+/// The `POST /admin/api/bench/start` request body (v1.0/6.4). One prompt length
+/// + no batch sizes ⇒ a single single-request result row.
+#[derive(serde::Serialize)]
+struct BenchStartRequest<'a> {
+    model_id: &'a str,
+    prompt_lengths: &'a [u32],
+    generation_length: u32,
+    batch_sizes: &'a [u32],
+}
+
+/// The `POST /admin/api/bench/start` response — only the `bench_id` is read.
+#[derive(serde::Deserialize)]
+struct BenchStarted {
+    bench_id: String,
+}
+
+/// The `GET /admin/api/bench/{bench_id}/results` response (allow-unknown). The
+/// adapter reads `status` (`"completed"` / `"error"` are terminal), the
+/// `error` message on failure, and the `results` rows on completion; the
+/// `upload_state` (oMLX's community-leaderboard upload) is deliberately unread.
+#[derive(serde::Deserialize)]
+struct BenchResults {
+    status: String,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    results: Vec<BenchResultRow>,
+}
+
+/// One benchmark result row (allow-unknown). The adapter keys on `test_type`
+/// (`"single"`) and reads `gen_tps` (text-generation / decode tok/s);
+/// `processing_tps` (prefill / PP) and the latency fields are captured by oMLX
+/// but unused in v1 (prefill/decode-ratio scoring is reserved-unscored).
+#[derive(serde::Deserialize)]
+struct BenchResultRow {
+    test_type: Option<String>,
+    gen_tps: Option<f32>,
+}
 
 #[derive(serde::Deserialize)]
 struct OpenApiDoc {

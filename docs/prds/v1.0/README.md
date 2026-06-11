@@ -106,9 +106,17 @@ Hosted providers as first-class backends, as built:
 
 Full spec + the recorded validation outcome: [`docs/prds/v1.0/phase-5-hosted-adapters.md`](phase-5-hosted-adapters.md).
 
-### v1.0/phase-6 — Routing engine + policy
+### v1.0/phase-6 — Routing engine + policy — **SHIPPED `0.6.0`** ([PRD](phase-6-routing.md) · [design notes](phase-6-design-notes.md) · [deep-dive](../../architecture/routing.md))
 
-The decision layer. Given an inbound request and current pool registry state, pick a target pool. Routing dimensions per [Amendment 01](../../architecture/amendments/01-worker-tiering-and-provider-boundary.md): capability class, prefill/decode ratio, latency requirement, cost ceiling, current load. Policy table user-configurable in the Mac app; v1.0 ships defaults: prefer-local, prefer-fastest, prefer-cheapest, prefer-largest-model, route-hosted-only-when-flagged. Fallback chains explicit per-policy. Decisions audited with full requestor attribution ([Principle 14](../../architecture/principles.md)). Routing ships **mechanism + a conservative default policy in proxd**; the policy-scorer seam is reserved for `strategos` ([`future/0017`](../../future/0017-wasm-component-host.md)), which assumes the policy layer only once fully integrated.
+The decision layer. Given an inbound request and current pool registry state, pick a target pool — a ranked candidate chain with per-candidate explanations, or a `NoEligiblePool` near-miss report. The pure `proxenos-routing` crate; the kernel hands it owned registry snapshots and `RouterState` (no live traffic until phase-7's endpoint feeds it). Routing ships **mechanism + a conservative default policy in proxd**; the policy-scorer seam is reserved for `strategos` ([`future/0017`](../../future/0017-wasm-component-host.md)), which assumes the policy layer only once fully integrated.
+
+As-built deltas from the sketch above:
+
+1. **Four presets, not five — the hosted gate is structural.** `prefer_local` (default), `prefer_fastest`, `prefer_cheapest`, `prefer_largest_model`; `route-hosted-only-when-flagged` was **retired as a preset** — the fail-closed `allow_hosted` gate is a *structural* hard filter (request- or alias-level opt-in), not a policy choice (design-notes decision 1).
+2. **Six scoring factors, not the sketch's dimension list.** residency · locality · cost · throughput · headroom · **capability** (the sixth, added at 6.2 to give `prefer_largest_model` a dimension). Amendment 01's **prefill/decode-ratio** and **latency-budget** are *reserved, unscored* fields — phase-7 can't infer them reliably yet. Each preset is a documented weight table (verbatim in the deep-dive); ties break pool-id-lexicographic.
+3. **Route aliases** (the ergonomic, drift-tolerant, strategos-replaceable layer): migration `0006`, seeded `proxenos/{small,mid,large,frontier}`, CRUD over IPC, deterministic alias ▸ exact-model ▸ not-found resolution. The "policy table user-configurable in the Mac app" (phase-8) *selects* presets and edits aliases — it does not author scorers.
+4. **The bench trigger (6.4)** — `pool calibrate` → `BackendAdapter::trigger_bench` → oMLX's `/admin/api/bench/*` (grounded live: `start` → poll `/results` → `gen_tps`) → `record_pool_throughput`, throughput's only writer; the periodic probe still never benches; hosted is typed-`Unsupported`. The handler is the one dispatch-reachable `resolve_for_daemon` caller (a deliberate narrowing — see [invariants.md](../../architecture/invariants.md)).
+5. **No new grant** — routing is pool-registry-adjacent infra, `PoolManage`-gated (tags 85–90). Decisions audited (`route.decided`) with full requestor attribution ([Principle 14](../../architecture/principles.md)); the `scorer` discriminant (`default_v1`) is append-only. The long-RPC async-status pattern (`calibrate_pool` + `recipe_launch`) is recorded as [`future/0018`](../../future/0018-async-long-rpc-status.md).
 
 ### v1.0/phase-7 — Unified OpenAI-compatible endpoint
 

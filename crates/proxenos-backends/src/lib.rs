@@ -116,6 +116,37 @@ pub trait BackendAdapter: Send + Sync {
         endpoint_url: &str,
         credential: Option<&Secret>,
     ) -> Result<ProbeResult, AdapterError>;
+
+    /// Trigger an on-demand throughput benchmark for one model and return the
+    /// measured sample (v1.0/phase-6, milestone 6.4 — throughput's first and
+    /// only writer).
+    ///
+    /// Unlike [`BackendAdapter::probe`] — which NEVER benchmarks, the normative
+    /// never-fault-in-to-measure rule — this is the deliberate, operator-explicit
+    /// carve-out: it loads the model into memory and runs real inference, which
+    /// on a demand-paged backend evicts whatever is resident. It is reached only
+    /// through the manage-gated `calibrate_pool` RPC; the periodic probe never
+    /// calls it.
+    ///
+    /// The default impl returns [`AdapterError::Unsupported`]: hosted providers
+    /// expose no benchmark surface (their throughput is whatever they report, if
+    /// anything — never something this system measures), and a backend kind that
+    /// cannot self-benchmark fails fast and typed rather than guessing. Only
+    /// [`MlxAdapter`] overrides it (against oMLX's own prefix-cache-aware bench).
+    ///
+    /// `credential` mirrors [`BackendAdapter::probe`]: the daemon-internal
+    /// resolver reads the backend's bound credential (when it has one — a keyed
+    /// oMLX is a valid configuration) and the adapter borrows it for the call.
+    /// The default impl returns before touching it, so a hosted attempt never
+    /// uses the secret.
+    async fn trigger_bench(
+        &self,
+        _endpoint_url: &str,
+        _credential: Option<&Secret>,
+        _model_variant_id: &str,
+    ) -> Result<ThroughputSample, AdapterError> {
+        Err(AdapterError::Unsupported { kind: self.kind() })
+    }
 }
 
 /// A fault during a probe that is NOT "the backend is down" (which is a normal
@@ -154,5 +185,13 @@ pub enum AdapterError {
     Unauthorized {
         /// The endpoint that returned the 401.
         endpoint: String,
+    },
+    /// The adapter does not support the requested operation for this backend
+    /// kind (v1.0/6.4). Returned by the default [`BackendAdapter::trigger_bench`]
+    /// for hosted kinds — hosted throughput is never measured.
+    #[error("operation not supported for backend kind {kind:?}")]
+    Unsupported {
+        /// The backend kind that does not support the operation.
+        kind: BackendKind,
     },
 }
