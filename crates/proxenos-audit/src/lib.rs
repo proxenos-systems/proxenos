@@ -362,6 +362,16 @@ impl AuditPayload for proxenos_proto::audit::RecipeLaunchedPayload {
     const KIND: &'static str = "recipe.launched";
 }
 
+// v1.0/phase-6 routing — the route-alias registry kinds (6.1).
+// Operator/session-attributed (the pool.override_set precedent).
+impl AuditPayload for proxenos_proto::audit::RouteAliasSetPayload {
+    const KIND: &'static str = "route.alias_set";
+}
+
+impl AuditPayload for proxenos_proto::audit::RouteAliasRemovedPayload {
+    const KIND: &'static str = "route.alias_removed";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -407,6 +417,8 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::RecipeRegisteredPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RecipeRemovedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RecipeLaunchedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::RouteAliasSetPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::RouteAliasRemovedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for

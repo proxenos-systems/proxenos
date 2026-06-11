@@ -1,0 +1,30 @@
+[package]
+name = "proxenos-routing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+proxenos-types.workspace = true
+proxenos-proto.workspace = true
+proxenos-audit.workspace = true
+# CapabilityClass / ModelFacts / Modality + their discriminant helpers come
+# from the pool registry; the dependency arrow is routing -> pools, never the
+# reverse (RouteAlias embeds routing-domain types, so pools must not see them).
+proxenos-pools.workspace = true
+async-trait.workspace = true
+prost.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+# 6.1 exercises the alias registry against a real migrated SQLite DB via
+# proxenos_store::Store::open(TempDir); no daemon / IPC / engine.
+proxenos-store.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+proptest.workspace = true
+uuid.workspace = true

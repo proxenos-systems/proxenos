@@ -433,3 +433,28 @@ message RecipeLaunchedPayload {
   // and returned for the interactive entrypoint exec.
   string exec_capability_id = 6;
 }
+
+// v1.0/phase-6 routing — the route-alias registry kinds (6.1). Both carry the
+// acting session (the pool.override_set / backend.registered precedent for
+// operator config edits). route.decided (the per-decision kind) lands with the
+// engine + dispatch in milestone 6.3.
+
+// AUDITED: kind = "route.alias_set"
+// Emitted when an operator creates or updates a route alias (the upsert path).
+// Captures the full new alias state — name, the resolved target (kind + value),
+// the optional policy preset, and the hosted opt-in.
+message RouteAliasSetPayload {
+  string name = 1;
+  string target_kind = 2;   // "class" | "model"
+  string target_value = 3;  // class discriminant | model_variant_id
+  string policy = 4;        // preset discriminant; "" = request/daemon default
+  bool allow_hosted = 5;
+}
+
+// AUDITED: kind = "route.alias_removed"
+// Emitted when an operator removes a route alias. Operator removal is the only
+// removal path in v1 (no reason discriminant; a future cause adds an
+// append-only field).
+message RouteAliasRemovedPayload {
+  string name = 1;
+}

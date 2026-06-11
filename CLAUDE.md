@@ -103,7 +103,7 @@ works, validated live**; in-sandbox plain-http inference is a documented v1.0 li
 `recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
 `docs/architecture/harness-recipes.md`.
 
-Registered audit kinds total **40**; workspace version **0.5.0**.
+Registered audit kinds total **42**; workspace version **0.5.0**.
 
 **`v1.0/phase-5` (hosted adapters) closed (5.1–5.5, version `0.5.0`)** —
 5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
@@ -298,7 +298,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **40** (test `proto_audited_markers_match_registered_kinds`).
+  **42** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
