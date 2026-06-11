@@ -103,16 +103,15 @@ works, validated live**; in-sandbox plain-http inference is a documented v1.0 li
 `recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
 `docs/architecture/harness-recipes.md`.
 
-Registered audit kinds total **40**; workspace version **0.4.0**.
+Registered audit kinds total **40**; workspace version **0.5.0**.
 
-**`v1.0/phase-5` (hosted adapters) is IN PROGRESS on branch `v1.0-phase-5-hosted-adapters`** —
+**`v1.0/phase-5` (hosted adapters) closed (5.1–5.5, version `0.5.0`)** —
 5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
 (the daemon-internal credential resolver: `Broker::resolve_for_daemon` + `CredentialResolver`
 resolve-and-cache, `credential.resolved` kind 40, the `sk-ant-oat*` enroll/rotate refusal,
-`--credential` flag), 5.3 (the two hosted adapters), and 5.4 (recipe credential-handle wiring)
-are committed; 5.5 (recipes/live validation/close) is BUILT and AVF-validated (below) — the
-youki x86_64 live re-run + the `0.5.0` bump/ledger/as-built PRD pass close the phase on the
-Linux box.
+`--credential` flag), 5.3 (the two hosted adapters), 5.4 (recipe credential-handle wiring),
+and 5.5 (recipes/live validation/close) — the flagship live e2e is proven on BOTH backends
+(AVF + youki runs recorded below).
 **5.3:** `AnthropicAdapter` (paginated `/v1/models`, `x-api-key`+`anthropic-version`) +
 `OpenAiCompatibleAdapter` (OpenRouter first instance: `/models`, `Bearer`, opportunistic
 `context_length`/`pricing`→cost-vector/`modality` enrichment) on the phase-2 `BackendAdapter`
@@ -153,7 +152,9 @@ CONNECT egress) → the 5.4 in-guest exact-value `$ANTHROPIC_API_KEY` sha256 ass
 fully-working in-sandbox harness; `future/0016` doesn't apply to a real-https endpoint) →
 sandbox-attributed `handle.used` + `recipe.launched` + chain verify. **AVF run recorded
 2026-06-11 UTC (22.2s wall): npm install OK through the egress, in-guest exact-value key,
-claude replied `proxenos` via an allowed CONNECT to `api.anthropic.com:443`.** Docs: `omlx-adapter.md`
+claude replied `proxenos` via an allowed CONNECT to `api.anthropic.com:443`. Youki (x86_64)
+run recorded 2026-06-11 UTC (~13s wall; suite 3/3 in 29.76s incl. the `claude-code-local`
+rename re-verifications): the same three assertion lines, claude replied `proxenos`.** Docs: `omlx-adapter.md`
 generalized → **`docs/architecture/backends.md`** (chosen over a sibling `hosted-adapters.md`
 — the three adapters share the trait/reconcile/invariant text); invariants updated (hosted
 semantics, `model_filter`, credential-failure-is-probe-failure, the 5.4 slot precedence, the
@@ -233,8 +234,9 @@ qualify the track:
   phase-tracked scheme) → `0.2.0` (**v1.0/phase-2 close**, milestone 2.5 — the oMLX backend
   adapter) → `0.3.0` (**v1.0/phase-3 close**, stamped at v1.0/4.5 when tag-60 resolved — the
   early-shipped network-policy reconcile, see the one-time artifact below) → `0.4.0`
-  (**v1.0/phase-4 close**, milestone 4.7 — harness recipes). The next minor `0.5.0` lands at
-  v1.0/phase-5 (hosted pools) close, and so on.
+  (**v1.0/phase-4 close**, milestone 4.7 — harness recipes) → `0.5.0` (**v1.0/phase-5
+  close**, milestone 5.5 — hosted adapters). The next minor `0.6.0` lands at
+  v1.0/phase-6 (routing) close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
