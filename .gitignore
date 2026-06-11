@@ -33,3 +33,6 @@ target
 # Claude Code local runtime state (scheduled-tasks lock, etc.).
 .claude/
 
+# git bundles produced by local `git bundle` exports.
+*.bundle
+
