@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-6 — Routing engine + policy
 
-> **Status:** Draft, ready for implementation
+> **Status:** SHIPPED — all milestones closed (6.1–6.5), workspace stamped `0.6.0`. As-built notes: `HostedOnlyWhenFlagged` retired as a preset (the gate is structural — decision 1); a sixth `capability` scoring factor was added at 6.2 (the five factors couldn't express `PreferLargestModel`); the bench trigger drives oMLX via `start` → poll `/results` (not SSE), maps `gen_tps`, and is the one dispatch-reachable `resolve_for_daemon` caller (a narrowing — see `invariants.md`); no new audit kind in 6.4 (advisory throughput write); the long-RPC async-status pattern is recorded as `future/0018`. Subsystem deep-dive: `docs/architecture/routing.md`.
 > **Priority:** v1.0 — the decision layer phase-7's endpoint dispatches through; the consumer the registry (1), the adapters (2, 5), and the class-override layer were built for. Phase-6 close bumps the workspace to **`0.6.0`**.
 > **Executor plan (two sessions, one model, no escalation turns — the cheapest phase since 1.x, deliberately):**
 > - **Session A = 6.1 + 6.2** — Claude Opus 4.8, **xhigh**: the types, storage, and the engine — intricate but fully-specified deterministic logic under table-driven tests.
