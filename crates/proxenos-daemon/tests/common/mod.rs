@@ -1291,7 +1291,7 @@ pub async fn drive_live_seeded_claude_code_install(
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    // The daemon seeded `claude-code` at first boot; launch THAT one.
+    // The daemon seeded `claude-code-local` at first boot; launch THAT one.
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -1309,9 +1309,9 @@ pub async fn drive_live_seeded_claude_code_install(
     let recipe_id = list
         .recipes
         .iter()
-        .find(|r| r.name == "claude-code")
+        .find(|r| r.name == "claude-code-local")
         .map(|r| r.id.clone())
-        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
+        .ok_or_else(|| anyhow!("the seeded claude-code-local recipe is missing"))?;
 
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
@@ -1368,5 +1368,237 @@ pub async fn drive_live_seeded_claude_code_install(
         &launched.lifecycle_capability_id,
     )
     .await?;
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-5 milestone 5.5 — the flagship claude-code-api live drive
+// =============================================================================
+
+/// The real Anthropic API key for the flagship live run, from
+/// `PROXENOS_LIVE_ANTHROPIC_API_KEY`; `Err(reason)` self-skips. Layered on
+/// the per-OS skip + [`real_internet_skip_reason`] — this run spends real
+/// (tiny: haiku, one-sentence prompt) money.
+pub fn live_anthropic_api_key() -> Result<String, &'static str> {
+    match std::env::var("PROXENOS_LIVE_ANTHROPIC_API_KEY") {
+        Ok(k) if !k.is_empty() => Ok(k),
+        _ => Err("PROXENOS_LIVE_ANTHROPIC_API_KEY not set (opt-in live Anthropic test)"),
+    }
+}
+
+/// The v1.0/phase-5 FLAGSHIP live validation (milestone 5.5): the first
+/// fully-working in-sandbox harness round-trip. Registers the documented
+/// `claude-code-api` recipe PROGRAMMATICALLY (design-notes decision 3: a
+/// UUID `CredentialHandleRef` cannot live in a seed row): enroll a real
+/// Anthropic key → [`proxenos_recipes::claude_code_variant`] (base-url
+/// `api.anthropic.com`, the derived egress destination, `claude-haiku-4-5`
+/// pinned, the credential slot) → launch (the real `npm install -g` through
+/// the CONNECT egress) → the 5.4 LIVE assertion (in-guest
+/// `$ANTHROPIC_API_KEY` equals the enrolled key EXACTLY, compared by sha256
+/// so the secret is never echoed — the supervisor resolved the
+/// launch-issued handle post-handshake) → a real `claude -p` against
+/// `api.anthropic.com` THROUGH the CONNECT egress with the brokered key
+/// (HTTPS rides the tunnel; the `docs/future/0016` plain-http limitation
+/// does not apply) → destroy → audit (chain; `recipe.launched`;
+/// `handle.issued`; `handle.used` attributed to the sandbox).
+pub async fn drive_live_claude_code_api_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let api_key = match live_anthropic_api_key() {
+        Ok(k) => k,
+        Err(reason) => {
+            eprintln!("skipping {test_name}: {reason}");
+            return Ok(());
+        }
+    };
+    let key_hash = sha256_hex(api_key.as_bytes());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // Enroll the real key (`sk-ant-api*` passes the broker's `sk-ant-oat*`
+    // subscription refusal by design) and register the api recipe with the
+    // handle REF — the recipe row carries the credential's UUID, never bytes.
+    let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
+    let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
+    let recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-api",
+        Some("https://api.anthropic.com"),
+        Some("claude-haiku-4-5"),
+        Some(proxenos_recipes::CredentialId(cred_uuid)),
+    )
+    .context("build the claude-code-api variant")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        proxenos_recipes::codec::recipe_to_proto(&recipe),
+    )
+    .await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+
+    // The setup report is the REAL `npm install -g` through the egress proxy.
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    // ---- the 5.4 live assertion: exact-value injected env ------------------
+    // The launch-issued handle resolved post-handshake into the spec env: the
+    // key var carries the enrolled key's EXACT bytes (sha256 compare, never
+    // echoed) and the endpoint-controlled vars are untouched by the handle.
+    let env_script = format!(
+        "test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\" \
+         && test \"$ANTHROPIC_BASE_URL\" = \"https://api.anthropic.com\" \
+         && test \"$ANTHROPIC_MODEL\" = \"claude-haiku-4-5\""
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest credential-env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!("{test_name}: in-guest $ANTHROPIC_API_KEY matches the enrolled key (sha256)");
+
+    // ---- the flagship round-trip --------------------------------------------
+    // A one-sentence prompt against the pinned haiku model. Claude swallows
+    // some failures into a silent zero-exit (4.7-proven), so the debug-log
+    // tail + the daemon-side egress decisions ride the failure message.
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
+             cat /work/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             exit $rc",
+            180_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    let events = {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::ListRecentNetworkEvents(
+                proto::ListRecentNetworkEventsRequest {
+                    sandbox_id: sandbox_id.clone(),
+                    limit: 16,
+                    after_event_id: String::new(),
+                },
+            ),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::ListRecentNetworkEvents(r) => Some(r),
+            _ => None,
+        })?
+    };
+    let egress: Vec<String> = events
+        .events
+        .iter()
+        .map(|e| {
+            format!(
+                "{} {}:{} {}",
+                e.decision, e.destination_host, e.destination_port, e.reason
+            )
+        })
+        .collect();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "claude -p against api.anthropic.com failed (exit {}): stderr: {stderr}; \
+         stdout: {stdout}; egress: {egress:?}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        !stdout.trim().is_empty(),
+        "claude -p printed nothing; stderr: {stderr}; egress: {egress:?}"
+    );
+    // The inference hop itself went through the CONNECT egress, authorized by
+    // the recipe-derived destination.
+    anyhow::ensure!(
+        events.events.iter().any(|e| e.decision == "allowed"
+            && e.destination_host == "api.anthropic.com"
+            && e.destination_port == 443),
+        "expected an allowed CONNECT to api.anthropic.com:443; egress: {egress:?}"
+    );
+    eprintln!("{test_name}: claude replied: {}", stdout.trim());
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- audit ---------------------------------------------------------------
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let kinds: std::collections::HashSet<&str> =
+        entries.iter().map(|e| e.event_kind.as_str()).collect();
+    for k in ["recipe.launched", "handle.issued", "handle.used"] {
+        anyhow::ensure!(
+            kinds.contains(k),
+            "missing audit kind {k}; present: {kinds:?}"
+        );
+    }
+    // The supervisor's post-handshake resolution attributed the use to THIS
+    // sandbox — the 5.4 `handle.used` half of the live assertion.
+    let used = entries
+        .iter()
+        .filter(|e| e.event_kind == "handle.used")
+        .filter_map(|e| audit_proto::HandleUsedPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.calling_sandbox == sandbox_id);
+    anyhow::ensure!(
+        used.is_some(),
+        "expected a handle.used audit with calling_sandbox == {sandbox_id}"
+    );
     Ok(())
 }

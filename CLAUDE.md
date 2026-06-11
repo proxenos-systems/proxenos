@@ -81,7 +81,8 @@ immediate first tick doubles as the startup probe), failure-isolated per backend
 `last_probed_at` stamping) was the only touch to closed phase-1 code — blob-only, no migration,
 no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter is the only
 component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
-no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
+no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/backends.md`
+(generalized from `omlx-adapter.md` at v1.0/5.5 — the trait, all three adapters, the resolver).
 
 **`v1.0/phase-4` (harness recipes) closed (4.1–4.7, version `0.4.0`)** — the `proxenos-recipes`
 crate: `HarnessRecipe` (the declarative harness-launch spec: mounts, env, network policy,
@@ -109,7 +110,9 @@ Registered audit kinds total **40**; workspace version **0.4.0**.
 (the daemon-internal credential resolver: `Broker::resolve_for_daemon` + `CredentialResolver`
 resolve-and-cache, `credential.resolved` kind 40, the `sk-ant-oat*` enroll/rotate refusal,
 `--credential` flag), 5.3 (the two hosted adapters), and 5.4 (recipe credential-handle wiring)
-are committed; 5.5 (recipes/live validation/close, `0.5.0`) remains.
+are committed; 5.5 (recipes/live validation/close) is BUILT and AVF-validated (below) — the
+youki x86_64 live re-run + the `0.5.0` bump/ledger/as-built PRD pass close the phase on the
+Linux box.
 **5.3:** `AnthropicAdapter` (paginated `/v1/models`, `x-api-key`+`anthropic-version`) +
 `OpenAiCompatibleAdapter` (OpenRouter first instance: `/models`, `Bearer`, opportunistic
 `context_length`/`pricing`→cost-vector/`modality` enrichment) on the phase-2 `BackendAdapter`
@@ -133,6 +136,28 @@ targeting them is a launch error); duplicate credential `env_name`s are a launch
 never carries a key past the placeholder (real keys go through the broker — a `recipe get` dump
 never holds plaintext). `RecipeLaunchError::Credential` names the enroll step. The in-guest
 exact-value env assertion rides the 5.5 `claude-code-api` live run.
+**5.5:** the recipe arc (design-notes decision 3) — the seed renamed **`claude-code-local`**
+(seed-name only; same stable id, no migration), **`claude-code-api`** documented + registered
+programmatically (NOT seeded: a UUID `CredentialHandleRef` can't live in a seed row;
+`claude_code_variant` builds it — base-url override derives the matching egress destination,
+`--credential` fills the flavor's API-key slot — and `recipe register` gained
+`--base-url`/`--model`/`--credential`), and the **`claude-code-subscription`** mount-pattern
+runbook (config-dir mount + OAuth hosts allow-listed, NO `credential_handles`; date-stamped
+policy basis; **interactive-only / never-strategos stated as normative**) — runbooks in
+`docs/architecture/harness-recipes.md`. The **flagship live e2e**
+(`drive_live_claude_code_api_flagship`, both-backend wrappers; gated
+`PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`, `claude-haiku-4-5`-pinned):
+enroll a real key → register `claude-code-api` → AVF launch (real npm install through the
+CONNECT egress) → the 5.4 in-guest exact-value `$ANTHROPIC_API_KEY` sha256 assertion → a real
+`claude -p` round-trip against `api.anthropic.com` through the CONNECT egress (the first
+fully-working in-sandbox harness; `future/0016` doesn't apply to a real-https endpoint) →
+sandbox-attributed `handle.used` + `recipe.launched` + chain verify. **AVF run recorded
+2026-06-11 UTC (22.2s wall): npm install OK through the egress, in-guest exact-value key,
+claude replied `proxenos` via an allowed CONNECT to `api.anthropic.com:443`.** Docs: `omlx-adapter.md`
+generalized → **`docs/architecture/backends.md`** (chosen over a sibling `hosted-adapters.md`
+— the three adapters share the trait/reconcile/invariant text); invariants updated (hosted
+semantics, `model_filter`, credential-failure-is-probe-failure, the 5.4 slot precedence, the
+subscription rule).
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
 bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
@@ -321,7 +346,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   and `Broker::resolve_for_daemon` is daemon-internal — never reachable from IPC dispatch.
 - The broker never stores a subscription OAuth token: `enroll` AND `rotate` hard-refuse
   `sk-ant-oat*` (leading-whitespace-trimmed prefix) naming the runbook; `sk-ant-api*`
-  keys MUST pass.
+  keys MUST pass. Subscription auth is the `claude-code-subscription` config-dir MOUNT
+  pattern, **interactive-only / never strategos-driven** (v1.0/5.5, normative).
 - Credential bytes never reach the OCI spec env / kernel cmdline: `split_env` routes
   `EnvValue::Credential` entries to `pending_credentials`, resolved post-handshake
   via the `CredentialEnv` control frame and zeroized (`split_env` unit tests
@@ -381,10 +407,22 @@ or change an invariant, write it **in full there** and add/update **one line** h
   leaves pools; removal happens ONLY on a reachable probe for a vanished model, `probe_unserved`);
   `last_probed_at` is registry-stamped (`now()`) on every probe write incl. the failure path
   (`record_backend_probe(_, false, None, None)`), never threaded from the adapter, and `None`
-  args keep last-known version/ceiling. Subsystem deep-dive: `docs/architecture/omlx-adapter.md`.
+  args keep last-known version/ceiling. Subsystem deep-dive: `docs/architecture/backends.md`.
+- Hosted adapters (v1.0/phase-5): hosted pools are ALWAYS `Resident` under
+  `PagingPolicy::Hosted` (no residency churn; the probe never measures hosted throughput;
+  the `"hosted"` discriminant is append-only); `model_filter` is reconcile-applied BEFORE
+  upsert (prefix match; adapters stay filter-unaware; filtered-out ⇒ unserved — narrowing
+  removes pools next pass); credential failure IS probe failure (`Unreachable` + fresh stamp
+  + pools intact, never an abort; 401 → invalidate → re-resolve → retry ONCE); the resolved
+  secret is a short `Option<&Secret>` borrow + the resolver's `Zeroizing` cache, never in
+  logs/errors/audit; hosted cost vectors are probe-derived or zeros — no static price tables.
+  Subsystem deep-dive: `docs/architecture/backends.md`.
 - Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
   grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
   direct-scoped to the recipe's policy, before the shared create core validates them;
+  since v1.0/5.4 also one session-bound credential handle per `CredentialHandleRef` — a
+  minimal `CredentialUse` cap spent on `issue_handle`, failures abort BEFORE create; the
+  flavor's API-key var is the credential slot with fixed precedence, see invariants.md;
   `SandboxExec` name-scoped after — never an unbounded factory; `recipe.launched` only on full
   provision); a recipe's `NetworkPolicy` is the single source for launches AND tag-60; phase-4
   maps onto the foundation lifecycle (shared `create_sandbox_in_process`; the setup exec
@@ -516,7 +554,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   principles and their seven refinements (worker pools/provider boundary, inference
   backends, fleet product v1, harness-neutral platform, capability keystone,
   sandboxed harnesses, paging-policy/residency pool model).
-- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry}.md` —
+- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and

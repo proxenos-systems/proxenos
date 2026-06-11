@@ -237,7 +237,15 @@ See also `docs/architecture/credentials.md`,
   it). The check is a narrow, documented prefix refusal; the policy basis
   (Anthropic consumer-terms clarification 2026-02-19, enforcement 2026-01-09 /
   2026-04-04) is recorded in the design notes — remove or extend only with that
-  basis re-verified.
+  basis re-verified. **Subscription auth is interactive-recipe-only — NEVER
+  strategos/automation-driven** (v1.0/5.5, normative): the compliant pattern is
+  the `claude-code-subscription` config-dir MOUNT (the harness manages its own
+  OAuth state; Proxenos never reads the token, and CONNECT passthrough means
+  the egress proxy never sees it either — no `credential_handles`); a flat-rate
+  subscription token driving automated agent loops is precisely the arbitrage
+  pattern the upstream enforcement targets, so automation uses brokered API
+  keys (`claude-code-api`) or local inference. Runbook:
+  `docs/architecture/harness-recipes.md`.
 - **Credential bytes do not flow through the OCI spec / kernel cmdline.**
   v1-prelim-housekeeping H.3 closed the previously documented `oci_spec` env
   zeroization gap by deferring credential resolution out of `create()` and onto a
@@ -612,7 +620,7 @@ See also `docs/architecture/sandboxing.md`,
   consumer is phase-6 routing). The probe MUST NOT trigger a load or a bench. This is the
   load-bearing behavioral commitment of the adapter (`phase-2-omlx-adapter.md`); a future
   adapter that measured by faulting a model in would break the operator's working set.
-  Subsystem treatment: `docs/architecture/omlx-adapter.md`.
+  Subsystem treatment: `docs/architecture/backends.md`.
 - **A `BackendAdapter` is the only component that talks to a backend's endpoint.** The
   registry and the daemon make no network calls; all backend I/O is a `BackendAdapter::probe`
   (`proxenos-backends`), which returns a registry-unaware `ProbeResult` that `reconcile_pools`
@@ -648,13 +656,48 @@ See also `docs/architecture/sandboxing.md`,
   (locked decision 3, `phase-2-design-notes.md`). A known boundary of the `None`-leaves-intact
   rule (it doubles as "couldn't read" and "read, genuinely absent") is recorded as a phase-5
   watch-item in `phase-2-design-notes.md`; it is safe in phase-2 because a reachable oMLX
-  always yields `Some(version)` + `Some(ceiling)`.
+  always yields `Some(version)` + `Some(ceiling)` — and the hosted shape (a reachable
+  backend legitimately reporting `None` version/ceiling) is verified to preserve `None` =
+  `None` by `reachable_probe_with_none_facts_preserves_hosted_nones` (v1.0/phase-5).
+- **Hosted pools are always `Resident` under `PagingPolicy::Hosted`** (v1.0/phase-5,
+  Amendment 07): the provider keeps everything resident; nothing in this system faults a
+  hosted model in or evicts it. Hosted backends emit NO residency churn, and the probe
+  never measures hosted throughput (the phase-2 never-fault-in commitment extends —
+  `effective_throughput` stays `None` for hosted pools). The `"hosted"` paging-policy
+  discriminant (proto tag 4) is append-only like its peers. Hosted cost vectors are
+  probe-derived where the API offers them (OpenRouter pricing strings × 1e6) and zeros
+  where it doesn't (Anthropic) — NO static price tables (they rot); an operator price
+  surface is phase-6's decision.
+- **`model_filter` is reconcile-applied; filtered-out ⇒ unserved** (v1.0/phase-5).
+  `BackendConfig.model_filter` (case-sensitive prefix match on `model_variant_id`; empty =
+  no filter) is applied by `reconcile_pools` BEFORE upsert — adapters stay filter-unaware.
+  A filtered-out model is indistinguishable from an unserved one, so narrowing the filter
+  removes existing pools on the next pass (`pool.removed`, `probe_unserved`) — correct and
+  documented, pinned by the narrowing wiremock test.
+- **Credential failure is probe failure** (v1.0/phase-5). A hosted backend whose credential
+  cannot be resolved (missing / revoked / store fault), or that still returns 401 after the
+  one re-resolution retry, records `Unreachable` via the SAME `record_backend_probe(_,
+  false, None, None)` path (fresh `last_probed_at`, pools intact, a distinguishing log) —
+  never a reconcile abort, never a new reachability state. The 401 orchestration is
+  invalidate-cache → re-resolve → retry ONCE per backend per pass (a rotated key self-heals
+  within one pass; a bad key cannot retry-storm). The resolved secret reaches the adapter
+  as a short `Option<&Secret>` borrow and lives otherwise only in the resolver's
+  `Zeroizing` cache — never in a log, error, audit payload, or panic message (the
+  credentials-section plaintext rules apply end-to-end).
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (via `issue_from_template` from the seeded
   owner template) and `NetworkPolicy` (direct scoped `issue`, grant = EXACTLY the recipe's
   declared policy) *before* calling the shared create core, which validates them — the
   `requested ⊆ grant` lattice check holds by construction and the caller cannot widen the
-  policy beyond the recipe. After create it mints `SandboxExec` scoped to the created
+  policy beyond the recipe. Since v1.0/5.4 it also issues one session-bound credential
+  HANDLE per declared `CredentialHandleRef`, on the same model: a minimal `CredentialUse`
+  capability (that credential + operation, no wider) is minted, checked, and spent on
+  `issue_handle` (`handle.issued` audits; 1h TTL — the supervisor resolves once
+  post-handshake and zeroizes, foundation 4.9), and the `EnvValue::Credential` spec entry
+  rides the existing `split_env` → `CredentialEnv` path — ZERO new injection code.
+  Handle-issuance failures (credential missing / revoked / not owned) abort BEFORE create
+  (`RecipeLaunchError::Credential` names the enroll step) — no orphan sandbox. After create
+  it mints `SandboxExec` scoped to the created
   sandbox's name (the ADR-0007 scoped-minting pattern: a surface gate authorizing issuance
   of declared grants, never an unbounded capability factory). The v2 refinement for
   non-owner launchers (`attenuate`-from-held-parent) is recorded in the phase-4 PRD, not
@@ -679,6 +722,17 @@ See also `docs/architecture/sandboxing.md`,
   `endpoint_config` at the backend directly (policy-bounded, not brokered); v1.0/phase-7
   flips the target to the daemon's inference endpoint with no recipe-schema change. The
   injected env var set per `api_flavor` (the design-notes table) is the stable contract.
+- **The flavor's API-key env var is the credential slot; env precedence per name is fixed**
+  (v1.0/5.4). A `credential_handles` entry REPLACES the keyless placeholder (and any
+  colliding `extra_env` literal) as the key var's sole source — after resolution the
+  placeholder string is absent from the spec and the var appears exactly once, as the
+  credential entry. The `*_BASE_URL` / `*_MODEL` vars stay endpoint-controlled: a
+  credential entry targeting them, or a duplicate `env_name` within `credential_handles`,
+  is a validation error. An `extra_env` literal can never carry a key past the placeholder
+  — real keys go through the broker, so a recipe row (and a `recipe get` dump) never holds
+  plaintext. (Pinned by the `launch.rs` four-corner precedence tests + the kernel
+  `launch_with_credential_handle_issues_and_injects` test; the in-guest exact-value
+  assertion rides the 5.5 flagship live run.)
 - **`RecipeManage` has an explicit reflexive `Attenuable` arm** (the `_ => false` trap;
   unit-tested in `proxenos-capabilities`), and `map_recipe_error_to_wire` /
   `map_recipe_launch_error_to_wire` are explicit matches whose catch-alls warn and map to

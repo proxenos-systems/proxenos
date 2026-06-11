@@ -404,7 +404,7 @@ async fn unreachable_probe_keeps_last_known_version_and_ceiling() {
 /// ceiling, its probe legitimately reports `None` version/ceiling while
 /// REACHABLE, and `record_backend_probe`'s leave-intact semantics must
 /// preserve `None` = `None` — not invent a value, not error. Confirms the
-/// `omlx-adapter.md` watch-item language stands unamended.
+/// `backends.md` (né `omlx-adapter.md`) watch-item language stands unamended.
 #[tokio::test]
 async fn reachable_probe_with_none_facts_preserves_hosted_nones() {
     let (_tmp, _store, _audit, reg, actor) = open_registry().await;

@@ -1,0 +1,355 @@
+# Backend adapters
+
+The `proxenos-backends` crate: the **producers** of pool-registry data.
+[Phase-1](pool-registry.md) defined and gated the registry but shipped it inert
+— "nothing in it issues an HTTP request." This subsystem is the thing that
+does: adapters probe a registered backend's endpoints, map what they observe
+onto the phase-1 types, and a periodic reconcile keeps the registry current. It
+produces registry state and nothing else — it does not route over it (phase-6)
+or expose an inference endpoint (phase-7).
+
+The abstraction is the
+[`BackendAdapter`](../../crates/proxenos-backends/src/lib.rs) trait; v1.0
+ships **three** implementations across two phases:
+
+| Adapter | `BackendKind` | Phase | Probes | Auth |
+|---|---|---|---|---|
+| [`MlxAdapter`](../../crates/proxenos-backends/src/mlx.rs) | `Mlx` | v1.0/2 | [oMLX](https://github.com/jundot/omlx) — local, demand-paged, Apple Silicon | none (keyless loopback) |
+| [`AnthropicAdapter`](../../crates/proxenos-backends/src/anthropic.rs) | `Anthropic` | v1.0/5 | Anthropic's native API (`/v1/models`) | `x-api-key` + `anthropic-version` |
+| [`OpenAiCompatibleAdapter`](../../crates/proxenos-backends/src/openai_compatible.rs) | `OpenaiCompatible` | v1.0/5 | any OpenAI-shape provider (`/models`); first instance **OpenRouter** | `Authorization: Bearer` |
+
+The reconcile routine is
+[`reconcile_pools`](../../crates/proxenos-backends/src/reconcile.rs); the
+daemon owns the interval/spawn wiring. Normative PRDs:
+[`phase-2-omlx-adapter.md`](../prds/v1.0/phase-2-omlx-adapter.md) and
+[`phase-5-hosted-adapters.md`](../prds/v1.0/phase-5-hosted-adapters.md), each
+with empirically-grounded design notes (the locked field mappings live there).
+Design basis: [Amendment 02](amendments/02-inference-backends.md)'s adapter
+pattern + [Amendment 07](amendments/07-paging-policy-and-residency.md)'s
+paging/residency model (which `PagingPolicy::Hosted` extends).
+
+## The shape: adapter → ProbeResult → reconcile → registry
+
+The pipeline is three components with a deliberately narrow seam between each:
+
+```
+                 ┌────────────────┐   ProbeResult    ┌─────────────────┐  write surface  ┌──────────────┐
+ endpoint ──────▶│ BackendAdapter │ ───────────────▶ │ reconcile_pools │ ──────────────▶ │ PoolRegistry │
+ (+ credential)  │   ::probe()    │  (registry-      │ (resolve creds, │  (record_probe, │  (SQLite)    │
+                 └────────────────┘   unaware)       │  filter, diff)  │   upsert, remove)└──────────────┘
+                                                     └─────────────────┘
+```
+
+- **`probe(endpoint_url, credential: Option<&Secret>) -> Result<ProbeResult,
+  AdapterError>`** does all the backend I/O and all the field mapping, then
+  returns a **registry-unaware**
+  [`ProbeResult`](../../crates/proxenos-backends/src/lib.rs): backend
+  reachability, version, observed ceiling, and a `Vec<DiscoveredPool>` (which
+  since phase-5 carries an optional probe-derived `cost_vector`). It never
+  touches the registry.
+- **`reconcile_pools(&registry, &adapters, &resolver)`** is a plain async
+  function over a registry handle, a slice of boxed adapters, and the
+  daemon-internal `CredentialResolver`. It dispatches each registered backend
+  to the adapter matching its `BackendKind`, resolves the backend's credential
+  if it has one, applies the `ProbeResult` through the phase-1 write surface
+  (after `model_filter`), and diffs away pools that have vanished. It owns no
+  timers — the daemon does.
+- **The daemon** builds the adapters, clones the `Arc<dyn PoolRegistry>`
+  before it moves into the kernel, and spawns one periodic task.
+
+That the adapters are registry-unaware and the reconcile is a pure function
+are not incidental — they are what make the whole pipeline testable against
+recorded fixtures (only a `probe` needs a live or mocked backend; everything
+else is exercised against a tempdir registry). The corresponding rule —
+**a `BackendAdapter` is the only component that talks to a backend's endpoint;
+the registry and daemon make no network calls** — is a normative invariant.
+
+## `MlxAdapter`: the local oMLX probe (v1.0/phase-2)
+
+`MlxAdapter::probe` issues up to three unauthenticated GETs against the server
+**origin** (oMLX is keyless on loopback in v1; the `credential` argument is
+ignored):
+
+| GET | Drives | Failure behavior |
+|---|---|---|
+| `/health` | `reachable` (HTTP 2xx, not a body match) | a connection failure is a clean `reachable: false`, **not** an `Err` |
+| `/openapi.json` → `.info.version` | `backend_version` | best-effort: a missing/garbled doc yields `None`, never an `Err` |
+| `/v1/models/status` | the per-model snapshot + `final_ceiling` | **mandatory once live**: any failure is an `Err` |
+
+Two subtleties are load-bearing:
+
+- **The origin, not the `/v1` base.** oMLX serves `/health` and
+  `/openapi.json` at the server *root* and `/v1/...` beneath it. The adapter
+  parses the registered `endpoint_url` (`http://127.0.0.1:8000/v1`) down to
+  its origin and builds absolute paths from there, so a missing trailing slash
+  can never silently drop the `/v1` segment. A non-tuple origin (e.g.
+  `file://`) is an `InvalidEndpoint` error.
+- **`/v1/models/status` is the probe target — not `/v1/models`.** The latter
+  is the *catalog* (`id` + `max_model_len` only). The rich per-model load
+  state — `loaded` / `is_loading` / `pinned`, sizes, types, context window —
+  lives only at `/v1/models/status`.
+
+The mapping (full field-by-field table in the
+[phase-2 design notes](../prds/v1.0/phase-2-design-notes.md)):
+
+- **Residency** from the load flags: `loaded && pinned → Resident`,
+  `loaded && !pinned → Evictable`, `!loaded → PagedOut` (`is_loading`
+  collapses into `PagedOut`). A model that leaves the list entirely is
+  *removed*, never mapped to `NotServed`.
+- **The generative filter is an allow-list `{llm, vlm}`** (`llm → [Text]`,
+  `vlm → [Text, Vision]`); every other `model_type` — `embedding`,
+  `audio_tts`, `reranker`, `markitdown`, anything future — is skipped. An
+  allow-list means a *new* non-generative type is filtered for free; a
+  deny-list would have wrongly admitted the 0.4.2 `markitdown` builtin.
+- **Two parse-or-None gaps.** Quantization is parsed from precision tokens in
+  the `id` (`-4bit`, `OptiQ-4bit`, `MXFP4-Q8`, `…-bf16`; named format beats a
+  trailing generic bit-width), unrecognized → `None` — never a guess. Param
+  counts are not exposed; they stay `None`.
+- `final_ceiling` → the observed `memory_ceiling_bytes` (`0`/absent → `None`);
+  `cost_vector` is local-free zeros, supplied by the reconcile, not the
+  adapter; `paging_policy = DemandPaged` is fixed.
+
+### The load-bearing commitment: a probe never faults a model in to measure it
+
+oMLX is demand-paged. Reading metadata is free — but a real throughput (tok/s)
+number requires loading the model and running inference, which **evicts
+whatever is currently resident**. A background probe that measured throughput
+would repeatedly trash the operator's working set. So the probe never loads
+and never benchmarks: `effective_throughput` is populated *only* if oMLX's own
+prefix-cache-aware benchmark already exposes a prior result, else `None` (its
+first consumer is phase-6 routing). This is the adapter's defining behavioral
+commitment and a normative invariant.
+
+## The hosted adapters (v1.0/phase-5)
+
+Both hosted adapters are **one authenticated GET** against the provider's
+model catalog; both map onto **hosted pool semantics** (below). Their response
+structs — like phase-2's — are **allow-unknown** (no `deny_unknown_fields`):
+provider catalogs gain fields and capability flags over time, and a new one
+must never fail the probe.
+
+### `AnthropicAdapter`
+
+`GET {endpoint}/v1/models` with `x-api-key: <secret>` +
+`anthropic-version: 2023-06-01`. The endpoint is the API base WITHOUT a
+version suffix (`https://api.anthropic.com`); the adapter appends the path.
+The response is cursor-paginated (`has_more` + `last_id` → `after_id`); the
+adapter requests the max page size (`limit=1000`) and still follows
+continuation pages — the stitch is fixture-proven against live two-page
+captures.
+
+The facts mapping carries a **grounding-forced revision** (approved at 5.3):
+the design notes assumed the catalog reports no context window, but the live
+API returns per-model `max_input_tokens` and a `capabilities` tree — so
+`context_window` comes from `max_input_tokens` (`0` → `None`) and Vision
+modality from `capabilities.image_input.supported`. Cost vectors are zeros:
+the model list reports no pricing, and static price tables rot.
+
+### `OpenAiCompatibleAdapter`
+
+`GET {endpoint}/models` with `Authorization: Bearer <secret>` — the catch-all
+for the hosted long tail (Cerebras, Groq, Together, …), instances
+distinguished by `endpoint_url`. The first registered instance is
+**OpenRouter** (`https://openrouter.ai/api/v1`, sovereignty
+`HostedAggregator`). The required shape is just `data[] { id }`; on top, the
+adapter reads the **optional enrichment** OpenRouter returns and vanilla
+providers omit:
+
+| response field | → phase-1 field |
+|---|---|
+| `context_length` | `model_facts.context_window` |
+| `pricing.prompt` / `.completion` (USD-per-token strings) | `cost_vector.{input,output}_usd_per_mtok` (× 1e6) |
+| `architecture.modality` | `model_facts.modality` (image → +Vision; unknown → Text, conservatively) |
+
+A vanilla provider (enrichment absent) yields `None` context, zero cost, Text
+modality — correct, not a failure. Free-tier OpenRouter models arrive with
+genuine zero cost vectors — the first probe-derived cost-aware routing input
+(phase-6's consumer).
+
+### Hosted pool semantics
+
+- **`PagingPolicy::Hosted`** (proto tag 4, discriminant `"hosted"`,
+  Amendment 07): the provider keeps everything resident; nothing is faulted in
+  or evicted by anything in this system. Hosted pools' residency is **always
+  `Resident`**; hosted backends never emit residency churn, and the probe
+  never measures hosted throughput.
+- `backend_version` / ceiling: hosted APIs report neither → `None`, and the
+  phase-2 `None`-leaves-intact write boundary preserves the register-time
+  `None` (verified by test, not assumed — the phase-2 watch-item).
+- **`model_filter`** (`BackendConfig.model_filter: Vec<String>`): a
+  case-sensitive **prefix** match against `model_variant_id`, applied by the
+  **reconcile** before upsert — the adapter stays filter-unaware. Empty = no
+  filter. A filtered-out model is indistinguishable from an unserved one, so
+  **narrowing the filter removes existing pools on the next pass**
+  (`pool.removed`, `probe_unserved`) — correct and documented. Motivation:
+  OpenRouter's ~300-model catalog vs a registry designed for tens of pools;
+  generic enough for an oMLX operator too.
+
+## Credentials: the daemon-internal resolver (v1.0/5.2)
+
+A hosted backend's `BackendConfig.credential` names a broker credential. The
+probe resolves it through
+[`CredentialResolver`](../../crates/proxenos-credentials/src/resolver.rs), a
+resolve-and-cache layer over `Broker::resolve_for_daemon`:
+
+- **`resolve_for_daemon` is daemon-internal — never reachable from IPC
+  dispatch** (a normative invariant). It is the kernel acting as a credential
+  consumer (`Requestor::Kernel`), not a session-facing handle path.
+- **Plaintext lifetime is bounded and silent**: the secret lives in the
+  resolver's `Zeroizing` cache and the short `Option<&Secret>` borrow into
+  `probe` — never in a log, error, audit payload, or panic message. Audit
+  carries ids, never bytes.
+- **`credential.resolved`** (kind 40) fires per store egress — a resolver
+  cache MISS — never per probe/hit, so the chain records plaintext leaving the
+  store without an advisory drumbeat. Its `consumer` discriminant set
+  (`CREDENTIAL_RESOLVE_CONSUMERS`) is append-only.
+- **The 401 orchestration**: on `AdapterError::Unauthorized` the reconcile
+  invalidates the cache entry, re-resolves once, and retries the probe once —
+  a rotated key self-heals within one pass. A *persistently* rejected
+  credential is a probe failure like any other.
+- **Credential failure IS probe failure**: unresolvable (missing / revoked /
+  store fault) or persistently-401 backends record `Unreachable` with a fresh
+  `last_probed_at` and a distinguishing log — never an abort, never a new
+  reachability state, pools left intact (failure isolation at the backend
+  grain).
+
+Relatedly, the broker **never stores a subscription OAuth token**: `enroll`
+and `rotate` hard-refuse `sk-ant-oat*` values, pointing at the
+`claude-code-subscription` mount-pattern runbook
+([harness-recipes.md](harness-recipes.md)).
+
+## The reconcile
+
+`reconcile_pools` is one pass of the keep-current loop. It lists backends
+once, takes one grouped `list_pools(include_disabled: true)` snapshot keyed by
+backend (so the vanished-model diff is two queries, not N+1), then reconciles
+each backend independently. Per backend:
+
+1. **No adapter for its `kind`** → skip, untouched.
+2. **Credential named but unresolvable** → the credential-failure path above.
+3. **Probe `Err`** (a fault, incl. a persistent 401 after the one retry) →
+   log, then `record_backend_probe(id, false, None, None)` and leave the
+   pools. Routing the `Err` through the *same* write path guarantees a fresh
+   `last_probed_at` even on failure, while the `None` arguments keep the
+   last-known version/ceiling.
+4. **`reachable: false`** (a clean down) → record the Unreachable transition
+   and leave the pools — **down-backend no-churn**. A transient outage must
+   not wipe a backend's pools; the routability gate (reachable AND enabled)
+   already stops them being served.
+5. **`reachable: true`** → record the probe, apply `model_filter`, upsert
+   every surviving pool, and **remove the ones that vanished** from the
+   backend's live set (`remove_pool`, reason `probe_unserved`), tracked by a
+   `(model, serving_variant)` key set. Pool removal happens *only* here, on a
+   reachable probe.
+
+The down-vs-fault distinction is the whole reason `ProbeResult.reachable` and
+`AdapterError` are different types. **A backend that is simply down is a
+normal `Ok(reachable: false)` with empty pools.** **An `Err` is reserved for a
+genuine fault** — a response the adapter cannot parse, or a rejected
+credential. Critically, a reachable backend whose model list is unreadable
+returns `Err`, **never** `Ok(reachable: true)` with no pools: an
+empty-but-reachable result would make the reconcile remove *every* pool on the
+backend over a single transient blip.
+
+Failure is isolated at the backend grain: a registry/DB error for one backend
+is logged, counted in the `ReconcileReport`, and the pass continues. Only an
+initial `list_backends` / `list_pools` failure propagates as `Err`.
+
+### The daemon wiring
+
+The pool reconcile is the daemon's **first periodic background task**. It
+spawns into the existing `JoinSet` as a `tokio::interval` loop with
+`MissedTickBehavior::Delay` and a `select!` on the shutdown cancel token. The
+interval is `PROXENOS_POOL_PROBE_INTERVAL` (`--pool-probe-interval-secs`,
+default 30s — both hosted probes are one cheap authenticated GET, so the
+shared cadence holds). The key trick: **`tokio::interval` fires its first tick
+immediately**, so the startup probe is just the loop's first iteration — no
+separate startup path, and a slow or down backend can never block daemon boot
+(the probe is timeout-bounded and failure-isolated).
+
+## The phase-1 write-surface extension (milestone 2.2)
+
+The only change to closed phase-1 code, and deliberately minimal — **blob-only,
+no migration, no new IPC tag, not exposed over the wire**:
+
+- `set_backend_reachability` became **`record_backend_probe(id, reachable,
+  backend_version, ceiling)`**. `Some` sets a field; `None` leaves the
+  last-known value (so an unreachable probe never clobbers version/ceiling).
+  It always stamps `last_probed_at` and preserves the transition-only
+  `backend.reachability_changed` audit.
+- `last_probed_at = now()` is stamped by the **registry** on every
+  probe-driven write, never threaded in from the adapter — forgetting-proof
+  for every adapter, present and future.
+
+## Invariants
+
+The rules this subsystem must not break (full text in
+[`invariants.md`](invariants.md)):
+
+1. **A probe never faults a model into memory to measure it** (and never
+   measures hosted throughput).
+2. **A `BackendAdapter` is the only component that talks to a backend's
+   endpoint.**
+3. **A pool is created only for a generative model, by an allow-list
+   `{llm, vlm}`** (oMLX; the hosted catalogs are generative by construction).
+4. **A clean down-probe never churns a backend's pools (down-backend
+   no-churn).**
+5. **`last_probed_at` is stamped by the registry, never threaded from the
+   adapter** — including the failure path.
+6. **Hosted pools are always `Resident` under `PagingPolicy::Hosted`**; no
+   residency churn, no throughput measurement.
+7. **`model_filter` is reconcile-applied; filtered-out ⇒ unserved**; adapters
+   stay filter-unaware.
+8. **Credential failure is probe failure** (`Unreachable` + fresh stamp),
+   never an abort; **`resolve_for_daemon` is daemon-internal**;
+   **`credential.resolved` fires per store egress**, never per probe; the
+   secret never reaches a log/error/audit payload.
+
+One audit kind was added across both phases (**`credential.resolved`**, kind
+40, at 5.2); the probes otherwise reuse the phase-1 `backend.*` / `pool.*`
+kinds, and advisory residency/throughput writes are deliberately unaudited.
+
+## Testing
+
+Three layers, no live backend required in CI:
+
+- **Unit** (`src/{mlx,anthropic,openai_compatible}.rs`) — the pure mappers:
+  oMLX residency branches / generative filter / quant parsing; Anthropic
+  pagination stitching + the `max_input_tokens`/`capabilities` mapping;
+  OpenRouter enrichment present/absent, pricing × 1e6, modality fallback,
+  free-model zero cost.
+- **Reconcile** (`tests/reconcile.rs`) — `reconcile_pools` against a real
+  tempdir `SqlitePoolRegistry` driven by scripted fake adapters:
+  upsert-on-reachable, vanished-model removal, down-backend no-churn,
+  the probe-`Err` fresh-stamp path, the no-adapter skip, `model_filter`
+  exclusion + narrowing-removes-pools, the 401 → re-resolve → retry-once
+  orchestration, persistent-401 → Unreachable-keeps-pools, and
+  credential-failure isolation across backends.
+- **End-to-end** (`tests/wiremock_e2e.rs` + `tests/hosted_e2e.rs`) — the
+  **real** adapters probing `wiremock` servers through `reconcile_pools`
+  against a real registry: the full oMLX field mapping over the wire;
+  two-pass vanished-model removal; malformed-body → Unreachable-preserves-
+  pools; the hosted path end-to-end (credential resolve → pinned auth
+  headers → decode → filter → registry) incl. the live-capture two-page
+  Anthropic stitch and the 401 recovery over the wire.
+
+Fixtures: [`tests/fixtures/omlx-0.4.2/`](../../crates/proxenos-backends/tests/fixtures/omlx-0.4.2/)
+(real unauthenticated captures, model paths neutralized) and
+[`tests/fixtures/{anthropic,openrouter}-2026-06-10/`](../../crates/proxenos-backends/tests/fixtures/)
+(real authenticated captures, keys redacted; capture commands in each
+`README.md` — the Anthropic set includes a genuine continuation page so the
+stitch test is not fiction).
+
+## What's deferred
+
+- **Throughput / on-demand benchmarking** → phase-6 (its first consumer).
+- **Routing/selection over this data** → phase-6; **the brokered inference
+  endpoint** → phase-7.
+- **Google / OpenAI-direct adapters** → v1.x (the OpenAI-compatible adapter
+  covers OpenAI-shape providers meanwhile); **Lemonade / vLLM** → v1.1 / v1.2.
+- **Operator price overrides** — phase-6 decides if it wants a surface;
+  probe-derived costs only until then.
+- **`backend.version_changed`** — version is recorded but not audited; a
+  transition-only kind is a clean append-only future addition.
+- **Subscription-token brokering** — never (the `sk-ant-oat*` refusal is
+  policy, not a gap).

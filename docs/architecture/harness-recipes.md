@@ -29,7 +29,7 @@ harness-specific bits:
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
 | `endpoint_config` | `(base_url, api_flavor, model_override)` — resolved into injected env per flavor (`ANTHROPIC_*` / `OPENAI_*`). |
-| `credential_handles` | Reserved; **must be empty in v1** (keyless-local inference; the launch path rejects a non-empty list until phase-5 wires issuance). |
+| `credential_handles` | `CredentialHandleRef` entries (`credential_id`, `operation`, `env_name`): credentials the launch issues fresh session-bound handles for (v1.0/5.4). A recipe row names a credential's UUID — never key material; a `recipe get` dump never holds plaintext. |
 | `lifetime` | `Session` (lives with the launching session) or `OneShot` (a fresh `owning_task`). |
 | `extra_env` | Literal env merged AFTER the injected endpoint vars; **endpoint vars win** on a name collision. |
 
@@ -67,6 +67,14 @@ function from a recipe + launch params to a foundation `SandboxSpec` +
   without it every recipe-launched youki guest died at `--daemon` connect.
 - **Env** is the injected endpoint set (per `api_flavor`; the keyless local
   placeholder for the key var) followed by non-colliding `extra_env`.
+- **The credential slot** (v1.0/5.4): the flavor's API-key var is the
+  *credential slot* — a `credential_handles` entry **frees** it during
+  resolution (the keyless placeholder and any colliding `extra_env` literal
+  are stripped; the kernel's issued handle becomes its sole source). The
+  `*_BASE_URL`/`*_MODEL` vars stay endpoint-controlled — a credential entry
+  targeting them, or a duplicate `env_name` within `credential_handles`, is
+  a validation error. An `extra_env` literal can never carry a key past the
+  placeholder: real keys go through the broker, by construction.
 - **Networking** is always `DnsAllowList(recipe.network_policy)`.
 - `Lifetime::OneShot` mints a fresh `TaskId`; `Session` leaves `owning_task`
   empty.
@@ -87,7 +95,15 @@ does not mint them. So `recipe_launch`
    recipe's declared policy — create's `requested ⊆ grant` lattice check then
    holds by construction; the caller cannot widen the policy beyond the
    recipe.
-3. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
+3. **Credential handles** (v1.0/5.4), mirroring the `NetworkPolicy` model:
+   per declared `CredentialHandleRef`, a minimal `CredentialUse` capability
+   (that credential + operation, no wider) is minted, checked, and spent on
+   `issue_handle` — a session-bound handle (1h TTL; the supervisor resolves
+   it ONCE post-handshake and zeroizes, foundation 4.9) whose
+   `EnvValue::Credential` spec entry fills the credential slot. Zero new
+   injection code; failures (credential missing/revoked/not owned) abort
+   BEFORE create with an error naming the enroll step.
+4. After create: `SandboxExec` scoped to the created sandbox's NAME, used for
    the setup command and returned for the interactive entrypoint exec.
 
 This is the ADR-0007 scoped-minting pattern (the credential broker and the
@@ -137,26 +153,112 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
-## The seeded Claude Code default
+## The seeded Claude Code default (`claude-code-local`)
 
-v1.0 ships exactly ONE default recipe — **`claude-code`**
+v1.0 ships exactly ONE default recipe — **`claude-code-local`**
 (`proxenos-recipes/src/defaults.rs`) — because the machinery is
 harness-agnostic and more harnesses are operator-registered config, not code.
 Its operator-tunable values carry documented generic defaults: an UNPINNED
 `npm install -g @anthropic-ai/claude-code` setup (`docs/future/0015` pre-bakes
 the harness into an image layer, removing the install), the well-known local
-oMLX endpoint (`http://127.0.0.1:8000/v1`, Anthropic flavor, no
+oMLX endpoint (`http://127.0.0.1:8000`, Anthropic flavor, no
 `model_override`), an npm+GitHub+oMLX-host egress policy, and `extra_env`
 pointing npm's global prefix into the Work mount
 (`npm_config_prefix=/work/.npm-global`, with PATH carrying its bin dir) — the
 sandbox rootfs is read-only on both backends, so a global npm install must
 land in a writable mount.
 
+(The seed was named plain `claude-code` through v1.0/phase-4; the `-local`
+suffix landed with the phase-5 recipe arc below. The rename is seed-name
+only — same stable id, no migration; a long-lived dev DB keeps its old row,
+which is CLI-removable.)
+
 **Seeding is idempotent AND operator-removable**: the daemon gates the silent
 seed (no audit — a startup system action, the capability-template precedent)
 on a state-dir sentinel (`<state_dir>/default-recipes.seeded`), so a default
 the operator deletes does NOT come back on restart — the sentinel persists
 after the row is gone.
+
+## The recipe arc (v1.0/phase-5)
+
+"Local + API" is not a recipe configuration — it is *routing*, i.e. the
+phase-7 brokered endpoint. Until then, the transitional arc is three recipes
+(phase-5 design-notes decision 3); at phase-7, plain `claude-code` arrives
+pointed at the brokered endpoint and the distinction dissolves into policy:
+
+| Recipe | Status | Auth |
+|---|---|---|
+| `claude-code-local` | **seeded** (above) | none (keyless local oMLX) |
+| `claude-code-api` | **documented + operator-registered** (below); NOT seeded | brokered API key via a launch-issued handle |
+| `claude-code-subscription` | **runbook mount pattern only** (below); no recipe artifact ships | Claude Code's own OAuth, untouched |
+
+### `claude-code-api` (the operator runbook)
+
+The brokered-key recipe is **registered, never seeded**: its
+`CredentialHandleRef` names a per-deployment credential UUID, which no seed
+row can carry — a half-broken seed is worse than one documented `register`
+command. The CLI shape (`claude_code_variant` builds the descriptor: the
+base-url override derives the matching egress destination; `--credential`
+fills the flavor's API-key slot):
+
+```console
+# 1. Enroll the key (prompts on stdin; sk-ant-api* — see the subscription
+#    section for why an sk-ant-oat* token is refused). Note the printed id.
+proxenos-test-client credential enroll --provider anthropic --kind api_key \
+    --label anthropic-api --manage-cap <credential_manage cap>
+
+# 2. Register the api variant with the handle REF (the recipe row stores
+#    the credential's UUID, never bytes).
+proxenos-test-client recipe register --name claude-code-api \
+    --base-url https://api.anthropic.com --model claude-haiku-4-5 \
+    --credential <credential id>
+
+# 3. Launch; the harness finds $ANTHROPIC_API_KEY injected.
+proxenos-test-client recipe launch <recipe id> --project <dir> --work <dir>
+```
+
+At launch, `recipe_launch` mints the session-bound handle and the
+supervisor's post-handshake `CredentialEnv` injection delivers the key —
+inside the guest only, never in the recipe row, the OCI spec, or the kernel
+cmdline. The inference HTTPS rides the CONNECT egress to the derived
+`api.anthropic.com:443` destination (the `future/0016` plain-http limitation
+does not apply to a real `https` endpoint). This is the **flagship live
+path**: `drive_live_claude_code_api_flagship` (carried by both live suites)
+registers exactly this recipe programmatically and proves enroll → launch →
+in-guest exact-value key → `claude -p` round-trip → sandbox-attributed
+`handle.used` — the first fully-working in-sandbox harness round-trip
+(first validated live on AVF, 2026-06-11 UTC: the in-guest reply arrived
+through the CONNECT egress with the brokered key).
+
+### `claude-code-subscription` (the mount-pattern runbook)
+
+**Normative: the broker NEVER stores or injects a subscription OAuth token.**
+`credential enroll` and `rotate` hard-refuse `sk-ant-oat*` values, pointing
+here. (Policy basis, as of **2026-06-10**: Anthropic's consumer-subscription
+terms tie Claude Pro/Max OAuth tokens to the official client's own
+interactive use; extracting one into an external secret store / injection
+pipeline is the arbitrage pattern the enforcement targets. The refusal is
+conservative by construction — if the posture relaxes, the refusal is one
+guard to lift; the reverse migration would be a breach cleanup.)
+
+The compliant pattern is a **mount, not a credential**:
+
+- Mount a host config dir carrying Claude Code's own state (its `~/.claude*`
+  OAuth/refresh material) at the recipe's `HOME` — e.g. bind the dir as the
+  Work mount, or add a dedicated mount role. Claude Code manages its own
+  token lifecycle from its own files; Proxenos never reads them.
+- Allow-list the OAuth/refresh + API hosts in the recipe's egress policy
+  (as of 2026-06-10: `api.anthropic.com`, `console.anthropic.com`,
+  `claude.ai` — verify against the official client's current docs when
+  registering). CONNECT passthrough means the egress proxy never sees the
+  token either.
+- **No `credential_handles`** — there is nothing for the broker to hold.
+
+**Normative: subscription auth is interactive-recipe-only — NEVER
+strategos/automation-driven.** A flat-rate subscription token driving
+automated agent loops is precisely the pattern the upstream enforcement
+targets; Proxenos will not route automation through it. Automation uses
+`claude-code-api` (metered, brokered) or local inference.
 
 ## Guest images
 
@@ -177,7 +279,8 @@ at boot. See the comment in `assets/macos-guest/build.sh`.)
 
 ## Audit
 
-Three `recipe.*` kinds (registered audit total: **39**):
+Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
+`credential.resolved`; the three landed at phase-4 as 37–39):
 
 - `recipe.registered` / `recipe.removed` — operator-driven registry changes.
 - `recipe.launched` — links recipe id → name → sandbox id → the THREE issued
@@ -186,14 +289,16 @@ Three `recipe.*` kinds (registered audit total: **39**):
 All three are append-only (parity with `sandbox.*` / `network.*` /
 `backend.*` / `pool.*`).
 
-## Running Claude Code against a local oMLX (the operator runbook)
+## Running `claude-code-local` against a local oMLX (the operator runbook)
 
 The launch machinery is validated by the live e2e suites
 (`recipes_live_e2e{,_macos}.rs`: a no-internet variant whose `node --version`
 setup proves the guest Node payload; an opt-in `PROXENOS_LIVE_INTERNET_TESTS`
 launch of the real seeded recipe that npm-installs Claude Code through the
-egress proxy and runs `claude --version` in-guest; and an opt-in
-`PROXENOS_LIVE_OMLX_TESTS` probe that runs `claude -p` against a live oMLX).
+egress proxy and runs `claude --version` in-guest; an opt-in
+`PROXENOS_LIVE_OMLX_TESTS` probe that runs `claude -p` against a live oMLX;
+and the 5.5 flagship `claude-code-api` run gated additionally on
+`PROXENOS_LIVE_ANTHROPIC_API_KEY`).
 The 4.7 live validation established:
 
 - **Host-level claude → oMLX WORKS** (validated 2026-06-09): with
@@ -231,8 +336,6 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
 
 ## Deferred
 
-- **Credential handles on recipes** — phase-5 wires issuance; until then a
-  non-empty `credential_handles` is rejected at launch.
 - **The brokered endpoint** — phase-7 flips `endpoint_config` from
   direct-to-backend to the daemon's inference endpoint; policy-bounded either
   way, no schema change.
@@ -250,7 +353,8 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
   flow; `src/sandbox_create.rs` — the shared create core.
 - `crates/proxenos-kernel/src/dispatch.rs` — tags 80–84 + tag-60 handlers.
 - `crates/proxenos-daemon/tests/recipes_e2e.rs` (IPC),
-  `recipes_cli_e2e.rs` (CLI), `recipes_live_e2e{,_macos}.rs` (live).
+  `recipes_cli_e2e.rs` (CLI), `recipes_live_e2e{,_macos}.rs` (live, incl.
+  the 5.5 `claude-code-api` flagship drive in `common/mod.rs`).
 - `docs/prds/v1.0/phase-4-harness-recipes.md` + `phase-4-design-notes.md` —
   the normative spec + the locked decisions.
 - `docs/architecture/invariants.md` — the phase-4 normative invariants.

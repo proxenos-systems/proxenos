@@ -76,8 +76,8 @@ async fn recipe_management_through_cli() -> Result<()> {
         .as_array()
         .expect("recipe list is a JSON array")
         .iter()
-        .find(|r| r["name"] == "claude-code")
-        .expect("the daemon should seed the claude-code default recipe");
+        .find(|r| r["name"] == "claude-code-local")
+        .expect("the daemon should seed the claude-code-local default recipe");
     assert_eq!(claude["enabled"], Value::Bool(true));
     assert_eq!(claude["lifetime"], "session");
     // The endpoint defaults are surfaced (operator-tunable).
@@ -111,6 +111,45 @@ async fn recipe_management_through_cli() -> Result<()> {
         dests.iter().any(|d| d["host"] == "registry.npmjs.org"),
         "the seeded policy must permit the npm registry: {policy}"
     );
+
+    // --- register the api variant (the documented claude-code-api shape):
+    //     base-url override + derived egress destination + the credential
+    //     slot. The credential id is an arbitrary UUID — register stores the
+    //     REF; existence is checked at launch, not here.
+    let cred_id = "00000000-0000-4000-8000-00000000c0de";
+    let api = cli_ok(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-api",
+            "--base-url",
+            "https://api.anthropic.com",
+            "--model",
+            "claude-haiku-4-5",
+            "--credential",
+            cred_id,
+        ],
+    ));
+    assert_eq!(api["endpoint"]["base_url"], "https://api.anthropic.com");
+    assert_eq!(api["endpoint"]["model_override"], "claude-haiku-4-5");
+    assert_eq!(api["credential_handles"][0]["credential_id"], cred_id);
+    assert_eq!(
+        api["credential_handles"][0]["env_name"],
+        "ANTHROPIC_API_KEY"
+    );
+    let api_dests = api["network_policy"]["allowed_destinations"]
+        .as_array()
+        .expect("descriptor carries the policy");
+    assert!(
+        api_dests
+            .iter()
+            .any(|d| d["host"] == "api.anthropic.com" && d["ports"][0] == 443),
+        "the derived api.anthropic.com:443 destination must be present: {api}"
+    );
+    let api_id = api["id"].as_str().expect("id").to_string();
+    cli_ok(&run_cli(&state_dir, &["recipe", "remove", &api_id]));
 
     // --- a duplicate enabled name conflicts (bad_request).
     let dup = cli_err(&run_cli(

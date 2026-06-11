@@ -13,7 +13,7 @@
 //!
 //! The no-internet variant's `node --version` setup doubles as the in-sandbox
 //! proof of the 4.4 Node base-image payload. The opt-in real-internet test
-//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code` recipe,
+//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code-local` recipe,
 //! running its real `npm install -g @anthropic-ai/claude-code` through the
 //! egress proxy and then `claude --version` in-sandbox.
 //!
@@ -66,4 +66,25 @@ async fn live_recipe_launch_seeded_claude_code_install() -> Result<()> {
         "live_recipe_launch_seeded_claude_code_install",
     )
     .await
+}
+
+/// The v1.0/phase-5 FLAGSHIP live validation (milestone 5.5, Linux half):
+/// the documented `claude-code-api` recipe registered programmatically (a
+/// real enrolled Anthropic key behind a launch-issued handle), `claude -p`
+/// against `api.anthropic.com` through the CONNECT egress with the brokered
+/// key, plus the 5.4 in-guest exact-value env assertion and the
+/// sandbox-attributed `handle.used`. Gated on
+/// `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`
+/// (haiku-pinned; a fraction of a cent per run). The drive is
+/// backend-neutral (`common::drive_live_claude_code_api_flagship`); the
+/// macOS twin is in `recipes_live_e2e_macos.rs`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_claude_code_api_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_claude_code_api_flagship";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_api_flagship("native_linux", test_name).await
 }

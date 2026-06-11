@@ -1834,7 +1834,21 @@ async fn recipe_manage_cap(conn: &mut Connection) -> anyhow::Result<String> {
 
 async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> anyhow::Result<Value> {
     match cmd {
-        cli::RecipeCommand::Register { name } => recipe_register(conn, name).await,
+        cli::RecipeCommand::Register {
+            name,
+            base_url,
+            model,
+            credential,
+        } => {
+            recipe_register(
+                conn,
+                name,
+                base_url.as_deref(),
+                model.as_deref(),
+                credential.as_deref(),
+            )
+            .await
+        }
         cli::RecipeCommand::Remove { recipe_id } => recipe_remove(conn, recipe_id).await,
         cli::RecipeCommand::List { include_disabled } => recipe_list(conn, *include_disabled).await,
         cli::RecipeCommand::Get { recipe_id } => recipe_get(conn, recipe_id).await,
@@ -1847,12 +1861,26 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
     }
 }
 
-async fn recipe_register(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
+async fn recipe_register(
+    conn: &mut Connection,
+    name: &str,
+    base_url: Option<&str>,
+    model: Option<&str>,
+    credential: Option<&str>,
+) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // The built-in Claude Code default descriptor, optionally renamed. The
-    // daemon ignores the descriptor's id and assigns a server-side one.
-    let mut recipe = proxenos_recipes::claude_code_recipe();
-    recipe.name = name.to_string();
+    // The built-in Claude Code descriptor as an operator variant (base-url
+    // override + derived egress destination, model pin, credential slot).
+    // The daemon ignores the descriptor's id and assigns a server-side one.
+    let credential_id = credential
+        .map(|c| {
+            c.parse::<uuid::Uuid>()
+                .map(proxenos_recipes::CredentialId)
+                .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
+        })
+        .transpose()?;
+    let recipe = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
+        .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
     let recipe = proxenos_recipes::codec::recipe_to_proto(&recipe);
     let frame = proto::ClientFrame {
         request_id: 80,
@@ -2058,6 +2086,18 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             })
             .collect::<Vec<_>>(),
         "endpoint": endpoint,
+        // Handle REFS only — a credential id + target env var; a recipe row
+        // (and so this dump) never holds key material.
+        "credential_handles": r
+            .credential_handles
+            .iter()
+            .map(|h| {
+                json!({
+                    "credential_id": h.credential_id,
+                    "env_name": h.env_name,
+                })
+            })
+            .collect::<Vec<_>>(),
         "network_policy": r.network_policy.as_ref().map(network_policy_json),
     })
 }

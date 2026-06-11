@@ -424,12 +424,28 @@ pub enum PoolClassCommand {
 
 #[derive(Debug, Subcommand)]
 pub enum RecipeCommand {
-    /// Register the built-in Claude Code default recipe (optionally renamed).
-    /// The daemon assigns a fresh server-side id and prints the descriptor.
+    /// Register the built-in Claude Code recipe, optionally as an operator
+    /// variant (the documented `claude-code-api` shape: a base-url override
+    /// derives the matching egress destination; `--credential` fills the
+    /// flavor's API-key slot with a launch-issued handle). The daemon assigns
+    /// a fresh server-side id and prints the descriptor.
     Register {
         /// Name to register the recipe under (must be unique among enabled).
-        #[arg(long, default_value = "claude-code")]
+        #[arg(long, default_value = "claude-code-local")]
         name: String,
+        /// Endpoint base-url override (`http(s)://host[:port]`, a host root
+        /// — no `/v1` suffix). Also allow-lists `host:port` in the recipe's
+        /// egress policy.
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Model the harness should request (`endpoint_config.model_override`).
+        #[arg(long)]
+        model: Option<String>,
+        /// Credential id (from `credential enroll`) to issue a handle for at
+        /// launch, injected as the flavor's API-key env var. The recipe row
+        /// stores only this id — never key material.
+        #[arg(long)]
+        credential: Option<String>,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },

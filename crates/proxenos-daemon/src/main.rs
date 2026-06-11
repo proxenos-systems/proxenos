@@ -395,7 +395,7 @@ async fn main() -> anyhow::Result<()> {
     if !recipe_seed_sentinel.exists() {
         match recipe_registry_concrete.seed_default_recipes().await {
             Ok(n) => {
-                if let Err(e) = std::fs::write(&recipe_seed_sentinel, "claude-code\n") {
+                if let Err(e) = std::fs::write(&recipe_seed_sentinel, "claude-code-local\n") {
                     tracing::warn!(
                         error = %e,
                         "failed to write the default-recipes seed sentinel; the seed will be \
