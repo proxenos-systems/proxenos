@@ -277,6 +277,9 @@ async fn harness(sandbox: Option<Arc<FakeSandboxRegistry>>) -> Harness {
         sandbox.clone().map(|f| f as Arc<dyn SandboxRegistry>),
         None, // pool_registry: not exercised here
         Some(recipes.clone()),
+        None, // route_alias_registry: not exercised here
+        Arc::new(proxenos_routing::RouterState::new()),
+        proxenos_routing::PolicyPreset::PreferLocal,
         NodeId::local(),
         "0.0.0-test",
     );

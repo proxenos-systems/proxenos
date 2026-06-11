@@ -30,9 +30,13 @@ use proxenos_credentials::{
 use proxenos_identity::{ClientInfo, IdentityError, OsUserInfo};
 use proxenos_ipc::{Connection, IpcError, OsUserName, lookup_local_user};
 use proxenos_pools::codec as pool_codec;
-use proxenos_pools::{CapabilityClass, PoolError, PoolFilter};
+use proxenos_pools::{BackendInstance, CapabilityClass, PoolError, PoolFilter};
 use proxenos_proto::ipc as proto;
 use proxenos_recipes::{LaunchParams, RecipeError, codec as recipe_codec};
+use proxenos_routing::{
+    DefaultScorer, RegistrySnapshot, RouteAlias, RouteRequest, RouteScorer, RoutingError,
+    codec as routing_codec, decide,
+};
 use proxenos_sandbox::{
     NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
 };
@@ -40,6 +44,7 @@ use proxenos_types::{
     BackendInstanceId, CapabilityId, CredentialId, HandleId, NodeId, PoolId, RecipeId, SandboxId,
     SessionId, TaskId, UserId,
 };
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -484,6 +489,28 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::LaunchRecipe(req)) => {
                 handle_launch_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            // ---- v1.0/phase-6 (routing engine) ----
+            // route_dry_run (read-gated) + alias CRUD (read/manage-gated).
+            // PoolManage-gated via the existing pool wrappers (no new grant).
+            // Grouped after the recipe handlers, mirroring proto tag order
+            // (85, 87-90; 86 is 6.4's calibrate_pool).
+            Some(proto::client_frame::Body::RouteDryRun(req)) => {
+                handle_route_dry_run(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::SetRouteAlias(req)) => {
+                handle_set_route_alias(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::RemoveRouteAlias(req)) => {
+                handle_remove_route_alias(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::ListRouteAliases(req)) => {
+                handle_list_route_aliases(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::GetRouteAlias(req)) => {
+                handle_get_route_alias(kernel, conn, request_id, user.id, session_id, req).await?;
             }
             None => {
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;
@@ -3615,6 +3642,392 @@ async fn handle_launch_recipe(
             .await?;
         }
         Err(e) => map_recipe_launch_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-6: routing-engine handlers
+// =============================================================================
+//
+// Five RPCs over the SqliteRouteAliasRegistry + the pure `decide()` engine, all
+// PoolManage-gated through the EXISTING pool wrappers (gate_pool_read for the
+// dry-run + reads, gate_pool_manage for alias writes) — routing is pool-
+// registry-adjacent global infrastructure and needs no new grant. `route_dry_run`
+// assembles a RegistrySnapshot from the pool registry + the alias registry, runs
+// the engine over the (empty, read-only in 6.3) RouterState, emits route.decided,
+// and returns the structured outcome. The alias CRUD delegates to the registry,
+// which emits route.alias_set / route.alias_removed itself (the set_class_override
+// precedent — the handler passes the acting session for attribution).
+
+/// The routing-registries-absent arm (kernel-level tests construct both as
+/// `None`; the daemon always has them). `route_dry_run` needs BOTH the pool
+/// registry (for the snapshot) and the alias registry (for resolution); the
+/// alias RPCs need only the latter.
+async fn routing_unavailable(conn: &mut Connection, request_id: u64) -> Result<(), KernelError> {
+    send_error(
+        conn,
+        request_id,
+        error_codes::UNAVAILABLE,
+        "routing registry not available",
+    )
+    .await?;
+    Ok(())
+}
+
+/// Map a [`RoutingError`] to a wire error code — explicit per known variant,
+/// with a warned catch-all for the `#[non_exhaustive]` enum (the
+/// `map_pool_error_to_wire` precedent). An `Audit` error means the alias row
+/// already committed (audit is appended post-commit), so the message says so.
+async fn map_route_error_to_wire(
+    conn: &mut Connection,
+    request_id: u64,
+    err: RoutingError,
+) -> Result<(), KernelError> {
+    let (code, message) = match &err {
+        RoutingError::InvalidAlias(m) | RoutingError::InvalidEncoding(m) => {
+            (error_codes::BAD_REQUEST, (*m).to_string())
+        }
+        RoutingError::Storage(_) => {
+            tracing::warn!(error = %err, "internal route-alias registry error");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+        RoutingError::Audit(_) => {
+            tracing::warn!(error = %err, "route-alias audit write failed after commit");
+            (
+                error_codes::INTERNAL,
+                "the change persisted but its audit write failed; do not blindly retry".to_string(),
+            )
+        }
+        other => {
+            tracing::warn!(error = %other, "unhandled route-alias registry error variant");
+            (error_codes::INTERNAL, "internal error".to_string())
+        }
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+async fn handle_route_dry_run(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RouteDryRunRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "route_dry_run",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let (Some(pool_registry), Some(alias_registry)) = (
+        kernel.pool_registry.as_ref(),
+        kernel.route_alias_registry.as_ref(),
+    ) else {
+        return routing_unavailable(conn, request_id).await;
+    };
+
+    // Build the engine request from the wrapper's scalar fields. The requestor
+    // is the calling session (server-derived; never on the wire — Principle 14).
+    // An out-of-range modality is the one decode error a client can trigger.
+    let required_modality = match routing_codec::proto_to_required_modality(req.required_modality) {
+        Ok(m) => m,
+        Err(e) => return map_route_error_to_wire(conn, request_id, e).await,
+    };
+    let route_request = RouteRequest {
+        target: req.target.clone(),
+        allow_hosted: req.allow_hosted,
+        // "" / 0 = unstated (the Option-sentinel house pattern).
+        min_context: (req.min_context != 0).then_some(req.min_context),
+        required_modality,
+        policy_override: routing_codec::proto_to_policy_preset_opt(req.policy_override),
+        requestor: session_id,
+        prefill_decode_ratio: None,
+        latency_budget_ms: None,
+    };
+
+    // Assemble the owned snapshot: routable pools, their backends (point-lookup
+    // map), the per-model class overrides, and the aliases. Tens of pools — a
+    // fresh snapshot per decide is the deliberate simplicity choice.
+    let pools = match pool_registry
+        .list_routable_pools(PoolFilter::default())
+        .await
+    {
+        Ok(p) => p,
+        Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+    };
+    let backends: HashMap<BackendInstanceId, BackendInstance> =
+        match pool_registry.list_backends().await {
+            Ok(bs) => bs.into_iter().map(|b| (b.id, b)).collect(),
+            Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+        };
+    // One get_class_override per UNIQUE model_variant_id among the routable
+    // pools (the override follows the model, not the pool).
+    let unique_models: BTreeSet<String> =
+        pools.iter().map(|p| p.model_variant_id.clone()).collect();
+    let mut class_overrides: BTreeMap<String, CapabilityClass> = BTreeMap::new();
+    for model in &unique_models {
+        match pool_registry.get_class_override(model).await {
+            Ok(Some(c)) => {
+                class_overrides.insert(model.clone(), c);
+            }
+            Ok(None) => {}
+            Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+        }
+    }
+    let aliases: BTreeMap<String, RouteAlias> = match alias_registry.list_aliases().await {
+        Ok(list) => list.into_iter().map(|a| (a.name.clone(), a)).collect(),
+        Err(e) => return map_route_error_to_wire(conn, request_id, e).await,
+    };
+    let snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+
+    // Decide over the (read-only, empty in 6.3) RouterState.
+    let scorer = DefaultScorer;
+    let outcome = decide(
+        &route_request,
+        &snapshot,
+        &kernel.router_state,
+        &scorer,
+        kernel.default_route_preset,
+    );
+
+    // route.decided fires on EVERY decide() — dry-run included (an operator
+    // probing routes IS operator action). Warn-and-continue on audit failure:
+    // this is a read-only what-if, so it must still answer; the fail-closed-on-
+    // audit posture is for credential plaintext, not decisions (the
+    // require_session_grant denial-audit precedent).
+    let payload = routing_codec::route_decided_payload(&outcome, &req.target, scorer.id());
+    if let Err(e) = kernel
+        .audit
+        .append(proxenos_audit::build_event(
+            payload,
+            None,
+            Some(session_id),
+            None,
+            None,
+        ))
+        .await
+    {
+        tracing::warn!(
+            error = %e,
+            "failed to audit route.decided (dry-run; returning the decision anyway)"
+        );
+    }
+
+    // Encode the outcome 1:1 into the response oneof.
+    use proxenos_routing::RouteOutcome;
+    let outcome_proto = match &outcome {
+        RouteOutcome::Decided(d) => proto::route_dry_run_response::Outcome::Decided(
+            routing_codec::route_decision_to_proto(d),
+        ),
+        RouteOutcome::NoEligible(n) => proto::route_dry_run_response::Outcome::NoEligible(
+            routing_codec::no_eligible_to_proto(n),
+        ),
+        RouteOutcome::Unresolved => proto::route_dry_run_response::Outcome::Unresolved(
+            routing_codec::unresolved_to_proto(&req.target),
+        ),
+    };
+    send_pool_frame(
+        conn,
+        request_id,
+        proto::server_frame::Body::RouteDryRun(proto::RouteDryRunResponse {
+            outcome: Some(outcome_proto),
+        }),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn handle_set_route_alias(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SetRouteAliasRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "set_route_alias",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.route_alias_registry.as_ref() else {
+        return routing_unavailable(conn, request_id).await;
+    };
+    let Some(alias_proto) = req.alias else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "alias is required",
+        )
+        .await?;
+        return Ok(());
+    };
+    let alias = match routing_codec::proto_to_route_alias(&alias_proto) {
+        Ok(a) => a,
+        Err(e) => return map_route_error_to_wire(conn, request_id, e).await,
+    };
+    // set_alias validates (non-empty name / model) and emits route.alias_set
+    // attributed to the acting session.
+    match registry.set_alias(alias, session_id).await {
+        Ok(()) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::SetRouteAlias(proto::SetRouteAliasResponse {}),
+            )
+            .await?;
+        }
+        Err(e) => map_route_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_remove_route_alias(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::RemoveRouteAliasRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_manage(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "remove_route_alias",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.route_alias_registry.as_ref() else {
+        return routing_unavailable(conn, request_id).await;
+    };
+    // Idempotent: removing an absent alias is not an error; `existed` reports
+    // whether a row was there (and route.alias_removed fires only if so).
+    match registry.remove_alias(&req.name, session_id).await {
+        Ok(existed) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::RemoveRouteAlias(proto::RemoveRouteAliasResponse {
+                    existed,
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_route_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_list_route_aliases(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::ListRouteAliasesRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "list_route_aliases",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.route_alias_registry.as_ref() else {
+        return routing_unavailable(conn, request_id).await;
+    };
+    match registry.list_aliases().await {
+        Ok(list) => {
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::ListRouteAliases(proto::ListRouteAliasesResponse {
+                    aliases: list
+                        .iter()
+                        .map(routing_codec::route_alias_to_proto)
+                        .collect(),
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_route_error_to_wire(conn, request_id, e).await?,
+    }
+    Ok(())
+}
+
+async fn handle_get_route_alias(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::GetRouteAliasRequest,
+) -> Result<(), KernelError> {
+    if !gate_pool_read(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.capability_id,
+        "get_route_alias",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(registry) = kernel.route_alias_registry.as_ref() else {
+        return routing_unavailable(conn, request_id).await;
+    };
+    match registry.get_alias(&req.name).await {
+        Ok(opt) => {
+            // present = false => alias unset (the explicit-bool house pattern).
+            let (present, alias) = match opt {
+                Some(a) => (true, Some(routing_codec::route_alias_to_proto(&a))),
+                None => (false, None),
+            };
+            send_pool_frame(
+                conn,
+                request_id,
+                proto::server_frame::Body::GetRouteAlias(proto::GetRouteAliasResponse {
+                    present,
+                    alias,
+                }),
+            )
+            .await?;
+        }
+        Err(e) => map_route_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
 }

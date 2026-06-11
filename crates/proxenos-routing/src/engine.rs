@@ -126,6 +126,7 @@ pub fn decide(
         near_misses.sort_by_key(|m| m.pool_id.to_string());
         return RouteOutcome::NoEligible(NoEligiblePool {
             resolution: resolved_kind,
+            preset,
             near_misses,
         });
     }

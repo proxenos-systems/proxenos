@@ -31,6 +31,7 @@ use proxenos_credentials::Broker;
 use proxenos_identity::IdentityStore;
 use proxenos_pools::PoolRegistry;
 use proxenos_recipes::RecipeRegistry;
+use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
 use proxenos_sandbox::SandboxRegistry;
 use proxenos_types::NodeId;
 use std::sync::Arc;
@@ -75,6 +76,27 @@ pub struct Kernel {
     /// daemon constructs a `SqliteRecipeRegistry` unconditionally — the
     /// `Option` is parity with `pool_registry`.
     pub recipe_registry: Option<Arc<dyn RecipeRegistry>>,
+    /// Route-alias registry (v1.0/phase-6). The operator-editable named-target
+    /// table (`proxenos/{small,mid,large,frontier}` + operator entries) that
+    /// `route_dry_run` resolves over and the alias-CRUD RPCs (tags 87-90)
+    /// administer, gated on `PoolManage` (routing needs no new grant — it is
+    /// pool-registry-adjacent infrastructure). `None` only in kernel-level
+    /// tests; the daemon constructs a `SqliteRouteAliasRegistry`
+    /// unconditionally — the `Option` is parity with `pool_registry`.
+    pub route_alias_registry: Option<Arc<dyn RouteAliasRegistry>>,
+    /// Per-backend in-flight concurrency counters the routing scorer weighs
+    /// headroom against (v1.0/phase-6; design-notes decision 4). Empty and
+    /// read-only in v1.0/6.3 — `route_dry_run` reads it, nothing writes it yet,
+    /// so every backend scores as fully idle. **Phase-7 swaps this wrapper**
+    /// for shared-mutable access (live `increment`/`decrement` on dispatch) —
+    /// likely `Arc<RwLock<…>>` or sharded atomics, a concurrency design that
+    /// phase owns; a bare `Arc` here is the minimal read-only seam, not a guess
+    /// at that design.
+    pub router_state: Arc<RouterState>,
+    /// The daemon's default routing preset (`PROXENOS_ROUTE_POLICY`,
+    /// default `PreferLocal`). The fallback `decide()` uses when neither the
+    /// request (`route_dry_run`'s `--policy`) nor the resolved alias names one.
+    pub default_route_preset: PolicyPreset,
     /// This daemon's pinned node identity (v1.0: typically `local`). The
     /// pool-management dispatch stamps it into every registered
     /// `BackendConfig.node` — clients never assert node identity — so the
@@ -97,6 +119,9 @@ impl Kernel {
         sandbox_registry: Option<Arc<dyn SandboxRegistry>>,
         pool_registry: Option<Arc<dyn PoolRegistry>>,
         recipe_registry: Option<Arc<dyn RecipeRegistry>>,
+        route_alias_registry: Option<Arc<dyn RouteAliasRegistry>>,
+        router_state: Arc<RouterState>,
+        default_route_preset: PolicyPreset,
         node: NodeId,
         daemon_version: &'static str,
     ) -> Self {
@@ -108,6 +133,9 @@ impl Kernel {
             sandbox_registry,
             pool_registry,
             recipe_registry,
+            route_alias_registry,
+            router_state,
+            default_route_preset,
             node,
             daemon_version,
         }

@@ -17,8 +17,10 @@
 //! (this code) ships the **pure engine** — [`decide`] over an owned
 //! [`RegistrySnapshot`] and a [`RouterState`]: the hard filters, the four weight tables behind the
 //! [`RouteScorer`] seam (six factors — residency, locality, cost, throughput,
-//! headroom, capability), and chain + explanation assembly. The kernel/IPC
-//! surface and `route.decided` land in 6.3; the bench trigger in 6.4.
+//! headroom, capability), and chain + explanation assembly. Milestone 6.3 adds
+//! the [`codec`] (the `proxenos.routing.v1` wire conversions + the
+//! `route.decided` payload builder) the kernel's `route_dry_run` / alias-CRUD
+//! dispatch consumes; the bench trigger lands in 6.4.
 //!
 //! The crate owns its alias storage exactly as `proxenos-pools` /
 //! `proxenos-recipes` own theirs; the "no I/O" property the PRD calls out is a
@@ -27,6 +29,7 @@
 
 #![deny(missing_docs)]
 
+pub mod codec;
 pub mod derive;
 pub mod engine;
 pub mod error;
@@ -38,17 +41,19 @@ pub mod state;
 mod store;
 pub mod types;
 
+pub use codec::{ROUTE_OUTCOMES, ROUTE_RESOLUTIONS, route_decided_payload, route_outcome_str};
 pub use derive::derive_class;
 pub use engine::{RouteOutcome, decide};
 pub use error::RoutingError;
 pub use registry::RouteAliasRegistry;
 pub use registry_impl::{SqliteRouteAliasRegistry, default_aliases};
-pub use scorer::{CandidateInput, DEFAULT_SCORER_ID, DefaultScorer, RouteScorer};
+pub use scorer::{CandidateInput, DEFAULT_SCORER_ID, DefaultScorer, ROUTE_SCORER_IDS, RouteScorer};
 pub use snapshot::RegistrySnapshot;
 pub use state::RouterState;
 pub use types::{
     AliasTarget, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, Resolution, ResolvedKind,
-    RouteAlias, RouteCandidate, RouteDecision, RouteExplanation, RouteRequest, resolve,
+    RouteAlias, RouteCandidate, RouteDecision, RouteExplanation, RouteRequest,
+    policy_preset_from_str, policy_preset_str, resolve,
 };
 // Re-export the pool-registry types that appear in routing's public API so
 // downstream crates import them from one place.

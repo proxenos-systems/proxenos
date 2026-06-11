@@ -22,6 +22,7 @@ use proxenos_proto::capabilities as cap_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::pools as poolproto;
 use proxenos_proto::recipes as recipesproto;
+use proxenos_proto::routing as routingproto;
 use proxenos_proto::sandbox as sbx;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -49,6 +50,24 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Backend(cmd) => backend_dispatch(&mut conn, cmd).await?,
         cli::Command::Pool(cmd) => pool_dispatch(&mut conn, cmd).await?,
         cli::Command::Recipe(cmd) => recipe_dispatch(&mut conn, cmd).await?,
+        cli::Command::Route {
+            target,
+            allow_hosted,
+            min_context,
+            modality,
+            policy,
+        } => {
+            route_dry_run(
+                &mut conn,
+                target,
+                *allow_hosted,
+                *min_context,
+                *modality,
+                *policy,
+            )
+            .await?
+        }
+        cli::Command::RouteAlias(cmd) => route_alias_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -2144,6 +2163,294 @@ fn recipe_mount_role_str(v: i32) -> &'static str {
         Ok(recipesproto::MountRoleProto::MountRoleProject) => "project",
         Ok(recipesproto::MountRoleProto::MountRoleWork) => "work",
         _ => "unspecified",
+    }
+}
+
+// =============================================================================
+// Routing dispatch (v1.0/phase-6 milestone 6.3)
+// =============================================================================
+//
+// `route` (dry-run) + `route-alias` CRUD. Every RPC is PoolManage-gated; each
+// auto-discovers the session's pool_manage cap (the pool/recipe precedent).
+// Request ids mirror the proto tags (85, 87-90).
+
+async fn route_dry_run(
+    conn: &mut Connection,
+    target: &str,
+    allow_hosted: bool,
+    min_context: Option<u32>,
+    modality: Option<cli::ModalityArg>,
+    policy: Option<cli::PresetArg>,
+) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 85,
+        body: Some(proto::client_frame::Body::RouteDryRun(
+            proto::RouteDryRunRequest {
+                capability_id,
+                target: target.to_string(),
+                allow_hosted,
+                // 0 = unstated (the Option-sentinel the daemon decodes back).
+                min_context: min_context.unwrap_or(0),
+                required_modality: modality.map(modality_arg_to_i32).unwrap_or(0),
+                policy_override: policy.map(preset_arg_to_i32).unwrap_or(0),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RouteDryRun")?;
+    let resp = recv_or_eof(conn, "RouteDryRun").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::RouteDryRun(r)) => Ok(route_outcome_json(&r)),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to RouteDryRun: {other:?}")),
+    }
+}
+
+async fn route_alias_dispatch(
+    conn: &mut Connection,
+    cmd: &cli::RouteAliasCommand,
+) -> anyhow::Result<Value> {
+    match cmd {
+        cli::RouteAliasCommand::Set {
+            name,
+            class,
+            model,
+            policy,
+            allow_hosted,
+        } => route_alias_set(conn, name, *class, model.as_deref(), *policy, *allow_hosted).await,
+        cli::RouteAliasCommand::Remove { name } => route_alias_remove(conn, name).await,
+        cli::RouteAliasCommand::List => route_alias_list(conn).await,
+        cli::RouteAliasCommand::Get { name } => route_alias_get(conn, name).await,
+    }
+}
+
+async fn route_alias_set(
+    conn: &mut Connection,
+    name: &str,
+    class: Option<cli::ClassArg>,
+    model: Option<&str>,
+    policy: Option<cli::PresetArg>,
+    allow_hosted: bool,
+) -> anyhow::Result<Value> {
+    // Exactly one of --class / --model. clap's `conflicts_with` rejects BOTH;
+    // we reject NEITHER here. Target travels as (kind, value) strings.
+    let (target_kind, target_value) = match (class, model) {
+        (Some(c), None) => ("class".to_string(), class_arg_str(c).to_string()),
+        (None, Some(m)) => ("model".to_string(), m.to_string()),
+        (None, None) => {
+            return Err(anyhow!(
+                "route-alias set requires exactly one of --class or --model"
+            ));
+        }
+        (Some(_), Some(_)) => unreachable!("clap conflicts_with rejects --class + --model"),
+    };
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 87,
+        body: Some(proto::client_frame::Body::SetRouteAlias(
+            proto::SetRouteAliasRequest {
+                capability_id,
+                alias: Some(routingproto::RouteAliasProto {
+                    name: name.to_string(),
+                    target_kind,
+                    target_value,
+                    // 0 = UNSPECIFIED = no per-alias policy.
+                    policy: policy.map(preset_arg_to_i32).unwrap_or(0),
+                    allow_hosted,
+                }),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SetRouteAlias")?;
+    let resp = recv_or_eof(conn, "SetRouteAlias").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SetRouteAlias(_)) => Ok(json!({ "ok": true })),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to SetRouteAlias: {other:?}")),
+    }
+}
+
+async fn route_alias_remove(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 88,
+        body: Some(proto::client_frame::Body::RemoveRouteAlias(
+            proto::RemoveRouteAliasRequest {
+                capability_id,
+                name: name.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send RemoveRouteAlias")?;
+    let resp = recv_or_eof(conn, "RemoveRouteAlias").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::RemoveRouteAlias(r)) => {
+            Ok(json!({ "ok": true, "existed": r.existed }))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to RemoveRouteAlias: {other:?}"
+        )),
+    }
+}
+
+async fn route_alias_list(conn: &mut Connection) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 89,
+        body: Some(proto::client_frame::Body::ListRouteAliases(
+            proto::ListRouteAliasesRequest { capability_id },
+        )),
+    };
+    conn.send(&frame).await.context("send ListRouteAliases")?;
+    let resp = recv_or_eof(conn, "ListRouteAliases").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::ListRouteAliases(r)) => Ok(Value::Array(
+            r.aliases.iter().map(route_alias_json).collect(),
+        )),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!(
+            "unexpected response to ListRouteAliases: {other:?}"
+        )),
+    }
+}
+
+async fn route_alias_get(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
+    let capability_id = pool_manage_cap(conn).await?;
+    let frame = proto::ClientFrame {
+        request_id: 90,
+        body: Some(proto::client_frame::Body::GetRouteAlias(
+            proto::GetRouteAliasRequest {
+                capability_id,
+                name: name.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send GetRouteAlias")?;
+    let resp = recv_or_eof(conn, "GetRouteAlias").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::GetRouteAlias(r)) => Ok(match (r.present, &r.alias) {
+            (true, Some(a)) => route_alias_json(a),
+            _ => Value::Null,
+        }),
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to GetRouteAlias: {other:?}")),
+    }
+}
+
+// --- routing render + input helpers ---
+
+fn route_outcome_json(resp: &proto::RouteDryRunResponse) -> Value {
+    use proto::route_dry_run_response::Outcome;
+    match &resp.outcome {
+        Some(Outcome::Decided(d)) => json!({
+            "outcome": "decided",
+            "resolution": d.resolution.as_ref().map(resolution_json),
+            "preset": preset_str(d.preset),
+            "chain": d.chain.iter().map(route_candidate_json).collect::<Vec<_>>(),
+        }),
+        Some(Outcome::NoEligible(n)) => json!({
+            "outcome": "no_eligible",
+            "resolution": n.resolution.as_ref().map(resolution_json),
+            "preset": preset_str(n.preset),
+            "near_misses": n.near_misses.iter().map(near_miss_json).collect::<Vec<_>>(),
+        }),
+        Some(Outcome::Unresolved(u)) => json!({
+            "outcome": "unresolved",
+            "target": u.target,
+        }),
+        None => json!({ "outcome": "unknown" }),
+    }
+}
+
+fn resolution_json(r: &routingproto::ResolutionProto) -> Value {
+    json!({ "kind": r.kind, "value": r.value })
+}
+
+fn route_explanation_json(e: &routingproto::RouteExplanationProto) -> Value {
+    json!({
+        "residency": e.residency,
+        "locality": e.locality,
+        "cost": e.cost,
+        "throughput": e.throughput,
+        "headroom": e.headroom,
+        "capability": e.capability,
+        "total": e.total,
+    })
+}
+
+fn route_candidate_json(c: &routingproto::RouteCandidateProto) -> Value {
+    json!({
+        "pool_id": c.pool_id,
+        "score": c.score,
+        "explanation": c.explanation.as_ref().map(route_explanation_json),
+    })
+}
+
+fn near_miss_json(m: &routingproto::NearMissProto) -> Value {
+    json!({
+        "pool_id": m.pool_id,
+        "eliminated_by": filter_stage_str(m.eliminated_by),
+    })
+}
+
+fn route_alias_json(a: &routingproto::RouteAliasProto) -> Value {
+    json!({
+        "name": a.name,
+        "target": { "kind": a.target_kind, "value": a.target_value },
+        // null = no per-alias policy (request/daemon default applies).
+        "policy": preset_str(a.policy),
+        "allow_hosted": a.allow_hosted,
+    })
+}
+
+fn modality_arg_to_i32(m: cli::ModalityArg) -> i32 {
+    use poolproto::ModalityProto as P;
+    (match m {
+        cli::ModalityArg::Text => P::ModalityText,
+        cli::ModalityArg::Vision => P::ModalityVision,
+        cli::ModalityArg::Audio => P::ModalityAudio,
+    }) as i32
+}
+
+fn preset_arg_to_i32(p: cli::PresetArg) -> i32 {
+    use routingproto::PolicyPresetProto as P;
+    (match p {
+        cli::PresetArg::PreferLocal => P::PolicyPresetPreferLocal,
+        cli::PresetArg::PreferFastest => P::PolicyPresetPreferFastest,
+        cli::PresetArg::PreferCheapest => P::PolicyPresetPreferCheapest,
+        cli::PresetArg::PreferLargestModel => P::PolicyPresetPreferLargestModel,
+    }) as i32
+}
+
+/// A `ClassArg` → its `capability_class_str` discriminant (the alias `class`
+/// target value). Reuses the existing input + output class helpers.
+fn class_arg_str(c: cli::ClassArg) -> &'static str {
+    capability_class_str(class_to_i32(c))
+}
+
+/// A routing `PolicyPresetProto` i32 → its `policy_preset_str` discriminant, or
+/// `None` for `UNSPECIFIED` (rendered as JSON null — "no preset named").
+fn preset_str(i: i32) -> Option<&'static str> {
+    use routingproto::PolicyPresetProto as P;
+    match P::try_from(i).unwrap_or(P::PolicyPresetUnspecified) {
+        P::PolicyPresetUnspecified => None,
+        P::PolicyPresetPreferLocal => Some("prefer_local"),
+        P::PolicyPresetPreferFastest => Some("prefer_fastest"),
+        P::PolicyPresetPreferCheapest => Some("prefer_cheapest"),
+        P::PolicyPresetPreferLargestModel => Some("prefer_largest_model"),
+    }
+}
+
+/// A `FilterStageProto` i32 → its discriminant string (near-miss rendering).
+fn filter_stage_str(i: i32) -> &'static str {
+    use routingproto::FilterStageProto as P;
+    match P::try_from(i).unwrap_or(P::FilterStageUnspecified) {
+        P::FilterStageTargetMatch => "target_match",
+        P::FilterStageContextWindow => "context_window",
+        P::FilterStageModality => "modality",
+        P::FilterStageHostedGate => "hosted_gate",
+        P::FilterStageUnspecified => "unspecified",
     }
 }
 

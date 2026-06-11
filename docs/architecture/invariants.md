@@ -55,8 +55,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   **39** (+`recipe.launched` with its emitter, `recipe_launch`, v1.0/4.3) →
   **40** (+`credential.resolved` with its emitter, `Broker::resolve_for_daemon`,
   v1.0/5.2) → **42** (+2 `route.alias_set`/`route.alias_removed` from the
-  v1.0/phase-6 route-alias registry, v1.0/6.1). New kinds extend the registry;
-  they never rename or renumber.
+  v1.0/phase-6 route-alias registry, v1.0/6.1) → **43** (+`route.decided`, the
+  per-decision kind, with its kernel emitter in `route_dry_run`, v1.0/6.3). New
+  kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,

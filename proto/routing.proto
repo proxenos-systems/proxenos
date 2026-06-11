@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package proxenos.routing.v1;
+
+// v1.0/phase-6 routing-engine DESCRIPTOR types. Following the house split
+// (mirrors pools.proto / recipes.proto): this file defines the descriptors the
+// routing RPCs carry; the RPC request/response WRAPPERS live in ipc.proto and
+// reference these as `proxenos.routing.v1.*`. This file imports nothing — it
+// joins the base proto batch — and the dry-run request's `required_modality`
+// (which would be the lone pools reference) lives on its ipc.proto wrapper,
+// where it REUSES `proxenos.pools.v1.ModalityProto` directly (one wire type
+// per domain concept — no forked routing-local modality enum; a fork is
+// exactly the silent-drift class the 1.6 discriminant golden test exists to
+// catch).
+//
+// Conventions (mirror proto/pools.proto):
+//   - Tag numbers are append-only: never renumber, never reuse.
+//   - Each enum has a `*_UNSPECIFIED = 0` proto3 default. `PolicyPresetProto`
+//     UNSPECIFIED additionally means "no preset named" on a request (defer to
+//     alias/daemon default) and "no per-alias policy" on an alias — there it
+//     is NOT rejected; the codec decodes it as `None`. `FilterStageProto`
+//     UNSPECIFIED is never emitted by the daemon.
+//   - The alias TARGET and the RESOLUTION travel as `(kind, value)` STRING
+//     pairs that mirror the migration-0006 storage columns and the
+//     `route.alias_set` audit payload exactly — so proto<->domain is the
+//     existing `AliasTarget::{kind_str,value_str,from_storage}` with no
+//     parallel mapping.
+
+// The four routing-policy presets (the scorer-seam weight tables). UNSPECIFIED
+// = no preset named (request/alias defers to the daemon default).
+enum PolicyPresetProto {
+  POLICY_PRESET_UNSPECIFIED = 0;
+  POLICY_PRESET_PREFER_LOCAL = 1;
+  POLICY_PRESET_PREFER_FASTEST = 2;
+  POLICY_PRESET_PREFER_CHEAPEST = 3;
+  POLICY_PRESET_PREFER_LARGEST_MODEL = 4;
+}
+
+// The hard-filter stage that eliminated a near-miss candidate. UNSPECIFIED is
+// never emitted (every NearMiss names a concrete stage).
+enum FilterStageProto {
+  FILTER_STAGE_UNSPECIFIED = 0;
+  FILTER_STAGE_TARGET_MATCH = 1;
+  FILTER_STAGE_CONTEXT_WINDOW = 2;
+  FILTER_STAGE_MODALITY = 3;
+  FILTER_STAGE_HOSTED_GATE = 4;
+}
+
+// How a request's target string resolved: `kind` is "alias" | "model";
+// `value` is the alias name or the model_variant_id. (There is no "unresolved"
+// here — an unresolved target yields the RouteDryRunResponse.unresolved arm,
+// which has no resolution.)
+message ResolutionProto {
+  string kind = 1;
+  string value = 2;
+}
+
+// Per-candidate score breakdown — the six weighted factor contributions plus
+// their sum (the value the chain is ordered by). Mirrors the Rust
+// RouteExplanation field-for-field; the six factors sum to `total`.
+message RouteExplanationProto {
+  double residency = 1;
+  double locality = 2;
+  double cost = 3;
+  double throughput = 4;
+  double headroom = 5;
+  double capability = 6;
+  double total = 7;
+}
+
+// One ranked candidate in the fallback chain.
+message RouteCandidateProto {
+  string pool_id = 1;
+  double score = 2;
+  RouteExplanationProto explanation = 3;
+}
+
+// A successful decision: how the target resolved, the preset that scored the
+// chain, and the ranked candidates (best first; the explicit fallback list).
+message RouteDecisionProto {
+  ResolutionProto resolution = 1;
+  PolicyPresetProto preset = 2;          // always concrete (never UNSPECIFIED)
+  repeated RouteCandidateProto chain = 3;
+}
+
+// A candidate that almost matched, and which hard filter eliminated it.
+message NearMissProto {
+  string pool_id = 1;
+  FilterStageProto eliminated_by = 2;
+}
+
+// The no-eligible outcome: the target resolved but nothing survived the hard
+// filters. Carries the resolved preset (so the report names which policy was
+// in force) and the near-miss explanations.
+message NoEligiblePoolProto {
+  ResolutionProto resolution = 1;
+  PolicyPresetProto preset = 2;          // always concrete (never UNSPECIFIED)
+  repeated NearMissProto near_misses = 3;
+}
+
+// The target was neither a registered alias nor a known model id.
+message UnresolvedProto {
+  string target = 1;
+}
+
+// A route alias (the operator-editable named target). `target_kind` /
+// `target_value` mirror the storage columns and the route.alias_set audit
+// payload exactly.
+message RouteAliasProto {
+  string name = 1;
+  string target_kind = 2;                // "class" | "model"
+  string target_value = 3;               // class discriminant | model_variant_id
+  PolicyPresetProto policy = 4;          // UNSPECIFIED = no per-alias policy
+  bool allow_hosted = 5;
+}

@@ -59,6 +59,14 @@ pub struct Args {
     /// The first pass runs immediately at startup. `0` is treated as `1`.
     #[arg(long, env = "PROXENOS_POOL_PROBE_INTERVAL", default_value_t = 30)]
     pub pool_probe_interval_secs: u64,
+
+    /// The daemon's default routing preset (v1.0/phase-6) — the fallback the
+    /// engine uses when neither a `route_dry_run` request nor the resolved
+    /// alias names one. One of the policy-preset discriminants:
+    /// `prefer_local` (default), `prefer_fastest`, `prefer_cheapest`,
+    /// `prefer_largest_model`. An unrecognized value is a startup error.
+    #[arg(long, env = "PROXENOS_ROUTE_POLICY", default_value = "prefer_local")]
+    pub route_policy: String,
 }
 
 #[cfg(test)]

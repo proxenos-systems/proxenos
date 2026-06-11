@@ -13,6 +13,11 @@ fn main() {
         // pools.proto (v1.0/phase-1): descriptor types in their own
         // `proxenos.pools.v1` package; references no other protos.
         "../../proto/pools.proto",
+        // routing.proto (v1.0/phase-6): routing DESCRIPTOR types in their own
+        // `proxenos.routing.v1` package; imports nothing (the dry-run request's
+        // lone pools reference lives on its ipc.proto wrapper). The RPC
+        // wrappers are in ipc.proto (the pools/recipes split).
+        "../../proto/routing.proto",
     ];
     prost_build::compile_protos(base_protos, &["../../proto"]).expect("compile base protos");
 
@@ -42,11 +47,17 @@ fn main() {
     // third pass. (recipes.proto transitively imports sandbox.proto, which IS
     // a first-class generated file in this pass, so no sandbox extern_path is
     // needed for ipc.)
+    // ipc.proto also imports `proxenos.routing.v1.*` (v1.0/6.3: the routing
+    // RPC wrappers — RouteDryRunRequest / Set|Remove|List|GetRouteAlias{Request,
+    // Response} — carry RouteAliasProto / RouteDecisionProto / etc.).
+    // routing.proto is generated in the base batch above and lives at
+    // `crate::routing`, so the same `extern_path` treatment as pools applies.
     let dependent_protos = &["../../proto/sandbox.proto", "../../proto/ipc.proto"];
     let mut dep_cfg = prost_build::Config::new();
     dep_cfg.extern_path(".proxenos.capabilities.v1", "crate::capabilities");
     dep_cfg.extern_path(".proxenos.pools.v1", "crate::pools");
     dep_cfg.extern_path(".proxenos.recipes.v1", "crate::recipes");
+    dep_cfg.extern_path(".proxenos.routing.v1", "crate::routing");
     dep_cfg
         .compile_protos(dependent_protos, &["../../proto"])
         .expect("compile dependent protos");

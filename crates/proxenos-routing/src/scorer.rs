@@ -83,6 +83,31 @@ pub trait RouteScorer {
 /// The append-only identifier for the v1 default scorer.
 pub const DEFAULT_SCORER_ID: &str = "default_v1";
 
+/// The append-only set of `scorer` discriminants that may appear in a
+/// `route.decided` audit payload (design-notes decision 7; the future-proofing
+/// against strategos — it replaces the *policy*, never the emission point, and
+/// the chain records who decided). Strategos adds its own id here; renaming or
+/// removing one is forbidden by the audit-stability invariant. Pinned by the
+/// `scorer_set_is_append_only` tripwire so a rename of [`DEFAULT_SCORER_ID`]
+/// breaks the build.
+pub const ROUTE_SCORER_IDS: &[&str] = &[DEFAULT_SCORER_ID];
+
+#[cfg(test)]
+mod scorer_id_tests {
+    use super::{DEFAULT_SCORER_ID, DefaultScorer, ROUTE_SCORER_IDS, RouteScorer};
+
+    #[test]
+    fn scorer_set_is_append_only() {
+        // The exact set — adding a scorer is a deliberate edit to BOTH this
+        // literal and the const, never an accident; renaming "default_v1"
+        // (an append-only audit discriminant) breaks here.
+        assert_eq!(ROUTE_SCORER_IDS, &["default_v1"]);
+        // The const and the live default-scorer id never drift.
+        assert_eq!(DEFAULT_SCORER_ID, "default_v1");
+        assert!(ROUTE_SCORER_IDS.contains(&DefaultScorer.id()));
+    }
+}
+
 /// proxd's default scorer: the four documented weight tables over the six
 /// factors. Stateless.
 #[derive(Debug, Default, Clone, Copy)]

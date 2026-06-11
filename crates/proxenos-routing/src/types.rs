@@ -235,6 +235,27 @@ pub enum ResolvedKind {
     ExactModel(String),
 }
 
+impl ResolvedKind {
+    /// The append-only discriminant string recorded in `route.decided` and on
+    /// the wire (`"alias"` | `"model"`). Pairs with [`ResolvedKind::value`].
+    /// The third `route.decided` resolution discriminant, `"unresolved"`, has
+    /// no `ResolvedKind` (the engine returns before resolution); the codec adds
+    /// it. The full set is `crate::codec::ROUTE_RESOLUTIONS`.
+    pub fn kind_str(&self) -> &'static str {
+        match self {
+            ResolvedKind::Alias(_) => "alias",
+            ResolvedKind::ExactModel(_) => "model",
+        }
+    }
+
+    /// The resolved value — the alias name or the `model_variant_id`.
+    pub fn value(&self) -> &str {
+        match self {
+            ResolvedKind::Alias(v) | ResolvedKind::ExactModel(v) => v,
+        }
+    }
+}
+
 /// The hard-filter stage that eliminated a near-miss candidate (the
 /// [`NoEligiblePool`] report). The engine (6.2) populates these.
 ///
@@ -319,6 +340,14 @@ pub struct NearMiss {
 pub struct NoEligiblePool {
     /// How the target resolved (so the report can name what was asked for).
     pub resolution: ResolvedKind,
+    /// The preset that was in force (request override ▸ alias policy ▸ daemon
+    /// default). The target resolved and a preset was chosen even though no
+    /// pool survived the filters, so `route.decided` records which policy was
+    /// applied — the operator's what-if over a saturated/empty landscape still
+    /// answers "under which preset?". (A [`RouteDecision`] carries its own
+    /// `preset`; the [`crate::RouteOutcome::Unresolved`] arm has none — it
+    /// returns before preset resolution.)
+    pub preset: PolicyPreset,
     /// The almost-candidates and why each was eliminated.
     pub near_misses: Vec<NearMiss>,
 }

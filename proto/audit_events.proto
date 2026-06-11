@@ -458,3 +458,29 @@ message RouteAliasSetPayload {
 message RouteAliasRemovedPayload {
   string name = 1;
 }
+
+// AUDITED: kind = "route.decided"
+// Emitted by the kernel on EVERY decide() — dry-run included (an operator
+// probing routes IS operator action), plus NoEligible and Unresolved.
+// Requestor attribution rides the AuditEvent envelope (the calling session,
+// Principle 14). Built to outlive strategos (design-notes decision 7):
+// strategos replaces the POLICY (the scorer), never the emission point —
+// decide() in proxd stays where the chain is recorded, and `scorer` names who
+// decided. The discriminant sets are append-only (tripwired in
+// proxenos-routing):
+//   resolution ∈ {"alias","model","unresolved"}     (codec::ROUTE_RESOLUTIONS)
+//   outcome    ∈ {"decided","no_eligible","unresolved"} (codec::ROUTE_OUTCOMES)
+//              — the "selected pool, or none + the no-eligible reason" of
+//                decision 7 (the reason is the outcome discriminant)
+//   scorer     ∈ {"default_v1"}                      (scorer::ROUTE_SCORER_IDS)
+//   preset      = policy_preset discriminant; "" only when unresolved (no
+//                preset is chosen before resolution).
+message RouteDecidedPayload {
+  string target = 1;             // the request's target string
+  string resolution = 2;         // how it resolved (alias/model/unresolved)
+  string outcome = 3;            // decided | no_eligible | unresolved
+  string selected_pool_id = 4;   // best candidate; "" for no_eligible/unresolved
+  string preset = 5;             // the preset that scored (or would have)
+  uint32 candidate_count = 6;    // chain length (decided) / near-miss count (no_eligible) / 0
+  string scorer = 7;             // who decided (append-only set)
+}

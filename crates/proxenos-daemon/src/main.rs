@@ -27,6 +27,9 @@ use proxenos_identity::{IdentityStore, SqliteIdentityStore};
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
 use proxenos_pools::{PoolRegistry, SqlitePoolRegistry};
+use proxenos_routing::{
+    RouteAliasRegistry, RouterState, SqliteRouteAliasRegistry, policy_preset_from_str,
+};
 use proxenos_store::Store;
 use std::sync::Arc;
 use std::time::Duration;
@@ -414,6 +417,56 @@ async fn main() -> anyhow::Result<()> {
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 
+    // The route-alias registry (v1.0/phase-6) is likewise always present. Seed
+    // the default proxenos/{small,mid,large,frontier} class aliases on FIRST
+    // start only, behind a state-dir sentinel (the recipe-seed precedent): a
+    // "seed if absent by name" would re-add an alias the operator deleted, so
+    // the sentinel — which persists past the row — makes removal stick. A
+    // failed seed or sentinel write is non-fatal and self-heals next start (the
+    // insert is conflict-idempotent), so neither aborts startup.
+    let route_alias_registry_concrete =
+        SqliteRouteAliasRegistry::new(store.pool().clone(), audit.clone());
+    let alias_seed_sentinel = state_dir.join("default-route-aliases.seeded");
+    if !alias_seed_sentinel.exists() {
+        match route_alias_registry_concrete.seed_default_aliases().await {
+            Ok(n) => {
+                if let Err(e) = std::fs::write(
+                    &alias_seed_sentinel,
+                    "proxenos/{small,mid,large,frontier}\n",
+                ) {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the default-route-aliases seed sentinel; the seed will \
+                         be re-attempted next start (the insert is conflict-idempotent)"
+                    );
+                } else {
+                    tracing::info!(aliases_seeded = n, "seeded default route aliases");
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "default route-alias seed failed; will retry on next start"
+            ),
+        }
+    }
+    let route_alias_registry: Arc<dyn RouteAliasRegistry> = Arc::new(route_alias_registry_concrete);
+
+    // The per-backend in-flight counters the routing scorer weighs headroom
+    // against. Empty + read-only in v1.0/6.3 (route_dry_run reads it; nothing
+    // writes it yet); phase-7 feeds it from live request dispatch.
+    let router_state = Arc::new(RouterState::new());
+
+    // The daemon's default routing preset (the fallback decide() uses absent a
+    // request/alias override). An unrecognized PROXENOS_ROUTE_POLICY is a
+    // startup error — fail fast over silently routing under the wrong policy.
+    let default_route_preset = policy_preset_from_str(&args.route_policy).with_context(|| {
+        format!(
+            "invalid --route-policy / PROXENOS_ROUTE_POLICY: {:?} \
+             (expected prefer_local | prefer_fastest | prefer_cheapest | prefer_largest_model)",
+            args.route_policy
+        )
+    })?;
+
     let kernel = Arc::new(Kernel::new(
         identity,
         audit,
@@ -424,6 +477,9 @@ async fn main() -> anyhow::Result<()> {
         sandbox_registry,
         Some(pool_registry.clone()),
         Some(recipe_registry),
+        Some(route_alias_registry),
+        router_state,
+        default_route_preset,
         node,
         env!("CARGO_PKG_VERSION"),
     ));

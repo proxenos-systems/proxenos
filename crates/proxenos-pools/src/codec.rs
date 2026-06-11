@@ -566,7 +566,12 @@ fn modality_to_proto(m: Modality) -> proto::ModalityProto {
     }
 }
 
-fn proto_to_modality(i: i32) -> Result<Modality, PoolError> {
+/// Reconstruct a [`Modality`] from its proto enum value, rejecting the
+/// `UNSPECIFIED` (0) sentinel. `pub` since v1.0/6.3 so `proxenos-routing`'s
+/// request codec reuses the one canonical modality wire mapping rather than
+/// forking a parallel enum (the discriminant-lockstep rule) — this codec is the
+/// correct home for it.
+pub fn proto_to_modality(i: i32) -> Result<Modality, PoolError> {
     use proto::ModalityProto as P;
     match P::try_from(i).unwrap_or(P::ModalityUnspecified) {
         P::ModalityText => Ok(Modality::Text),

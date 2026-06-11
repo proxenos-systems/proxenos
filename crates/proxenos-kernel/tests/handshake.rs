@@ -62,6 +62,9 @@ impl Harness {
             None, // sandbox_registry: not needed for the handshake test
             None, // pool_registry: not needed for the handshake test
             None, // recipe_registry: not needed for the handshake test
+            None, // route_alias_registry: not needed for the handshake test
+            std::sync::Arc::new(proxenos_routing::RouterState::new()),
+            proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",
         ));
