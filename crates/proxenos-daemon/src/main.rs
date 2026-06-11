@@ -497,7 +497,9 @@ async fn main() -> anyhow::Result<()> {
         sandbox_registry,
         Some(pool_registry.clone()),
         Some(recipe_registry),
-        Some(route_alias_registry),
+        // Cloned (like pool_registry above) so the variable stays live for the
+        // v1.0/7.1 inference-endpoint host listener spawned below.
+        Some(route_alias_registry.clone()),
         router_state,
         backend_adapters.clone(),
         credential_resolver.clone(),
@@ -597,6 +599,36 @@ async fn main() -> anyhow::Result<()> {
             }
             tracing::debug!("pool probe loop stopped");
         });
+    }
+
+    // v1.0/phase-7 (7.1): the opt-in inference-endpoint host listener — a second
+    // background task (the pool-probe block above is the first). Off unless
+    // PROXENOS_HTTP_LISTEN is set; loopback-only, validated HERE so a bad value
+    // fails startup (the task's own guard is defense-in-depth, but a task error
+    // only warns). Serves the same axum router the per-sandbox channel feeds in
+    // 7.4; the dispatch surfaces are 7.1 stubs.
+    if let Some(listen) = &args.http_listen {
+        let addr: std::net::SocketAddr = listen.parse().with_context(|| {
+            format!("parse PROXENOS_HTTP_LISTEN ({listen:?}) as an IP:port socket address")
+        })?;
+        if !addr.ip().is_loopback() {
+            anyhow::bail!(
+                "PROXENOS_HTTP_LISTEN must be a loopback address (got {addr}); \
+                 the inference endpoint never listens off-box in v1"
+            );
+        }
+        let state = proxenos_endpoint::EndpointState::new(
+            pool_registry.clone(),
+            route_alias_registry.clone(),
+        );
+        let shutdown = shutdown.clone();
+        tasks.spawn(async move {
+            if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await {
+                tracing::warn!(error = %e, "inference endpoint host listener stopped with error");
+            }
+            tracing::debug!("inference endpoint host listener stopped");
+        });
+        tracing::info!(%addr, "inference endpoint host listener enabled");
     }
 
     tracing::info!(

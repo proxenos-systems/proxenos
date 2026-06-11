@@ -1,0 +1,36 @@
+[package]
+name = "proxenos-endpoint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The read surfaces the endpoint serves over: the pool registry for the routable
+# model ids `/v1/models` lists, the routing crate for the alias names. The
+# dependency arrow is endpoint -> {pools, routing}; NOT endpoint -> kernel — the
+# daemon builds the `EndpointState` from the kernel's already-constructed registry
+# handles, so the HTTP surface stays decoupled from dispatch wiring.
+proxenos-types.workspace = true
+proxenos-pools.workspace = true
+proxenos-routing.workspace = true
+# v1.0/phase-7: the HTTP server (default features off — a loopback JSON server
+# needs only json + tokio(serve) + http1; see the root-manifest dep comment).
+axum.workspace = true
+tokio.workspace = true
+# CancellationToken — the daemon's graceful-shutdown signal, threaded into
+# `axum::serve(...).with_graceful_shutdown(...)`.
+tokio-util.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# The host-listener e2e stands up the real registries over a tempdir-backed
+# `Store` (the project's testing convention — no hand-rolled doubles) and drives
+# the live server with `reqwest`.
+proxenos-store.workspace = true
+proxenos-audit.workspace = true
+tempfile.workspace = true
+reqwest.workspace = true
+uuid.workspace = true
