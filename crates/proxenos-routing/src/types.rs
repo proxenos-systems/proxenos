@@ -75,13 +75,25 @@ pub fn policy_preset_from_str(s: &str) -> Result<PolicyPreset, RoutingError> {
 // Route aliases (decision 2)
 // =============================================================================
 
-/// What a [`RouteAlias`] points at: a capability-class floor or an exact model.
+/// What a [`RouteAlias`] points at: a capability-class floor, an exact model,
+/// or any routable pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AliasTarget {
     /// A capability-class floor (class-floored selection, unclassified excluded).
     Class(CapabilityClass),
     /// An exact `model_variant_id` (bypasses class entirely).
     Model(String),
+    /// **Any** routable pool (v1.0/7.4): no class floor at all — a *policy*
+    /// statement ("my best available"), not a capability statement. Every
+    /// routable pool is target-eligible, including unclassified ones; the
+    /// other hard filters (flavor, context, modality, the fail-closed
+    /// hosted gate) and the preset's ranking still apply. Declaring no
+    /// floor claims no capability from absent information, so the
+    /// conservative-routing invariant ("unclassified never matches a class
+    /// *floor*") is untouched by construction. The seeded
+    /// `proxenos/default` alias is this kind — what the seeded
+    /// `claude-code` recipe routes through out-of-box.
+    Any,
 }
 
 impl AliasTarget {
@@ -90,15 +102,18 @@ impl AliasTarget {
         match self {
             AliasTarget::Class(_) => "class",
             AliasTarget::Model(_) => "model",
+            AliasTarget::Any => "any",
         }
     }
 
     /// The `target_value` column: the class discriminant (reusing the pool
-    /// registry's canonical strings) or the model id.
+    /// registry's canonical strings), the model id, or empty (`Any` carries
+    /// no value).
     pub fn value_str(&self) -> String {
         match self {
             AliasTarget::Class(c) => capability_class_str(*c).to_string(),
             AliasTarget::Model(m) => m.clone(),
+            AliasTarget::Any => String::new(),
         }
     }
 
@@ -112,6 +127,9 @@ impl AliasTarget {
                     RoutingError::InvalidEncoding("unknown capability_class discriminant")
                 }),
             "model" => Ok(AliasTarget::Model(value.to_string())),
+            // The value column is ignored for `any` (stored empty); tolerant
+            // on read so a hand-edited value can't brick resolution.
+            "any" => Ok(AliasTarget::Any),
             _ => Err(RoutingError::InvalidEncoding(
                 "unknown target_kind discriminant",
             )),

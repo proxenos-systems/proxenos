@@ -46,7 +46,7 @@ pub use derive::derive_class;
 pub use engine::{RouteOutcome, decide};
 pub use error::RoutingError;
 pub use registry::RouteAliasRegistry;
-pub use registry_impl::{SqliteRouteAliasRegistry, default_aliases};
+pub use registry_impl::{SqliteRouteAliasRegistry, default_aliases, default_any_alias};
 pub use scorer::{CandidateInput, DEFAULT_SCORER_ID, DefaultScorer, ROUTE_SCORER_IDS, RouteScorer};
 pub use snapshot::RegistrySnapshot;
 pub use state::{InFlightGuard, RouterState};

@@ -47,6 +47,7 @@ fn populated_spec() -> SandboxSpec {
                 size_bytes: 1024 * 1024,
             },
             Mount::DaemonSocket,
+            Mount::InferenceSocket,
         ],
         env: vec![
             EnvEntry {

@@ -402,6 +402,7 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
             size_bytes: *size_bytes,
         }),
         Mount::DaemonSocket => M::DaemonSocket(proto::DaemonSocketMountProto {}),
+        Mount::InferenceSocket => M::InferenceSocket(proto::InferenceSocketMountProto {}),
     };
     proto::MountProto { mount: Some(inner) }
 }
@@ -419,6 +420,7 @@ fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
             size_bytes: t.size_bytes,
         }),
         Some(M::DaemonSocket(_)) => Ok(Mount::DaemonSocket),
+        Some(M::InferenceSocket(_)) => Ok(Mount::InferenceSocket),
         None => Err(SandboxError::Backend("MountProto.mount missing".into())),
     }
 }

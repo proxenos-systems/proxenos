@@ -99,6 +99,17 @@ pub enum Mount {
     /// the container is standardized at `/run/proxenos/daemon.sock`
     /// per the milestone-4.1 smoke-test outcome.
     DaemonSocket,
+    /// The per-sandbox inference channel (v1.0/phase-7). The variant is
+    /// the spec-level *directive* — "this sandbox gets a brokered
+    /// inference channel" — not a literal mount: on native-Linux the
+    /// daemon binds `inference.sock` inside the per-sandbox control dir
+    /// (which the [`Mount::DaemonSocket`] directory bind already carries
+    /// into the guest, the `egress.sock` precedent), so it surfaces at
+    /// the standardized `/run/proxenos/inference.sock`; on AVF it gates
+    /// the third per-VM vsock listener instead. Injected by
+    /// `resolve_launch` iff the recipe targets `proxenos://broker` —
+    /// platform plumbing, never recipe content.
+    InferenceSocket,
 }
 
 /// One environment variable injected into a native sandbox or a

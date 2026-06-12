@@ -185,6 +185,13 @@ fn evaluate_pool(
                 return Err(FilterStage::TargetMatch);
             }
         }
+        // No floor declared ⇒ every pool target-matches, unclassified
+        // included (v1.0/7.4: a policy statement, not a capability claim —
+        // the Amendment 07 conservative rule governs class *floors*, and
+        // `Any` has none). The remaining stages (flavor, context, modality,
+        // the fail-closed hosted gate) still filter; the scorer still ranks
+        // unclassified at the capability floor.
+        AliasTarget::Any => {}
     }
 
     // Stage 2 — API flavor (v1.0/7.2). When the request names a flavor (the live

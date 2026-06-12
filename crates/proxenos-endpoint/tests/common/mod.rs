@@ -45,6 +45,11 @@ pub struct Harness {
     /// streaming counter-balance invariant.
     pub router_state: Arc<RouterState>,
     pub actor: SessionId,
+    /// The fixture user owning `actor` (and any seeded sandbox rows).
+    pub user: proxenos_types::UserId,
+    /// Kept so `seed_sandbox` can mint a real authorizing capability (the
+    /// `sandboxes.authorizing_capability` FK).
+    capabilities: Arc<dyn CapabilityEngine>,
 }
 
 impl Harness {
@@ -63,7 +68,7 @@ impl Harness {
         let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
             store.pool().clone(),
             Box::new(MemoryBackend::new()),
-            capabilities,
+            capabilities.clone(),
             audit.clone(),
         ));
         let resolver = Arc::new(CredentialResolver::new(broker));
@@ -72,7 +77,7 @@ impl Harness {
             store.pool().clone(),
             audit.clone(),
         ));
-        let actor = seed_session(store.pool()).await;
+        let (user, actor) = seed_session(store.pool()).await;
         Self {
             _tmp: tmp,
             _store: store,
@@ -82,7 +87,49 @@ impl Harness {
             resolver,
             router_state: Arc::new(RouterState::new()),
             actor,
+            user,
+            capabilities,
         }
+    }
+
+    /// Insert a `sandboxes` row (authorizing capability minted for real) so a
+    /// sandbox-attributed audit append satisfies the
+    /// `audit_entries.actor_sandbox` FK — exactly what a live sandbox
+    /// guarantees by construction (the channel only exists for a created
+    /// sandbox). Returns the new id.
+    pub async fn seed_sandbox(&self) -> proxenos_types::SandboxId {
+        let cap = self
+            .capabilities
+            .issue(
+                proxenos_capabilities::CapabilityGrant::SandboxLifecycle,
+                proxenos_capabilities::CapabilityBinding::Session(self.actor),
+                self.user,
+                self.actor,
+                None,
+                "channel-test sandbox seed".to_string(),
+            )
+            .await
+            .unwrap();
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO sandboxes (\
+                id, kind, name, owner_user, owning_task, created_by_session, \
+                authorizing_capability, spec_payload, limits_payload, \
+                wasm_module_id, backend_handle, effective_cpu_millicores, \
+                created_at, terminated_at, termination_reason, label) \
+             VALUES (?, 'native_linux', 'channel-fixture', ?, NULL, ?, ?, X'00', X'00', \
+                     NULL, NULL, 0, ?, NULL, NULL, 'channel-fixture')",
+        )
+        .bind(id.to_string())
+        .bind(self.user.0.to_string())
+        .bind(self.actor.0.to_string())
+        .bind(cap.id.0.to_string())
+        .bind(&now)
+        .execute(self._store.pool())
+        .await
+        .unwrap();
+        proxenos_types::SandboxId(id)
     }
 
     /// Register a keyless backend at `url` serving one pool of `model` at the
@@ -186,8 +233,9 @@ impl Harness {
 }
 
 /// Seed a real `users`/`auth_methods`/`sessions` row chain (the `register_backend`
-/// audit's `actor_session` has an FK to `sessions(id)`); returns the session id.
-async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
+/// audit's `actor_session` has an FK to `sessions(id)`); returns the user +
+/// session ids.
+async fn seed_session(pool: &sqlx::SqlitePool) -> (proxenos_types::UserId, SessionId) {
     let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
     let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
         .format(&Rfc3339)
@@ -231,7 +279,7 @@ async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
     .execute(pool)
     .await
     .unwrap();
-    SessionId(session_id)
+    (proxenos_types::UserId(user_id), SessionId(session_id))
 }
 
 // =============================================================================

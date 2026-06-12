@@ -29,14 +29,14 @@ pub mod registry_impl;
 mod store;
 pub mod types;
 
-pub use defaults::{claude_code_recipe, claude_code_variant};
+pub use defaults::{claude_code_broker_recipe, claude_code_recipe, claude_code_variant};
 pub use error::RecipeError;
 pub use launch::{KEYLESS_LOCAL_API_KEY, LaunchParams, ResolvedLaunch, resolve_launch};
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
 pub use types::{
-    ApiFlavor, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime, MountRole,
-    RecipeEnvEntry, RecipeMount,
+    ApiFlavor, BROKER_BASE_URL, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
+    MountRole, RecipeEnvEntry, RecipeMount,
 };
 // Re-export the id newtypes the public API takes so downstream crates
 // import them from one place.

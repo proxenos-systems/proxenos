@@ -210,6 +210,137 @@ async fn main() -> anyhow::Result<()> {
          items written by other binaries (Always-Allow once per build)"
     );
 
+    // ---- Endpoint composition (v1.0/phase-7) ----
+    // Built BEFORE the sandbox backends: the per-sandbox inference channel
+    // (7.4) hands accepted connections to the daemon's endpoint, so the
+    // backends take the sink — and the sink needs the EndpointState — at
+    // construction. (Until 7.4 these registries were built further down,
+    // next to the kernel; they are unchanged, just earlier.)
+
+    // The pool registry is always present (SQLite is always open). Built as a
+    // concrete `Arc<dyn PoolRegistry>` so a clone can drive the periodic probe
+    // task before the original moves into the kernel (the kernel takes an
+    // `Option` for parity with `sandbox_registry` + kernel-level tests).
+    let pool_registry: Arc<dyn PoolRegistry> =
+        Arc::new(SqlitePoolRegistry::new(store.pool().clone(), audit.clone()));
+
+    // The route-alias registry (v1.0/phase-6) is likewise always present. Seed
+    // the default proxenos/{small,mid,large,frontier} class aliases on FIRST
+    // start only, behind a state-dir sentinel (the recipe-seed precedent): a
+    // "seed if absent by name" would re-add an alias the operator deleted, so
+    // the sentinel — which persists past the row — makes removal stick. A
+    // failed seed or sentinel write is non-fatal and self-heals next start (the
+    // insert is conflict-idempotent), so neither aborts startup.
+    let route_alias_registry_concrete =
+        SqliteRouteAliasRegistry::new(store.pool().clone(), audit.clone());
+    let alias_seed_sentinel = state_dir.join("default-route-aliases.seeded");
+    if !alias_seed_sentinel.exists() {
+        match route_alias_registry_concrete.seed_default_aliases().await {
+            Ok(n) => {
+                if let Err(e) = std::fs::write(
+                    &alias_seed_sentinel,
+                    "proxenos/{small,mid,large,frontier}\n",
+                ) {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the default-route-aliases seed sentinel; the seed will \
+                         be re-attempted next start (the insert is conflict-idempotent)"
+                    );
+                } else {
+                    tracing::info!(aliases_seeded = n, "seeded default route aliases");
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "default route-alias seed failed; will retry on next start"
+            ),
+        }
+    }
+    // v1.0/7.4: the fifth alias, `proxenos/default` (`AliasTarget::Any` — the
+    // fresh-install routing default the seeded `claude-code` recipe points
+    // at), behind its OWN generation sentinel (the recipe-seed precedent):
+    // phase-6-era state dirs get it exactly once, while an operator's removal
+    // of any alias from either generation keeps surviving restarts.
+    let alias_seed_v2_sentinel = state_dir.join("default-route-aliases-v2.seeded");
+    if !alias_seed_v2_sentinel.exists() {
+        match route_alias_registry_concrete
+            .seed_aliases(&[proxenos_routing::default_any_alias()])
+            .await
+        {
+            Ok(n) => {
+                if let Err(e) = std::fs::write(&alias_seed_v2_sentinel, "proxenos/default\n") {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the v2 route-alias seed sentinel; the seed will be \
+                         re-attempted next start (the insert is absent-only)"
+                    );
+                } else {
+                    tracing::info!(aliases_seeded = n, "seeded v2 default route aliases");
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "v2 route-alias seed failed; will retry on next start"
+            ),
+        }
+    }
+    let route_alias_registry: Arc<dyn RouteAliasRegistry> = Arc::new(route_alias_registry_concrete);
+
+    // The per-backend in-flight counters the routing scorer weighs headroom
+    // against. Fed by live request dispatch since v1.0/7.2.
+    let router_state = Arc::new(RouterState::new());
+
+    // The daemon's default routing preset (the fallback decide() uses absent a
+    // request/alias override). An unrecognized PROXENOS_ROUTE_POLICY is a
+    // startup error — fail fast over silently routing under the wrong policy.
+    let default_route_preset = policy_preset_from_str(&args.route_policy).with_context(|| {
+        format!(
+            "invalid --route-policy / PROXENOS_ROUTE_POLICY: {:?} \
+             (expected prefer_local | prefer_fastest | prefer_cheapest | prefer_largest_model)",
+            args.route_policy
+        )
+    })?;
+
+    // The daemon-internal credential resolver (v1.0/5.2): hosted probes resolve
+    // their key through this resolve-and-cache layer over the broker, and the
+    // v1.0/6.4 calibrate handler resolves a keyed backend's credential through
+    // the SAME instance — so a rotation invalidated by the reconcile's 401 path
+    // is visible to a subsequent calibrate, and vice versa.
+    let credential_resolver = Arc::new(CredentialResolver::new(broker.clone()));
+
+    // The shutdown token, created here (rather than next to the task JoinSet
+    // below) because the inference sink's per-sandbox serve tasks take child
+    // tokens of it at sandbox-create time.
+    let shutdown = CancellationToken::new();
+
+    // The dispatch client: a short connect timeout so a dead backend fails
+    // over quickly, but no overall timeout (a long generation is normal).
+    // Shared between the host listener and every per-sandbox channel server.
+    let dispatch_http = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .build()
+        .context("build the inference-dispatch HTTP client")?;
+    let endpoint_state = proxenos_endpoint::EndpointState::new(
+        pool_registry.clone(),
+        route_alias_registry.clone(),
+        router_state.clone(),
+        credential_resolver.clone(),
+        audit.clone(),
+        default_route_preset,
+        dispatch_http,
+    );
+
+    // The inference-channel sink (v1.0/7.4): injected into both sandbox
+    // backends (the EgressProxy-injection pattern). `open()` spawns one
+    // endpoint server per sandbox with structural `sandbox:<id>` attribution;
+    // the server drains when the backend's accept loop drops the handle (or on
+    // daemon shutdown via the child token).
+    let inference_sink: Arc<dyn proxenos_sandbox::inference::InferenceConnectionSink> =
+        Arc::new(EndpointInferenceSink {
+            state: endpoint_state.clone(),
+            shutdown: shutdown.clone(),
+        });
+
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
@@ -264,6 +395,7 @@ async fn main() -> anyhow::Result<()> {
             broker: broker.clone(),
             egress: Some(egress),
             egress_socket_path: Some(egress_socket_path),
+            inference: Some(inference_sink.clone()),
         }));
         let report = backend
             .reconcile_at_startup()
@@ -349,6 +481,7 @@ async fn main() -> anyhow::Result<()> {
                 guest_initrd: paths.initrd,
                 guest_rootdisk: paths.rootdisk,
                 egress: Some(egress),
+                inference: Some(inference_sink.clone()),
             }));
             let report = backend
                 .reconcile_at_startup()
@@ -376,13 +509,6 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = None;
 
-    // The pool registry is always present (SQLite is always open). Built as a
-    // concrete `Arc<dyn PoolRegistry>` so a clone can drive the periodic probe
-    // task before the original moves into the kernel (the kernel takes an
-    // `Option` for parity with `sandbox_registry` + kernel-level tests).
-    let pool_registry: Arc<dyn PoolRegistry> =
-        Arc::new(SqlitePoolRegistry::new(store.pool().clone(), audit.clone()));
-
     // The recipe registry is likewise always present (v1.0/phase-4). No
     // periodic task — recipes are admin-driven, not ambient state.
     let recipe_registry_concrete =
@@ -394,78 +520,53 @@ async fn main() -> anyhow::Result<()> {
     // persists even after the row is gone, so removal sticks. A failed seed or
     // sentinel write is non-fatal and self-heals (the next boot retries; the
     // insert is conflict-idempotent), so neither aborts startup.
-    let recipe_seed_sentinel = state_dir.join("default-recipes.seeded");
-    if !recipe_seed_sentinel.exists() {
-        match recipe_registry_concrete.seed_default_recipes().await {
+    // Each seed GENERATION gets its own sentinel, so an operator who removed
+    // a recipe from an earlier generation never gets it back, while a later
+    // generation's seed still lands exactly once on existing state dirs:
+    // `default-recipes.seeded` gates the phase-4 set (claude-code-local);
+    // `default-recipes-v2.seeded` gates the phase-7 brokered claude-code.
+    for (sentinel_name, recipes, content) in [
+        (
+            "default-recipes.seeded",
+            vec![proxenos_recipes::claude_code_recipe()],
+            "claude-code-local\n",
+        ),
+        (
+            "default-recipes-v2.seeded",
+            vec![proxenos_recipes::claude_code_broker_recipe()],
+            "claude-code\n",
+        ),
+    ] {
+        let sentinel = state_dir.join(sentinel_name);
+        if sentinel.exists() {
+            continue;
+        }
+        match recipe_registry_concrete.seed_recipes(&recipes).await {
             Ok(n) => {
-                if let Err(e) = std::fs::write(&recipe_seed_sentinel, "claude-code-local\n") {
+                if let Err(e) = std::fs::write(&sentinel, content) {
                     tracing::warn!(
                         error = %e,
-                        "failed to write the default-recipes seed sentinel; the seed will be \
+                        sentinel = sentinel_name,
+                        "failed to write a default-recipes seed sentinel; the seed will be \
                          re-attempted next start (the insert is conflict-idempotent)"
                     );
                 } else {
-                    tracing::info!(recipes_seeded = n, "seeded default recipes");
+                    tracing::info!(
+                        recipes_seeded = n,
+                        sentinel = sentinel_name,
+                        "seeded default recipes"
+                    );
                 }
             }
             Err(e) => tracing::warn!(
                 error = %e,
+                sentinel = sentinel_name,
                 "default recipe seed failed; will retry on next start"
             ),
         }
     }
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
-
-    // The route-alias registry (v1.0/phase-6) is likewise always present. Seed
-    // the default proxenos/{small,mid,large,frontier} class aliases on FIRST
-    // start only, behind a state-dir sentinel (the recipe-seed precedent): a
-    // "seed if absent by name" would re-add an alias the operator deleted, so
-    // the sentinel — which persists past the row — makes removal stick. A
-    // failed seed or sentinel write is non-fatal and self-heals next start (the
-    // insert is conflict-idempotent), so neither aborts startup.
-    let route_alias_registry_concrete =
-        SqliteRouteAliasRegistry::new(store.pool().clone(), audit.clone());
-    let alias_seed_sentinel = state_dir.join("default-route-aliases.seeded");
-    if !alias_seed_sentinel.exists() {
-        match route_alias_registry_concrete.seed_default_aliases().await {
-            Ok(n) => {
-                if let Err(e) = std::fs::write(
-                    &alias_seed_sentinel,
-                    "proxenos/{small,mid,large,frontier}\n",
-                ) {
-                    tracing::warn!(
-                        error = %e,
-                        "failed to write the default-route-aliases seed sentinel; the seed will \
-                         be re-attempted next start (the insert is conflict-idempotent)"
-                    );
-                } else {
-                    tracing::info!(aliases_seeded = n, "seeded default route aliases");
-                }
-            }
-            Err(e) => tracing::warn!(
-                error = %e,
-                "default route-alias seed failed; will retry on next start"
-            ),
-        }
-    }
-    let route_alias_registry: Arc<dyn RouteAliasRegistry> = Arc::new(route_alias_registry_concrete);
-
-    // The per-backend in-flight counters the routing scorer weighs headroom
-    // against. Empty + read-only in v1.0/6.3 (route_dry_run reads it; nothing
-    // writes it yet); phase-7 feeds it from live request dispatch.
-    let router_state = Arc::new(RouterState::new());
-
-    // The daemon's default routing preset (the fallback decide() uses absent a
-    // request/alias override). An unrecognized PROXENOS_ROUTE_POLICY is a
-    // startup error — fail fast over silently routing under the wrong policy.
-    let default_route_preset = policy_preset_from_str(&args.route_policy).with_context(|| {
-        format!(
-            "invalid --route-policy / PROXENOS_ROUTE_POLICY: {:?} \
-             (expected prefer_local | prefer_fastest | prefer_cheapest | prefer_largest_model)",
-            args.route_policy
-        )
-    })?;
 
     // The backend adapters, built once and shared (the same `Arc`) between the
     // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched) and the
@@ -482,12 +583,6 @@ async fn main() -> anyhow::Result<()> {
         ];
         Arc::from(v)
     };
-    // The daemon-internal credential resolver (v1.0/5.2): hosted probes resolve
-    // their key through this resolve-and-cache layer over the broker, and the
-    // v1.0/6.4 calibrate handler resolves a keyed backend's credential through
-    // the SAME instance — so a rotation invalidated by the reconcile's 401 path
-    // is visible to a subsequent calibrate, and vice versa.
-    let credential_resolver = Arc::new(CredentialResolver::new(broker.clone()));
 
     let kernel = Arc::new(Kernel::new(
         identity,
@@ -554,7 +649,6 @@ async fn main() -> anyhow::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let vsock_listener: Option<Listener> = None;
 
-    let shutdown = CancellationToken::new();
     let mut tasks: JoinSet<()> = JoinSet::new();
 
     let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
@@ -618,21 +712,7 @@ async fn main() -> anyhow::Result<()> {
                  the inference endpoint never listens off-box in v1"
             );
         }
-        // The dispatch client: a short connect timeout so a dead backend fails
-        // over quickly, but no overall timeout (a long generation is normal).
-        let dispatch_http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .context("build the inference-dispatch HTTP client")?;
-        let state = proxenos_endpoint::EndpointState::new(
-            pool_registry.clone(),
-            route_alias_registry.clone(),
-            router_state.clone(),
-            credential_resolver.clone(),
-            audit.clone(),
-            default_route_preset,
-            dispatch_http,
-        );
+        let state = endpoint_state.clone();
         let shutdown = shutdown.clone();
         tasks.spawn(async move {
             if let Err(e) = proxenos_endpoint::serve_host_listener(addr, state, shutdown).await {
@@ -703,6 +783,56 @@ async fn main() -> anyhow::Result<()> {
     store.close().await;
     tracing::info!("shutdown complete");
     Ok(())
+}
+
+/// The daemon's [`InferenceConnectionSink`] implementation (v1.0/7.4): one
+/// endpoint server task per sandbox, serving connections the sandbox backend's
+/// accept loop pushes through the returned handle. Attribution is structural —
+/// the per-sandbox channel IS the identity, so the server is constructed with
+/// `Attribution::Sandbox(id)` and every request it dispatches audits
+/// `sandbox:<id>` in `route.decided`.
+///
+/// Lifecycle: the server's `ChannelListener` cancels the child token and
+/// drains when every sender clone drops (the backend's accept loop ending at
+/// destroy / VM death); daemon shutdown cancels via the parent token.
+///
+/// [`InferenceConnectionSink`]: proxenos_sandbox::inference::InferenceConnectionSink
+struct EndpointInferenceSink {
+    state: proxenos_endpoint::EndpointState,
+    shutdown: CancellationToken,
+}
+
+impl proxenos_sandbox::inference::InferenceConnectionSink for EndpointInferenceSink {
+    fn open(
+        &self,
+        sandbox_id: proxenos_types::SandboxId,
+    ) -> proxenos_sandbox::inference::InferenceChannelHandle {
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        let token = self.shutdown.child_token();
+        let listener = proxenos_endpoint::ChannelListener::new(rx, token.clone());
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = proxenos_endpoint::serve_connections(
+                listener,
+                proxenos_endpoint::Attribution::Sandbox(sandbox_id),
+                state,
+                token,
+            )
+            .await
+            {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "per-sandbox inference endpoint server stopped with error"
+                );
+            }
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "per-sandbox inference endpoint server stopped"
+            );
+        });
+        proxenos_sandbox::inference::InferenceChannelHandle::new(tx)
+    }
 }
 
 /// Spawn a connection-handler task for a freshly-accepted

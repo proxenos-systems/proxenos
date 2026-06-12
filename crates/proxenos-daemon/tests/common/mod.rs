@@ -74,6 +74,20 @@ pub struct LiveDaemon {
 
 impl LiveDaemon {
     pub async fn spawn() -> Result<Self> {
+        // Pin the v1.0/phase-2 pool-probe loop far out (1 day). The pool
+        // e2e tests register a backend at a dead endpoint and drive its
+        // reachability by hand via a side registry; a background probe pass
+        // would race those manual writes. The immediate first tick still
+        // fires, but no backend is registered yet, so it is a no-op.
+        Self::spawn_with_probe_interval(86_400).await
+    }
+
+    /// Spawn with a custom pool-probe interval. The v1.0/7.4 broker
+    /// flagship needs the daemon's OWN probe loop to discover the live
+    /// oMLX's pools shortly after the test registers the backend (pools
+    /// are created only by the probe write surface), so it spawns with a
+    /// short interval instead of the default far-out pin.
+    pub async fn spawn_with_probe_interval(probe_interval_secs: u64) -> Result<Self> {
         let state_dir = TempDir::new().context("create tempdir")?;
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         // macOS AVF `create()` needs the `com.apple.security.virtualization`
@@ -97,12 +111,10 @@ impl LiveDaemon {
             .arg("--backend")
             .arg("memory")
             .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
-            // Pin the v1.0/phase-2 pool-probe loop far out (1 day). The pool
-            // e2e tests register a backend at a dead endpoint and drive its
-            // reachability by hand via a side registry; a background probe pass
-            // would race those manual writes. The immediate first tick still
-            // fires, but no backend is registered yet, so it is a no-op.
-            .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
+            .env(
+                "PROXENOS_POOL_PROBE_INTERVAL",
+                probe_interval_secs.to_string(),
+            )
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -1599,6 +1611,609 @@ pub async fn drive_live_claude_code_api_flagship(
     anyhow::ensure!(
         used.is_some(),
         "expected a handle.used audit with calling_sandbox == {sandbox_id}"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-7 milestone 7.4 — the flagship brokered-inference live drive
+// =============================================================================
+
+/// Register an oMLX backend (tag 70) with the live-test defaults. The
+/// endpoint URL follows the stored oMLX convention (`http://host:port/v1`).
+pub async fn register_mlx_backend(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    endpoint_url: &str,
+) -> Result<String> {
+    use proxenos_pools::{
+        BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId,
+        PagingPolicy, SovereigntyClass, TrustClassIsolation,
+    };
+    let cfg = BackendConfig {
+        // The daemon stamps its own node identity; this field is ignored.
+        node: NodeId::local(),
+        kind: BackendKind::Mlx,
+        paging_policy: PagingPolicy::DemandPaged,
+        endpoint_url: endpoint_url.to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
+    };
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::RegisterBackend(proto::RegisterBackendRequest {
+            capability_id: pool_cap.into(),
+            config: Some(proxenos_pools::codec::backend_config_to_proto(&cfg)),
+        }),
+    )
+    .await?;
+    let resp = expect_ok(body, |b| match b {
+        proto::server_frame::Body::RegisterBackend(r) => Some(r),
+        _ => None,
+    })?;
+    Ok(resp.backend_id)
+}
+
+/// Poll `list_pools` (tag 74) until a pool for exactly `model` exists,
+/// returning its pool id. The daemon's own probe loop populates the registry
+/// (pools are created only by the probe write surface), so this is bounded by
+/// the spawn-time probe interval plus the backend's status round-trip.
+pub async fn wait_for_pool(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    model: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let (pool_id, _) = wait_for_pool_matching(d, pool_cap, model, str::eq, timeout).await?;
+    Ok(pool_id)
+}
+
+/// Like [`wait_for_pool`] but matches on a model-id PREFIX, returning
+/// `(pool_id, model_variant_id)`. The hosted drive needs this: the live
+/// Anthropic catalog serves DATED ids (`claude-haiku-4-5-20251001`,
+/// live-found at the first hosted run), so the test discovers the concrete
+/// id rather than pinning one that drifts with the catalog.
+pub async fn wait_for_pool_with_prefix(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    prefix: &str,
+    timeout: Duration,
+) -> Result<(String, String)> {
+    wait_for_pool_matching(d, pool_cap, prefix, |id, p| id.starts_with(p), timeout).await
+}
+
+async fn wait_for_pool_matching(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    wanted: &str,
+    matches: fn(&str, &str) -> bool,
+    timeout: Duration,
+) -> Result<(String, String)> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::ListPools(proto::ListPoolsRequest {
+                capability_id: pool_cap.into(),
+                include_disabled: true,
+            }),
+        )
+        .await?;
+        let pools = expect_ok(body, |b| match b {
+            proto::server_frame::Body::ListPools(r) => Some(r),
+            _ => None,
+        })?;
+        if let Some(p) = pools
+            .pools
+            .iter()
+            .find(|p| matches(&p.model_variant_id, wanted))
+        {
+            return Ok((p.id.clone(), p.model_variant_id.clone()));
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "no pool matching {wanted:?} appeared within {timeout:?}; the daemon's probe loop \
+             should have discovered it from the live backend (pools present: {:?})",
+            pools
+                .pools
+                .iter()
+                .map(|p| p.model_variant_id.clone())
+                .collect::<Vec<_>>()
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Set a model's capability-class override (tag 79) — the phase-6 designed
+/// classification mechanism (`derive.rs`: real classification flows through
+/// the override table; the oMLX status API reports no parameter counts, so
+/// probed pools are unclassified until the operator labels them). The
+/// runbook's one-time per-model step.
+pub async fn set_class_override(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    model: &str,
+    class: proxenos_proto::pools::CapabilityClassProto,
+) -> Result<()> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SetClassOverride(proto::SetClassOverrideRequest {
+            capability_id: pool_cap.into(),
+            model_variant_id: model.into(),
+            clear: false,
+            class: class as i32,
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::SetClassOverride(r) => Some(r),
+        _ => None,
+    })?;
+    Ok(())
+}
+
+/// Find a recipe id by name via tag 82.
+pub async fn find_recipe_by_name(
+    d: &mut LiveDaemon,
+    recipe_cap: &str,
+    name: &str,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
+            capability_id: recipe_cap.into(),
+            include_disabled: false,
+        }),
+    )
+    .await?;
+    let list = expect_ok(body, |b| match b {
+        proto::server_frame::Body::ListRecipes(r) => Some(r),
+        _ => None,
+    })?;
+    list.recipes
+        .iter()
+        .find(|r| r.name == name)
+        .map(|r| r.id.clone())
+        .ok_or_else(|| anyhow!("recipe {name:?} not found"))
+}
+
+/// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, acceptance #8):
+/// **in-sandbox Claude Code → the daemon's brokered endpoint → local oMLX**
+/// — the project's founding goal, end to end:
+///
+/// 1. Register the operator's live oMLX as a backend; the daemon's own probe
+///    loop discovers its pools (spawned with a short probe interval). The
+///    pool stays UNCLASSIFIED — oMLX reports no parameter counts, and the
+///    zero-operator-action promise is the point: no `set_class_override`,
+///    no edits of any kind (the `proxenos/<class>` floors are the
+///    graduation path, not the starting requirement).
+/// 2. Launch the **daemon-seeded `claude-code` recipe UNEDITED** — broker
+///    sentinel base URL, `model_override: "proxenos/default"` (the seeded
+///    `AliasTarget::Any` alias: "my best available", no class floor — so
+///    the unclassified pool routes; the 4.7 friction retired with zero
+///    setup). The real `npm install -g` rides the CONNECT egress.
+/// 3. In-guest env assertion: `$ANTHROPIC_BASE_URL` is the TRANSLATED pump
+///    address (`http://127.0.0.1:52002`, no `/v1` — the suffix convention)
+///    and `$ANTHROPIC_MODEL` is the alias — the sentinel never reached the
+///    guest.
+/// 4. A real `claude -p` round-trip: harness → in-guest pump → channel →
+///    daemon endpoint → routed to the local oMLX pool (the keyless
+///    placeholder key dies at ingress; oMLX serves keyless).
+/// 5. Audit: `route.decided` with `requestor_context == sandbox:<id>`
+///    (structural attribution), `target == proxenos/default`,
+///    `resolution == alias`, and `selected_pool_id` == the discovered local
+///    pool — the response provably came THROUGH the daemon. Chain verifies.
+///
+/// Gates (layered on the per-OS skips): `PROXENOS_LIVE_INTERNET_TESTS`
+/// (npm), `PROXENOS_LIVE_OMLX_TESTS` (a live oMLX at the default
+/// `http://127.0.0.1:8000`, or `PROXENOS_LIVE_OMLX_BASE_URL`), and
+/// `PROXENOS_LIVE_OMLX_MODEL` (a model id it serves; prefer one already
+/// loaded).
+pub async fn drive_live_claude_code_broker_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if std::env::var("PROXENOS_LIVE_OMLX_TESTS").is_err() {
+        eprintln!("skipping {test_name}: PROXENOS_LIVE_OMLX_TESTS not set (opt-in oMLX test)");
+        return Ok(());
+    }
+    let Ok(model) = std::env::var("PROXENOS_LIVE_OMLX_MODEL") else {
+        eprintln!(
+            "skipping {test_name}: PROXENOS_LIVE_OMLX_MODEL not set (a model id the local \
+             oMLX serves; check /v1/models/status)"
+        );
+        return Ok(());
+    };
+    // The stored oMLX endpoint convention is `http://host:port/v1`. Unlike
+    // the 4.7 direct-egress test, loopback is FINE here: the DAEMON dials
+    // the backend (host-side), not the guest — no nip.io workaround needed.
+    let omlx_url = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8000/v1".to_string());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    // A short probe interval so the just-registered backend's pools appear
+    // promptly (the immediate first tick fires pre-registration, a no-op).
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+
+    // ---- the local inference substrate: backend → probed pool, NOTHING else
+    // (no classification — the zero-operator-action proof).
+    register_mlx_backend(&mut d, &pool_cap, &omlx_url).await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!("{test_name}: oMLX pool {pool_id} for {model} discovered (left unclassified)");
+
+    // ---- the daemon-SEEDED broker recipe, launched UNEDITED ----------------
+    let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, "claude-code").await?;
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    // ---- the broker translation, asserted in-guest -------------------------
+    // The sentinel never reaches the guest: the base var carries the pump's
+    // loopback address (anthropic flavor ⇒ host root, no /v1) and the model
+    // var carries the alias.
+    let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+         && test \"$ANTHROPIC_API_KEY\" = \"proxenos-keyless-local\"";
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!("{test_name}: in-guest env carries the translated pump address + the alias");
+
+    // ---- the flagship round-trip: claude → pump → channel → daemon → oMLX --
+    // Generous wall: local time-to-first-token + completion. The debug-log
+    // tail rides the failure message (claude swallows some failures into a
+    // silent zero-exit, 4.7-proven).
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
+             cat /work/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             exit $rc",
+            300_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "claude -p through the broker failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        !stdout.trim().is_empty(),
+        "claude -p printed nothing; stderr: {stderr}"
+    );
+    eprintln!(
+        "{test_name}: claude (brokered, local oMLX) replied: {}",
+        stdout.trim()
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- audit: the response provably came THROUGH the daemon ---------------
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let decided: Vec<audit_proto::RouteDecidedPayload> = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .collect();
+    anyhow::ensure!(
+        !decided.is_empty(),
+        "no route.decided with requestor_context sandbox:{sandbox_id} — the inference \
+         did not go through the brokered channel"
+    );
+    let hit = decided
+        .iter()
+        .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided selected the local oMLX pool {pool_id}; \
+                 got: {decided:?}"
+            )
+        })?;
+    anyhow::ensure!(
+        hit.target == "proxenos/default" && hit.resolution == "alias",
+        "the request should have routed via the seeded Any alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias proxenos/default → pool {pool_id} ✓"
+    );
+    Ok(())
+}
+
+/// The hosted-bound brokered variant (v1.0/7.4, the PRD's "when a key is
+/// present" arm): the same in-sandbox brokered path, but the alias opts
+/// into hosted routing — enroll a real Anthropic key, register the hosted
+/// backend (bind-time credential), let the probe discover its pools, set an
+/// **`allow_hosted` alias** pinned to `claude-haiku-4-5` (aliases are the
+/// only hosted-widening surface; the seeded class aliases never opt in),
+/// register a broker variant whose `model_override` is that alias, and run
+/// `claude -p` — harness → pump → channel → daemon → `api.anthropic.com`,
+/// with the backend's bind-time key attached by the resolver (consumer
+/// `endpoint_dispatch`) and the guest's keyless placeholder dead at
+/// ingress. Asserted via `route.decided` (sandbox-attributed, alias
+/// resolution, the hosted pool) like the local flagship.
+///
+/// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`
+/// (haiku-pinned; a fraction of a cent per run).
+pub async fn drive_live_claude_code_broker_hosted(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let api_key = match live_anthropic_api_key() {
+        Ok(k) => k,
+        Err(reason) => {
+            eprintln!("skipping {test_name}: {reason}");
+            return Ok(());
+        }
+    };
+    const HOSTED_MODEL: &str = "claude-haiku-4-5";
+    // The alias NAME is harness-visible (it rides `$ANTHROPIC_MODEL`), and
+    // Claude Code derives request feature flags from the model name —
+    // live-found: an opaque alias name (`live/hosted-haiku`) made claude
+    // send the `effort` parameter, which the strict hosted API 400s for
+    // haiku. So the alias is named the bare family id (the realistic
+    // operator pattern), targeting the dated catalog id — which also
+    // exercises the documented alias ▸ exact-model shadowing order.
+    const HOSTED_ALIAS: &str = "claude-haiku-4-5";
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // ---- hosted substrate: key → backend (bind-time credential) → pools ----
+    let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
+    {
+        use proxenos_pools::{
+            BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile,
+            NodeId, PagingPolicy, SovereigntyClass, TrustClassIsolation,
+        };
+        let cfg = BackendConfig {
+            node: NodeId::local(),
+            kind: BackendKind::Anthropic,
+            paging_policy: PagingPolicy::Hosted,
+            endpoint_url: "https://api.anthropic.com".to_string(),
+            memory_ceiling_bytes: None,
+            concurrency_budget: 4,
+            concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+            batch_behavior: BatchBehavior::Neutral,
+            sovereignty_default: SovereigntyClass::HostedTrusted,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            backend_management: BackendManagement::External,
+            credential: Some(proxenos_types::CredentialId(
+                Uuid::parse_str(&credential_id).context("credential_id is a UUID")?,
+            )),
+            // Keep the probe's pool set tiny + deterministic.
+            model_filter: vec![HOSTED_MODEL.to_string()],
+        };
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::RegisterBackend(proto::RegisterBackendRequest {
+                capability_id: pool_cap.clone(),
+                config: Some(proxenos_pools::codec::backend_config_to_proto(&cfg)),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::RegisterBackend(r) => Some(r),
+            _ => None,
+        })?;
+    }
+    // The live catalog serves DATED ids (e.g. `claude-haiku-4-5-20251001`,
+    // live-found at the first hosted run) — discover the concrete id behind
+    // the pinned prefix and alias THAT, rather than pinning an id that
+    // would drift with the catalog.
+    let (pool_id, hosted_model_id) =
+        wait_for_pool_with_prefix(&mut d, &pool_cap, HOSTED_MODEL, Duration::from_secs(45)).await?;
+
+    // ---- the allow_hosted alias: the ONLY hosted-widening surface ----------
+    {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::SetRouteAlias(proto::SetRouteAliasRequest {
+                capability_id: pool_cap.clone(),
+                alias: Some(proxenos_proto::routing::RouteAliasProto {
+                    name: HOSTED_ALIAS.into(),
+                    target_kind: "model".into(),
+                    target_value: hosted_model_id.clone(),
+                    policy: 0,
+                    allow_hosted: true,
+                }),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::SetRouteAlias(r) => Some(r),
+            _ => None,
+        })?;
+    }
+    eprintln!("{test_name}: hosted pool {pool_id} + allow_hosted alias {HOSTED_ALIAS} ready");
+
+    // ---- a broker variant pinned to the hosted alias ------------------------
+    let recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-broker-hosted",
+        Some(proxenos_recipes::BROKER_BASE_URL),
+        Some(HOSTED_ALIAS),
+        None,
+    )
+    .context("build the brokered hosted variant")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        proxenos_recipes::codec::recipe_to_proto(&recipe),
+    )
+    .await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup npm install failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
+             cat /work/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             exit $rc",
+            180_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "brokered hosted claude -p failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        !stdout.trim().is_empty(),
+        "claude -p printed nothing; stderr: {stderr}"
+    );
+    eprintln!(
+        "{test_name}: claude (brokered, hosted) replied: {}",
+        stdout.trim()
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(chain.valid, "audit chain invalid");
+    let entries = audit.query(AuditQuery::default()).await?;
+    let hit = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .find(|p| {
+            p.requestor_context == format!("sandbox:{sandbox_id}")
+                && p.outcome == "decided"
+                && p.selected_pool_id == pool_id
+        })
+        .ok_or_else(|| {
+            anyhow!("no sandbox-attributed route.decided selected the hosted pool {pool_id}")
+        })?;
+    anyhow::ensure!(
+        hit.target == HOSTED_ALIAS && hit.resolution == "alias",
+        "the request should have routed via the allow_hosted alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias {HOSTED_ALIAS} → hosted pool ✓"
     );
     Ok(())
 }

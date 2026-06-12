@@ -81,6 +81,16 @@ pub struct BuildContext<'a> {
     /// path (fail-closed). The path is retained for forensics /
     /// symmetry with the hard-link source.
     pub egress_socket_path: Option<&'a Path>,
+    /// Whether the daemon's inference-channel sink is wired
+    /// (v1.0/phase-7). When `true` AND the spec carries
+    /// `Mount::InferenceSocket`, [`build_spec`] injects
+    /// `PROXENOS_INFERENCE_LISTEN` — the env that both gates the
+    /// entrypoint's in-guest pump and tells it where to bind (the
+    /// `PROXENOS_EGRESS_PROXY` precedent). The socket itself rides the
+    /// control-dir bind (`native_linux` binds `inference.sock` beside
+    /// `daemon.sock`); `false` (tests, non-endpoint builds) ⇒ no pump,
+    /// fail-closed.
+    pub inference_wired: bool,
 }
 
 /// Build the OCI runtime [`Spec`] for a native-Linux sandbox.
@@ -132,6 +142,30 @@ pub fn build_spec(
         for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
             env_with_landlock.push(format!("{key}={proxy_url}"));
         }
+        // Guest-loopback targets must NEVER route through the egress relay:
+        // proxying 127.0.0.1 is meaningless at best, and for the
+        // v1.0/phase-7 inference pump it is fatal — the harness's HTTP
+        // client would send the brokered request as an absolute-form
+        // plain-HTTP request the CONNECT-only proxy answers with a bodyless
+        // 400 (live-found at the 7.4 AVF flagship: claude honors
+        // `http_proxy` even for 127.0.0.1; the decision-1 "NO_PROXY bypass"
+        // must be injected, not assumed). Both spellings: clients differ on
+        // case.
+        for key in ["NO_PROXY", "no_proxy"] {
+            env_with_landlock.push(format!("{key}=localhost,127.0.0.1,::1"));
+        }
+    }
+
+    // Inference-channel env (v1.0/phase-7): gate + bind address for the
+    // entrypoint's in-guest pump, mirroring the egress relay env above.
+    // Only when the directive is in the spec AND the daemon wired the
+    // sink (fail-closed: no env ⇒ no pump ⇒ no listener in the guest).
+    if ctx.inference_wired && spec.mounts.contains(&SbMount::InferenceSocket) {
+        env_with_landlock.push(format!(
+            "{}={}",
+            crate::inference::INFERENCE_LISTEN_ENV,
+            crate::inference::INFERENCE_GUEST_ADDR
+        ));
     }
 
     let process = build_process(spec, &ctx, &env_with_landlock)?;
@@ -175,35 +209,47 @@ fn build_process(
         .env(env)
         .cwd(PathBuf::from("/"))
         .no_new_privileges(true)
-        .capabilities(capabilities_for(spec, ctx.egress_socket_path.is_some()))
+        .capabilities(capabilities_for(
+            spec,
+            ctx.egress_socket_path.is_some(),
+            ctx.inference_wired,
+        ))
         .build()
         .map_err(|e| SandboxError::Backend(format!("process spec: {e}")))
 }
 
-/// Capability set for the container init. Empty for every sandbox EXCEPT a
-/// `DnsAllowList` egress sandbox **whose egress proxy is actually wired**
-/// (`egress_wired`): youki 0.6.0 (unlike runc) leaves the netns `lo`
-/// administratively DOWN, and the entrypoint needs `CAP_NET_ADMIN` to
-/// bring it up so the in-sandbox egress relay can bind `127.0.0.2:3128`.
+/// Capability set for the container init. Empty for every sandbox EXCEPT
+/// one that needs the netns `lo` brought up: youki 0.6.0 (unlike runc)
+/// leaves it administratively DOWN, and the entrypoint needs
+/// `CAP_NET_ADMIN` to raise it before its loopback relays can bind —
+/// the egress relay (`127.0.0.2:3128`, for a wired `DnsAllowList`
+/// sandbox) and, since v1.0/phase-7, the inference pump
+/// (`127.0.0.1:52002`, for a wired `Mount::InferenceSocket` sandbox).
 ///
-/// The `egress_wired` gate is load-bearing: it is the SAME condition under
-/// which `build_spec` injects `PROXENOS_EGRESS_PROXY` (the env the
-/// entrypoint keys the bring-up + cap-drop on). So the cap is granted iff
-/// the entrypoint will drop it — a `DnsAllowList` sandbox built without a
-/// wired proxy (the fail-closed case) stays fully capless, never granted a
-/// cap it would then retain for life.
+/// The wired gates are load-bearing: each is the SAME condition under
+/// which `build_spec` injects the relay's env (`PROXENOS_EGRESS_PROXY` /
+/// `PROXENOS_INFERENCE_LISTEN` — what the entrypoint keys the bring-up +
+/// cap-drop on). So the cap is granted iff the entrypoint will drop it —
+/// a sandbox built without the wiring (the fail-closed case) stays fully
+/// capless, never granted a cap it would then retain for life.
 ///
 /// The cap is granted only in bounding/permitted/effective (NOT
 /// inheritable/ambient), so it is NOT inherited by exec'd harness children
 /// (which, with `no_new_privileges` + no file caps, get nothing). It is
 /// also TRANSIENT: the entrypoint uses it once at startup to bring `lo`
 /// up, then drops all capabilities (`drop_all_capabilities` in
-/// `proxenos-agent-entrypoint`) BEFORE the relay thread or any exec, so the
-/// init runs its whole serving life at zero caps — matching the non-egress
+/// `proxenos-agent-entrypoint`) BEFORE any relay thread or exec, so the
+/// init runs its whole serving life at zero caps — matching the unwired
 /// lockdown. (`docs/future/0010`; the upstream-correct fix that removes
 /// even this transient grant is tracked in `docs/future/0012`.)
-fn capabilities_for(spec: &SandboxSpec, egress_wired: bool) -> LinuxCapabilities {
-    if egress_wired && matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+fn capabilities_for(
+    spec: &SandboxSpec,
+    egress_wired: bool,
+    inference_wired: bool,
+) -> LinuxCapabilities {
+    let egress = egress_wired && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
+    let inference = inference_wired && spec.mounts.contains(&SbMount::InferenceSocket);
+    if egress || inference {
         net_admin_capabilities()
     } else {
         empty_capabilities()
@@ -318,6 +364,15 @@ fn build_mounts(
     ];
 
     for m in &spec.mounts {
+        // `InferenceSocket` emits no OCI mount of its own: the inference
+        // UDS is bound inside the per-sandbox control directory, which
+        // the `DaemonSocket` directory bind already carries into the
+        // guest (the `egress.sock` precedent above) — a second bind onto
+        // `/run/proxenos` would collide. Its realization is the listener
+        // `native_linux::create` binds when it sees the variant.
+        if matches!(m, SbMount::InferenceSocket) {
+            continue;
+        }
         mounts.push(translate_mount(m, daemon_socket_path)?);
     }
 
@@ -403,6 +458,11 @@ fn translate_mount(m: &SbMount, daemon_socket_path: &Path) -> Result<OciMount, S
                 .build()
                 .map_err(|e| SandboxError::Backend(format!("daemon socket dir bind-mount: {e}")))
         }
+        SbMount::InferenceSocket => Err(SandboxError::Backend(
+            "InferenceSocket emits no OCI mount (carried by the DaemonSocket directory bind); \
+             build_mounts filters it before translation"
+                .into(),
+        )),
     }
 }
 
@@ -644,6 +704,7 @@ mod tests {
             daemon_socket_path: Path::new("/var/run/proxenos-test.sock"),
             nonce_hex: nonce,
             egress_socket_path,
+            inference_wired: false,
         }
     }
 
@@ -865,6 +926,11 @@ mod tests {
         assert!(env_has(&oci, "https_proxy=http://127.0.0.2:3128"));
         assert!(env_has(&oci, "HTTP_PROXY=http://127.0.0.2:3128"));
         assert!(env_has(&oci, "HTTPS_PROXY=http://127.0.0.2:3128"));
+        // Loopback targets bypass the relay — load-bearing for the brokered
+        // inference pump (live-found at the 7.4 AVF flagship: a proxied
+        // loopback request dies as a non-CONNECT 400 at the egress proxy).
+        assert!(env_has(&oci, "NO_PROXY=localhost,127.0.0.1,::1"));
+        assert!(env_has(&oci, "no_proxy=localhost,127.0.0.1,::1"));
     }
 
     #[test]
@@ -929,6 +995,61 @@ mod tests {
             ns_set(&oci_daemon),
             "DnsAllowList netns posture must match DaemonOnly (empty netns)"
         );
+    }
+
+    #[test]
+    fn inference_socket_injects_env_and_no_extra_mount() {
+        // v1.0/phase-7: the InferenceSocket directive injects the pump
+        // env iff the sink is wired, and emits NO OCI mount of its own —
+        // the socket rides the DaemonSocket directory bind (the
+        // egress.sock carry).
+        let mut spec = fixture_spec();
+        spec.mounts = vec![SbMount::DaemonSocket, SbMount::InferenceSocket];
+        let nonce = "0".repeat(64);
+        let mut ctx = fixture_ctx(Path::new("/x"), Path::new("/y"), &nonce);
+        ctx.inference_wired = true;
+        let oci = build_spec(&spec, ctx, &[]).unwrap();
+        assert!(env_has(
+            &oci,
+            &format!(
+                "{}={}",
+                crate::inference::INFERENCE_LISTEN_ENV,
+                crate::inference::INFERENCE_GUEST_ADDR
+            )
+        ));
+        let run_proxenos_mounts = oci
+            .mounts()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .filter(|m| m.destination() == Path::new("/run/proxenos"))
+            .count();
+        assert_eq!(
+            run_proxenos_mounts, 1,
+            "exactly the DaemonSocket directory bind — InferenceSocket adds none"
+        );
+    }
+
+    #[test]
+    fn inference_socket_without_wired_sink_injects_nothing() {
+        // Fail-closed: directive present but no sink wired ⇒ no pump env
+        // (and native_linux binds no inference socket).
+        let mut spec = fixture_spec();
+        spec.mounts = vec![SbMount::DaemonSocket, SbMount::InferenceSocket];
+        let oci = build_spec(
+            &spec,
+            fixture_ctx(Path::new("/x"), Path::new("/y"), &"0".repeat(64)),
+            &[],
+        )
+        .unwrap();
+        assert!(!env_has(
+            &oci,
+            &format!(
+                "{}={}",
+                crate::inference::INFERENCE_LISTEN_ENV,
+                crate::inference::INFERENCE_GUEST_ADDR
+            )
+        ));
     }
 
     #[test]

@@ -2,15 +2,25 @@
 // Copyright 2026 Dustin Douglas
 
 //! The v1.0 default recipes the daemon seeds at first start (v1.0/phase-4
-//! milestone 4.6).
+//! milestone 4.6; the brokered seed added at v1.0/7.4).
 //!
-//! v1.0 ships exactly one default — **Claude Code against the local oMLX**,
-//! seeded as `claude-code-local` (design decision 1: the recipe machinery is
-//! harness-agnostic; additional harnesses are operator-registered config,
-//! not code). The descriptor here is the design-notes "v1.0 Claude Code
-//! default recipe" verbatim, with the operator-tunable values (the npm
-//! version pin, the oMLX endpoint, the model name) set to sensible
-//! documented defaults an operator overrides for their environment.
+//! v1.0 ships two defaults (design decision 1 still holds: the recipe
+//! machinery is harness-agnostic; additional harnesses are
+//! operator-registered config, not code):
+//!
+//! - **`claude-code`** ([`claude_code_broker_recipe`], v1.0/phase-7) — the
+//!   recommended default: brokered inference via `proxenos://broker` with
+//!   the `proxenos/default` (`AliasTarget::Any`) alias as the model, so it
+//!   works out-of-box against whatever the operator serves — classified
+//!   or not.
+//! - **`claude-code-local`** ([`claude_code_recipe`]) — direct keyless
+//!   oMLX, the broker-bypass escape hatch (subject to the
+//!   `docs/future/0016` in-sandbox plain-HTTP limitation).
+//!
+//! The descriptor here is the design-notes "v1.0 Claude Code default
+//! recipe" verbatim, with the operator-tunable values (the npm version
+//! pin, the oMLX endpoint, the model name) set to sensible documented
+//! defaults an operator overrides for their environment.
 //!
 //! The name carries the phase-5 recipe arc (`docs/prds/v1.0/`
 //! phase-5 design-notes decision 3): `claude-code-local` (this seed,
@@ -52,6 +62,11 @@ use uuid::Uuid;
 /// server-id reassignment), and operator removal of this id is permanent
 /// (the sentinel does not re-seed).
 const CLAUDE_CODE_RECIPE_ID: u128 = 0xC1A0_DEC0_DE00_4000_8000_0000_0000_0001;
+
+/// The stable id of the seeded **brokered** Claude Code recipe
+/// (v1.0/phase-7) — `...0002`, beside the `claude-code-local` seed's
+/// `...0001`.
+const CLAUDE_CODE_BROKER_RECIPE_ID: u128 = 0xC1A0_DEC0_DE00_4000_8000_0000_0000_0002;
 
 /// The default operator-local oMLX endpoint — port 8000, oMLX's OWN serve
 /// default, so the seed works against an out-of-box oMLX (Amendment 02's
@@ -164,43 +179,84 @@ pub fn claude_code_recipe() -> HarnessRecipe {
     }
 }
 
-/// The seeded recipe's egress allow-list: npm (setup), GitHub apex +
-/// subdomains (git flows: `api.`/`codeload.github.com`), and the local oMLX
-/// host (inference). All HTTPS (v1.0 egress is CONNECT-passthrough only; the
-/// loopback-`http` inference reality is the 4.7 functional question).
+/// The harness-lifecycle egress destinations every Claude Code recipe
+/// needs: npm (setup) and GitHub apex + subdomains (git flows:
+/// `api.`/`codeload.github.com`). All HTTPS (v1.0 egress is
+/// CONNECT-passthrough only). The brokered seed's whole policy
+/// ([`harness_egress_policy`]); the direct-local seed adds its inference
+/// host on top ([`claude_code_policy`]).
+fn harness_egress_destinations() -> Vec<AllowedDestination> {
+    vec![
+        AllowedDestination::new(
+            DnsHostPattern::parse("registry.npmjs.org").expect("valid host"),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination"),
+        AllowedDestination::new(
+            DnsHostPattern::parse("github.com").expect("valid host"),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination"),
+        AllowedDestination::new(
+            DnsHostPattern::parse("*.github.com").expect("valid host"),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination"),
+    ]
+}
+
+/// Setup + git egress only — the brokered `claude-code` seed's policy
+/// (inference rides the per-sandbox channel, not egress).
+fn harness_egress_policy() -> NetworkPolicy {
+    NetworkPolicy::new(harness_egress_destinations(), false, false, None)
+        .expect("valid default policy")
+}
+
+/// The `claude-code-local` seed's egress allow-list: the harness basics
+/// plus the local oMLX host (direct inference; the loopback-`http`
+/// reality is the 4.7 functional question, resolved for the brokered
+/// path by phase-7).
 fn claude_code_policy() -> NetworkPolicy {
-    NetworkPolicy::new(
-        vec![
-            AllowedDestination::new(
-                DnsHostPattern::parse("registry.npmjs.org").expect("valid host"),
-                vec![443],
-                vec![Protocol::Https],
-            )
-            .expect("valid destination"),
-            AllowedDestination::new(
-                DnsHostPattern::parse("github.com").expect("valid host"),
-                vec![443],
-                vec![Protocol::Https],
-            )
-            .expect("valid destination"),
-            AllowedDestination::new(
-                DnsHostPattern::parse("*.github.com").expect("valid host"),
-                vec![443],
-                vec![Protocol::Https],
-            )
-            .expect("valid destination"),
-            AllowedDestination::new(
-                DnsHostPattern::parse("127.0.0.1").expect("valid host"),
-                vec![8000],
-                vec![Protocol::Https],
-            )
-            .expect("valid destination"),
-        ],
-        false,
-        false,
-        None,
-    )
-    .expect("valid default policy")
+    let mut dests = harness_egress_destinations();
+    dests.push(
+        AllowedDestination::new(
+            DnsHostPattern::parse("127.0.0.1").expect("valid host"),
+            vec![8000],
+            vec![Protocol::Https],
+        )
+        .expect("valid destination"),
+    );
+    NetworkPolicy::new(dests, false, false, None).expect("valid default policy")
+}
+
+/// The v1.0/phase-7 seeded **`claude-code`** recipe — the recipe arc's
+/// re-convergence (phase-7 design-notes decision 7): plain `claude-code`
+/// targets the daemon's brokered endpoint (`proxenos://broker`,
+/// translated at launch to the in-guest pump address) with
+/// `model_override: "proxenos/default"` — the `AliasTarget::Any` routing
+/// alias ("my best available", no class floor), so the seed works
+/// out-of-box on a fresh install whose probed pools are still
+/// unclassified (the `model_override: None` 404 friction from 4.7
+/// retires; the `proxenos/<class>` floors are the graduation path once
+/// the operator classifies pools). `claude-code-local` /
+/// `claude-code-api` stay as the documented direct-to-backend variants
+/// (the escape hatches).
+///
+/// The network policy keeps the setup + git destinations (npm, GitHub)
+/// but NOT the local oMLX host: brokered inference rides the dedicated
+/// per-sandbox channel, never egress — an inference destination in the
+/// egress policy would be dead weight.
+pub fn claude_code_broker_recipe() -> HarnessRecipe {
+    let mut r = claude_code_recipe();
+    r.id = RecipeId(Uuid::from_u128(CLAUDE_CODE_BROKER_RECIPE_ID));
+    r.name = "claude-code".into();
+    r.endpoint_config.base_url = crate::types::BROKER_BASE_URL.into();
+    r.endpoint_config.model_override = Some("proxenos/default".into());
+    r.network_policy = harness_egress_policy();
+    r
 }
 
 /// An operator variant of the seeded descriptor — the documented
@@ -228,20 +284,37 @@ pub fn claude_code_variant(
     let mut r = claude_code_recipe();
     r.name = name.into();
     if let Some(base) = base_url {
-        let (host, port) = split_base_url(base)?;
-        r.endpoint_config.base_url = base.into();
-        let mut dests = r.network_policy.allowed_destinations.clone();
-        dests.push(AllowedDestination::new(
-            DnsHostPattern::parse(&host)?,
-            vec![port],
-            vec![Protocol::Https],
-        )?);
-        r.network_policy = NetworkPolicy::new(
-            dests,
-            r.network_policy.allow_http,
-            r.network_policy.mitm_enabled,
-            r.network_policy.bandwidth_cap_bps,
-        )?;
+        if base.trim() == crate::types::BROKER_BASE_URL {
+            // Broker-targeted variant (e.g. an OpenAI-flavor brokered
+            // recipe registered via the CLI): no derived egress destination
+            // — brokered inference rides the per-sandbox channel, not
+            // egress — and no credential slot: the daemon strips client
+            // auth at ingress, so a launch-issued key would sit unused in
+            // the guest env (a pointless exposure; loud beats silent).
+            if credential_id.is_some() {
+                return Err(RecipeError::InvalidDescriptor(
+                    "a brokered (proxenos://broker) recipe takes no credential: \
+                     the endpoint strips client auth at ingress",
+                ));
+            }
+            r.endpoint_config.base_url = crate::types::BROKER_BASE_URL.into();
+            r.network_policy = harness_egress_policy();
+        } else {
+            let (host, port) = split_base_url(base)?;
+            r.endpoint_config.base_url = base.into();
+            let mut dests = r.network_policy.allowed_destinations.clone();
+            dests.push(AllowedDestination::new(
+                DnsHostPattern::parse(&host)?,
+                vec![port],
+                vec![Protocol::Https],
+            )?);
+            r.network_policy = NetworkPolicy::new(
+                dests,
+                r.network_policy.allow_http,
+                r.network_policy.mitm_enabled,
+                r.network_policy.bandwidth_cap_bps,
+            )?;
+        }
     }
     if let Some(model) = model_override {
         r.endpoint_config.model_override = Some(model.into());
@@ -347,6 +420,73 @@ mod tests {
                 env_name: "ANTHROPIC_API_KEY".into(),
             }]
         );
+    }
+
+    /// The v1.0/7.4 brokered seed: sentinel base URL, alias model default,
+    /// setup+git-only egress (no inference destination — the channel is not
+    /// egress), keyless, valid, and round-trippable.
+    #[test]
+    fn claude_code_broker_recipe_is_valid_and_brokered() {
+        let r = claude_code_broker_recipe();
+        r.validate().expect("the brokered seed must validate");
+        assert_eq!(r.name, "claude-code");
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert_eq!(
+            r.endpoint_config.model_override.as_deref(),
+            Some("proxenos/default"),
+            "the Any alias is the out-of-box model default"
+        );
+        assert!(
+            r.credential_handles.is_empty(),
+            "brokered inference is keyless in-guest (the endpoint strips client auth)"
+        );
+        assert!(
+            !r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("127.0.0.1")),
+            "no inference egress destination — the channel is not egress"
+        );
+        assert!(
+            r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("registry.npmjs.org")),
+            "setup egress (npm) is kept"
+        );
+        assert_ne!(
+            r.id,
+            claude_code_recipe().id,
+            "the brokered seed has its own stable id"
+        );
+        let bytes = encode_recipe(&r).expect("encode");
+        assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// A broker-targeted variant derives NO egress destination and refuses a
+    /// credential (the endpoint strips client auth — a launch-issued key
+    /// would be pointless exposure).
+    #[test]
+    fn broker_variant_rules() {
+        let r = claude_code_variant("cc-broker", Some("proxenos://broker"), None, None)
+            .expect("a broker variant must build");
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert!(
+            !r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("127.0.0.1")),
+            "no derived inference destination for the broker sentinel"
+        );
+        assert!(matches!(
+            claude_code_variant(
+                "cc-broker",
+                Some("proxenos://broker"),
+                None,
+                Some(CredentialId(Uuid::from_u128(7))),
+            ),
+            Err(RecipeError::InvalidDescriptor(_))
+        ));
     }
 
     /// Explicit ports ride through; a non-http(s) scheme is a typed error.

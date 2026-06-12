@@ -89,6 +89,42 @@ async fn live_macos_recipe_launch_claude_code_api_flagship() -> Result<()> {
     drive_live_claude_code_api_flagship("native_macos_vm", test_name).await
 }
 
+/// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, AVF half):
+/// in-sandbox Claude Code → the daemon's brokered endpoint (the third
+/// per-VM vsock port + the in-guest pump) → local oMLX, launched from the
+/// daemon-seeded `claude-code` recipe UNEDITED, with the alias default and
+/// the structural `sandbox:<id>` attribution asserted via `route.decided`.
+/// The drive is backend-neutral
+/// (`common::drive_live_claude_code_broker_flagship`); the Linux twin is in
+/// `recipes_live_e2e.rs`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_OMLX_TESTS` + `PROXENOS_LIVE_OMLX_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_recipe_launch_claude_code_broker_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_macos_recipe_launch_claude_code_broker_flagship";
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_flagship("native_macos_vm", test_name).await
+}
+
+/// The v1.0/7.4 hosted-bound brokered variant (the PRD's "when a key is
+/// present" arm): the same in-sandbox brokered path with an `allow_hosted`
+/// alias routing to the real Anthropic backend (bind-time credential;
+/// `claude-haiku-4-5`-pinned). Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_ANTHROPIC_API_KEY`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_recipe_launch_claude_code_broker_hosted() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_macos_recipe_launch_claude_code_broker_hosted";
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_hosted("native_macos_vm", test_name).await
+}
+
 /// The 4.7 "Claude Code against a live oMLX" validation (the phase's
 /// empirical risk, goal-with-fallback): launch a variant of the seeded
 /// recipe with `model_override` set to a model the operator's oMLX serves,

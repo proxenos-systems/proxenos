@@ -41,6 +41,24 @@ impl SqliteRouteAliasRegistry {
             audit,
         }
     }
+
+    /// Silently insert the given aliases where absent, returning the number
+    /// inserted. The generalized seeding primitive (v1.0/7.4, the recipe
+    /// `seed_recipes` precedent): the daemon gates each seed *generation*
+    /// behind its own state-dir sentinel, so an operator-removed alias from
+    /// one generation stays removed while a later generation's seed still
+    /// lands once on existing state dirs. Same posture as
+    /// `seed_default_aliases` (which is the phase-6 generation): silent, no
+    /// audit, never overwrites an existing name.
+    pub async fn seed_aliases(&self, aliases: &[RouteAlias]) -> Result<u32, RoutingError> {
+        let mut inserted = 0;
+        for alias in aliases {
+            if self.store.insert_alias_if_absent(alias).await? {
+                inserted += 1;
+            }
+        }
+        Ok(inserted)
+    }
 }
 
 #[async_trait]
@@ -87,13 +105,7 @@ impl RouteAliasRegistry for SqliteRouteAliasRegistry {
     }
 
     async fn seed_default_aliases(&self) -> Result<u32, RoutingError> {
-        let mut inserted = 0;
-        for alias in default_aliases() {
-            if self.store.insert_alias_if_absent(&alias).await? {
-                inserted += 1;
-            }
-        }
-        Ok(inserted)
+        self.seed_aliases(&default_aliases()).await
     }
 }
 
@@ -116,4 +128,23 @@ pub fn default_aliases() -> Vec<RouteAlias> {
         allow_hosted: false,
     })
     .collect()
+}
+
+/// The fifth seeded alias (v1.0/7.4): **`proxenos/default`** →
+/// [`AliasTarget::Any`] — "my best available", a policy statement with no
+/// class floor, so a fresh install (whose probed pools are unclassified —
+/// no adapter reports parameter counts) routes with ZERO operator action.
+/// The seeded `claude-code` recipe's `model_override` points here. The four
+/// `proxenos/<class>` floors are the *graduation* path: classify pools via
+/// the override table and the floors become meaningful. `allow_hosted =
+/// false` like every seeded alias. Seeded behind its own generation
+/// sentinel (the recipe-seed precedent), so phase-6-era installs get it
+/// once while operator removals keep sticking.
+pub fn default_any_alias() -> RouteAlias {
+    RouteAlias {
+        name: "proxenos/default".to_string(),
+        target: AliasTarget::Any,
+        policy: None,
+        allow_hosted: false,
+    }
 }

@@ -39,6 +39,7 @@ use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
 use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
@@ -145,6 +146,13 @@ pub(super) struct ActiveVm {
     /// (v1.0/3.5). `Some` only for `DnsAllowList` sandboxes when the
     /// egress proxy is wired; `None` otherwise. `destroy()` aborts it.
     egress_task: Option<tokio::task::JoinHandle<()>>,
+    /// Per-VM inference-channel (vsock port 52002) accept loop join
+    /// handle (v1.0/phase-7). `Some` only when the spec carries
+    /// `Mount::InferenceSocket` and the sink is wired. The loop owns the
+    /// sandbox's [`InferenceChannelHandle`]; aborting it (or the VM's
+    /// listener dropping) releases the handle and shuts the daemon-side
+    /// server down. `destroy()` aborts it.
+    inference_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Result of [`NativeMacOsVmBackend::reconcile_at_startup`].
@@ -244,6 +252,13 @@ pub struct NativeMacOsVmBackendDeps {
     /// egress is vsock-only (ADR-0007), so the proxy is never
     /// `bind_uds`'d for the macOS daemon.
     pub egress: Option<Arc<EgressProxy>>,
+    /// Daemon-side inference-channel sink (v1.0/phase-7). `Some` wires
+    /// the per-sandbox inference channel: a spec carrying
+    /// `Mount::InferenceSocket` gets a third per-VM vsock listener on
+    /// [`NativeMacOsVmBackend::INFERENCE_VSOCK_PORT`] whose accepted
+    /// connections are pushed through the sink (the `egress` injection
+    /// pattern). `None` disables the channel entirely.
+    pub inference: Option<Arc<dyn InferenceConnectionSink>>,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackendDeps {
@@ -285,6 +300,9 @@ pub struct NativeMacOsVmBackend {
     /// egress for `DnsAllowList` sandboxes via a per-VM vsock listener
     /// on [`Self::EGRESS_VSOCK_PORT`]; `None` disables it entirely.
     egress: Option<Arc<EgressProxy>>,
+    /// Daemon-side inference-channel sink (v1.0/phase-7); see
+    /// [`NativeMacOsVmBackendDeps::inference`].
+    inference: Option<Arc<dyn InferenceConnectionSink>>,
     /// Per-sandbox runtime state after a successful `create()`.
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
@@ -342,6 +360,7 @@ impl NativeMacOsVmBackend {
             guest_initrd: deps.guest_initrd,
             guest_rootdisk: deps.guest_rootdisk,
             egress: deps.egress,
+            inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
@@ -378,6 +397,16 @@ impl NativeMacOsVmBackend {
     /// through to the daemon-side [`EgressProxy`]. Only installed for
     /// `DnsAllowList` sandboxes when the proxy is wired.
     pub const EGRESS_VSOCK_PORT: u32 = 52001;
+
+    /// Vsock port the per-VM inference-channel `VZVirtioSocketListener`
+    /// listens on (v1.0/phase-7) — the third per-VM port, next in the
+    /// data-plane sequence after control + egress. The in-guest inference
+    /// pump dials it to carry a harness's HTTP request to the daemon's
+    /// endpoint. Only installed when the spec carries
+    /// `Mount::InferenceSocket` and the sink is wired. Like egress, the
+    /// port has **no nonce handshake** — the per-VM listener is the
+    /// attribution (the guest asserts nothing).
+    pub const INFERENCE_VSOCK_PORT: u32 = crate::inference::INFERENCE_PORT;
 
     /// Generate a fresh per-sandbox 256-bit nonce. Returns both
     /// hex-encoded form (for the kernel-cmdline carry) and raw
@@ -623,6 +652,34 @@ impl NativeMacOsVmBackend {
             for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
                 literal_env.push(format!("{key}={proxy_url}"));
             }
+            // Guest-loopback targets must NEVER route through the egress
+            // relay: proxying 127.0.0.1 is meaningless at best, and for the
+            // v1.0/phase-7 inference pump it is fatal — the harness's HTTP
+            // client would send the brokered request as an absolute-form
+            // plain-HTTP request the CONNECT-only proxy answers with a
+            // bodyless 400 (live-found at the 7.4 AVF flagship: claude
+            // honors `http_proxy` even for 127.0.0.1; the decision-1
+            // "NO_PROXY bypass" must be injected, not assumed). Both
+            // spellings: clients differ on case.
+            for key in ["NO_PROXY", "no_proxy"] {
+                literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
+            }
+        }
+
+        // v1.0/phase-7: the inference channel rides the same literal-env
+        // mechanism — `PROXENOS_INFERENCE_LISTEN` both gates the
+        // entrypoint's pump startup and tells it where to bind (the
+        // `PROXENOS_EGRESS_PROXY` precedent). Injected iff the spec
+        // carries the directive AND the sink is wired, matching the
+        // listener install below.
+        let inference_wired =
+            self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
+        if inference_wired {
+            literal_env.push(format!(
+                "{}={}",
+                crate::inference::INFERENCE_LISTEN_ENV,
+                crate::inference::INFERENCE_GUEST_ADDR
+            ));
         }
 
         // Translate spec mounts into AVF guest mounts. `Bind` → a
@@ -667,6 +724,12 @@ impl NativeMacOsVmBackend {
                     tmpfs_n += 1;
                 }
                 Mount::DaemonSocket => {}
+                // The inference-channel directive (v1.0/phase-7) is not a
+                // guest mount on AVF: it gates the third per-VM vsock
+                // listener (INFERENCE_VSOCK_PORT) installed below, the
+                // same way control + egress ride vsock rather than
+                // bind-mounted sockets.
+                Mount::InferenceSocket => {}
             }
         }
 
@@ -865,6 +928,40 @@ impl NativeMacOsVmBackend {
             None
         };
 
+        // v1.0/phase-7: the third per-VM listener, on
+        // INFERENCE_VSOCK_PORT (52002) — same data-plane shape as the
+        // egress listener above, gated on the spec's
+        // `Mount::InferenceSocket` directive + the wired sink.
+        let inference_listener = if inference_wired {
+            let result = match vm.socket_devices().first() {
+                Some(dev) => dev
+                    .listen(Self::INFERENCE_VSOCK_PORT)
+                    .map_err(|e| e.to_string()),
+                None => Err("vm has no socket device for inference listener".to_string()),
+            };
+            match result {
+                Ok(l) => Some(l),
+                Err(detail) => {
+                    let err =
+                        SandboxError::Backend(format!("avf inference listener install: {detail}"));
+                    self.attribution.unregister_vsock(cid).await;
+                    self.pending_nonces.write().await.remove(&sandbox_id);
+                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    let _ = Self::stop_vm_async(&vm).await;
+                    self.audit_create_failed(
+                        &spec,
+                        "avf_inference_listener_install",
+                        &err.to_string(),
+                        pass,
+                    )
+                    .await;
+                    return Err(err);
+                }
+            }
+        } else {
+            None
+        };
+
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
             id: sandbox_id,
@@ -945,6 +1042,22 @@ impl NativeMacOsVmBackend {
                 _ => None,
             };
 
+        // v1.0/phase-7: open the per-sandbox inference channel and spawn
+        // its accept loop. The loop owns the handle — when it ends (VM
+        // death drops the listener, or destroy aborts the task) the
+        // handle drops and the daemon-side server drains.
+        let inference_task = match (inference_listener, self.inference.clone()) {
+            (Some(inference_listener), Some(sink)) => {
+                let handle = sink.open(sandbox_id);
+                Some(tokio::spawn(run_inference_listener_loop(
+                    inference_listener,
+                    handle,
+                    sandbox_id,
+                )))
+            }
+            _ => None,
+        };
+
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveVm {
@@ -954,6 +1067,7 @@ impl NativeMacOsVmBackend {
                 supervisor,
                 listener_task,
                 egress_task,
+                inference_task,
             },
         );
 
@@ -1286,6 +1400,12 @@ impl NativeMacOsVmBackend {
         active.listener_task.abort();
         if let Some(egress_task) = &active.egress_task {
             egress_task.abort();
+        }
+        // Aborting the inference accept loop drops the sandbox's
+        // InferenceChannelHandle, which shuts the daemon-side inference
+        // server for this sandbox down (graceful drain).
+        if let Some(inference_task) = &active.inference_task {
+            inference_task.abort();
         }
 
         let _ = Self::stop_vm_async(&active.vm).await;
@@ -1669,6 +1789,64 @@ async fn run_egress_listener_loop(
         tokio::spawn(async move {
             egress.serve_vsock_connection(sandbox_id, stream).await;
         });
+    }
+}
+
+/// Per-VM inference-channel accept loop (v1.0/phase-7). The third
+/// instance of the per-VM listener pattern, on
+/// [`NativeMacOsVmBackend::INFERENCE_VSOCK_PORT`]. Each guest dial-in is
+/// one HTTP connection the in-guest inference pump opened on behalf of a
+/// harness; the AVF-supplied fd is wrapped as a raw [`AsyncVsockStream`]
+/// and pushed through the sandbox's [`InferenceChannelHandle`] — the
+/// daemon's endpoint serves it with structural `sandbox:<id>`
+/// attribution. Like egress, no per-connection attribution lookup and
+/// **no handshake**: the per-VM listener is the identity.
+///
+/// The loop owns the handle; when it ends (VM stopped → listener dropped
+/// → accept error, or destroy aborts the task) the handle drops and the
+/// daemon-side server for this sandbox drains. Push failures mean the
+/// daemon side is gone (shutdown) — the stream is dropped and the guest
+/// sees a closed connection.
+async fn run_inference_listener_loop(
+    mut listener: arcbox_vz::VirtioSocketListener,
+    handle: InferenceChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let conn = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "macOS per-VM inference listener accept loop ending"
+                );
+                break;
+            }
+        };
+        let fd = conn.into_raw_fd();
+        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
+        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // adopts it; on error it has already closed the fd (the
+        // `VsockStream` it built is dropped), so we must NOT close it
+        // again here.
+        let stream = match unsafe { AsyncVsockStream::from_owned_raw_fd(fd) } {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "wrap inference vsock fd failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "inference channel server gone; dropping connection"
+            );
+        }
     }
 }
 

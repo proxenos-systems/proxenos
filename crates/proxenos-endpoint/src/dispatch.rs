@@ -17,7 +17,7 @@ use std::task::{Context, Poll};
 use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
-use axum::http::header;
+use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use proxenos_credentials::ResolveConsumer;
@@ -41,36 +41,82 @@ const ANTHROPIC_VERSION: &str = "2023-06-01";
 pub async fn messages(
     State(state): State<EndpointState>,
     Extension(attribution): Extension<Attribution>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    dispatch(state, attribution, ApiFlavor::Anthropic, body).await
+    dispatch(state, attribution, ApiFlavor::Anthropic, headers, body).await
 }
 
 /// `POST /v1/chat/completions` (OpenAI-compatible flavor).
 pub async fn chat_completions(
     State(state): State<EndpointState>,
     Extension(attribution): Extension<Attribution>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    dispatch(state, attribution, ApiFlavor::OpenAiCompatible, body).await
+    dispatch(
+        state,
+        attribution,
+        ApiFlavor::OpenAiCompatible,
+        headers,
+        body,
+    )
+    .await
 }
 
 async fn dispatch(
     state: EndpointState,
     attribution: Attribution,
     flavor: ApiFlavor,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match dispatch_inner(&state, &attribution, flavor, &body).await {
+    // The ingress strip (decision 4) happens HERE, before anything else can
+    // observe the map: client auth dies at the daemon — never logged, never
+    // forwarded, never compared. Hop-by-hop + entity headers go too (reqwest
+    // owns the new hop's transport headers; `.json()` sets content-type).
+    let forward_headers = strip_ingress_headers(headers);
+    match dispatch_inner(&state, &attribution, flavor, &forward_headers, &body).await {
         Ok(resp) => resp,
         Err(e) => e.into_response(),
     }
+}
+
+/// Drop client auth + hop-by-hop/entity headers; everything else forwards
+/// verbatim to the selected backend (the live-found 7.4 fix: Claude Code's
+/// `anthropic-beta` headers gate fields it also puts in the BODY — e.g.
+/// `context_management` — so a forward that drops them turns a valid request
+/// into a 400 at the real API. The verbatim invariant always covered
+/// headers; 7.2's forward under-delivered).
+fn strip_ingress_headers(mut headers: HeaderMap) -> HeaderMap {
+    for name in [
+        // The ingress strip (decision 4).
+        header::AUTHORIZATION,
+        header::HeaderName::from_static("x-api-key"),
+        // Hop-by-hop + entity headers owned by the new hop.
+        header::HOST,
+        header::CONTENT_LENGTH,
+        header::CONTENT_TYPE,
+        header::ACCEPT_ENCODING,
+        header::CONNECTION,
+        header::TRANSFER_ENCODING,
+        header::TE,
+        header::TRAILER,
+        header::UPGRADE,
+        header::PROXY_AUTHENTICATE,
+        header::PROXY_AUTHORIZATION,
+        header::EXPECT,
+    ] {
+        headers.remove(name);
+    }
+    headers
 }
 
 async fn dispatch_inner(
     state: &EndpointState,
     attribution: &Attribution,
     flavor: ApiFlavor,
+    forward_headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<Response, EndpointError> {
     // 1. Lenient parse — only `model` + `stream` are read; the rest is opaque
@@ -133,18 +179,29 @@ async fn dispatch_inner(
             ));
         }
     };
-    forward_chain(state, &snapshot, chain, flavor, stream, &parsed).await
+    forward_chain(
+        state,
+        &snapshot,
+        chain,
+        flavor,
+        stream,
+        forward_headers,
+        &parsed,
+    )
+    .await
 }
 
 /// Walk the ranked chain, failing over on a connection failure **before the
 /// first response byte**. A response that has begun (any status) is returned
 /// verbatim — no mid-stream/after-first-byte retry, ever (decision 6).
+#[allow(clippy::too_many_arguments)]
 async fn forward_chain(
     state: &EndpointState,
     snapshot: &RegistrySnapshot,
     chain: &[RouteCandidate],
     flavor: ApiFlavor,
     stream: bool,
+    forward_headers: &HeaderMap,
     body: &Value,
 ) -> Result<Response, EndpointError> {
     let mut last_err: Option<String> = None;
@@ -195,7 +252,14 @@ async fn forward_chain(
         // client disconnects. On a failover hop it drops here, at end of scope.
         let guard = state.router_state.enter(pool.backend_instance);
         let url = inference_url(&backend.endpoint_url, flavor);
-        let req = build_request(&state.http, &url, backend.kind, key, &out_body);
+        let req = build_request(
+            &state.http,
+            &url,
+            backend.kind,
+            key,
+            forward_headers,
+            &out_body,
+        );
         match req.send().await {
             // A response began (any status) → pass it through verbatim.
             Ok(resp) => return passthrough(resp, flavor, stream, guard).await,
@@ -215,22 +279,32 @@ async fn forward_chain(
     ))
 }
 
-/// Build the forward request: the rewritten JSON body + per-**backend-kind** auth
-/// (the request flavor does not pick the auth scheme; the backend does). The
-/// client's auth header is never present here — a fresh request is constructed.
+/// Build the forward request: the client's surviving headers (auth +
+/// hop-by-hop already stripped at ingress — see [`strip_ingress_headers`]),
+/// the rewritten JSON body, then per-**backend-kind** auth (the request
+/// flavor does not pick the auth scheme; the backend does). The client's own
+/// auth can never reappear or shadow the backend's — `authorization` /
+/// `x-api-key` never survive the ingress strip, so the headers set here are
+/// the only auth on the wire; `anthropic-version` defaults only when the
+/// client didn't send one (the client knows which API shape it speaks).
 fn build_request(
     http: &reqwest::Client,
     url: &str,
     kind: BackendKind,
     key: Option<&str>,
+    forward_headers: &HeaderMap,
     body: &Value,
 ) -> reqwest::RequestBuilder {
-    let mut req = http.post(url).json(body);
+    let mut req = http.post(url).headers(forward_headers.clone()).json(body);
     if let Some(key) = key {
         req = match kind {
-            BackendKind::Anthropic => req
-                .header("x-api-key", key)
-                .header("anthropic-version", ANTHROPIC_VERSION),
+            BackendKind::Anthropic => {
+                let mut req = req.header("x-api-key", key);
+                if !forward_headers.contains_key("anthropic-version") {
+                    req = req.header("anthropic-version", ANTHROPIC_VERSION);
+                }
+                req
+            }
             _ => req.header(header::AUTHORIZATION, format!("Bearer {key}")),
         };
     }

@@ -55,9 +55,20 @@ impl SqliteRecipeRegistry {
     ///
     /// [`claude_code_recipe`]: crate::claude_code_recipe
     pub async fn seed_default_recipes(&self) -> Result<u32, RecipeError> {
+        self.seed_recipes(&[crate::claude_code_recipe()]).await
+    }
+
+    /// Silently insert the given recipes, skipping any whose name already
+    /// exists (conflict-idempotent). The generalized seeding primitive
+    /// (v1.0/7.4): the daemon gates each seed *generation* behind its own
+    /// state-dir sentinel, so an operator-removed recipe from one
+    /// generation stays removed while a later generation's seed still
+    /// lands once. Same posture as [`Self::seed_default_recipes`] (which
+    /// delegates here): silent, no audit, never duplicates within a seed.
+    pub async fn seed_recipes(&self, recipes: &[crate::HarnessRecipe]) -> Result<u32, RecipeError> {
         let mut inserted = 0;
-        for recipe in [crate::claude_code_recipe()] {
-            match self.store.insert_recipe(&recipe).await {
+        for recipe in recipes {
+            match self.store.insert_recipe(recipe).await {
                 Ok(()) => inserted += 1,
                 // Already present (an enabled recipe of that name exists) —
                 // idempotent, not an error.

@@ -274,6 +274,79 @@ async fn wrong_flavor_pool_is_a_404_no_eligible() {
     stop(shutdown, handle).await;
 }
 
+/// (v1.0/7.4, live-found) Non-auth client headers forward verbatim — Claude
+/// Code's `anthropic-beta` headers gate fields it also puts in the body
+/// (`context_management`), so dropping them turns a valid request into a 400
+/// at the real API. Auth still dies at ingress; `anthropic-version` defaults
+/// when absent and the client's value wins when present.
+#[tokio::test]
+async fn client_headers_forward_minus_auth() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok": true})))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Mlx,
+        "backend-model",
+        (0.0, 0.0),
+    )
+    .await;
+    h.set_model_alias("test-alias", "backend-model").await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header("x-api-key", "sk-ant-CLIENT-DUMMY")
+        .header("authorization", "Bearer client-bearer")
+        .header("anthropic-beta", "context-management-2025-06-27")
+        .header("anthropic-version", "2023-06-01")
+        .json(&serde_json::json!({
+            "model": "test-alias",
+            "messages": [],
+            "context_management": {"edits": []}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+
+    let reqs = mock.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    let headers = &reqs[0].headers;
+    assert_eq!(
+        headers
+            .get("anthropic-beta")
+            .map(|v| v.to_str().unwrap_or_default()),
+        Some("context-management-2025-06-27"),
+        "the beta header must forward verbatim"
+    );
+    assert_eq!(
+        headers
+            .get("anthropic-version")
+            .map(|v| v.to_str().unwrap_or_default()),
+        Some("2023-06-01"),
+        "the client's anthropic-version forwards (and is not duplicated)"
+    );
+    assert!(
+        headers.get("x-api-key").is_none(),
+        "client x-api-key died at ingress (keyless backend ⇒ none on the wire)"
+    );
+    assert!(
+        headers.get("authorization").is_none(),
+        "client authorization died at ingress"
+    );
+    // The body's beta-gated field rode through untouched (verbatim body).
+    let got: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert!(got.get("context_management").is_some());
+
+    stop(shutdown, handle).await;
+}
+
 #[tokio::test]
 async fn unknown_model_is_a_404_unresolved() {
     let h = Harness::new().await;

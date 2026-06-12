@@ -19,6 +19,7 @@
 #![deny(missing_docs)]
 
 mod attribution;
+mod channel;
 mod dispatch;
 mod error;
 mod handlers;
@@ -33,6 +34,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 pub use attribution::Attribution;
+pub use channel::{ChannelAddr, ChannelListener};
 pub use error::EndpointError;
 pub use models::models_list_body;
 pub use state::EndpointState;
@@ -79,16 +81,22 @@ pub async fn serve_host_listener(
 /// with `attribution`, until `shutdown` fires (graceful — in-flight requests
 /// drain).
 ///
-/// The connection-source-agnostic seam: 7.1 wires only the host listener
-/// ([`serve_host_listener`], `HostLoopback`); milestone 7.4's per-sandbox channel
-/// calls this with [`Attribution::Sandbox`]. (The listener type widens beyond
-/// [`TcpListener`] to the per-sandbox transport in 7.4.)
-pub async fn serve_connections(
-    listener: TcpListener,
+/// The connection-source-agnostic seam: 7.1 wired the host listener
+/// ([`serve_host_listener`], `HostLoopback` over a [`TcpListener`]); 7.4 widened
+/// the listener type to any [`axum::serve::Listener`] and serves each
+/// per-sandbox channel through a [`ChannelListener`] with
+/// [`Attribution::Sandbox`] — same router, same dispatch, structurally
+/// different identity.
+pub async fn serve_connections<L>(
+    listener: L,
     attribution: Attribution,
     state: EndpointState,
     shutdown: CancellationToken,
-) -> std::io::Result<()> {
+) -> std::io::Result<()>
+where
+    L: axum::serve::Listener,
+    L::Addr: std::fmt::Debug,
+{
     // Inject the attribution into every request's extensions (decision 5); 7.2
     // dispatch reads it for the `route.decided` requestor-context field.
     let app = router(state).layer(axum::Extension(attribution));

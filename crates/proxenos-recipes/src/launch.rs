@@ -18,7 +18,8 @@
 //! (v1.0/3.9) — one enforcement point, never two.
 
 use crate::error::RecipeError;
-use crate::types::{HarnessRecipe, Lifetime, MountRole, endpoint_vars};
+use crate::types::{BROKER_BASE_URL, HarnessRecipe, Lifetime, MountRole, endpoint_vars};
+use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
 use proxenos_sandbox::{EnvEntry, EnvValue, Mount, NetworkingMode, SandboxSpec, WasiFeatures};
 use proxenos_types::TaskId;
 use std::path::PathBuf;
@@ -127,6 +128,15 @@ pub fn resolve_launch(
     // mount (control rides vsock there) — found by the v1.0/4.7 youki
     // live run, invisible to the AVF one.
     mounts.push(Mount::DaemonSocket);
+    // The inference channel (v1.0/phase-7) is likewise platform plumbing,
+    // injected iff the recipe targets the broker — the channel exists iff
+    // the recipe asked for brokered inference (the fix-#6 placement
+    // extended). The backends realize it (Linux: the inference.sock UDS in
+    // the control dir; AVF: the third per-VM vsock listener) and inject
+    // the env that starts the in-guest pump.
+    if recipe.endpoint_config.base_url.trim() == BROKER_BASE_URL {
+        mounts.push(Mount::InferenceSocket);
+    }
 
     // ---- env: injected endpoint vars first; they win on collision -------
     let env = build_env(recipe);
@@ -173,8 +183,25 @@ pub fn resolve_launch(
 /// (`validate()` rejects a credential targeting them).
 fn build_env(recipe: &HarnessRecipe) -> Vec<EnvEntry> {
     let (base_var, key_var, model_var) = endpoint_vars(recipe.endpoint_config.api_flavor);
+    // The broker sentinel is TRANSLATED here, per flavor, to the in-guest
+    // loopback address of the agent's inference pump — with the flavor's
+    // `/v1`-suffix convention applied: the Anthropic SDK appends `/v1/...`
+    // itself (a host root), OpenAI clients expect the `/v1` base. The 4.7
+    // rule — translate per flavor, never concatenate a suffix onto a stored
+    // URL — at its fourth site (the two adapter probes, 7.2's dispatch
+    // `inference_url`, and this one).
+    let base_url = if recipe.endpoint_config.base_url.trim() == BROKER_BASE_URL {
+        match recipe.endpoint_config.api_flavor {
+            crate::types::ApiFlavor::Anthropic => format!("http://{INFERENCE_GUEST_ADDR}"),
+            crate::types::ApiFlavor::OpenAiCompatible => {
+                format!("http://{INFERENCE_GUEST_ADDR}/v1")
+            }
+        }
+    } else {
+        recipe.endpoint_config.base_url.clone()
+    };
     let mut env = vec![
-        literal(base_var, recipe.endpoint_config.base_url.clone()),
+        literal(base_var, base_url),
         literal(key_var, KEYLESS_LOCAL_API_KEY.to_string()),
     ];
     if let Some(model) = &recipe.endpoint_config.model_override {
@@ -595,6 +622,63 @@ mod tests {
         let mut r = recipe();
         r.network_policy.mitm_enabled = true;
         assert!(resolve_launch(&r, &params()).is_ok());
+    }
+
+    /// (v1.0/7.4) The broker sentinel translates per flavor — the
+    /// `/v1`-suffix convention's fourth site: anthropic gets the host root
+    /// (the SDK appends `/v1/...`), openai gets the `/v1` base. And the
+    /// translation is the env's ONLY base-url source — the sentinel string
+    /// itself never reaches the guest.
+    #[test]
+    fn broker_sentinel_translates_per_flavor() {
+        let mut r = recipe();
+        r.endpoint_config.base_url = BROKER_BASE_URL.into();
+        let resolved = resolve_launch(&r, &params()).unwrap();
+        assert_eq!(
+            env_value(&resolved.spec, "ANTHROPIC_BASE_URL").as_deref(),
+            Some(format!("http://{INFERENCE_GUEST_ADDR}").as_str()),
+            "anthropic flavor: host root, no /v1"
+        );
+
+        r.endpoint_config.api_flavor = ApiFlavor::OpenAiCompatible;
+        let resolved = resolve_launch(&r, &params()).unwrap();
+        assert_eq!(
+            env_value(&resolved.spec, "OPENAI_BASE_URL").as_deref(),
+            Some(format!("http://{INFERENCE_GUEST_ADDR}/v1").as_str()),
+            "openai flavor: /v1 base"
+        );
+        assert!(
+            !resolved.spec.env.iter().any(|e| matches!(
+                &e.value,
+                EnvValue::Literal(v) if v.contains("proxenos://")
+            )),
+            "the sentinel never reaches the guest env"
+        );
+    }
+
+    /// (v1.0/7.4) The inference channel exists iff the recipe targets the
+    /// broker: the spec directive is injected for the sentinel and absent
+    /// otherwise — platform plumbing, never recipe content (fix-#6
+    /// extended).
+    #[test]
+    fn inference_socket_mount_iff_broker_targeted() {
+        let direct = resolve_launch(&recipe(), &params()).unwrap();
+        assert!(
+            !direct.spec.mounts.contains(&Mount::InferenceSocket),
+            "a direct-endpoint recipe gets no inference channel"
+        );
+
+        let mut r = recipe();
+        r.endpoint_config.base_url = BROKER_BASE_URL.into();
+        let brokered = resolve_launch(&r, &params()).unwrap();
+        assert!(
+            brokered.spec.mounts.contains(&Mount::InferenceSocket),
+            "a broker-targeted recipe gets the inference channel directive"
+        );
+        assert!(
+            brokered.spec.mounts.contains(&Mount::DaemonSocket),
+            "the control mount is still present (the channel rides its dir bind on Linux)"
+        );
     }
 
     #[test]
