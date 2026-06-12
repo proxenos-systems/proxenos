@@ -44,6 +44,8 @@ enum FilterStageProto {
   FILTER_STAGE_CONTEXT_WINDOW = 2;
   FILTER_STAGE_MODALITY = 3;
   FILTER_STAGE_HOSTED_GATE = 4;
+  // v1.0/7.2: the pool's backend does not speak the request's API flavor.
+  FILTER_STAGE_FLAVOR = 5;
 }
 
 // How a request's target string resolved: `kind` is "alias" | "model";
@@ -108,7 +110,7 @@ message UnresolvedProto {
 // payload exactly.
 message RouteAliasProto {
   string name = 1;
-  string target_kind = 2;                // "class" | "model"
+  string target_kind = 2;                // "class" | "model" | "any" (v1.0/7.4)
   string target_value = 3;               // class discriminant | model_variant_id
   PolicyPresetProto policy = 4;          // UNSPECIFIED = no per-alias policy
   bool allow_hosted = 5;

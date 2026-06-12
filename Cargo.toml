@@ -24,7 +24,7 @@ exclude = ["third_party/arcbox-vz"]
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -67,13 +67,23 @@ url = "2"
 # native-tls/openssl; `rustls-tls` keeps the build free of a system TLS dep and
 # gives phase-5 hosted HTTPS for free; `json` enables response decoding. v1 talks
 # only to the loopback oMLX endpoint (plain HTTP), so TLS is forward-compat only.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# `stream` (v1.0/7.3): `Response::bytes_stream()` for the endpoint's SSE
+# byte pass-through (the dispatch forward streams the backend body verbatim).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2
 # fixtures and drives the real `MlxAdapter` + `reconcile_pools` against it over the
 # wire (no live oMLX in CI). MIT/Apache-2.0; test-tree only.
 wiremock = "0.6"
+# v1.0/phase-7: the inference endpoint's HTTP *server* — the workspace's FIRST
+# (reqwest above is the client side). Built on the same hyper 1.x + tower 0.5
+# already in the tree via reqwest, so the new transitive surface is small. MIT,
+# on the deny.toml allow-list. The daemon serves both API flavors (/v1/messages
+# Anthropic, /v1/chat/completions OpenAI) plus /v1/models over it; the default
+# features (json + tokio + http1) are exactly what a loopback JSON server needs —
+# no http2 (loopback plain-HTTP clients are HTTP/1.1), no form/multipart.
+axum = { version = "0.8", default-features = false, features = ["json", "tokio", "http1"] }
 # proxenos-prover (Integration Brief, Work Item B): high-level bindings
 # for the Z3 SMT solver. Links the SYSTEM libz3 (the `bundled` feature
 # is deliberately NOT enabled — see crates/proxenos-prover/README.md and
@@ -167,6 +177,7 @@ proxenos-pools = { path = "crates/proxenos-pools" }
 proxenos-backends = { path = "crates/proxenos-backends" }
 proxenos-recipes = { path = "crates/proxenos-recipes" }
 proxenos-routing = { path = "crates/proxenos-routing" }
+proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
 # Interim vendored fix for the arcbox-vz 0.1.6 dispatch-queue-affinity bug
 # (sandbox-teardown SIGTRAP) — see the dep comment above and

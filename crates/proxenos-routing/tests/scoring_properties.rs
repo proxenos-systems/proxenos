@@ -271,7 +271,7 @@ fn prefer_local_is_not_lexicographic_when_gate_open() {
         .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
         .build();
 
-    let mut state = RouterState::new();
+    let state = RouterState::new();
     state.set_in_flight(bid(1), 4); // local backend saturated.
 
     let mut req = request("proxenos/mid");

@@ -88,3 +88,38 @@ async fn live_recipe_launch_claude_code_api_flagship() -> Result<()> {
     }
     drive_live_claude_code_api_flagship("native_linux", test_name).await
 }
+
+/// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, Linux half):
+/// in-sandbox Claude Code → the daemon's brokered endpoint (the per-sandbox
+/// `inference.sock` UDS + the in-guest pump) → local oMLX, launched from
+/// the daemon-seeded `claude-code` recipe UNEDITED, with the alias default
+/// and the structural `sandbox:<id>` attribution asserted via
+/// `route.decided`. The drive is backend-neutral
+/// (`common::drive_live_claude_code_broker_flagship`); the macOS twin is in
+/// `recipes_live_e2e_macos.rs`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_OMLX_TESTS` + `PROXENOS_LIVE_OMLX_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_claude_code_broker_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_claude_code_broker_flagship";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_flagship("native_linux", test_name).await
+}
+
+/// The v1.0/7.4 hosted-bound brokered variant (Linux half): the same
+/// in-sandbox brokered path with an `allow_hosted` alias routing to the
+/// real Anthropic backend (bind-time credential; `claude-haiku-4-5`-pinned).
+/// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_claude_code_broker_hosted() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_claude_code_broker_hosted";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_hosted("native_linux", test_name).await
+}

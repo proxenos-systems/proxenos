@@ -59,11 +59,15 @@ pub fn route_outcome_str(outcome: &RouteOutcome) -> &'static str {
 /// outcome — it names which scorer the daemon would consult, so it is always a
 /// member of [`crate::ROUTE_SCORER_IDS`] (never empty). `preset` is empty only
 /// for [`RouteOutcome::Unresolved`] (no preset is chosen before resolution).
-/// The requestor session is NOT here — it rides the `AuditEvent` envelope.
+/// The requestor session is NOT here — it rides the `AuditEvent` envelope;
+/// `requestor_context` carries the v1.0/7.2 endpoint's STRUCTURAL attribution
+/// (`"host-loopback"` / `"sandbox:<id>"`), and is `""` for the session-based
+/// dry-run.
 pub fn route_decided_payload(
     outcome: &RouteOutcome,
     target: &str,
     scorer: &str,
+    requestor_context: &str,
 ) -> audit_proto::RouteDecidedPayload {
     let (resolution, selected_pool_id, preset, candidate_count) = match outcome {
         RouteOutcome::Decided(d) => (
@@ -91,6 +95,7 @@ pub fn route_decided_payload(
         preset,
         candidate_count,
         scorer: scorer.to_string(),
+        requestor_context: requestor_context.to_string(),
     }
 }
 
@@ -152,6 +157,7 @@ pub fn filter_stage_to_proto(s: FilterStage) -> proto::FilterStageProto {
     use proto::FilterStageProto as P;
     match s {
         FilterStage::TargetMatch => P::FilterStageTargetMatch,
+        FilterStage::Flavor => P::FilterStageFlavor,
         FilterStage::ContextWindow => P::FilterStageContextWindow,
         FilterStage::Modality => P::FilterStageModality,
         FilterStage::HostedGate => P::FilterStageHostedGate,
@@ -410,7 +416,12 @@ mod tests {
                 },
             }],
         });
-        let pd = route_decided_payload(&decided, "proxenos/small", DEFAULT_SCORER_ID);
+        let pd = route_decided_payload(
+            &decided,
+            "proxenos/small",
+            DEFAULT_SCORER_ID,
+            "host-loopback",
+        );
         assert_eq!(pd.target, "proxenos/small");
         assert_eq!(pd.resolution, "alias");
         assert_eq!(pd.outcome, "decided");
@@ -418,6 +429,8 @@ mod tests {
         assert_eq!(pd.preset, "prefer_local");
         assert_eq!(pd.candidate_count, 1);
         assert_eq!(pd.scorer, "default_v1");
+        // v1.0/7.2: the endpoint's structural attribution rides this field.
+        assert_eq!(pd.requestor_context, "host-loopback");
 
         // NoEligible: no selected pool, but the preset that was in force IS
         // recorded (the override e2e arm depends on this), and the near-miss
@@ -430,14 +443,14 @@ mod tests {
                 eliminated_by: FilterStage::TargetMatch,
             }],
         });
-        let pn = route_decided_payload(&no_eligible, "proxenos/frontier", DEFAULT_SCORER_ID);
+        let pn = route_decided_payload(&no_eligible, "proxenos/frontier", DEFAULT_SCORER_ID, "");
         assert_eq!(pn.outcome, "no_eligible");
         assert!(pn.selected_pool_id.is_empty());
         assert_eq!(pn.preset, "prefer_cheapest");
         assert_eq!(pn.candidate_count, 1);
 
         // Unresolved: no resolution/preset; scorer still names the installed one.
-        let pu = route_decided_payload(&RouteOutcome::Unresolved, "bogus", DEFAULT_SCORER_ID);
+        let pu = route_decided_payload(&RouteOutcome::Unresolved, "bogus", DEFAULT_SCORER_ID, "");
         assert_eq!(pu.resolution, "unresolved");
         assert_eq!(pu.outcome, "unresolved");
         assert!(pu.preset.is_empty());

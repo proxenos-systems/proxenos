@@ -628,6 +628,12 @@ fn curl_via_proxy(url: &str) -> sbx::ExecCommandProto {
             "/usr/bin/curl".into(),
             "-sS".into(),
             "-k".into(),
+            // Override the spec-injected NO_PROXY (v1.0/7.4): this fixture
+            // deliberately proxies a loopback URL (the allowed destination
+            // is a HOST-side echo server the daemon dials), which production
+            // guests never do — real loopback targets bypass the relay.
+            "--noproxy".into(),
+            String::new(),
             "--max-time".into(),
             "10".into(),
             url.into(),

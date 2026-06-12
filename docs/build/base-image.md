@@ -180,15 +180,24 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# Node-bearing baseline — captured 2026-06-09 on x86_64 Aurora at the
-# v1.0/4.7 devbox pass. Image: trixie-slim + ca-certificates curl git
-# wget bash + the node:24-trixie-slim donor payload (node v24.16.0,
-# npm 11.13.0). Artifact 68 MB compressed (pre-Node 35 MB; +33 MB is
-# the Node payload) — well under the 200 MB ceiling, so future/0015 §1
-# stays deferred. Verified byte-reproducible: two independent
-# `build.sh` runs and the cargo-embedded proxenos-sandbox OUT_DIR
-# artifact all produced this hash.
+# Inference-pump baseline — captured 2026-06-12 on x86_64 Aurora at the
+# v1.0/7.4 youki pass. Same image as the 4.7 baseline (trixie-slim +
+# ca-certificates curl git wget bash + the node:24-trixie-slim donor
+# payload, node v24.16.0, npm 11.13.0); the only input delta is the
+# entrypoint gaining the v1.0/phase-7 inference pump
+# (`PROXENOS_INFERENCE_LISTEN` / `/run/proxenos/inference.sock`).
+# Artifact 68 MB compressed (unchanged — the pump is entrypoint code,
+# not a new payload). Verified byte-reproducible: an independent
+# `build.sh` run and the cargo-embedded proxenos-sandbox OUT_DIR
+# artifact both produced this hash.
 #   $ sha256sum target/debug/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst
+#   e80ba0b8f558944e91c99f37b6d91ae0a9053274f7f8358831f586511ce9704f  proxenos-base-image.tar.zst
+#
+# Node-bearing baseline (bisect reference) — captured 2026-06-09 on
+# x86_64 Aurora at the v1.0/4.7 devbox pass, before the phase-7
+# entrypoint pump. Artifact 68 MB compressed (pre-Node 35 MB; +33 MB
+# is the Node payload) — well under the 200 MB ceiling, so
+# future/0015 §1 stays deferred:
 #   1057b33cc8afe3a11288d248786d2a49841c3a7c1a24731abe55117f78931dc4  proxenos-base-image.tar.zst
 #
 # Pre-Node baseline (bisect reference) — captured 2026-05-31 on x86_64

@@ -67,6 +67,14 @@ pub struct Args {
     /// `prefer_largest_model`. An unrecognized value is a startup error.
     #[arg(long, env = "PROXENOS_ROUTE_POLICY", default_value = "prefer_local")]
     pub route_policy: String,
+
+    /// Enable the inference-endpoint host listener on this address (v1.0/phase-7).
+    /// Default: **off** (unset). **Loopback-only** — a non-loopback address is a
+    /// startup error; the endpoint never listens off-box in v1.0 (no TLS, no
+    /// remote exposure). Format `IP:port`, e.g. `127.0.0.1:8645`. The per-sandbox
+    /// inference channel (v1.0/7.4) is unaffected either way.
+    #[arg(long, env = "PROXENOS_HTTP_LISTEN")]
+    pub http_listen: Option<String>,
 }
 
 #[cfg(test)]
@@ -127,5 +135,15 @@ mod tests {
     fn parse_rejects_unknown_flag() {
         let result = Args::try_parse_from(["proxd", "--nope"]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_http_listen() {
+        // Default: off.
+        let dflt = Args::try_parse_from(["proxd"]).unwrap();
+        assert!(dflt.http_listen.is_none());
+        // Set via flag.
+        let args = Args::try_parse_from(["proxd", "--http-listen", "127.0.0.1:8645"]).unwrap();
+        assert_eq!(args.http_listen.as_deref(), Some("127.0.0.1:8645"));
     }
 }

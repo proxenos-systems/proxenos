@@ -103,7 +103,28 @@ works, validated live**; in-sandbox plain-http inference is a documented v1.0 li
 `recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
 `docs/architecture/harness-recipes.md`.
 
-Registered audit kinds total **43**; workspace version **0.6.0**.
+**`v1.0/phase-7` (unified inference endpoint) closed (7.1–7.5, version `0.7.0`)** — the
+`proxenos-endpoint` crate (axum, the one new dep): both API flavors + `/v1/models` over
+an opt-in loopback-only host listener AND the **per-sandbox inference channel**
+(`Mount::InferenceSocket`, proto tag 4, injected iff the recipe targets
+`proxenos://broker`: Linux `inference.sock` in the control dir; AVF the third per-VM
+vsock port **52002**, no handshake — the listener is the attribution; in-guest the
+agent's loopback pump at `127.0.0.1:52002`). Dispatch: flavor hard-filter → alias
+routing → the model rewrite as the ONLY body mutation (headers verbatim minus the
+ingress auth strip) → bind-time credential attach (consumer `endpoint_dispatch`) →
+before-first-byte-only failover → SSE byte pass-through with balanced `RouterState`
+counters (finally fed); `route.decided` per request with structural attribution.
+**Decision 7 amended as-built:** the seed targets **`proxenos/default`** →
+`AliasTarget::Any` (no class floor — a policy target; floors/gate/scorer untouched), so
+the seeded **`claude-code`** recipe works out-of-box with zero operator action.
+**The flagship (acceptance #8, no fallback) closed on BOTH backends, recorded
+2026-06-12** (AVF: flagship + the hosted-bound variant, claude replied through the
+channel to local oMLX with the pool left unclassified; youki: against oMLX over LAN,
+zero Linux-side live-found bugs). Four AVF-live-found bugs fixed + pinned (`ce4a492`);
+`future/0016` resolved-for-brokered; **the egress-proxy diff across the phase is
+empty**. Deep-dive: `docs/architecture/endpoint.md`.
+
+Registered audit kinds total **43**; workspace version **0.7.0**.
 
 **`v1.0/phase-5` (hosted adapters) closed (5.1–5.5, version `0.5.0`)** —
 5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
@@ -259,8 +280,9 @@ qualify the track:
   early-shipped network-policy reconcile, see the one-time artifact below) → `0.4.0`
   (**v1.0/phase-4 close**, milestone 4.7 — harness recipes) → `0.5.0` (**v1.0/phase-5
   close**, milestone 5.5 — hosted adapters) → `0.6.0` (**v1.0/phase-6 close**,
-  milestone 6.5 — routing engine + the bench trigger). The next minor `0.7.0` lands at
-  v1.0/phase-7 (brokered endpoint) close, and so on.
+  milestone 6.5 — routing engine + the bench trigger) → `0.7.0` (**v1.0/phase-7
+  close**, milestone 7.5 — the unified inference endpoint + the brokered flagship).
+  The next minor `0.8.0` lands at v1.0/phase-8 (mac app) close, and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
@@ -465,11 +487,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   off-queue; temporary, dropped on the fixed upstream release) — each is a security
   review.
 - macOS vsock splits control-plane from data-plane: **52000 control** (new control
-  ops extend control frames, never a port) + **52001 egress** (v1.0/3.5 data-plane
-  tunnel; a further port needs the same data-plane justification). Egress has **no
-  nonce handshake** — the guest never asserts an identity on it (the daemon attributes
-  by the per-VM listener), so there's no claim to bind; both backends' egress is
-  per-sandbox by construction. Full text + revisit triggers in invariants.md.
+  ops extend control frames, never a port) + **52001 egress** (v1.0/3.5) + **52002
+  inference** (v1.0/7.4) — each data-plane port a documented design decision; a
+  further one needs the same justification. Egress AND inference have **no nonce
+  handshake** — the guest never asserts an identity on them (the daemon attributes
+  by the per-sandbox listener), so there's no claim to bind; both channels are
+  per-sandbox by construction on both backends. Full text + revisit triggers in
+  invariants.md.
 - v1.0 egress is the **only** off-box path: empty netns (Linux) / NIC-less AVF guest
   (macOS) → in-guest `HTTPS_PROXY` relay → per-sandbox daemon proxy (UDS / vsock 52001).
   DNS allow-listing is enforced **at the proxy, by hostname** — NO daemon-side/in-guest
@@ -488,6 +512,18 @@ or change an invariant, write it **in full there** and add/update **one line** h
   mount dests must be pre-baked guest mountpoints; RO is enforced by `EROFS` (RO rootdisk
   + RO virtio-fs share), NOT in-guest landlock/seccomp (deliberately absent — VM boundary
   is the isolation; in-guest defense-in-depth is a deferred decision, `docs/future/0011`).
+- Inference endpoint (v1.0/phase-7): the egress proxy is NOT on the inference path and
+  is never modified (CONNECT-only stands); client auth dies at ingress — backend auth
+  only via the bind-time resolver narrowing (consumer set
+  `["backend_probe","pool_calibrate","endpoint_dispatch"]`, append-only); the model
+  rewrite is the ONLY body mutation (headers/body otherwise verbatim both directions);
+  NO mid-stream failover; attribution is structural (an append-only `route.decided`
+  payload field, not a kind); `RouterState` counters balance on every exit path; the
+  channel exists iff the recipe targets `proxenos://broker` (fail-closed both
+  backends); the host listener is opt-in loopback-only; NO_PROXY is injected, never
+  assumed; the `/v1`-suffix convention is now FOUR sites; seed generations are
+  sentinel-gated per-generation; `AliasTarget::Any` declares NO class floor — it never
+  relaxes the unclassified-vs-floor rule. Deep-dive: `docs/architecture/endpoint.md`.
 
 ### Build, image & versioning
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
@@ -581,7 +617,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   principles and their seven refinements (worker pools/provider boundary, inference
   backends, fleet product v1, harness-neutral platform, capability keystone,
   sandboxed harnesses, paging-policy/residency pool model).
-- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes}.md` —
+- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and

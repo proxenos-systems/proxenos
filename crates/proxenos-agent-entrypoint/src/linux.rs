@@ -478,15 +478,16 @@ fn daemon_main() -> Result<(), String> {
 
     let identity = discover_identity()?;
 
-    // Start the in-sandbox egress relay if the daemon wired one (v1.0/3.4
-    // Linux UDS, v1.0/3.5 macOS vsock). Independent of the control
-    // connection below: it forwards to the egress endpoint (bind-mounted
-    // UDS on Linux, vsock 52001 on AVF), not the daemon control path.
+    // Start the in-sandbox loopback relays the daemon wired (egress —
+    // v1.0/3.4 Linux UDS, v1.0/3.5 macOS vsock — and/or the inference pump,
+    // v1.0/phase-7). Independent of the control connection below: they
+    // forward to their data-plane endpoints (egress.sock / vsock 52001;
+    // inference.sock / vsock 52002), never the daemon control path.
     // Long-lived (`--daemon`) sandboxes only; one-shot exec never reaches
-    // here. Started after identity discovery so it knows the transport —
+    // here. Started after identity discovery so they know the transport —
     // and so the Linux-only cap-drop runs while still single-threaded,
     // before the control connection spawns anything.
-    start_egress_relay(identity.transport);
+    start_relays(identity.transport);
 
     let mut stream = DaemonStream::connect(identity.transport)?;
 
@@ -638,6 +639,17 @@ const DAEMON_VSOCK_PORT: u32 = 52000;
 /// egress relay dials this to tunnel a harness `CONNECT` to the daemon
 /// egress proxy. Mirrors `NativeMacOsVmBackend::EGRESS_VSOCK_PORT`.
 const EGRESS_VSOCK_PORT: u32 = 52001;
+/// Bind-mounted daemon inference-channel socket (v1.0/phase-7). The
+/// in-sandbox inference pump forwards harness HTTP connections here; the
+/// daemon-side endpoint routes, rewrites the model, and forwards to the
+/// selected backend. Surfaces via the same `/run/proxenos` control-dir
+/// bind as `daemon.sock`/`egress.sock`.
+const INFERENCE_SOCKET_PATH: &str = "/run/proxenos/inference.sock";
+/// Per-VM inference vsock listener port (v1.0/phase-7) — the third
+/// per-VM port after control + egress. Mirrors
+/// `NativeMacOsVmBackend::INFERENCE_VSOCK_PORT`
+/// (`proxenos_sandbox::inference::INFERENCE_PORT`).
+const INFERENCE_VSOCK_PORT: u32 = 52002;
 
 fn discover_identity() -> Result<Identity, String> {
     let cmdline = read_proc_cmdline();
@@ -1131,10 +1143,11 @@ fn run_argv(cmd: &str, args: &[String]) -> ! {
 /// (`IFF_RUNNING` is kernel-managed for `lo` — setting it is unnecessary).
 ///
 /// Requires `CAP_NET_ADMIN`, sourced differently per backend: on the
-/// **Linux container** path the daemon grants it to the `DnsAllowList`
-/// init for exactly this bring-up (every non-egress sandbox stays capless)
-/// and the caller drops it immediately afterward ([`drop_all_capabilities`],
-/// `Transport::Uds`-gated in [`start_egress_relay`]); on the **AVF guest**
+/// **Linux container** path the daemon grants it to a relay-wired init
+/// (egress and/or inference) for exactly this bring-up (every unwired
+/// sandbox stays capless) and the caller drops it immediately afterward
+/// ([`drop_all_capabilities`], `Transport::Uds`-gated in
+/// [`start_relays`]); on the **AVF guest**
 /// the entrypoint is VM-root and already holds it ambiently — no grant, no
 /// drop (the VM boundary is the isolation; `docs/future/0011`).
 fn bring_up_loopback() -> io::Result<()> {
@@ -1194,10 +1207,10 @@ fn bring_up_loopback() -> io::Result<()> {
 /// Drop ALL capabilities from this (single-threaded) process: clear the
 /// calling thread's effective / permitted / inheritable sets via `capset`.
 ///
-/// The **Linux container** egress path calls this right after
+/// The **Linux container** relay path calls this right after
 /// [`bring_up_loopback`] (and ONLY there — it is `Transport::Uds`-gated in
-/// [`start_egress_relay`]) so the `CAP_NET_ADMIN` the daemon granted a
-/// `DnsAllowList` init to bring `lo` up is not retained for the init's
+/// [`start_relays`]) so the `CAP_NET_ADMIN` the daemon granted a
+/// relay-wired init to bring `lo` up is not retained for the init's
 /// serving life — the init needs no caps to pump relay bytes or dispatch
 /// the control channel. The AVF guest does NOT call this: it is VM-root by
 /// design, and the VM boundary is the isolation (`docs/future/0011`).
@@ -1264,63 +1277,69 @@ fn own_thread_count() -> Option<usize> {
     (n > 0).then_some(n)
 }
 
-/// Start the in-sandbox egress relay if the daemon wired one.
+/// Start the in-sandbox loopback relays the daemon wired: the egress
+/// relay (v1.0/3.4) and/or the inference pump (v1.0/phase-7).
 ///
-/// `PROXENOS_EGRESS_PROXY` carries the loopback address the entrypoint
-/// binds (e.g. `127.0.0.2:3128`); the daemon injects it alongside the
-/// harness's `http(s)_proxy` env vars, so any HTTP client the harness
-/// runs dials this address. The relay is a **dumb byte pump**: it
-/// splices each accepted TCP connection to the daemon egress proxy — the
-/// bind-mounted UDS (`/run/proxenos/egress.sock`) on the Linux container
-/// backend, or vsock port [`EGRESS_VSOCK_PORT`] on the macOS AVF guest
-/// (v1.0/3.5) — and never parses `CONNECT`; the daemon-side proxy does
-/// that, checks the policy + capability, and tunnels. The daemon
-/// attributes the connection by the relay's identity (the entrypoint PID
-/// on the UDS path, the per-VM listener's CID on AVF).
+/// Each is gated on its env var — `PROXENOS_EGRESS_PROXY` carries the
+/// loopback address the egress relay binds (e.g. `127.0.0.2:3128`,
+/// injected alongside the harness's `http(s)_proxy` vars);
+/// `PROXENOS_INFERENCE_LISTEN` carries the address the inference pump
+/// binds (`127.0.0.1:52002`, what the recipe-translated `*_BASE_URL`
+/// points the harness at). Both are **dumb byte pumps**: each accepted
+/// TCP connection is spliced to the matching daemon channel — egress to
+/// the daemon egress proxy (UDS `/run/proxenos/egress.sock` / vsock
+/// [`EGRESS_VSOCK_PORT`]), inference to the daemon endpoint (UDS
+/// [`INFERENCE_SOCKET_PATH`] / vsock [`INFERENCE_VSOCK_PORT`]). No HTTP
+/// parsing here; the daemon attributes each connection structurally (the
+/// per-sandbox socket / per-VM listener IS the identity).
 ///
-/// Best-effort: a missing env var (no egress wired) or a bind failure
-/// returns quietly — the harness then has no egress path (fail-closed).
-/// The accept loop runs on a detached thread for the process lifetime.
-fn start_egress_relay(transport: Transport) {
-    let Ok(addr) = std::env::var("PROXENOS_EGRESS_PROXY") else {
+/// Best-effort: missing env vars (nothing wired) or a bind failure
+/// return quietly — the harness then lacks that path (fail-closed). Each
+/// accept loop runs on a detached thread for the process lifetime.
+fn start_relays(transport: Transport) {
+    let egress_addr = std::env::var("PROXENOS_EGRESS_PROXY").ok();
+    let inference_addr = std::env::var("PROXENOS_INFERENCE_LISTEN").ok();
+    if egress_addr.is_none() && inference_addr.is_none() {
         return;
-    };
+    }
     // The sandbox `lo` is administratively DOWN on BOTH backends — youki
     // 0.6.0 leaves the container netns `lo` down (unlike runc), and the
-    // fresh AVF guest has no init to bring it up — so dialing the loopback
+    // fresh AVF guest has no init to bring it up — so dialing any loopback
     // relay address fails ENETUNREACH. Bring `lo` up before binding.
     // Best-effort: log and continue on failure — that yields fail-closed
-    // egress (relay unreachable), not a retained capability.
+    // relays (unreachable), not a retained capability.
     if let Err(e) = bring_up_loopback() {
-        eprintln!("proxenos-agent-entrypoint: bring up lo for egress: {e}");
+        eprintln!("proxenos-agent-entrypoint: bring up lo for relays: {e}");
     }
-    // Cap-drop is the Linux-container path ONLY. There `PROXENOS_EGRESS_PROXY`
-    // is set exactly when the daemon wired egress, which is exactly when
-    // `capabilities_for` granted this init a transient `CAP_NET_ADMIN` for
-    // the `lo` bring-up above — so drop ALL caps now and the init serves its
-    // whole life at zero caps (matching the non-egress lockdown), the relay
-    // thread + every exec child inheriting nothing.
+    // Cap-drop is the Linux-container path ONLY. There the relay env vars
+    // are set exactly when the daemon wired the channel(s), which is exactly
+    // when `capabilities_for` granted this init a transient `CAP_NET_ADMIN`
+    // for the `lo` bring-up above (the grant condition is egress-wired OR
+    // inference-wired — the same disjunction as this function's early
+    // return) — so drop ALL caps now and the init serves its whole life at
+    // zero caps (matching the unwired lockdown), the relay threads + every
+    // exec child inheriting nothing.
     //
     // On the AVF guest (`Transport::Vsock`) the entrypoint is real root in
     // the VM with a full cap set and NO daemon cap-grant: the VM boundary is
     // the isolation, and in-guest hardening is the deferred docs/future/0011
     // decision — so we must NOT drop here. The gate is the transport, NEVER
-    // the env var (the macOS backend now sets `PROXENOS_EGRESS_PROXY` too,
-    // v1.0/3.5), so it can't be hoisted unconditionally into run_daemon.
+    // the env vars (the macOS backend sets them too), so it can't be hoisted
+    // unconditionally into run_daemon.
     if let Transport::Uds = transport {
         // The drop is per-thread (`capset(pid=0)`); it covers the whole
         // process only because we are SINGLE-THREADED here: run() →
         // run_daemon() up to this point is straight-line syscalls
         // (mount_shares_from_cmdline, apply_landlock_from_env,
         // install_termination_handlers, discover_identity) that spawn no
-        // threads; the relay thread is spawned below, AFTER the drop. Guard
+        // threads; the relay threads are spawned below, AFTER the drop. Guard
         // that load-bearing invariant: if we can observe >1 thread, a
         // sibling would retain the cap — refuse to serve rather than leak it.
         if let Some(n) = own_thread_count() {
             if n > 1 {
                 eprintln!(
                     "proxenos-agent-entrypoint: {n} threads before cap drop; refusing to \
-                     serve egress (CAP_NET_ADMIN could persist on a sibling thread)"
+                     serve relays (CAP_NET_ADMIN could persist on a sibling thread)"
                 );
                 std::process::exit(64);
             }
@@ -1332,10 +1351,28 @@ fn start_egress_relay(transport: Transport) {
             std::process::exit(64);
         }
     }
-    let listener = match std::net::TcpListener::bind(&addr) {
+    if let Some(addr) = egress_addr {
+        spawn_relay_listener("egress", &addr, transport, connect_egress_upstream);
+    }
+    if let Some(addr) = inference_addr {
+        spawn_relay_listener("inference", &addr, transport, connect_inference_upstream);
+    }
+}
+
+/// Bind `addr` and serve its accept loop on a detached thread, splicing
+/// each accepted client to a fresh upstream from `connect`. Shared by the
+/// egress relay and the inference pump (thread-per-connection, the
+/// exec-worker precedent).
+fn spawn_relay_listener(
+    label: &'static str,
+    addr: &str,
+    transport: Transport,
+    connect: fn(Transport) -> Result<DaemonStream, String>,
+) {
+    let listener = match std::net::TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("proxenos-agent-entrypoint: egress relay bind {addr}: {e}");
+            eprintln!("proxenos-agent-entrypoint: {label} relay bind {addr}: {e}");
             return;
         }
     };
@@ -1343,10 +1380,10 @@ fn start_egress_relay(transport: Transport) {
         for stream in listener.incoming() {
             match stream {
                 Ok(client) => {
-                    std::thread::spawn(move || relay_one(client, transport));
+                    std::thread::spawn(move || relay_one(label, client, transport, connect));
                 }
                 Err(e) => {
-                    eprintln!("proxenos-agent-entrypoint: egress accept: {e}");
+                    eprintln!("proxenos-agent-entrypoint: {label} accept: {e}");
                 }
             }
         }
@@ -1368,16 +1405,37 @@ fn connect_egress_upstream(transport: Transport) -> Result<DaemonStream, String>
     }
 }
 
-/// Splice one accepted TCP client to the daemon egress proxy, copying
-/// bytes in both directions until either side closes. Each direction
-/// owns an independent `try_clone`d fd so the two copy loops don't
-/// contend on a single handle. `transport` selects the upstream:
-/// bind-mounted UDS (Linux) or vsock 52001 (macOS AVF).
-fn relay_one(client: std::net::TcpStream, transport: Transport) {
-    let upstream = match connect_egress_upstream(transport) {
+/// Connect the inference pump's upstream to the daemon inference channel
+/// (v1.0/phase-7): the per-sandbox UDS surfacing at
+/// [`INFERENCE_SOCKET_PATH`] (Linux container) or vsock
+/// [`INFERENCE_VSOCK_PORT`] (macOS AVF guest). The egress analogue is
+/// [`connect_egress_upstream`].
+fn connect_inference_upstream(transport: Transport) -> Result<DaemonStream, String> {
+    match transport {
+        Transport::Uds => UnixStream::connect(INFERENCE_SOCKET_PATH)
+            .map(DaemonStream::Unix)
+            .map_err(|e| format!("connect {INFERENCE_SOCKET_PATH}: {e}")),
+        Transport::Vsock { cid, .. } => {
+            connect_vsock(cid, INFERENCE_VSOCK_PORT).map(DaemonStream::Vsock)
+        }
+    }
+}
+
+/// Splice one accepted TCP client to a daemon channel, copying bytes in
+/// both directions until either side closes. Each direction owns an
+/// independent `try_clone`d fd so the two copy loops don't contend on a
+/// single handle. `connect` selects the upstream (egress proxy or
+/// inference channel) over `transport` (UDS / vsock).
+fn relay_one(
+    label: &'static str,
+    client: std::net::TcpStream,
+    transport: Transport,
+    connect: fn(Transport) -> Result<DaemonStream, String>,
+) {
+    let upstream = match connect(transport) {
         Ok(u) => u,
         Err(e) => {
-            eprintln!("proxenos-agent-entrypoint: egress connect: {e}");
+            eprintln!("proxenos-agent-entrypoint: {label} connect: {e}");
             return;
         }
     };

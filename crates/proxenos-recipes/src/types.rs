@@ -75,13 +75,22 @@ pub(crate) fn endpoint_vars(flavor: ApiFlavor) -> (&'static str, &'static str, &
     }
 }
 
+/// The recognized `base_url` sentinel naming the daemon's brokered
+/// inference endpoint (v1.0/phase-7, design-notes decision 7). Validated
+/// at registration; **translated at launch** to the platform's in-guest
+/// loopback URL with the flavor's `/v1`-suffix convention applied
+/// (`launch::build_env`). A value, not a schema field — phase-4's
+/// "phase-7 flips the target with no schema change" cashing in.
+pub const BROKER_BASE_URL: &str = "proxenos://broker";
+
 /// Inference-endpoint config a recipe declares; injected into the sandbox
-/// env at launch (merged with `extra_env`, endpoint vars winning). v1
-/// points at the operator's local backend directly; phase-7 flips the
-/// target to the daemon's brokered endpoint with no schema change.
+/// env at launch (merged with `extra_env`, endpoint vars winning).
+/// `base_url` either points at a backend directly (`http`/`https`) or
+/// names the daemon's brokered endpoint via [`BROKER_BASE_URL`]
+/// (v1.0/phase-7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointConfig {
-    /// The endpoint base URL (`http`/`https`).
+    /// The endpoint base URL (`http`/`https`), or [`BROKER_BASE_URL`].
     pub base_url: String,
     /// Which env-var vocabulary to inject.
     pub api_flavor: ApiFlavor,
@@ -244,12 +253,18 @@ impl HarnessRecipe {
             }
         }
 
-        match url::Url::parse(self.endpoint_config.base_url.trim()) {
-            Ok(u) if matches!(u.scheme(), "http" | "https") => {}
-            _ => {
-                return Err(RecipeError::InvalidDescriptor(
-                    "endpoint base_url is not an http(s) URL",
-                ));
+        // The broker sentinel is accepted verbatim (v1.0/phase-7); anything
+        // else must be a real http(s) URL. Exact equality, not a scheme
+        // check — `proxenos://anything-else` stays an error (a typo'd
+        // sentinel must fail loudly at registration, not at launch).
+        if self.endpoint_config.base_url.trim() != BROKER_BASE_URL {
+            match url::Url::parse(self.endpoint_config.base_url.trim()) {
+                Ok(u) if matches!(u.scheme(), "http" | "https") => {}
+                _ => {
+                    return Err(RecipeError::InvalidDescriptor(
+                        "endpoint base_url is not an http(s) URL or proxenos://broker",
+                    ));
+                }
             }
         }
         if let Some(m) = &self.endpoint_config.model_override {
@@ -375,5 +390,26 @@ mod tests {
         assert!(mount_role_from_str("garbage").is_err());
         assert!(api_flavor_from_str("garbage").is_err());
         assert!(lifetime_from_str("garbage").is_err());
+    }
+
+    /// (v1.0/7.4) The broker sentinel is accepted EXACTLY: any other
+    /// `proxenos://` value is a registration error (a typo'd sentinel must
+    /// fail loudly here, not resolve to a dead URL at launch).
+    #[test]
+    fn base_url_accepts_the_broker_sentinel_exactly() {
+        let mut r = crate::claude_code_recipe();
+        r.endpoint_config.base_url = BROKER_BASE_URL.into();
+        r.validate().expect("the sentinel must validate");
+        // Trimmed whitespace is tolerated (the existing URL path trims too).
+        r.endpoint_config.base_url = format!(" {BROKER_BASE_URL} ");
+        r.validate()
+            .expect("a whitespace-padded sentinel validates");
+        for bad in ["proxenos://brokers", "proxenos://", "proxenos:broker"] {
+            r.endpoint_config.base_url = bad.into();
+            assert!(
+                r.validate().is_err(),
+                "{bad:?} must be rejected — only the exact sentinel is recognized"
+            );
+        }
     }
 }

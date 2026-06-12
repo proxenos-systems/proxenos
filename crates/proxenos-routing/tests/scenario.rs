@@ -16,8 +16,8 @@ mod common;
 use common::*;
 use proxenos_pools::{CapabilityClass, Modality, Residency, SovereigntyClass};
 use proxenos_routing::{
-    AliasTarget, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot, ResolvedKind,
-    RouteAlias, RouteOutcome, RouteRequest, RouterState, decide,
+    AliasTarget, ApiFlavor, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot,
+    ResolvedKind, RouteAlias, RouteOutcome, RouteRequest, RouterState, decide,
 };
 use proxenos_types::PoolId;
 
@@ -193,6 +193,129 @@ fn unclassified_excluded_from_class_floor() {
 }
 
 // =============================================================================
+// the Any target (v1.0/7.4 — the fresh-install default)
+// =============================================================================
+
+/// The fresh-install row: a single unclassified local pool (no adapter
+/// reports params; no override set yet) routes through the seeded
+/// `proxenos/default` (`AliasTarget::Any`) with ZERO operator action, under
+/// every preset — while the class-floored `proxenos/small` still excludes
+/// it (the conservative floor rule is untouched; `Any` declares no floor).
+#[test]
+fn fresh_install_routes_through_the_any_default() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "fresh-unclassified").build())
+        .alias(proxenos_routing::default_any_alias())
+        .alias(class_alias("proxenos/small", CapabilityClass::Small))
+        .build();
+
+    for preset in PRESETS {
+        let out = route(&snap, &request("proxenos/default"), preset);
+        match &out {
+            RouteOutcome::Decided(d) => {
+                assert_eq!(
+                    d.resolution,
+                    ResolvedKind::Alias("proxenos/default".to_string()),
+                    "preset {preset:?}"
+                );
+                assert_eq!(chain_ids(&out), vec![pid(1)], "preset {preset:?}");
+            }
+            other => panic!("expected Decided under {preset:?}, got {other:?}"),
+        }
+        // The class floor stays conservative on the SAME registry.
+        let floored = route(&snap, &request("proxenos/small"), preset);
+        assert!(
+            matches!(floored, RouteOutcome::NoEligible(_)),
+            "the Small floor must still exclude the unclassified pool ({preset:?})"
+        );
+    }
+}
+
+/// The hosted gate is structural and survives `Any`: an Any alias with
+/// `allow_hosted = false` (the seeded default) never admits a hosted pool,
+/// even when it is the only pool — `Any` widens the TARGET match, never the
+/// gate.
+#[test]
+fn any_target_keeps_the_hosted_gate_closed() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-unclassified").build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(proxenos_routing::default_any_alias())
+        .build();
+
+    for preset in PRESETS {
+        let out = route(&snap, &request("proxenos/default"), preset);
+        assert_eq!(
+            chain_ids(&out),
+            vec![pid(1)],
+            "hosted must stay gated under Any ({preset:?})"
+        );
+    }
+
+    // Hosted-only registry + the closed gate ⇒ no eligible, with the hosted
+    // near-miss attributed to the gate (not the target match).
+    let hosted_only = SnapshotBuilder::new()
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(proxenos_routing::default_any_alias())
+        .build();
+    let out = route(
+        &hosted_only,
+        &request("proxenos/default"),
+        PolicyPreset::PreferLocal,
+    );
+    match out {
+        RouteOutcome::NoEligible(n) => {
+            assert!(
+                n.near_misses
+                    .iter()
+                    .any(|m| m.eliminated_by == FilterStage::HostedGate),
+                "the hosted pool's near-miss must name the gate"
+            );
+        }
+        other => panic!("expected NoEligible, got {other:?}"),
+    }
+}
+
+/// Under `Any`, an unclassified pool is admitted but ranks at the scorer's
+/// capability floor: with `PreferLargestModel`, a classified Frontier peer
+/// outranks it while both stay in the chain (admission ≠ preference).
+#[test]
+fn any_target_ranks_unclassified_at_the_capability_floor() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "unclassified").build())
+        .pool(PoolBuilder::new(pid(2), bid(1), "big-frontier").build())
+        .class("big-frontier", CapabilityClass::Frontier)
+        .alias(proxenos_routing::default_any_alias())
+        .build();
+
+    let out = route(
+        &snap,
+        &request("proxenos/default"),
+        PolicyPreset::PreferLargestModel,
+    );
+    assert_eq!(
+        chain_ids(&out),
+        vec![pid(2), pid(1)],
+        "the classified Frontier pool must outrank the unclassified one"
+    );
+}
+
+// =============================================================================
 // context-fit
 // =============================================================================
 
@@ -273,7 +396,7 @@ fn headroom_exhausted_ranks_last_under_every_preset() {
         .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
         .build();
 
-    let mut state = RouterState::new();
+    let state = RouterState::new();
     state.set_in_flight(bid(2), 4); // backend 2 fully saturated.
 
     for preset in PRESETS {
@@ -377,6 +500,110 @@ fn unknown_target_is_unresolved() {
         route(&snap, &request("nonsense"), PolicyPreset::PreferLocal),
         RouteOutcome::Unresolved
     );
+}
+
+// =============================================================================
+// API-flavor filter (v1.0/7.2)
+// =============================================================================
+
+/// oMLX speaks both wire shapes; a hosted Anthropic backend speaks only
+/// `/v1/messages`; a hosted OpenAI-compatible backend only
+/// `/v1/chat/completions`. The flavor hard-filter admits the right subset under
+/// each flavor (the gate is opened so flavor is the only differentiator).
+#[test]
+fn flavor_filter_admits_only_matching_backends() {
+    let snap = three_flavor_snapshot();
+
+    // OpenAI flavor: oMLX + the OpenAI-compatible pool survive; Anthropic misses.
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true; // isolate the flavor filter from the hosted gate
+    req.api_flavor = Some(ApiFlavor::OpenAiCompatible);
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    assert!(contains(&out, pid(1)), "oMLX serves the OpenAI shape");
+    assert!(
+        contains(&out, pid(3)),
+        "OpenAI-compatible backend serves it"
+    );
+    assert!(!contains(&out, pid(2)), "Anthropic backend filtered out");
+
+    // Anthropic flavor: oMLX + the Anthropic pool survive; OpenAI-compatible misses.
+    req.api_flavor = Some(ApiFlavor::Anthropic);
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    assert!(contains(&out, pid(1)), "oMLX serves the Anthropic shape");
+    assert!(contains(&out, pid(2)), "Anthropic backend serves it");
+    assert!(
+        !contains(&out, pid(3)),
+        "OpenAI-compatible backend filtered out"
+    );
+}
+
+/// With only a wrong-flavor pool target-eligible, the result is NoEligible and
+/// that pool is reported under `FilterStage::Flavor` (not the hosted gate — the
+/// gate is open).
+#[test]
+fn wrong_flavor_only_is_a_flavor_near_miss() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .class("claude-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true;
+    req.api_flavor = Some(ApiFlavor::OpenAiCompatible);
+    let report = match route(&snap, &req, PolicyPreset::PreferLocal) {
+        RouteOutcome::NoEligible(r) => r,
+        other => panic!("expected NoEligible, got {other:?}"),
+    };
+    let miss = report
+        .near_misses
+        .iter()
+        .find(|m| m.pool_id == pid(2))
+        .expect("a near-miss for the Anthropic pool");
+    assert_eq!(miss.eliminated_by, FilterStage::Flavor);
+}
+
+/// A dry-run-style request (no flavor constraint) routes across both shapes.
+#[test]
+fn no_flavor_constraint_admits_all_backends() {
+    let snap = three_flavor_snapshot();
+    let mut req = request("proxenos/mid");
+    req.allow_hosted = true;
+    // api_flavor stays None — the dry-run default.
+    let out = route(&snap, &req, PolicyPreset::PreferLocal);
+    for id in [pid(1), pid(2), pid(3)] {
+        assert!(contains(&out, id), "no flavor constraint admits {id}");
+    }
+}
+
+/// oMLX (pid 1) + a hosted Anthropic (pid 2) + a hosted OpenAI-compatible
+/// (pid 3) pool, all Mid, all aliased by `proxenos/mid`.
+fn three_flavor_snapshot() -> RegistrySnapshot {
+    SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .backend(BackendBuilder::anthropic(bid(2)).build())
+        .backend(BackendBuilder::openrouter(bid(3)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-mid").build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "claude-mid")
+                .cost(3.0, 15.0)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(3), bid(3), "or-mid")
+                .cost(1.0, 2.0)
+                .build(),
+        )
+        .class("local-mid", CapabilityClass::Mid)
+        .class("claude-mid", CapabilityClass::Mid)
+        .class("or-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build()
 }
 
 /// local small + local mid + a hosted (HostedTrusted) frontier; a frontier

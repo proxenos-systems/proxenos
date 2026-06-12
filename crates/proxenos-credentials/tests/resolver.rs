@@ -333,13 +333,25 @@ async fn resolve_stamps_last_used_at() {
 
 #[test]
 fn consumer_str_is_in_the_append_only_set() {
-    let consumer = ResolveConsumer::BackendProbe {
-        backend_id: "b".to_string(),
-    };
-    assert!(
-        CREDENTIAL_RESOLVE_CONSUMERS.contains(&consumer.consumer_str()),
-        "every ResolveConsumer discriminant must be registered in \
-         proxenos_audit::CREDENTIAL_RESOLVE_CONSUMERS (append-only)"
-    );
-    assert_eq!(consumer.context().as_deref(), Some("b"));
+    // Every ResolveConsumer discriminant must be registered in the append-only
+    // proxenos_audit::CREDENTIAL_RESOLVE_CONSUMERS set, and carry its backend id
+    // as the audit context.
+    for consumer in [
+        ResolveConsumer::BackendProbe {
+            backend_id: "b".to_string(),
+        },
+        ResolveConsumer::PoolCalibrate {
+            backend_id: "b".to_string(),
+        },
+        ResolveConsumer::EndpointDispatch {
+            backend_id: "b".to_string(),
+        },
+    ] {
+        assert!(
+            CREDENTIAL_RESOLVE_CONSUMERS.contains(&consumer.consumer_str()),
+            "{} must be registered in CREDENTIAL_RESOLVE_CONSUMERS (append-only)",
+            consumer.consumer_str()
+        );
+        assert_eq!(consumer.context().as_deref(), Some("b"));
+    }
 }

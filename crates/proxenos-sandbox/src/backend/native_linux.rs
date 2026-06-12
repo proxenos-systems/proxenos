@@ -28,7 +28,7 @@ use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvEntry, EnvValue, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvEntry, EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -153,6 +153,14 @@ struct ActiveSandbox {
     /// `destroy()` aborts it; the task also returns on its own once
     /// the entrypoint's handshake completes.
     listener_task: JoinHandle<()>,
+    /// Per-sandbox inference-channel accept task (v1.0/phase-7).
+    /// `Some` only when the spec carried `Mount::InferenceSocket` and
+    /// the sink was wired. The loop owns the sandbox's
+    /// `InferenceChannelHandle`; `destroy()` aborts it, dropping the
+    /// handle and draining the daemon-side server. The socket file
+    /// (`inference.sock`, beside `daemon.sock`) goes with the control
+    /// dir's `remove_dir_all`.
+    inference_task: Option<JoinHandle<()>>,
     /// Path of this sandbox's control socket, unlinked by `destroy()`.
     control_socket_path: PathBuf,
 }
@@ -204,6 +212,14 @@ pub struct NativeLinuxBackendDeps {
     /// `DnsAllowList` sandboxes at `/run/proxenos/egress.sock`. Should
     /// be `Some` iff `egress` is `Some`.
     pub egress_socket_path: Option<PathBuf>,
+    /// Daemon-side inference-channel sink (v1.0/phase-7). `Some` wires
+    /// the per-sandbox inference channel: a spec carrying
+    /// `Mount::InferenceSocket` gets a dedicated `inference.sock` UDS in
+    /// its control directory (surfacing in-guest at
+    /// `/run/proxenos/inference.sock` via the existing directory bind)
+    /// whose accepted connections are pushed through the sink. `None`
+    /// disables the channel entirely (tests, non-endpoint builds).
+    pub inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
 }
 
 impl std::fmt::Debug for NativeLinuxBackendDeps {
@@ -233,6 +249,7 @@ pub struct NativeLinuxBackend {
     broker: Arc<dyn Broker>,
     egress: Option<Arc<EgressProxy>>,
     egress_socket_path: Option<PathBuf>,
+    inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
     /// Pending-nonce table: `create()` populates an entry here
     /// before libcontainer's start; `accept_control_handshake`
@@ -289,6 +306,7 @@ impl NativeLinuxBackend {
             broker: deps.broker,
             egress: deps.egress,
             egress_socket_path: deps.egress_socket_path,
+            inference: deps.inference,
             active: Arc::new(RwLock::new(HashMap::new())),
             pending_nonces: Arc::new(RwLock::new(HashMap::new())),
             pending_credentials: Arc::new(RwLock::new(HashMap::new())),
@@ -413,6 +431,7 @@ impl NativeLinuxBackend {
                 daemon_socket_path: &control_socket_path,
                 nonce_hex: &nonce_hex,
                 egress_socket_path: self.egress_socket_path.as_deref(),
+                inference_wired: self.inference.is_some(),
             },
             &env_resolved,
         )?;
@@ -471,6 +490,33 @@ impl NativeLinuxBackend {
                 }
             }
         }
+
+        // v1.0/phase-7: the per-sandbox inference UDS. Bound in the same
+        // control directory the `DaemonSocket` arm directory-bind-mounts
+        // onto `/run/proxenos`, so it surfaces in-guest at the
+        // standardized `/run/proxenos/inference.sock` with zero extra OCI
+        // mounts (the `egress.sock` carry, but a dedicated per-sandbox
+        // socket rather than a shared one — the listener IS the
+        // attribution, no peer lookup needed). Bound BEFORE
+        // start_container so the socket exists when libcontainer performs
+        // the directory bind. The accept loop is spawned further down,
+        // after the sink handle is opened.
+        let inference_listener =
+            if self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket) {
+                let inference_socket_path =
+                    control_socket_dir.join(crate::inference::INFERENCE_SOCKET_FILENAME);
+                match bind_control_socket(&control_socket_dir, &inference_socket_path) {
+                    Ok(l) => Some(l),
+                    Err(err) => {
+                        let _ = std::fs::remove_dir_all(&bundle_path);
+                        let _ = std::fs::remove_dir_all(&container_root);
+                        let _ = std::fs::remove_dir_all(&control_socket_dir);
+                        return Err(err);
+                    }
+                }
+            } else {
+                None
+            };
 
         let now = OffsetDateTime::now_utc();
 
@@ -616,6 +662,18 @@ impl NativeLinuxBackend {
             Arc::clone(self),
             sandbox_id,
         ));
+        // v1.0/phase-7: open the inference channel and spawn its accept
+        // loop. The loop owns the handle — `destroy()` aborts the task,
+        // dropping the handle, and the daemon-side server drains.
+        let inference_task = match (inference_listener, self.inference.clone()) {
+            (Some(listener), Some(sink)) => {
+                let handle = sink.open(sandbox_id);
+                Some(tokio::spawn(run_uds_inference_listener_loop(
+                    listener, handle, sandbox_id,
+                )))
+            }
+            _ => None,
+        };
         let gate = Arc::new(ExitGate::default());
         let active = ActiveSandbox {
             bundle_path: bundle_path.clone(),
@@ -623,6 +681,7 @@ impl NativeLinuxBackend {
             init_pid,
             gate: gate.clone(),
             listener_task,
+            inference_task,
             control_socket_path: control_socket_path.clone(),
         };
         self.active.write().await.insert(sandbox_id, active);
@@ -1088,8 +1147,15 @@ impl NativeLinuxBackend {
         // socket. The task may already have returned after the
         // handshake; abort() is then a no-op.
         active.listener_task.abort();
+        // v1.0/phase-7: stop the inference accept loop. Aborting drops
+        // the sandbox's InferenceChannelHandle, which drains and shuts
+        // down the daemon-side inference server for this sandbox.
+        if let Some(inference_task) = &active.inference_task {
+            inference_task.abort();
+        }
         // Remove the per-sandbox control directory (holds daemon.sock,
-        // and for DnsAllowList the hard-linked egress.sock — v1.0/3.4).
+        // for DnsAllowList the hard-linked egress.sock — v1.0/3.4 — and
+        // for broker-targeted recipes inference.sock — v1.0/phase-7).
         if let Some(dir) = active.control_socket_path.parent() {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -1520,6 +1586,46 @@ async fn run_uds_control_listener_loop(
     }
 }
 
+/// Per-sandbox inference-channel accept loop (v1.0/phase-7). Each
+/// accepted connection on the sandbox's dedicated `inference.sock` is
+/// one HTTP connection the in-guest inference pump opened on behalf of a
+/// harness; it is pushed through the sandbox's `InferenceChannelHandle`
+/// — the daemon's endpoint serves it with structural `sandbox:<id>`
+/// attribution. **No handshake and no peer-credential lookup**: unlike
+/// the shared egress socket, this UDS is per-sandbox by construction, so
+/// the listener itself is the identity (the AVF per-VM-listener
+/// reasoning, on UDS).
+///
+/// The loop owns the handle; `destroy()` aborts the task, dropping the
+/// handle, and the daemon-side server for this sandbox drains. Push
+/// failures mean the daemon side is gone (shutdown) — the stream is
+/// dropped and the guest sees a closed connection.
+async fn run_uds_inference_listener_loop(
+    listener: UnixListener,
+    handle: crate::inference::InferenceChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let (stream, _addr) = match listener.accept().await {
+            Ok(x) => x,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "per-sandbox inference listener accept loop ending"
+                );
+                return;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "inference channel server gone; dropping connection"
+            );
+        }
+    }
+}
+
 /// Read the first frame off `conn`, require a `SandboxControlHello`
 /// bound to THIS listener's `sandbox_id`, decode it, and hand the
 /// connection to `accept_control_handshake` (which re-checks the nonce +
@@ -1795,6 +1901,7 @@ mod tests {
             broker,
             egress: None,
             egress_socket_path: None,
+            inference: None,
         }));
         (backend, tmp, store)
     }

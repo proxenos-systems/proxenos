@@ -1,0 +1,52 @@
+[package]
+name = "proxenos-endpoint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The endpoint serves over the routing/pool surfaces and forwards to backends.
+# The dependency arrow is endpoint -> {pools, routing, credentials, audit}; NOT
+# endpoint -> kernel — the daemon builds `EndpointState` from the kernel's
+# already-constructed handles, so the HTTP surface stays decoupled from dispatch.
+proxenos-types.workspace = true
+proxenos-pools.workspace = true
+proxenos-routing.workspace = true
+# v1.0/7.2: the bind-time credential resolver (consumer `endpoint_dispatch`) +
+# the audit log `route.decided` is appended to.
+proxenos-credentials.workspace = true
+proxenos-audit.workspace = true
+# v1.0/phase-7: the HTTP server (default features off — a loopback JSON server
+# needs only json + tokio(serve) + http1; see the root-manifest dep comment).
+axum.workspace = true
+tokio.workspace = true
+# CancellationToken — the daemon's graceful-shutdown signal, threaded into
+# `axum::serve(...).with_graceful_shutdown(...)`.
+tokio-util.workspace = true
+# v1.0/7.2: the client side of dispatch — forwards requests to selected backends.
+reqwest.workspace = true
+# v1.0/7.3: the `Stream` trait for the in-flight-guard-carrying SSE byte stream.
+futures-util.workspace = true
+serde_json.workspace = true
+# The nil-SessionId sentinel for the session-less endpoint RouteRequest.
+uuid.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Tests stand up real registries over a tempdir-backed `Store` (the project's
+# testing convention) + a real credential resolver (over an in-memory broker),
+# and drive the dispatch path against `wiremock` backends.
+proxenos-store.workspace = true
+proxenos-capabilities.workspace = true
+# The in-memory broker backend the test resolver wraps (never exercised by the
+# keyless dispatch tests, but required to construct the resolver).
+proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
+tempfile.workspace = true
+sqlx.workspace = true
+time.workspace = true
+wiremock.workspace = true
+# Decode the route.decided audit payload to assert the requestor-context.
+prost.workspace = true
+proxenos-proto.workspace = true

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The shared state every endpoint handler reads.
+
+use std::sync::Arc;
+
+use proxenos_audit::AuditLog;
+use proxenos_credentials::CredentialResolver;
+use proxenos_pools::PoolRegistry;
+use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
+
+/// The shared state every endpoint handler reads (an `axum` `State`).
+///
+/// 7.1 held only the two registries `/v1/models` needs; 7.2 adds the live
+/// dispatch dependencies (the router state it feeds, the credential resolver for
+/// backend auth, the audit log for `route.decided`, the default preset, and the
+/// forwarding HTTP client). Cheap to [`Clone`] — `Arc` handles + a cloneable
+/// `reqwest::Client` — as `axum` `State` requires.
+#[derive(Clone)]
+pub struct EndpointState {
+    /// Routable pools — `/v1/models`' routable ids + the dispatch snapshot.
+    pub pool_registry: Arc<dyn PoolRegistry>,
+    /// Route aliases — the recommended `/v1/models` names + the dispatch snapshot.
+    pub alias_registry: Arc<dyn RouteAliasRegistry>,
+    /// Per-backend in-flight counters, fed by live dispatch (7.2).
+    pub router_state: Arc<RouterState>,
+    /// Resolves a selected backend's bind-time credential (consumer
+    /// `endpoint_dispatch`); the client's own key never reaches it.
+    pub credential_resolver: Arc<CredentialResolver>,
+    /// The audit log `route.decided` is appended to, per request.
+    pub audit: Arc<dyn AuditLog>,
+    /// The daemon's default routing preset (the `decide()` fallback).
+    pub default_preset: PolicyPreset,
+    /// The HTTP client used to forward requests to backends.
+    pub http: reqwest::Client,
+}
+
+impl EndpointState {
+    /// Construct the dispatch state from the handles the daemon already holds
+    /// (built from the kernel's fields).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        pool_registry: Arc<dyn PoolRegistry>,
+        alias_registry: Arc<dyn RouteAliasRegistry>,
+        router_state: Arc<RouterState>,
+        credential_resolver: Arc<CredentialResolver>,
+        audit: Arc<dyn AuditLog>,
+        default_preset: PolicyPreset,
+        http: reqwest::Client,
+    ) -> Self {
+        Self {
+            pool_registry,
+            alias_registry,
+            router_state,
+            credential_resolver,
+            audit,
+            default_preset,
+            http,
+        }
+    }
+}

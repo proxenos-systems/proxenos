@@ -71,6 +71,15 @@ pub fn compute_paths(spec: &SandboxSpec) -> (Vec<PathBuf>, Vec<PathBuf>) {
                 // open the socket once 4.4c hooks it up.
                 rw.push(PathBuf::from("/run/proxenos"));
             }
+            SbMount::InferenceSocket => {
+                // The inference UDS surfaces inside the same
+                // `/run/proxenos` directory the DaemonSocket bind
+                // carries in (v1.0/phase-7); connecting to it needs the
+                // same RW grant. Harmless duplicate when DaemonSocket is
+                // also present (the normal case — resolve_launch injects
+                // both).
+                rw.push(PathBuf::from("/run/proxenos"));
+            }
         }
     }
 

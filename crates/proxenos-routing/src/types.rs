@@ -9,9 +9,9 @@
 //! (the `store` module) and audit live behind [`crate::registry_impl`]; class
 //! derivation in [`crate::derive`].
 
-use proxenos_pools::CapabilityClass;
 use proxenos_pools::Modality;
 use proxenos_pools::types::{capability_class_from_str, capability_class_str};
+use proxenos_pools::{BackendKind, CapabilityClass};
 use proxenos_types::{PoolId, SessionId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,13 +75,25 @@ pub fn policy_preset_from_str(s: &str) -> Result<PolicyPreset, RoutingError> {
 // Route aliases (decision 2)
 // =============================================================================
 
-/// What a [`RouteAlias`] points at: a capability-class floor or an exact model.
+/// What a [`RouteAlias`] points at: a capability-class floor, an exact model,
+/// or any routable pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AliasTarget {
     /// A capability-class floor (class-floored selection, unclassified excluded).
     Class(CapabilityClass),
     /// An exact `model_variant_id` (bypasses class entirely).
     Model(String),
+    /// **Any** routable pool (v1.0/7.4): no class floor at all — a *policy*
+    /// statement ("my best available"), not a capability statement. Every
+    /// routable pool is target-eligible, including unclassified ones; the
+    /// other hard filters (flavor, context, modality, the fail-closed
+    /// hosted gate) and the preset's ranking still apply. Declaring no
+    /// floor claims no capability from absent information, so the
+    /// conservative-routing invariant ("unclassified never matches a class
+    /// *floor*") is untouched by construction. The seeded
+    /// `proxenos/default` alias is this kind — what the seeded
+    /// `claude-code` recipe routes through out-of-box.
+    Any,
 }
 
 impl AliasTarget {
@@ -90,15 +102,18 @@ impl AliasTarget {
         match self {
             AliasTarget::Class(_) => "class",
             AliasTarget::Model(_) => "model",
+            AliasTarget::Any => "any",
         }
     }
 
     /// The `target_value` column: the class discriminant (reusing the pool
-    /// registry's canonical strings) or the model id.
+    /// registry's canonical strings), the model id, or empty (`Any` carries
+    /// no value).
     pub fn value_str(&self) -> String {
         match self {
             AliasTarget::Class(c) => capability_class_str(*c).to_string(),
             AliasTarget::Model(m) => m.clone(),
+            AliasTarget::Any => String::new(),
         }
     }
 
@@ -112,6 +127,9 @@ impl AliasTarget {
                     RoutingError::InvalidEncoding("unknown capability_class discriminant")
                 }),
             "model" => Ok(AliasTarget::Model(value.to_string())),
+            // The value column is ignored for `any` (stored empty); tolerant
+            // on read so a hand-edited value can't brick resolution.
+            "any" => Ok(AliasTarget::Any),
             _ => Err(RoutingError::InvalidEncoding(
                 "unknown target_kind discriminant",
             )),
@@ -192,6 +210,38 @@ pub fn resolve(
 // The request
 // =============================================================================
 
+/// The inference API flavor a request speaks — the client wire shape, fixed by
+/// the endpoint surface the request arrived on (`/v1/messages` → `Anthropic`,
+/// `/v1/chat/completions` → `OpenAiCompatible`). Drives the
+/// [`FilterStage::Flavor`] hard-filter (v1.0/7.2): a request is routed only to
+/// pools whose backend speaks its flavor.
+///
+/// Deliberately **exhaustive** (not `#[non_exhaustive]`): every flavor → behavior
+/// mapping (the error-body shape, the inference path, the backend-kind filter) is
+/// tightly coupled, so adding a flavor *should* be a compile error at each match
+/// site rather than a silently-wrong wildcard. Cross-flavor translation is a v1.x
+/// non-goal — the filter is the honest v1 answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiFlavor {
+    /// The Anthropic Messages shape (`/v1/messages`).
+    Anthropic,
+    /// The OpenAI-compatible Chat Completions shape (`/v1/chat/completions`).
+    OpenAiCompatible,
+}
+
+/// Whether a backend of `kind` can serve `flavor` — the [`FilterStage::Flavor`]
+/// rule. oMLX speaks both shapes natively; the hosted families each speak their
+/// own. New backend kinds are admitted **conservatively**: a kind not named here
+/// serves no flavor (it is filtered out until added deliberately — the v1.x
+/// vLLM/Lemonade backends will extend the OpenAI-compatible arm).
+pub fn flavor_admits_kind(flavor: ApiFlavor, kind: BackendKind) -> bool {
+    use BackendKind as K;
+    match flavor {
+        ApiFlavor::Anthropic => matches!(kind, K::Mlx | K::Anthropic),
+        ApiFlavor::OpenAiCompatible => matches!(kind, K::Mlx | K::OpenAiCompatible | K::OpenAi),
+    }
+}
+
 /// A routing request: a model string or alias, requirements, requestor
 /// attribution, and the fail-closed hosted flag.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,6 +257,10 @@ pub struct RouteRequest {
     pub min_context: Option<u32>,
     /// A required modality, if any. `None` = no modality constraint.
     pub required_modality: Option<Modality>,
+    /// The API flavor (wire shape) this request speaks — fixes which backend
+    /// kinds are eligible ([`FilterStage::Flavor`]). `None` = no flavor
+    /// constraint (the operator dry-run path); the live endpoint always sets it.
+    pub api_flavor: Option<ApiFlavor>,
     /// Override the daemon/alias default preset for this request (the
     /// operator's what-if knob over `route_dry_run`).
     pub policy_override: Option<PolicyPreset>,
@@ -265,6 +319,9 @@ impl ResolvedKind {
 pub enum FilterStage {
     /// The pool did not match the resolved target (class floor or exact model).
     TargetMatch,
+    /// The pool's backend does not speak the request's API flavor
+    /// (`/v1/messages` Anthropic vs `/v1/chat/completions` OpenAI). v1.0/7.2.
+    Flavor,
     /// The pool's context window did not satisfy the request's `min_context`.
     ContextWindow,
     /// The pool's model did not support the required modality.
