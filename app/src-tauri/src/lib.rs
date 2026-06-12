@@ -15,6 +15,8 @@ pub mod types;
 
 #[cfg(target_os = "macos")]
 mod daemon;
+#[cfg(target_os = "macos")]
+mod pools;
 
 /// Build and run the Tauri app. macOS-only in v1.0 (phase-8 PRD); the
 /// Linux fast-follow flips the cfg gates.
@@ -27,6 +29,12 @@ pub fn run() {
             daemon::daemon_status,
             daemon::daemon_disconnect,
             daemon::daemon_capabilities,
+            pools::backends_list,
+            pools::pools_list,
+            pools::pool_set_enablement,
+            pools::class_override_set,
+            pools::omlx_detect,
+            pools::omlx_open,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");

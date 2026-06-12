@@ -11,6 +11,7 @@
   --fg-muted: #5d6b76;
   --border: #dde3e8;
   --ok: #2e7d32;
+  --warn: #9a6700;
   --err: #b3261e;
 
   font-family:
@@ -40,4 +41,119 @@ body {
 
 #app {
   height: 100vh;
+}
+
+/* ---- Shared pane primitives (used by every pane component; pane
+   layout stays component-scoped). ---- */
+
+.pane h1 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+
+.pane h2 {
+  font-size: 15px;
+  margin: 26px 0 10px;
+}
+
+.btn {
+  padding: 6px 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btn.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+table.data {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 5px 14px 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+table.data th {
+  color: var(--fg-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+/* Status badges: the class name carries the append-only wire
+   discriminant; unknown discriminants fall back to the neutral base
+   (forward-compatible by construction). */
+.badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 10px;
+  font-size: 12px;
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.reachable,
+.badge.resident {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.unreachable {
+  background: rgba(179, 38, 30, 0.1);
+  color: var(--err);
+}
+
+.badge.evictable {
+  background: rgba(0, 123, 167, 0.1);
+  color: var(--brand);
+}
+
+.badge.paged_out {
+  background: var(--bg-sidebar);
+  color: var(--fg-muted);
+}
+
+.badge.not_served {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--fg-muted);
+}
+
+.error {
+  color: var(--err);
+  max-width: 640px;
 }

@@ -3833,8 +3833,11 @@ dependencies = [
 name = "proxenos-app"
 version = "0.7.0"
 dependencies = [
+ "prost",
  "proxenos-ipc",
+ "proxenos-pools",
  "proxenos-proto",
+ "proxenos-routing",
  "proxenos-store",
  "serde",
  "tauri",

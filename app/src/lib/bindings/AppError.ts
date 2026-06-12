@@ -4,7 +4,8 @@
  * A command failure crossing the webview boundary. `code` carries the
  * daemon's wire error code verbatim when the failure came from IPC
  * (the eight append-only strings), or one of the app-local codes
- * (`"disconnected"`, `"io"`) when it didn't reach the daemon.
+ * (`"disconnected"`, `"io"`, `"missing_capability"`) when it didn't
+ * reach the daemon.
  */
 export type AppError = { 
 /**

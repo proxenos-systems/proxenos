@@ -14,13 +14,14 @@
 use crate::types::{AppError, DaemonStatus, SessionCapability};
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc as proto;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use tokio::sync::Mutex;
 
 /// One open daemon session and the identity facts the status pane
 /// shows. Owned by [`DaemonState`]; dropped on disconnect (the daemon
 /// expires the session with the connection).
-struct DaemonSession {
+pub(crate) struct DaemonSession {
     conn: Connection,
     /// Monotonic per-connection request id (the frame protocol's
     /// correlation field).
@@ -30,12 +31,16 @@ struct DaemonSession {
     capabilities_issued: u32,
     socket_path: PathBuf,
     daemon_version: String,
+    /// Discovered session capability ids by grant kind (the
+    /// test-client's per-call discovery, cached for the session's
+    /// lifetime — session-bound caps live exactly as long as we do).
+    cap_cache: HashMap<String, String>,
 }
 
 /// Tauri-managed state: the (at most one) open daemon session.
 #[derive(Default)]
 pub struct DaemonState {
-    session: Mutex<Option<DaemonSession>>,
+    pub(crate) session: Mutex<Option<DaemonSession>>,
 }
 
 impl DaemonSession {
@@ -50,7 +55,7 @@ impl DaemonSession {
         }
     }
 
-    async fn round_trip(
+    pub(crate) async fn round_trip(
         &mut self,
         body: proto::client_frame::Body,
     ) -> Result<proto::server_frame::Body, AppError> {
@@ -77,6 +82,42 @@ impl DaemonSession {
             Some(body) => Ok(body),
             None => Err(AppError::local("io", "empty server frame")),
         }
+    }
+
+    /// The session's capability id for `grant_kind`, discovered via
+    /// `ListCapabilities` and cached. The daemon re-validates on every
+    /// use, so a stale cache entry (revoked mid-session) surfaces as
+    /// the operation's own wire error, never silent authority.
+    pub(crate) async fn session_cap(&mut self, grant_kind: &str) -> Result<String, AppError> {
+        if let Some(id) = self.cap_cache.get(grant_kind) {
+            return Ok(id.clone());
+        }
+        let resp = self
+            .round_trip(proto::client_frame::Body::ListCapabilities(
+                proto::ListCapabilitiesRequest {
+                    scope: "session".into(),
+                },
+            ))
+            .await?;
+        let proto::server_frame::Body::ListCapabilities(resp) = resp else {
+            return Err(AppError::local(
+                "io",
+                "unexpected response to ListCapabilities",
+            ));
+        };
+        let id = resp
+            .capabilities
+            .into_iter()
+            .find(|c| c.grant_kind == grant_kind && !c.revoked)
+            .map(|c| c.id)
+            .ok_or_else(|| {
+                AppError::local(
+                    "missing_capability",
+                    format!("session holds no {grant_kind} capability"),
+                )
+            })?;
+        self.cap_cache.insert(grant_kind.to_string(), id.clone());
+        Ok(id)
     }
 }
 
@@ -135,6 +176,7 @@ pub async fn daemon_connect(
         capabilities_issued: 0,
         socket_path,
         daemon_version: String::new(),
+        cap_cache: HashMap::new(),
     };
 
     let open = session

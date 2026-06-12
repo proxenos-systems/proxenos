@@ -11,8 +11,16 @@ import { invoke } from "@tauri-apps/api/core";
 import type { DaemonStatus } from "./bindings/DaemonStatus";
 import type { AppError } from "./bindings/AppError";
 import type { SessionCapability } from "./bindings/SessionCapability";
+import type { BackendView } from "./bindings/BackendView";
+import type { PoolView } from "./bindings/PoolView";
 
-export type { DaemonStatus, AppError, SessionCapability };
+export type {
+  DaemonStatus,
+  AppError,
+  SessionCapability,
+  BackendView,
+  PoolView,
+};
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
  * default per-OS state directory for socket discovery. */
@@ -36,6 +44,44 @@ export function daemonDisconnect(): Promise<DaemonStatus> {
  * open. */
 export function daemonCapabilities(): Promise<SessionCapability[]> {
   return invoke<SessionCapability[]>("daemon_capabilities");
+}
+
+/** Registered backends with their advisory liveness facts. */
+export function backendsList(): Promise<BackendView[]> {
+  return invoke<BackendView[]>("backends_list");
+}
+
+/** All pools, disabled included, with effective class joined in. */
+export function poolsList(): Promise<PoolView[]> {
+  return invoke<PoolView[]>("pools_list");
+}
+
+/** Enable or disable a pool (the operator axis). */
+export function poolSetEnablement(
+  poolId: string,
+  enabled: boolean,
+): Promise<void> {
+  return invoke<void>("pool_set_enablement", { poolId, enabled });
+}
+
+/** Set (one of "small"|"mid"|"large"|"frontier") or clear (null) a
+ * model's class override. Per-model: every pool serving the model is
+ * affected. */
+export function classOverrideSet(
+  modelVariantId: string,
+  klass: string | null,
+): Promise<void> {
+  return invoke<void>("class_override_set", { modelVariantId, class: klass });
+}
+
+/** Whether oMLX.app is installed (the tenet-1 deep-link affordance). */
+export function omlxDetect(): Promise<boolean> {
+  return invoke<boolean>("omlx_detect");
+}
+
+/** Open oMLX.app — "Manage in oMLX". */
+export function omlxOpen(): Promise<void> {
+  return invoke<void>("omlx_open");
 }
 
 /** Commands reject with the Rust `AppError` shape. */

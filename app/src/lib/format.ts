@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+// Presentation helpers: the wire carries append-only discriminant
+// strings and RFC 3339 timestamps; everything reader-facing maps here.
+
+/** Friendly label for a backend-kind discriminant. */
+export function backendKindLabel(kind: string): string {
+  switch (kind) {
+    case "mlx":
+      return "oMLX";
+    case "lemonade":
+      return "Lemonade";
+    case "vllm":
+      return "vLLM";
+    case "openai_compatible":
+      return "OpenAI-compatible";
+    case "anthropic":
+      return "Anthropic";
+    case "openai":
+      return "OpenAI";
+    case "google":
+      return "Google";
+    default:
+      return kind;
+  }
+}
+
+/** Relative time for an RFC 3339 timestamp ("3m ago"); "never" for
+ * null (the probe hasn't written yet). */
+export function relTime(ts: string | null): string {
+  if (!ts) return "never";
+  const then = Date.parse(ts);
+  if (Number.isNaN(then)) return ts;
+  const secs = Math.max(0, Math.round((Date.now() - then) / 1000));
+  if (secs < 60) return `${secs}s ago`;
+  const mins = Math.round(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+/** Context window in tokens -> compact label (131072 -> "128k"). */
+export function contextLabel(n: number | null): string {
+  if (n == null) return "—";
+  if (n >= 1024) return `${Math.round(n / 1024)}k`;
+  return String(n);
+}
+
+/** Throughput sample -> compact label. */
+export function throughputLabel(
+  t: { tok_per_s: number; measured_at_concurrency: number } | null,
+): string {
+  if (!t) return "—";
+  return `${t.tok_per_s.toFixed(1)} tok/s @${t.measured_at_concurrency}`;
+}

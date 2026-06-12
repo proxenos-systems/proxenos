@@ -72,10 +72,95 @@ pub struct SessionCapability {
     pub revoked: bool,
 }
 
+/// One registered backend instance, projected for the pools pane
+/// (v1.0/8.4). Enum-valued facts carry the canonical append-only
+/// discriminant strings (`proxenos_pools::types::*_str`); presentation
+/// labels are the frontend's concern.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct BackendView {
+    /// Backend instance id (UUID).
+    pub id: String,
+    /// Engine / provider discriminant (e.g. `"mlx"`, `"anthropic"`).
+    pub kind: String,
+    /// Paging-policy discriminant (e.g. `"demand_paged"`, `"hosted"`).
+    pub paging_policy: String,
+    /// Node-local endpoint URL.
+    pub endpoint_url: String,
+    /// Advisory reachability discriminant (`"reachable"` /
+    /// `"unreachable"`), written by the probe.
+    pub reachability: String,
+    /// Backend-reported version; `None` until a reachable probe.
+    pub backend_version: Option<String>,
+    /// RFC 3339 timestamp of the last probe; `None` = never probed.
+    pub last_probed_at: Option<String>,
+    /// Reconcile-time `model_variant_id` prefix filters.
+    pub model_filter: Vec<String>,
+}
+
+/// A measured throughput sample (see `ThroughputSample`).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct ThroughputView {
+    /// Tokens per second measured.
+    pub tok_per_s: f32,
+    /// Concurrency at measurement (`1` = idle calibration).
+    pub measured_at_concurrency: u32,
+}
+
+/// A pool's nonzero cost vector; omitted entirely when both prices are
+/// zero (local pools are ≈ free — showing `$0` would imply a measured
+/// price).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CostView {
+    /// Input price in USD per million tokens.
+    pub input_usd_per_mtok: f64,
+    /// Output price in USD per million tokens.
+    pub output_usd_per_mtok: f64,
+}
+
+/// One pool, projected for the pools pane (v1.0/8.4). The class is the
+/// *effective* class (override ▸ facts-thresholds ▸ unclassified, the
+/// 6.1 derivation) — `None` means unclassified, which the routing
+/// engine treats conservatively.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct PoolView {
+    /// Pool id (UUID).
+    pub id: String,
+    /// The backend instance serving this pool (join key into the
+    /// backends list).
+    pub backend_instance: String,
+    /// Backend-reported model identity.
+    pub model_variant_id: String,
+    /// Serving-config discriminator; `None` for the plain pool.
+    pub serving_variant: Option<String>,
+    /// Effective capability class discriminant (`"small"` …
+    /// `"frontier"`); `None` = unclassified.
+    pub class: Option<String>,
+    /// Whether `class` comes from an operator override (vs derived
+    /// from model facts).
+    pub class_overridden: bool,
+    /// Advisory residency discriminant (e.g. `"resident"`).
+    pub residency: String,
+    /// Last calibrated throughput; `None` = never calibrated.
+    pub effective_throughput: Option<ThroughputView>,
+    /// Operator enable/disable (the third orthogonal axis).
+    pub enabled: bool,
+    /// RFC 3339 timestamp of the last probe; `None` = never probed.
+    pub last_probed_at: Option<String>,
+    /// Context window in tokens; `None` = unknown.
+    pub context_window: Option<u32>,
+    /// Cost per million tokens; `None` when ≈ free (local).
+    pub cost: Option<CostView>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes
-/// (`"disconnected"`, `"io"`) when it didn't reach the daemon.
+/// (`"disconnected"`, `"io"`, `"missing_capability"`) when it didn't
+/// reach the daemon.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct AppError {

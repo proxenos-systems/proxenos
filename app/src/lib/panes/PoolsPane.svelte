@@ -1,0 +1,336 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Dustin Douglas
+
+     Pool/backend status (v1.0/8.4): the backends table with advisory
+     reachability, the sortable pools table (residency / class /
+     throughput / enablement — the three orthogonal axes visible, never
+     conflated), the per-model class-override editor, and the tenet-1
+     "Manage in oMLX" deep-link (engine-shaped intent links out; no
+     engine management here, ever). -->
+<script lang="ts">
+  import { connect, daemon } from "../daemon.svelte";
+  import {
+    backendKindLabel,
+    contextLabel,
+    relTime,
+    throughputLabel,
+  } from "../format";
+  import {
+    backendsList,
+    classOverrideSet,
+    describeError,
+    omlxDetect,
+    omlxOpen,
+    poolSetEnablement,
+    poolsList,
+    type BackendView,
+    type PoolView,
+  } from "../ipc";
+
+  let backends: BackendView[] = $state([]);
+  let pools: PoolView[] = $state([]);
+  let loading = $state(false);
+  let error: string | null = $state(null);
+  let omlxPresent = $state(false);
+  /** Pool id (or model id, for class edits) with an in-flight write. */
+  let rowBusy: string | null = $state(null);
+
+  const CLASSES = ["small", "mid", "large", "frontier"] as const;
+
+  type SortKey =
+    | "model"
+    | "backend"
+    | "class"
+    | "residency"
+    | "throughput"
+    | "context"
+    | "enabled"
+    | "probed";
+  let sortKey: SortKey = $state("model");
+  let sortAsc = $state(true);
+
+  const backendById = $derived(new Map(backends.map((b) => [b.id, b])));
+
+  const sortedPools = $derived.by(() => {
+    const dir = sortAsc ? 1 : -1;
+    const classRank = (c: string | null) =>
+      c === null ? -1 : CLASSES.indexOf(c as (typeof CLASSES)[number]);
+    const key = (p: PoolView): string | number => {
+      switch (sortKey) {
+        case "model":
+          return p.model_variant_id;
+        case "backend":
+          return backendKindLabel(backendById.get(p.backend_instance)?.kind ?? "");
+        case "class":
+          return classRank(p.class);
+        case "residency":
+          return p.residency;
+        case "throughput":
+          return p.effective_throughput?.tok_per_s ?? -1;
+        case "context":
+          return p.context_window ?? -1;
+        case "enabled":
+          return p.enabled ? 1 : 0;
+        case "probed":
+          return p.last_probed_at ?? "";
+      }
+    };
+    return [...pools].sort((a, b) => {
+      const ka = key(a);
+      const kb = key(b);
+      return ka < kb ? -dir : ka > kb ? dir : 0;
+    });
+  });
+
+  function sortBy(k: SortKey) {
+    if (sortKey === k) {
+      sortAsc = !sortAsc;
+    } else {
+      sortKey = k;
+      sortAsc = true;
+    }
+  }
+
+  async function load() {
+    loading = true;
+    error = null;
+    try {
+      [backends, pools] = await Promise.all([backendsList(), poolsList()]);
+    } catch (e) {
+      error = describeError(e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function setEnabled(p: PoolView, enabled: boolean) {
+    rowBusy = p.id;
+    error = null;
+    try {
+      await poolSetEnablement(p.id, enabled);
+      pools = await poolsList();
+    } catch (e) {
+      error = describeError(e);
+    } finally {
+      rowBusy = null;
+    }
+  }
+
+  async function setClass(p: PoolView, value: string) {
+    // Per-model, not per-pool: every pool serving the model reloads.
+    rowBusy = p.id;
+    error = null;
+    try {
+      await classOverrideSet(p.model_variant_id, value === "" ? null : value);
+      pools = await poolsList();
+    } catch (e) {
+      error = describeError(e);
+    } finally {
+      rowBusy = null;
+    }
+  }
+
+  // (Re)load whenever a session is (re)established; clear when it ends.
+  $effect(() => {
+    if (daemon.status.connected) {
+      void load();
+    } else {
+      backends = [];
+      pools = [];
+    }
+  });
+
+  $effect(() => {
+    void omlxDetect().then((v) => (omlxPresent = v));
+  });
+</script>
+
+<div class="pane-head">
+  <h1>Pools</h1>
+  {#if daemon.status.connected}
+    <div class="head-actions">
+      {#if omlxPresent}
+        <button
+          class="btn"
+          title="Engine management (models, quantization, pinning) lives in oMLX"
+          onclick={() => omlxOpen()}
+        >
+          Manage in oMLX ↗
+        </button>
+      {/if}
+      <button class="btn" disabled={loading} onclick={() => load()}>
+        Refresh
+      </button>
+    </div>
+  {/if}
+</div>
+
+{#if !daemon.status.connected}
+  <p class="muted">Not connected to the daemon.</p>
+  <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
+    Connect
+  </button>
+{:else}
+  {#if error}
+    <p class="error">{error}</p>
+  {/if}
+
+  <h2>Backends</h2>
+  {#if backends.length === 0}
+    <p class="muted">
+      No backends registered yet{loading ? "…" : "."}
+    </p>
+  {:else}
+    <table class="data">
+      <thead>
+        <tr>
+          <th>Backend</th>
+          <th>Endpoint</th>
+          <th>Reachability</th>
+          <th>Version</th>
+          <th>Paging</th>
+          <th>Probed</th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each backends as b (b.id)}
+          <tr>
+            <td>{backendKindLabel(b.kind)}</td>
+            <td class="mono">{b.endpoint_url}</td>
+            <td>
+              <span class="badge {b.reachability}">{b.reachability}</span>
+            </td>
+            <td>{b.backend_version ?? "—"}</td>
+            <td>{b.paging_policy}</td>
+            <td class="muted" title={b.last_probed_at}>
+              {relTime(b.last_probed_at)}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+
+  <h2>Pools {#if pools.length > 0}<span class="count">({pools.length})</span>{/if}</h2>
+  {#if pools.length === 0}
+    <p class="muted">
+      No pools discovered yet{loading
+        ? "…"
+        : " — the periodic probe writes them from reachable backends."}
+    </p>
+  {:else}
+    <table class="data pools">
+      <thead>
+        <tr>
+          <th><button class="sort" onclick={() => sortBy("model")}>Model</button></th>
+          <th><button class="sort" onclick={() => sortBy("backend")}>Backend</button></th>
+          <th><button class="sort" onclick={() => sortBy("class")}>Class</button></th>
+          <th><button class="sort" onclick={() => sortBy("residency")}>Residency</button></th>
+          <th><button class="sort" onclick={() => sortBy("throughput")}>Throughput</button></th>
+          <th><button class="sort" onclick={() => sortBy("context")}>Context</button></th>
+          <th>Cost/Mtok</th>
+          <th><button class="sort" onclick={() => sortBy("enabled")}>On</button></th>
+          <th><button class="sort" onclick={() => sortBy("probed")}>Probed</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each sortedPools as p (p.id)}
+          <tr class:disabled={!p.enabled}>
+            <td class="mono">
+              {p.model_variant_id}{#if p.serving_variant}<span class="muted">
+                  · {p.serving_variant}</span>{/if}
+            </td>
+            <td title={backendById.get(p.backend_instance)?.endpoint_url}>
+              {backendKindLabel(backendById.get(p.backend_instance)?.kind ?? "?")}
+            </td>
+            <td>
+              <select
+                class="class-select"
+                disabled={rowBusy !== null}
+                value={p.class_overridden ? p.class : ""}
+                title="Operator class override for this model; “auto” derives from model facts"
+                onchange={(e) => setClass(p, e.currentTarget.value)}
+              >
+                <option value="">
+                  auto{p.class && !p.class_overridden ? ` (${p.class})` : ""}
+                </option>
+                {#each CLASSES as c (c)}
+                  <option value={c}>{c}</option>
+                {/each}
+              </select>
+            </td>
+            <td><span class="badge {p.residency}">{p.residency}</span></td>
+            <td>{throughputLabel(p.effective_throughput)}</td>
+            <td>{contextLabel(p.context_window)}</td>
+            <td>
+              {#if p.cost}
+                <span
+                  title="input / output, USD per million tokens"
+                >${p.cost.input_usd_per_mtok} / ${p.cost.output_usd_per_mtok}</span>
+              {:else}
+                <span class="muted">—</span>
+              {/if}
+            </td>
+            <td>
+              <input
+                type="checkbox"
+                checked={p.enabled}
+                disabled={rowBusy !== null}
+                title="Routing enablement (a disabled pool is never routed to)"
+                onchange={(e) => setEnabled(p, e.currentTarget.checked)}
+              />
+            </td>
+            <td class="muted" title={p.last_probed_at}>
+              {relTime(p.last_probed_at)}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+{/if}
+
+<style>
+  .pane-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+
+  .pane-head h1 {
+    margin-right: auto;
+  }
+
+  .head-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .count {
+    color: var(--fg-muted);
+    font-weight: 400;
+    font-size: 13px;
+  }
+
+  th .sort {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+
+  th .sort:hover {
+    color: var(--brand);
+  }
+
+  .pools tr.disabled td {
+    opacity: 0.55;
+  }
+
+  .class-select {
+    font: inherit;
+    font-size: 13px;
+  }
+</style>
