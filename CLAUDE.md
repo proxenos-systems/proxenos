@@ -13,200 +13,99 @@ before making non-trivial changes.
 
 ## Status (snapshot — `git log --oneline` is authoritative)
 
-**Foundation phases 1–4 closed; the v1.0 product phases (`docs/prds/v1.0/`) are
-next.** Phase 1 (identity, sessions, daemon, hash-chained audit, IPC), Phase 2
-(capability system), Phase 3 (credential broker; macOS 3.1–3.10 + Linux/WSL
-validation 3.11–3.12), and Phase 4 (sandboxing substrate) all shipped. Phase 4:
-**4.1–4.5 + 4.7 + the ADR-0007 hardening + 4.8 + 4.9 (Linux + macOS-AVF live e2e) +
-the AVF virtio-fs/writable-scratch milestone + 4.10 (phase close)** — native-Linux
-(`libcontainer =0.6.0`, rootless-by-default per ADR-0008) and macOS AVF backends,
-composed behind `SandboxRegistry` on the kernel; per-sandbox control-channel-only
-listeners (no in-sandbox daemon session); host-facing sandbox-management IPC RPCs at
-tags 40–45; on AVF, spec mounts realize as virtio-fs shares + a guest tmpfs.
-**Remaining:** 4.6 (WASM backend, deferred to v1.x — now positioned as the sibling component-host primitive + `strategos` resident orchestrator; see `docs/future/0017`) and a pre-release degraded-host
-warn/ack + root-mode coverage pass (`docs/release-engineering-followups.md`).
+> Maintenance: one SHORT entry per phase (2–6 lines). Close-out detail belongs
+> in the phase summary / PRD as-built / subsystem deep-dive / commit bodies —
+> link, don't restate. When a phase closes, replace its in-progress entry with
+> a short closed one; never grow a paragraph back into this section.
 
-**v1.0 product work has begun:** `v1.0/phase-3` (network policy) is built through
-milestone 3.8 — egress proxy (`97c7dab`) + Linux backend wiring (`a85f924`) + macOS AVF
-backend (vsock **52001**). The **allow AND deny paths are proven on BOTH backends** (Linux:
-youki-0010 resolved — egress socket hard-linked into the per-sandbox control dir + netns
-`lo` up via a transient `CAP_NET_ADMIN` grant+drop; macOS/3.5: a second per-VM egress
-listener on vsock 52001 + an in-guest relay, with the cap-drop gated to the Linux path so
-the AVF guest root keeps its caps). **3.7 shipped** — a real `NetworkPolicy` capability is
-threaded through sandbox-create (`SandboxCreateRequest.network_policy_capability_id`, field 4)
-and gated: a create-time `requested ⊆ grant` attenuation check plus the proxy's per-connection
-re-check; the allow-path live E2E on both backends asserts `network.connection_allowed`
-(authorized by the issued cap) + a spliced tunnel. **3.6 reconciled** — the as-built empty-netns +
-HTTPS_PROXY-relay egress subsumes the planned DNS resolver (allow-listing is enforced at the
-proxy by hostname; no daemon-side resolver / nftables ship in v1.0; a DNS transparent proxy +
-`network.dns_query` are reserved for v1.x). **3.8 observability shipped** — the egress proxy
-now writes the `network_connections` table (INSERT at the allow/deny decision, UPDATE at close;
-fail-closed) and `list_recent_network_events` (tag 61, owner-scoped via a `sandboxes` JOIN, no
-cap gate) pages over it, plus the `proxenos-test-client network events` subcommand. **3.8
-real-internet validation shipped** — a `git clone` over verified HTTPS allow/deny E2E on BOTH
-backends (opt-in `PROXENOS_LIVE_INTERNET_TESTS`, layered on the youki/AVF skips) + the macOS AVF
-guest image gaining `ca-certificates`+`git` (the Linux base already shipped them), closing the
-3.7 `-k` gap; full Claude-Code-in-sandbox dogfooding deferred to v1.0/phase-4 (harness recipes
-+ a Node image layer + phase-2 inference — delivered there up to the in-sandbox plain-http
-inference hop, `docs/future/0016`). **3.9 reconciled** — the MITM deep-audit *engine*
-(a TLS-terminating proxy) is deferred to v1.x; the create-time **guardrail shipped** (a
-`SandboxCreate` whose policy sets `mitm_enabled=true` is refused at the gate, never silently
-downgraded to plaintext — `docs/future/0013`). **3.10 shipped** — the phase-3 docs pass +
-close-out (the `docs/architecture/network-policy.md` subsystem deep-dive + this doc/invariant
-reconciliation). The one item it left open — `get_network_policy_for_recipe` (tag 60), a
-**v1.0/phase-4** deliverable by nature (it needs the recipe registry) — **resolved at v1.0/4.5**
-(the handler now returns a recipe's declared `NetworkPolicy`, `RecipeManage`-gated like its
-`GetRecipe` sibling), so **v1.0/phase-3 is now fully closed (3.1–3.10) and the workspace is
-stamped `0.3.0`** — the early-shipped network-policy reconcile the versioning convention
-anticipated.
+**Closed: foundation phases 1–4** — identity/sessions/daemon/hash-chained
+audit/IPC; the capability system; the credential broker (macOS + Linux/WSL
+validation); the sandboxing substrate (native-Linux `libcontainer =0.6.0`
+rootless-by-default per ADR-0008 + macOS AVF, composed behind
+`SandboxRegistry`; per-sandbox control-channel-only listeners; sandbox IPC tags
+40–45; AVF spec mounts as virtio-fs + guest tmpfs). Deferred from foundation:
+4.6 WASM backend (v1.x — the component-host primitive + `strategos`,
+`docs/future/0017`) and the pre-release degraded-host warn/ack + root-mode
+pass (`docs/release-engineering-followups.md`). Detail:
+`docs/foundation/phase-N-summary.md`.
 
-**`v1.0/phase-1` (pool registry) closed (1.1–1.7, version `0.1.0`)** — the `proxenos-pools` crate
-+ `0004` migration, `SqlitePoolRegistry` (read/write/management surfaces), the `PoolManage`
-capability (grant tag 23, owner-seeded), the ten `PoolManage`-gated IPC RPCs (tags 70–79) with
-daemon-stamped node identity, and the `proxenos-test-client` `backend`/`pool` subcommands. The
-durable contract the inference pipeline routes over (phase-2 probes populate it; phase-6 routes;
-phase-5 prices hosted pools); subsystem deep-dive in `docs/architecture/pool-registry.md`. The
-other v1.0 phases are PRD-staged in `docs/prds/v1.0/`.
+**Closed v1.0 phases** (each: PRD in `docs/prds/v1.0/`, subsystem deep-dive
+under `docs/architecture/`, close detail in commit bodies):
 
-**`v1.0/phase-2` (oMLX backend adapter) closed (2.1–2.5, version `0.2.0`)** — the
-`proxenos-backends` crate: a `BackendAdapter` trait + `MlxAdapter` that probes a registered oMLX
-backend (`/health` liveness, `/openapi.json` → `.info.version`, `/v1/models/status` per-model
-load state) and maps it onto the phase-1 registry — backend reachability/version/ceiling, one
-pool per generative model with residency + facts. `reconcile_pools` (a pure fn over a registry
-handle + an adapter slice, so the `wiremock` E2E drives it directly) is the daemon's **first
-periodic background task** (`PROXENOS_POOL_PROBE_INTERVAL`, default 30s; the `tokio::interval`'s
-immediate first tick doubles as the startup probe), failure-isolated per backend. The first
-*producer* of pool-registry data (phase-1 defined the contract, phase-6 will route over it). The
-2.2 write-surface extension (`record_backend_probe` replacing `set_backend_reachability`;
-`last_probed_at` stamping) was the only touch to closed phase-1 code — blob-only, no migration,
-no IPC tag. Five load-bearing invariants (never-fault-in-to-measure; the adapter is the only
-component that talks to a backend; generative-only `{llm,vlm}` allow-list pools; down-backend
-no-churn; registry-stamped `last_probed_at`). Subsystem deep-dive: `docs/architecture/backends.md`
-(generalized from `omlx-adapter.md` at v1.0/5.5 — the trait, all three adapters, the resolver).
+- **1 — pool registry** (`0.1.0`): `proxenos-pools` + migration `0004`,
+  `SqlitePoolRegistry`, the `PoolManage` capability (grant tag 23,
+  owner-seeded), IPC tags 70–79 with daemon-stamped node identity. The durable
+  contract the inference pipeline routes over. Deep-dive: `pool-registry.md`.
+- **2 — oMLX adapter** (`0.2.0`): `proxenos-backends` — the `BackendAdapter`
+  trait + `MlxAdapter`; `reconcile_pools` as the daemon's first periodic task
+  (`PROXENOS_POOL_PROBE_INTERVAL`, default 30s; the immediate first tick is the
+  startup probe), failure-isolated per backend. Deep-dive: `backends.md`.
+- **3 — network policy** (`0.3.0`, stamped at v1.0/4.5 when tag-60 resolved —
+  the early-shipped phase the versioning convention anticipated): the egress
+  CONNECT proxy on BOTH backends (Linux UDS / AVF vsock 52001), the
+  `NetworkPolicy` capability threaded through sandbox-create (3.7), the
+  `network_connections` table + tag 61 + `network events` CLI (3.8) and the
+  real-internet `git clone` allow/deny E2E, MITM refused at create (v1.x,
+  `future/0013`), DNS allow-listing enforced at the proxy by hostname (no
+  resolver/nftables in v1.0). Deep-dive: `network-policy.md`.
+- **4 — harness recipes** (`0.4.0`): `proxenos-recipes` + migration `0005`,
+  `RecipeManage` (grant tag 24), IPC 80–84 + the tag-60 closure,
+  `recipe_launch` with capability pre-issuance over the shared create core,
+  the seeded Claude Code recipe + Node 24 in both guest images (artifact 68 MB).
+  Live-proven on BOTH backends; in-sandbox plain-http inference was the
+  documented limitation (`future/0016` — resolved-for-brokered at phase 7).
+  Deep-dive: `harness-recipes.md`.
+- **5 — hosted adapters** (`0.5.0`): `AnthropicAdapter` +
+  `OpenAiCompatibleAdapter` (OpenRouter) on the phase-2 trait; the
+  daemon-internal credential resolver (`credential.resolved`, kind 40); the
+  `sk-ant-oat*` enroll/rotate refusal; recipe credential-handle wiring with
+  the env-slot precedence (v1.0/5.4); the recipe arc — `claude-code-local`
+  (seed), `claude-code-api` (registered programmatically via
+  `claude_code_variant`), and the `claude-code-subscription` mount-pattern
+  runbook (interactive-only / never-strategos, normative). The flagship live
+  e2e (real `claude -p` against api.anthropic.com through the CONNECT egress)
+  recorded 2026-06-11 on BOTH backends. Deep-dive: `backends.md`; runbooks in
+  `harness-recipes.md`.
+- **6 — routing engine** (`0.6.0`): `proxenos-routing` — the pure `decide()`
+  engine (hard filters → six-factor scorer → ranked chain + explanations or
+  `NoEligiblePool` near-misses), four preset weight tables behind `RouteScorer`
+  (the `future/0017` seam; the hosted gate is structural, not a preset), the
+  operator-editable route-alias table (migration `0006`, seeded
+  `proxenos/{small,mid,large,frontier}`), `RouterState`, IPC 85–90 + the 6.4
+  bench trigger (`calibrate_pool` tag 86 — throughput's only writer; the one
+  dispatch-reachable `resolve_for_daemon` caller). Audit kinds
+  `route.{decided,alias_set,alias_removed}`. Deep-dive: `routing.md`; the
+  long-RPC async-status pattern is `future/0018`.
+- **7 — unified inference endpoint** (`0.7.0`): `proxenos-endpoint` (axum, the
+  one new dep) — both API flavors + `/v1/models` on the opt-in loopback-only
+  host listener AND the per-sandbox inference channel
+  (`Mount::InferenceSocket`, proto tag 4; Linux `inference.sock` / AVF vsock
+  52002; injected iff the recipe targets `proxenos://broker`). Dispatch:
+  flavor hard-filter → alias routing → the model rewrite as the ONLY body
+  mutation → bind-time credential attach (consumer `endpoint_dispatch`) →
+  before-first-byte-only failover → SSE pass-through with balanced
+  `RouterState` counters; `route.decided` per request with structural
+  attribution. Decision 7 as-built: the seed targets `proxenos/default` →
+  `AliasTarget::Any` (a policy target, no class floor), so the seeded
+  `claude-code` recipe works out-of-box. The brokered flagship recorded
+  2026-06-12 on BOTH backends; the phase's egress-proxy diff is empty.
+  Deep-dive: `endpoint.md`.
 
-**`v1.0/phase-4` (harness recipes) closed (4.1–4.7, version `0.4.0`)** — the `proxenos-recipes`
-crate: `HarnessRecipe` (the declarative harness-launch spec: mounts, env, network policy,
-endpoint config, lifetime) + migration `0005` + `RecipeStore`/`RecipeRegistry`, the
-`RecipeManage` capability (grant tag 24, owner-seeded), recipe IPC at tags 80–84 (+ the tag-60
-closure that stamped `0.3.0`), and `recipe_launch` — `resolve_launch` (the pure half; injects
-the `DaemonSocket` control mount — platform plumbing, never recipe content) + **capability
-pre-issuance** (the launch mints and returns the lifecycle/exec/network caps from the recipe's
-declared grants; the caller cannot widen them) over the create core shared with sandbox-create.
-The seeded Claude Code default recipe (stable id; `npm install -g @anthropic-ai/claude-code`
-setup; `HOME`/`TMPDIR=/work`; `base_url` WITHOUT `/v1` — see the suffix convention in the
-deep-dive) and Node 24 LTS in both guest images via a digest-pinned donor stage (Linux artifact
-68 MB, well under the 200 MB ceiling — `future/0015` §1 stays deferred). **Live-proven on BOTH
-backends** (AVF 3/3 + youki 2/2, incl. the real npm install through the egress proxy and
-in-guest `claude --version` = 2.1.170 on each); the 4.7 validation: **host-level claude → oMLX
-works, validated live**; in-sandbox plain-http inference is a documented v1.0 limitation
-(`docs/future/0016` — phase-7's brokered endpoint is the designed resolution). Audit kinds
-`recipe.{registered,removed,launched}` (36 → 39). Subsystem deep-dive:
-`docs/architecture/harness-recipes.md`.
-
-**`v1.0/phase-7` (unified inference endpoint) closed (7.1–7.5, version `0.7.0`)** — the
-`proxenos-endpoint` crate (axum, the one new dep): both API flavors + `/v1/models` over
-an opt-in loopback-only host listener AND the **per-sandbox inference channel**
-(`Mount::InferenceSocket`, proto tag 4, injected iff the recipe targets
-`proxenos://broker`: Linux `inference.sock` in the control dir; AVF the third per-VM
-vsock port **52002**, no handshake — the listener is the attribution; in-guest the
-agent's loopback pump at `127.0.0.1:52002`). Dispatch: flavor hard-filter → alias
-routing → the model rewrite as the ONLY body mutation (headers verbatim minus the
-ingress auth strip) → bind-time credential attach (consumer `endpoint_dispatch`) →
-before-first-byte-only failover → SSE byte pass-through with balanced `RouterState`
-counters (finally fed); `route.decided` per request with structural attribution.
-**Decision 7 amended as-built:** the seed targets **`proxenos/default`** →
-`AliasTarget::Any` (no class floor — a policy target; floors/gate/scorer untouched), so
-the seeded **`claude-code`** recipe works out-of-box with zero operator action.
-**The flagship (acceptance #8, no fallback) closed on BOTH backends, recorded
-2026-06-12** (AVF: flagship + the hosted-bound variant, claude replied through the
-channel to local oMLX with the pool left unclassified; youki: against oMLX over LAN,
-zero Linux-side live-found bugs). Four AVF-live-found bugs fixed + pinned (`ce4a492`);
-`future/0016` resolved-for-brokered; **the egress-proxy diff across the phase is
-empty**. Deep-dive: `docs/architecture/endpoint.md`.
+**Open: v1.0/phase-8 — control-plane app + distribution** (PRD + locked design
+notes in `docs/prds/v1.0/phase-8-*.md`; branch `v1.0-phase-8-control-plane`).
+**8.1 (PTY attach) shipped + AVF-live-proven 2026-06-12**: control-frame PTY
+set 13–16, agent openpty with registration synchronous to the exec request
+(type-ahead-safe — the live-found fix), `attach_in` + the tag-91 mode-switch
+RPC + inline relay, `proxenos-test-client sandbox attach`, live twins. Open on
+8.1: the youki live twin run + the Linux base-image SHA recapture (devbox
+session). Reattach-after-disconnect deferred (`future/0019`). Next: 8.2 (async
+jobs), 8.3 (app scaffold).
 
 Registered audit kinds total **43**; workspace version **0.7.0**.
 
-**`v1.0/phase-5` (hosted adapters) closed (5.1–5.5, version `0.5.0`)** —
-5.1 (groundwork: `PagingPolicy::Hosted`, `BackendConfig.credential`/`model_filter`), 5.2
-(the daemon-internal credential resolver: `Broker::resolve_for_daemon` + `CredentialResolver`
-resolve-and-cache, `credential.resolved` kind 40, the `sk-ant-oat*` enroll/rotate refusal,
-`--credential` flag), 5.3 (the two hosted adapters), 5.4 (recipe credential-handle wiring),
-and 5.5 (recipes/live validation/close) — the flagship live e2e is proven on BOTH backends
-(AVF + youki runs recorded below).
-**5.3:** `AnthropicAdapter` (paginated `/v1/models`, `x-api-key`+`anthropic-version`) +
-`OpenAiCompatibleAdapter` (OpenRouter first instance: `/models`, `Bearer`, opportunistic
-`context_length`/`pricing`→cost-vector/`modality` enrichment) on the phase-2 `BackendAdapter`
-trait; the probe gained `Option<&Secret>`; `DiscoveredPool` gained a `cost_vector`;
-`AdapterError::Unauthorized` (401). The reconcile resolves the backend's credential through the
-5.2 resolver, applies `model_filter` (prefix, before upsert; adapter stays filter-unaware), and
-runs the 401 → invalidate → re-resolve → retry-once orchestration (credential failure IS probe
-failure: `Unreachable` + fresh stamp, never an abort). **Grounding-forced revision (approved):**
-the live `/v1/models` returns per-model `max_input_tokens` + a `capabilities` tree (the design
-notes assumed neither), so `AnthropicAdapter` populates `context_window` from `max_input_tokens`
-and Vision from `capabilities.image_input.supported`. No proto/wire/audit-kind change (kinds stay
-40). Live-captured fixtures committed under `tests/fixtures/{anthropic,openrouter}-2026-06-10/`.
-**5.4:** the phase-4 `RecipeError::Unsupported` credential rejection is gone — `recipe_launch`
-issues a session-bound credential handle per `CredentialHandleRef` (mints a minimal `CredentialUse`
-cap → checks it → `issue_handle`, mirroring the `NetworkPolicy` pre-issuance) and appends the
-`EnvValue::Credential` spec entry; the supervisor's foundation-4.9 spawn-time injection does the
-rest (zero new injection code). **Env precedence per name** (the flavor's api-key var is the
-*credential slot*): `credential_handles` replaces the keyless placeholder (and any colliding
-`extra_env`) as its sole source; `*_BASE_URL`/`*_MODEL` stay endpoint-controlled (a credential
-targeting them is a launch error); duplicate credential `env_name`s are a launch error; `extra_env`
-never carries a key past the placeholder (real keys go through the broker — a `recipe get` dump
-never holds plaintext). `RecipeLaunchError::Credential` names the enroll step. The in-guest
-exact-value env assertion rides the 5.5 `claude-code-api` live run.
-**5.5:** the recipe arc (design-notes decision 3) — the seed renamed **`claude-code-local`**
-(seed-name only; same stable id, no migration), **`claude-code-api`** documented + registered
-programmatically (NOT seeded: a UUID `CredentialHandleRef` can't live in a seed row;
-`claude_code_variant` builds it — base-url override derives the matching egress destination,
-`--credential` fills the flavor's API-key slot — and `recipe register` gained
-`--base-url`/`--model`/`--credential`), and the **`claude-code-subscription`** mount-pattern
-runbook (config-dir mount + OAuth hosts allow-listed, NO `credential_handles`; date-stamped
-policy basis; **interactive-only / never-strategos stated as normative**) — runbooks in
-`docs/architecture/harness-recipes.md`. The **flagship live e2e**
-(`drive_live_claude_code_api_flagship`, both-backend wrappers; gated
-`PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`, `claude-haiku-4-5`-pinned):
-enroll a real key → register `claude-code-api` → AVF launch (real npm install through the
-CONNECT egress) → the 5.4 in-guest exact-value `$ANTHROPIC_API_KEY` sha256 assertion → a real
-`claude -p` round-trip against `api.anthropic.com` through the CONNECT egress (the first
-fully-working in-sandbox harness; `future/0016` doesn't apply to a real-https endpoint) →
-sandbox-attributed `handle.used` + `recipe.launched` + chain verify. **AVF run recorded
-2026-06-11 UTC (22.2s wall): npm install OK through the egress, in-guest exact-value key,
-claude replied `proxenos` via an allowed CONNECT to `api.anthropic.com:443`. Youki (x86_64)
-run recorded 2026-06-11 UTC (~13s wall; suite 3/3 in 29.76s incl. the `claude-code-local`
-rename re-verifications): the same three assertion lines, claude replied `proxenos`.** Docs: `omlx-adapter.md`
-generalized → **`docs/architecture/backends.md`** (chosen over a sibling `hosted-adapters.md`
-— the three adapters share the trait/reconcile/invariant text); invariants updated (hosted
-semantics, `model_filter`, credential-failure-is-probe-failure, the 5.4 slot precedence, the
-subscription rule).
-
-**`v1.0/phase-6` (routing engine) closed (6.1–6.5, version `0.6.0`)** — the
-`proxenos-routing` crate: the pure `decide()` engine (resolve target → hard
-filters → six-factor scorer → ranked chain + per-candidate explanations, or
-`NoEligiblePool` near-misses), the four documented preset weight tables behind the
-`RouteScorer` trait (the `future/0017` seam; `HostedOnlyWhenFlagged` **retired** —
-the hosted gate is structural/fail-closed, not a preset), the operator-editable
-**route-alias** table (migration `0006`, seeded `proxenos/{small,mid,large,frontier}`,
-deterministic alias ▸ exact-model ▸ not-found resolution with documented shadowing),
-and `RouterState` (per-backend in-flight headroom, phase-7-fed). 6.1 types/derivation/
-storage; 6.2 the engine (the scenario table is the phase's center of mass; the sixth
-`capability` factor added here for `PreferLargestModel`); 6.3 kernel + IPC tags 85,
-87–90 + the test-client; **6.4 the bench trigger** — `BackendAdapter::trigger_bench`
-(throughput's only writer; the periodic probe still never benches), `MlxAdapter`
-against oMLX's `/admin/api/bench/*` (grounded live: `start` → poll `/results` →
-`gen_tps`), tag 86 `calibrate_pool` (`gate_pool_manage`), hosted → typed
-`Unsupported`; the calibrate handler is the **one dispatch-reachable
-`resolve_for_daemon` caller** (a narrowing — backend's own bind-time credential,
-`PoolManage`-gated, plaintext never returned; honest `pool_calibrate` consumer); 6.5
-docs + close. Audit kinds `route.{decided,alias_set,alias_removed}` (40 → 43, the
-scorer set `default_v1` append-only). No new audit kind in 6.4 (advisory throughput
-write). Subsystem deep-dive: `docs/architecture/routing.md`. The long-RPC async-status
-pattern (`calibrate_pool` + `recipe_launch`) is recorded as `docs/future/0018`.
-
-Per-milestone detail lives in `docs/foundation/phase-N-summary.md` and the commit
-bodies (`git show <sha>` is verbose by design — what changed, tests added, deps,
-and PRD deviations with rationale); this snapshot stays high-level on purpose.
+Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
+as-builts, and the commit bodies (`git show <sha>` is verbose by design); this
+snapshot stays short on purpose.
 
 ## Release-engineering follow-ups (pre-1.0)
 
