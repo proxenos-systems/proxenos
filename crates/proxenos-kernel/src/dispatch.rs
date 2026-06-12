@@ -384,6 +384,23 @@ async fn run_dispatch(
             Some(proto::client_frame::Body::SandboxExec(req)) => {
                 handle_sandbox_exec(kernel, conn, request_id, user.id, session_id, req).await?;
             }
+            Some(proto::client_frame::Body::SandboxAttach(req)) => {
+                // v1.0/8.1 — the one mode-switching RPC: on success the
+                // relay has consumed the connection (it spoke
+                // Attach*Frames after the OK and ends with close), so
+                // exit the dispatch loop and let the normal session
+                // teardown run. On any refusal the handler already
+                // answered an Error frame and the connection stays in
+                // RPC mode.
+                if handle_sandbox_attach(
+                    kernel, conn, request_id, user.id, session_id, shutdown, req,
+                )
+                .await?
+                {
+                    *close_reason = "attach_closed";
+                    return Ok(());
+                }
+            }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
                 conn.send(&proto::ServerFrame {
@@ -2381,6 +2398,209 @@ async fn handle_sandbox_exec(
         Err(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
     }
     Ok(())
+}
+
+/// `SandboxAttach` (tag 91, v1.0/8.1): start an interactive PTY exec
+/// and mode-switch this connection into its duplex relay.
+///
+/// The gate chain is [`handle_sandbox_exec`]'s verbatim — registry
+/// guard, sandbox-id parse, owner-opacity load, a `SandboxExec`
+/// capability whose name patterns cover the target — so attach grants
+/// exactly the authority exec already grants; the mode-switched
+/// connection downstream adds none (the client can express only
+/// terminal bytes + resizes, and never names an exec). On success the
+/// OK response is sent and the connection becomes the PTY relay until
+/// the session ends; returns `Ok(true)` iff that switch happened (the
+/// caller must then exit the dispatch loop). Every refusal answers an
+/// Error frame BEFORE any switch and returns `Ok(false)` with the
+/// connection still in RPC mode.
+#[allow(clippy::too_many_arguments)] // the dispatch-handler signature family + shutdown
+async fn handle_sandbox_attach(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    shutdown: &CancellationToken,
+    req: proto::SandboxAttachRequest,
+) -> Result<bool, KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "sandbox_id is not a UUID",
+        )
+        .await?;
+        return Ok(false);
+    };
+    if req.argv.is_empty() {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "argv must not be empty",
+        )
+        .await?;
+        return Ok(false);
+    }
+    let Some(sandbox) = load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id).await?
+    else {
+        return Ok(false);
+    };
+    let required = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![sandbox.name.clone()],
+    };
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.exec_capability_id,
+        &required,
+        "sandbox_attach",
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+
+    // Literal env only (KEY=VALUE, split on the first '='); entries
+    // without '=' are dropped. Credentials never ride this surface.
+    let env: Vec<(String, String)> = req
+        .env
+        .iter()
+        .filter_map(|s| {
+            s.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .collect();
+    let command = proxenos_sandbox::AttachCommand {
+        argv: req.argv,
+        env,
+        cwd: if req.working_dir.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(req.working_dir))
+        },
+        rows: req.rows,
+        cols: req.cols,
+        term: req.term,
+    };
+    let session = match registry.attach_in(pass, sandbox_id, command).await {
+        Ok(s) => s,
+        Err(e) => {
+            map_sandbox_error_to_wire(conn, request_id, e).await?;
+            return Ok(false);
+        }
+    };
+
+    // The mode switch: after this frame, the connection carries
+    // AttachClientFrame / AttachServerFrame until close.
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SandboxAttach(
+            proto::SandboxAttachResponse {},
+        )),
+    })
+    .await?;
+
+    run_attach_relay(conn, session, shutdown).await;
+    Ok(true)
+}
+
+/// One step of the post-switch relay select. Pulled into a value so
+/// the `select!` arms only *construct* (no conflicting `conn` /
+/// `session` borrows in the bodies); the match below acts.
+enum AttachRelayStep {
+    Shutdown,
+    Event(Option<proxenos_sandbox::AttachEvent>),
+    Inbound(Result<Option<proto::AttachClientFrame>, IpcError>),
+}
+
+/// The post-switch duplex relay: session events → `AttachServerFrame`s
+/// (output, then the final exit), client frames → the attach session
+/// (stdin bytes, resizes). Ends when the child exits (exit frame sent,
+/// connection closes after return), the client disconnects (PTY hangup
+/// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
+/// dies (event stream ends), or the daemon shuts down.
+async fn run_attach_relay(
+    conn: &mut Connection,
+    mut session: proxenos_sandbox::AttachSession,
+    shutdown: &CancellationToken,
+) {
+    loop {
+        let step = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => AttachRelayStep::Shutdown,
+            event = session.next_event() => AttachRelayStep::Event(event),
+            inbound = conn.recv::<proto::AttachClientFrame>() => AttachRelayStep::Inbound(inbound),
+        };
+        match step {
+            AttachRelayStep::Shutdown => {
+                session.close().await;
+                return;
+            }
+            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Output(chunk))) => {
+                let frame = proto::AttachServerFrame {
+                    body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
+                };
+                if conn.send(&frame).await.is_err() {
+                    session.close().await;
+                    return;
+                }
+            }
+            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Exit {
+                exit_code,
+                signal,
+            })) => {
+                let frame = proto::AttachServerFrame {
+                    body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
+                        exit_code,
+                        signal,
+                    })),
+                };
+                let _ = conn.send(&frame).await;
+                return;
+            }
+            // The control channel died (sandbox teardown): nothing
+            // more can arrive; the connection closing on return is
+            // the client's signal.
+            AttachRelayStep::Event(None) => return,
+            AttachRelayStep::Inbound(Ok(Some(frame))) => {
+                let forwarded = match frame.body {
+                    Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
+                        session.send_stdin(chunk).await
+                    }
+                    Some(proto::attach_client_frame::Body::Resize(r)) => {
+                        session.resize(r.rows, r.cols).await
+                    }
+                    None => Ok(()),
+                };
+                // A dead control channel: the exit/None event will end
+                // the relay, but don't keep accepting input meanwhile.
+                if forwarded.is_err() {
+                    return;
+                }
+            }
+            // Client gone (clean EOF or error): hang the PTY up.
+            AttachRelayStep::Inbound(Ok(None) | Err(_)) => {
+                session.close().await;
+                return;
+            }
+        }
+    }
 }
 
 /// Map a [`SandboxError`] onto one of the eight append-only wire

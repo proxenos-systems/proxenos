@@ -736,6 +736,13 @@ async fn sandbox_dispatch(
             let command_payload = build_exec_command_payload(argv.clone(), *wall_time_ms);
             sandbox_exec(conn, sandbox_id, command_payload, exec_cap).await
         }
+        cli::SandboxCommand::Attach {
+            sandbox_id,
+            exec_cap,
+            argv,
+            env,
+            cwd,
+        } => sandbox_attach(conn, sandbox_id, exec_cap, argv.clone(), env.clone(), cwd).await,
         cli::SandboxCommand::Signal {
             sandbox_id,
             signal,
@@ -865,6 +872,183 @@ async fn sandbox_exec(
         }
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to SandboxExec: {other:?}")),
+    }
+}
+
+/// Restores the saved termios on every exit path (incl. panics in
+/// this thread's unwind) so an attach never leaves the operator's
+/// terminal raw.
+struct RawModeGuard {
+    saved: rustix::termios::Termios,
+}
+
+impl RawModeGuard {
+    fn enable() -> anyhow::Result<Self> {
+        use std::os::fd::AsFd;
+        let stdin = std::io::stdin();
+        let saved = rustix::termios::tcgetattr(stdin.as_fd()).context("tcgetattr")?;
+        let mut raw = saved.clone();
+        raw.make_raw();
+        rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &raw)
+            .context("tcsetattr raw")?;
+        Ok(Self { saved })
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        use std::os::fd::AsFd;
+        let _ = rustix::termios::tcsetattr(
+            std::io::stdin().as_fd(),
+            rustix::termios::OptionalActions::Now,
+            &self.saved,
+        );
+    }
+}
+
+/// `sandbox attach` (v1.0/8.1): send the tag-91 request, then — after
+/// the OK mode-switches the connection — relay the local terminal
+/// against the in-sandbox PTY until the child exits. Raw mode applies
+/// only when stdin is a tty (scripted/piped use skips it and sends
+/// 0x0 geometry); Ctrl-C is byte 0x03 to the guest line discipline.
+async fn sandbox_attach(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    exec_capability_id: &str,
+    argv: Vec<String>,
+    env: Vec<String>,
+    cwd: &str,
+) -> anyhow::Result<Value> {
+    use std::io::Write as _;
+    use std::os::fd::AsFd;
+
+    let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
+    let (rows, cols) = if stdin_is_tty {
+        match rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
+            Ok(ws) => (u32::from(ws.ws_row), u32::from(ws.ws_col)),
+            Err(_) => (0, 0),
+        }
+    } else {
+        (0, 0)
+    };
+    let term = std::env::var("TERM").unwrap_or_default();
+
+    let frame = proto::ClientFrame {
+        request_id: 91,
+        body: Some(proto::client_frame::Body::SandboxAttach(
+            proto::SandboxAttachRequest {
+                sandbox_id: sandbox_id.to_string(),
+                exec_capability_id: exec_capability_id.to_string(),
+                argv,
+                env,
+                working_dir: cwd.to_string(),
+                rows,
+                cols,
+                term,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxAttach")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxAttach").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxAttach(_)) => {}
+        Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
+        other => return Err(anyhow!("unexpected response to SandboxAttach: {other:?}")),
+    }
+
+    // Mode switch done: from here the connection carries
+    // AttachClientFrame / AttachServerFrame. Go raw, pump stdin on a
+    // blocking thread, translate SIGWINCH into resize frames.
+    let raw = if stdin_is_tty {
+        Some(RawModeGuard::enable()?)
+    } else {
+        None
+    };
+
+    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut stdin = std::io::stdin();
+        let mut buf = [0u8; 4096];
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => {
+                    if stdin_tx.blocking_send(buf[..n].to_vec()).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())
+        .context("install SIGWINCH handler")?;
+
+    // `stdin_rx` becomes None after local-EOF so the select stops
+    // polling a closed receiver (output keeps relaying — a piped
+    // driver may close stdin and still want the child's last words).
+    let mut stdin_rx = Some(stdin_rx);
+    enum Step {
+        Stdin(Option<Vec<u8>>),
+        Winch,
+        Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
+    }
+    let exit = loop {
+        let step = tokio::select! {
+            inbound = conn.recv::<proto::AttachServerFrame>() => Step::Inbound(inbound),
+            chunk = async {
+                match stdin_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => Step::Stdin(chunk),
+            _ = winch.recv() => Step::Winch,
+        };
+        match step {
+            Step::Inbound(Ok(Some(frame))) => match frame.body {
+                Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                    let mut out = std::io::stdout().lock();
+                    out.write_all(&chunk).context("write stdout")?;
+                    out.flush().context("flush stdout")?;
+                }
+                Some(proto::attach_server_frame::Body::Exit(e)) => break Some(e),
+                None => {}
+            },
+            // Daemon closed without an exit frame (sandbox teardown /
+            // daemon shutdown): treat as detached.
+            Step::Inbound(Ok(None) | Err(_)) => break None,
+            Step::Stdin(Some(chunk)) => {
+                let frame = proto::AttachClientFrame {
+                    body: Some(proto::attach_client_frame::Body::StdinChunk(chunk)),
+                };
+                if conn.send(&frame).await.is_err() {
+                    break None;
+                }
+            }
+            Step::Stdin(None) => stdin_rx = None,
+            Step::Winch => {
+                if let Ok(ws) = rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::Resize(
+                            proto::AttachResize {
+                                rows: u32::from(ws.ws_row),
+                                cols: u32::from(ws.ws_col),
+                            },
+                        )),
+                    };
+                    if conn.send(&frame).await.is_err() {
+                        break None;
+                    }
+                }
+            }
+        }
+    };
+
+    // Restore the terminal BEFORE the summary prints.
+    drop(raw);
+    match exit {
+        Some(e) => Ok(json!({ "exit_code": e.exit_code, "signal": e.signal })),
+        None => Ok(json!({ "detached": true })),
     }
 }
 

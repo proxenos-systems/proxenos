@@ -300,6 +300,59 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
         let err = sandbox_destroy_expect_error(&mut conn, 11, &ghost, &lifecycle_cap).await?;
         assert_eq!(err.code, "not_found", "destroy unknown id; got {err:?}");
 
+        // ---- attach (tag 91, v1.0/8.1) refusal arms --------------------
+        // The gate chain mirrors exec verbatim; the load-bearing extra
+        // property is that EVERY refusal answers an Error frame BEFORE
+        // any mode switch — proven by the Ping at the end still working.
+        let err = sandbox_attach_expect_error(&mut conn, 90, "not-a-uuid", &["/bin/sh"], &exec_cap)
+            .await?;
+        assert_eq!(
+            err.code, "bad_request",
+            "attach with a non-UUID sandbox id; got {err:?}"
+        );
+        let err =
+            sandbox_attach_expect_error(&mut conn, 91, &ghost, &["/bin/sh"], &exec_cap).await?;
+        assert_eq!(
+            err.code, "not_found",
+            "attach unknown sandbox id; got {err:?}"
+        );
+        let err = sandbox_attach_expect_error(
+            &mut conn,
+            92,
+            &sandbox_a,
+            &["/bin/sh"],
+            &system_metadata_cap,
+        )
+        .await?;
+        assert_eq!(
+            err.code, "permission_denied",
+            "attach without a SandboxExec cap; got {err:?}"
+        );
+        let err = sandbox_attach_expect_error(&mut conn, 93, &sandbox_a, &[], &exec_cap).await?;
+        assert_eq!(
+            err.code, "bad_request",
+            "attach with empty argv; got {err:?}"
+        );
+        // Valid cap, but this fixture has no live control channel: the
+        // backend answers not_found — still before any switch.
+        let err =
+            sandbox_attach_expect_error(&mut conn, 94, &sandbox_a, &["/bin/sh"], &exec_cap).await?;
+        assert_eq!(
+            err.code, "not_found",
+            "attach with no live channel; got {err:?}"
+        );
+        // After five refusals the connection must still speak RPC.
+        let body = round_trip(
+            &mut conn,
+            95,
+            proto::client_frame::Body::Ping(proto::PingRequest {}),
+        )
+        .await?;
+        assert!(
+            matches!(body, proto::server_frame::Body::Ping(_)),
+            "connection must remain in RPC mode after attach refusals; got {body:?}"
+        );
+
         // ---- Multi-user opacity ----------------------------------------
         let sandbox_b = {
             let pool = open_side_pool(state_dir).await?;
@@ -945,6 +998,31 @@ async fn sandbox_exec_expect_error(
             sandbox_id: sandbox_id.into(),
             command_payload: command_payload.to_vec(),
             exec_capability_id: exec_capability_id.into(),
+        }),
+    )
+    .await?;
+    expect_error(body)
+}
+
+async fn sandbox_attach_expect_error(
+    conn: &mut Connection,
+    id: u64,
+    sandbox_id: &str,
+    argv: &[&str],
+    exec_capability_id: &str,
+) -> Result<proto::Error> {
+    let body = round_trip(
+        conn,
+        id,
+        proto::client_frame::Body::SandboxAttach(proto::SandboxAttachRequest {
+            sandbox_id: sandbox_id.into(),
+            exec_capability_id: exec_capability_id.into(),
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            env: vec![],
+            working_dir: String::new(),
+            rows: 0,
+            cols: 0,
+            term: String::new(),
         }),
     )
     .await?;

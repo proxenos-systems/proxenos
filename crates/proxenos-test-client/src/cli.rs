@@ -284,6 +284,26 @@ pub enum SandboxCommand {
         #[arg(long, default_value_t = 30_000)]
         wall_time_ms: u64,
     },
+    /// Attach an interactive PTY exec to a sandbox (v1.0/8.1). The
+    /// local terminal goes raw and the connection mode-switches into
+    /// the PTY relay after the daemon's OK; Ctrl-C is byte 0x03 to
+    /// the guest, and the session ends when the command exits (e.g.
+    /// `exit` in a shell).
+    Attach {
+        sandbox_id: String,
+        /// CapabilityId of the `SandboxExec` cap covering the sandbox.
+        #[arg(long)]
+        exec_cap: String,
+        /// argv; pass repeatedly. The first entry is the program.
+        #[arg(long = "arg", required = true)]
+        argv: Vec<String>,
+        /// Extra literal env (KEY=VALUE); pass repeatedly.
+        #[arg(long = "env")]
+        env: Vec<String>,
+        /// Working directory inside the sandbox.
+        #[arg(long, default_value = "")]
+        cwd: String,
+    },
     /// Send a signal to a sandbox.
     Signal {
         sandbox_id: String,
