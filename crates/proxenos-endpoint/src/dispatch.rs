@@ -11,17 +11,20 @@
 //! ranked chain; a response that has begun (any status) is returned as-is.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
+use futures_util::Stream;
 use proxenos_credentials::ResolveConsumer;
 use proxenos_pools::{BackendInstance, BackendInstanceId, BackendKind, PoolFilter};
 use proxenos_routing::{
-    ApiFlavor, DefaultScorer, FilterStage, NoEligiblePool, RegistrySnapshot, RouteCandidate,
-    RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
+    ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool, RegistrySnapshot,
+    RouteCandidate, RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
 };
 use proxenos_types::SessionId;
 use serde_json::Value;
@@ -81,17 +84,13 @@ async fn dispatch_inner(
             EndpointError::bad_request(flavor, "request is missing a string `model` field")
         })?
         .to_string();
-    if parsed
+    // The client's `stream` flag drives how we relay the response: streamed
+    // byte-for-byte (7.3) vs buffered (7.2). It is also forwarded verbatim in the
+    // body, so the backend produces the matching shape.
+    let stream = parsed
         .get("stream")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Err(EndpointError::not_yet_available(
-            flavor,
-            "streaming responses are not yet available (milestone 7.3); \
-             retry with \"stream\": false",
-        ));
-    }
+        .unwrap_or(false);
 
     // 2. Route. Session-less — structural attribution rides the audit envelope +
     //    route.decided's requestor_context; `allow_hosted` is the alias's call
@@ -134,7 +133,7 @@ async fn dispatch_inner(
             ));
         }
     };
-    forward_chain(state, &snapshot, chain, flavor, &parsed).await
+    forward_chain(state, &snapshot, chain, flavor, stream, &parsed).await
 }
 
 /// Walk the ranked chain, failing over on a connection failure **before the
@@ -145,6 +144,7 @@ async fn forward_chain(
     snapshot: &RegistrySnapshot,
     chain: &[RouteCandidate],
     flavor: ApiFlavor,
+    stream: bool,
     body: &Value,
 ) -> Result<Response, EndpointError> {
     let mut last_err: Option<String> = None;
@@ -189,14 +189,16 @@ async fn forward_chain(
         let mut out_body = body.clone();
         out_body["model"] = Value::String(pool.model_variant_id.clone());
 
-        // Hold the in-flight counter raised for this attempt; the guard drops
-        // (decrementing) on failover, error, or once the response is read.
-        let _guard = state.router_state.enter(pool.backend_instance);
+        // Hold the in-flight counter raised for this attempt. The guard is moved
+        // into `passthrough`: it drops (decrementing) when the buffered response
+        // is built, or — for a stream — when the streamed body completes or the
+        // client disconnects. On a failover hop it drops here, at end of scope.
+        let guard = state.router_state.enter(pool.backend_instance);
         let url = inference_url(&backend.endpoint_url, flavor);
         let req = build_request(&state.http, &url, backend.kind, key, &out_body);
         match req.send().await {
             // A response began (any status) → pass it through verbatim.
-            Ok(resp) => return passthrough(resp, flavor).await,
+            Ok(resp) => return passthrough(resp, flavor, stream, guard).await,
             // Connection failure before the first byte → try the next candidate.
             Err(e) => {
                 tracing::warn!(error = %e, backend = %backend.id.0, "endpoint dispatch: forward failed before first byte; failing over");
@@ -251,24 +253,63 @@ fn inference_url(endpoint_url: &str, flavor: ApiFlavor) -> String {
 }
 
 /// Pass a backend response through verbatim — status, content-type, and body
-/// bytes (non-streaming in 7.2; SSE byte pass-through arrives in 7.3).
+/// (buffered for non-streaming; a byte stream for `stream: true`). The in-flight
+/// `guard` is held for the response's lifetime: it drops when the buffered body
+/// is read, or — for a stream — when the streamed body completes OR the client
+/// disconnects (axum drops the body → the reqwest stream aborts the upstream
+/// request → the guard decrements). No SSE parsing: bytes pass through as the
+/// transport chunks them.
 async fn passthrough(
     resp: reqwest::Response,
     flavor: ApiFlavor,
+    stream: bool,
+    guard: InFlightGuard,
 ) -> Result<Response, EndpointError> {
-    let status = resp.status();
+    let status = resp.status().as_u16();
     let content_type = resp.headers().get(header::CONTENT_TYPE).cloned();
-    let bytes = resp.bytes().await.map_err(|e| {
-        tracing::warn!(error = %e, "endpoint dispatch: reading backend response body failed");
-        EndpointError::bad_gateway(flavor, "backend response body read failed")
-    })?;
-    let mut builder = Response::builder().status(status.as_u16());
+
+    let body = if stream {
+        // Move the guard into the streamed body so it lives exactly as long as the
+        // stream. A reqwest mid-stream error surfaces as a stream `Err` item (a
+        // truncated body to the client), never a retry (decision 6).
+        Body::from_stream(GuardedStream {
+            inner: Box::pin(resp.bytes_stream()),
+            _guard: guard,
+        })
+    } else {
+        let bytes = resp.bytes().await.map_err(|e| {
+            tracing::warn!(error = %e, "endpoint dispatch: reading backend response body failed");
+            EndpointError::bad_gateway(flavor, "backend response body read failed")
+        })?;
+        // `guard` drops at the end of this function (the buffered body is read).
+        Body::from(bytes)
+    };
+
+    let mut builder = Response::builder().status(status);
     if let Some(ct) = content_type {
         builder = builder.header(header::CONTENT_TYPE, ct.as_bytes());
     }
     builder
-        .body(Body::from(bytes))
+        .body(body)
         .map_err(|_| EndpointError::internal(flavor, "failed to build the response"))
+}
+
+/// A byte stream that carries an [`InFlightGuard`] for its lifetime: dropping the
+/// stream (its body completes OR the client disconnects) drops the guard, which
+/// decrements the in-flight counter — the streaming half of the "balanced on
+/// every exit path" invariant. `poll_next` delegates to the boxed inner reqwest
+/// stream; boxing makes the wrapper `Unpin`, so no pin-projection is needed.
+struct GuardedStream {
+    inner: Pin<Box<dyn Stream<Item = reqwest::Result<Bytes>> + Send>>,
+    _guard: InFlightGuard,
+}
+
+impl Stream for GuardedStream {
+    type Item = reqwest::Result<Bytes>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
 }
 
 /// Assemble the routing snapshot the same way the kernel's `route_dry_run` does

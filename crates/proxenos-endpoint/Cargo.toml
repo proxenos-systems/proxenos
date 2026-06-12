@@ -27,6 +27,8 @@ tokio.workspace = true
 tokio-util.workspace = true
 # v1.0/7.2: the client side of dispatch — forwards requests to selected backends.
 reqwest.workspace = true
+# v1.0/7.3: the `Stream` trait for the in-flight-guard-carrying SSE byte stream.
+futures-util.workspace = true
 serde_json.workspace = true
 # The nil-SessionId sentinel for the session-less endpoint RouteRequest.
 uuid.workspace = true

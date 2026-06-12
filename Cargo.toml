@@ -67,7 +67,9 @@ url = "2"
 # native-tls/openssl; `rustls-tls` keeps the build free of a system TLS dep and
 # gives phase-5 hosted HTTPS for free; `json` enables response decoding. v1 talks
 # only to the loopback oMLX endpoint (plain HTTP), so TLS is forward-compat only.
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# `stream` (v1.0/7.3): `Response::bytes_stream()` for the endpoint's SSE
+# byte pass-through (the dispatch forward streams the backend body verbatim).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2

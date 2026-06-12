@@ -299,28 +299,7 @@ async fn unknown_model_is_a_404_unresolved() {
     stop(shutdown, handle).await;
 }
 
-#[tokio::test]
-async fn streaming_is_not_yet_available() {
-    let h = Harness::new().await;
-    h.register_backend(
-        "http://127.0.0.1:8080/v1",
-        BackendKind::Mlx,
-        "backend-model",
-        (0.0, 0.0),
-    )
-    .await;
-    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("{base}/v1/messages"))
-        .json(&serde_json::json!({"model": "backend-model", "messages": [], "stream": true}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(resp.status().as_u16(), 503, "streaming arrives in 7.3");
-
-    stop(shutdown, handle).await;
-}
+// Streaming (`stream: true`) became live in 7.3 — covered in `streaming.rs`.
 
 /// Decode every `route.decided` payload in the harness audit log.
 async fn route_decided_payloads(h: &Harness) -> Vec<proxenos_proto::audit::RouteDecidedPayload> {

@@ -17,9 +17,9 @@ use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl, CredentialResolver};
 use proxenos_endpoint::EndpointState;
 use proxenos_pools::{
-    Acceleration, BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile,
-    CostVector, Modality, ModelFacts, NodeId, PagingPolicy, PoolRegistry, ProbedPool, Residency,
-    SovereigntyClass, SqlitePoolRegistry, TrustClassIsolation,
+    Acceleration, BackendConfig, BackendInstanceId, BackendKind, BackendManagement, BatchBehavior,
+    ConcurrencyProfile, CostVector, Modality, ModelFacts, NodeId, PagingPolicy, PoolRegistry,
+    ProbedPool, Residency, SovereigntyClass, SqlitePoolRegistry, TrustClassIsolation,
 };
 use proxenos_routing::{
     AliasTarget, PolicyPreset, RouteAlias, RouteAliasRegistry, RouterState,
@@ -41,6 +41,9 @@ pub struct Harness {
     pub pools: Arc<SqlitePoolRegistry>,
     pub aliases: Arc<SqliteRouteAliasRegistry>,
     pub resolver: Arc<CredentialResolver>,
+    /// The shared in-flight counter `state()` feeds — query it to assert the
+    /// streaming counter-balance invariant.
+    pub router_state: Arc<RouterState>,
     pub actor: SessionId,
 }
 
@@ -77,6 +80,7 @@ impl Harness {
             pools,
             aliases,
             resolver,
+            router_state: Arc::new(RouterState::new()),
             actor,
         }
     }
@@ -91,7 +95,7 @@ impl Harness {
         kind: BackendKind,
         model: &str,
         cost: (f64, f64),
-    ) {
+    ) -> BackendInstanceId {
         let cfg = BackendConfig {
             node: NodeId::local(),
             kind,
@@ -140,6 +144,7 @@ impl Harness {
             })
             .await
             .unwrap();
+        backend
     }
 
     /// Seed an exact-model alias (`name` → `model`), so a client can send `name`
@@ -171,7 +176,7 @@ impl Harness {
         EndpointState::new(
             self.pools.clone() as Arc<dyn PoolRegistry>,
             self.aliases.clone() as Arc<dyn RouteAliasRegistry>,
-            Arc::new(RouterState::new()),
+            self.router_state.clone(),
             self.resolver.clone(),
             self.audit.clone(),
             default_preset,
@@ -227,4 +232,81 @@ async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
     .await
     .unwrap();
     SessionId(session_id)
+}
+
+// =============================================================================
+// Raw-TCP backends for the streaming tests (wiremock cannot half-close a body).
+// =============================================================================
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+/// A raw-TCP backend that answers `200 text/event-stream` promising 1000 bytes
+/// but sends ~20 then ABRUPTLY closes — a backend that dies mid-stream (a
+/// truncated body the endpoint's reqwest stream surfaces as an error). Returns
+/// its `/v1` base URL + a counter of accepted connections (assert it stays 1: no
+/// failover after the first byte). The task self-terminates with the test.
+pub async fn spawn_truncating_backend() -> (String, Arc<AtomicUsize>, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let conns = Arc::new(AtomicUsize::new(0));
+    let c = conns.clone();
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            c.fetch_add(1, Ordering::SeqCst);
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await; // drain the request
+            let _ = sock
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                      content-length: 1000\r\n\r\ndata: partial\n\n",
+                )
+                .await;
+            let _ = sock.flush().await;
+            // Drop `sock` before the promised content-length is satisfied.
+        }
+    });
+    (format!("http://{addr}/v1"), conns, task)
+}
+
+/// A raw-TCP backend that answers `200 text/event-stream` (`connection: close`,
+/// body-until-EOF), writes one SSE event, then HOLDS the connection open and
+/// watches for the peer (the endpoint, after the test client cancels) to
+/// half-close it. Returns its `/v1` base URL + an `AtomicBool` set true once the
+/// upstream is observed closing.
+pub async fn spawn_hold_open_backend() -> (String, Arc<AtomicBool>, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let observed = Arc::new(AtomicBool::new(false));
+    let o = observed.clone();
+    let task = tokio::spawn(async move {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            return;
+        };
+        let mut buf = [0u8; 2048];
+        let _ = sock.read(&mut buf).await; // drain the request
+        let _ = sock
+            .write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                  connection: close\r\n\r\ndata: first\n\n",
+            )
+            .await;
+        let _ = sock.flush().await;
+        // Watch for the endpoint to abort the upstream when the client cancels.
+        loop {
+            match sock.read(&mut buf).await {
+                Ok(0) | Err(_) => {
+                    o.store(true, Ordering::SeqCst);
+                    return;
+                }
+                Ok(_) => continue,
+            }
+        }
+    });
+    (format!("http://{addr}/v1"), observed, task)
 }
