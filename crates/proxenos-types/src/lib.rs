@@ -134,6 +134,15 @@ id_type!(PoolId);
 pub struct RecipeId(pub Uuid);
 id_type!(RecipeId);
 
+/// Identifier of an in-daemon async job (v1.0/8.2 — the submit →
+/// status-poll pattern over the two recorded long RPCs). In-memory
+/// only: jobs are session-scoped and never persisted (they do not
+/// survive daemon restart — a recorded limitation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(pub Uuid);
+id_type!(JobId);
+
 /// A mesh-routable node identity. v1.0 constructs exactly one,
 /// [`NodeId::local`]; the type is used everywhere a pool or backend is
 /// addressed so the v2.0 mesh generalization adds rows (more nodes), not
