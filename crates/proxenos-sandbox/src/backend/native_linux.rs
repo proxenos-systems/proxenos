@@ -908,6 +908,11 @@ impl NativeLinuxBackend {
                     .map(|p| p.display().to_string())
                     .unwrap_or_default(),
                 wall_time_ms,
+                // Pipe-mode exec; the PTY fields belong to attach_in
+                // (v1.0/8.1).
+                tty: false,
+                init_rows: 0,
+                init_cols: 0,
             })),
         };
         let started_at = std::time::Instant::now();

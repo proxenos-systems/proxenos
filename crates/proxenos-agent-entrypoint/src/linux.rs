@@ -533,7 +533,15 @@ fn daemon_main() -> Result<(), String> {
 
     // Main inbound loop. Sequential reads from `stream`; per-exec
     // workers handle children + outbound writes via the shared
-    // writer mutex.
+    // writer mutex. PTY frames (v1.0/8.1) are serviced inline against
+    // the registry — they are short non-spawning operations, and the
+    // sequential loop preserves the input/resize ordering the client
+    // sent. (A master write CAN block if the child stopped reading
+    // and the terminal input buffer is full — e.g. a ^S-stopped
+    // foreground job — stalling this loop; the same head-of-line
+    // property the daemon-side control channel already has for exec
+    // output, accepted for interactive-scale traffic.)
+    let pty_registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
     loop {
         let frame: proxenos_proto::sandbox_control::SandboxControlFrame =
             match recv_framed(&mut stream) {
@@ -547,11 +555,29 @@ fn daemon_main() -> Result<(), String> {
         match frame.body {
             Some(ScfBody::ExecRequest(req)) => {
                 let writer = writer.clone();
-                std::thread::spawn(move || {
-                    if let Err(e) = handle_exec_request(req, writer) {
-                        eprintln!("proxenos-agent-entrypoint: exec_request error: {e}");
-                    }
-                });
+                if req.tty {
+                    let registry = pty_registry.clone();
+                    std::thread::spawn(move || {
+                        if let Err(e) = handle_tty_exec_request(req, writer, registry) {
+                            eprintln!("proxenos-agent-entrypoint: tty exec_request error: {e}");
+                        }
+                    });
+                } else {
+                    std::thread::spawn(move || {
+                        if let Err(e) = handle_exec_request(req, writer) {
+                            eprintln!("proxenos-agent-entrypoint: exec_request error: {e}");
+                        }
+                    });
+                }
+            }
+            Some(ScfBody::PtyInput(pi)) => {
+                pty_write(&pty_registry, pi.exec_id, &pi.chunk);
+            }
+            Some(ScfBody::PtyResize(pr)) => {
+                pty_resize(&pty_registry, pr.exec_id, pr.rows, pr.cols);
+            }
+            Some(ScfBody::PtyClose(pc)) => {
+                pty_close(&pty_registry, pc.exec_id);
             }
             Some(ScfBody::SignalRequest(req)) => {
                 // exec_id == 0 means "signal the entrypoint
@@ -1116,6 +1142,371 @@ fn send_exit(
         ),
     };
     send_control_frame(writer, frame)
+}
+
+// ============================================================
+// PTY exec mode (v1.0/8.1)
+// ============================================================
+
+/// Live PTY sessions, keyed by exec_id. The inbound control loop
+/// services `PtyInput`/`PtyResize`/`PtyClose` against this table;
+/// the per-exec worker inserts its entry at spawn and removes it
+/// after the child is reaped (idempotently — a `PtyClose` may have
+/// removed it first).
+type PtyRegistry = std::sync::Arc<std::sync::Mutex<HashMap<i64, PtyEntry>>>;
+
+/// Master-side handles for one live PTY exec.
+struct PtyEntry {
+    /// Dup of the PTY master: `PtyInput` writes and `PtyResize`
+    /// ioctls land here.
+    master: std::fs::File,
+    /// Write end of the reader thread's wake-up pipe. Dropping the
+    /// entry closes it; the reader observes POLLHUP on the read end,
+    /// exits, and thereby drops the LAST master descriptor — which
+    /// is what actually hangs the terminal up (SIGHUP to the child's
+    /// session). Held, never written.
+    _shutdown_wr: std::fs::File,
+}
+
+/// `TIOCSPTLCK`/`TIOCGPTN` hardcoded like `AF_VSOCK` above: stable
+/// kernel ABI values, so the entrypoint compiles cleanly regardless
+/// of whether the workspace `libc` version exports the constants.
+const TIOCSPTLCK: libc::c_ulong = 0x4004_5431;
+const TIOCGPTN: libc::c_ulong = 0x8004_5430;
+
+/// Open a pseudo-terminal pair via `/dev/ptmx` (the ioctl spelling
+/// of `openpty(3)`, hand-rolled to stay independent of libc-version
+/// helper coverage — the `SockaddrVm`/`capset` precedent). Applies
+/// `init_rows`/`init_cols` to the new terminal when both are
+/// nonzero; `0` leaves the kernel default (0×0) for the client's
+/// first resize to fill in.
+fn open_pty_pair(init_rows: u32, init_cols: u32) -> Result<(std::fs::File, std::fs::File), String> {
+    // SAFETY: open(2) with a valid NUL-terminated path and no other
+    // pointer arguments; returns an fd or -1.
+    let master_fd = unsafe {
+        libc::open(
+            c"/dev/ptmx".as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        )
+    };
+    if master_fd < 0 {
+        return Err(format!("open /dev/ptmx: {}", io::Error::last_os_error()));
+    }
+    // SAFETY: master_fd is freshly opened and not held elsewhere;
+    // File::drop closes it on every subsequent error path.
+    let master = unsafe { std::fs::File::from_raw_fd(master_fd) };
+
+    let unlock: libc::c_int = 0;
+    // SAFETY: TIOCSPTLCK reads a c_int (0 = unlock the slave) from
+    // the pointer; master_fd is a valid ptmx fd owned by `master`.
+    if unsafe { libc::ioctl(master_fd, TIOCSPTLCK as _, &unlock) } < 0 {
+        return Err(format!("ioctl TIOCSPTLCK: {}", io::Error::last_os_error()));
+    }
+    let mut pts_num: libc::c_int = 0;
+    // SAFETY: TIOCGPTN writes the slave index into the c_int at the
+    // pointer.
+    if unsafe { libc::ioctl(master_fd, TIOCGPTN as _, &mut pts_num) } < 0 {
+        return Err(format!("ioctl TIOCGPTN: {}", io::Error::last_os_error()));
+    }
+
+    let slave_path = format!("/dev/pts/{pts_num}");
+    let slave = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            // O_NOCTTY: the slave must not become the ENTRYPOINT's
+            // controlling terminal — only the child adopts it, via
+            // TIOCSCTTY after setsid in pre_exec.
+            .custom_flags(libc::O_NOCTTY)
+            .open(&slave_path)
+            .map_err(|e| format!("open {slave_path}: {e}"))?
+    };
+
+    if init_rows > 0 && init_cols > 0 {
+        set_winsize(
+            master_fd,
+            init_rows.min(u16::MAX as u32) as u16,
+            init_cols.min(u16::MAX as u32) as u16,
+        )
+        .map_err(|e| format!("ioctl TIOCSWINSZ: {e}"))?;
+    }
+    Ok((master, slave))
+}
+
+/// Apply `TIOCSWINSZ` to a PTY fd (master and slave name the same
+/// terminal; we always pass the master). The kernel raises SIGWINCH
+/// in the foreground process group as a side effect.
+fn set_winsize(fd: libc::c_int, rows: u16, cols: u16) -> io::Result<()> {
+    let ws = libc::winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: TIOCSWINSZ reads a `struct winsize` from the pointer;
+    // `ws` is fully initialized and lives for the call.
+    if unsafe { libc::ioctl(fd, libc::TIOCSWINSZ as _, &ws) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Send one `PtyOutput` frame for `exec_id` through the shared
+/// writer (the [`forward_pipe`] analogue for terminal output).
+fn send_pty_output(
+    writer: &std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    exec_id: i64,
+    chunk: Vec<u8>,
+) -> Result<(), String> {
+    send_control_frame(
+        writer,
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(
+                proxenos_proto::sandbox_control::sandbox_control_frame::Body::PtyOutput(
+                    proxenos_proto::sandbox_control::PtyOutput { exec_id, chunk },
+                ),
+            ),
+        },
+    )
+}
+
+/// `tty = true` sibling of [`handle_exec_request`]: run the child on
+/// the slave side of a fresh PTY and shuttle master bytes as
+/// `PtyOutput` frames. Runs on its own worker thread per exec.
+fn handle_tty_exec_request(
+    req: proxenos_proto::sandbox_control::ExecRequest,
+    writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+    registry: PtyRegistry,
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+
+    let exec_id = req.exec_id;
+    if req.argv.is_empty() {
+        return send_exit(&writer, exec_id, -1, 0);
+    }
+
+    let (master, slave) = match open_pty_pair(req.init_rows, req.init_cols) {
+        Ok(pair) => pair,
+        Err(e) => {
+            // Like the pipe path's spawn failure: the daemon awaits
+            // this exec's exit frame, so report rather than bail.
+            let _ = send_pty_output(&writer, exec_id, format!("openpty: {e}\r\n").into_bytes());
+            return send_exit(&writer, exec_id, -1, 0);
+        }
+    };
+
+    let mut cmd = Command::new(&req.argv[0]);
+    cmd.args(&req.argv[1..]);
+    cmd.envs(parse_kv_env(&req.env));
+    if !req.working_dir.is_empty() {
+        cmd.current_dir(&req.working_dir);
+    }
+    // All three stdio slots are the slave. dup2 clears O_CLOEXEC on
+    // the child side; the parent-held dups are dropped with `cmd`
+    // below — load-bearing, because the master only reports EOF/EIO
+    // once EVERY slave descriptor is closed.
+    let (sin, sout) = match (slave.try_clone(), slave.try_clone()) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => {
+            let _ = send_pty_output(&writer, exec_id, b"clone pty slave failed\r\n".to_vec());
+            return send_exit(&writer, exec_id, -1, 0);
+        }
+    };
+    cmd.stdin(Stdio::from(sin));
+    cmd.stdout(Stdio::from(sout));
+    cmd.stderr(Stdio::from(slave));
+    // SAFETY (pre_exec): the closure runs in the forked child after
+    // stdio is dup2'd onto fds 0-2 and uses only async-signal-safe
+    // syscalls. setsid() makes the child a session leader (it cannot
+    // already be one — it is a fresh fork of a non-leader), which is
+    // required for TIOCSCTTY; the ioctl then adopts the slave (fd 0)
+    // as the controlling terminal so the line discipline can deliver
+    // SIGINT/SIGHUP to the child's process group.
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        cmd.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("spawn {}: {e}\r\n", req.argv[0]);
+            let _ = send_pty_output(&writer, exec_id, msg.into_bytes());
+            return send_exit(&writer, exec_id, -1, 0);
+        }
+    };
+    // Close the parent-held slave dups (see the comment above).
+    drop(cmd);
+
+    // Reader wake-up pipe; see PtyEntry::_shutdown_wr.
+    let mut pipefds = [0 as libc::c_int; 2];
+    // SAFETY: pipe2 writes two fds into the 2-element array.
+    if unsafe { libc::pipe2(pipefds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = send_pty_output(&writer, exec_id, b"pipe2 failed\r\n".to_vec());
+        return send_exit(&writer, exec_id, -1, 0);
+    }
+    // SAFETY: both fds are freshly created and owned by these two
+    // Files exclusively from here on.
+    let shutdown_rd = unsafe { std::fs::File::from_raw_fd(pipefds[0]) };
+    let shutdown_wr = unsafe { std::fs::File::from_raw_fd(pipefds[1]) };
+
+    let reader_master = match master.try_clone() {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = send_pty_output(
+                &writer,
+                exec_id,
+                format!("clone master: {e}\r\n").into_bytes(),
+            );
+            return send_exit(&writer, exec_id, -1, 0);
+        }
+    };
+    if let Ok(mut map) = registry.lock() {
+        map.insert(
+            exec_id,
+            PtyEntry {
+                master,
+                _shutdown_wr: shutdown_wr,
+            },
+        );
+    }
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let reader_writer = writer.clone();
+    let reader = std::thread::spawn(move || {
+        pty_reader_loop(reader_master, shutdown_rd, exec_id, reader_writer);
+        let _ = done_tx.send(());
+    });
+
+    let status = child.wait().map_err(|e| format!("wait: {e}"))?;
+    // Bounded drain: normally the reader hits EIO right after the
+    // child dies and signals done immediately. If a grandchild still
+    // holds the slave open the master never EOFs — don't wait
+    // forever; the registry removal below closes the wake-up pipe,
+    // the reader exits, and its dropped master fd delivers the
+    // hangup to whatever lingers.
+    let _ = done_rx.recv_timeout(std::time::Duration::from_millis(750));
+    if let Ok(mut map) = registry.lock() {
+        map.remove(&exec_id);
+    }
+    let _ = reader.join();
+
+    let (exit_code, signal) = match status.code() {
+        Some(c) => (c, 0),
+        None => {
+            use std::os::unix::process::ExitStatusExt;
+            (-1, status.signal().unwrap_or(0))
+        }
+    };
+    send_exit(&writer, exec_id, exit_code, signal)
+}
+
+/// Forward PTY master bytes as `PtyOutput` frames until the terminal
+/// hangs up (EOF/EIO once every slave fd is closed) or the wake-up
+/// pipe's write end drops (`PtyClose` / worker cleanup). Owns the
+/// last long-lived master fd besides the registry entry.
+fn pty_reader_loop(
+    mut master: std::fs::File,
+    shutdown_rd: std::fs::File,
+    exec_id: i64,
+    writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+) {
+    let mut buf = [0u8; 4096];
+    loop {
+        let mut fds = [
+            libc::pollfd {
+                fd: master.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: shutdown_rd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: poll reads/writes the two pollfd entries; both fds
+        // are owned by this function and stay open across the call.
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+        if rc < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return;
+        }
+        if fds[1].revents != 0 {
+            // Wake-up pipe closed: hang up. Bytes still queued in the
+            // master are dropped deliberately — the client is gone.
+            return;
+        }
+        if fds[0].revents == 0 {
+            continue;
+        }
+        match master.read(&mut buf) {
+            // EIO (or 0) once the child side is fully closed.
+            Ok(0) | Err(_) => return,
+            Ok(n) => {
+                if send_pty_output(&writer, exec_id, buf[..n].to_vec()).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Service a `PtyInput` frame: write terminal input to the master of
+/// `exec_id`. Unknown exec_id (already exited / closed) is dropped
+/// silently — input racing an exit is normal, not an error. The
+/// master is dup'd under the lock and written outside it so a
+/// blocking write (full input buffer, ^S-stopped child) never holds
+/// the registry against the exec workers.
+fn pty_write(registry: &PtyRegistry, exec_id: i64, chunk: &[u8]) {
+    let dup = registry
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&exec_id).and_then(|e| e.master.try_clone().ok()));
+    if let Some(mut f) = dup {
+        if let Err(e) = f.write_all(chunk) {
+            eprintln!("proxenos-agent-entrypoint: pty input write (exec {exec_id}): {e}");
+        }
+    }
+}
+
+/// Service a `PtyResize` frame: `TIOCSWINSZ` on the live master.
+fn pty_resize(registry: &PtyRegistry, exec_id: i64, rows: u32, cols: u32) {
+    if let Ok(map) = registry.lock() {
+        if let Some(entry) = map.get(&exec_id) {
+            let r = rows.min(u16::MAX as u32) as u16;
+            let c = cols.min(u16::MAX as u32) as u16;
+            if let Err(e) = set_winsize(entry.master.as_raw_fd(), r, c) {
+                eprintln!("proxenos-agent-entrypoint: pty resize (exec {exec_id}): {e}");
+            }
+        }
+    }
+}
+
+/// Service a `PtyClose` frame: drop the registry entry. Closing the
+/// wake-up pipe's write end makes the reader exit and drop the last
+/// master fd, which delivers SIGHUP to the child's session (see
+/// [`PtyEntry`]). The child's eventual exit still produces its
+/// `ExitFrame` through the worker's `wait()`.
+fn pty_close(registry: &PtyRegistry, exec_id: i64) {
+    if let Ok(mut map) = registry.lock() {
+        map.remove(&exec_id);
+    }
 }
 
 fn run_argv(cmd: &str, args: &[String]) -> ! {
@@ -1683,5 +2074,205 @@ mod tests {
         let _ = relay_thread.join();
         let _ = uds_thread.join();
         let _ = std::fs::remove_file(&sock);
+    }
+
+    // ============================================================
+    // PTY exec mode (v1.0/8.1). Hermetic: a socketpair stands in for
+    // the daemon control connection; real PTYs are unprivileged.
+    // ============================================================
+
+    use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+    use proxenos_proto::sandbox_control::{ExecRequest, ExitFrame, SandboxControlFrame};
+    use std::time::{Duration, Instant};
+
+    /// (worker-side writer, test-side stream with a read deadline).
+    fn test_writer_pair() -> (
+        std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+        std::os::unix::net::UnixStream,
+    ) {
+        let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+        b.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        (
+            std::sync::Arc::new(std::sync::Mutex::new(DaemonStream::Unix(a))),
+            b,
+        )
+    }
+
+    fn tty_request(exec_id: i64, argv: &[&str], rows: u32, cols: u32) -> ExecRequest {
+        ExecRequest {
+            exec_id,
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            env: vec!["TERM=dumb".into(), "PATH=/usr/bin:/bin".into()],
+            working_dir: String::new(),
+            wall_time_ms: 0,
+            tty: true,
+            init_rows: rows,
+            init_cols: cols,
+        }
+    }
+
+    fn spawn_tty_worker(
+        req: ExecRequest,
+        writer: std::sync::Arc<std::sync::Mutex<DaemonStream>>,
+        registry: PtyRegistry,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            if let Err(e) = handle_tty_exec_request(req, writer, registry) {
+                panic!("tty worker: {e}");
+            }
+        })
+    }
+
+    /// Collect PtyOutput bytes until the ExitFrame arrives; panics on
+    /// any other frame kind or on stream timeout.
+    fn drain_to_exit(stream: &mut std::os::unix::net::UnixStream) -> (Vec<u8>, ExitFrame) {
+        let mut out = Vec::new();
+        loop {
+            let frame: SandboxControlFrame = recv_framed(stream).expect("control frame");
+            match frame.body {
+                Some(ScfBody::PtyOutput(po)) => out.extend_from_slice(&po.chunk),
+                Some(ScfBody::ExitFrame(ef)) => return (out, ef),
+                other => panic!("unexpected frame before exit: {other:?}"),
+            }
+        }
+    }
+
+    /// Wait for the worker to register its PTY entry (input sent
+    /// before registration would be dropped).
+    fn wait_registered(registry: &PtyRegistry, exec_id: i64) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !registry.lock().unwrap().contains_key(&exec_id) {
+            assert!(
+                Instant::now() < deadline,
+                "PTY entry for exec {exec_id} never registered"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn tty_exec_echoes_input_and_exits_on_ctrl_d() {
+        let (writer, mut stream) = test_writer_pair();
+        let registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let worker = spawn_tty_worker(
+            tty_request(7, &["/bin/cat"], 24, 80),
+            writer,
+            registry.clone(),
+        );
+
+        wait_registered(&registry, 7);
+        pty_write(&registry, 7, b"hello\n");
+        // 0x04 at line start: canonical-mode EOF — cat's read returns
+        // 0 and it exits 0. Proves the line discipline is live (not a
+        // pipe) AND that the child consumed the input.
+        pty_write(&registry, 7, &[0x04]);
+
+        let (out, exit) = drain_to_exit(&mut stream);
+        let text = String::from_utf8_lossy(&out);
+        // Two appearances: the line-discipline echo and cat's own
+        // write-back (both \r\n-translated by ONLCR).
+        assert!(
+            text.matches("hello").count() >= 2,
+            "expected echo + cat output, got: {text:?}"
+        );
+        assert_eq!((exit.exit_code, exit.signal), (0, 0));
+        worker.join().unwrap();
+        assert!(registry.lock().unwrap().is_empty(), "entry not cleaned up");
+    }
+
+    #[test]
+    fn tty_exec_ctrl_c_raises_sigint_via_line_discipline() {
+        let (writer, mut stream) = test_writer_pair();
+        let registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let worker = spawn_tty_worker(
+            tty_request(8, &["/bin/cat"], 24, 80),
+            writer,
+            registry.clone(),
+        );
+
+        wait_registered(&registry, 8);
+        // 0x03 is just a byte on the wire; the PTY's ISIG turns it
+        // into SIGINT for the foreground process group — the whole
+        // design point (no signal plumbing).
+        pty_write(&registry, 8, &[0x03]);
+
+        let (_out, exit) = drain_to_exit(&mut stream);
+        assert_eq!((exit.exit_code, exit.signal), (-1, libc::SIGINT));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn tty_exec_applies_initial_winsize() {
+        let (writer, mut stream) = test_writer_pair();
+        let registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let worker = spawn_tty_worker(
+            tty_request(9, &["/bin/sh", "-c", "stty size"], 31, 113),
+            writer,
+            registry.clone(),
+        );
+
+        let (out, exit) = drain_to_exit(&mut stream);
+        let text = String::from_utf8_lossy(&out);
+        assert!(
+            text.contains("31 113"),
+            "stty did not see the initial winsize: {text:?}"
+        );
+        assert_eq!((exit.exit_code, exit.signal), (0, 0));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn tty_resize_applies_and_close_hangs_up() {
+        let (writer, mut stream) = test_writer_pair();
+        let registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let worker = spawn_tty_worker(
+            tty_request(10, &["/bin/cat"], 24, 80),
+            writer,
+            registry.clone(),
+        );
+
+        wait_registered(&registry, 10);
+        pty_resize(&registry, 10, 40, 100);
+        {
+            let map = registry.lock().unwrap();
+            let entry = map.get(&10).expect("live entry");
+            let mut ws = libc::winsize {
+                ws_row: 0,
+                ws_col: 0,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: TIOCGWINSZ writes a winsize into the struct at
+            // the pointer; the fd is a live PTY master.
+            let rc =
+                unsafe { libc::ioctl(entry.master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut ws) };
+            assert_eq!(rc, 0, "TIOCGWINSZ failed");
+            assert_eq!((ws.ws_row, ws.ws_col), (40, 100));
+        }
+
+        // PtyClose semantics: dropping the entry hangs the terminal
+        // up; cat dies of SIGHUP and the exit frame still flows.
+        pty_close(&registry, 10);
+        let (_out, exit) = drain_to_exit(&mut stream);
+        assert_eq!((exit.exit_code, exit.signal), (-1, libc::SIGHUP));
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn tty_exec_spawn_failure_reports_error_and_exit() {
+        let (writer, mut stream) = test_writer_pair();
+        let registry: PtyRegistry = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let worker = spawn_tty_worker(
+            tty_request(11, &["/nonexistent-proxenos-pty-test"], 24, 80),
+            writer,
+            registry.clone(),
+        );
+
+        let (out, exit) = drain_to_exit(&mut stream);
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.contains("spawn"), "missing spawn error text: {text:?}");
+        assert_eq!((exit.exit_code, exit.signal), (-1, 0));
+        worker.join().unwrap();
+        assert!(registry.lock().unwrap().is_empty());
     }
 }

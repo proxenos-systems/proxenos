@@ -29,7 +29,14 @@ message SandboxControlFrame {
     // (syscall_request, syscall_response, syscall_cancel,
     // syscall_progress).
     CredentialEnv credential_env = 12;
-    // Tags 13+ unallocated.
+    // v1.0/8.1: PTY attach frames. Output flows entrypoint -> daemon;
+    // input / resize / close flow daemon -> entrypoint. All carry the
+    // exec_id of a `tty = true` ExecRequest.
+    PtyOutput pty_output = 13;
+    PtyInput pty_input = 14;
+    PtyResize pty_resize = 15;
+    PtyClose pty_close = 16;
+    // Tags 17+ unallocated.
     //
     // Rationale: on macOS, the AVF backend exposes a single
     // per-VM `VZVirtioSocketListener` on port 52000. New
@@ -63,12 +70,25 @@ message EntrypointReady {}
 //
 // `wall_time_ms = 0` disables the per-exec wall-clock timeout.
 // (Sandbox-lifetime wall-clock still applies independently.)
+//
+// `tty = true` (v1.0/8.1) runs the child on the slave side of a
+// fresh pseudo-terminal instead of pipes: the entrypoint opens a
+// PTY pair, applies `init_rows`/`init_cols` (`0` either ⇒ leave the
+// kernel default), and the child becomes a session leader with the
+// slave as its controlling terminal. Output then arrives as
+// `PtyOutput` frames (never `ExecOutput` — a terminal has no
+// stdout/stderr split) and input/resize/hangup arrive as
+// `PtyInput`/`PtyResize`/`PtyClose`. `TERM` rides `env` like any
+// other variable (the daemon guarantees an entry).
 message ExecRequest {
   int64 exec_id = 1;
   repeated string argv = 2;
   repeated string env = 3;
   string working_dir = 4;
   uint64 wall_time_ms = 5;
+  bool tty = 6;
+  uint32 init_rows = 7;
+  uint32 init_cols = 8;
 }
 
 // Entrypoint → daemon: a chunk of stdout or stderr from the
@@ -136,4 +156,44 @@ message CredentialEnv {
 message CredentialEntry {
   string name = 1;
   string value = 2;
+}
+
+// Entrypoint → daemon: a chunk of bytes read from the PTY master of
+// the `tty = true` exec identified by `exec_id` (v1.0/8.1). The
+// terminal merges the child's stdout/stderr, so there is no stream
+// discriminant. Sent zero or more times before the exec's ExitFrame;
+// the daemon routes chunks to the attached client and drops them
+// (with a log line) if no attachment is live.
+message PtyOutput {
+  int64 exec_id = 1;
+  bytes chunk = 2;
+}
+
+// Daemon → entrypoint: bytes to write to the PTY master (terminal
+// input for the child of `exec_id`). Control characters are just
+// bytes — `0x03` reaches the line discipline, which raises SIGINT in
+// the foreground process group; no signal plumbing exists on this
+// path.
+message PtyInput {
+  int64 exec_id = 1;
+  bytes chunk = 2;
+}
+
+// Daemon → entrypoint: the client's terminal was resized; apply
+// `TIOCSWINSZ` to the PTY of `exec_id` (the kernel then raises
+// SIGWINCH in the foreground process group).
+message PtyResize {
+  int64 exec_id = 1;
+  uint32 rows = 2;
+  uint32 cols = 3;
+}
+
+// Daemon → entrypoint: the attached client is gone; hang up the PTY
+// of `exec_id`. The entrypoint closes every master-side descriptor,
+// which delivers SIGHUP to the child's session — the PTY-native
+// disconnect, mirroring a terminal emulator window closing. The
+// child's eventual ExitFrame still flows back (the daemon's exit
+// bookkeeping outlives the attachment).
+message PtyClose {
+  int64 exec_id = 1;
 }
