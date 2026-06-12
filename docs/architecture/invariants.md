@@ -1110,13 +1110,17 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   the core is an ADR-level decision (ADR 0009), never a quiet edit. The full AGPL
   text lives in `LICENSE`.
 
-- **Every authored `.rs` under `crates/` carries an SPDX header.** Each file begins
-  with `// SPDX-License-Identifier: AGPL-3.0-only` and a `// Copyright <year>
-  <holder>` line (incl. `build.rs`, crate roots, and test fixtures). `third_party/`
-  and generated/`target/` files are EXCLUDED — vendored code keeps its upstream
-  license (`NOTICE`). Rationale: a file copied out of the repo carries its license
-  with it, so cross-contamination is visible. Enforcement: the CI `license` job
-  greps the token in every in-scope file.
+- **Every authored `.rs` under `crates/` and `app/src-tauri/` carries an SPDX
+  header.** Each file begins with `// SPDX-License-Identifier: AGPL-3.0-only` and a
+  `// Copyright <year> <holder>` line (incl. `build.rs`, crate roots, and test
+  fixtures). `app/src-tauri` is the control-plane app's workspace member
+  (v1.0/8.3) — same rules as any `crates/*` member; authored frontend sources
+  (`app/src/**/*.{ts,svelte,css}`) carry the same header in their comment flavor.
+  `third_party/` and generated/`target/` files are EXCLUDED — vendored code keeps
+  its upstream license (`NOTICE`); the ts-rs-generated `app/src/lib/bindings/` is
+  generated, not authored. Rationale: a file copied out of the repo carries its
+  license with it, so cross-contamination is visible. Enforcement: the CI `license`
+  job greps the token in every in-scope `.rs` file.
 
 - **All contributions are CLA-covered — coverage is the invariant, not the
   flavor.** Every contribution is signed under whatever CLA is current (currently

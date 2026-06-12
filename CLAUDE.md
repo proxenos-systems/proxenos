@@ -93,13 +93,18 @@ under `docs/architecture/`, close detail in commit bodies):
 
 **Open: v1.0/phase-8 — control-plane app + distribution** (PRD + locked design
 notes in `docs/prds/v1.0/phase-8-*.md`; branch `v1.0-phase-8-control-plane`).
-**8.1 (PTY attach) shipped + AVF-live-proven 2026-06-12**: control-frame PTY
-set 13–16, agent openpty with registration synchronous to the exec request
-(type-ahead-safe — the live-found fix), `attach_in` + the tag-91 mode-switch
-RPC + inline relay, `proxenos-test-client sandbox attach`, live twins. Open on
-8.1: the youki live twin run + the Linux base-image SHA recapture (devbox
-session). Reattach-after-disconnect deferred (`future/0019`). Next: 8.2 (async
-jobs), 8.3 (app scaffold).
+**8.1 (PTY attach) shipped + AVF-live-proven 2026-06-12** (control frames
+13–16 + tag 91, the type-ahead fix; open: youki live twin + base-image SHA
+recapture — devbox; reattach deferred, `future/0019`). **8.2 (async jobs)
+shipped**: IPC 92–95, the session-scoped in-memory `JobRegistry`, two-door
+operations (no new authority/audit kinds), `--async` + `job` CLI, the jobs
+e2e (`future/0018` resolved). **8.3 (app scaffold) shipped**: `app/` —
+Bun-pinned Svelte 5 runes + Vite frontend and the `proxenos-app` Tauri core
+(macOS-gated workspace member); typed commands over the daemon socket, ts-rs
+codegen drift-checked in CI (`app` job), the Status pane + symbolon mark.
+App conventions pinned under "Code conventions → App frontend". Next: 8.4
+(status + routing surfaces), 8.5 (credentials/recipes/terminal), 8.6
+(distribution + close).
 
 Registered audit kinds total **43**; workspace version **0.7.0**.
 
@@ -449,9 +454,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Public core is **AGPL-3.0-only** (`license.workspace = true`; SPDX `license` field,
   not `license-file` — setting both is a Cargo error); relicensing is an ADR-level
   decision (ADR 0009).
-- Every authored `.rs` under `crates/` (incl. `build.rs`/fixtures) starts with a
-  `// SPDX-License-Identifier: AGPL-3.0-only` + copyright header; `third_party/`
-  excluded; the CI `license` job greps it.
+- Every authored `.rs` under `crates/` AND `app/src-tauri/` (incl.
+  `build.rs`/fixtures) starts with a `// SPDX-License-Identifier: AGPL-3.0-only` +
+  copyright header — authored `app/src` frontend sources too, in their comment
+  flavor; `third_party/` + generated `app/src/lib/bindings/` excluded; the CI
+  `license` job greps the `.rs` set.
 - All contributions are **CLA-covered** (coverage is the invariant, not the flavor;
   Harmony **HA-CAA** now, may relax to HA-CLA; bot-gated). A DCO alone is insufficient.
 - CLA **outbound-license = "any terms"** (Harmony §2.3), never OSI/FSF-only — ownership
@@ -492,6 +499,25 @@ or change an invariant, write it **in full there** and add/update **one line** h
   via `OffsetDateTime::now_utc().format(&Rfc3339)`. The audit hash and
   the `audit_entries.timestamp` column commit to the exact same byte
   string.
+
+### App frontend (`app/`, v1.0/8.3+)
+
+- **Svelte 5 runes ONLY — no stores, no `$:`, no legacy reactivity** (`$state` /
+  `$derived` / `$effect` / `$props`; the design-notes tripwire: runes-idiom drift
+  at a pane review ⇒ the recorded React fallback fires). `svelte-check` is in the
+  gate (CI `app` job) beside the ts-rs codegen drift check.
+- **Bun is package manager + script runner only** (pinned `.bun-version`, CI
+  installs exactly that; `bun.lock` committed; `bun audit` in CI). Vite stays the
+  bundler; nothing shipped executes under Bun; never upgrade Bun across the
+  Zig→Rust rewrite boundary until the Rust core is the soaked stable channel.
+- **Frontend types are generated, never hand-written**: command DTOs live in
+  `app/src-tauri/src/types.rs` (ts-rs); `cargo test -p proxenos-app --lib`
+  regenerates `app/src/lib/bindings/`; commit the output (CI fails on drift).
+  `app/src/lib/ipc.ts` is the only file that names invoke-command strings.
+- The app is an ordinary daemon IPC client (no authority of its own; Principle
+  17 — no daemon path assumes the app is the caller). Tauri hardening: CSP
+  pinned, no remote content, `core:default` permissions only, `bundle.active`
+  false until 8.6.
 
 ## Tooling notes
 

@@ -1,6 +1,9 @@
 # PRD: v1.0/phase-8 — Control plane app + distribution
 
-> **Status:** Draft, ready for implementation
+> **Status:** In implementation — 8.1 shipped (AVF-live-proven 2026-06-12; the
+> youki live twin + Linux base-image SHA recapture ride the devbox session),
+> 8.2 shipped (async jobs, `future/0018` resolved), 8.3 shipped (the app
+> scaffold). Next: 8.4 (status + routing surfaces).
 > **Priority:** v1.0's final phase — the flagship UX surface and the distribution channel; close stamps **`0.8.0`** (v1.0 feature-complete; the soft-public-availability gate is a separate checklist, see design-notes decision 6).
 > **Executor plan (four sessions):**
 > - **Session A = 8.1 (PTY attach)** — Claude **Fable 5, high**, per-turn **max reserved**: new guest-facing surface live-proven on both platforms — the 4.7/7.4 territory class.

@@ -64,6 +64,9 @@ proxenos/
 │   ├── proxenos-agent-entrypoint/   # binary: in-sandbox PID-1        (foundation 4)
 │   ├── proxenos-doctor/             # environment diagnostics
 │   └── proxenos-test-client/        # CLI test harness for the daemon
+├── app/                             # control-plane app               (v1.0 phase 8)
+│   ├── src-tauri/                   # workspace member: proxenos-app (Tauri core)
+│   └── src/                         # Svelte 5 + TS frontend (Bun + Vite; see app/README.md)
 └── proto/                           # .proto files
 ```
 
