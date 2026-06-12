@@ -364,7 +364,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `CapabilityGrant` / IPC `oneof body` tags are append-only: caps 20–24, creds
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM (`future/0017`)**, network-policy mgmt RPCs
   60–61, pool registry 70–79, recipes 80–84, routing 85–90 (`route_dry_run` 85,
-  `calibrate_pool` 86, route-alias CRUD 87–90 — no new grant, `PoolManage`-gated) (+ grant variants: `NetworkPolicyGrant`
+  `calibrate_pool` 86, route-alias CRUD 87–90 — no new grant, `PoolManage`-gated),
+  PTY attach 91 (v1.0/8.1 — the one mode-switching RPC besides tag 50) (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
@@ -413,7 +414,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   cannot open a daemon session.
 - Tag 50 is reserved permanently (`SandboxControlHello` / `SandboxControlReady`).
 - `SandboxControlFrame.body` tags are append-only: 1–7 set, 8–11 reserved (Phase 5
-  syscall dispatcher), `credential_env = 12`.
+  syscall dispatcher), `credential_env = 12`, PTY frames 13–16 (v1.0/8.1 — the
+  control-frame extension path, no new vsock port).
+- PTY attach adds no new authority (v1.0/8.1): tag 91 gates exactly like exec
+  (`SandboxExec` name patterns + owner opacity, refusals BEFORE the mode switch);
+  the post-switch frames carry only terminal bytes/resizes; client disconnect =
+  SIGHUP hangup, no reattach in v1.0 (`docs/future/0019`); audits via the
+  existing `sandbox.exec_*` kinds + the append-only `tty` payload field.
 - The seccomp profile is allow-list (`SCMP_ACT_ERRNO(EPERM)` default); the
   allow-list is `seccomp.rs::allowed_syscalls()` — adding a syscall is
   security-sensitive (must enable none of the denied categories).

@@ -116,7 +116,9 @@ See also `docs/architecture/capabilities.md`,
   60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61);
   **`v1.0/phase-1` pool-registry RPCs occupy 70–79**; **`v1.0/phase-4` recipe RPCs
   occupy 80–84** (`RegisterRecipe`=80, `RemoveRecipe`=81, `ListRecipes`=82,
-  `GetRecipe`=83, `LaunchRecipe`=84). The
+  `GetRecipe`=83, `LaunchRecipe`=84); **`v1.0/phase-8` PTY attach occupies 91**
+  (`SandboxAttach`=91 — the one mode-switching RPC besides tag 50; see the
+  sandboxing section). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
@@ -354,8 +356,31 @@ See also `docs/architecture/sandboxing.md`,
   Phase 5 syscall dispatcher (`syscall_request`, `syscall_response`,
   `syscall_cancel`, `syscall_progress`). v1-prelim-housekeeping H.3 added
   `credential_env = 12` (daemon → entrypoint; carries post-handshake
-  credential-derived env vars; see the credential-bytes invariant above). New
-  variants extend the oneof with new tag numbers from 13+; never renumber.
+  credential-derived env vars; see the credential-bytes invariant above).
+  v1.0/8.1 added the PTY attach frames: `pty_output = 13` (entrypoint → daemon),
+  `pty_input = 14`, `pty_resize = 15`, `pty_close = 16` (daemon → entrypoint) —
+  the control-frame extension path the vsock-port invariant prescribes for new
+  control-plane operations (no new port; PTY I/O is the same interactive-scale
+  traffic class as `exec_output`). New variants extend the oneof with new tag
+  numbers from 17+; never renumber.
+- **PTY attach adds no new authority (v1.0/8.1).** `SandboxAttach` (tag 91) is
+  gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
+  name patterns cover the target, plus owner opacity, checked BEFORE the
+  response — every refusal answers an `Error` frame and leaves the connection
+  in RPC mode (enforced by the `sandbox_e2e` mode-switch assertion). After the
+  OK the connection becomes a duplex relay of `AttachClientFrame` /
+  `AttachServerFrame` until close (the tag-50 in-place protocol-switch
+  precedent; one connection per attach, never returning to RPC mode, with the
+  normal session teardown running when the relay ends). The post-switch frames
+  are deliberately minimal — terminal bytes and resizes only; the client can
+  never express an exec_id, a control-protocol frame, or a credential, so the
+  no-new-authority property is structural, not a runtime check. The attach env
+  is literal-only (credentials never ride this surface); `0x03` is just a byte
+  (the guest line discipline raises SIGINT — no signal plumbing); client
+  disconnect hangs the terminal up (guest master close → SIGHUP) — there is NO
+  reattach in v1.0 (`docs/future/0019`). Attach audits through the existing
+  `sandbox.exec_*` kinds with the append-only `tty` payload field (the phase-7
+  structural-attribution precedent); kinds stay at their registered total.
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are

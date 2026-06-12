@@ -180,6 +180,10 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# STALE as of v1.0/8.1 (the entrypoint gained the PTY exec mode — openpty
+# + the PTY frame handlers — which is a base-image input). Recapture on
+# the x86_64 devbox at the 8.1 youki live pass, the 7.4 pattern below.
+#
 # Inference-pump baseline — captured 2026-06-12 on x86_64 Aurora at the
 # v1.0/7.4 youki pass. Same image as the 4.7 baseline (trixie-slim +
 # ca-certificates curl git wget bash + the node:24-trixie-slim donor
