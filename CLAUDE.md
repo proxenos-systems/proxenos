@@ -102,8 +102,15 @@ e2e (`future/0018` resolved). **8.3 (app scaffold) shipped**: `app/` —
 Bun-pinned Svelte 5 runes + Vite frontend and the `proxenos-app` Tauri core
 (macOS-gated workspace member); typed commands over the daemon socket, ts-rs
 codegen drift-checked in CI (`app` job), the Status pane + symbolon mark.
-App conventions pinned under "Code conventions → App frontend". Next: 8.4
-(status + routing surfaces), 8.5 (credentials/recipes/terminal), 8.6
+App conventions pinned under "Code conventions → App frontend". **8.4
+(status + routing surfaces) shipped**: the pools/backends pane, the Memory
+loaded-set list/map (one additive proto field, `ModelFactsProto.size_bytes
+= 8` — the recorded acceptance-#10 deviation), the Tauri event layer
+(per-job watcher + the `route.decided` feed over tag 13), calibrate-as-job,
+and the routing pane (alias CRUD + the dry-run explain view; the daemon
+default preset displayed, never set). Live-found + fixed: the reconcile
+throughput wipe (invariant restoration) and the e2e socket steal (TMPDIR
+isolation; `future/0020`). Next: 8.5 (credentials/recipes/terminal), 8.6
 (distribution + close).
 
 Registered audit kinds total **43**; workspace version **0.7.0**.

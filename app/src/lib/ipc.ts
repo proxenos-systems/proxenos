@@ -15,6 +15,8 @@ import type { BackendView } from "./bindings/BackendView";
 import type { PoolView } from "./bindings/PoolView";
 import type { JobView } from "./bindings/JobView";
 import type { RouteDecision } from "./bindings/RouteDecision";
+import type { RouteAlias } from "./bindings/RouteAlias";
+import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 
 export type {
   DaemonStatus,
@@ -24,6 +26,8 @@ export type {
   PoolView,
   JobView,
   RouteDecision,
+  RouteAlias,
+  DryRunOutcome,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -115,6 +119,33 @@ export function omlxOpen(): Promise<void> {
  * backend's machine total). Null if unreadable. */
 export function hostMemoryTotal(): Promise<number | null> {
   return invoke<number | null>("host_memory_total");
+}
+
+/** The route-alias table, name-ordered. */
+export function routeAliasesList(): Promise<RouteAlias[]> {
+  return invoke<RouteAlias[]>("route_aliases_list");
+}
+
+/** Create or replace an alias (upsert by name; audited). */
+export function routeAliasSet(alias: RouteAlias): Promise<void> {
+  return invoke<void>("route_alias_set", { alias });
+}
+
+/** Remove an alias (audited). Resolves to whether it existed. */
+export function routeAliasRemove(name: string): Promise<boolean> {
+  return invoke<boolean>("route_alias_remove", { name });
+}
+
+/** Dry-run the routing engine — the explain view. Audited daemon-side
+ * (`route.decided`, dry-run attribution), so it also feeds the feed. */
+export function routeDryRun(args: {
+  target: string;
+  allowHosted: boolean;
+  minContext: number;
+  requiredModality: string | null;
+  policyOverride: string | null;
+}): Promise<DryRunOutcome> {
+  return invoke<DryRunOutcome>("route_dry_run", args);
 }
 
 /** Commands reject with the Rust `AppError` shape. */

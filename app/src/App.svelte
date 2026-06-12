@@ -10,6 +10,7 @@
   import { daemon, refresh } from "./lib/daemon.svelte";
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
   import PoolsPane from "./lib/panes/PoolsPane.svelte";
+  import RoutingPane from "./lib/panes/RoutingPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
 
   const panes = [
@@ -63,6 +64,8 @@
       <StatusPane />
     {:else if active === "Pools"}
       <PoolsPane />
+    {:else if active === "Routing"}
+      <RoutingPane />
     {:else}
       <h1>{active}</h1>
       <p class="muted">This pane arrives with a later phase-8 milestone.</p>

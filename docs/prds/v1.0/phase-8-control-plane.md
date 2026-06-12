@@ -3,7 +3,10 @@
 > **Status:** In implementation — 8.1 shipped (AVF-live-proven 2026-06-12; the
 > youki live twin + Linux base-image SHA recapture ride the devbox session),
 > 8.2 shipped (async jobs, `future/0018` resolved), 8.3 shipped (the app
-> scaffold). Next: 8.4 (status + routing surfaces).
+> scaffold), 8.4 shipped (status + routing surfaces: the pools/memory/routing
+> panes, the Tauri event layer, calibrate-as-job; one additive proto field —
+> `ModelFactsProto.size_bytes` — recorded as the acceptance-#10 deviation).
+> Next: 8.5 (credentials + recipes + the terminal).
 > **Priority:** v1.0's final phase — the flagship UX surface and the distribution channel; close stamps **`0.8.0`** (v1.0 feature-complete; the soft-public-availability gate is a separate checklist, see design-notes decision 6).
 > **Executor plan (four sessions):**
 > - **Session A = 8.1 (PTY attach)** — Claude **Fable 5, high**, per-turn **max reserved**: new guest-facing surface live-proven on both platforms — the 4.7/7.4 territory class.
@@ -77,7 +80,7 @@ Credential enroll/rotate/revoke + handle/use visibility (+ the `sk-ant-oat` refu
 
 ### 8.6 — Onboarding + distribution + close
 
-Onboarding (detect/register oMLX, hosted configure-or-skip, the seeded recipe, the coexistence framing, the 10-minute goal); DMG + codesign + notarytool in CI; the launchd-helper bundling (the known papercut zone — budgeted, founder-in-the-loop for signing operations); `tauri-plugin-updater` + manifest + key handling; Homebrew Cask; the end-to-end update verification; docs (`app.md` deep-dive or equivalent), landscape entry, README as-built, CLAUDE.md, **`0.8.0`** + the PRD as-built pass + the 0018 resolution note.
+Onboarding (detect/register oMLX, hosted configure-or-skip, the seeded recipe, the coexistence framing, the 10-minute goal); a minimal **Settings pane** (founder-recorded at the 8.4 review: connection/state-dir override, refresh-cadence knobs, app/daemon facts — scope settled at 8.6 planning); DMG + codesign + notarytool in CI; the launchd-helper bundling (the known papercut zone — budgeted, founder-in-the-loop for signing operations); `tauri-plugin-updater` + manifest + key handling; Homebrew Cask; the end-to-end update verification; docs (`app.md` deep-dive or equivalent), landscape entry, README as-built, CLAUDE.md, **`0.8.0`** + the PRD as-built pass + the 0018 resolution note.
 
 ## Normative invariants (what reviewers must protect)
 

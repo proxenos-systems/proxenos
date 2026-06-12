@@ -236,6 +236,93 @@ pub struct RouteDecision {
     pub requestor_context: Option<String>,
 }
 
+/// One route alias — the operator-editable named-target table row
+/// (v1.0/phase-6). Both a command result AND a command input (the
+/// editor round-trips it), hence `Deserialize`.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteAlias {
+    /// The operator-facing key (e.g. `proxenos/small`).
+    pub name: String,
+    /// `"class"` | `"model"`.
+    pub target_kind: String,
+    /// A class discriminant (`"small"` … `"frontier"`) or a
+    /// `model_variant_id`, per `target_kind`. The seeded
+    /// `proxenos/default` uses the `"any"` policy target.
+    pub target_value: String,
+    /// Per-alias preset discriminant; `None` = the daemon default
+    /// applies.
+    pub policy: Option<String>,
+    /// Per-alias hosted opt-in (OR'd with the request's).
+    pub allow_hosted: bool,
+}
+
+/// The six-factor score breakdown for one dry-run candidate (each a
+/// weighted contribution; `total` is their sum — the ranking key).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteFactors {
+    pub residency: f64,
+    pub locality: f64,
+    pub cost: f64,
+    pub throughput: f64,
+    pub headroom: f64,
+    pub capability: f64,
+    pub total: f64,
+}
+
+/// One ranked dry-run candidate.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteCandidateView {
+    /// Pool id (join key into the pools list for display names).
+    pub pool_id: String,
+    /// Total score (the chain is ordered by it, best first).
+    pub score: f64,
+    /// The factor breakdown; absent only if the daemon omitted it.
+    pub factors: Option<RouteFactors>,
+}
+
+/// One near-miss: a candidate a hard filter eliminated before scoring.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct NearMissView {
+    /// Pool id (join key).
+    pub pool_id: String,
+    /// Filter-stage discriminant (`"target_match"`, `"context_window"`,
+    /// `"modality"`, `"hosted_gate"`, `"flavor"`).
+    pub eliminated_by: String,
+}
+
+/// A dry-run outcome — the explain view's whole payload, mirroring the
+/// engine's `RouteOutcome` 1:1.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub enum DryRunOutcome {
+    /// A ranked chain exists.
+    Decided {
+        /// `"alias"` | `"model"` — how the target resolved.
+        resolution_kind: String,
+        /// The resolved alias name or model id.
+        resolution_value: String,
+        /// The preset that scored (always concrete).
+        preset: String,
+        /// Best first, with per-candidate factor breakdowns.
+        chain: Vec<RouteCandidateView>,
+    },
+    /// The target resolved but every candidate was hard-filtered out.
+    NoEligible {
+        resolution_kind: String,
+        resolution_value: String,
+        /// The preset that WOULD have scored.
+        preset: String,
+        near_misses: Vec<NearMissView>,
+    },
+    /// The target is neither an alias nor a known model id.
+    Unresolved { target: String },
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes
