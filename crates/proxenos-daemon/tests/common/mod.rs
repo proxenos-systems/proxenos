@@ -115,6 +115,12 @@ impl LiveDaemon {
                 "PROXENOS_POOL_PROBE_INTERVAL",
                 probe_interval_secs.to_string(),
             )
+            // Isolate the daemon's socket: `default_socket_path` honors
+            // TMPDIR, and without this the test daemon binds the SAME
+            // per-uid path as any live dev daemon, steals it (AddrInUse ->
+            // unlink -> rebind), and deletes it on exit — observed live at
+            // v1.0/8.4. The discovery file keeps client wiring transparent.
+            .env("TMPDIR", state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -193,6 +199,8 @@ impl LiveDaemon {
             // would race those manual writes. The immediate first tick still
             // fires, but no backend is registered yet, so it is a no-op.
             .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
+            // Socket isolation — see spawn_with_probe_interval.
+            .env("TMPDIR", self.state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()

@@ -44,6 +44,10 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
         .arg("info")
         .arg("--backend")
         .arg("memory")
+        // Socket isolation: default_socket_path honors TMPDIR — without
+        // this the test daemon steals (and on exit deletes) a live dev
+        // daemon's socket. See tests/common/mod.rs.
+        .env("TMPDIR", state_dir.path())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()

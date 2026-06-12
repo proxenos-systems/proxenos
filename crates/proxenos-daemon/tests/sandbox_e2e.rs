@@ -61,6 +61,8 @@ async fn sandbox_management_through_ipc() -> Result<()> {
         .arg("info")
         .arg("--backend")
         .arg("memory")
+        // Socket isolation — see tests/common/mod.rs.
+        .env("TMPDIR", state_dir.path())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
