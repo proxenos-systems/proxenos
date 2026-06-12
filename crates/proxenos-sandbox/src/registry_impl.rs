@@ -20,6 +20,7 @@
 //! The WASM component host (`docs/future/0017`) is deferred: `invoke_wasm`
 //! and a `Wasm` create request both return [`SandboxError::FeatureUnsupported`].
 
+use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
@@ -141,6 +142,16 @@ impl SandboxRegistry for SandboxRegistryImpl {
     ) -> Result<ExecutionReport, SandboxError> {
         self.ensure_native(sandbox_id, "exec_in").await?;
         self.native.exec_in(pass, sandbox_id, command).await
+    }
+
+    async fn attach_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: AttachCommand,
+    ) -> Result<AttachSession, SandboxError> {
+        self.ensure_native(sandbox_id, "attach_in").await?;
+        self.native.attach_in(pass, sandbox_id, command).await
     }
 
     async fn invoke_wasm(

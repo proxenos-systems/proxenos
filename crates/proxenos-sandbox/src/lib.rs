@@ -76,6 +76,7 @@
 #![deny(missing_docs)]
 #![deny(missing_debug_implementations)]
 
+pub mod attach;
 pub mod attribution;
 pub mod backend;
 pub mod base_image;
@@ -98,6 +99,7 @@ pub mod store;
 pub mod supervisor;
 pub mod wasm;
 
+pub use attach::{AttachCommand, AttachEvent, AttachSession};
 pub use attribution::Attribution;
 pub use backend::{NativeSandboxBackend, WasmSandboxBackend};
 pub use base_image::{

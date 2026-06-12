@@ -33,8 +33,9 @@
 //! All AVF-touching code is `#[cfg(target_os = "macos")]`-gated;
 //! Linux builds skip this module entirely.
 
+use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
-use crate::backend::control_channel::{ActiveExec, LiveControlChannel};
+use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
@@ -1160,6 +1161,7 @@ impl NativeMacOsVmBackend {
             argv_hash: argv_hash.clone(),
             authorizing_capability: pass.capability_id().to_string(),
             wall_time_ms,
+            tty: false,
         };
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
         let _ = self.audit.append(event).await;
@@ -1287,6 +1289,35 @@ impl NativeMacOsVmBackend {
         }
 
         Ok(report)
+    }
+
+    /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
+    /// sibling. The capability gate (`SandboxExec` name patterns) and
+    /// ownership opacity ran in dispatch, exactly like `exec_in`;
+    /// `pass` attributes the audit. The shared start logic (slot
+    /// registration, the exec_started/completed audits, the
+    /// `ExecRequest{tty}` frame, the exit-waiter) lives on
+    /// [`LiveControlChannel::start_attach`] — both backends are its
+    /// callers.
+    pub async fn attach_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: AttachCommand,
+    ) -> Result<AttachSession, SandboxError> {
+        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let channels = self.live_control_channels.read().await;
+        let Some(ch) = channels.get(&sandbox_id) else {
+            return Err(SandboxError::NotFound);
+        };
+        ch.start_attach(
+            sandbox_id,
+            exec_id,
+            &command,
+            self.audit.clone(),
+            pass.capability_id().to_string(),
+        )
+        .await
     }
 
     /// Send a signal to a macOS-VM sandbox's entrypoint (4.5c).
@@ -1939,27 +1970,6 @@ async fn handshake_one_conn(
             },
         )
         .await
-}
-
-/// SHA-256 of `argv` joined by 0x00, hex-encoded. Matches the
-/// Linux backend's helper of the same name; mirrors the
-/// `argv_hash` field semantics in `proto/audit_events.proto:177`.
-fn sha256_argv_hash(argv: &[String]) -> String {
-    use sha2::Digest;
-    let mut hasher = sha2::Sha256::new();
-    for (i, a) in argv.iter().enumerate() {
-        if i > 0 {
-            hasher.update([0u8]);
-        }
-        hasher.update(a.as_bytes());
-    }
-    let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        write!(&mut out, "{b:02x}").expect("write to String");
-    }
-    out
 }
 
 /// Map [`Signal`] to its POSIX number. Mirrors the Linux helper;
