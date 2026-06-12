@@ -12,10 +12,11 @@ and the class-override layer were built for.
 The crate is **pure** — no I/O. The kernel hands it owned snapshots and the
 `RouterState`; it returns a decision. That is what makes the whole engine
 table-testable against synthetic registry states (the milestone-6.2 scenario
-table is the phase's center of mass). v1.0 routes no live traffic — phase-7
-wires the brokered endpoint that feeds `RouterState` and dispatches over the
-chain; phase-6 ships and proves the engine through `route_dry_run` (the
-operator's what-if tool), the test-client, and the table tests.
+table is the phase's center of mass). Phase-6 shipped and proved the engine
+through `route_dry_run` (the operator's what-if tool), the test-client, and the
+table tests; since v1.0/phase-7 the brokered endpoint
+([`endpoint.md`](endpoint.md)) dispatches live traffic over the chain and feeds
+`RouterState`.
 
 Design basis: [Amendment 01](amendments/01-worker-pools.md)'s routing dimensions
 and [Amendment 07](amendments/07-paging-policy-and-residency.md)'s normative
@@ -167,7 +168,7 @@ tomorrow's small").
 ```
 RouteAlias {
     name: String,                 // what a client puts in the `model` field
-    target: AliasTarget,          // Class(CapabilityClass) | Model(model_variant_id)
+    target: AliasTarget,          // Class(..) | Model(model_variant_id) | Any (v1.0/7.4)
     policy: Option<PolicyPreset>, // None = the request/daemon default
     allow_hosted: bool,           // default false; an explicit operator opt-in
 }
@@ -178,10 +179,23 @@ RouteAlias {
   pattern), CRUD over IPC, `pool`-family gating (manage-gated writes, read-gated
   reads; routing needs no new grant — it is pool-registry-adjacent global
   infrastructure).
-- **Seeded defaults:** `proxenos/{small,mid,large,frontier}` → `Class(..)`, no
-  policy override, `allow_hosted: false` (idempotent, the recipe-seed pattern).
-  Everything beyond the four is operator-defined — `proxenos/haiku →
-  Model("qwen3-…")` or `fast-local → Class(Mid) + PreferFastest` is one CLI line.
+- **Seeded defaults:** `proxenos/{small,mid,large,frontier}` → `Class(..)` plus
+  **`proxenos/default` → `Any`** (v1.0/7.4 — the fifth seed, behind its own
+  generation sentinel), no policy overrides, `allow_hosted: false` (idempotent,
+  the recipe-seed pattern). Everything beyond the five is operator-defined —
+  `proxenos/haiku → Model("qwen3-…")` or `fast-local → Class(Mid) +
+  PreferFastest` is one CLI line.
+- **`AliasTarget::Any`** (`target_kind = "any"`, append-only; v1.0/7.4) declares
+  **no class floor**: a *policy* target ("my best available"), under which every
+  routable pool target-matches — unclassified included, because no floor means
+  no capability claim. The other hard filters (flavor, context, modality, the
+  fail-closed hosted gate) and the scorer's ranking (unclassified at the
+  capability floor) apply unchanged — `Any` widens the target match, never the
+  gate or the floors. This is what lets a fresh install (whose probed pools are
+  unclassified — no adapter reports parameter counts) route the seeded
+  `claude-code` recipe with zero operator action; classifying via the override
+  table is the *graduation* path to the class floors. Pinned by the 7.4
+  scenario rows.
 - **The drift story:** harnesses and recipes pin an alias once
   (`model_override = "proxenos/small"`); when the landscape shifts, the operator
   re-labels models (`pool class set`) or redefines the alias — no recipe,
@@ -197,9 +211,9 @@ backend's ground truth. Routing weights *residency* (a `paged_out` candidate
 carries Amendment 07's load-cost penalty) and absorbs a stale-residency miss as
 latency, never an error. Concurrency is the one live interface: `RouterState`
 ([`state.rs`](../../crates/proxenos-routing/src/state.rs)) ships per-backend
-in-flight counters the scorer weighs headroom against — **unconsumed by live
-traffic until phase-7** (dry-run and tests feed them synthetically; the
-interface is the v1 deliverable). Real memory admission, if ever wanted, belongs
+in-flight counters the scorer weighs headroom against — **fed by the
+endpoint's live dispatch since v1.0/7.2**, balanced on every exit path (the
+endpoint invariant). Real memory admission, if ever wanted, belongs
 to the metrics-fed / orchestrator era
 ([`future/0014`](../future/0014-pool-observability-and-orchestrated-multiplexing.md)).
 
@@ -327,8 +341,9 @@ The rules this subsystem must not break (full text in
 
 ## What's deferred
 
-- **Live request dispatch / streaming / the brokered endpoint** → phase-7 (which
-  feeds `RouterState` with live traffic and emits real-volume `route.decided`).
+- ~~**Live request dispatch / streaming / the brokered endpoint**~~ — **shipped
+  at v1.0/phase-7** ([`endpoint.md`](endpoint.md)): `RouterState` fed, real-volume
+  `route.decided` with structural requestor attribution.
 - **Prefill/decode-ratio + latency-budget scoring** → v1.x (reserved-unscored
   fields now).
 - **Memory admission / footprint accounting** →

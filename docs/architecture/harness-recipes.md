@@ -41,9 +41,10 @@ is the harness's SDK, and the Anthropic SDK appends `/v1/messages` to whatever
 `http://127.0.0.1:8000`). v1.0/phase-2's `BackendInstance.endpoint_url`
 **includes** `/v1` — its consumer is the adapter/router side, which treats it as
 the complete OpenAI-compatible API root and joins relative paths under it
-(`/v1/models/status`, …). The phase-7 author wiring a brokered endpoint between
-the two must translate: strip the registry URL's `/v1` (or join from the host
-root) before it becomes a recipe-injected base URL, never concatenate them.
+(`/v1/models/status`, …). The phase-7 endpoint translates between the two
+exactly this way (its dispatch `inference_url` + the launch-time
+`proxenos://broker` translation — the convention's third and fourth sites):
+strip/join, never concatenate.
 
 Persistence is the pool-registry shape: blob-authoritative prost descriptor in
 migration `0005` (`recipes` table) with denormalized `name`/`enabled` filter
@@ -153,44 +154,85 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
-## The seeded Claude Code default (`claude-code-local`)
+## The seeded defaults (`claude-code` + `claude-code-local`)
 
-v1.0 ships exactly ONE default recipe — **`claude-code-local`**
-(`proxenos-recipes/src/defaults.rs`) — because the machinery is
-harness-agnostic and more harnesses are operator-registered config, not code.
-Its operator-tunable values carry documented generic defaults: an UNPINNED
+v1.0 ships TWO default recipes (`proxenos-recipes/src/defaults.rs`) — the
+machinery stays harness-agnostic; more harnesses are operator-registered
+config, not code:
+
+- **`claude-code`** (v1.0/phase-7; stable id `...0002`) — **the recommended
+  default**: `endpoint_config.base_url = proxenos://broker` (translated at
+  launch to the in-guest pump address — see
+  [`endpoint.md`](endpoint.md)), `model_override: "proxenos/default"` (the
+  `AliasTarget::Any` alias — "my best available", so a fresh install routes
+  with **zero operator action**, unclassified pools included), and a
+  setup+git-only egress policy (brokered inference rides the per-sandbox
+  channel, not egress, so no inference destination exists in the policy).
+  This is the recorded-flagship recipe.
+- **`claude-code-local`** (the phase-4 seed; stable id `...0001`) — direct
+  keyless oMLX (`http://127.0.0.1:8000`, Anthropic flavor, no
+  `model_override`), the broker-bypass escape hatch; its in-sandbox use stays
+  subject to `future/0016`'s **direct-path posture** (resolved for the
+  brokered path).
+
+Shared operator-tunable defaults: an UNPINNED
 `npm install -g @anthropic-ai/claude-code` setup (`docs/future/0015` pre-bakes
-the harness into an image layer, removing the install), the well-known local
-oMLX endpoint (`http://127.0.0.1:8000`, Anthropic flavor, no
-`model_override`), an npm+GitHub+oMLX-host egress policy, and `extra_env`
+the harness into an image layer, removing the install) and `extra_env`
 pointing npm's global prefix into the Work mount
 (`npm_config_prefix=/work/.npm-global`, with PATH carrying its bin dir) — the
 sandbox rootfs is read-only on both backends, so a global npm install must
 land in a writable mount.
 
-(The seed was named plain `claude-code` through v1.0/phase-4; the `-local`
-suffix landed with the phase-5 recipe arc below. The rename is seed-name
-only — same stable id, no migration; a long-lived dev DB keeps its old row,
-which is CLI-removable.)
+(The phase-4 seed was named plain `claude-code` through v1.0/phase-4; the
+`-local` suffix landed with the phase-5 recipe arc below, and phase-7's
+brokered seed reclaimed the plain name. Renames are seed-name only — stable
+ids, no migration; a long-lived dev DB keeps old rows, CLI-removable.)
 
-**Seeding is idempotent AND operator-removable**: the daemon gates the silent
-seed (no audit — a startup system action, the capability-template precedent)
-on a state-dir sentinel (`<state_dir>/default-recipes.seeded`), so a default
-the operator deletes does NOT come back on restart — the sentinel persists
-after the row is gone.
+**Seeding is idempotent, operator-removable, AND generation-gated**: the
+daemon gates each silent seed *generation* (no audit — a startup system
+action, the capability-template precedent) on its own state-dir sentinel
+(`default-recipes.seeded` for the phase-4 set,
+`default-recipes-v2.seeded` for the phase-7 brokered seed), so a default the
+operator deletes does NOT come back on restart — while a later generation's
+seed still lands exactly once on existing state dirs. The route-alias seeds
+follow the same pattern (`default-route-aliases{,-v2}.seeded`).
 
-## The recipe arc (v1.0/phase-5)
+## The recipe arc (v1.0/phase-5 → completed at phase-7)
 
-"Local + API" is not a recipe configuration — it is *routing*, i.e. the
-phase-7 brokered endpoint. Until then, the transitional arc is three recipes
-(phase-5 design-notes decision 3); at phase-7, plain `claude-code` arrives
-pointed at the brokered endpoint and the distinction dissolves into policy:
+"Local + API" is not a recipe configuration — it is *routing*. The phase-5
+transitional arc (design-notes decision 3) completed exactly as designed:
+plain **`claude-code`** arrived at phase-7 pointed at the brokered endpoint,
+and the local/API distinction dissolved into routing policy (which pool the
+alias resolves to, whether an `allow_hosted` alias opens the gate):
 
 | Recipe | Status | Auth |
 |---|---|---|
-| `claude-code-local` | **seeded** (above) | none (keyless local oMLX) |
-| `claude-code-api` | **documented + operator-registered** (below); NOT seeded | brokered API key via a launch-issued handle |
+| `claude-code` | **seeded** (above) — the brokered default | none in-guest (the keyless placeholder dies at the endpoint's ingress; hosted pools authenticate via the backend's bind-time credential, daemon-side) |
+| `claude-code-local` | **seeded** (above) — direct-local escape hatch | none (keyless local oMLX) |
+| `claude-code-api` | **documented + operator-registered** (below); NOT seeded — direct-hosted escape hatch | brokered API key via a launch-issued handle |
 | `claude-code-subscription` | **runbook mount pattern only** (below); no recipe artifact ships | Claude Code's own OAuth, untouched |
+
+A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
+recipe via `recipe register --base-url proxenos://broker`) derives **no**
+egress destination and **refuses `--credential`** — the endpoint strips
+client auth at ingress, so a launch-issued key would be pointless exposure in
+the guest env.
+
+**Two operator runbook notes from the 7.4 live runs:**
+
+- **Alias names are harness-visible.** The recipe's `model_override` rides
+  `$ANTHROPIC_MODEL`, and Claude Code derives request feature flags from the
+  model *name*: an opaque alias name made it send the `effort` parameter,
+  which the strict hosted API 400s for haiku. Name hosted-facing aliases
+  something the harness understands — e.g. an alias literally named
+  `claude-haiku-4-5` targeting the dated catalog id
+  (`claude-haiku-4-5-20251001`), which is also a worked example of the
+  documented alias ▸ exact-model shadowing.
+- **Classification is graduation, not onboarding.** The seeded
+  `proxenos/default` (`Any`) routes unclassified pools, so nothing blocks a
+  fresh install; `pool override set` (`set_class_override`) is how an
+  operator graduates to the meaningful `proxenos/<class>` floors — the
+  destination, not the starting requirement.
 
 ### `claude-code-api` (the operator runbook)
 
@@ -309,14 +351,15 @@ The 4.7 live validation established:
   `model_override`) naming a model the oMLX serves — oMLX 404s unknown
   model names, so this knob is REQUIRED. Claude Code replied correctly
   through a real inference round-trip.
-- **In-sandbox claude → host-local plain-HTTP oMLX is a documented v1.0
-  limitation** ([`future/0016`](../future/0016-in-sandbox-plain-http-inference.md)):
-  HTTP clients bypass the egress relay for loopback targets, and for a
-  plain-`http://` base URL claude speaks absolute-form proxying, which the
-  CONNECT-only v1.0 egress refuses (a bodyless 400). Everything up to that
-  hop is live-proven (install through the proxy; claude runs under the
-  recipe env; telemetry denial is loud but non-fatal; the inference call is
-  attempted). Phase-7's brokered endpoint is the designed resolution.
+- **In-sandbox claude → host-local plain-HTTP oMLX (the DIRECT path,
+  `claude-code-local`) remains refused — posture, not gap**
+  ([`future/0016`](../future/0016-in-sandbox-plain-http-inference.md),
+  resolved-for-brokered at phase-7): for a plain-`http://` base URL claude
+  speaks absolute-form proxying, which the CONNECT-only egress refuses (a
+  bodyless 400). **The seeded brokered `claude-code` is the designed way
+  in** — its in-sandbox inference is live-proven on both backends
+  ([`endpoint.md`](endpoint.md)); this runbook's direct path stays the
+  host-level / escape-hatch story.
 
 Operator steps (host-level inference, the validated v1.0 flagship path):
 
@@ -336,9 +379,10 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
 
 ## Deferred
 
-- **The brokered endpoint** — phase-7 flips `endpoint_config` from
-  direct-to-backend to the daemon's inference endpoint; policy-bounded either
-  way, no schema change.
+- ~~**The brokered endpoint**~~ — **shipped at v1.0/phase-7** exactly as
+  forward-declared: `endpoint_config` flipped to `proxenos://broker` with no
+  schema change (the seeded `claude-code` above; deep-dive
+  [`endpoint.md`](endpoint.md)).
 - **Non-owner launchers** — v2 bounds pre-issuance by the launching
   principal's own authority (`attenuate`-from-held-parent).
 - **A `RecipeRead` split** — reads gate on `RecipeManage` in v1 at

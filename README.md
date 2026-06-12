@@ -23,7 +23,7 @@ The defining properties of the system:
 
 These constraints exist to make v1 shippable. They will be relaxed in later versions but must be honored strictly during initial implementation.
 
-- **Single agent backend: Claude Code.** The only adapter v1 ships drives the `claude` CLI as a subprocess inside a sandbox. Authentication is handled by Claude Code itself via the user's Max subscription; the daemon does not handle Anthropic API keys. Other adapters (Codex, Gemini, Grok, local models) are out of scope for v1 but the `AgentAdapter` trait is designed for easy addition.
+- **Single harness: Claude Code.** The only harness recipe v1 seeds launches the `claude` CLI inside a sandbox, talking to the daemon's brokered inference endpoint (`proxenos://broker` — local oMLX pools and/or hosted providers, selected by routing policy; live-proven on both sandbox backends at v1.0/phase-7). API keys are brokered: enrolled into the OS keychain, attached daemon-side at dispatch, never present in the guest (subscription OAuth is the documented mount-pattern exception, never broker-stored). Other harnesses are operator-registered recipe config, not code.
 - **Single user, single host.** The daemon binds to one OS user and refuses connections from other UIDs. Multi-user support is designed into the schema and types from day one but not exposed at runtime.
 - **No network IPC.** All client-daemon communication is over Unix domain sockets (Linux, macOS, WSL) with virtio-vsock for macOS sandbox-to-daemon traffic. No local TCP listener exists, by structural enforcement. This eliminates the entire ClawJacked class of attack.
 - **Linux and macOS are first-class platforms.** Windows is supported via WSL2; native Windows is deferred. Tier-one CI runs on Linux native, Linux-in-WSL2, and macOS.
@@ -31,37 +31,39 @@ These constraints exist to make v1 shippable. They will be relaxed in later vers
 
 ## Project layout
 
-A Rust workspace with one binary crate and several library crates:
+A Rust workspace — the `proxd` daemon plus the in-guest, CLI, and diagnostic
+binaries over the subsystem library crates. As-built through v1.0/phase-7 (the
+founding sketch's context/MCP/A2A/checkpoint/memory crates arrive with their
+phases):
 
 ```
 proxenos/
 ├── Cargo.toml                       # workspace
 ├── crates/
-│   ├── proxenos-daemon/             # binary: the daemon process
+│   ├── proxenos-daemon/             # binary: the daemon process (proxd)
 │   ├── proxenos-kernel/             # core: wires all subsystems together
 │   │
-│   ├── proxenos-identity/           # users, sessions, auth           (Phase 1)
-│   ├── proxenos-capabilities/       # capability engine               (Phase 2)
-│   ├── proxenos-credentials/        # credential broker               (Phase 3)
-│   ├── proxenos-sandbox/            # containers, VMs, WASM           (Phase 4)
-│   ├── proxenos-context/            # context blocks, trust, taint    (Phase 5)
-│   ├── proxenos-mcp/                # MCP host and server             (Phase 6)
-│   ├── proxenos-a2a/                # A2A protocol federation         (Phase 7)
-│   ├── proxenos-checkpoint/         # checkpointing and rewind        (Phase 8)
-│   ├── proxenos-memory/             # long-term memory + taint        (Phase 9)
+│   ├── proxenos-identity/           # users, sessions, auth           (foundation 1)
+│   ├── proxenos-capabilities/       # capability engine + policies    (foundation 2)
+│   ├── proxenos-credentials/        # credential broker + resolver    (foundation 3)
+│   ├── proxenos-sandbox/            # containers, VMs, egress, channels (foundation 4)
+│   │
+│   ├── proxenos-pools/              # pool registry                   (v1.0 phase 1)
+│   ├── proxenos-backends/           # backend adapters: oMLX + hosted (v1.0 phases 2, 5)
+│   ├── proxenos-recipes/            # harness recipes                 (v1.0 phase 4)
+│   ├── proxenos-routing/            # routing engine + aliases        (v1.0 phase 6)
+│   ├── proxenos-endpoint/           # brokered inference endpoint     (v1.0 phase 7)
 │   │
 │   ├── proxenos-store/              # sqlx pool, migrations (shared)
-│   ├── proxenos-ipc/                # UDS IPC (shared)
+│   ├── proxenos-ipc/                # UDS/vsock IPC (shared)
 │   ├── proxenos-proto/              # protobuf definitions (shared)
-│   ├── proxenos-audit/              # audit log (shared)
+│   ├── proxenos-audit/              # hash-chained audit log (shared)
 │   ├── proxenos-types/              # cross-phase identifiers (shared)
+│   ├── proxenos-prover/             # z3-backed policy prover
 │   │
-│   ├── proxenos-adapter-claude/     # Claude Code adapter             (Phase 5)
-│   ├── proxenos-agent-entrypoint/   # binary: in-sandbox entry        (Phase 4)
-│   ├── proxenos-mcp-bridge/         # binary: daemon-as-MCP-server    (Phase 6)
-│   ├── proxenos-wasm-shim/          # helper crate for WASM tool authors (Phase 4)
-│   ├── proxenos-test-client/        # CLI test harness for the daemon
-│   └── proxenos-tui/                # default TUI client (later)
+│   ├── proxenos-agent-entrypoint/   # binary: in-sandbox PID-1        (foundation 4)
+│   ├── proxenos-doctor/             # environment diagnostics
+│   └── proxenos-test-client/        # CLI test harness for the daemon
 └── proto/                           # .proto files
 ```
 

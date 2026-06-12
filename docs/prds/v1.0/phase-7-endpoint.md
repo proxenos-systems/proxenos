@@ -1,6 +1,16 @@
 # PRD: v1.0/phase-7 — Unified inference endpoint
 
-> **Status:** Draft, ready for implementation
+> **Status:** **CLOSED** (7.1–7.5; workspace `0.7.0`). The flagship (acceptance #8,
+> no fallback clause) is live-recorded on BOTH backends, 2026-06-12: AVF (the
+> flagship + the hosted-bound variant, one 46.5s pass) and youki (07:02:47 UTC,
+> 14.97s, against oMLX over LAN). As-built deltas from this spec, each recorded in
+> the §as-built notes at the bottom and in the amended
+> [design notes](phase-7-design-notes.md): decision 7's seed targets the new
+> `proxenos/default` / `AliasTarget::Any` alias (not the `proxenos/small` class
+> floor); NO_PROXY is injected, not assumed; client request headers forward
+> verbatim minus the ingress strip; the broker translation is the suffix
+> convention's FOURTH site. Subsystem deep-dive:
+> [`docs/architecture/endpoint.md`](../../architecture/endpoint.md).
 > **Priority:** v1.0 — the phase the project has pointed at since the README's first sketch: live traffic meets routing, `RouterState` gets fed, `route.decided` goes per-request, and **`future/0016` resolves** — in-sandbox Claude Code talking to local oMLX through the broker is this phase's flagship. Phase-7 close bumps the workspace to **`0.7.0`**.
 > **Executor plan (two sessions, one switch):**
 > - **Session A = 7.1 + 7.2 + 7.3** — Claude Opus 4.8, **xhigh**: all daemon-side HTTP work (server, dispatch, streaming) — wiremock-testable, design weight in this PRD, one warm context.
@@ -141,3 +151,41 @@ Cross-flavor translation (v1.x); embeddings/`pool_kind`; an inference capability
 - `RouterState` interior-mutability shape (atomics vs `RwLock` — executor's call, note which; balance is the invariant either way).
 - Whether the host listener serves `/v1/models` without any sandbox running (it should — it is the operator's smoke-test surface; lean yes).
 - Per-sandbox UDS path scheme under the runtime dir (executor grounds against the existing socket hygiene).
+
+## As-built notes (7.5 close-out pass)
+
+Resolved open questions: the pump constant is **52002** — one number for the AVF
+vsock port AND the guest-loopback TCP port (`proxenos_sandbox::inference::INFERENCE_PORT`);
+`RouterState` is a `Mutex<HashMap>` with an RAII `InFlightGuard` (balance pinned by the
+wiremock exit-path suite); the host listener serves `/v1/models` with nothing running;
+the inference UDS lives in the per-sandbox control dir (`inference.sock` beside
+`daemon.sock` — the egress.sock carry, zero new OCI mounts, cleanup rides the existing
+dir wipes).
+
+Deviations from this spec, each planner-reviewed:
+
+1. **Decision 7 corrected** (the substantive one): the seed's `model_override` is
+   `"proxenos/default"` — a new fifth seeded alias of new target kind
+   `AliasTarget::Any` (no class floor; a policy target) — not `"proxenos/small"`,
+   whose class floor correctly excludes the unclassified pools every fresh install
+   has (no adapter reports parameter counts). Floors/gate/scorer untouched; full
+   rationale in the amended design notes. Goal #9 / acceptance #7 read with this
+   substitution.
+2. **NO_PROXY injected, not assumed** (decision 1's amendment; live-found bug #1).
+3. **Client request headers forward verbatim** minus the ingress strip +
+   hop-by-hop (live-found bug #3 at the hosted run — `anthropic-beta` gates body
+   fields). The §architecture "forward verbatim" language always covered this; the
+   7.2 as-built under-delivered until 7.4.
+4. **The suffix convention's site count**: §"The channel (7.4)" calls the broker
+   translation "the third site" — it is the **fourth** (7.2's dispatch
+   `inference_url` was already the third).
+5. **Seed generations are sentinel-gated per-generation** (recipes v2 + aliases v2)
+   so the new seeds land once on existing state dirs while operator removals keep
+   surviving restarts — an unspecced mechanism the seeding rule required.
+6. Goal #10's hosted-bound variant is recorded on AVF (the `allow_hosted` alias
+   path, bind-time credential); two test-side live findings rode it (dated catalog
+   ids; harness-visible alias names → the `harness-recipes.md` runbook note).
+
+Live-found bugs: four, each fix + pinned test + commit-body entry (`ce4a492`).
+Audit kinds stayed **43**; `axum` stayed the only new dep; the egress-proxy diff
+across the phase is **empty**.

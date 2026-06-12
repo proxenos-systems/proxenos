@@ -1,17 +1,28 @@
 # Future 0016 — In-sandbox harness → host-local plain-HTTP inference
 
-> **Status:** Deferred (the v1.0 posture holds; resolution is phase-7 by design).
-> **Severity:** Functional limitation of the v1.0 flagship path, fully diagnosed
-> and bounded. The recipe machinery itself is unaffected; the host-level
-> Claude-Code-against-oMLX path is live-validated working.
+> **Status:** **RESOLVED for the brokered path (v1.0/phase-7, 2026-06-12)** — the
+> seeded `claude-code` recipe routes through the daemon's per-sandbox inference
+> channel, live-proven on both backends (the recorded 7.4 flagship runs). Both
+> prongs below die *structurally* on that path: the proxy is not on it (no
+> absolute-form-vs-CONNECT question) and guest-loopback is the design, not the bug
+> (prong 1's bypass is now deliberately **injected** as `NO_PROXY` — live-found at
+> 7.4, the clients do NOT bypass by default). The **direct** path — an in-sandbox
+> harness to a host-local plain-HTTP backend, i.e. `claude-code-local` —
+> **remains refused, and that is posture, not gap**: the CONNECT-only invariant
+> stands, and the brokered channel is the designed way in. The direct-path
+> resolution options below stay recorded for v1.x.
+> **Severity:** (historical) functional limitation of the v1.0 flagship path,
+> fully diagnosed and bounded; the flagship now ships brokered.
 > **First flagged:** 2026-06-09, during the v1.0/4.7 live Claude Code validation.
 > **Owner:** founder
-> **Related:** `docs/architecture/network-policy.md`,
+> **Related:** `docs/architecture/endpoint.md` (the resolution),
+> `docs/architecture/network-policy.md`,
 > `docs/architecture/harness-recipes.md`,
 > `prds/v1.0/phase-7-*` (the brokered endpoint),
 > `crates/proxenos-daemon/tests/recipes_live_e2e_macos.rs`
-> (`live_macos_recipe_launch_claude_code_against_omlx`, the opt-in probe that
-> auto-promotes to a full assertion when this lifts).
+> (`live_macos_recipe_launch_claude_code_against_omlx`, the opt-in DIRECT-path
+> probe — still auto-promoting if the direct limitation ever lifts;
+> `live_macos_recipe_launch_claude_code_broker_flagship`, the brokered proof).
 
 ## The finding (live-validated at v1.0/4.7)
 

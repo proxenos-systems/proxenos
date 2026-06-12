@@ -492,7 +492,7 @@ See also `docs/architecture/sandboxing.md`,
   the `Container::load`/`delete` API surface, and any cgroup-path-handling changes.
   Treat each youki minor bump as a security-sensitive review.
 - **macOS daemon↔sandbox vsock ports split control-plane from data-plane: 52000
-  control, 52001 egress.** The control channel (52000, one per-VM
+  control, 52001 egress, 52002 inference.** The control channel (52000, one per-VM
   `VZVirtioSocketListener`, 4.5c) carries typed control-plane frames; **new
   control-plane operations extend `proto/sandbox_control.proto::SandboxControlFrame.body`
   with new oneof tags, never a new port** — the single control connection already
@@ -500,7 +500,12 @@ See also `docs/architecture/sandboxing.md`,
   supervision, and teardown without buying isolation (the listener is already per-VM).
   A genuine **data-plane** channel — high-throughput, concurrent, opaque bytes — MAY
   warrant its own per-VM listener: egress (52001, `DnsAllowList` sandboxes only,
-  v1.0/3.5) is the first. Multiplexing egress over the control channel was rejected
+  v1.0/3.5) is the first; the **inference channel (52002, broker-targeted recipes
+  only, v1.0/7.4)** is the second, on the same justification (concurrent
+  HTTP/SSE byte streams that would head-of-line-block control I/O) and the same
+  no-handshake attribution model as egress (the per-VM listener is the identity —
+  the nonce-handshake bullet below applies to it verbatim).
+  Multiplexing egress over the control channel was rejected
   (`phase-3-design-notes.md` §4) because it would both **starve control I/O**
   (head-of-line-blocking exec behind a bulk download, after reinventing a stream mux
   inside the frame protocol) **and expose control-frame integrity to the tunnelled
@@ -523,7 +528,12 @@ See also `docs/architecture/sandboxing.md`,
   if** egress lets the guest assert an identity/selector, OR egress becomes
   secret-carrying (e.g. MITM, v1.x), OR CIDs ever become reusable within a daemon
   lifetime (today they are monotonic per process and the listener is aborted on
-  teardown).
+  teardown). **The inference channel (v1.0/7.4) inherits this verbatim** — it is
+  per-sandbox by construction on both backends (Linux: a *dedicated per-sandbox* UDS,
+  stronger than egress's shared-socket-plus-peer-lookup; macOS: the per-VM 52002
+  listener), the guest asserts nothing on it, and the daemon binds
+  `Attribution::Sandbox(id)` structurally at the listener. Client-supplied auth on the
+  channel is ceremony that dies at ingress, never an identity claim.
 - **Network egress is the sole off-box path; DNS is closed by construction, not by a
   resolver (v1.0).** A `DnsAllowList` sandbox has **no ambient network**: Linux runs it in
   an empty network namespace (only `lo`; no veth, no NAT, no nftables/iptables in the
@@ -858,6 +868,20 @@ See also `docs/architecture/sandboxing.md`,
   *filtering* contract: it ranks eligible candidates and scores an unclassified
   pool at a floor, but never lets one *match* a class floor it was filtered out
   of. Exact-model / `Model(..)`-alias requests bypass class entirely.
+  **`AliasTarget::Any` (v1.0/7.4) does not relax this rule — it declares no
+  floor at all**: a *policy* target ("my best available") under which every
+  routable pool is target-eligible, unclassified included, because admitting
+  unknown-capability pools under no floor claims no capability from absent
+  information. Flavor/context/modality, the fail-closed hosted gate, and the
+  scorer (unclassified at the capability floor) apply to `Any` unchanged —
+  `Any` widens the *target match*, never the gate or the floors. The
+  `target_kind` discriminant set (`"class"`, `"model"`, `"any"`) is
+  append-only (row data + `route.alias_set` payloads). Pinned by the 7.4
+  scenario rows (fresh-install-routes; gate-still-closed-under-Any;
+  unclassified-ranks-at-the-floor — each beside the floor still excluding on
+  the same registry). The seeded `proxenos/default` is the one `Any` seed;
+  classifying pools via the override table remains the *graduation* path to
+  the `proxenos/<class>` floors.
 - **Stale residency is a latency miss, never a routing error.** A `paged_out`
   candidate is routable at a weighted load-cost (the `residency` factor), not
   filtered out; authoritative readiness is known only at dispatch (phase-7).
@@ -895,14 +919,95 @@ See also `docs/architecture/sandboxing.md`,
   footprint field; the backend's own prefill admission control is authoritative,
   and daemon-side double bookkeeping would diverge from it. Concurrency is the one
   live interface — `RouterState`'s per-backend in-flight counters, which the
-  scorer weighs as headroom (unconsumed by live traffic until phase-7; fed
-  synthetically in tests). Real memory admission, if ever wanted, belongs to
-  `future/0014`.
+  scorer weighs as headroom (fed by the endpoint's live dispatch since
+  v1.0/7.2; the balance rule lives in the endpoint section below). Real memory
+  admission, if ever wanted, belongs to `future/0014`.
 - **`calibrate_pool` is the one dispatch-reachable `resolve_for_daemon` caller**
   (the credentials-section narrowing): it resolves only the pool's backend's
   bind-time credential, `PoolManage`-gated, plaintext never returned — see the
   `Broker::resolve_for_daemon` invariant above. Its `credential.resolved` egress
   is attributed to the distinct `pool_calibrate` consumer.
+
+---
+
+## Inference endpoint (v1.0/phase-7)
+
+Subsystem deep-dive: [`endpoint.md`](endpoint.md). The phase's locked decision
+record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
+
+- **The egress proxy is not on the inference path and is not modified.** The
+  per-sandbox inference channel is dedicated plumbing (Linux: `inference.sock`
+  in the per-sandbox control dir; macOS: per-VM vsock 52002; in-guest: the
+  agent's loopback pump at `127.0.0.1:52002`); CONNECT-only stands. The
+  phase-7 branch carries an **empty diff** under `crates/proxenos-sandbox/src/egress/`
+  — keep it that way: a bug that points at the proxy gets fixed elsewhere
+  (the NO_PROXY bullet below is the worked example).
+- **Client-supplied credentials die at ingress** — `authorization` /
+  `x-api-key` are stripped from the header map *before anything else can
+  observe it*: never logged, never forwarded, never compared. The
+  channel/listener is the authorization (attribution is structural); the key
+  header is client-must-have-a-value ceremony (the recipe-injected
+  `proxenos-keyless-local` placeholder). Backend credentials attach only via
+  the resolver's bind-time narrowing — never caller-chosen — under the
+  consumer discriminant **`"endpoint_dispatch"`**; the `credential.resolved`
+  consumer set is now `["backend_probe", "pool_calibrate",
+  "endpoint_dispatch"]`, append-only (tripwired).
+- **The model rewrite is the only body mutation; everything else forwards
+  verbatim, both directions — headers included.** Exactly `{model, stream}`
+  is read (lenient parse); `model` is rewritten to the selected pool's
+  `model_variant_id`; unknown body fields pass through untouched (the backend
+  owns its own validation). Client request headers forward verbatim minus the
+  ingress strip and hop-by-hop/entity headers (live-found at 7.4: dropping
+  `anthropic-beta` 400s a body the client validly beta-gated);
+  `anthropic-version` defaults only when the client sent none. Responses —
+  status, headers that matter, body, SSE stream — pass through
+  byte-for-byte. No cross-flavor translation in v1 (the flavor hard-filter
+  with `FilterStage::Flavor` near-miss attribution is the honest answer).
+- **No mid-stream failover, ever.** Failover walks the ranked chain on
+  connection failure **before the first response byte** only; once a response
+  has begun — any status, mid-stream death included — it returns verbatim (a
+  retry would duplicate tokens or splice streams).
+- **Attribution is structural; `route.decided` fires per request.** Requests
+  on sandbox S's channel are `sandbox:<S>`; host-listener requests are
+  `host-loopback`. The identity is the per-sandbox listener, never request
+  contents; `requestor_context` is an append-only field on the existing
+  `route.decided` payload (kinds stay at the registered count — a field, not
+  a kind), and channel requests set the envelope's `actor_sandbox`.
+- **`RouterState` counters balance on every exit path** — completion, client
+  cancel, error, and each failover hop (RAII guard moved into the response
+  pass-through). Pinned by the wiremock exit-path suite.
+- **The channel exists iff the recipe targets the broker** (`endpoint_config
+  .base_url == "proxenos://broker"`, exact match at validation): the
+  `Mount::InferenceSocket` directive is injected by `resolve_launch` as
+  platform plumbing, never recipe content (fix-#6 extended), and both
+  backends gate their listener + the in-guest pump env on it (fail-closed:
+  no directive or no wired sink ⇒ no channel, no pump). Possession of the
+  channel IS the inference grant in v1 (no `LlmInference` capability; a
+  first-class one is a recorded v2 multi-principal question).
+- **The host listener is opt-in and loopback-only** (`PROXENOS_HTTP_LISTEN`,
+  default off; non-loopback refused at startup AND at bind). No TLS, no
+  off-box exposure in v1.
+- **NO_PROXY is injected, not assumed** (live-found at the 7.4 flagship —
+  the corrected decision-1 assumption): whenever a backend injects the egress
+  proxy vars it also injects `NO_PROXY`/`no_proxy=localhost,127.0.0.1,::1`,
+  because proxy-aware clients (Claude Code included) otherwise route
+  guest-loopback targets through the relay as absolute-form plain HTTP into
+  the CONNECT-only 400. Load-bearing for the brokered pump; pinned in
+  `oci_spec` (live fixtures that *deliberately* proxy a host-side loopback
+  echo use curl `--noproxy ""` — a thing production guests never do).
+- **(Reaffirmed) the `/v1`-suffix convention: translate, never concatenate —
+  now four sites** (the Anthropic + OpenAI-compatible adapter probes, the
+  dispatch `inference_url`, and the launch-time `proxenos://broker`
+  translation: anthropic → host root, openai → `/v1` base). The sentinel
+  string never reaches the guest.
+- **Seed generations are sentinel-gated per generation** (v1.0/7.4,
+  generalizing the phase-4 rule): each seed generation (recipes:
+  `default-recipes.seeded`, `default-recipes-v2.seeded`; aliases:
+  `default-route-aliases.seeded`, `default-route-aliases-v2.seeded`) gets its
+  own state-dir sentinel, so an operator-removed default from one generation
+  stays removed while a later generation's seed still lands exactly once on
+  existing state dirs. Seeding stays silent (no audit) and never overwrites
+  an existing name.
 
 ---
 
