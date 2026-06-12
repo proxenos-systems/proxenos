@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Proxenos control-plane app — the Rust core (v1.0/8.3).
+//!
+//! Two halves with one boundary: [`types`] is the cross-platform
+//! command DTO surface (ts-rs single source of truth for the
+//! frontend's `src/lib/bindings/`), and the macOS-gated `daemon`
+//! module holds the Tauri commands that speak the existing IPC frame
+//! protocol to `proxd` — the app is a *client* of the daemon like any
+//! other; it carries no authority of its own and no daemon code knows
+//! it is the caller (Principle 17).
+
+pub mod types;
+
+#[cfg(target_os = "macos")]
+mod daemon;
+
+/// Build and run the Tauri app. macOS-only in v1.0 (phase-8 PRD); the
+/// Linux fast-follow flips the cfg gates.
+#[cfg(target_os = "macos")]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(daemon::DaemonState::default())
+        .invoke_handler(tauri::generate_handler![
+            daemon::daemon_connect,
+            daemon::daemon_status,
+            daemon::daemon_disconnect,
+            daemon::daemon_capabilities,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the Proxenos app");
+}

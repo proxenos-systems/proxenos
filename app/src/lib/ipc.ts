@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+// Typed wrappers over the Tauri invoke boundary — the only place the
+// frontend names a command string. Types come from src/lib/bindings/,
+// generated from the Rust DTOs by ts-rs (`cargo test -p proxenos-app
+// --lib`); CI fails on drift, so these imports are always in sync with
+// the daemon-side definitions.
+
+import { invoke } from "@tauri-apps/api/core";
+import type { DaemonStatus } from "./bindings/DaemonStatus";
+import type { AppError } from "./bindings/AppError";
+import type { SessionCapability } from "./bindings/SessionCapability";
+
+export type { DaemonStatus, AppError, SessionCapability };
+
+/** Connect to the daemon and open a session. `stateDir` overrides the
+ * default per-OS state directory for socket discovery. */
+export function daemonConnect(stateDir?: string): Promise<DaemonStatus> {
+  return invoke<DaemonStatus>("daemon_connect", { stateDir: stateDir ?? null });
+}
+
+/** Current connection snapshot; pings so a dead daemon reads as
+ * disconnected. */
+export function daemonStatus(): Promise<DaemonStatus> {
+  return invoke<DaemonStatus>("daemon_status");
+}
+
+/** Close the session (if any). */
+export function daemonDisconnect(): Promise<DaemonStatus> {
+  return invoke<DaemonStatus>("daemon_disconnect");
+}
+
+/** The session's capabilities (capability discovery — what this
+ * session holds). Rejects with `disconnected` when no session is
+ * open. */
+export function daemonCapabilities(): Promise<SessionCapability[]> {
+  return invoke<SessionCapability[]>("daemon_capabilities");
+}
+
+/** Commands reject with the Rust `AppError` shape. */
+export function isAppError(e: unknown): e is AppError {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    typeof (e as AppError).code === "string" &&
+    typeof (e as AppError).message === "string"
+  );
+}
+
+export function describeError(e: unknown): string {
+  if (isAppError(e)) {
+    return `${e.message} (${e.code})`;
+  }
+  return String(e);
+}

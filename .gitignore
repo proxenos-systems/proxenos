@@ -36,3 +36,15 @@ target
 # git bundles produced by local `git bundle` exports.
 *.bundle
 
+# Control-plane app (v1.0/8.3): frontend deps + build output, and the
+# Tauri build-script's regenerated capability schemas.
+/app/node_modules/
+/app/dist/
+/app/src-tauri/gen/schemas/
+
+# Working branding sources (symbolon mark, lockups, favicon renders).
+# The app commits copies of exactly what it uses (app/public/favicon.svg,
+# app/src-tauri/icons/icon.png, the inlined mark in Symbolon.svelte);
+# the source folder stays local until the branding settles.
+/proxenos_branding/
+

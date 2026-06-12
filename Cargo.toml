@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# app/src-tauri is the control-plane app's Rust core (v1.0/8.3,
+# `proxenos-app`) — it lives beside the frontend under app/ rather than
+# crates/ because the two halves version and ship together (Tauri's
+# conventional layout), but it IS a workspace member: same gate, same
+# version, same license header rules as every crates/* member.
+members = ["crates/*", "app/src-tauri"]
 # third_party/arcbox-vz is a vendored, locally-patched copy of arcbox-vz
 # 0.1.6 wired in via [patch.crates-io] at the end of this file. Exclude it
 # from the workspace so the acceptance gate (clippy -D warnings, test, doc)
@@ -162,6 +167,22 @@ vsock = "0.5"
 # reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
 # diff + rationale.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
+# v1.0/8.3: the control-plane app shell. `tauri` is the app runtime
+# (webview + IPC bridge + window management); `tauri-build` is its
+# build-script half (config validation + context codegen). Both are
+# macOS-gated in proxenos-app's manifest — the v1.0 app ships macOS-only
+# (phase-8 PRD), and gating keeps the Linux CI/dev-container builds free
+# of the webkit2gtk system-dep tree. MIT/Apache-2.0. The Linux fast-follow
+# flips the cfg gates, not the dependency declarations.
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+# v1.0/8.3: single-source-of-truth TS types for the app frontend —
+# `#[derive(TS)]` on the command DTOs generates app/src/lib/bindings/*.ts
+# via `cargo test -p proxenos-app --lib`; CI diffs the committed bindings
+# against a fresh export (drift check). Chosen over tauri-specta (still
+# 2.0.0-rc) for the boring-stack posture; revisit when the command
+# surface grows. MIT.
+ts-rs = { version = "12", features = ["serde-compat"] }
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
 proxenos-audit = { path = "crates/proxenos-audit" }

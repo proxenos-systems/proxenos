@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Dustin Douglas
+
+[package]
+name = "proxenos-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+# The Tauri runtime entry lives in the lib so `main.rs` stays a thin
+# cfg-gated shim (and so the ts-rs export tests run via `--lib`).
+name = "proxenos_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "proxenos-app"
+path = "src/main.rs"
+
+# Cross-platform half: the command DTOs (`types.rs`) and their ts-rs
+# export tests build everywhere — the Linux CI app job runs the codegen
+# drift check with no protoc/z3/webkit2gtk on the host.
+[dependencies]
+serde.workspace = true
+ts-rs.workspace = true
+
+# macOS-gated half: the Tauri runtime + the daemon IPC client. The v1.0
+# app is macOS-only (phase-8 PRD); gating here keeps `cargo build
+# --workspace` on Linux from pulling the webkit2gtk/gtk system-dep tree.
+# The Linux fast-follow flips these gates.
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "sync"] }
+proxenos-ipc.workspace = true
+proxenos-proto.workspace = true
+proxenos-store.workspace = true
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+tauri-build.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+tempfile.workspace = true
