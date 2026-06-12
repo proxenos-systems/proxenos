@@ -63,6 +63,9 @@ uuid.workspace = true
 gethostname.workspace = true
 
 [dev-dependencies]
+# v1.0/8.2 jobs_e2e: a wiremock oMLX bench surface drives a REAL async
+# calibrate job end-to-end through the daemon socket.
+wiremock = { workspace = true }
 anyhow.workspace = true
 prost.workspace = true
 proxenos-proto.workspace = true

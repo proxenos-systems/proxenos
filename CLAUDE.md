@@ -264,7 +264,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   30–36, sandbox 40–45, **46–49 RESERVED for 4.6 WASM (`future/0017`)**, network-policy mgmt RPCs
   60–61, pool registry 70–79, recipes 80–84, routing 85–90 (`route_dry_run` 85,
   `calibrate_pool` 86, route-alias CRUD 87–90 — no new grant, `PoolManage`-gated),
-  PTY attach 91 (v1.0/8.1 — the one mode-switching RPC besides tag 50) (+ grant variants: `NetworkPolicyGrant`
+  PTY attach 91 (v1.0/8.1 — the one mode-switching RPC besides tag 50), async
+  jobs 92–95 (v1.0/8.2) (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
@@ -276,6 +277,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `CapabilityIssue` is intentionally UNBOUNDED in v1 (ADR 0007 D2, an owner-admin
   primitive); do NOT add a delegation bound to the wire RPC.
 - `capability.*` audit kinds and `capability.denied` reason strings are append-only.
+- Async jobs (v1.0/8.2) add no authority and no audit kinds: the submit doors
+  run the sync internals verbatim (gates included, at execution); job failures
+  use only the eight wire codes; `JobProto.kind`/`.state` discriminants are
+  append-only; jobs are in-memory, session-scoped (opacity), dropped at session
+  close, restart-non-surviving — recorded.
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing.
 

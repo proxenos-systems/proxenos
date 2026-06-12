@@ -118,13 +118,34 @@ See also `docs/architecture/capabilities.md`,
   occupy 80–84** (`RegisterRecipe`=80, `RemoveRecipe`=81, `ListRecipes`=82,
   `GetRecipe`=83, `LaunchRecipe`=84); **`v1.0/phase-8` PTY attach occupies 91**
   (`SandboxAttach`=91 — the one mode-switching RPC besides tag 50; see the
-  sandboxing section). The
+  sandboxing section); **`v1.0/phase-8` async jobs occupy 92–95**
+  (`SubmitLaunchRecipe`=92, `SubmitCalibratePool`=93, `JobStatus`=94,
+  `JobList`=95). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
   the `recipe_manage = 24` unit-grant variant. The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only.
+- **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
+  forms (tags 92–93) wrap the sync request messages verbatim and run the
+  IDENTICAL connection-free internals — `launch_recipe_operation` /
+  `calibrate_pool_operation`, capability gates included, executed in the
+  spawned task — so authority and the audit trail cannot differ between the
+  two doors; a refused capability surfaces as a `failed` job carrying the
+  same wire pair the sync door answers (the pure `*_wire_code` mapping tables
+  are shared by construction — extend those, never a door-local mapping). Job
+  failures use ONLY the eight append-only wire codes. The `JobProto.kind`
+  (`recipe_launch` | `pool_calibrate`) and `.state`
+  (`running` | `completed` | `failed`) discriminant sets are append-only; a
+  completed job's `result_payload` is the kind's SYNC response message,
+  prost-encoded (one codec, both doors). Jobs are in-memory and
+  session-scoped: another session's job id reads `not_found` (opacity), the
+  per-session ring caps at 256 (finished evicted oldest-first; running never
+  evicted — a full-of-running ring refuses the submit), entries drop at
+  session close (running tasks detach; a launch's products are session-bound
+  and cascade with the session), and nothing survives daemon restart —
+  recorded limitations (design-notes decision 4 / `future/0018`).
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
   appear in row data (`capabilities.grant_kind`,
   `capability_templates.binding_kind`) and in audit payload BLOBs that consumers

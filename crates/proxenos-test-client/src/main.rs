@@ -50,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Backend(cmd) => backend_dispatch(&mut conn, cmd).await?,
         cli::Command::Pool(cmd) => pool_dispatch(&mut conn, cmd).await?,
         cli::Command::Recipe(cmd) => recipe_dispatch(&mut conn, cmd).await?,
+        cli::Command::Job(cmd) => job_dispatch(&mut conn, cmd).await?,
         cli::Command::Route {
             target,
             allow_hosted,
@@ -1325,7 +1326,10 @@ async fn pool_dispatch(conn: &mut Connection, cmd: &cli::PoolCommand) -> anyhow:
         }
         cli::PoolCommand::Enable { pool_id } => pool_set_enablement(conn, pool_id, true).await,
         cli::PoolCommand::Disable { pool_id } => pool_set_enablement(conn, pool_id, false).await,
-        cli::PoolCommand::Calibrate { pool_id } => pool_calibrate(conn, pool_id).await,
+        cli::PoolCommand::Calibrate {
+            pool_id,
+            submit_async,
+        } => pool_calibrate(conn, pool_id, *submit_async).await,
         cli::PoolCommand::Class(c) => match c {
             cli::PoolClassCommand::Get { model } => pool_class_get(conn, model).await,
             cli::PoolClassCommand::Set { model, class } => {
@@ -1608,24 +1612,52 @@ async fn pool_routable(
     }
 }
 
-async fn pool_calibrate(conn: &mut Connection, pool_id: &str) -> anyhow::Result<Value> {
+async fn pool_calibrate(
+    conn: &mut Connection,
+    pool_id: &str,
+    submit_async: bool,
+) -> anyhow::Result<Value> {
     // State the consequence plainly BEFORE perturbing the backend (the bench
     // trigger faults the model in and may evict resident models). Stderr so it
-    // never pollutes the JSON result on stdout.
+    // never pollutes the JSON result on stdout. The async door perturbs just
+    // the same — only the waiting moves.
     eprintln!(
         "calibrating pool {pool_id}: this faults the model into memory and runs a \
          real benchmark — on a demand-paged backend (oMLX) it may EVICT currently-\
          resident models. This can take a while on first model load."
     );
     let capability_id = pool_manage_cap(conn).await?;
+    let request = proto::CalibratePoolRequest {
+        capability_id,
+        pool_id: pool_id.to_string(),
+    };
+    if submit_async {
+        let frame = proto::ClientFrame {
+            request_id: 93,
+            body: Some(proto::client_frame::Body::SubmitCalibratePool(
+                proto::SubmitCalibratePoolRequest {
+                    request: Some(request),
+                },
+            )),
+        };
+        conn.send(&frame)
+            .await
+            .context("send SubmitCalibratePool")?;
+        let resp = recv_or_eof(conn, "SubmitCalibratePool").await?;
+        return match resp.body {
+            Some(proto::server_frame::Body::SubmitCalibratePool(r)) => Ok(json!({
+                "job_id": r.job_id,
+                "kind": "pool_calibrate",
+            })),
+            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+            other => Err(anyhow!(
+                "unexpected response to SubmitCalibratePool: {other:?}"
+            )),
+        };
+    }
     let frame = proto::ClientFrame {
         request_id: 86,
-        body: Some(proto::client_frame::Body::CalibratePool(
-            proto::CalibratePoolRequest {
-                capability_id,
-                pool_id: pool_id.to_string(),
-            },
-        )),
+        body: Some(proto::client_frame::Body::CalibratePool(request)),
     };
     conn.send(&frame).await.context("send CalibratePool")?;
     let resp = recv_or_eof(conn, "CalibratePool").await?;
@@ -2093,7 +2125,8 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             recipe_id,
             project,
             work,
-        } => recipe_launch(conn, recipe_id, project, work.as_deref()).await,
+            submit_async,
+        } => recipe_launch(conn, recipe_id, project, work.as_deref(), *submit_async).await,
     }
 }
 
@@ -2241,6 +2274,7 @@ async fn recipe_launch(
     recipe_id: &str,
     project: &str,
     work: Option<&str>,
+    submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     let mut mounts = vec![proto::RecipeLaunchMount {
@@ -2253,41 +2287,151 @@ async fn recipe_launch(
             host_path: w.to_string(),
         });
     }
+    let request = proto::LaunchRecipeRequest {
+        capability_id,
+        recipe_id: recipe_id.to_string(),
+        mounts,
+    };
+    if submit_async {
+        let frame = proto::ClientFrame {
+            request_id: 92,
+            body: Some(proto::client_frame::Body::SubmitLaunchRecipe(
+                proto::SubmitLaunchRecipeRequest {
+                    request: Some(request),
+                },
+            )),
+        };
+        conn.send(&frame).await.context("send SubmitLaunchRecipe")?;
+        let resp = recv_or_eof(conn, "SubmitLaunchRecipe").await?;
+        return match resp.body {
+            Some(proto::server_frame::Body::SubmitLaunchRecipe(r)) => Ok(json!({
+                "job_id": r.job_id,
+                "kind": "recipe_launch",
+            })),
+            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+            other => Err(anyhow!(
+                "unexpected response to SubmitLaunchRecipe: {other:?}"
+            )),
+        };
+    }
     let frame = proto::ClientFrame {
         request_id: 84,
-        body: Some(proto::client_frame::Body::LaunchRecipe(
-            proto::LaunchRecipeRequest {
-                capability_id,
-                recipe_id: recipe_id.to_string(),
-                mounts,
-            },
-        )),
+        body: Some(proto::client_frame::Body::LaunchRecipe(request)),
     };
     conn.send(&frame).await.context("send LaunchRecipe")?;
     let resp = recv_or_eof(conn, "LaunchRecipe").await?;
     match resp.body {
-        Some(proto::server_frame::Body::LaunchRecipe(r)) => {
-            let setup_report = if r.setup_report_payload.is_empty() {
-                Value::Null
-            } else {
-                let report = sbx::ExecutionReportProto::decode(r.setup_report_payload.as_slice())
-                    .context("decode setup-command ExecutionReport")?;
-                execution_report_to_json(&report)
-            };
-            Ok(json!({
-                "sandbox_id": r.sandbox_id,
-                "kind": r.kind,
-                "effective_cpu_millicores": r.effective_cpu_millicores,
-                "lifecycle_capability_id": r.lifecycle_capability_id,
-                "network_policy_capability_id": r.network_policy_capability_id,
-                "exec_capability_id": r.exec_capability_id,
-                "entrypoint": r.entrypoint,
-                "setup_report": setup_report,
-            }))
-        }
+        Some(proto::server_frame::Body::LaunchRecipe(r)) => launch_response_to_json(&r),
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to LaunchRecipe: {other:?}")),
     }
+}
+
+/// The LaunchRecipeResponse JSON shape, shared by the sync door and a
+/// completed `recipe_launch` job's decoded result.
+fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Value> {
+    let setup_report = if r.setup_report_payload.is_empty() {
+        Value::Null
+    } else {
+        let report = sbx::ExecutionReportProto::decode(r.setup_report_payload.as_slice())
+            .context("decode setup-command ExecutionReport")?;
+        execution_report_to_json(&report)
+    };
+    Ok(json!({
+        "sandbox_id": r.sandbox_id,
+        "kind": r.kind,
+        "effective_cpu_millicores": r.effective_cpu_millicores,
+        "lifecycle_capability_id": r.lifecycle_capability_id,
+        "network_policy_capability_id": r.network_policy_capability_id,
+        "exec_capability_id": r.exec_capability_id,
+        "entrypoint": r.entrypoint,
+        "setup_report": setup_report,
+    }))
+}
+
+// =============================================================================
+// v1.0/8.2: async-job dispatch (status / list)
+// =============================================================================
+
+async fn job_dispatch(conn: &mut Connection, cmd: &cli::JobCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::JobCommand::Status { job_id } => job_status(conn, job_id).await,
+        cli::JobCommand::List => job_list(conn).await,
+    }
+}
+
+async fn job_status(conn: &mut Connection, job_id: &str) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 94,
+        body: Some(proto::client_frame::Body::JobStatus(
+            proto::JobStatusRequest {
+                job_id: job_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send JobStatus")?;
+    let resp = recv_or_eof(conn, "JobStatus").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::JobStatus(r)) => {
+            let job = r.job.ok_or_else(|| anyhow!("JobStatus carried no job"))?;
+            job_to_json(&job)
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to JobStatus: {other:?}")),
+    }
+}
+
+async fn job_list(conn: &mut Connection) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 95,
+        body: Some(proto::client_frame::Body::JobList(proto::JobListRequest {})),
+    };
+    conn.send(&frame).await.context("send JobList")?;
+    let resp = recv_or_eof(conn, "JobList").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::JobList(r)) => {
+            let jobs: Vec<Value> = r
+                .jobs
+                .iter()
+                .map(job_to_json)
+                .collect::<anyhow::Result<_>>()?;
+            Ok(json!({ "jobs": jobs }))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to JobList: {other:?}")),
+    }
+}
+
+/// Render a JobProto, decoding a completed job's result_payload with
+/// the sync response codec for its kind (one codec, both doors).
+fn job_to_json(job: &proto::JobProto) -> anyhow::Result<Value> {
+    let result = if job.result_payload.is_empty() {
+        Value::Null
+    } else {
+        match job.kind.as_str() {
+            "recipe_launch" => {
+                let r = proto::LaunchRecipeResponse::decode(job.result_payload.as_slice())
+                    .context("decode LaunchRecipeResponse job result")?;
+                launch_response_to_json(&r)?
+            }
+            "pool_calibrate" => {
+                let r = proto::CalibratePoolResponse::decode(job.result_payload.as_slice())
+                    .context("decode CalibratePoolResponse job result")?;
+                json!({ "throughput": r.sample.as_ref().map(throughput_to_json) })
+            }
+            other => json!({ "undecoded_kind": other }),
+        }
+    };
+    Ok(json!({
+        "id": job.id,
+        "kind": job.kind,
+        "state": job.state,
+        "submitted_at": job.submitted_at,
+        "finished_at": if job.finished_at.is_empty() { Value::Null } else { Value::String(job.finished_at.clone()) },
+        "result": result,
+        "error_code": if job.error_code.is_empty() { Value::Null } else { Value::String(job.error_code.clone()) },
+        "error_message": if job.error_message.is_empty() { Value::Null } else { Value::String(job.error_message.clone()) },
+    }))
 }
 
 fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
