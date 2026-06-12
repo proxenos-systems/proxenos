@@ -111,6 +111,12 @@ export function omlxOpen(): Promise<void> {
   return invoke<void>("omlx_open");
 }
 
+/** Host physical memory in bytes (single-node v1.0: every local
+ * backend's machine total). Null if unreadable. */
+export function hostMemoryTotal(): Promise<number | null> {
+  return invoke<number | null>("host_memory_total");
+}
+
 /** Commands reject with the Rust `AppError` shape. */
 export function isAppError(e: unknown): e is AppError {
   return (

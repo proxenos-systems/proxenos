@@ -39,4 +39,10 @@ last_probed_at: string | null,
 /**
  * Reconcile-time `model_variant_id` prefix filters.
  */
-model_filter: Array<string>, };
+model_filter: Array<string>, 
+/**
+ * Memory admission ceiling in bytes (probe-observed for oMLX,
+ * else operator-set); `None` = unknown/unbounded. The memory
+ * view's frame. Well under 2^53, so `number` is exact.
+ */
+memory_ceiling_bytes: number | null, };

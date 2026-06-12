@@ -30,6 +30,7 @@ fn facts(total_params: Option<u64>) -> ModelFacts {
         quantization: None,
         mtp_capable: false,
         family: None,
+        size_bytes: None,
     }
 }
 

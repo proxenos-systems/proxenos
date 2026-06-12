@@ -96,6 +96,11 @@ pub struct BackendView {
     pub last_probed_at: Option<String>,
     /// Reconcile-time `model_variant_id` prefix filters.
     pub model_filter: Vec<String>,
+    /// Memory admission ceiling in bytes (probe-observed for oMLX,
+    /// else operator-set); `None` = unknown/unbounded. The memory
+    /// view's frame. Well under 2^53, so `number` is exact.
+    #[ts(type = "number | null")]
+    pub memory_ceiling_bytes: Option<u64>,
 }
 
 /// A measured throughput sample (see `ThroughputSample`).
@@ -154,6 +159,10 @@ pub struct PoolView {
     pub context_window: Option<u32>,
     /// Cost per million tokens; `None` when ≈ free (local).
     pub cost: Option<CostView>,
+    /// On-device weight size in bytes (measured, else the backend's
+    /// estimate); `None` = unknown. The memory view's box sizes.
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
 }
 
 /// A decoded async-job result, by job kind (the 8.2 discriminants;

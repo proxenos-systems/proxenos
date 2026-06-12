@@ -2036,6 +2036,7 @@ fn model_facts_to_json(m: &poolproto::ModelFactsProto) -> Value {
         "quantization": opt_string(&m.quantization),
         "mtp_capable": m.mtp_capable,
         "family": opt_string(&m.family),
+        "size_bytes": opt_u64_json(m.size_bytes),
     })
 }
 

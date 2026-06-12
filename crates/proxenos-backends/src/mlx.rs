@@ -415,6 +415,12 @@ struct ModelStatus {
     /// The model family (`qwen3_next`, `gpt_oss`, …).
     config_model_type: Option<String>,
     max_context_window: Option<u32>,
+    /// On-device weight size: measured once loaded.
+    #[serde(default)]
+    actual_size: Option<u64>,
+    /// oMLX's pre-load size estimate (admission-control input).
+    #[serde(default)]
+    estimated_size: Option<u64>,
 }
 
 // =============================================================================
@@ -478,6 +484,12 @@ fn map_model(m: &ModelStatus) -> Option<DiscoveredPool> {
             quantization: parse_quantization(&m.id),
             mtp_capable: false,
             family,
+            // Measured size wins over the estimate; 0/null -> None (the
+            // codec rejects Some(0)). Feeds the memory view (v1.0/8.4).
+            size_bytes: m
+                .actual_size
+                .filter(|&b| b > 0)
+                .or(m.estimated_size.filter(|&b| b > 0)),
         },
         // oMLX exposes no per-model speculative/draft state — conservative
         // default.
@@ -568,7 +580,28 @@ mod tests {
             model_type: Some(model_type.to_string()),
             config_model_type: Some("test_family".to_string()),
             max_context_window: Some(4096),
+            actual_size: None,
+            estimated_size: Some(6_000_000_000),
         }
+    }
+
+    #[test]
+    fn size_bytes_prefers_actual_over_estimated_and_filters_zero() {
+        let mut m = ms("m-4bit", "llm", true, false);
+        m.actual_size = Some(5_000_000_000);
+        m.estimated_size = Some(6_000_000_000);
+        let facts = map_model(&m).expect("llm maps").model_facts;
+        assert_eq!(facts.size_bytes, Some(5_000_000_000), "measured wins");
+        m.actual_size = Some(0);
+        let facts = map_model(&m).expect("llm maps").model_facts;
+        assert_eq!(
+            facts.size_bytes,
+            Some(6_000_000_000),
+            "0 actual -> estimate"
+        );
+        m.estimated_size = None;
+        let facts = map_model(&m).expect("llm maps").model_facts;
+        assert_eq!(facts.size_bytes, None, "no sizes -> None, never 0");
     }
 
     #[test]

@@ -119,6 +119,7 @@ impl PoolBuilder {
                     quantization: None,
                     mtp_capable: false,
                     family: None,
+                    size_bytes: None,
                 },
                 acceleration: Acceleration {
                     mtp_active: false,

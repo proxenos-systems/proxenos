@@ -40,6 +40,7 @@ fn backend_view(p: &proxenos_proto::pools::BackendInstanceProto) -> Result<Backe
         backend_version: b.backend_version,
         last_probed_at: b.last_probed_at,
         model_filter: b.model_filter,
+        memory_ceiling_bytes: b.memory_ceiling_bytes,
     })
 }
 
@@ -66,6 +67,7 @@ fn pool_view(domain: Pool, class: Option<CapabilityClass>, class_overridden: boo
         last_probed_at: domain.last_probed_at,
         context_window: domain.model_facts.context_window,
         cost,
+        size_bytes: domain.model_facts.size_bytes,
     }
 }
 
@@ -272,6 +274,26 @@ pub fn omlx_open() -> Result<(), AppError> {
     Ok(())
 }
 
+/// The host's physical memory in bytes (`sysctl hw.memsize`), or
+/// `None` if it can't be read. Valid as every local backend's machine
+/// total because v1.0 is single-node by construction (a backend's
+/// `endpoint_url` never crosses a node boundary) — the memory view's
+/// "reserved" segment is host total minus the backend's admission
+/// ceiling.
+#[tauri::command]
+pub fn host_memory_total() -> Option<u64> {
+    let out = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    String::from_utf8(out.stdout)
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .filter(|&b| b > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,6 +319,7 @@ mod tests {
                 quantization: None,
                 mtp_capable: false,
                 family: None,
+                size_bytes: None,
             },
             acceleration: Acceleration {
                 mtp_active: false,

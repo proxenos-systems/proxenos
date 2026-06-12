@@ -291,6 +291,7 @@ fn model_facts_to_proto(m: &ModelFacts) -> proto::ModelFactsProto {
         quantization: m.quantization.clone().unwrap_or_default(),
         mtp_capable: m.mtp_capable,
         family: m.family.clone().unwrap_or_default(),
+        size_bytes: m.size_bytes.unwrap_or(0),
     }
 }
 
@@ -308,6 +309,7 @@ fn proto_to_model_facts(p: proto::ModelFactsProto) -> Result<ModelFacts, PoolErr
         quantization: opt_string(p.quantization),
         mtp_capable: p.mtp_capable,
         family: opt_string(p.family),
+        size_bytes: opt_u64(p.size_bytes),
     })
 }
 
@@ -679,6 +681,7 @@ mod tests {
                 quantization: Some("mxfp4".to_string()),
                 mtp_capable: true,
                 family: Some("gpt-oss".to_string()),
+                size_bytes: Some(63_300_000_000),
             },
             acceleration: Acceleration {
                 mtp_active: true,

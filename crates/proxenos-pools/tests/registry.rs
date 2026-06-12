@@ -130,6 +130,7 @@ fn sample_probe(
             quantization: Some("mxfp4".to_string()),
             mtp_capable: false,
             family: Some("gpt-oss".to_string()),
+            size_bytes: None,
         },
         acceleration: Acceleration {
             mtp_active: false,

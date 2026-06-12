@@ -109,6 +109,7 @@ async fn seed_pool(state_dir: &Path, backend_id: &str) -> Result<String> {
                 quantization: None,
                 mtp_capable: false,
                 family: None,
+                size_bytes: None,
             },
             acceleration: Acceleration {
                 mtp_active: false,

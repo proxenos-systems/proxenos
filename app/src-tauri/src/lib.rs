@@ -39,6 +39,7 @@ pub fn run() {
             pools::class_override_set,
             pools::omlx_detect,
             pools::omlx_open,
+            pools::host_memory_total,
             jobs::calibrate_submit,
             jobs::jobs_list,
             audit::route_decisions_recent,

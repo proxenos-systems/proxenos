@@ -59,4 +59,9 @@ context_window: number | null,
 /**
  * Cost per million tokens; `None` when ≈ free (local).
  */
-cost: CostView | null, };
+cost: CostView | null, 
+/**
+ * On-device weight size in bytes (measured, else the backend's
+ * estimate); `None` = unknown. The memory view's box sizes.
+ */
+size_bytes: number | null, };

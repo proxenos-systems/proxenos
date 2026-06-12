@@ -21,6 +21,7 @@
     calibrateSubmit,
     classOverrideSet,
     describeError,
+    hostMemoryTotal,
     omlxDetect,
     omlxOpen,
     poolSetEnablement,
@@ -31,14 +32,21 @@
     type RouteDecision,
   } from "../ipc";
   import { jobs, trackCalibrate, untrackCalibrate } from "../jobs.svelte";
+  import PoolsMemoryView from "./PoolsMemoryView.svelte";
 
   let backends: BackendView[] = $state([]);
   let pools: PoolView[] = $state([]);
   let loading = $state(false);
   let error: string | null = $state(null);
   let omlxPresent = $state(false);
+  /** Host physical memory (single-node v1.0: every local backend's
+   * machine total) — the memory map's reserved-segment input. */
+  let hostTotal: number | null = $state(null);
   /** Pool id (or model id, for class edits) with an in-flight write. */
   let rowBusy: string | null = $state(null);
+  /** The Memory section's representation of the loaded set: compact
+   * list or the proportional map (same data, two shapes). */
+  let memView: "list" | "map" = $state("list");
 
   // ---- Calibrate-as-job (8.2's submit door behind the fault-in
   // consequence dialog) ----
@@ -204,10 +212,11 @@
     }
   }
 
-  /** Background refresh at probe cadence: residency/reachability are
-   * advisory probe-written facts, so the pane re-reads them about as
-   * often as the daemon re-writes them — silently (no spinner, no
-   * error-banner churn; the next tick retries). */
+  /** Background refresh: residency/reachability are advisory
+   * probe-written facts; the pane re-reads them silently (no spinner,
+   * no error-banner churn; the next tick retries). 15 s halves the
+   * worst-case probe+refresh staleness without chatty polling — the
+   * pane can never be fresher than the probe interval itself. */
   async function loadQuiet() {
     try {
       [backends, pools] = await Promise.all([backendsList(), poolsList()]);
@@ -218,7 +227,7 @@
 
   $effect(() => {
     if (!daemon.status.connected) return;
-    const t = setInterval(() => void loadQuiet(), 30_000);
+    const t = setInterval(() => void loadQuiet(), 15_000);
     return () => clearInterval(t);
   });
 
@@ -261,6 +270,7 @@
 
   $effect(() => {
     void omlxDetect().then((v) => (omlxPresent = v));
+    void hostMemoryTotal().then((v) => (hostTotal = v));
   });
 </script>
 
@@ -330,7 +340,24 @@
     </table>
   {/if}
 
-  <h2>Pools {#if pools.length > 0}<span class="count">({pools.length})</span>{/if}</h2>
+  {#if backends.length > 0}
+    <h2 class="sec-head">
+      Memory
+      <span class="seg" role="group" aria-label="memory representation">
+        <button class:on={memView === "list"} onclick={() => (memView = "list")}>
+          List
+        </button>
+        <button class:on={memView === "map"} onclick={() => (memView = "map")}>
+          Map
+        </button>
+      </span>
+    </h2>
+    <PoolsMemoryView {backends} {pools} mode={memView} hostTotalBytes={hostTotal} />
+  {/if}
+
+  <h2>
+    Pools {#if pools.length > 0}<span class="count">({pools.length})</span>{/if}
+  </h2>
   {#if pools.length === 0}
     <p class="muted">
       No pools discovered yet{loading
@@ -485,6 +512,10 @@
       in</strong> — loading it into memory, possibly evicting other
     models while the benchmark runs.
   </p>
+  <p class="muted">
+    The bench load is transient: oMLX unloads the model again when the
+    run completes. Only real inference keeps a model loaded.
+  </p>
   <div class="actions">
     <button class="btn" onclick={() => closeCalibrate()}>Cancel</button>
     <button class="btn primary" onclick={() => confirmCalibrate()}>
@@ -540,6 +571,35 @@
   .unit {
     font-weight: 400;
     text-transform: none;
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .seg button {
+    border: none;
+    background: var(--bg);
+    color: var(--fg-muted);
+    font: inherit;
+    font-size: 12px;
+    padding: 2px 10px;
+    cursor: pointer;
+  }
+
+  .seg button.on {
+    background: rgba(0, 123, 167, 0.12);
+    color: var(--brand);
+    font-weight: 600;
   }
 
   .cal {

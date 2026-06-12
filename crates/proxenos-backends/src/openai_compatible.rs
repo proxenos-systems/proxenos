@@ -198,6 +198,7 @@ fn map_model(m: &OaiModel) -> DiscoveredPool {
             quantization: None,
             mtp_capable: false,
             family: None,
+            size_bytes: None,
         },
         acceleration: Acceleration {
             mtp_active: false,
