@@ -156,6 +156,77 @@ pub struct PoolView {
     pub cost: Option<CostView>,
 }
 
+/// A decoded async-job result, by job kind (the 8.2 discriminants;
+/// one decode per kind, mirroring the sync response codec — "one
+/// codec, both doors").
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub enum JobResultView {
+    /// `calibrate_pool`'s sample (throughput's only writer).
+    PoolCalibrate {
+        tok_per_s: f32,
+        measured_at_concurrency: u32,
+    },
+    /// `recipe_launch`'s provisioned sandbox (consumed by the 8.5
+    /// recipes pane; decoded here so the job surface is complete).
+    RecipeLaunch { sandbox_id: String },
+}
+
+/// One async job as the app tracks it (v1.0/8.2 registry semantics:
+/// session-scoped, in-memory, dropped at session close). Also the
+/// payload of the `job-changed` Tauri event.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct JobView {
+    /// Job id (UUID).
+    pub id: String,
+    /// `"recipe_launch"` | `"pool_calibrate"` (append-only).
+    pub kind: String,
+    /// `"running"` | `"completed"` | `"failed"` (append-only).
+    pub state: String,
+    /// RFC 3339 submission timestamp.
+    pub submitted_at: String,
+    /// RFC 3339 completion timestamp; `None` while running.
+    pub finished_at: Option<String>,
+    /// Wire error code (one of the eight); `None` unless failed.
+    pub error_code: Option<String>,
+    /// Human-readable failure detail; `None` unless failed.
+    pub error_message: Option<String>,
+    /// Decoded result; `None` unless completed.
+    pub result: Option<JobResultView>,
+}
+
+/// One `route.decided` audit entry, projected for the status pane's
+/// feed (the audit-browser down-payment). Field semantics follow the
+/// append-only `RouteDecidedPayload`.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteDecision {
+    /// Audit-chain sequence (the feed's poll cursor). Monotonic and
+    /// session-lifetime-small; `number` is safe far beyond any local
+    /// log size.
+    #[ts(type = "number")]
+    pub sequence: u64,
+    /// RFC 3339 entry timestamp.
+    pub timestamp: String,
+    /// The request's target string (alias or model id).
+    pub target: String,
+    /// `"alias"` | `"model"` | `"unresolved"`.
+    pub resolution: String,
+    /// `"decided"` | `"no_eligible"` | `"unresolved"`.
+    pub outcome: String,
+    /// The selected pool; `None` unless decided.
+    pub selected_pool_id: Option<String>,
+    /// The preset that scored (or would have); `None` when unresolved.
+    pub preset: Option<String>,
+    /// Chain length (decided) / near-miss count (no_eligible) / 0.
+    pub candidate_count: u32,
+    /// Structural attribution: `"host-loopback"` / `"sandbox:<id>"`;
+    /// `None` for a dry-run.
+    pub requestor_context: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

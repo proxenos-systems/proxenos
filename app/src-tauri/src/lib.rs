@@ -14,7 +14,11 @@
 pub mod types;
 
 #[cfg(target_os = "macos")]
+mod audit;
+#[cfg(target_os = "macos")]
 mod daemon;
+#[cfg(target_os = "macos")]
+mod jobs;
 #[cfg(target_os = "macos")]
 mod pools;
 
@@ -35,6 +39,9 @@ pub fn run() {
             pools::class_override_set,
             pools::omlx_detect,
             pools::omlx_open,
+            jobs::calibrate_submit,
+            jobs::jobs_list,
+            audit::route_decisions_recent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");

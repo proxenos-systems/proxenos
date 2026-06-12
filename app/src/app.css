@@ -139,6 +139,16 @@ table.data th {
   color: var(--warn);
 }
 
+.badge.decided {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.no_eligible {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
 .mono {
   font-family: ui-monospace, Menlo, monospace;
   font-size: 13px;

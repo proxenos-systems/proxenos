@@ -13,6 +13,8 @@ import type { AppError } from "./bindings/AppError";
 import type { SessionCapability } from "./bindings/SessionCapability";
 import type { BackendView } from "./bindings/BackendView";
 import type { PoolView } from "./bindings/PoolView";
+import type { JobView } from "./bindings/JobView";
+import type { RouteDecision } from "./bindings/RouteDecision";
 
 export type {
   DaemonStatus,
@@ -20,6 +22,8 @@ export type {
   SessionCapability,
   BackendView,
   PoolView,
+  JobView,
+  RouteDecision,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -72,6 +76,29 @@ export function classOverrideSet(
   klass: string | null,
 ): Promise<void> {
   return invoke<void>("class_override_set", { modelVariantId, class: klass });
+}
+
+/** Submit an async pool calibration; returns the job id. Progress
+ * arrives as `job-changed` events (see jobs.svelte.ts). */
+export function calibrateSubmit(poolId: string): Promise<string> {
+  return invoke<string>("calibrate_submit", { poolId });
+}
+
+/** This session's jobs, submission-ordered. */
+export function jobsList(): Promise<JobView[]> {
+  return invoke<JobView[]>("jobs_list");
+}
+
+/** `route.decided` audit entries with sequence > sinceSequence,
+ * ascending, capped per page — a full page means "page again". */
+export function routeDecisionsRecent(
+  sinceSequence: number,
+  limit: number,
+): Promise<RouteDecision[]> {
+  return invoke<RouteDecision[]>("route_decisions_recent", {
+    sinceSequence,
+    limit,
+  });
 }
 
 /** Whether oMLX.app is installed (the tenet-1 deep-link affordance). */

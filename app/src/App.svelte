@@ -8,6 +8,7 @@
 <script lang="ts">
   import Symbolon from "./lib/Symbolon.svelte";
   import { daemon, refresh } from "./lib/daemon.svelte";
+  import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
   import PoolsPane from "./lib/panes/PoolsPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
 
@@ -25,6 +26,13 @@
   // First paint reflects reality, not an assumed "disconnected".
   $effect(() => {
     void refresh();
+    void initJobEvents();
+  });
+
+  // Jobs are session-scoped daemon-side: when the session ends, every
+  // job died with it — mirror that here.
+  $effect(() => {
+    if (!daemon.status.connected) clearJobs();
   });
 </script>
 

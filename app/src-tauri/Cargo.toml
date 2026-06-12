@@ -32,7 +32,7 @@ ts-rs.workspace = true
 # The Linux fast-follow flips these gates.
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "sync"] }
+tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
 prost.workspace = true
 proxenos-ipc.workspace = true
 proxenos-pools.workspace = true

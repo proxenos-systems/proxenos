@@ -27,12 +27,13 @@ export function backendKindLabel(kind: string): string {
 }
 
 /** Relative time for an RFC 3339 timestamp ("3m ago"); "never" for
- * null (the probe hasn't written yet). */
-export function relTime(ts: string | null): string {
+ * null (the probe hasn't written yet). Pass a reactive `now` to make
+ * rendered cells tick. */
+export function relTime(ts: string | null, now: number = Date.now()): string {
   if (!ts) return "never";
   const then = Date.parse(ts);
   if (Number.isNaN(then)) return ts;
-  const secs = Math.max(0, Math.round((Date.now() - then) / 1000));
+  const secs = Math.max(0, Math.round((now - then) / 1000));
   if (secs < 60) return `${secs}s ago`;
   const mins = Math.round(secs / 60);
   if (mins < 60) return `${mins}m ago`;
@@ -48,10 +49,22 @@ export function contextLabel(n: number | null): string {
   return String(n);
 }
 
-/** Throughput sample -> compact label. */
+/** `route.decided` requestor_context -> label: the empty/absent
+ * context is a dry-run (the 7.2 attribution convention). */
+export function requestorLabel(ctx: string | null): string {
+  if (!ctx) return "dry-run";
+  if (ctx === "host-loopback") return "endpoint";
+  if (ctx.startsWith("sandbox:")) {
+    return `sandbox ${ctx.slice("sandbox:".length, "sandbox:".length + 8)}`;
+  }
+  return ctx;
+}
+
+/** Throughput sample -> compact cell label; the units live in the
+ * column header ("tok/s @concurrency"). */
 export function throughputLabel(
   t: { tok_per_s: number; measured_at_concurrency: number } | null,
 ): string {
   if (!t) return "—";
-  return `${t.tok_per_s.toFixed(1)} tok/s @${t.measured_at_concurrency}`;
+  return `${t.tok_per_s.toFixed(1)} @${t.measured_at_concurrency}`;
 }
