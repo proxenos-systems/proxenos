@@ -10,7 +10,14 @@
 <script lang="ts">
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { connect, daemon, disconnect } from "../daemon.svelte";
-  import { appVersion, defaultStateDir, describeError } from "../ipc";
+  import {
+    appVersion,
+    defaultStateDir,
+    describeError,
+    launchAgentSet,
+    launchAgentStatus,
+    type LaunchAgentStatus,
+  } from "../ipc";
   import {
     REFRESH_OPTIONS,
     settings,
@@ -26,12 +33,34 @@
   let reconnecting = $state(false);
   let error: string | null = $state(null);
 
+  // Launch-at-login (LaunchAgent) state — local to this machine, no
+  // daemon connection needed.
+  let launchAgent: LaunchAgentStatus | null = $state(null);
+  let launchBusy = $state(false);
+  let launchError: string | null = $state(null);
+
   // App version is a build constant; the default state dir is a one-shot
-  // resolve. Neither needs a connection.
+  // resolve; the launch-agent status is a local probe. None need a
+  // connection.
   $effect(() => {
     void appVersion().then((v) => (appVer = v));
     void defaultStateDir().then((v) => (defaultDir = v));
+    void launchAgentStatus()
+      .then((s) => (launchAgent = s))
+      .catch(() => {});
   });
+
+  async function setLaunchAtLogin(enabled: boolean) {
+    launchBusy = true;
+    launchError = null;
+    try {
+      launchAgent = await launchAgentSet(enabled);
+    } catch (e) {
+      launchError = describeError(e);
+    } finally {
+      launchBusy = false;
+    }
+  }
 
   const daemonVer = $derived(daemon.status.daemon_version);
   const versionSkew = $derived(
@@ -124,6 +153,43 @@
   {/if}
 </section>
 
+<!-- Launch at login -->
+<section>
+  <h2>Launch at login</h2>
+  <p class="hint">
+    Start the Proxenos daemon automatically when you log in, so the app
+    and the <span class="mono">proxenos</span> CLI always find it — and the
+    local inference endpoint stays available. This adds a per-user macOS
+    login item; turn it off any time.
+  </p>
+  {#if launchAgent && !launchAgent.available}
+    <p class="sub warn">
+      Available in the installed app only — you're running an unpackaged
+      dev build.
+    </p>
+  {:else}
+    <label class="toggle">
+      <input
+        type="checkbox"
+        checked={launchAgent?.registered ?? false}
+        disabled={launchBusy || launchAgent === null}
+        onchange={(e) => setLaunchAtLogin(e.currentTarget.checked)}
+      />
+      <span>Start the daemon at login</span>
+    </label>
+    {#if launchAgent?.registered}
+      <span class="sub">
+        {launchAgent.running
+          ? "On — the daemon is running now."
+          : "On — registered (not currently running)."}
+      </span>
+    {/if}
+    {#if launchError}
+      <p class="error">{launchError}</p>
+    {/if}
+  {/if}
+</section>
+
 <!-- Auto-refresh -->
 <section>
   <h2>Auto-refresh</h2>
@@ -180,8 +246,7 @@
     <dd>{daemon.status.capabilities_issued ?? "—"}</dd>
   </dl>
   <p class="hint">
-    Launch at login and software updates arrive with the packaged
-    release.
+    Software updates arrive with the packaged release.
   </p>
 </section>
 
@@ -226,6 +291,19 @@
     border: 1px solid var(--border);
     border-radius: 6px;
     font: inherit;
+  }
+
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    cursor: pointer;
+    margin: 8px 0;
+  }
+
+  .toggle input {
+    width: auto;
   }
 
   .sub {

@@ -601,6 +601,24 @@ pub struct OmlxProbe {
     pub error: Option<String>,
 }
 
+/// Launch-at-login (LaunchAgent) state for the Settings toggle
+/// (v1.0/8.6). `available` is false when the app isn't running from a
+/// `.app` bundle (a dev `cargo run`), so the toggle disables itself
+/// rather than register a dev binary.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchAgentStatus {
+    /// Whether launch-at-login can be managed here (running from a
+    /// bundle with a sibling `proxd`).
+    pub available: bool,
+    /// Whether the LaunchAgent plist is installed (the toggle is on).
+    pub registered: bool,
+    /// Whether launchd currently reports the agent loaded/running.
+    pub running: bool,
+    /// The resolved bundled `proxd` path; `None` when not bundled.
+    pub proxd_path: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

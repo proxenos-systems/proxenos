@@ -24,6 +24,7 @@ import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
 import type { OmlxProbe } from "./bindings/OmlxProbe";
+import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 
 export type {
   DaemonStatus,
@@ -42,6 +43,7 @@ export type {
   RecipeLaunchEvent,
   LaunchMountArg,
   OmlxProbe,
+  LaunchAgentStatus,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -171,6 +173,19 @@ export function appVersion(): Promise<string> {
  * when no override is set). */
 export function defaultStateDir(): Promise<string> {
   return invoke<string>("default_state_dir");
+}
+
+/** Launch-at-login (LaunchAgent) status. `available:false` in an
+ * unbundled dev run (the toggle disables itself). */
+export function launchAgentStatus(): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("launch_agent_status");
+}
+
+/** Turn launch-at-login on/off; resolves to the new status. Enabling
+ * registers a per-user LaunchAgent for the bundled proxd and ensures a
+ * default config.toml (endpoint on) exists. */
+export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
 }
 
 /** The route-alias table, name-ordered. */

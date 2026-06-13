@@ -24,6 +24,8 @@ mod daemon;
 #[cfg(target_os = "macos")]
 mod jobs;
 #[cfg(target_os = "macos")]
+mod launchd;
+#[cfg(target_os = "macos")]
 mod onboarding;
 #[cfg(target_os = "macos")]
 mod pools;
@@ -83,6 +85,8 @@ pub fn run() {
             routing::route_dry_run,
             settings::app_version,
             settings::default_state_dir,
+            launchd::launch_agent_status,
+            launchd::launch_agent_set,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");
