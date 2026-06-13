@@ -160,13 +160,15 @@
         pids_max: 1024,
         wall_time_ms: 4 * 3600_000,
       },
-      // /scratch over /work for the secondary default: both are
-      // pre-baked AVF guest mountpoints (a hard requirement — the
-      // rootdisk is RO), but "scratch" says what the area is for.
-      // The seeded recipes keep /work (their npm prefix lives there).
+      // /harness is the one convention for the work-role default (the
+      // seeded recipes' Work mount since v1.0/8.6): /workspace is the
+      // project the harness works ON; /harness is the harness's own
+      // home (config, caches, installed tools). Both are pre-baked AVF
+      // guest mountpoints (a hard requirement — the rootdisk is RO;
+      // /scratch is the third baked path for recipes that want one).
       mount_spec: [
         { role: "project", guest_path: "/workspace", read_write: true },
-        { role: "work", guest_path: "/scratch", read_write: true },
+        { role: "work", guest_path: "/harness", read_write: true },
       ],
       allowed_destinations: [
         { pattern: "registry.npmjs.org", ports: [], protocols: ["https"] },
@@ -523,7 +525,10 @@
     <p class="hint">
       Pick a host folder for each mount the recipe declares. The
       sandbox sees them at the recipe's guest paths; nothing else on
-      this machine is visible to it.
+      this machine is visible to it. <span class="mono">project</span>
+      is the folder the harness works on;
+      <span class="mono">work</span> holds the harness's own home —
+      config, caches, installed tools — and persists between launches.
     </p>
     <div class="fields">
       {#each launchRoles as role (role)}
@@ -648,7 +653,11 @@
     <h4>Mounts</h4>
     <p class="hint tight">
       The only host folders the sandbox sees. Host paths are chosen at
-      launch; the recipe stores the guest side.
+      launch; the recipe stores the guest side. By convention
+      <span class="mono">/workspace</span> is the project the harness
+      works on, and <span class="mono">/harness</span> is the harness's
+      own home — its config, caches, and installed tools. Both persist
+      on this Mac as the folders you pick.
     </p>
     {#each editing.mount_spec as m, i (i)}
       <div class="row-line">
@@ -673,7 +682,7 @@
       onclick={() =>
         editing?.mount_spec.push({
           role: "work",
-          guest_path: "/scratch",
+          guest_path: "/harness",
           read_write: true,
         })}
     >

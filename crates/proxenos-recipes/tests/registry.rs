@@ -153,7 +153,7 @@ fn sample_recipe(name: &str) -> HarnessRecipe {
             },
             RecipeMount {
                 role: MountRole::Work,
-                guest_path: PathBuf::from("/work"),
+                guest_path: PathBuf::from("/harness"),
                 read_write: true,
             },
         ],

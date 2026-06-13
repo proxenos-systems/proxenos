@@ -20,7 +20,11 @@
 //! The descriptor here is the design-notes "v1.0 Claude Code default
 //! recipe" verbatim, with the operator-tunable values (the npm version
 //! pin, the oMLX endpoint, the model name) set to sensible documented
-//! defaults an operator overrides for their environment.
+//! defaults an operator overrides for their environment. One amendment
+//! since: the Work mount's guest destination is `/harness` (renamed from
+//! the design-notes' `/work` at v1.0/8.6 — pre-1.0, no installs to
+//! migrate; `/work` sat confusingly beside `/workspace`, and the mount
+//! is the harness's own home, which the name now states).
 //!
 //! The name carries the phase-5 recipe arc (`docs/prds/v1.0/`
 //! phase-5 design-notes decision 3): `claude-code-local` (this seed,
@@ -129,7 +133,7 @@ pub fn claude_code_recipe() -> HarnessRecipe {
             },
             RecipeMount {
                 role: MountRole::Work,
-                guest_path: PathBuf::from("/work"),
+                guest_path: PathBuf::from("/harness"),
                 read_write: true,
             },
         ],
@@ -145,17 +149,18 @@ pub fn claude_code_recipe() -> HarnessRecipe {
         lifetime: Lifetime::Session,
         // The sandbox rootfs is read-only on both backends, so everything
         // the harness writes must land in a writable mount — the Work
-        // mount is its home: HOME=/work gives npm its cache (`/work/.npm`,
-        // else `mkdir /.npm` ENOENTs the install — live-proven) and Claude
-        // Code its `~/.claude*` state; npm_config_prefix points the
-        // `npm install -g` into /work/.npm-global with its bin dir on
-        // PATH so the `claude` entrypoint resolves. Spec env reaches
-        // every exec (the agent-entrypoint's children inherit its process
-        // env), so one declaration covers setup + entrypoint.
+        // mount is its home: HOME=/harness gives npm its cache
+        // (`/harness/.npm`, else `mkdir /.npm` ENOENTs the install —
+        // live-proven) and Claude Code its `~/.claude*` state;
+        // npm_config_prefix points the `npm install -g` into
+        // /harness/.npm-global with its bin dir on PATH so the `claude`
+        // entrypoint resolves. Spec env reaches every exec (the
+        // agent-entrypoint's children inherit its process env), so one
+        // declaration covers setup + entrypoint.
         extra_env: vec![
             RecipeEnvEntry {
                 name: "HOME".into(),
-                value: "/work".into(),
+                value: "/harness".into(),
             },
             // The guest /tmp sits on the read-only rootfs (no tmpfs in the
             // recipe's mounts), and Claude Code dies SILENTLY at startup
@@ -164,15 +169,15 @@ pub fn claude_code_recipe() -> HarnessRecipe {
             // temp files on the writable Work mount.
             RecipeEnvEntry {
                 name: "TMPDIR".into(),
-                value: "/work".into(),
+                value: "/harness".into(),
             },
             RecipeEnvEntry {
                 name: "npm_config_prefix".into(),
-                value: "/work/.npm-global".into(),
+                value: "/harness/.npm-global".into(),
             },
             RecipeEnvEntry {
                 name: "PATH".into(),
-                value: "/work/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
+                value: "/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
             },
         ],
         enabled: true,

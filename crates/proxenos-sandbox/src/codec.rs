@@ -627,7 +627,7 @@ mod tests {
                 name: "FOO".into(),
                 value: EnvValue::Literal("bar".into()),
             }],
-            cwd: Some(PathBuf::from("/work")),
+            cwd: Some(PathBuf::from("/harness")),
             stdin: Some(b"input".to_vec()),
             capture_stdout: true,
             capture_stderr: false,

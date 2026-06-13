@@ -1976,7 +1976,7 @@ mod tests {
         // split must recover (name, value) pairs in index order.
         let cmdline = "proxenos.transport=vsock console=hvc0 \
              proxenos.env.0=ANTHROPIC_BASE_URL=http://127.0.0.1:8000/v1 \
-             proxenos.env.1=PATH=/work/.npm-global/bin:/usr/local/bin:/usr/bin:/bin";
+             proxenos.env.1=PATH=/harness/.npm-global/bin:/usr/local/bin:/usr/bin:/bin";
         let toks = parse_cmdline(cmdline);
         let mut entries = prefixed_tokens(&toks, "proxenos.env.");
         entries.sort_by_key(|(i, _)| *i);
@@ -1988,7 +1988,10 @@ mod tests {
             pairs,
             vec![
                 ("ANTHROPIC_BASE_URL", "http://127.0.0.1:8000/v1"),
-                ("PATH", "/work/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"),
+                (
+                    "PATH",
+                    "/harness/.npm-global/bin:/usr/local/bin:/usr/bin:/bin"
+                ),
             ]
         );
     }

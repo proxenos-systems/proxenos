@@ -75,4 +75,9 @@ lifetime: Session
 enabled: true
 ```
 
+*(v1.0/8.6 amendment: the Work mount's guest destination shipped renamed
+`/work` → `/harness` — the harness's own home, beside `/workspace` the
+project dir. The structure above otherwise stands; this block stays as the
+phase-4 record.)*
+
 The `network_policy` must permit the npm registry for `setup_command`, the oMLX host for inference, and the git hosts for harness git operations — a concrete instance of recipe network policy tying setup + inference + harness flows together. Per-launch `npm install` is a cold-start cost; pre-baking the harness into a Node+harness image layer is the [`future/0015`](../../future/0015-recipe-base-image-layering.md) payoff.

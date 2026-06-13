@@ -35,7 +35,9 @@ pub enum MountRole {
     /// The project/workspace directory the harness operates on — a launch
     /// argument, never stored in the recipe.
     Project,
-    /// A scratch/work directory.
+    /// The harness's own writable area — its home, caches, and installed
+    /// tools (conventionally mounted at `/harness`). A host bind like
+    /// every mount: contents persist on the host after the sandbox ends.
     Work,
 }
 

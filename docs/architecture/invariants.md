@@ -840,8 +840,10 @@ See also `docs/architecture/sandboxing.md`,
   `Mount::DaemonSocket` is intentionally NOT honored on AVF — the guest reaches
   the daemon over vsock and the shared host socket is never bind-mounted into a
   sandbox (ADR 0007 D1). AVF mount destinations must be pre-provisioned guest
-  mount points (`/workspace`, `/scratch`, and — since v1.0/phase-4, for the seeded
-  Claude Code recipe's Work mount — `/work` baked into the image): the rootdisk is
+  mount points (`/workspace`, `/scratch`, and — for the seeded Claude Code
+  recipes' Work mount, the harness's own home — `/harness` baked into the image;
+  renamed from phase-4's `/work` at v1.0/8.6, pre-1.0 with no installs to
+  migrate): the rootdisk is
   read-only, so the entrypoint cannot mkdir mount points at boot, but `mount`
   overlays an existing empty dir on a RO rootfs (arbitrary guest paths would need
   a writable-root overlay — deferred). RO enforcement on AVF is `EROFS` at the

@@ -1184,7 +1184,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
         .expect("the seeded recipe declares npm_config_prefix");
     let script = format!(
         "cat /workspace/marker.txt && \
-         echo rw-probe > /work/probe.txt && \
+         echo rw-probe > /harness/probe.txt && \
          test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
          test \"$npm_config_prefix\" = \"{npm_prefix}\"",
         base = seed.endpoint_config.base_url,
@@ -1530,9 +1530,9 @@ pub async fn drive_live_claude_code_api_flagship(
         &sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             180_000,
         ),
@@ -1937,9 +1937,9 @@ pub async fn drive_live_claude_code_broker_flagship(
         &sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             300_000,
         ),
@@ -2173,9 +2173,9 @@ pub async fn drive_live_claude_code_broker_hosted(
         &sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             180_000,
         ),

@@ -179,9 +179,14 @@ Shared operator-tunable defaults: an UNPINNED
 `npm install -g @anthropic-ai/claude-code` setup (`docs/future/0015` pre-bakes
 the harness into an image layer, removing the install) and `extra_env`
 pointing npm's global prefix into the Work mount
-(`npm_config_prefix=/work/.npm-global`, with PATH carrying its bin dir) — the
-sandbox rootfs is read-only on both backends, so a global npm install must
-land in a writable mount.
+(`npm_config_prefix=/harness/.npm-global`, with PATH carrying its bin dir) —
+the sandbox rootfs is read-only on both backends, so a global npm install must
+land in a writable mount. The Work mount is the harness's **home**
+(`HOME=/harness`, `TMPDIR`, npm cache + global prefix, `~/.claude*` state):
+`/workspace` is the project the harness works *on*; `/harness` is the
+harness's own durable area. (Renamed from `/work` at v1.0/8.6 — it sat
+confusingly beside `/workspace`, and "work" understated that the mount is a
+persistent host bind, not scratch space. Pre-1.0, no installs to migrate.)
 
 (The phase-4 seed was named plain `claude-code` through v1.0/phase-4; the
 `-local` suffix landed with the phase-5 recipe arc below, and phase-7's
@@ -313,11 +318,12 @@ not here" stance (design-notes decision 4); the leaner-base/per-harness-layer
 refinement stays tracked in `docs/future/0015`.
 
 On AVF, mount destinations must be pre-baked guest mountpoints; the guest
-bakes `/workspace`, `/scratch`, and — for the seeded recipe's Work mount —
-`/work`. (The guest-image build volume deliberately mounts at
-`/proxenos-build`, NOT a path a recipe might use: a `/work` collision once
-silently dropped the baked mountpoint from the rootfs and the guest panicked
-at boot. See the comment in `assets/macos-guest/build.sh`.)
+bakes `/workspace`, `/scratch`, and — for the seeded recipes' Work mount —
+`/harness` (renamed from `/work` at v1.0/8.6). (The guest-image build volume
+deliberately mounts at `/proxenos-build`, NOT a path a recipe might use: a
+collision with the then-`/work` mountpoint once silently dropped it from the
+rootfs and the guest panicked at boot. See the comment in
+`assets/macos-guest/build.sh`.)
 
 ## Audit
 

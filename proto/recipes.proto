@@ -58,7 +58,7 @@ message RecipeMountProto {
 enum MountRoleProto {
   MOUNT_ROLE_UNSPECIFIED = 0;      // rejected on decode
   MOUNT_ROLE_PROJECT = 1;          // the project/workspace dir (a launch argument)
-  MOUNT_ROLE_WORK = 2;             // scratch/work dir
+  MOUNT_ROLE_WORK = 2;             // the harness's writable home/work area
 }
 
 // Inference-endpoint config injected as env at launch (per api_flavor; see
