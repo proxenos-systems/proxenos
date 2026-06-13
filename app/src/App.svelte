@@ -15,6 +15,7 @@
   import PoolsPane from "./lib/panes/PoolsPane.svelte";
   import RecipesPane from "./lib/panes/RecipesPane.svelte";
   import RoutingPane from "./lib/panes/RoutingPane.svelte";
+  import SettingsPane from "./lib/panes/SettingsPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
   import TerminalPane from "./lib/panes/TerminalPane.svelte";
   import { PANES, ui } from "./lib/ui.svelte";
@@ -69,6 +70,8 @@
       <RoutingPane />
     {:else if ui.active === "Credentials"}
       <CredentialsPane />
+    {:else if ui.active === "Settings"}
+      <SettingsPane />
     {/if}
     <!-- Always mounted, hidden when inactive: terminal sessions are
          app-level and a pane switch must never tear down (= hang up)

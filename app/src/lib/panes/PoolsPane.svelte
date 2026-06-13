@@ -33,6 +33,7 @@
     type RouteDecision,
   } from "../ipc";
   import { jobs, trackCalibrate, untrackCalibrate } from "../jobs.svelte";
+  import { settings } from "../settings.svelte";
   import PoolsMemoryView from "./PoolsMemoryView.svelte";
 
   let backends: BackendView[] = $state([]);
@@ -228,7 +229,9 @@
 
   $effect(() => {
     if (!daemon.status.connected) return;
-    const t = setInterval(() => void loadQuiet(), 15_000);
+    const ms = settings.refreshMs;
+    if (ms <= 0) return; // Off: the operator reloads with the Refresh button.
+    const t = setInterval(() => void loadQuiet(), ms);
     return () => clearInterval(t);
   });
 

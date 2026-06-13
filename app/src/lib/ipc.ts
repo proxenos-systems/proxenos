@@ -161,6 +161,18 @@ export function hostMemoryTotal(): Promise<number | null> {
   return invoke<number | null>("host_memory_total");
 }
 
+/** This app bundle's own version (for the Settings facts + version-skew
+ * callout). */
+export function appVersion(): Promise<string> {
+  return invoke<string>("app_version");
+}
+
+/** The resolved default state directory (where socket discovery looks
+ * when no override is set). */
+export function defaultStateDir(): Promise<string> {
+  return invoke<string>("default_state_dir");
+}
+
 /** The route-alias table, name-ordered. */
 export function routeAliasesList(): Promise<RouteAlias[]> {
   return invoke<RouteAlias[]>("route_aliases_list");

@@ -21,6 +21,7 @@
     type CredentialView,
   } from "../ipc";
   import { relTime } from "../format";
+  import { settings } from "../settings.svelte";
 
   const KINDS = [
     { value: "api_key", label: "API key" },
@@ -112,8 +113,12 @@
     }
   });
 
+  // Relative-time clock, paced by the operator's auto-refresh setting
+  // (Off = freeze the "x ago" labels until a manual reload).
   $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 10_000);
+    const ms = settings.refreshMs;
+    if (ms <= 0) return;
+    const t = setInterval(() => (now = Date.now()), ms);
     return () => clearInterval(t);
   });
 

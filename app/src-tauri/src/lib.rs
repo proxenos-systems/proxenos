@@ -31,6 +31,8 @@ mod pools;
 mod recipes;
 #[cfg(target_os = "macos")]
 mod routing;
+#[cfg(target_os = "macos")]
+mod settings;
 
 /// Build and run the Tauri app. macOS-only in v1.0 (phase-8 PRD); the
 /// Linux fast-follow flips the cfg gates.
@@ -79,6 +81,8 @@ pub fn run() {
             routing::route_alias_set,
             routing::route_alias_remove,
             routing::route_dry_run,
+            settings::app_version,
+            settings::default_state_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");

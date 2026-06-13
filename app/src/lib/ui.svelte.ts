@@ -13,6 +13,7 @@ export const PANES = [
   "Routing",
   "Credentials",
   "Terminal",
+  "Settings",
 ] as const;
 
 export type PaneName = (typeof PANES)[number];

@@ -14,6 +14,7 @@ import {
   type DaemonStatus,
   type SessionCapability,
 } from "./ipc";
+import { settings } from "./settings.svelte";
 
 const DISCONNECTED: DaemonStatus = {
   connected: false,
@@ -49,7 +50,9 @@ async function transition(op: () => Promise<DaemonStatus>) {
 }
 
 export function connect(): Promise<void> {
-  return transition(() => daemonConnect());
+  // Honor the operator's state-dir override (Settings → Connection); an
+  // empty override means the per-OS default.
+  return transition(() => daemonConnect(settings.stateDir || undefined));
 }
 
 export function disconnect(): Promise<void> {

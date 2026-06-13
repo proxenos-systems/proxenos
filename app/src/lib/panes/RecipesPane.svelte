@@ -12,6 +12,7 @@
   import { openTerminal } from "../attach.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import { jobs, trackLaunch, untrackLaunch } from "../jobs.svelte";
+  import { settings } from "../settings.svelte";
   import { ui } from "../ui.svelte";
   import {
     credentialsList,
@@ -97,8 +98,12 @@
     }
   });
 
+  // Relative-time clock, paced by the operator's auto-refresh setting
+  // (Off = freeze the "x ago" labels until a manual reload).
   $effect(() => {
-    const t = setInterval(() => (now = Date.now()), 10_000);
+    const ms = settings.refreshMs;
+    if (ms <= 0) return;
+    const t = setInterval(() => (now = Date.now()), ms);
     return () => clearInterval(t);
   });
 
