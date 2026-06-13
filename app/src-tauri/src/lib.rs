@@ -16,6 +16,8 @@ pub mod types;
 #[cfg(target_os = "macos")]
 mod audit;
 #[cfg(target_os = "macos")]
+mod credentials;
+#[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
 mod jobs;
@@ -45,6 +47,11 @@ pub fn run() {
             jobs::calibrate_submit,
             jobs::jobs_list,
             audit::route_decisions_recent,
+            credentials::credentials_list,
+            credentials::credential_enroll,
+            credentials::credential_rotate,
+            credentials::credential_revoke,
+            credentials::credential_usage,
             routing::route_aliases_list,
             routing::route_alias_set,
             routing::route_alias_remove,

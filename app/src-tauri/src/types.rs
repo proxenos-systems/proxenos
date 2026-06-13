@@ -323,6 +323,66 @@ pub enum DryRunOutcome {
     Unresolved { target: String },
 }
 
+/// One enrolled credential's metadata, projected for the credentials
+/// pane (v1.0/8.5). Structurally secret-free: the wire view
+/// (`CredentialMetadata`) never carries the bytes — those live in the
+/// OS keychain and only ever reach an operation at use time.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CredentialView {
+    /// Credential id (UUID).
+    pub id: String,
+    /// Provider tag (e.g. `"anthropic"`, `"github"`); operator-chosen.
+    pub provider: String,
+    /// `"api_key"` | `"oauth_token"` | `"ssh_private_key"` |
+    /// `"username_password"` | `"generic"`.
+    pub kind: String,
+    /// Operator-facing label (unique per provider).
+    pub label: String,
+    /// Free-form scope strings.
+    pub scopes: Vec<String>,
+    /// RFC 3339 enrollment timestamp.
+    pub created_at: String,
+    /// RFC 3339 timestamp of the last handle use; `None` = never used.
+    pub last_used_at: Option<String>,
+    /// RFC 3339 expiry; `None` = no expiry.
+    pub expires_at: Option<String>,
+    /// Whether the credential has been revoked.
+    pub revoked: bool,
+}
+
+/// One credential-usage audit event, projected for the credentials
+/// pane's per-credential history (v1.0/8.5) — a read-only join over
+/// the four existing kinds (`handle.issued` / `handle.used` /
+/// `handle.use_denied` / `credential.resolved`); denials carry no
+/// credential id on the wire and are attributed through the issued
+/// events' handle→credential map.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CredentialUsageEvent {
+    /// Audit-chain sequence (stable sort key). Local log sizes sit far
+    /// under 2^53, so `number` is exact.
+    #[ts(type = "number")]
+    pub sequence: u64,
+    /// RFC 3339 entry timestamp.
+    pub timestamp: String,
+    /// The credential the event concerns (the pane's group key).
+    pub credential_id: String,
+    /// `"handle.issued"` | `"handle.used"` | `"handle.use_denied"` |
+    /// `"credential.resolved"` (append-only audit kinds, verbatim).
+    pub event_kind: String,
+    /// What the event authorized or performed: the operation (used),
+    /// the allowed operations joined `", "` (issued), or the
+    /// daemon-side consumer discriminant (resolved). `None` for
+    /// denials.
+    pub operation: Option<String>,
+    /// Sandbox attribution when the use came through
+    /// `use_handle_from_sandbox`; `None` for direct session use.
+    pub calling_sandbox: Option<String>,
+    /// Denial reason discriminant (`handle.use_denied` only).
+    pub reason: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

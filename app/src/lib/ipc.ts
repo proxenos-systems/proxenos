@@ -17,6 +17,8 @@ import type { JobView } from "./bindings/JobView";
 import type { RouteDecision } from "./bindings/RouteDecision";
 import type { RouteAlias } from "./bindings/RouteAlias";
 import type { DryRunOutcome } from "./bindings/DryRunOutcome";
+import type { CredentialView } from "./bindings/CredentialView";
+import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
 
 export type {
   DaemonStatus,
@@ -28,6 +30,8 @@ export type {
   RouteDecision,
   RouteAlias,
   DryRunOutcome,
+  CredentialView,
+  CredentialUsageEvent,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -146,6 +150,51 @@ export function routeDryRun(args: {
   policyOverride: string | null;
 }): Promise<DryRunOutcome> {
   return invoke<DryRunOutcome>("route_dry_run", args);
+}
+
+/** Every active credential owned by the operator (metadata only — the
+ * wire view structurally never carries secret bytes). */
+export function credentialsList(): Promise<CredentialView[]> {
+  return invoke<CredentialView[]>("credentials_list");
+}
+
+/** Enroll a credential; resolves to the new credential id. The broker
+ * refuses `sk-ant-oat*` subscription tokens (`bad_request` naming the
+ * mount-pattern runbook). */
+export function credentialEnroll(args: {
+  provider: string;
+  kind: string;
+  label: string;
+  scopes: string[];
+  secret: string;
+  expiresAt: string | null;
+}): Promise<string> {
+  return invoke<string>("credential_enroll", args);
+}
+
+/** Replace a credential's secret; metadata unchanged. Same
+ * subscription-token refusal as enroll. */
+export function credentialRotate(
+  credentialId: string,
+  newSecret: string,
+): Promise<void> {
+  return invoke<void>("credential_rotate", { credentialId, newSecret });
+}
+
+/** Revoke a credential (metadata marked, keychain entry deleted;
+ * in-flight handles die with it). */
+export function credentialRevoke(
+  credentialId: string,
+  reason: string,
+): Promise<void> {
+  return invoke<void>("credential_revoke", { credentialId, reason });
+}
+
+/** The whole credential-usage history (handle issues/uses/denials +
+ * daemon-side resolutions), sequence-ascending. Group per credential
+ * client-side. */
+export function credentialUsage(): Promise<CredentialUsageEvent[]> {
+  return invoke<CredentialUsageEvent[]>("credential_usage");
 }
 
 /** Commands reject with the Rust `AppError` shape. */

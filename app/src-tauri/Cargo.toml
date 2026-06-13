@@ -39,6 +39,7 @@ proxenos-pools.workspace = true
 proxenos-proto.workspace = true
 proxenos-routing.workspace = true
 proxenos-store.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.build-dependencies]
 tauri-build.workspace = true

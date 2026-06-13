@@ -9,6 +9,7 @@
   import Symbolon from "./lib/Symbolon.svelte";
   import { daemon, refresh } from "./lib/daemon.svelte";
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
+  import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
   import PoolsPane from "./lib/panes/PoolsPane.svelte";
   import RoutingPane from "./lib/panes/RoutingPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
@@ -66,6 +67,8 @@
       <PoolsPane />
     {:else if active === "Routing"}
       <RoutingPane />
+    {:else if active === "Credentials"}
+      <CredentialsPane />
     {:else}
       <h1>{active}</h1>
       <p class="muted">This pane arrives with a later phase-8 milestone.</p>
