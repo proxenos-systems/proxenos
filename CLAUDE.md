@@ -523,8 +523,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `app/src/lib/ipc.ts` is the only file that names invoke-command strings.
 - The app is an ordinary daemon IPC client (no authority of its own; Principle
   17 — no daemon path assumes the app is the caller). Tauri hardening: CSP
-  pinned, no remote content, `core:default` permissions only, `bundle.active`
-  false until 8.6.
+  pinned, no remote content, permissions `core:default` + `dialog:default`
+  (the 8.5 folder-picker plugin) only, `bundle.active` false until 8.6.
 
 ## Tooling notes
 

@@ -32,13 +32,24 @@ ts-rs.workspace = true
 # The Linux fast-follow flips these gates.
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri.workspace = true
+# First-party folder-picker plugin (v1.0/8.5, plan-approved): the launch
+# dialog's host-path arguments come from a native picker, never a typed
+# path. Permission grant is the explicit `dialog:default` line in
+# capabilities/default.json.
+tauri-plugin-dialog = "2"
 tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
 prost.workspace = true
+proxenos-capabilities.workspace = true
+proxenos-credentials.workspace = true
 proxenos-ipc.workspace = true
 proxenos-pools.workspace = true
 proxenos-proto.workspace = true
+proxenos-recipes.workspace = true
 proxenos-routing.workspace = true
+proxenos-sandbox.workspace = true
 proxenos-store.workspace = true
+proxenos-types.workspace = true
+uuid.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "macos")'.build-dependencies]

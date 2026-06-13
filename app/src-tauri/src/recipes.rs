@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Recipe commands (v1.0/8.5) — list/save/remove over the existing
+//! recipe RPCs (tags 80–83), async launch via the 8.2 submit door
+//! (tag 92, watched by the 8.4 job layer), and the sandbox status
+//! surface (tags 41/43 + the `recipe.launched` audit join).
+//!
+//! The descriptor round-trips through the canonical domain
+//! conversions: wire proto → `proxenos_recipes::codec::proto_to_recipe`
+//! (which validates) → the pane DTO, and back via `recipe_to_proto` —
+//! discriminant strings come from the crate-owned `*_str`/`*_from_str`
+//! pairs (`proxenos-recipes` for role/flavor/lifetime,
+//! `proxenos-credentials` for operations), never a second table.
+//!
+//! Edit/disable mechanics: tags 80–84 have no update RPC — `register`
+//! assigns a fresh server-side id and `remove` hard-deletes. A save of
+//! an existing recipe is therefore remove → register, with a
+//! compensating re-register of the held original if the register half
+//! fails (and the DTO is validated into a domain value BEFORE the
+//! remove, so a malformed form never destroys anything). The
+//! `recipe.removed` + `recipe.registered` audit pair is the honest
+//! record of an edit.
+
+use crate::audit::query_all_of_kind;
+use crate::daemon::DaemonState;
+use crate::types::{
+    AllowedDestinationView, AppError, CredentialHandleRefView, EndpointConfigView, EnvVarView,
+    LaunchMountArg, RecipeLaunchEvent, RecipeLimitsView, RecipeMountView, RecipeView, SandboxView,
+};
+use prost::Message;
+use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+use proxenos_credentials::store::{operation_from_str, operation_str};
+use proxenos_proto::audit as audit_proto;
+use proxenos_proto::ipc as proto;
+use proxenos_recipes::codec::{mount_role_to_proto, proto_to_recipe, recipe_to_proto};
+use proxenos_recipes::types::{
+    EndpointConfig, HarnessRecipe, RecipeEnvEntry, RecipeMount, api_flavor_from_str,
+    api_flavor_str, lifetime_from_str, lifetime_str, mount_role_from_str, mount_role_str,
+};
+use proxenos_sandbox::{ResourceLimits, SandboxKindRequest};
+use proxenos_types::{CredentialId, RecipeId};
+use std::path::PathBuf;
+use std::time::Duration;
+
+fn bad(msg: impl Into<String>) -> AppError {
+    AppError::local("bad_request", msg)
+}
+
+// ---- domain ↔ DTO ----------------------------------------------------------
+
+/// Render the textual host-pattern form (`DnsHostPattern::parse`'s
+/// documented inverse): exact hostnames verbatim, subdomain globs as
+/// `*.<suffix>`.
+fn pattern_text(p: &DnsHostPattern) -> String {
+    match p {
+        DnsHostPattern::Exact(h) => h.clone(),
+        DnsHostPattern::SubdomainGlob(s) => format!("*.{s}"),
+        // #[non_exhaustive]: a future pattern kind renders as a
+        // placeholder rather than silently re-encoding wrong.
+        _ => "<unknown pattern>".to_string(),
+    }
+}
+
+/// Pane-local protocol labels (no canonical string set exists for the
+/// wire enum; these are display/round-trip labels, not discriminants).
+fn protocol_label(p: Protocol) -> Result<&'static str, AppError> {
+    match p {
+        Protocol::Https => Ok("https"),
+        Protocol::Http => Ok("http"),
+        Protocol::Ssh => Ok("ssh"),
+        Protocol::Tcp => Ok("tcp"),
+        // #[non_exhaustive]: refuse loudly rather than drop a protocol
+        // from a policy on round-trip.
+        _ => Err(bad("recipe declares a protocol this app doesn't know")),
+    }
+}
+
+fn protocol_from_label(s: &str) -> Result<Protocol, AppError> {
+    match s {
+        "https" => Ok(Protocol::Https),
+        "http" => Ok(Protocol::Http),
+        "ssh" => Ok(Protocol::Ssh),
+        "tcp" => Ok(Protocol::Tcp),
+        other => Err(bad(format!("unknown protocol: {other}"))),
+    }
+}
+
+fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
+    let destinations = r
+        .network_policy
+        .allowed_destinations
+        .iter()
+        .map(|d| {
+            Ok(AllowedDestinationView {
+                pattern: pattern_text(&d.host_pattern),
+                ports: d.ports.iter().map(|p| u32::from(*p)).collect(),
+                protocols: d
+                    .protocols
+                    .iter()
+                    .map(|p| protocol_label(*p).map(str::to_string))
+                    .collect::<Result<_, _>>()?,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(RecipeView {
+        id: r.id.0.to_string(),
+        name: r.name.clone(),
+        recipe_version: r.recipe_version.clone(),
+        setup_command: r.setup_command.clone(),
+        entrypoint: r.entrypoint.clone(),
+        kind_requested: match r.kind_requested {
+            SandboxKindRequest::Wasm => "wasm".to_string(),
+            _ => "native".to_string(),
+        },
+        limits: RecipeLimitsView {
+            memory_bytes: r.limits.memory_bytes,
+            cpu_millicores: r.limits.cpu_millicores,
+            pids_max: r.limits.pids_max,
+            wall_time_ms: r.limits.wall_time.as_millis() as u64,
+        },
+        mount_spec: r
+            .mount_spec
+            .iter()
+            .map(|m| RecipeMountView {
+                role: mount_role_str(m.role).to_string(),
+                guest_path: m.guest_path.display().to_string(),
+                read_write: m.read_write,
+            })
+            .collect(),
+        allowed_destinations: destinations,
+        allow_http: r.network_policy.allow_http,
+        bandwidth_cap_bps: r.network_policy.bandwidth_cap_bps,
+        credential_handles: r
+            .credential_handles
+            .iter()
+            .map(|c| CredentialHandleRefView {
+                credential_id: c.credential_id.0.to_string(),
+                operation: operation_str(&c.operation),
+                env_name: c.env_name.clone(),
+            })
+            .collect(),
+        endpoint_config: EndpointConfigView {
+            base_url: r.endpoint_config.base_url.clone(),
+            api_flavor: api_flavor_str(r.endpoint_config.api_flavor).to_string(),
+            model_override: r.endpoint_config.model_override.clone(),
+        },
+        lifetime: lifetime_str(r.lifetime).to_string(),
+        extra_env: r
+            .extra_env
+            .iter()
+            .map(|e| EnvVarView {
+                name: e.name.clone(),
+                value: e.value.clone(),
+            })
+            .collect(),
+        enabled: r.enabled,
+    })
+}
+
+/// DTO → validated domain recipe. Every error here happens BEFORE any
+/// daemon mutation (the save flow's pre-flight).
+fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
+    let id = if v.id.is_empty() {
+        RecipeId(uuid::Uuid::nil())
+    } else {
+        RecipeId(
+            v.id.parse()
+                .map_err(|_| bad(format!("malformed recipe id: {}", v.id)))?,
+        )
+    };
+    let destinations = v
+        .allowed_destinations
+        .iter()
+        .map(|d| {
+            let pattern = DnsHostPattern::parse(&d.pattern)
+                .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))?;
+            let ports = d
+                .ports
+                .iter()
+                .map(|p| u16::try_from(*p).map_err(|_| bad(format!("port {p} out of range"))))
+                .collect::<Result<Vec<_>, _>>()?;
+            let protocols = d
+                .protocols
+                .iter()
+                .map(|s| protocol_from_label(s))
+                .collect::<Result<Vec<_>, _>>()?;
+            AllowedDestination::new(pattern, ports, protocols)
+                .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let network_policy = NetworkPolicy::new(destinations, v.allow_http, false, v.bandwidth_cap_bps)
+        .map_err(|e| bad(format!("network policy: {e}")))?;
+    let recipe = HarnessRecipe {
+        id,
+        name: v.name.clone(),
+        recipe_version: v.recipe_version.clone(),
+        setup_command: v.setup_command.clone(),
+        entrypoint: v.entrypoint.clone(),
+        kind_requested: match v.kind_requested.as_str() {
+            "wasm" => SandboxKindRequest::Wasm,
+            "native" => SandboxKindRequest::Native,
+            other => return Err(bad(format!("unknown sandbox kind: {other}"))),
+        },
+        limits: ResourceLimits {
+            memory_bytes: v.limits.memory_bytes,
+            cpu_millicores: v.limits.cpu_millicores,
+            pids_max: v.limits.pids_max,
+            wall_time: Duration::from_millis(v.limits.wall_time_ms),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mount_spec: v
+            .mount_spec
+            .iter()
+            .map(|m| {
+                Ok(RecipeMount {
+                    role: mount_role_from_str(&m.role)
+                        .map_err(|e| bad(format!("mount role: {e}")))?,
+                    guest_path: PathBuf::from(&m.guest_path),
+                    read_write: m.read_write,
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?,
+        network_policy,
+        credential_handles: v
+            .credential_handles
+            .iter()
+            .map(|c| {
+                Ok(proxenos_recipes::types::CredentialHandleRef {
+                    credential_id: CredentialId(c.credential_id.parse().map_err(|_| {
+                        bad(format!("malformed credential id: {}", c.credential_id))
+                    })?),
+                    operation: operation_from_str(&c.operation)
+                        .ok_or_else(|| bad(format!("unknown operation: {}", c.operation)))?,
+                    env_name: c.env_name.clone(),
+                })
+            })
+            .collect::<Result<Vec<_>, AppError>>()?,
+        endpoint_config: EndpointConfig {
+            base_url: v.endpoint_config.base_url.clone(),
+            api_flavor: api_flavor_from_str(&v.endpoint_config.api_flavor)
+                .map_err(|e| bad(format!("api flavor: {e}")))?,
+            model_override: v.endpoint_config.model_override.clone(),
+        },
+        lifetime: lifetime_from_str(&v.lifetime).map_err(|e| bad(format!("lifetime: {e}")))?,
+        extra_env: v
+            .extra_env
+            .iter()
+            .map(|e| RecipeEnvEntry {
+                name: e.name.clone(),
+                value: e.value.clone(),
+            })
+            .collect(),
+        enabled: v.enabled,
+    };
+    recipe
+        .validate()
+        .map_err(|e| bad(format!("invalid recipe: {e}")))?;
+    Ok(recipe)
+}
+
+// ---- wire helpers -----------------------------------------------------------
+
+async fn register_on(
+    session: &mut crate::daemon::DaemonSession,
+    cap: &str,
+    recipe: &HarnessRecipe,
+) -> Result<String, AppError> {
+    let resp = session
+        .round_trip(proto::client_frame::Body::RegisterRecipe(
+            proto::RegisterRecipeRequest {
+                capability_id: cap.to_string(),
+                recipe: Some(recipe_to_proto(recipe)),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::RegisterRecipe(r) = resp else {
+        return Err(AppError::local(
+            "io",
+            "unexpected response to RegisterRecipe",
+        ));
+    };
+    Ok(r.recipe_id)
+}
+
+async fn remove_on(
+    session: &mut crate::daemon::DaemonSession,
+    cap: &str,
+    recipe_id: &str,
+) -> Result<(), AppError> {
+    let resp = session
+        .round_trip(proto::client_frame::Body::RemoveRecipe(
+            proto::RemoveRecipeRequest {
+                capability_id: cap.to_string(),
+                recipe_id: recipe_id.to_string(),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::RemoveRecipe(_) = resp else {
+        return Err(AppError::local("io", "unexpected response to RemoveRecipe"));
+    };
+    Ok(())
+}
+
+async fn get_on(
+    session: &mut crate::daemon::DaemonSession,
+    cap: &str,
+    recipe_id: &str,
+) -> Result<HarnessRecipe, AppError> {
+    let resp = session
+        .round_trip(proto::client_frame::Body::GetRecipe(
+            proto::GetRecipeRequest {
+                capability_id: cap.to_string(),
+                recipe_id: recipe_id.to_string(),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::GetRecipe(r) = resp else {
+        return Err(AppError::local("io", "unexpected response to GetRecipe"));
+    };
+    let p = r
+        .recipe
+        .ok_or_else(|| AppError::local("io", "GetRecipe returned no descriptor"))?;
+    proto_to_recipe(p).map_err(|e| AppError::local("io", format!("decode recipe: {e}")))
+}
+
+/// Replace an existing recipe: remove → register, compensating by
+/// re-registering the held original if the register half fails. The
+/// caller validated `next` already, so the common failure left is a
+/// name collision with ANOTHER enabled recipe.
+async fn replace_on(
+    session: &mut crate::daemon::DaemonSession,
+    cap: &str,
+    old_id: &str,
+    next: &HarnessRecipe,
+) -> Result<String, AppError> {
+    let original = get_on(session, cap, old_id).await?;
+    remove_on(session, cap, old_id).await?;
+    match register_on(session, cap, next).await {
+        Ok(id) => Ok(id),
+        Err(e) => match register_on(session, cap, &original).await {
+            Ok(restored_id) => Err(AppError {
+                code: e.code,
+                message: format!(
+                    "{} (the original recipe was restored as {restored_id})",
+                    e.message
+                ),
+            }),
+            Err(restore_err) => Err(AppError {
+                code: e.code,
+                message: format!(
+                    "{} — AND restoring the original failed: {}; re-register it manually \
+                     (name {:?})",
+                    e.message, restore_err.message, original.name
+                ),
+            }),
+        },
+    }
+}
+
+// ---- commands ---------------------------------------------------------------
+
+/// Every recipe, disabled included (the operator axis stays visible).
+#[tauri::command]
+pub async fn recipes_list(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<Vec<RecipeView>, AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let cap = session.session_cap("recipe_manage").await?;
+    let resp = session
+        .round_trip(proto::client_frame::Body::ListRecipes(
+            proto::ListRecipesRequest {
+                capability_id: cap,
+                include_disabled: true,
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::ListRecipes(r) = resp else {
+        return Err(AppError::local("io", "unexpected response to ListRecipes"));
+    };
+    r.recipes
+        .into_iter()
+        .map(|p| {
+            let domain = proto_to_recipe(p)
+                .map_err(|e| AppError::local("io", format!("decode recipe: {e}")))?;
+            recipe_view(&domain)
+        })
+        .collect()
+}
+
+/// Create (`recipe.id` empty) or replace (non-empty) a recipe; returns
+/// the (new) recipe id. The DTO is validated into a domain value
+/// before any mutation.
+#[tauri::command]
+pub async fn recipe_save(
+    state: tauri::State<'_, DaemonState>,
+    recipe: RecipeView,
+) -> Result<String, AppError> {
+    let domain = view_to_recipe(&recipe)?;
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let cap = session.session_cap("recipe_manage").await?;
+    if recipe.id.is_empty() {
+        register_on(session, &cap, &domain).await
+    } else {
+        replace_on(session, &cap, &recipe.id, &domain).await
+    }
+}
+
+/// Toggle a recipe's kill-switch; returns the recipe's NEW id (the
+/// replace round-trip re-registers).
+#[tauri::command]
+pub async fn recipe_set_enabled(
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+    enabled: bool,
+) -> Result<String, AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let cap = session.session_cap("recipe_manage").await?;
+    let mut domain = get_on(session, &cap, &recipe_id).await?;
+    if domain.enabled == enabled {
+        return Ok(recipe_id);
+    }
+    domain.enabled = enabled;
+    replace_on(session, &cap, &recipe_id, &domain).await
+}
+
+/// Remove a recipe permanently (a removed seed does not come back —
+/// seeding is sentinel-gated).
+#[tauri::command]
+pub async fn recipe_remove(
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+) -> Result<(), AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let cap = session.session_cap("recipe_manage").await?;
+    remove_on(session, &cap, &recipe_id).await
+}
+
+/// Submit an async recipe launch (tag 92) and watch it; returns the
+/// job id. Completion arrives as a `job-changed` event whose result
+/// carries the provisioned sandbox id.
+#[tauri::command]
+pub async fn recipe_launch_submit(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, DaemonState>,
+    recipe_id: String,
+    mounts: Vec<LaunchMountArg>,
+) -> Result<String, AppError> {
+    let wire_mounts = mounts
+        .iter()
+        .map(|m| {
+            let role = mount_role_from_str(&m.role)
+                .map_err(|e| bad(format!("mount role {:?}: {e}", m.role)))?;
+            Ok(proto::RecipeLaunchMount {
+                role: mount_role_to_proto(role) as i32,
+                host_path: m.host_path.clone(),
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let capability_id = session.session_cap("recipe_manage").await?;
+    let resp = session
+        .round_trip(proto::client_frame::Body::SubmitLaunchRecipe(
+            proto::SubmitLaunchRecipeRequest {
+                request: Some(proto::LaunchRecipeRequest {
+                    capability_id,
+                    recipe_id,
+                    mounts: wire_mounts,
+                }),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::SubmitLaunchRecipe(r) = resp else {
+        return Err(AppError::local(
+            "io",
+            "unexpected response to SubmitLaunchRecipe",
+        ));
+    };
+    drop(slot);
+    crate::jobs::spawn_watch(app, r.job_id.clone());
+    Ok(r.job_id)
+}
+
+/// The calling user's sandboxes (owner-scoped server-side; no
+/// capability — the `get`/`list` rule).
+#[tauri::command]
+pub async fn sandboxes_list(
+    state: tauri::State<'_, DaemonState>,
+    include_terminated: bool,
+) -> Result<Vec<SandboxView>, AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let resp = session
+        .round_trip(proto::client_frame::Body::SandboxList(
+            proto::SandboxListRequest { include_terminated },
+        ))
+        .await?;
+    let proto::server_frame::Body::SandboxList(r) = resp else {
+        return Err(AppError::local("io", "unexpected response to SandboxList"));
+    };
+    let opt = |s: &str| (!s.is_empty()).then(|| s.to_string());
+    Ok(r.sandboxes
+        .iter()
+        .map(|s| SandboxView {
+            id: s.id.clone(),
+            kind: s.kind.clone(),
+            name: s.name.clone(),
+            owning_task: opt(&s.owning_task),
+            created_at: s.created_at.clone(),
+            terminated_at: opt(&s.terminated_at),
+            termination_reason: opt(&s.termination_reason),
+            memory_bytes: s.memory_bytes,
+            cpu_millicores: s.cpu_millicores,
+        })
+        .collect())
+}
+
+/// Destroy a sandbox (graceful, then SIGKILL after grace / VM stop).
+#[tauri::command]
+pub async fn sandbox_destroy(
+    state: tauri::State<'_, DaemonState>,
+    sandbox_id: String,
+    reason: String,
+) -> Result<(), AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let cap = session.session_cap("sandbox_lifecycle").await?;
+    let resp = session
+        .round_trip(proto::client_frame::Body::SandboxDestroy(
+            proto::SandboxDestroyRequest {
+                sandbox_id,
+                reason,
+                lifecycle_capability_id: cap,
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::SandboxDestroy(_) = resp else {
+        return Err(AppError::local(
+            "io",
+            "unexpected response to SandboxDestroy",
+        ));
+    };
+    Ok(())
+}
+
+/// The full `recipe.launched` stream, sequence-ascending — the
+/// sandbox→recipe correlation (the payload links recipe id → name →
+/// sandbox id; only fully-provisioned launches emit it).
+#[tauri::command]
+pub async fn recipe_launches_recent(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<Vec<RecipeLaunchEvent>, AppError> {
+    let mut slot = state.session.lock().await;
+    let session = slot
+        .as_mut()
+        .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
+    let entries = query_all_of_kind(session, "recipe.launched").await?;
+    Ok(entries
+        .iter()
+        .filter_map(|e| {
+            let p = audit_proto::RecipeLaunchedPayload::decode(e.payload.as_slice()).ok()?;
+            Some(RecipeLaunchEvent {
+                sequence: e.sequence,
+                timestamp: e.timestamp.clone(),
+                recipe_id: p.recipe_id,
+                recipe_name: p.name,
+                sandbox_id: p.sandbox_id,
+            })
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The strongest drift guard available: a REAL seeded descriptor
+    /// (the phase-7 brokered flagship) survives domain → DTO → domain
+    /// byte-identically.
+    #[test]
+    fn seeded_claude_code_recipe_round_trips_through_the_dto() {
+        let seed = proxenos_recipes::defaults::claude_code_recipe();
+        let view = recipe_view(&seed).expect("seed projects to a view");
+        let back = view_to_recipe(&view).expect("view maps back to domain");
+        assert_eq!(back, seed);
+    }
+
+    #[test]
+    fn destination_pattern_text_is_parse_inverse() {
+        for text in ["api.anthropic.com", "*.github.com"] {
+            let parsed = DnsHostPattern::parse(text).unwrap();
+            assert_eq!(pattern_text(&parsed), text);
+        }
+    }
+
+    #[test]
+    fn malformed_view_fails_before_any_mutation() {
+        let seed = proxenos_recipes::defaults::claude_code_recipe();
+        let mut view = recipe_view(&seed).unwrap();
+        view.endpoint_config.api_flavor = "haiku".into();
+        let err = view_to_recipe(&view).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert!(err.message.contains("api flavor"));
+    }
+
+    #[test]
+    fn empty_destinations_are_rejected_client_side() {
+        let seed = proxenos_recipes::defaults::claude_code_recipe();
+        let mut view = recipe_view(&seed).unwrap();
+        view.allowed_destinations.clear();
+        let err = view_to_recipe(&view).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+    }
+}

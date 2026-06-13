@@ -383,6 +383,185 @@ pub struct CredentialUsageEvent {
     pub reason: Option<String>,
 }
 
+/// One mount-structure entry of a recipe: guest-side shape only — the
+/// host path arrives at launch time, never stored.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeMountView {
+    /// `"project"` | `"work"` (the canonical `mount_role_str` set).
+    pub role: String,
+    /// Absolute path inside the sandbox.
+    pub guest_path: String,
+    /// `true` mounts read-write; `false` read-only.
+    pub read_write: bool,
+}
+
+/// One egress allow-list entry. `pattern` is the PRD textual form
+/// (`api.github.com` exact; `*.github.com` subdomain glob — never the
+/// apex). Ports/protocols ride along for round-trip fidelity; the
+/// editor adds plain HTTPS rows and carries existing rows verbatim.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AllowedDestinationView {
+    /// Textual host pattern (`DnsHostPattern::parse`'s input form).
+    pub pattern: String,
+    /// Explicit ports; empty = the protocol's scheme default (443/…).
+    pub ports: Vec<u32>,
+    /// `"https"` | `"http"` | `"ssh"` | `"tcp"` — pane-local labels for
+    /// the wire enum (no canonical string set exists for it; v1.0
+    /// egress enforces HTTPS-CONNECT regardless).
+    pub protocols: Vec<String>,
+}
+
+/// One credential the launch issues a fresh handle for (the recipe
+/// names the credential, never bytes; v1.0/5.4).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CredentialHandleRefView {
+    /// The credential's UUID (join key into the credentials pane).
+    pub credential_id: String,
+    /// `operation_str` discriminant (e.g. `"env_inject:ANTHROPIC_API_KEY"`).
+    pub operation: String,
+    /// The env var the resolved secret is injected as.
+    pub env_name: String,
+}
+
+/// One literal env entry (endpoint vars win on name collision).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EnvVarView {
+    pub name: String,
+    pub value: String,
+}
+
+/// A recipe's resource caps. WASM-only fields (fuel, epoch) are not
+/// carried: v1.0 recipes are native and the editor would only ever
+/// write `None` for them.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeLimitsView {
+    /// Hard memory cap in bytes (well under 2^53).
+    #[ts(type = "number")]
+    pub memory_bytes: u64,
+    /// Millicores; 1000 = one full core.
+    pub cpu_millicores: u32,
+    /// Max pids; `None` inherits the parent cgroup's value.
+    pub pids_max: Option<u32>,
+    /// Wall-clock kill time in milliseconds.
+    #[ts(type = "number")]
+    pub wall_time_ms: u64,
+}
+
+/// A recipe's endpoint env-injection config.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EndpointConfigView {
+    /// `http(s)://…` host root (never `/v1`-suffixed) or the
+    /// `proxenos://broker` sentinel (phase-7).
+    pub base_url: String,
+    /// `"anthropic"` | `"openai_compatible"` (canonical
+    /// `api_flavor_str` set).
+    pub api_flavor: String,
+    /// Model the harness should request; `None` = its default.
+    pub model_override: Option<String>,
+}
+
+/// One harness recipe, projected for the recipes pane (v1.0/8.5) —
+/// the FULL descriptor, both a command result and a command input
+/// (the editor round-trips it through the canonical domain
+/// conversions, which validate before any mutation).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeView {
+    /// Recipe id (UUID). Empty for a not-yet-registered recipe; the
+    /// daemon assigns ids server-side (a save returns the new id).
+    pub id: String,
+    /// Operator-facing name; unique among enabled recipes.
+    pub name: String,
+    /// The recipe's own version string.
+    pub recipe_version: String,
+    /// One-shot provisioning argv; `None` = no setup step.
+    pub setup_command: Option<Vec<String>>,
+    /// The harness invocation argv (e.g. `["claude"]`).
+    pub entrypoint: Vec<String>,
+    /// `"native"` | `"wasm"` (pane-local projection of the request
+    /// enum; v1.0 launches are native).
+    pub kind_requested: String,
+    pub limits: RecipeLimitsView,
+    pub mount_spec: Vec<RecipeMountView>,
+    /// The egress allow-list (the policy's operator-meaningful axis;
+    /// the single source for launches and tag-60).
+    pub allowed_destinations: Vec<AllowedDestinationView>,
+    /// Plain-HTTP opt-in (lattice/forward-compat; inert in v1.0).
+    pub allow_http: bool,
+    /// Per-connection bandwidth cap (lattice/forward-compat; inert in
+    /// v1.0). Carried for round-trip fidelity, not edited.
+    #[ts(type = "number | null")]
+    pub bandwidth_cap_bps: Option<u64>,
+    pub credential_handles: Vec<CredentialHandleRefView>,
+    pub endpoint_config: EndpointConfigView,
+    /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).
+    pub lifetime: String,
+    pub extra_env: Vec<EnvVarView>,
+    /// The operator kill-switch; a disabled recipe is not launchable
+    /// and its name is reusable.
+    pub enabled: bool,
+}
+
+/// One sandbox, projected for the recipes pane's status section.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SandboxView {
+    /// Sandbox id (UUID).
+    pub id: String,
+    /// `kind_str` discriminant (`"native_linux"` | `"native_macos_vm"`
+    /// | `"wasm_instance"`).
+    pub kind: String,
+    /// Backend-assigned name (the exec/attach scope key).
+    pub name: String,
+    /// Owning task; `None` = session-bound.
+    pub owning_task: Option<String>,
+    /// RFC 3339 creation timestamp.
+    pub created_at: String,
+    /// RFC 3339 termination timestamp; `None` while live.
+    pub terminated_at: Option<String>,
+    /// Observation-based termination reason; `None` while live.
+    pub termination_reason: Option<String>,
+    /// Memory cap in bytes (well under 2^53).
+    #[ts(type = "number")]
+    pub memory_bytes: u64,
+    /// Effective cpu allocation in millicores.
+    pub cpu_millicores: u32,
+}
+
+/// One `recipe.launched` audit entry — the sandbox→recipe correlation
+/// the status section joins on (the payload links recipe id → name →
+/// sandbox id; emitted only on a fully-provisioned launch).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeLaunchEvent {
+    /// Audit-chain sequence (stable sort key; far under 2^53).
+    #[ts(type = "number")]
+    pub sequence: u64,
+    /// RFC 3339 entry timestamp.
+    pub timestamp: String,
+    pub recipe_id: String,
+    pub recipe_name: String,
+    pub sandbox_id: String,
+}
+
+/// One launch-time `(role, host path)` mount argument (the recipe
+/// stores structure; host paths are launch arguments, never
+/// persisted).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchMountArg {
+    /// `"project"` | `"work"`.
+    pub role: String,
+    /// Absolute host path to bind.
+    pub host_path: String,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

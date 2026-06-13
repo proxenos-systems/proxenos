@@ -17,6 +17,40 @@ use proxenos_proto::ipc as proto;
 /// the daemon's own cap (10k) stays the true bound.
 const MAX_PAGE: u32 = 1000;
 
+/// All entries of one kind, paged from the chain's start (the
+/// credential-usage and recipe-launch joins need complete streams).
+/// Local logs are session-scale; a few of these per pane refresh is
+/// cheap.
+pub(crate) async fn query_all_of_kind(
+    session: &mut crate::daemon::DaemonSession,
+    kind: &str,
+) -> Result<Vec<proto::AuditEntry>, AppError> {
+    let mut entries = Vec::new();
+    let mut since = 0u64;
+    loop {
+        let resp = session
+            .round_trip(proto::client_frame::Body::QueryAudit(
+                proto::QueryAuditLogRequest {
+                    since_sequence: since,
+                    limit: MAX_PAGE,
+                    event_kind_filter: kind.into(),
+                },
+            ))
+            .await?;
+        let proto::server_frame::Body::QueryAudit(r) = resp else {
+            return Err(AppError::local("io", "unexpected response to QueryAudit"));
+        };
+        let page_len = r.entries.len();
+        if let Some(last) = r.entries.last() {
+            since = last.sequence;
+        }
+        entries.extend(r.entries);
+        if page_len < MAX_PAGE as usize {
+            return Ok(entries);
+        }
+    }
+}
+
 /// `route.decided` entries with `sequence > since_sequence`, ascending,
 /// at most `min(limit, 1000)` of them. Poll-friendly: the caller keeps
 /// the max sequence as its cursor; a full page means "page again".

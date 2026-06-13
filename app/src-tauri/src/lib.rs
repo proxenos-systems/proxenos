@@ -24,6 +24,8 @@ mod jobs;
 #[cfg(target_os = "macos")]
 mod pools;
 #[cfg(target_os = "macos")]
+mod recipes;
+#[cfg(target_os = "macos")]
 mod routing;
 
 /// Build and run the Tauri app. macOS-only in v1.0 (phase-8 PRD); the
@@ -31,6 +33,7 @@ mod routing;
 #[cfg(target_os = "macos")]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(daemon::DaemonState::default())
         .invoke_handler(tauri::generate_handler![
             daemon::daemon_connect,
@@ -52,6 +55,14 @@ pub fn run() {
             credentials::credential_rotate,
             credentials::credential_revoke,
             credentials::credential_usage,
+            recipes::recipes_list,
+            recipes::recipe_save,
+            recipes::recipe_set_enabled,
+            recipes::recipe_remove,
+            recipes::recipe_launch_submit,
+            recipes::sandboxes_list,
+            recipes::sandbox_destroy,
+            recipes::recipe_launches_recent,
             routing::route_aliases_list,
             routing::route_alias_set,
             routing::route_alias_remove,

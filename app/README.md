@@ -34,8 +34,9 @@ own, and no daemon code path knows the app is the caller (Principle 17).
 - Svelte 5 **runes only**: no stores, no `$:`, no legacy reactivity.
 - Bun (pinned in `.bun-version`) is package manager + script runner
   only; Vite is the bundler; nothing shipped executes under Bun.
-- Tauri hardening: pinned CSP, no remote content, `core:default`
-  permissions only. `bundle.active` stays false until v1.0/8.6
+- Tauri hardening: pinned CSP, no remote content, permissions
+  `core:default` + `dialog:default` (the v1.0/8.5 folder-picker
+  plugin) only. `bundle.active` stays false until v1.0/8.6
   (distribution).
 
 ## Dev loop

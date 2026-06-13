@@ -11,6 +11,7 @@
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
   import PoolsPane from "./lib/panes/PoolsPane.svelte";
+  import RecipesPane from "./lib/panes/RecipesPane.svelte";
   import RoutingPane from "./lib/panes/RoutingPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
 
@@ -63,6 +64,8 @@
   <main class="pane">
     {#if active === "Status"}
       <StatusPane />
+    {:else if active === "Recipes"}
+      <RecipesPane />
     {:else if active === "Pools"}
       <PoolsPane />
     {:else if active === "Routing"}

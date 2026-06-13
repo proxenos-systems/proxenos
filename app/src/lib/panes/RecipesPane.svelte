@@ -1,0 +1,951 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Dustin Douglas
+
+     The recipes pane (v1.0/8.5): list/edit/disable over the recipe
+     RPCs, async launch via the 8.2 submit door (job-changed events
+     drive progress), and the sandbox status section joined through
+     the recipe.launched audit stream. Edit/disable is remove+register
+     daemon-side (no update RPC exists); the form is validated into a
+     domain value BEFORE any mutation, Rust-side. -->
+<script lang="ts">
+  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { connect, daemon } from "../daemon.svelte";
+  import { jobs, trackLaunch, untrackLaunch } from "../jobs.svelte";
+  import {
+    credentialsList,
+    describeError,
+    recipeLaunchesRecent,
+    recipeLaunchSubmit,
+    recipeRemove,
+    recipeSave,
+    recipesList,
+    recipeSetEnabled,
+    sandboxDestroy,
+    sandboxesList,
+    type CredentialView,
+    type LaunchMountArg,
+    type RecipeLaunchEvent,
+    type RecipeView,
+    type SandboxView,
+  } from "../ipc";
+  import { relTime } from "../format";
+
+  let recipes: RecipeView[] = $state([]);
+  let sandboxes: SandboxView[] = $state([]);
+  let launches: RecipeLaunchEvent[] = $state([]);
+  let credentials: CredentialView[] = $state([]);
+  let error: string | null = $state(null);
+  let confirmRemove: string | null = $state(null);
+  let confirmDestroy: string | null = $state(null);
+  let now = $state(Date.now());
+
+  // ---- The editor (one dialog, create + edit) ----
+  let editorEl: HTMLDialogElement | undefined;
+  let editing: RecipeView | null = $state(null);
+  let editingIsNew = $state(false);
+  /** argv fields edited as space-joined strings (split on spaces —
+   * fine for every shipped recipe; quoted arguments need the CLI). */
+  let entrypointText = $state("");
+  let setupText = $state("");
+  let dialogError: string | null = $state(null);
+  let busy = $state(false);
+
+  // ---- The launch dialog ----
+  let launchEl: HTMLDialogElement | undefined;
+  let launching: RecipeView | null = $state(null);
+  /** role -> picked host path. */
+  let launchPaths: Record<string, string> = $state({});
+
+  const sandboxRecipeName = $derived(
+    new Map(launches.map((l) => [l.sandbox_id, l.recipe_name])),
+  );
+  const liveSandboxes = $derived(
+    sandboxes.filter((s) => s.terminated_at === null),
+  );
+  /** Launch jobs still running, with their submit-time recipe names. */
+  const runningLaunches = $derived(
+    Object.entries(jobs.launchingRecipe)
+      .map(([jobId, t]) => ({ jobId, job: jobs.byId[jobId], ...t }))
+      .filter((e) => !e.job || e.job.state === "running"),
+  );
+
+  async function load() {
+    error = null;
+    try {
+      [recipes, sandboxes, launches] = await Promise.all([
+        recipesList(),
+        sandboxesList(false),
+        recipeLaunchesRecent(),
+      ]);
+      // The credential dropdown is editor-only; a failure there should
+      // not blank the pane.
+      credentials = await credentialsList().catch(() => []);
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  $effect(() => {
+    if (daemon.status.connected) {
+      void load();
+    } else {
+      recipes = [];
+      sandboxes = [];
+      launches = [];
+    }
+  });
+
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 10_000);
+    return () => clearInterval(t);
+  });
+
+  // A launch job reaching a terminal state: drop its tracking and
+  // re-read the sandbox/launch lists (the new sandbox appears, or the
+  // failure surfaces in the banner).
+  $effect(() => {
+    for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
+      const job = jobs.byId[jobId];
+      if (!job || job.state === "running") continue;
+      untrackLaunch(jobId);
+      if (job.state === "failed") {
+        error = `launch of ${t.name} failed: ${job.error_message ?? "unknown"} (${job.error_code ?? "?"})`;
+      }
+      void load();
+    }
+  });
+
+  function blankRecipe(): RecipeView {
+    return {
+      id: "",
+      name: "",
+      recipe_version: "0.1.0",
+      setup_command: null,
+      entrypoint: [],
+      kind_requested: "native",
+      limits: {
+        memory_bytes: 4 * 1024 ** 3,
+        cpu_millicores: 2000,
+        pids_max: 1024,
+        wall_time_ms: 4 * 3600_000,
+      },
+      mount_spec: [
+        { role: "project", guest_path: "/workspace", read_write: true },
+        { role: "work", guest_path: "/work", read_write: true },
+      ],
+      allowed_destinations: [
+        { pattern: "registry.npmjs.org", ports: [], protocols: ["https"] },
+      ],
+      allow_http: false,
+      bandwidth_cap_bps: null,
+      credential_handles: [],
+      endpoint_config: {
+        base_url: "proxenos://broker",
+        api_flavor: "anthropic",
+        model_override: "proxenos/default",
+      },
+      lifetime: "session",
+      extra_env: [],
+      enabled: true,
+    };
+  }
+
+  function openEditor(r: RecipeView | null) {
+    editingIsNew = r === null;
+    editing = r ? structuredClone($state.snapshot(r)) : blankRecipe();
+    entrypointText = editing.entrypoint.join(" ");
+    setupText = editing.setup_command?.join(" ") ?? "";
+    dialogError = null;
+    editorEl?.showModal();
+  }
+
+  async function saveEditing() {
+    if (!editing) return;
+    busy = true;
+    dialogError = null;
+    const r = $state.snapshot(editing) as RecipeView;
+    r.entrypoint = entrypointText.trim().split(/\s+/).filter(Boolean);
+    const setup = setupText.trim().split(/\s+/).filter(Boolean);
+    r.setup_command = setup.length > 0 ? setup : null;
+    // Keep operation in lockstep with env_name for the common
+    // env-inject rows; a hand-set non-inject operation rides verbatim.
+    for (const c of r.credential_handles) {
+      if (c.operation === "" || c.operation.startsWith("env_inject:")) {
+        c.operation = `env_inject:${c.env_name}`;
+      }
+    }
+    try {
+      await recipeSave(r);
+      editorEl?.close();
+      editing = null;
+      await load();
+    } catch (e) {
+      dialogError = describeError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function toggleEnabled(r: RecipeView) {
+    error = null;
+    try {
+      await recipeSetEnabled(r.id, !r.enabled);
+      await load();
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  async function removeRecipe(r: RecipeView) {
+    if (confirmRemove !== r.id) {
+      confirmRemove = r.id;
+      setTimeout(() => {
+        if (confirmRemove === r.id) confirmRemove = null;
+      }, 3000);
+      return;
+    }
+    confirmRemove = null;
+    error = null;
+    try {
+      await recipeRemove(r.id);
+      await load();
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  function openLaunch(r: RecipeView) {
+    launching = r;
+    launchPaths = {};
+    dialogError = null;
+    launchEl?.showModal();
+  }
+
+  async function pickPath(role: string) {
+    const picked = await pickFolder({ directory: true, multiple: false });
+    if (typeof picked === "string") {
+      launchPaths[role] = picked;
+    }
+  }
+
+  const launchRoles: string[] = $derived.by(() =>
+    launching
+      ? Array.from(new Set(launching.mount_spec.map((m) => m.role)))
+      : [],
+  );
+  const launchReady = $derived(
+    launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r]),
+  );
+
+  async function submitLaunch() {
+    if (!launching) return;
+    busy = true;
+    dialogError = null;
+    const mounts: LaunchMountArg[] = launchRoles.map((role) => ({
+      role,
+      host_path: launchPaths[role],
+    }));
+    try {
+      const jobId = await recipeLaunchSubmit(launching.id, mounts);
+      trackLaunch(jobId, launching.id, launching.name);
+      launchEl?.close();
+      launching = null;
+    } catch (e) {
+      dialogError = describeError(e);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function destroySandbox(s: SandboxView) {
+    if (confirmDestroy !== s.id) {
+      confirmDestroy = s.id;
+      setTimeout(() => {
+        if (confirmDestroy === s.id) confirmDestroy = null;
+      }, 3000);
+      return;
+    }
+    confirmDestroy = null;
+    error = null;
+    try {
+      await sandboxDestroy(s.id, "destroyed from the control plane");
+      await load();
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  function endpointLabel(r: RecipeView): string {
+    return r.endpoint_config.base_url === "proxenos://broker"
+      ? "brokered"
+      : r.endpoint_config.base_url;
+  }
+
+  function credentialLabel(id: string): string {
+    const c = credentials.find((c) => c.id === id);
+    return c ? `${c.provider}/${c.label}` : id.slice(0, 8);
+  }
+
+  function gb(bytes: number): number {
+    return bytes / 1024 ** 3;
+  }
+
+  /** Dropdown options for a numeric field: the realistic ladder plus
+   * the current value (so an off-ladder recipe renders honestly). */
+  function withCurrent(ladder: number[], current: number): number[] {
+    return ladder.includes(current)
+      ? ladder
+      : [...ladder, current].sort((a, b) => a - b);
+  }
+
+  const MEMORY_LADDER = [1, 2, 4, 8, 16, 32, 64].map((g) => g * 1024 ** 3);
+  const CPU_LADDER = [1000, 2000, 4000, 8000, 16000];
+  const WALL_LADDER = [
+    15 * 60_000,
+    3600_000,
+    4 * 3600_000,
+    12 * 3600_000,
+    24 * 3600_000,
+  ];
+
+  function wallLabel(ms: number): string {
+    if (ms < 3600_000) return `${Math.round(ms / 60_000)} min`;
+    return `${ms / 3600_000} h`;
+  }
+</script>
+
+<div class="pane-head">
+  <h1>Recipes</h1>
+  {#if daemon.status.connected}
+    <div class="head-actions">
+      <button class="btn" onclick={() => load()}>Refresh</button>
+      <button class="btn primary" onclick={() => openEditor(null)}>
+        New recipe
+      </button>
+    </div>
+  {/if}
+</div>
+
+{#if !daemon.status.connected}
+  <p class="muted">Not connected to the daemon.</p>
+  <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
+    Connect
+  </button>
+{:else}
+  {#if error}
+    <p class="error">{error}</p>
+  {/if}
+
+  <p class="hint">
+    A recipe is everything needed to launch a coding agent in a
+    sandbox: which folders it sees, which hosts it may reach, where its
+    inference goes, and which credentials it gets handles to. Launching
+    creates the sandbox, runs the recipe's setup, and injects
+    everything — the agent starts contained, with nothing it wasn't
+    given. The seeded <span class="mono">claude-code</span> routes
+    through the broker out of the box.
+  </p>
+
+  {#if recipes.length === 0}
+    <p class="muted">
+      No recipes. The daemon seeds <span class="mono">claude-code</span>
+      (brokered) and <span class="mono">claude-code-local</span> on a
+      fresh state dir; removed seeds stay removed.
+    </p>
+  {:else}
+    <table class="data recipes">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Version</th>
+          <th>Inference</th>
+          <th>Model</th>
+          <th>Lifetime</th>
+          <th>Enabled</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each recipes as r (r.id)}
+          <tr class:disabled-row={!r.enabled}>
+            <td class="mono">{r.name}</td>
+            <td class="mono">{r.recipe_version}</td>
+            <td class="mono">{endpointLabel(r)}</td>
+            <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
+            <td>{r.lifetime === "one_shot" ? "one-shot" : "session"}</td>
+            <td>
+              <input
+                type="checkbox"
+                checked={r.enabled}
+                title={r.enabled
+                  ? "Disable: not launchable, name freed"
+                  : "Enable"}
+                onchange={() => toggleEnabled(r)}
+              />
+            </td>
+            <td class="row-actions">
+              <button
+                class="btn small primary"
+                disabled={!r.enabled}
+                onclick={() => openLaunch(r)}
+              >
+                Launch
+              </button>
+              <button class="btn small" onclick={() => openEditor(r)}>
+                Edit
+              </button>
+              <button
+                class="btn small"
+                class:danger={confirmRemove === r.id}
+                onclick={() => removeRecipe(r)}
+              >
+                {confirmRemove === r.id ? "Confirm remove" : "Remove"}
+              </button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+
+  <h2>Sandboxes</h2>
+  <p class="hint">
+    Live sandboxes launched from recipes (or by hand via the CLI). A
+    destroyed sandbox shuts down gracefully, then hard-stops after a
+    grace period.
+  </p>
+  {#if runningLaunches.length === 0 && liveSandboxes.length === 0}
+    <p class="muted">Nothing running. Launch a recipe above.</p>
+  {:else}
+    <table class="data sandboxes">
+      <thead>
+        <tr>
+          <th>Recipe</th>
+          <th>Sandbox</th>
+          <th>Kind</th>
+          <th>Created</th>
+          <th>Memory</th>
+          <th>CPU</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each runningLaunches as l (l.jobId)}
+          <tr>
+            <td class="mono">{l.name}</td>
+            <td class="muted" colspan="5">
+              launching — creating the sandbox and running setup (an AVF
+              boot plus npm install can take a minute)…
+            </td>
+            <td></td>
+          </tr>
+        {/each}
+        {#each liveSandboxes as s (s.id)}
+          <tr>
+            <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
+            <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
+            <td>{s.kind === "native_macos_vm" ? "AVF VM" : s.kind}</td>
+            <td>{relTime(s.created_at, now)}</td>
+            <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
+            <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
+            <td class="row-actions">
+              <button
+                class="btn small"
+                class:danger={confirmDestroy === s.id}
+                onclick={() => destroySandbox(s)}
+              >
+                {confirmDestroy === s.id ? "Confirm destroy" : "Destroy"}
+              </button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+{/if}
+
+<dialog bind:this={launchEl} class="editor">
+  {#if launching}
+    <h3>Launch <span class="mono">{launching.name}</span></h3>
+    <p class="hint">
+      Pick a host folder for each mount the recipe declares. The
+      sandbox sees them at the recipe's guest paths; nothing else on
+      this machine is visible to it.
+    </p>
+    <div class="fields">
+      {#each launchRoles as role (role)}
+        {@const mount = launching.mount_spec.find((m) => m.role === role)}
+        <div class="mount-pick">
+          <span class="mount-label">
+            {role}
+            <span class="muted">
+              → {mount?.guest_path}
+              {mount?.read_write ? "" : " (read-only)"}
+            </span>
+          </span>
+          <div class="pick-row">
+            <span class="mono picked">
+              {launchPaths[role] ?? "no folder chosen"}
+            </span>
+            <button class="btn small" onclick={() => pickPath(role)}>
+              Choose…
+            </button>
+          </div>
+        </div>
+      {/each}
+    </div>
+    {#if dialogError}
+      <p class="error">{dialogError}</p>
+    {/if}
+    <div class="actions">
+      <button class="btn" onclick={() => launchEl?.close()}>Cancel</button>
+      <button
+        class="btn primary"
+        disabled={busy || !launchReady}
+        onclick={() => submitLaunch()}
+      >
+        {busy ? "Submitting…" : "Launch"}
+      </button>
+    </div>
+  {/if}
+</dialog>
+
+<dialog bind:this={editorEl} class="editor wide">
+  {#if editing}
+    <h3>{editingIsNew ? "New recipe" : `Edit ${editing.name}`}</h3>
+
+    <h4>Identity</h4>
+    <div class="grid2">
+      <label>
+        Name
+        <input class="mono" bind:value={editing.name} placeholder="my-agent" />
+      </label>
+      <label>
+        Version
+        <input class="mono" bind:value={editing.recipe_version} />
+      </label>
+    </div>
+
+    <h4>Harness</h4>
+    <div class="grid2">
+      <label>
+        Entrypoint <span class="optional">(arguments split on spaces)</span>
+        <input class="mono" bind:value={entrypointText} placeholder="claude" />
+      </label>
+      <label>
+        Setup command <span class="optional">(optional, runs once)</span>
+        <input
+          class="mono"
+          bind:value={setupText}
+          placeholder="npm install -g @anthropic-ai/claude-code"
+        />
+      </label>
+    </div>
+
+    <h4>Inference endpoint</h4>
+    <p class="hint tight">
+      Where the harness's API calls go. <span class="mono"
+      >proxenos://broker</span> routes through this daemon — pools,
+      aliases, and routing policy apply. A direct URL bypasses the
+      broker.
+    </p>
+    <div class="grid3">
+      <label>
+        Base URL
+        <input
+          class="mono"
+          list="base-urls"
+          bind:value={editing.endpoint_config.base_url}
+        />
+        <datalist id="base-urls">
+          <option value="proxenos://broker"></option>
+          <option value="http://127.0.0.1:8000"></option>
+        </datalist>
+      </label>
+      <label>
+        API flavor
+        <select bind:value={editing.endpoint_config.api_flavor}>
+          <option value="anthropic">Anthropic</option>
+          <option value="openai_compatible">OpenAI-compatible</option>
+        </select>
+      </label>
+      <label>
+        Model
+        <input
+          class="mono"
+          value={editing.endpoint_config.model_override ?? ""}
+          placeholder="harness default"
+          onchange={(e) => {
+            if (editing)
+              editing.endpoint_config.model_override =
+                e.currentTarget.value.trim() || null;
+          }}
+        />
+      </label>
+    </div>
+
+    <h4>Mounts</h4>
+    <p class="hint tight">
+      The only host folders the sandbox sees. Host paths are chosen at
+      launch; the recipe stores the guest side.
+    </p>
+    {#each editing.mount_spec as m, i (i)}
+      <div class="row-line">
+        <select bind:value={m.role}>
+          <option value="project">project</option>
+          <option value="work">work</option>
+        </select>
+        <input class="mono grow" bind:value={m.guest_path} />
+        <label class="check">
+          <input type="checkbox" bind:checked={m.read_write} /> writable
+        </label>
+        <button
+          class="btn small"
+          onclick={() => editing?.mount_spec.splice(i, 1)}
+        >
+          ✕
+        </button>
+      </div>
+    {/each}
+    <button
+      class="btn small"
+      onclick={() =>
+        editing?.mount_spec.push({
+          role: "work",
+          guest_path: "/work",
+          read_write: true,
+        })}
+    >
+      Add mount
+    </button>
+
+    <h4>Allowed hosts (egress)</h4>
+    <p class="hint tight">
+      Everything else is unreachable — DNS fails closed.
+      <span class="mono">*.example.com</span> matches subdomains, never
+      the apex; declare both if both are needed. HTTPS only in v1.0.
+    </p>
+    {#each editing.allowed_destinations as d, i (i)}
+      <div class="row-line">
+        <input
+          class="mono grow"
+          bind:value={d.pattern}
+          placeholder="api.example.com or *.example.com"
+        />
+        <span class="muted small-note">
+          {d.ports.length > 0 ? d.ports.join(",") : "443"}/{d.protocols.join(
+            ",",
+          )}
+        </span>
+        <button
+          class="btn small"
+          onclick={() => editing?.allowed_destinations.splice(i, 1)}
+        >
+          ✕
+        </button>
+      </div>
+    {/each}
+    <button
+      class="btn small"
+      onclick={() =>
+        editing?.allowed_destinations.push({
+          pattern: "",
+          ports: [],
+          protocols: ["https"],
+        })}
+    >
+      Add host
+    </button>
+
+    <h4>Credentials</h4>
+    <p class="hint tight">
+      Each entry injects a brokered secret as an env var at launch —
+      the recipe stores the credential's id, never the bytes. Enroll
+      credentials on the Credentials pane first.
+    </p>
+    {#each editing.credential_handles as c, i (i)}
+      <div class="row-line">
+        <select class="grow" bind:value={c.credential_id}>
+          <option value="">— pick a credential —</option>
+          {#each credentials.filter((cr) => !cr.revoked) as cr (cr.id)}
+            <option value={cr.id}>{cr.provider}/{cr.label}</option>
+          {/each}
+        </select>
+        <input
+          class="mono grow"
+          bind:value={c.env_name}
+          placeholder="ANTHROPIC_API_KEY"
+        />
+        <button
+          class="btn small"
+          onclick={() => editing?.credential_handles.splice(i, 1)}
+        >
+          ✕
+        </button>
+      </div>
+    {/each}
+    <button
+      class="btn small"
+      onclick={() =>
+        editing?.credential_handles.push({
+          credential_id: "",
+          operation: "",
+          env_name: "",
+        })}
+    >
+      Add credential
+    </button>
+
+    <h4>Resources</h4>
+    <div class="grid3">
+      <label>
+        Memory
+        <select bind:value={editing.limits.memory_bytes}>
+          {#each withCurrent(MEMORY_LADDER, editing.limits.memory_bytes) as b (b)}
+            <option value={b}>{gb(b)} GB</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        CPU
+        <select bind:value={editing.limits.cpu_millicores}>
+          {#each withCurrent(CPU_LADDER, editing.limits.cpu_millicores) as c (c)}
+            <option value={c}>{c / 1000} core{c === 1000 ? "" : "s"}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        Max runtime
+        <select bind:value={editing.limits.wall_time_ms}>
+          {#each withCurrent(WALL_LADDER, editing.limits.wall_time_ms) as w (w)}
+            <option value={w}>{wallLabel(w)}</option>
+          {/each}
+        </select>
+      </label>
+      <label>
+        Lifetime
+        <select
+          bind:value={editing.lifetime}
+          title="session: the sandbox lives with your connection · one-shot: independent task"
+        >
+          <option value="session">session</option>
+          <option value="one_shot">one-shot</option>
+        </select>
+      </label>
+    </div>
+
+    <h4>Extra environment</h4>
+    {#each editing.extra_env as e, i (i)}
+      <div class="row-line">
+        <input class="mono" bind:value={e.name} placeholder="NAME" />
+        <input class="mono grow" bind:value={e.value} placeholder="value" />
+        <button
+          class="btn small"
+          onclick={() => editing?.extra_env.splice(i, 1)}
+        >
+          ✕
+        </button>
+      </div>
+    {/each}
+    <button
+      class="btn small"
+      onclick={() => editing?.extra_env.push({ name: "", value: "" })}
+    >
+      Add variable
+    </button>
+
+    {#if dialogError}
+      <p class="error">{dialogError}</p>
+    {/if}
+    <div class="actions">
+      <button class="btn" onclick={() => editorEl?.close()}>Cancel</button>
+      <button
+        class="btn primary"
+        disabled={busy || !editing.name.trim() || !entrypointText.trim()}
+        onclick={() => saveEditing()}
+      >
+        {busy ? "Saving…" : editingIsNew ? "Register" : "Save"}
+      </button>
+    </div>
+  {/if}
+</dialog>
+
+<style>
+  .pane-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+
+  .pane-head h1 {
+    margin-right: auto;
+  }
+
+  .head-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .hint {
+    max-width: 760px;
+    color: var(--fg-muted);
+    font-size: 13px;
+    margin: 2px 0 12px;
+  }
+
+  .hint.tight {
+    margin: 0 0 8px;
+    font-size: 12px;
+  }
+
+  .recipes,
+  .sandboxes {
+    max-width: 1000px;
+  }
+
+  .disabled-row td {
+    opacity: 0.55;
+  }
+
+  .row-actions {
+    display: flex;
+    gap: 6px;
+  }
+
+  .btn.small {
+    padding: 2px 10px;
+    font-size: 12px;
+  }
+
+  .btn.danger {
+    border-color: var(--err);
+    color: var(--err);
+  }
+
+  .editor {
+    max-width: 480px;
+    padding: 20px 24px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .editor.wide {
+    max-width: 660px;
+    width: 90vw;
+  }
+
+  .editor::backdrop {
+    background: rgba(28, 39, 48, 0.35);
+  }
+
+  .editor h3 {
+    margin: 0 0 10px;
+    font-size: 15px;
+  }
+
+  .editor h4 {
+    margin: 16px 0 4px;
+    font-size: 13px;
+    color: var(--fg-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .grid2,
+  .grid3 {
+    display: grid;
+    gap: 10px;
+  }
+
+  .grid2 {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .grid3 {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .editor label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .editor label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .optional {
+    font-weight: 400;
+  }
+
+  .editor input,
+  .editor select {
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  .row-line {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+
+  .grow {
+    flex: 1;
+  }
+
+  .small-note {
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .mount-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .mount-label {
+    font-size: 12px;
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .pick-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .picked {
+    flex: 1;
+    font-size: 12px;
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .editor .actions {
+    margin: 18px 0 0;
+    justify-content: flex-end;
+  }
+</style>

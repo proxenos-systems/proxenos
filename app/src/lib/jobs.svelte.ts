@@ -18,6 +18,9 @@ export const jobs = $state({
   // Submit-time context the wire deliberately doesn't echo (JobProto
   // carries no request): which pool a calibrate job belongs to.
   calibratingPool: {} as Record<string, string>,
+  // Same for launches: which recipe (id + display name) a
+  // recipe_launch job was submitted for.
+  launchingRecipe: {} as Record<string, { recipeId: string; name: string }>,
 });
 
 let listening = false;
@@ -42,8 +45,23 @@ export function untrackCalibrate(jobId: string): void {
   delete jobs.calibratingPool[jobId];
 }
 
+/** Record which recipe a freshly submitted launch job targets. */
+export function trackLaunch(
+  jobId: string,
+  recipeId: string,
+  name: string,
+): void {
+  jobs.launchingRecipe[jobId] = { recipeId, name };
+}
+
+/** Drop a finished (or vanished) launch job's tracking. */
+export function untrackLaunch(jobId: string): void {
+  delete jobs.launchingRecipe[jobId];
+}
+
 /** Session ended: every job died with it (8.2 registry semantics). */
 export function clearJobs(): void {
   jobs.byId = {};
   jobs.calibratingPool = {};
+  jobs.launchingRecipe = {};
 }

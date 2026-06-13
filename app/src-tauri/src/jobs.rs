@@ -71,7 +71,7 @@ fn job_view(j: &proto::JobProto) -> JobView {
 /// Poll `job_id` until terminal, emitting [`JOB_CHANGED_EVENT`] on
 /// every state change. Exits silently on disconnect/not-found — jobs
 /// are session-scoped, so a vanished job means the session ended.
-fn spawn_watch(app: tauri::AppHandle, job_id: String) {
+pub(crate) fn spawn_watch(app: tauri::AppHandle, job_id: String) {
     tauri::async_runtime::spawn(async move {
         let mut last_state = String::new();
         loop {

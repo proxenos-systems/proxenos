@@ -16,6 +16,7 @@
 //! daemon-side (the broker, naming the runbook); the pane's pre-submit
 //! check is a courtesy, never the gate.
 
+use crate::audit::query_all_of_kind;
 use crate::daemon::DaemonState;
 use crate::types::{AppError, CredentialUsageEvent, CredentialView};
 use prost::Message;
@@ -172,41 +173,6 @@ pub async fn credential_revoke(
         ));
     };
     Ok(())
-}
-
-/// Audit page size for the usage catch-up loop (the feed's ceiling).
-const MAX_PAGE: u32 = 1000;
-
-/// All entries of one kind, paged from the chain's start. Local logs
-/// are session-scale; four of these per pane refresh is cheap.
-async fn query_all_of_kind(
-    session: &mut crate::daemon::DaemonSession,
-    kind: &str,
-) -> Result<Vec<proto::AuditEntry>, AppError> {
-    let mut entries = Vec::new();
-    let mut since = 0u64;
-    loop {
-        let resp = session
-            .round_trip(proto::client_frame::Body::QueryAudit(
-                proto::QueryAuditLogRequest {
-                    since_sequence: since,
-                    limit: MAX_PAGE,
-                    event_kind_filter: kind.into(),
-                },
-            ))
-            .await?;
-        let proto::server_frame::Body::QueryAudit(r) = resp else {
-            return Err(AppError::local("io", "unexpected response to QueryAudit"));
-        };
-        let page_len = r.entries.len();
-        if let Some(last) = r.entries.last() {
-            since = last.sequence;
-        }
-        entries.extend(r.entries);
-        if page_len < MAX_PAGE as usize {
-            return Ok(entries);
-        }
-    }
 }
 
 /// The pure join: four kind-streams of audit entries → one

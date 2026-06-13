@@ -19,6 +19,10 @@ import type { RouteAlias } from "./bindings/RouteAlias";
 import type { DryRunOutcome } from "./bindings/DryRunOutcome";
 import type { CredentialView } from "./bindings/CredentialView";
 import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
+import type { RecipeView } from "./bindings/RecipeView";
+import type { SandboxView } from "./bindings/SandboxView";
+import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
+import type { LaunchMountArg } from "./bindings/LaunchMountArg";
 
 export type {
   DaemonStatus,
@@ -32,6 +36,10 @@ export type {
   DryRunOutcome,
   CredentialView,
   CredentialUsageEvent,
+  RecipeView,
+  SandboxView,
+  RecipeLaunchEvent,
+  LaunchMountArg,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -195,6 +203,62 @@ export function credentialRevoke(
  * client-side. */
 export function credentialUsage(): Promise<CredentialUsageEvent[]> {
   return invoke<CredentialUsageEvent[]>("credential_usage");
+}
+
+/** Every recipe, disabled included. */
+export function recipesList(): Promise<RecipeView[]> {
+  return invoke<RecipeView[]>("recipes_list");
+}
+
+/** Create (`recipe.id === ""`) or replace (non-empty id) a recipe;
+ * resolves to the (new) recipe id. A replace is remove→register with
+ * a compensating restore — the audited record of an edit. */
+export function recipeSave(recipe: RecipeView): Promise<string> {
+  return invoke<string>("recipe_save", { recipe });
+}
+
+/** Toggle the operator kill-switch; resolves to the recipe's NEW id
+ * (the replace round-trip re-registers). */
+export function recipeSetEnabled(
+  recipeId: string,
+  enabled: boolean,
+): Promise<string> {
+  return invoke<string>("recipe_set_enabled", { recipeId, enabled });
+}
+
+/** Remove a recipe permanently (a removed seed never reseeds). */
+export function recipeRemove(recipeId: string): Promise<void> {
+  return invoke<void>("recipe_remove", { recipeId });
+}
+
+/** Submit an async recipe launch; resolves to the job id. Completion
+ * arrives as a `job-changed` event whose result carries the sandbox
+ * id. */
+export function recipeLaunchSubmit(
+  recipeId: string,
+  mounts: LaunchMountArg[],
+): Promise<string> {
+  return invoke<string>("recipe_launch_submit", { recipeId, mounts });
+}
+
+/** The operator's sandboxes (owner-scoped daemon-side). */
+export function sandboxesList(
+  includeTerminated: boolean,
+): Promise<SandboxView[]> {
+  return invoke<SandboxView[]>("sandboxes_list", { includeTerminated });
+}
+
+/** Destroy a sandbox (graceful shutdown, then kill after grace). */
+export function sandboxDestroy(
+  sandboxId: string,
+  reason: string,
+): Promise<void> {
+  return invoke<void>("sandbox_destroy", { sandboxId, reason });
+}
+
+/** The `recipe.launched` stream — the sandbox→recipe correlation. */
+export function recipeLaunchesRecent(): Promise<RecipeLaunchEvent[]> {
+  return invoke<RecipeLaunchEvent[]>("recipe_launches_recent");
 }
 
 /** Commands reject with the Rust `AppError` shape. */
