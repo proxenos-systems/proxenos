@@ -34,7 +34,45 @@ OUT_DIR="${OUT_DIR:-${REPO_ROOT}/target/dmg}"
 ENTITLEMENTS="${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements"
 TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
 
-echo "build-app-dmg-macos.sh: identity=${SIGN_IDENTITY} triple=${TRIPLE}"
+NOTARIZE="${NOTARIZE:-0}"
+mkdir -p "${OUT_DIR}"
+
+echo "build-app-dmg-macos.sh: identity=${SIGN_IDENTITY} triple=${TRIPLE} notarize=${NOTARIZE}"
+
+# Notarization (NOTARIZE=1) needs a real Developer ID identity + an
+# App Store Connect app-specific password — the release-CI / founder
+# path. The ad-hoc default path (NOTARIZE unset) is untouched by any of
+# the notarize_* helpers below (they no-op).
+if [[ "${NOTARIZE}" == "1" ]]; then
+    if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+        echo "build-app-dmg-macos.sh: NOTARIZE=1 needs a real Developer ID SIGN_IDENTITY (not ad-hoc)" >&2
+        exit 1
+    fi
+    : "${APPLE_ID:?NOTARIZE=1 requires APPLE_ID}"
+    : "${APPLE_PASSWORD:?NOTARIZE=1 requires APPLE_PASSWORD (app-specific)}"
+    : "${APPLE_TEAM_ID:?NOTARIZE=1 requires APPLE_TEAM_ID}"
+fi
+
+# Notarize + staple the .app (submitted as a zip) / the .dmg. Both no-op
+# unless NOTARIZE=1. Stapling makes Gatekeeper accept the artifact
+# offline on a clean machine (acceptance #7).
+notarize_app() {
+    [[ "${NOTARIZE}" == "1" ]] || return 0
+    echo "==> notarizing the app"
+    local zip="${OUT_DIR}/Proxenos.app.zip"
+    /usr/bin/ditto -c -k --keepParent "${APP}" "${zip}"
+    xcrun notarytool submit "${zip}" --apple-id "${APPLE_ID}" \
+        --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}" --wait
+    xcrun stapler staple "${APP}"
+    rm -f "${zip}"
+}
+notarize_dmg() {
+    [[ "${NOTARIZE}" == "1" ]] || return 0
+    echo "==> notarizing the DMG"
+    xcrun notarytool submit "${DMG}" --apple-id "${APPLE_ID}" \
+        --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}" --wait
+    xcrun stapler staple "${DMG}"
+}
 
 # 1. Build proxd (release). On this host build.rs embeds the real macOS
 #    guest image; for a true release DMG ensure the image is current
@@ -81,6 +119,10 @@ codesign -d --entitlements - "${APP}/Contents/MacOS/proxd" 2>&1 \
     | grep -F com.apple.security.virtualization >/dev/null \
     && echo "    proxd carries com.apple.security.virtualization"
 
+# 4b. Notarize + staple the app BEFORE wrapping it in the DMG, so the
+#     ticket travels inside the image (no-op unless NOTARIZE=1).
+notarize_app
+
 # 5. DMG via hdiutil: a staging dir holding the app + an /Applications
 #    symlink (the conventional drag-to-install layout).
 echo "==> building DMG"
@@ -93,5 +135,8 @@ DMG="${OUT_DIR}/Proxenos.dmg"
 rm -f "${DMG}"
 hdiutil create -volname Proxenos -srcfolder "${STAGING}" -ov -format UDZO "${DMG}"
 codesign --force -s "${SIGN_IDENTITY}" "${DMG}"
+
+# 6. Notarize + staple the DMG itself (no-op unless NOTARIZE=1).
+notarize_dmg
 
 echo "build-app-dmg-macos.sh: done -> ${DMG}"

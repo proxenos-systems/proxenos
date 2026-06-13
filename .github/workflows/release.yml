@@ -1,0 +1,129 @@
+# Release: signed + notarized macOS DMG (v1.0/8.6).
+#
+# Separate from ci.yml (which stays fast on every push/PR). This runs
+# only on a version tag (`v*`) or manual dispatch, and produces the
+# Developer ID-signed, notarized DMG with the REAL embedded AVF guest
+# image.
+#
+# STRUCTURAL: the Linux job builds the guest image (the same
+# assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
+# runners have native Docker) and hands it to the macOS job via artifact;
+# the macOS job points PROXENOS_PREBUILT_MACOS_GUEST_IMAGE at it, so the
+# released proxd embeds the real image. The empty-file escape hatch in
+# ci.yml is CI-TEST-ONLY and is never used here.
+#
+# ── Required repository secrets (founder creates these; not in the repo) ──
+#   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
+#       gh secret set APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
+#   APPLE_CERTIFICATE_PASSWORD     the .p12 export password
+#   KEYCHAIN_PASSWORD              any value — names the ephemeral CI keychain
+#   APPLE_SIGNING_IDENTITY         e.g. "Developer ID Application: Name (TEAMID)"
+#   APPLE_ID                       Apple ID email for notarytool
+#   APPLE_APP_SPECIFIC_PASSWORD    app-specific password (appleid.apple.com)
+#   APPLE_TEAM_ID                  the 10-char team id
+#   (commit 4 adds TAURI_SIGNING_PRIVATE_KEY[_PASSWORD] for the updater manifest)
+#
+# NOTE: authored ahead of those secrets existing and not yet run (the
+# account is the founder's, and the org is out of Actions minutes for
+# now). Until the secrets are set the signing step fails fast. The
+# real-signed/notarized DMG used for the acceptance-#7 clean-machine test
+# is built locally with the same scripts/build-app-dmg-macos.sh
+# (SIGN_IDENTITY=… NOTARIZE=1).
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create/upload to the GitHub Release on a tag
+
+jobs:
+  guest-image:
+    name: Build AVF guest image (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # build.sh cross-compiles proxenos-agent-entrypoint to musl.
+          targets: aarch64-unknown-linux-musl
+      - name: Install zstd
+        run: sudo apt-get update && sudo apt-get install -y zstd
+      - name: Build the guest image
+        # The same script build.rs invokes on macOS; run standalone here
+        # with its two documented inputs. Docker is preinstalled on the
+        # ubuntu runner.
+        env:
+          OUT_DIR: ${{ runner.temp }}/guest
+          WORKSPACE_DIR: ${{ github.workspace }}
+          SOURCE_DATE_EPOCH: "1"
+        run: |
+          mkdir -p "$OUT_DIR"
+          assets/macos-guest/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-guest-image
+          path: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Build + sign + notarize DMG (macOS)
+    needs: guest-image
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: app/.bun-version
+      - name: Install protoc + z3
+        run: brew install protobuf z3
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-guest-image
+          path: ${{ runner.temp }}/guest
+      - name: Import Developer ID signing certificate
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/proxenos-signing.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # Put our keychain first in the search list so codesign finds the identity.
+          security list-keychains -d user -s "$KEYCHAIN" \
+            $(security list-keychains -d user | sed 's/"//g')
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Build + sign + notarize the DMG
+        env:
+          PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          NOTARIZE: "1"
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/build-app-dmg-macos.sh
+      - name: Upload the DMG as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Proxenos-dmg
+          path: target/dmg/Proxenos.dmg
+          if-no-files-found: error
+      - name: Attach the DMG to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/dmg/Proxenos.dmg
+        # commit 4 adds the updater manifest (latest.json + its .sig) here.
