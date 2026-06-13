@@ -15,6 +15,7 @@
     relTime,
     requestorLabel,
     throughputLabel,
+    usdPerMtok,
   } from "../format";
   import {
     backendsList,
@@ -434,7 +435,9 @@
               {#if p.cost}
                 <span
                   title="input / output, USD per million tokens"
-                >${p.cost.input_usd_per_mtok} / ${p.cost.output_usd_per_mtok}</span>
+                >${usdPerMtok(p.cost.input_usd_per_mtok)} / ${usdPerMtok(
+                    p.cost.output_usd_per_mtok,
+                  )}</span>
               {:else}
                 <span class="muted">—</span>
               {/if}

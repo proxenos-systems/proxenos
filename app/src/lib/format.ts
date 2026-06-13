@@ -60,6 +60,27 @@ export function requestorLabel(ctx: string | null): string {
   return ctx;
 }
 
+/** A USD-per-Mtok price -> compact label. Prices arrive as f64 and
+ * routinely carry float-representation artifacts — the daemon's
+ * per-token→per-Mtok conversion turns a provider's clean $0.8 into
+ * 0.7999999999999999 (0.0000008 * 1e6). We round to 4 SIGNIFICANT
+ * figures, not a fixed number of decimals: that collapses the artifact
+ * (-> "0.8") while still surfacing the first real digits of a genuinely
+ * cheap model at any magnitude (0.0004 stays "0.0004", not rounded to
+ * $0 the way `toFixed(3)` would). `Number` then strips trailing zeros.
+ * So 0.7999999999999999 -> "0.8", 1.5999999999999999 -> "1.6", 0.15 ->
+ * "0.15", 0.0004 -> "0.0004", 4 -> "4". `toLocaleString` with
+ * significant digits (pinned to en-US so it's locale-independent) does
+ * the sig-fig rounding AND the trailing-zero strip, and — unlike
+ * `String(number)` — never falls back to scientific notation, so even a
+ * 0.000000375 price renders as a real decimal, never "3.75e-7". */
+export function usdPerMtok(v: number): string {
+  return v.toLocaleString("en-US", {
+    maximumSignificantDigits: 4,
+    useGrouping: false,
+  });
+}
+
 /** Throughput sample -> compact cell label; the units live in the
  * column header ("tok/s @concurrency"). */
 export function throughputLabel(
