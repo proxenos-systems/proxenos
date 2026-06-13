@@ -149,10 +149,11 @@ snapshot stays short on purpose.
 
 ## Release-engineering follow-ups (pre-1.0)
 
-Deliberate pre-1.0 compromises (memory-backend gating, macOS code-sign detection,
-`cargo-semver-checks` baseline, rootless operationalization, and the AGPL
-go-public licensing/legal items — ADR 0009) must be revisited before a tagged
-release. Detail + concrete steps in
+Deliberate pre-1.0 compromises (memory-backend gating, the launch-at-login
+`launchctl`→SMAppService revisit, `cargo-semver-checks` baseline, rootless
+operationalization, and the AGPL go-public licensing/legal items — ADR 0009)
+must be revisited before a tagged release. (macOS code-sign detection is
+RESOLVED at v1.0/8.6 — the codesign self-probe.) Detail + concrete steps in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md).
 
 ## Naming conventions
