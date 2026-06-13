@@ -120,7 +120,26 @@ dedicated connection+session per attach with a self-minted `SandboxExec`
 (the e2e pattern; cascade-revoke cleanup), raw-bytes Tauri channel (benched
 4.7× over base64 events). New deps: `@xterm/{xterm,addon-fit}`,
 `tauri-plugin-dialog` (permissions now `core:default`+`dialog:default`).
-Next: 8.6 (onboarding + distribution + close).
+**8.6 (onboarding + distribution) — app surfaces + distribution plumbing
+landed; close pending founder acceptance.** App: onboarding (detect &
+register a running oMLX, optional hosted) + the Settings pane. Distribution
+(this session): the daemon launch-defaults `<state_dir>/config.toml`
+(precedence flag ▸ env ▸ file ▸ default — the one sanctioned daemon change
+outside 8.1/8.2, design-notes decision 6); the bundle (`bundle.active`,
+proxd as an externalBin sidecar, the inside-out-signing
+`scripts/build-app-dmg-macos.sh` proven with a local ad-hoc DMG) + the
+codesign self-probe replacing the Phase-3.8 advisory; the launchd helper
+(launchctl, not SMAppService — the no-unsafe call) + the Settings
+launch-at-login toggle; `release.yml` (authored, not run — guest-image →
+artifact → sign+notarize); the updater plumbing (`tauri-plugin-updater`/
+`process`, keygen + manifest founder-pending — `docs/build/updater.md`);
+the Tart clean-machine harness (`docs/build/clean-machine-acceptance.md`);
+the pending-public Homebrew Cask. New deps: `toml` (daemon), `rustix`
+(app), `tauri-plugin-{updater,process}` + `@tauri-apps/{plugin-updater,
+plugin-process,cli}` (permissions now `+updater:default`+`process:default`).
+Deep-dive: `app.md`. **Founder-pending close:** real Developer ID signing,
+CI secrets, updater keygen, notarization, the clean-machine e2e (#7), the
+onboarding 10-min walk (#8), and the **`0.8.0`** stamp.
 
 Registered audit kinds total **43**; workspace version **0.7.0**.
 
@@ -571,7 +590,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   principles and their seven refinements (worker pools/provider boundary, inference
   backends, fleet product v1, harness-neutral platform, capability keystone,
   sandboxed harnesses, paging-policy/residency pool model).
-- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint}.md` —
+- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint,app}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and

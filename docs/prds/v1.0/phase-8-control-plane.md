@@ -11,7 +11,20 @@
 > `SandboxExec`; PTY transport benched — raw Tauri channel 150.9 MiB/s vs
 > base64 events 32.1 MiB/s, raw shipped; new deps @xterm/* +
 > tauri-plugin-dialog).
-> Next: 8.6 (onboarding + distribution + close).
+> **8.6 (onboarding + distribution) — implemented; close pending founder
+> acceptance.** App surfaces: onboarding (detect/register a running oMLX +
+> optional hosted) + the Settings pane. Distribution plumbing: the daemon
+> `<state_dir>/config.toml` launch defaults (flag ▸ env ▸ file ▸ default —
+> the sanctioned daemon change of decision 6); the bundle + proxd
+> externalBin sidecar + inside-out-signing `build-app-dmg-macos.sh` (local
+> ad-hoc DMG proven) + the codesign self-probe; the launchd helper
+> (launchctl) + the launch-at-login toggle; `release.yml` (authored, not
+> run); the updater plumbing (`tauri-plugin-updater`/`process`; keygen +
+> manifest founder-pending); the Tart clean-machine harness; the
+> pending-public Homebrew Cask. Deep-dive: `docs/architecture/app.md`.
+> **Founder-pending close (acceptance #7/#8 + the `0.8.0` stamp):** real
+> Developer ID signing, CI secrets, updater keygen, notarization, the
+> clean-machine update e2e, and the timed onboarding walk.
 > **Priority:** v1.0's final phase — the flagship UX surface and the distribution channel; close stamps **`0.8.0`** (v1.0 feature-complete; the soft-public-availability gate is a separate checklist, see design-notes decision 6).
 > **Executor plan (four sessions):**
 > - **Session A = 8.1 (PTY attach)** — Claude **Fable 5, high**, per-turn **max reserved**: new guest-facing surface live-proven on both platforms — the 4.7/7.4 territory class.
