@@ -215,16 +215,21 @@ async fn main() -> anyhow::Result<()> {
 
     let broker: Arc<dyn Broker> = Arc::new(broker_impl);
 
-    // macOS unsigned-build awareness. Detection of code-signing
-    // status is non-trivial from inside a binary; for v1 we emit a
-    // single advisory line and trust the operator to know whether
-    // they're running a release build. Release-engineering work
-    // tracked separately.
+    // macOS code-sign awareness (v1.0/8.6 — the release-engineering
+    // follow-up). A real `codesign` self-probe replaces the Phase-3.8
+    // unconditional advisory: a Developer ID-signed build has a stable,
+    // Apple-anchored designated requirement, so the keychain ACL grant
+    // persists across rebuilds and there's nothing to warn about. Only an
+    // unsigned or ad-hoc build (cdhash churns each build → macOS
+    // re-authorizes keychain reads) gets the advisory.
     #[cfg(target_os = "macos")]
-    tracing::info!(
-        "macOS dev build: keychain access prompts may appear on first reads of \
-         items written by other binaries (Always-Allow once per build)"
-    );
+    if !is_release_signed() {
+        tracing::info!(
+            "unsigned or ad-hoc build: keychain access prompts may appear on first reads \
+             of items written by other binaries (Always-Allow once per build). A Developer \
+             ID-signed build suppresses this advisory."
+        );
+    }
 
     // ---- Endpoint composition (v1.0/phase-7) ----
     // Built BEFORE the sandbox backends: the per-sandbox inference channel
@@ -884,6 +889,30 @@ fn spawn_accept(
             tracing::warn!(error = %e, "accept failed; continuing");
         }
     }
+}
+
+/// macOS code-sign self-probe (v1.0/8.6): is this binary signed with an
+/// Apple-anchored identity (Developer ID / Mac App Store), as opposed to
+/// ad-hoc or unsigned? Used only to decide whether to emit the keychain
+/// advisory at startup — startup-logging, no RPC, no audit kind.
+///
+/// Shells out to `/usr/bin/codesign` rather than the `Security.framework`
+/// `SecCode*` API: the daemon forbids `unsafe` (a raw FFI requirement),
+/// and a once-at-startup process spawn is negligible. `anchor apple
+/// generic` is satisfied by Developer ID and MAS signatures but not by
+/// ad-hoc (no anchor) or unsigned binaries. Fails safe to `false` (emit
+/// the advisory) on any error.
+#[cfg(target_os = "macos")]
+fn is_release_signed() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    std::process::Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "-R=anchor apple generic"])
+        .arg(&exe)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// Synthetic probe of the configured storage backend: write a fresh
