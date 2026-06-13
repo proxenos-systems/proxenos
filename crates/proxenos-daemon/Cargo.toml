@@ -13,6 +13,12 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+# v1.0/8.6: the launch-defaults config file (`<state_dir>/config.toml`)
+# the bundled launchd helper reads, so its signed plist can run a bare
+# `proxd`. `serde` derives the file shape; `toml` parses it. Precedence
+# is flag ▸ env ▸ file ▸ default — see `src/config.rs`.
+serde.workspace = true
+toml.workspace = true
 proxenos-store.workspace = true
 proxenos-audit.workspace = true
 proxenos-identity.workspace = true

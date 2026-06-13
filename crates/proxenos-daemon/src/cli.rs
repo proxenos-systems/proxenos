@@ -4,10 +4,16 @@
 //! Command-line argument parsing for `proxd`.
 
 use clap::{Parser, ValueEnum};
+use serde::Deserialize;
 use std::path::PathBuf;
 
 /// Storage backend for credential secret material.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+///
+/// `Deserialize` (lowercase: `keyring` | `memory`) lets this also be set
+/// from the `<state_dir>/config.toml` launch-defaults file (v1.0/8.6);
+/// see [`crate::config`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BackendChoice {
     /// OS keychain (macOS Keychain, Linux/WSL Secret Service via D-Bus).
     /// Production default.
@@ -19,6 +25,14 @@ pub enum BackendChoice {
     Memory,
 }
 
+/// `proxd` command-line arguments.
+///
+/// Launch settings (`http_listen`, `pool_probe_interval_secs`,
+/// `route_policy`, `log_level`, `backend`) also read from a
+/// `<state_dir>/config.toml` file (v1.0/8.6) with precedence
+/// **flag ▸ env ▸ file ▸ default** — see [`crate::config`]. The bundled
+/// launchd helper uses the file so its signed plist can run a bare
+/// `proxd`.
 #[derive(Debug, Parser)]
 #[command(
     name = "proxd",
