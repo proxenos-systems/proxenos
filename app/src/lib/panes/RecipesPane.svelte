@@ -160,9 +160,13 @@
         pids_max: 1024,
         wall_time_ms: 4 * 3600_000,
       },
+      // /scratch over /work for the secondary default: both are
+      // pre-baked AVF guest mountpoints (a hard requirement — the
+      // rootdisk is RO), but "scratch" says what the area is for.
+      // The seeded recipes keep /work (their npm prefix lives there).
       mount_spec: [
         { role: "project", guest_path: "/workspace", read_write: true },
-        { role: "work", guest_path: "/work", read_write: true },
+        { role: "work", guest_path: "/scratch", read_write: true },
       ],
       allowed_destinations: [
         { pattern: "registry.npmjs.org", ports: [], protocols: ["https"] },
@@ -347,7 +351,7 @@
 </script>
 
 <div class="pane-head">
-  <h1>Recipes</h1>
+  <h1>Sandbox Recipes</h1>
   {#if daemon.status.connected}
     <div class="head-actions">
       <button class="btn" onclick={() => load()}>Refresh</button>
@@ -669,7 +673,7 @@
       onclick={() =>
         editing?.mount_spec.push({
           role: "work",
-          guest_path: "/work",
+          guest_path: "/scratch",
           read_write: true,
         })}
     >

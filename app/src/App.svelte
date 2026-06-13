@@ -58,7 +58,7 @@
   <main class="pane">
     {#if ui.active === "Status"}
       <StatusPane />
-    {:else if ui.active === "Recipes"}
+    {:else if ui.active === "Sandbox Recipes"}
       <RecipesPane />
     {:else if ui.active === "Pools"}
       <PoolsPane />

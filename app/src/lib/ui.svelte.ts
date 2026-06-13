@@ -7,7 +7,7 @@
 
 export const PANES = [
   "Status",
-  "Recipes",
+  "Sandbox Recipes",
   "Pools",
   "Routing",
   "Credentials",
