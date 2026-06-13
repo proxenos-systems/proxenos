@@ -7,7 +7,7 @@
 // --lib`); CI fails on drift, so these imports are always in sync with
 // the daemon-side definitions.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, type Channel } from "@tauri-apps/api/core";
 import type { DaemonStatus } from "./bindings/DaemonStatus";
 import type { AppError } from "./bindings/AppError";
 import type { SessionCapability } from "./bindings/SessionCapability";
@@ -259,6 +259,40 @@ export function sandboxDestroy(
 /** The `recipe.launched` stream — the sandbox→recipe correlation. */
 export function recipeLaunchesRecent(): Promise<RecipeLaunchEvent[]> {
   return invoke<RecipeLaunchEvent[]>("recipe_launches_recent");
+}
+
+/** Open a terminal attached to a sandbox (a dedicated daemon
+ * connection per terminal — the tag-91 mode switch consumes it).
+ * Output arrives on `onData` as RAW bytes (ArrayBuffer); lifecycle on
+ * the `attach-exit` event. Resolves to the attach id. */
+export function attachOpen(args: {
+  sandboxId: string;
+  argv: string[];
+  rows: number;
+  cols: number;
+  onData: Channel<ArrayBuffer>;
+}): Promise<string> {
+  return invoke<string>("attach_open", args);
+}
+
+/** Terminal keystrokes (xterm onData strings, UTF-8 to the PTY). */
+export function attachStdin(attachId: string, data: string): Promise<void> {
+  return invoke<void>("attach_stdin", { attachId, data });
+}
+
+/** Propagate a terminal resize (TIOCSWINSZ in-guest). */
+export function attachResize(
+  attachId: string,
+  rows: number,
+  cols: number,
+): Promise<void> {
+  return invoke<void>("attach_resize", { attachId, rows, cols });
+}
+
+/** Hang up a terminal session (SIGHUP guest-side; no reattach in
+ * v1.0). Idempotent. */
+export function attachClose(attachId: string): Promise<void> {
+  return invoke<void>("attach_close", { attachId });
 }
 
 /** Commands reject with the Rust `AppError` shape. */

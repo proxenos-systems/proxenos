@@ -21,13 +21,19 @@ own, and no daemon code path knows the app is the caller (Principle 17).
   for frontend types. `#[derive(TS)]` (ts-rs) exports them to
   `src/lib/bindings/*.ts` via `cargo test -p proxenos-app --lib`; the
   generated files are committed and CI fails on drift.
-- `src-tauri/src/daemon.rs` — the Tauri commands (`daemon_connect`,
-  `daemon_status`, `daemon_disconnect`, `daemon_capabilities`), thin
-  wrappers over `proxenos-ipc::Connection`.
+- `src-tauri/src/daemon.rs` — the session commands, thin wrappers over
+  `proxenos-ipc::Connection`; sibling modules (`pools`, `routing`,
+  `credentials`, `recipes`, `jobs`, `audit`, `attach`) carry their
+  panes' commands over the same session. `attach.rs` is the exception
+  by design: each terminal rides its **own** connection + session (the
+  tag-91 mode switch consumes one per attach) with a self-minted
+  `SandboxExec`, and streams PTY bytes over a raw-payload Tauri
+  channel.
 - `src/lib/ipc.ts` — typed invoke wrappers; the only file that names
   command strings.
-- `src/App.svelte` — the shell: sidebar nav + panes. Status is live;
-  the rest land with their phase-8 milestones.
+- `src/App.svelte` — the shell: sidebar nav + panes. All five launch
+  surfaces are live (8.3–8.5); the Terminal pane stays mounted across
+  pane switches (a switch must never hang up a PTY).
 
 ## Conventions (pinned — see CLAUDE.md "App frontend")
 

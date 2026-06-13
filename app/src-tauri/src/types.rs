@@ -562,6 +562,22 @@ pub struct LaunchMountArg {
     pub host_path: String,
 }
 
+/// The `attach-exit` Tauri event payload: a terminal session ended
+/// (the guest process exited, or the attach connection died). Codes
+/// follow the wire `AttachExit` semantics: `signal != 0` means
+/// killed-by-signal with `exit_code = -1`; both `None` means the
+/// connection dropped without a final frame.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AttachExitEvent {
+    /// The app-side attach session id.
+    pub attach_id: String,
+    /// Process exit code; `None` when the connection died first.
+    pub exit_code: Option<i32>,
+    /// Killing signal number; `None`/0-suppressed.
+    pub signal: Option<i32>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

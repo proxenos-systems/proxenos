@@ -7,6 +7,7 @@
      milestones. -->
 <script lang="ts">
   import Symbolon from "./lib/Symbolon.svelte";
+  import { initAttachEvents } from "./lib/attach.svelte";
   import { daemon, refresh } from "./lib/daemon.svelte";
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
@@ -14,26 +15,19 @@
   import RecipesPane from "./lib/panes/RecipesPane.svelte";
   import RoutingPane from "./lib/panes/RoutingPane.svelte";
   import StatusPane from "./lib/panes/StatusPane.svelte";
-
-  const panes = [
-    "Status",
-    "Recipes",
-    "Pools",
-    "Routing",
-    "Credentials",
-  ] as const;
-  type Pane = (typeof panes)[number];
-
-  let active: Pane = $state("Status");
+  import TerminalPane from "./lib/panes/TerminalPane.svelte";
+  import { PANES, ui } from "./lib/ui.svelte";
 
   // First paint reflects reality, not an assumed "disconnected".
   $effect(() => {
     void refresh();
     void initJobEvents();
+    void initAttachEvents();
   });
 
   // Jobs are session-scoped daemon-side: when the session ends, every
-  // job died with it — mirror that here.
+  // job died with it — mirror that here. (Terminal sessions ride their
+  // own connections; their pumps report their own deaths.)
   $effect(() => {
     if (!daemon.status.connected) clearJobs();
   });
@@ -46,11 +40,11 @@
       <span class="title">Proxenos</span>
     </div>
     <nav>
-      {#each panes as pane (pane)}
+      {#each PANES as pane (pane)}
         <button
           class="nav-item"
-          class:active={active === pane}
-          onclick={() => (active = pane)}
+          class:active={ui.active === pane}
+          onclick={() => (ui.active = pane)}
         >
           {pane}
         </button>
@@ -62,20 +56,23 @@
   </aside>
 
   <main class="pane">
-    {#if active === "Status"}
+    {#if ui.active === "Status"}
       <StatusPane />
-    {:else if active === "Recipes"}
+    {:else if ui.active === "Recipes"}
       <RecipesPane />
-    {:else if active === "Pools"}
+    {:else if ui.active === "Pools"}
       <PoolsPane />
-    {:else if active === "Routing"}
+    {:else if ui.active === "Routing"}
       <RoutingPane />
-    {:else if active === "Credentials"}
+    {:else if ui.active === "Credentials"}
       <CredentialsPane />
-    {:else}
-      <h1>{active}</h1>
-      <p class="muted">This pane arrives with a later phase-8 milestone.</p>
     {/if}
+    <!-- Always mounted, hidden when inactive: terminal sessions are
+         app-level and a pane switch must never tear down (= hang up)
+         a live PTY. -->
+    <div class="terminal-keepalive" class:hidden={ui.active !== "Terminal"}>
+      <TerminalPane />
+    </div>
   </main>
 </div>
 
@@ -165,5 +162,9 @@
   .pane {
     padding: 26px 32px;
     overflow-y: auto;
+  }
+
+  .terminal-keepalive.hidden {
+    display: none;
   }
 </style>

@@ -44,6 +44,12 @@ pub struct DaemonState {
 }
 
 impl DaemonSession {
+    /// The discovered daemon socket (the attach module opens its own
+    /// connections to the same daemon).
+    pub(crate) fn socket_path(&self) -> &std::path::Path {
+        &self.socket_path
+    }
+
     fn status(&self) -> DaemonStatus {
         DaemonStatus {
             connected: true,

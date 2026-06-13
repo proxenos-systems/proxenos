@@ -110,8 +110,17 @@ loaded-set list/map (one additive proto field, `ModelFactsProto.size_bytes
 and the routing pane (alias CRUD + the dry-run explain view; the daemon
 default preset displayed, never set). Live-found + fixed: the reconcile
 throughput wipe (invariant restoration) and the e2e socket steal (TMPDIR
-isolation; `future/0020`). Next: 8.5 (credentials/recipes/terminal), 8.6
-(distribution + close).
+isolation; `future/0020`). **8.5 (credentials + recipes + terminal)
+shipped**: the credentials pane (broker CRUD, the four-kind audit-join usage
+view, the kind `sk-ant-oat` callout), the recipes pane (full-descriptor
+editor — edit/disable = remove+register with compensating restore, the
+no-update-RPC mechanics; async launch on the job layer; sandbox status via
+the `recipe.launched` join), and the xterm.js terminal on tag 91 — one
+dedicated connection+session per attach with a self-minted `SandboxExec`
+(the e2e pattern; cascade-revoke cleanup), raw-bytes Tauri channel (benched
+4.7× over base64 events). New deps: `@xterm/{xterm,addon-fit}`,
+`tauri-plugin-dialog` (permissions now `core:default`+`dialog:default`).
+Next: 8.6 (onboarding + distribution + close).
 
 Registered audit kinds total **43**; workspace version **0.7.0**.
 

@@ -9,8 +9,10 @@
      domain value BEFORE any mutation, Rust-side. -->
 <script lang="ts">
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { openTerminal } from "../attach.svelte";
   import { connect, daemon } from "../daemon.svelte";
   import { jobs, trackLaunch, untrackLaunch } from "../jobs.svelte";
+  import { ui } from "../ui.svelte";
   import {
     credentialsList,
     describeError,
@@ -100,20 +102,49 @@
     return () => clearInterval(t);
   });
 
-  // A launch job reaching a terminal state: drop its tracking and
+  /** Launch jobs that should auto-attach on completion (the
+   * launch-and-attach flow). Plain Set: the effect below re-runs on
+   * job-map changes anyway. */
+  const attachAfter = new Set<string>();
+
+  // A launch job reaching a terminal state: drop its tracking,
   // re-read the sandbox/launch lists (the new sandbox appears, or the
-  // failure surfaces in the banner).
+  // failure surfaces in the banner), and — for launch-and-attach —
+  // open the terminal on the provisioned sandbox.
   $effect(() => {
     for (const [jobId, t] of Object.entries(jobs.launchingRecipe)) {
       const job = jobs.byId[jobId];
       if (!job || job.state === "running") continue;
       untrackLaunch(jobId);
       if (job.state === "failed") {
+        attachAfter.delete(jobId);
         error = `launch of ${t.name} failed: ${job.error_message ?? "unknown"} (${job.error_code ?? "?"})`;
+      } else if (
+        attachAfter.delete(jobId) &&
+        job.result?.kind === "recipe_launch"
+      ) {
+        const sandboxId = job.result.sandbox_id;
+        const entrypoint =
+          recipes.find((r) => r.id === t.recipeId)?.entrypoint ?? [];
+        void attachTo(sandboxId, t.name, entrypoint);
       }
       void load();
     }
   });
+
+  async function attachTo(sandboxId: string, title: string, argv: string[]) {
+    error = null;
+    try {
+      await openTerminal(
+        sandboxId,
+        title,
+        argv.length > 0 ? argv : ["/bin/sh"],
+      );
+      ui.active = "Terminal";
+    } catch (e) {
+      error = `attach failed: ${describeError(e)}`;
+    }
+  }
 
   function blankRecipe(): RecipeView {
     return {
@@ -237,7 +268,7 @@
     launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r]),
   );
 
-  async function submitLaunch() {
+  async function submitLaunch(thenAttach: boolean) {
     if (!launching) return;
     busy = true;
     dialogError = null;
@@ -248,6 +279,7 @@
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
+      if (thenAttach) attachAfter.add(jobId);
       launchEl?.close();
       launching = null;
     } catch (e) {
@@ -450,6 +482,23 @@
             <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
             <td class="row-actions">
               <button
+                class="btn small primary"
+                title="Open a terminal in this sandbox (the recipe's harness, or a shell)"
+                onclick={() => {
+                  const recipeName = sandboxRecipeName.get(s.id);
+                  const entrypoint =
+                    recipes.find((r) => r.name === recipeName)?.entrypoint ??
+                    [];
+                  void attachTo(
+                    s.id,
+                    recipeName ?? (s.name || s.id.slice(0, 8)),
+                    entrypoint,
+                  );
+                }}
+              >
+                Attach
+              </button>
+              <button
                 class="btn small"
                 class:danger={confirmDestroy === s.id}
                 onclick={() => destroySandbox(s)}
@@ -500,11 +549,19 @@
     <div class="actions">
       <button class="btn" onclick={() => launchEl?.close()}>Cancel</button>
       <button
+        class="btn"
+        disabled={busy || !launchReady}
+        onclick={() => submitLaunch(false)}
+      >
+        Launch
+      </button>
+      <button
         class="btn primary"
         disabled={busy || !launchReady}
-        onclick={() => submitLaunch()}
+        title="Launch, then open the harness in the Terminal pane"
+        onclick={() => submitLaunch(true)}
       >
-        {busy ? "Submitting…" : "Launch"}
+        {busy ? "Submitting…" : "Launch & attach"}
       </button>
     </div>
   {/if}

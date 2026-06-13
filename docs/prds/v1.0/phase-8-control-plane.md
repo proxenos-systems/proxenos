@@ -6,7 +6,12 @@
 > scaffold), 8.4 shipped (status + routing surfaces: the pools/memory/routing
 > panes, the Tauri event layer, calibrate-as-job; one additive proto field —
 > `ModelFactsProto.size_bytes` — recorded as the acceptance-#10 deviation).
-> Next: 8.5 (credentials + recipes + the terminal).
+> 8.5 shipped (credentials/recipes/terminal panes; the in-app terminal rides
+> one dedicated connection+session per tag-91 attach with a self-minted
+> `SandboxExec`; PTY transport benched — raw Tauri channel 150.9 MiB/s vs
+> base64 events 32.1 MiB/s, raw shipped; new deps @xterm/* +
+> tauri-plugin-dialog).
+> Next: 8.6 (onboarding + distribution + close).
 > **Priority:** v1.0's final phase — the flagship UX surface and the distribution channel; close stamps **`0.8.0`** (v1.0 feature-complete; the soft-public-availability gate is a separate checklist, see design-notes decision 6).
 > **Executor plan (four sessions):**
 > - **Session A = 8.1 (PTY attach)** — Claude **Fable 5, high**, per-turn **max reserved**: new guest-facing surface live-proven on both platforms — the 4.7/7.4 territory class.

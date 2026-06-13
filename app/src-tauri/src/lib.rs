@@ -14,6 +14,8 @@
 pub mod types;
 
 #[cfg(target_os = "macos")]
+mod attach;
+#[cfg(target_os = "macos")]
 mod audit;
 #[cfg(target_os = "macos")]
 mod credentials;
@@ -35,6 +37,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(daemon::DaemonState::default())
+        .manage(attach::AttachRegistry::default())
         .invoke_handler(tauri::generate_handler![
             daemon::daemon_connect,
             daemon::daemon_status,
@@ -63,6 +66,10 @@ pub fn run() {
             recipes::sandboxes_list,
             recipes::sandbox_destroy,
             recipes::recipe_launches_recent,
+            attach::attach_open,
+            attach::attach_stdin,
+            attach::attach_resize,
+            attach::attach_close,
             routing::route_aliases_list,
             routing::route_alias_set,
             routing::route_alias_remove,
