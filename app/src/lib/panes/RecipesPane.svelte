@@ -351,7 +351,7 @@
 </script>
 
 <div class="pane-head">
-  <h1>Sandbox Recipes</h1>
+  <h1>Recipes</h1>
   {#if daemon.status.connected}
     <div class="head-actions">
       <button class="btn" onclick={() => load()}>Refresh</button>
