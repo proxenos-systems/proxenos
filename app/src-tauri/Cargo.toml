@@ -37,6 +37,16 @@ tauri.workspace = true
 # path. Permission grant is the explicit `dialog:default` line in
 # capabilities/default.json.
 tauri-plugin-dialog = "2"
+# v1.0/8.6: in-app software updates. tauri-plugin-updater downloads +
+# verifies a signed update (in the Rust core, not the WebView — the CSP
+# stays no-remote-content) against a pinned public key; tauri-plugin-process
+# relaunches into the new version. Permissions are the explicit
+# `updater:default` + `process:default` lines in capabilities/default.json.
+# The production endpoint + pinned pubkey config (plugins.updater in
+# tauri.conf.json) + the signed manifest are the founder's keygen-bound
+# release step — see docs/build/updater.md.
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
 tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
 # v1.0/8.6: the launch-at-login helper (launchd.rs) reads the current
 # uid for the `gui/<uid>` launchctl domain — rustix::process::getuid is

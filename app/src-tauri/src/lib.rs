@@ -42,6 +42,14 @@ mod settings;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // v1.0/8.6: in-app updates (download + verify in the Rust core)
+        // and the relaunch-into-the-new-version that follows. The
+        // updater is inert until the production endpoint + pinned pubkey
+        // are configured (plugins.updater in tauri.conf.json — the
+        // founder's keygen-bound release step); the Settings "Check for
+        // updates" control reports that state gracefully.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(daemon::DaemonState::default())
         .manage(attach::AttachRegistry::default())
         .invoke_handler(tauri::generate_handler![

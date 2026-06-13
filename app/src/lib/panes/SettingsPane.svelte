@@ -9,6 +9,8 @@
      distribution commits that back them. -->
 <script lang="ts">
   import { open as pickFolder } from "@tauri-apps/plugin-dialog";
+  import { check, type Update } from "@tauri-apps/plugin-updater";
+  import { relaunch } from "@tauri-apps/plugin-process";
   import { connect, daemon, disconnect } from "../daemon.svelte";
   import {
     appVersion,
@@ -59,6 +61,54 @@
       launchError = describeError(e);
     } finally {
       launchBusy = false;
+    }
+  }
+
+  // Software updates (tauri-plugin-updater). The plugin downloads +
+  // signature-verifies in the Rust core; the WebView never fetches the
+  // artifact. Inert until the production endpoint + pinned pubkey are
+  // configured (a release step) — check() then errors, surfaced here.
+  type UpdateState =
+    | "idle"
+    | "checking"
+    | "available"
+    | "uptodate"
+    | "installing"
+    | "error";
+  let updateState: UpdateState = $state("idle");
+  let pendingUpdate: Update | null = $state(null);
+  let updateError: string | null = $state(null);
+
+  async function checkForUpdates() {
+    updateState = "checking";
+    updateError = null;
+    pendingUpdate = null;
+    try {
+      const update = await check();
+      if (update) {
+        pendingUpdate = update;
+        updateState = "available";
+      } else {
+        updateState = "uptodate";
+      }
+    } catch (e) {
+      updateState = "error";
+      updateError = describeError(e);
+    }
+  }
+
+  async function installUpdate() {
+    if (!pendingUpdate) return;
+    updateState = "installing";
+    updateError = null;
+    try {
+      // Download + install in the core, then relaunch into the new
+      // version (the bundled daemon updates alongside the app).
+      await pendingUpdate.downloadAndInstall();
+      await relaunch();
+    } catch (e) {
+      updateState = "error";
+      updateError = describeError(e);
     }
   }
 
@@ -190,6 +240,46 @@
   {/if}
 </section>
 
+<!-- Software updates -->
+<section>
+  <h2>Software updates</h2>
+  <p class="hint">
+    Check for a newer Proxenos release and install it in place — the
+    bundled daemon updates alongside the app, then Proxenos relaunches
+    into the new version. The download is fetched and signature-verified
+    by the app's core, never in the web view.
+  </p>
+  <div class="row">
+    <button
+      class="btn"
+      disabled={updateState === "checking" || updateState === "installing"}
+      onclick={() => checkForUpdates()}
+    >
+      {updateState === "checking" ? "Checking…" : "Check for updates"}
+    </button>
+    {#if updateState === "available" || updateState === "installing"}
+      <button
+        class="btn primary"
+        disabled={updateState === "installing"}
+        onclick={() => installUpdate()}
+      >
+        {updateState === "installing"
+          ? "Installing…"
+          : `Install ${pendingUpdate?.version ?? ""}`}
+      </button>
+    {/if}
+  </div>
+  {#if updateState === "uptodate"}
+    <span class="sub">You're on the latest version.</span>
+  {:else if updateState === "available"}
+    <span class="sub">
+      Version {pendingUpdate?.version} is available.
+    </span>
+  {:else if updateState === "error"}
+    <p class="error">{updateError}</p>
+  {/if}
+</section>
+
 <!-- Auto-refresh -->
 <section>
   <h2>Auto-refresh</h2>
@@ -245,9 +335,6 @@
     <dt>Capabilities issued</dt>
     <dd>{daemon.status.capabilities_issued ?? "—"}</dd>
   </dl>
-  <p class="hint">
-    Software updates arrive with the packaged release.
-  </p>
 </section>
 
 <style>

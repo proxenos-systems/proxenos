@@ -1,0 +1,125 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Dustin Douglas -->
+
+# In-app updates (v1.0/8.6)
+
+The control-plane app updates itself with **`tauri-plugin-updater`**: a
+zero-infra model — a **signed static `latest.json` manifest** on a CDN
+(GitHub Releases), a **public key pinned in the app**, and the download +
+signature-verification done in the **Rust core** (never the WebView, so
+the CSP stays no-remote-content). `tauri-plugin-process` relaunches into
+the new version afterward. Because the bundled `proxd` ships inside the
+`.app`, **the daemon updates alongside the app** — one bundle, one
+version (the phase's piggyback rule).
+
+The **app side is wired** (the plugins, the `updater:default` +
+`process:default` permissions, and the Settings ▸ *Software updates*
+control). What remains is **keygen-bound and founder-in-the-loop** — the
+steps below. Until they're done, *Check for updates* reports the
+unconfigured state gracefully.
+
+> The private updater key NEVER lands in the repo. The public key does
+> (it's public, and pinning it is the whole trust model).
+
+## 1. Generate the updater keypair (once)
+
+```sh
+cd app
+# Writes the password-protected PRIVATE key to a path OUTSIDE the repo;
+# prints (and writes <path>.pub) the PUBLIC key.
+bun tauri signer generate -w "$HOME/.proxenos/updater.key"
+```
+
+Keep `~/.proxenos/updater.key` (and its password) safe and out of the
+repo. The public key (`~/.proxenos/updater.key.pub`) is what gets pinned.
+
+## 2. Pin the public key + endpoint in `tauri.conf.json`
+
+Add the `plugins.updater` block (this is the one piece intentionally
+left out of the committed config — it carries the real pubkey):
+
+```jsonc
+"plugins": {
+  "updater": {
+    "pubkey": "<contents of ~/.proxenos/updater.key.pub>",
+    "endpoints": [
+      "https://github.com/<org>/<repo>/releases/latest/download/latest.json"
+    ]
+  }
+}
+```
+
+The GitHub Releases endpoint is **decided** (zero-infra): it 404s soft
+until the repo is public, and the pinned pubkey carries the trust either
+way. `{{target}}`/`{{arch}}`/`{{current_version}}` placeholders are
+available if a richer endpoint is wanted later.
+
+## 3. Build + sign the updater artifact
+
+The updater downloads a `Proxenos.app.tar.gz` and verifies its `.sig`
+against the pinned pubkey. It must be made from the **signed + notarized
++ stapled** `.app` (so the updated app is itself valid), then signed with
+the **updater private key** (a separate key from the Developer ID
+identity):
+
+```sh
+# After scripts/build-app-dmg-macos.sh has produced + notarized the .app:
+APP="target/release/bundle/macos/Proxenos.app"
+ditto -c -k --keepParent "$APP" "Proxenos.app.tar.gz"
+cd app && bun tauri signer sign \
+  -k "$HOME/.proxenos/updater.key" \
+  "../Proxenos.app.tar.gz"          # writes Proxenos.app.tar.gz.sig
+```
+
+## 4. The `latest.json` manifest
+
+```json
+{
+  "version": "0.8.1",
+  "notes": "What changed in this release.",
+  "pub_date": "2026-06-20T00:00:00Z",
+  "platforms": {
+    "darwin-aarch64": {
+      "signature": "<the entire contents of Proxenos.app.tar.gz.sig>",
+      "url": "https://github.com/<org>/<repo>/releases/download/v0.8.1/Proxenos.app.tar.gz"
+    }
+  }
+}
+```
+
+Upload `Proxenos.app.tar.gz`, `Proxenos.app.tar.gz.sig` (for the record),
+and `latest.json` to the GitHub Release for the tag. (Apple Silicon only
+in v1.0 → just `darwin-aarch64`.)
+
+## 5. Wire it into `release.yml`
+
+`release.yml` already builds + signs + notarizes the DMG. To also emit
+the updater artifact, add to the macOS job (guarded by the secrets
+existing):
+
+- secrets `TAURI_SIGNING_PRIVATE_KEY` (contents of the private key) and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`;
+- after the build script, the `ditto` + `bun tauri signer sign` steps
+  above (against the notarized `.app`);
+- generate `latest.json` from the tag version + the `.sig` contents;
+- attach `Proxenos.app.tar.gz` + `latest.json` to the Release (beside the
+  DMG).
+
+## 6. Acceptance #7 — the end-to-end (founder + Tart)
+
+This is acceptance, not aspiration:
+
+1. Install **vN** on a clean machine (the Tart VM — see
+   `scripts/acceptance/`), enable launch-at-login, confirm the daemon is
+   up.
+2. Publish **vN+1** (a real or test build) + its `latest.json`.
+3. In the app: *Settings ▸ Software updates ▸ Check for updates ▸
+   Install*. The app downloads, verifies, installs, and relaunches.
+4. Verify the **bundled `proxd` version changed** and the **daemon
+   reconnects** (the version-skew callout clears).
+
+Verify first against a **locally-served manifest** — the plugin accepts
+any `endpoints` URL, so point it at `http://localhost:8000/latest.json`
+(a `python3 -m http.server` over a dir holding the manifest + artifact)
+to exercise the whole path without publishing. Then repeat against the
+real GitHub Releases endpoint.
