@@ -23,6 +23,7 @@ import type { RecipeView } from "./bindings/RecipeView";
 import type { SandboxView } from "./bindings/SandboxView";
 import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
+import type { OmlxProbe } from "./bindings/OmlxProbe";
 
 export type {
   DaemonStatus,
@@ -40,6 +41,7 @@ export type {
   SandboxView,
   RecipeLaunchEvent,
   LaunchMountArg,
+  OmlxProbe,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -120,6 +122,32 @@ export function routeDecisionsRecent(
 /** Whether oMLX.app is installed (the tenet-1 deep-link affordance). */
 export function omlxDetect(): Promise<boolean> {
   return invoke<boolean>("omlx_detect");
+}
+
+/** Onboarding's pre-registration probe: is an OpenAI-compatible engine
+ * serving at `endpoint` (default http://127.0.0.1:8000)? Never rejects
+ * — an unreachable engine is `serving: false`, not an error. */
+export function omlxProbe(endpoint?: string): Promise<OmlxProbe> {
+  return invoke<OmlxProbe>("omlx_probe", { endpoint: endpoint ?? null });
+}
+
+/** Register a detected oMLX as a local MLX backend (idempotent at the
+ * same endpoint); resolves to the backend id. Pools follow within a
+ * probe interval. */
+export function omlxRegister(endpoint?: string): Promise<string> {
+  return invoke<string>("omlx_register", { endpoint: endpoint ?? null });
+}
+
+/** Configure a hosted provider in one step: enroll the key + register
+ * the backend with a bind-time credential ref. `modelFilter` (prefix
+ * matches) bounds the pool set. Resolves to the backend id. The broker
+ * refuses `sk-ant-oat*` subscription tokens. */
+export function hostedRegister(args: {
+  provider: string;
+  apiKey: string;
+  modelFilter: string[];
+}): Promise<string> {
+  return invoke<string>("hosted_register", args);
 }
 
 /** Open oMLX.app — "Manage in oMLX". */

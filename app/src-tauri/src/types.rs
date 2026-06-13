@@ -578,6 +578,29 @@ pub struct AttachExitEvent {
     pub signal: Option<i32>,
 }
 
+/// The result of onboarding's pre-registration oMLX probe (v1.0/8.6):
+/// "is an OpenAI-compatible engine serving at this endpoint?" A normal
+/// answer either way — `serving: false` with `error: None` is the
+/// ordinary nothing-there-yet case, not a failure.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct OmlxProbe {
+    /// Whether the endpoint answered `/v1/models` with a model list.
+    pub serving: bool,
+    /// The endpoint probed (normalized: trimmed, no trailing slash) —
+    /// echoed so the UI shows exactly what was checked.
+    pub endpoint: String,
+    /// How many models the engine listed (the full count, even when
+    /// `models` is sampled).
+    pub model_count: u32,
+    /// A sample of served model ids (capped — enough to show it's real).
+    pub models: Vec<String>,
+    /// A human-readable reason when `serving` is false for a noteworthy
+    /// reason (wrong shape on the port, an HTTP error). `None` for the
+    /// ordinary unreachable/timeout case.
+    pub error: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

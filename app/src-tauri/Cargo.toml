@@ -39,6 +39,13 @@ tauri.workspace = true
 tauri-plugin-dialog = "2"
 tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
 prost.workspace = true
+# Onboarding's pre-registration oMLX probe (v1.0/8.6): a plain GET to
+# the candidate engine's /v1/models before offering to register it
+# (tenet 4 — detect, then offer). Already a workspace dep (the daemon's
+# backend adapters use it); the app pulls only the client half. The
+# daemon remains the ONLY component that talks to a backend on the
+# routing path — this is a one-shot reachability check, not an adapter.
+reqwest.workspace = true
 proxenos-capabilities.workspace = true
 proxenos-credentials.workspace = true
 proxenos-ipc.workspace = true

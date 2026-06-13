@@ -24,6 +24,8 @@ mod daemon;
 #[cfg(target_os = "macos")]
 mod jobs;
 #[cfg(target_os = "macos")]
+mod onboarding;
+#[cfg(target_os = "macos")]
 mod pools;
 #[cfg(target_os = "macos")]
 mod recipes;
@@ -50,6 +52,9 @@ pub fn run() {
             pools::omlx_detect,
             pools::omlx_open,
             pools::host_memory_total,
+            onboarding::omlx_probe,
+            onboarding::omlx_register,
+            onboarding::hosted_register,
             jobs::calibrate_submit,
             jobs::jobs_list,
             audit::route_decisions_recent,
