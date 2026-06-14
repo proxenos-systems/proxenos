@@ -4005,8 +4005,6 @@ dependencies = [
  "proxenos-proto",
  "proxenos-store",
  "proxenos-types",
- "serde",
- "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",
