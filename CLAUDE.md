@@ -267,7 +267,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`; don't
   change the producer.
 - Every consequential audit event carries a `Requestor` (`#[non_exhaustive]`; v1 =
-  `Session`/`Kernel`).
+  `Session`/`Kernel`). The inference/endpoint path is attribution-bearing (v1.0/8r):
+  the session-less `SessionId(Uuid::nil())` is a single-user convenience, not licence
+  to attribute without a principal — any refactor keeps a threading path for a real
+  `Requestor` (→ `Requestor::FleetPeer`) to the routing decision + audit envelope.
+- The `(actor_user, …)` identity tuple is first-class + threaded on every consequential
+  record; no path collapses it to "the local operator" or assumes one user (Principle 1,
+  v1.0/8r). `UserId` is the seat abstraction; multi-seat is additive, zero-migration.
 
 ### Capabilities
 - The capability framework is the architectural keystone (Principle 16): every
@@ -300,7 +306,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   append-only; jobs are in-memory, session-scoped (opacity), dropped at session
   close, restart-non-surviving — recorded.
 - No daemon code path assumes a specific harness is the caller (Principle 17);
-  harness-specifics live in adapter shims, never in dispatch/routing.
+  harness-specifics live in adapter shims, never in dispatch/routing. The Tier-3
+  dispatch-module split (`future/0023`) must not add caller-type/recipe-id branching
+  to the attribution path.
+- The seat boundary is the mesh ingress, NOT the host listener (v1.0/8r): per-principal
+  auth is the v2 `Requestor::FleetPeer` signed envelope (`future/0022`); a listener-local
+  token can't attribute a seat, so the host listener never gains token/seat/RBAC logic
+  and multi-seat infra disables it for mesh/UDS (the IMDSv1 trap).
 
 ### Credentials
 - `Secret` has no `Display` / `Serialize` / `PartialEq` / public-field access (four

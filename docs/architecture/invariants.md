@@ -75,7 +75,25 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `Requestor` enum is `#[non_exhaustive]` so v2.0's `FleetPeer` and v3+'s `Task` /
   `Sandbox` variants can be added without breakage. The IPC, broker, and
   (forthcoming) routing surfaces must all accept and propagate `Requestor` as a
-  non-optional parameter.
+  non-optional parameter. **The inference/endpoint request path is
+  attribution-bearing (v1.0/8r):** its structural attribution
+  (`route.decided`'s `requestor_context` today) is the single-user v1
+  representation of the principal, and the session-less `SessionId(Uuid::nil())`
+  on the HTTP path is a single-user *convenience*, NOT a licence to attribute
+  inference without a principal. Any refactor (the Tier-3 dispatch split,
+  `docs/future/0023`) must keep a threading path for a real `Requestor` through
+  to the routing decision AND the audit envelope, so the v2 shared-node
+  multi-seat product can bind quota/RBAC to a verified `Requestor::FleetPeer`
+  without restructuring dispatch. The routing entry point takes `Requestor` as a
+  parameter, never a hardcoded constant.
+- **The `(actor_user, actor_session, actor_task, actor_sandbox)` identity tuple
+  is first-class and threaded on every consequential record; no code path may
+  collapse it to "the local operator" or assume a single user exists**
+  (Principle 1; v1.0/8r). `UserId` is the seat/principal abstraction — multi-seat
+  is an *additive* layer over it and must require zero schema migration. A
+  refactor that replaces a threaded `UserId`/`actor_user` with a hardcoded
+  operator identity, or introduces a global "current user", is a structural
+  violation. v1 has exactly one user; the structure does not assume it.
 
 ---
 
@@ -192,7 +210,24 @@ See also `docs/architecture/capabilities.md`,
   recipe data model (v1.0/phase-4) captures per-harness configuration
   declaratively; runtime dispatch stays harness-neutral. `match recipe_id { ... }`
   in the routing engine, the credential broker, or the audit attribution code is a
-  structural violation, not a special case.
+  structural violation, not a special case. The Tier-3 dispatch-module split
+  (`docs/future/0023`, v1.0/8r) must preserve this: the per-subsystem extraction
+  must not introduce caller-type or recipe-id branching into the attribution
+  path.
+- **The seat boundary is the mesh ingress, not the host listener** (v1.0/8r,
+  Finding A). Per-principal authentication for shared / multi-seat deployments
+  lives at the (v2) mesh ingress — a verified `Requestor::FleetPeer` carried by
+  the signed envelope of `docs/future/0022` — NEVER at the host inference
+  listener. The host listener performs no caller authentication *because no
+  listener-local primitive can*: a token/secret on a loopback socket proves only
+  "a process that could read it" = the local operator, never a specific seat, so
+  per-seat attribution is structurally impossible at that layer. The host
+  listener must therefore never gain token / seat / RBAC logic; multi-seat
+  infrastructure disables it in favour of mesh / UDS channels. This forecloses
+  the IMDSv1 trap (a single-tenant-adequate local endpoint inherited into a
+  seat-serving role it cannot attribute) and the recurring "just add a token to
+  the listener" suggestion. See the host-listener invariant (Inference endpoint)
+  and `docs/future/0021`.
 
 ---
 
