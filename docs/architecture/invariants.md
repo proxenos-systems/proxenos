@@ -458,14 +458,24 @@ See also `docs/architecture/sandboxing.md`,
   back to root or requires an explicit acknowledgement — never a silent unconfined
   run (the entrypoint's `NotEnforced && !rootfs_is_read_only()` check enforces the
   latter at runtime today; the operator-facing reporting is a pre-release step).
-  The entrypoint additionally grants landlock **file-RW (+truncate)** on the standard
-  OCI default device nodes (`/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
-  `/dev/urandom`, `/dev/tty` — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit
-  under the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
-  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine. The set is a
-  fixed runtime constant, not spec-derived; every other `/dev/*` path stays
-  write-denied by the RO `/` rule. Without it a rootless sandbox cannot run `git`
-  (or most ordinary tools).
+  The entrypoint additionally grants landlock **file-RW (+ truncate + device-ioctl)**
+  on the standard OCI default device nodes plus the devpts instance (`/dev/null`,
+  `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
+  `/dev/pts` directory — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit under
+  the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
+  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine, and PTY
+  attach (v1.0/8.1) opens `/dev/ptmx` (→ `pts/ptmx`) + the slaves `/dev/pts/<n>`
+  `O_RDWR` and drives them with `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`/`TIOCSCTTY` —
+  device ioctls landlock ABI 5 (kernel ≥ 6.10) newly gates behind
+  `AccessFs::IoctlDev`. The set is a fixed runtime constant, not spec-derived; the
+  `/dev/pts` rule cascades over the subtree (covering slaves the kernel creates
+  after `restrict_self`), and every other `/dev/*` path stays write-denied by the
+  RO `/` rule. Without it a rootless sandbox cannot run `git` (or most ordinary
+  tools), and PTY attach fails `EACCES`/`EPERM`. The `/dev/pts` **devpts mount**
+  itself (the OCI spec's `build_mounts`, `oci_spec.rs`) and this grant are the two
+  halves of the youki PTY substrate — both live-found absent at the v1.0/8.1 youki
+  PTY twin (the AVF guest had devpts from its VM boot and applies no landlock, so
+  only the native-Linux path hit it).
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare

@@ -346,6 +346,36 @@ fn build_mounts(
             "tmpfs",
             &["nosuid", "strictatime", "mode=755", "size=65536k"],
         )?,
+        // /dev/pts: a per-container devpts instance — the substrate the
+        // agent's `openpty` (v1.0/8.1 PTY attach) allocates its master
+        // (`/dev/ptmx`) + slave (`/dev/pts/<n>`) pair from. libcontainer
+        // mounts only what the spec lists, yet unconditionally creates the
+        // `/dev/ptmx -> pts/ptmx` symlink (its `setup_ptmx`); WITHOUT this
+        // mount that symlink dangles and `open("/dev/ptmx")` is ENOENT. The
+        // omission was latent until 8.1 (the first in-container PTY consumer)
+        // and live-found at the youki PTY twin on the devbox — the AVF guest
+        // had devpts from its own VM boot, the container did not.
+        //
+        // `gid=5` (the host `tty` group, in the standard runc/docker option
+        // set) is deliberately OMITTED: every Proxenos sandbox userns maps
+        // only id 0 with size 1 (see `single_id_mapping` below), so gid 5 is
+        // unmapped and the kernel would reject the mount — the same reason
+        // runc drops `gid=5` for rootless. The in-container init is the sole
+        // (root) user, so the slave's group ownership is moot. `newinstance`
+        // isolates the pty instance to this container; `nosuid`/`noexec`
+        // match the hardened default set.
+        simple_mount(
+            "/dev/pts",
+            "devpts",
+            "devpts",
+            &[
+                "nosuid",
+                "noexec",
+                "newinstance",
+                "ptmxmode=0666",
+                "mode=0620",
+            ],
+        )?,
         simple_mount("/tmp", "tmpfs", "tmpfs", &["nosuid", "nodev", "mode=1777"])?,
         // NB: `/run/proxenos` is NOT a tmpfs here. The `DaemonSocket`
         // mount (translate_mount below) bind-mounts the per-sandbox
@@ -793,6 +823,46 @@ mod tests {
             .collect();
         assert!(allowed.iter().any(|n| n == "read"));
         assert!(allowed.iter().any(|n| n == "mmap"));
+    }
+
+    #[test]
+    fn build_spec_includes_devpts_mount_for_pty() {
+        // v1.0/8.1 PTY attach: the agent's `openpty` opens `/dev/ptmx`
+        // (which libcontainer unconditionally symlinks to `pts/ptmx`) and
+        // the slave `/dev/pts/<n>`, so the spec MUST carry a `/dev/pts`
+        // devpts mount or the symlink dangles and the open is ENOENT.
+        // Pinned after the youki PTY live twin caught the omission (the
+        // AVF guest had devpts from its VM boot; the container did not).
+        let spec = fixture_spec();
+        let oci = build_spec(
+            &spec,
+            fixture_ctx(Path::new("/x"), Path::new("/y"), &"0".repeat(64)),
+            &[],
+        )
+        .unwrap();
+        let pts = oci
+            .mounts()
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|m| m.destination() == Path::new("/dev/pts"))
+            .expect("/dev/pts devpts mount present for PTY support");
+        assert_eq!(pts.typ().as_deref(), Some("devpts"));
+        let opts = pts.options().as_ref().expect("devpts options set");
+        assert!(
+            opts.iter().any(|o| o == "newinstance"),
+            "newinstance isolates the pty instance: {opts:?}"
+        );
+        assert!(
+            opts.iter().any(|o| o == "ptmxmode=0666"),
+            "ptmxmode set so the instance ptmx is openable: {opts:?}"
+        );
+        // gid=5 must NOT appear: the single-id userns (size 1) leaves the
+        // host `tty` gid unmapped, so the kernel would reject the mount.
+        assert!(
+            !opts.iter().any(|o| o.starts_with("gid=")),
+            "gid must be omitted (unmapped in the single-id userns): {opts:?}"
+        );
     }
 
     #[test]

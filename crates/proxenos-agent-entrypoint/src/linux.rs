@@ -124,6 +124,19 @@ pub fn run() {
 /// `/dev/urandom`) or hits the controlling terminal (`/dev/tty`) — so it
 /// widens nothing escapable. Every OTHER path under `/dev` stays
 /// write-denied by the RO `/` rule.
+///
+/// `/dev/pts` is the one DIRECTORY in the set (the per-container devpts
+/// instance the OCI spec mounts; see `oci_spec.rs::build_mounts`). PTY
+/// attach (v1.0/8.1) opens `/dev/ptmx` (→ `pts/ptmx`) and each slave
+/// `/dev/pts/<n>` `O_RDWR` and drives them with the terminal control
+/// ioctls; the file-RW+IoctlDev rule on the directory covers the whole
+/// subtree, including the slaves the kernel creates after the ruleset is
+/// applied (landlock evaluates the path hierarchy at open time). Without
+/// it, `openpty` fails `EACCES`/`EPERM` under the RO `/` rule (the open
+/// is write-denied; the ioctls are device-ioctl-denied on ABI 5) — both
+/// live-found at the youki PTY twin (the AVF guest needs no landlock, so
+/// only the container path hit it). The subtree holds only pty devices,
+/// so the grant widens nothing beyond the terminal the client attached.
 const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
     "/dev/null",
     "/dev/zero",
@@ -131,6 +144,7 @@ const DEFAULT_WRITABLE_DEVICES: &[&str] = &[
     "/dev/random",
     "/dev/urandom",
     "/dev/tty",
+    "/dev/pts",
 ];
 
 /// Apply the landlock ruleset derived from env vars.
@@ -190,14 +204,23 @@ fn apply_landlock_from_env() -> Result<(), String> {
     let abi = ABI::V5;
     let ro_access = AccessFs::Execute | AccessFs::ReadFile | AccessFs::ReadDir;
     let rw_access = AccessFs::from_all(abi);
-    // File-only rights for the standard /dev nodes (see
+    // File-applicable rights for the standard /dev nodes (see
     // DEFAULT_WRITABLE_DEVICES): ReadFile|WriteFile covers `O_RDWR`
-    // (git's startup open) and Truncate covers the `O_TRUNC` that shell
-    // `> /dev/null` redirection requires. These are all file-applicable
-    // (no directory rights), so the rule is valid on a char-device fd
-    // (directory rights would `EINVAL`); Truncate is best-effort-dropped
-    // on kernels below ABI 3.
-    let dev_access = AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate;
+    // (git's startup open), Truncate covers the `O_TRUNC` that shell
+    // `> /dev/null` redirection requires, and IoctlDev covers device
+    // ioctls — which landlock ABI 5 (kernel >= 6.10) newly gates. PTY
+    // attach (v1.0/8.1) drives the ptmx + slaves under /dev/pts with
+    // TIOCSPTLCK / TIOCGPTN / TIOCSWINSZ (and the child claims the slave
+    // as its controlling terminal via TIOCSCTTY); an interactive shell
+    // ioctls its terminal. Without IoctlDev the `open` succeeds but the
+    // first ioctl `EPERM`s (live-found at the youki PTY twin). All four
+    // are file-applicable (the crate's ACCESS_FILE set, no directory
+    // rights), so the rule is valid on a char-device fd AND cascades over
+    // the /dev/pts directory subtree — covering the slaves the kernel
+    // creates after restrict_self (directory rights would `EINVAL`).
+    // Truncate / IoctlDev are best-effort-dropped below ABI 3 / ABI 5.
+    let dev_access =
+        AccessFs::ReadFile | AccessFs::WriteFile | AccessFs::Truncate | AccessFs::IoctlDev;
     let mut rs = Ruleset::default()
         .set_compatibility(CompatLevel::BestEffort)
         .handle_access(AccessFs::from_all(abi))
