@@ -100,10 +100,22 @@ cp "${REPO_ROOT}/target/release/proxd" \
 #    validates externalBin existence at *compile* time, so keeping it out
 #    of the committed config lets `cargo build`/CI compile proxenos-app
 #    without the (gitignored, build-only) sidecar present.
+#    UPDATER_ENDPOINT, if set, overrides the committed GitHub Releases
+#    updater endpoint at build time — for building a test artifact that
+#    checks a LOCAL manifest (the acceptance-#7 dry-run). Unset = the
+#    committed production endpoint.
 echo "==> building the .app bundle"
+TAURI_CFG='{"bundle":{"externalBin":["binaries/proxd"]}'
+if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
+    echo "    updater endpoint override: ${UPDATER_ENDPOINT}"
+    # dangerousInsecureTransportProtocol allows a non-https (local) endpoint
+    # — release builds otherwise hard-error on http. Test-only: the
+    # committed config has neither the override nor this flag.
+    TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+TAURI_CFG="${TAURI_CFG}}"
 ( cd "${REPO_ROOT}/app" && bun install \
-    && bun tauri build --bundles app \
-       --config '{"bundle":{"externalBin":["binaries/proxd"]}}' )
+    && bun tauri build --bundles app --config "${TAURI_CFG}" )
 
 APP="$(find "${REPO_ROOT}/target" -type d -name 'Proxenos.app' -path '*bundle/macos*' 2>/dev/null | head -1)"
 if [[ -z "${APP}" || ! -d "${APP}" ]]; then

@@ -63,13 +63,24 @@ the **updater private key** (a separate key from the Developer ID
 identity):
 
 ```sh
-# After scripts/build-app-dmg-macos.sh has produced + notarized the .app:
+# After scripts/build-app-dmg-macos.sh has produced + notarized the .app.
+# The updater extracts a gzip TAR (not a zip) — use tar, NOT `ditto -c -k`.
 APP="target/release/bundle/macos/Proxenos.app"
-ditto -c -k --keepParent "$APP" "Proxenos.app.tar.gz"
+COPYFILE_DISABLE=1 tar -czf Proxenos.app.tar.gz -C "$(dirname "$APP")" "Proxenos.app"
+# Sign it with the updater key (-f = key FILE; -k is for a key STRING).
+# Prompts for the key password (or set TAURI_SIGNING_PRIVATE_KEY_PASSWORD).
 cd app && bun tauri signer sign \
-  -k "$HOME/.proxenos/updater.key" \
+  -f "$HOME/.proxenos/updater.key" \
   "../Proxenos.app.tar.gz"          # writes Proxenos.app.tar.gz.sig
 ```
+
+> **Local update e2e:** the updater hard-errors on a non-`https` endpoint
+> in release builds. To test against a local manifest, build with
+> `UPDATER_ENDPOINT=http://127.0.0.1:8000/latest.json scripts/build-app-dmg-macos.sh`
+> — the script then also sets `dangerousInsecureTransportProtocol` in the
+> build-time config override (test-only; the committed config stays
+> https-only). Serve the manifest + artifact on the target's own
+> `127.0.0.1:8000` (e.g. in a Tart VM). Proven at v1.0/8.6 (0.7.0 → 0.7.1).
 
 ## 4. The `latest.json` manifest
 
@@ -99,7 +110,7 @@ existing):
 
 - secrets `TAURI_SIGNING_PRIVATE_KEY` (contents of the private key) and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`;
-- after the build script, the `ditto` + `bun tauri signer sign` steps
+- after the build script, the `tar` + `bun tauri signer sign` steps
   above (against the notarized `.app`);
 - generate `latest.json` from the tag version + the `.sig` contents;
 - attach `Proxenos.app.tar.gz` + `latest.json` to the Release (beside the
