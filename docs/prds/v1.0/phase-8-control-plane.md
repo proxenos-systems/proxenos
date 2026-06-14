@@ -1,6 +1,6 @@
 # PRD: v1.0/phase-8 — Control plane app + distribution
 
-> **Status:** In implementation — 8.1 shipped (AVF-live-proven 2026-06-12; the
+> **Status:** CLOSED — `0.8.0`, v1.0 feature-complete (2026-06-13). 8.1 shipped (AVF-live-proven 2026-06-12; the
 > youki live twin + Linux base-image SHA recapture ride the devbox session),
 > 8.2 shipped (async jobs, `future/0018` resolved), 8.3 shipped (the app
 > scaffold), 8.4 shipped (status + routing surfaces: the pools/memory/routing
@@ -11,20 +11,26 @@
 > `SandboxExec`; PTY transport benched — raw Tauri channel 150.9 MiB/s vs
 > base64 events 32.1 MiB/s, raw shipped; new deps @xterm/* +
 > tauri-plugin-dialog).
-> **8.6 (onboarding + distribution) — implemented; close pending founder
-> acceptance.** App surfaces: onboarding (detect/register a running oMLX +
-> optional hosted) + the Settings pane. Distribution plumbing: the daemon
-> `<state_dir>/config.toml` launch defaults (flag ▸ env ▸ file ▸ default —
-> the sanctioned daemon change of decision 6); the bundle + proxd
-> externalBin sidecar + inside-out-signing `build-app-dmg-macos.sh` (local
-> ad-hoc DMG proven) + the codesign self-probe; the launchd helper
+> **8.6 (onboarding + distribution) — CLOSED.** App surfaces: onboarding
+> (detect/register a running oMLX + optional hosted) + the Settings pane.
+> Distribution: the daemon `<state_dir>/config.toml` launch defaults (flag ▸
+> env ▸ file ▸ default — the sanctioned daemon change of decision 6); the
+> bundle + proxd externalBin sidecar + inside-out-signing
+> `build-app-dmg-macos.sh` + the codesign self-probe; the launchd helper
 > (launchctl) + the launch-at-login toggle; `release.yml` (authored, not
-> run); the updater plumbing (`tauri-plugin-updater`/`process`; keygen +
-> manifest founder-pending); the Tart clean-machine harness; the
-> pending-public Homebrew Cask. Deep-dive: `docs/architecture/app.md`.
-> **Founder-pending close (acceptance #7/#8 + the `0.8.0` stamp):** real
-> Developer ID signing, CI secrets, updater keygen, notarization, the
-> clean-machine update e2e, and the timed onboarding walk.
+> run — no Actions minutes); `tauri-plugin-updater` (pinned pubkey, GitHub
+> Releases); the Tart clean-machine harness; the pending-public Homebrew
+> Cask. **All ten acceptance criteria met (2026-06-13):** a real Developer
+> ID-signed + notarized DMG (Gatekeeper-accepted), the in-app 0.7.0→0.7.1
+> update e2e on a Tart VM (signature-verified, daemon updated alongside),
+> onboarding ~40 s. Deep-dive: `docs/architecture/app.md`; normative rules in
+> `invariants.md` "Control-plane app + distribution"; as-built per-item
+> notes below.
+> **Remaining to a tagged PUBLIC release** (the separate soft-public-
+> availability gate, NOT phase-8): CI signing secrets + an Actions-budgeted
+> `release.yml` run; the ADR-0009 go-public/licensing items; the
+> launchctl→SMAppService revisit. See `docs/release-engineering-followups.md`
+> and `docs/prds/v1.0/phase-8.6-close-checklist.md`.
 > **Priority:** v1.0's final phase — the flagship UX surface and the distribution channel; close stamps **`0.8.0`** (v1.0 feature-complete; the soft-public-availability gate is a separate checklist, see design-notes decision 6).
 > **Executor plan (four sessions):**
 > - **Session A = 8.1 (PTY attach)** — Claude **Fable 5, high**, per-turn **max reserved**: new guest-facing surface live-proven on both platforms — the 4.7/7.4 territory class.

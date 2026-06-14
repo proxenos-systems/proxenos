@@ -3,11 +3,22 @@
 
 # v1.0/8.6 close checklist (founder-in-the-loop)
 
+> **Status (2026-06-13): phase-8 CLOSED at `0.8.0`.** Steps 1–3, 5, 6 are
+> DONE — real Developer ID signing, a notarized DMG, the updater
+> keygen+config (pubkey pinned), the acceptance-#7 update e2e (0.7.0→0.7.1
+> on a Tart VM), and the #8 onboarding walk (~40 s). Step 7 (the `0.8.0`
+> stamp) landed with this close. **What's left is NOT phase-8** — it's the
+> separate soft-public-availability gate: step 4 (CI signing secrets +
+> running `release.yml`, once GitHub Actions budget returns) and step 8
+> housekeeping (revoke the throwaway Anthropic credential; push + PR +
+> merge/delete the branch), plus the ADR-0009 go-public items in
+> `docs/release-engineering-followups.md`. The steps below are kept as the
+> runbook (now mostly a record of what was done + how to redo it).
+
 The distribution **plumbing** landed autonomously (see the 8.6 commits +
-[`phase-8-control-plane.md`](phase-8-control-plane.md) as-built). What
-remains to **close** the milestone are the steps that need the founder's
-Apple account / keys / a clean-machine run, plus the `0.8.0` stamp. Do
-them roughly in this order.
+[`phase-8-control-plane.md`](phase-8-control-plane.md) as-built). The steps
+need the founder's Apple account / keys / a clean-machine run, plus the
+`0.8.0` stamp. Order:
 
 ## 1. Real Developer ID signing (local) — also ends the keychain dance
 

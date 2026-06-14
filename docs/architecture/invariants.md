@@ -1059,6 +1059,75 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
 
 ---
 
+## Control-plane app + distribution (v1.0/phase-8)
+
+See also `docs/architecture/app.md`, `app/README.md`, `docs/build/updater.md`,
+`docs/build/clean-machine-acceptance.md`, and `docs/prds/v1.0/phase-8-*.md`.
+(The 8.1 PTY-attach and 8.2 async-job invariants are under Sandboxing /
+Capabilities above; this section covers the app + the distribution build.)
+
+- **The control-plane app is an ordinary IPC client (Principle 17).**
+  `proxenos-app` (the macOS-gated Tauri core under `app/src-tauri/`) reuses the
+  existing Rust client crates wholesale; it carries no authority of its own and
+  no daemon code path assumes the app is the caller. The UI shell is replaceable
+  by construction — everything rides the daemon IPC boundary.
+- **The wire protocol has exactly ONE client implementation — the Rust crates;
+  Rust↔TS drift is a build error.** Command DTOs live in
+  `app/src-tauri/src/types.rs` with `#[derive(TS)]`; `cargo test -p proxenos-app
+  --lib` regenerates `app/src/lib/bindings/` and CI fails on a dirty diff.
+  `app/src/lib/ipc.ts` is the only file that names invoke-command strings; the
+  frontend never speaks frames. Svelte 5 runes only; Bun is
+  package-manager/script-runner only (Vite bundles; nothing ships under Bun);
+  `svelte-check` + `bun audit` are in the gate.
+- **The daemon launch-defaults config file is the ONE sanctioned
+  daemon-behaviour addition outside 8.1/8.2 (v1.0/8.6).** `<state_dir>/config.toml`
+  (beside `node-name`/`socket-path`/`state.db` — NOT a home dotfile, so it honours
+  `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ default** (clap
+  `ArgMatches::value_source`: a `CommandLine`/`EnvVariable` source wins; a
+  `DefaultValue` or unset `Option` lets the file supply it) — so the dev loop
+  (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = the
+  env-backed launch defaults ONLY (`http_listen`, `pool_probe_interval_secs`,
+  `route_policy`, `log_level`, `backend`); an absent file is ordinary, a
+  malformed / unknown-key file fails startup. App UI preferences stay
+  client-side in the app's localStorage (the state-dir override can't live in a
+  state-dir file — chicken-and-egg). No new authority, no audit kind. Impl:
+  `proxenos-daemon/src/config.rs`.
+- **Updater trust model: pinned pubkey, signed static manifest, downloads in
+  the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
+  the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
+  **https-only** — release builds hard-error on a non-https endpoint, and
+  `dangerousInsecureTransportProtocol` is a TEST-only build override (set by the
+  build script's `UPDATER_ENDPOINT` path), NEVER the committed config. Download +
+  verification happen in the Rust core, so the WebView CSP stays
+  no-remote-content. Production endpoint = GitHub Releases `latest.json` (zero-infra,
+  404-soft until public). The **private updater key NEVER lands in the repo**; the
+  update artifact is a gzip TAR (`tar -czf`, not a zip) of the signed+notarized
+  `.app`, signed with the updater key (`docs/build/updater.md`).
+- **The daemon helper updates with the app — one bundle, one version.** `proxd`
+  ships inside the `.app` as a Tauri `externalBin` sidecar (→ `Contents/MacOS/proxd`)
+  and runs as a per-user LaunchAgent registered via `launchctl` from the Settings
+  toggle (the SMAppService migration is a pre-release revisit —
+  `docs/release-engineering-followups.md`). The plist runs a BARE `proxd` that
+  reads its `config.toml`. No Mac App Store (the launchd helper rules it out).
+- **macOS signing is inside-out; the release embeds the REAL guest image.**
+  `codesign --deep` does NOT propagate a nested binary's entitlements, so `proxd`
+  (which needs `com.apple.security.virtualization`) is signed FIRST with
+  `proxd.entitlements`, then the app wrapper re-sealed over it
+  (`scripts/build-app-dmg-macos.sh`; `NOTARIZE=1` notarizes+staples the app and
+  the DMG). `externalBin` is injected at BUNDLE time (`--config`), NEVER the
+  committed `tauri.conf.json` — `tauri-build` validates the sidecar path at
+  COMPILE time, which would break `cargo build`/CI. `release.yml` builds the AVF
+  guest image on Linux and hands it to the macOS job via
+  `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`, so the released `proxd` embeds the real
+  image — the empty-file hatch in `ci.yml` is CI-test-only, NEVER release.
+- **The codesign self-probe is startup-logging only (v1.0/8.6).** The daemon's
+  macOS keychain advisory is gated on a real `codesign --verify -R="anchor apple
+  generic"` self-check (`is_release_signed`) — Apple-anchored ⇒ quiet,
+  ad-hoc/unsigned ⇒ advisory. No RPC, no audit kind; resolves the Phase-3.8
+  unconditional-advisory follow-up.
+
+---
+
 ## Build, image & versioning
 
 See also `docs/build/base-image.md`, `README.md` (Building from source),

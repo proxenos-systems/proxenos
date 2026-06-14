@@ -91,57 +91,31 @@ under `docs/architecture/`, close detail in commit bodies):
   2026-06-12 on BOTH backends; the phase's egress-proxy diff is empty.
   Deep-dive: `endpoint.md`.
 
-**Open: v1.0/phase-8 — control-plane app + distribution** (PRD + locked design
-notes in `docs/prds/v1.0/phase-8-*.md`; branch `v1.0-phase-8-control-plane`).
-**8.1 (PTY attach) shipped + AVF-live-proven 2026-06-12** (control frames
-13–16 + tag 91, the type-ahead fix; open: youki live twin + base-image SHA
-recapture — devbox; reattach deferred, `future/0019`). **8.2 (async jobs)
-shipped**: IPC 92–95, the session-scoped in-memory `JobRegistry`, two-door
-operations (no new authority/audit kinds), `--async` + `job` CLI, the jobs
-e2e (`future/0018` resolved). **8.3 (app scaffold) shipped**: `app/` —
-Bun-pinned Svelte 5 runes + Vite frontend and the `proxenos-app` Tauri core
-(macOS-gated workspace member); typed commands over the daemon socket, ts-rs
-codegen drift-checked in CI (`app` job), the Status pane + symbolon mark.
-App conventions pinned under "Code conventions → App frontend". **8.4
-(status + routing surfaces) shipped**: the pools/backends pane, the Memory
-loaded-set list/map (one additive proto field, `ModelFactsProto.size_bytes
-= 8` — the recorded acceptance-#10 deviation), the Tauri event layer
-(per-job watcher + the `route.decided` feed over tag 13), calibrate-as-job,
-and the routing pane (alias CRUD + the dry-run explain view; the daemon
-default preset displayed, never set). Live-found + fixed: the reconcile
-throughput wipe (invariant restoration) and the e2e socket steal (TMPDIR
-isolation; `future/0020`). **8.5 (credentials + recipes + terminal)
-shipped**: the credentials pane (broker CRUD, the four-kind audit-join usage
-view, the kind `sk-ant-oat` callout), the recipes pane (full-descriptor
-editor — edit/disable = remove+register with compensating restore, the
-no-update-RPC mechanics; async launch on the job layer; sandbox status via
-the `recipe.launched` join), and the xterm.js terminal on tag 91 — one
-dedicated connection+session per attach with a self-minted `SandboxExec`
-(the e2e pattern; cascade-revoke cleanup), raw-bytes Tauri channel (benched
-4.7× over base64 events). New deps: `@xterm/{xterm,addon-fit}`,
-`tauri-plugin-dialog` (permissions now `core:default`+`dialog:default`).
-**8.6 (onboarding + distribution) — app surfaces + distribution plumbing
-landed; close pending founder acceptance.** App: onboarding (detect &
-register a running oMLX, optional hosted) + the Settings pane. Distribution
-(this session): the daemon launch-defaults `<state_dir>/config.toml`
-(precedence flag ▸ env ▸ file ▸ default — the one sanctioned daemon change
-outside 8.1/8.2, design-notes decision 6); the bundle (`bundle.active`,
-proxd as an externalBin sidecar, the inside-out-signing
-`scripts/build-app-dmg-macos.sh` proven with a local ad-hoc DMG) + the
-codesign self-probe replacing the Phase-3.8 advisory; the launchd helper
-(launchctl, not SMAppService — the no-unsafe call) + the Settings
-launch-at-login toggle; `release.yml` (authored, not run — guest-image →
-artifact → sign+notarize); the updater plumbing (`tauri-plugin-updater`/
-`process`, keygen + manifest founder-pending — `docs/build/updater.md`);
-the Tart clean-machine harness (`docs/build/clean-machine-acceptance.md`);
-the pending-public Homebrew Cask. New deps: `toml` (daemon), `rustix`
-(app), `tauri-plugin-{updater,process}` + `@tauri-apps/{plugin-updater,
-plugin-process,cli}` (permissions now `+updater:default`+`process:default`).
-Deep-dive: `app.md`. **Founder-pending close:** real Developer ID signing,
-CI secrets, updater keygen, notarization, the clean-machine e2e (#7), the
-onboarding 10-min walk (#8), and the **`0.8.0`** stamp.
+- **8 — control-plane app + distribution** (`0.8.0`): the operator's **Tauri**
+  app (`app/` — Svelte 5 runes + the macOS-gated `proxenos-app` core; codegen'd
+  command DTOs; a Principle-17 client) over two new daemon primitives — **PTY
+  attach** (control frames 13–16 + tag 91; no new authority) and **async jobs**
+  (IPC 92–95; session-scoped in-memory `JobRegistry`; two-door; `future/0018`
+  resolved). Five surfaces (onboarding · status · routing · credentials ·
+  recipes+terminal) + Settings. **Distribution:** signed + notarized DMG (proxd
+  a bundled externalBin sidecar; inside-out signing) + a launchd login-item
+  helper (launchctl) reading `<state_dir>/config.toml` (precedence flag ▸ env ▸
+  file ▸ default — the sanctioned daemon-behaviour addition, decision 6) + a
+  codesign self-probe; `tauri-plugin-updater` (pinned pubkey, GitHub Releases) +
+  `release.yml`; pending-public Homebrew Cask. All ten acceptance criteria met
+  (notarized DMG installs clean; the in-app 0.7.0→0.7.1 update e2e; onboarding
+  ~40 s — live-proven 2026-06-13). Deep-dive: `app.md`. Open follow-ups: youki
+  PTY live twin + Linux base-image SHA recapture (devbox); reattach
+  `future/0019`.
 
-Registered audit kinds total **43**; workspace version **0.7.0**.
+**v1.0 is feature-complete at `0.8.0`** — all eight v1.0 phases closed. The
+remaining work to a tagged public release (CI signing secrets, the
+go-public / ADR-0009 licensing items, the launchctl→SMAppService revisit) is
+the soft-public-availability gate — its own checklist in
+[`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
+and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
+
+Registered audit kinds total **43**; workspace version **0.8.0**.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
 as-builts, and the commit bodies (`git show <sha>` is verbose by design); this
@@ -477,6 +451,25 @@ or change an invariant, write it **in full there** and add/update **one line** h
   assumed; the `/v1`-suffix convention is now FOUR sites; seed generations are
   sentinel-gated per-generation; `AliasTarget::Any` declares NO class floor — it never
   relaxes the unclassified-vs-floor rule. Deep-dive: `docs/architecture/endpoint.md`.
+
+### Control-plane app + distribution (v1.0/phase-8)
+- The app is an ordinary IPC client (Principle 17, no authority); the wire
+  protocol has ONE client (the Rust crates); Rust↔TS DTO drift is a build error
+  (ts-rs codegen, CI-checked). Svelte-5-runes-only; Bun is pm/script-runner only.
+- `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
+  outside 8.1/8.2: precedence flag ▸ env ▸ file ▸ default; launch-defaults only;
+  app UI prefs stay client-side. No new authority/audit kind.
+- Updater: pinned pubkey; endpoint https-only (`dangerousInsecureTransportProtocol`
+  is test-only); download+verify in the Rust core (CSP no-remote-content); the
+  private key never in the repo; the daemon helper updates with the app (one
+  bundle, one version); no Mac App Store.
+- macOS signing is inside-out (`--deep` doesn't propagate nested entitlements —
+  `proxd` signed first with `proxd.entitlements`); `externalBin` injected at
+  bundle time (not committed config — `tauri-build` validates at compile time);
+  the release embeds the REAL guest image (the `ci.yml` empty-file hatch is
+  CI-test-only). The codesign self-probe is startup-logging only.
+- Full text: `invariants.md` "Control-plane app + distribution"; deep-dive
+  `docs/architecture/app.md`.
 
 ### Build, image & versioning
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
