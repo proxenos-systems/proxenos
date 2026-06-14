@@ -169,6 +169,10 @@ message ModelFactsProto {
   string quantization = 5;        // "" = None ("mxfp4", "q4_k_m", ...)
   bool mtp_capable = 6;           // model has MTP heads (a fact)
   string family = 7;              // "" = None ("llama-3.3", "gpt-oss", ...)
+  uint64 size_bytes = 8;          // 0 = None — on-device weight size (v1.0/8.4:
+                                  // oMLX actual_size else estimated_size; the
+                                  // memory-view input). Additive: pre-8.4
+                                  // descriptor blobs decode as None.
 }
 
 // Acceleration *realized* on this pool (distinct from the model fact

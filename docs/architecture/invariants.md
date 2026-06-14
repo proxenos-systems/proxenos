@@ -116,13 +116,36 @@ See also `docs/architecture/capabilities.md`,
   60–61** (`GetNetworkPolicyForRecipe`=60, `ListRecentNetworkEvents`=61);
   **`v1.0/phase-1` pool-registry RPCs occupy 70–79**; **`v1.0/phase-4` recipe RPCs
   occupy 80–84** (`RegisterRecipe`=80, `RemoveRecipe`=81, `ListRecipes`=82,
-  `GetRecipe`=83, `LaunchRecipe`=84). The
+  `GetRecipe`=83, `LaunchRecipe`=84); **`v1.0/phase-8` PTY attach occupies 91**
+  (`SandboxAttach`=91 — the one mode-switching RPC besides tag 50; see the
+  sandboxing section); **`v1.0/phase-8` async jobs occupy 92–95**
+  (`SubmitLaunchRecipe`=92, `SubmitCalibratePool`=93, `JobStatus`=94,
+  `JobList`=95). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
   the `recipe_manage = 24` unit-grant variant. The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only.
+- **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
+  forms (tags 92–93) wrap the sync request messages verbatim and run the
+  IDENTICAL connection-free internals — `launch_recipe_operation` /
+  `calibrate_pool_operation`, capability gates included, executed in the
+  spawned task — so authority and the audit trail cannot differ between the
+  two doors; a refused capability surfaces as a `failed` job carrying the
+  same wire pair the sync door answers (the pure `*_wire_code` mapping tables
+  are shared by construction — extend those, never a door-local mapping). Job
+  failures use ONLY the eight append-only wire codes. The `JobProto.kind`
+  (`recipe_launch` | `pool_calibrate`) and `.state`
+  (`running` | `completed` | `failed`) discriminant sets are append-only; a
+  completed job's `result_payload` is the kind's SYNC response message,
+  prost-encoded (one codec, both doors). Jobs are in-memory and
+  session-scoped: another session's job id reads `not_found` (opacity), the
+  per-session ring caps at 256 (finished evicted oldest-first; running never
+  evicted — a full-of-running ring refuses the submit), entries drop at
+  session close (running tasks detach; a launch's products are session-bound
+  and cascade with the session), and nothing survives daemon restart —
+  recorded limitations (design-notes decision 4 / `future/0018`).
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
   appear in row data (`capabilities.grant_kind`,
   `capability_templates.binding_kind`) and in audit payload BLOBs that consumers
@@ -354,8 +377,31 @@ See also `docs/architecture/sandboxing.md`,
   Phase 5 syscall dispatcher (`syscall_request`, `syscall_response`,
   `syscall_cancel`, `syscall_progress`). v1-prelim-housekeeping H.3 added
   `credential_env = 12` (daemon → entrypoint; carries post-handshake
-  credential-derived env vars; see the credential-bytes invariant above). New
-  variants extend the oneof with new tag numbers from 13+; never renumber.
+  credential-derived env vars; see the credential-bytes invariant above).
+  v1.0/8.1 added the PTY attach frames: `pty_output = 13` (entrypoint → daemon),
+  `pty_input = 14`, `pty_resize = 15`, `pty_close = 16` (daemon → entrypoint) —
+  the control-frame extension path the vsock-port invariant prescribes for new
+  control-plane operations (no new port; PTY I/O is the same interactive-scale
+  traffic class as `exec_output`). New variants extend the oneof with new tag
+  numbers from 17+; never renumber.
+- **PTY attach adds no new authority (v1.0/8.1).** `SandboxAttach` (tag 91) is
+  gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
+  name patterns cover the target, plus owner opacity, checked BEFORE the
+  response — every refusal answers an `Error` frame and leaves the connection
+  in RPC mode (enforced by the `sandbox_e2e` mode-switch assertion). After the
+  OK the connection becomes a duplex relay of `AttachClientFrame` /
+  `AttachServerFrame` until close (the tag-50 in-place protocol-switch
+  precedent; one connection per attach, never returning to RPC mode, with the
+  normal session teardown running when the relay ends). The post-switch frames
+  are deliberately minimal — terminal bytes and resizes only; the client can
+  never express an exec_id, a control-protocol frame, or a credential, so the
+  no-new-authority property is structural, not a runtime check. The attach env
+  is literal-only (credentials never ride this surface); `0x03` is just a byte
+  (the guest line discipline raises SIGINT — no signal plumbing); client
+  disconnect hangs the terminal up (guest master close → SIGHUP) — there is NO
+  reattach in v1.0 (`docs/future/0019`). Attach audits through the existing
+  `sandbox.exec_*` kinds with the append-only `tty` payload field (the phase-7
+  structural-attribution precedent); kinds stay at their registered total.
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
@@ -412,14 +458,24 @@ See also `docs/architecture/sandboxing.md`,
   back to root or requires an explicit acknowledgement — never a silent unconfined
   run (the entrypoint's `NotEnforced && !rootfs_is_read_only()` check enforces the
   latter at runtime today; the operator-facing reporting is a pre-release step).
-  The entrypoint additionally grants landlock **file-RW (+truncate)** on the standard
-  OCI default device nodes (`/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`,
-  `/dev/urandom`, `/dev/tty` — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit
-  under the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
-  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine. The set is a
-  fixed runtime constant, not spec-derived; every other `/dev/*` path stays
-  write-denied by the RO `/` rule. Without it a rootless sandbox cannot run `git`
-  (or most ordinary tools).
+  The entrypoint additionally grants landlock **file-RW (+ truncate + device-ioctl)**
+  on the standard OCI default device nodes plus the devpts instance (`/dev/null`,
+  `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, and the
+  `/dev/pts` directory — `DEFAULT_WRITABLE_DEVICES` in `linux.rs`): they sit under
+  the RO `/` rule so reads pass but writes would `EACCES`, yet opening `/dev/null`
+  `O_RDWR` (git at startup) or `O_TRUNC` (`cmd > /dev/null`) is routine, and PTY
+  attach (v1.0/8.1) opens `/dev/ptmx` (→ `pts/ptmx`) + the slaves `/dev/pts/<n>`
+  `O_RDWR` and drives them with `TIOCSPTLCK`/`TIOCGPTN`/`TIOCSWINSZ`/`TIOCSCTTY` —
+  device ioctls landlock ABI 5 (kernel ≥ 6.10) newly gates behind
+  `AccessFs::IoctlDev`. The set is a fixed runtime constant, not spec-derived; the
+  `/dev/pts` rule cascades over the subtree (covering slaves the kernel creates
+  after `restrict_self`), and every other `/dev/*` path stays write-denied by the
+  RO `/` rule. Without it a rootless sandbox cannot run `git` (or most ordinary
+  tools), and PTY attach fails `EACCES`/`EPERM`. The `/dev/pts` **devpts mount**
+  itself (the OCI spec's `build_mounts`, `oci_spec.rs`) and this grant are the two
+  halves of the youki PTY substrate — both live-found absent at the v1.0/8.1 youki
+  PTY twin (the AVF guest had devpts from its VM boot and applies no landlock, so
+  only the native-Linux path hit it).
 - **The supervisor's PID-liveness check is zombie-aware.** `with_detach(true)`
   reparents the init away from the daemon, which therefore never reaps it; after
   the init exits it lingers as a zombie whose `/proc/<pid>` entry persists. Bare
@@ -794,8 +850,10 @@ See also `docs/architecture/sandboxing.md`,
   `Mount::DaemonSocket` is intentionally NOT honored on AVF — the guest reaches
   the daemon over vsock and the shared host socket is never bind-mounted into a
   sandbox (ADR 0007 D1). AVF mount destinations must be pre-provisioned guest
-  mount points (`/workspace`, `/scratch`, and — since v1.0/phase-4, for the seeded
-  Claude Code recipe's Work mount — `/work` baked into the image): the rootdisk is
+  mount points (`/workspace`, `/scratch`, and — for the seeded Claude Code
+  recipes' Work mount, the harness's own home — `/harness` baked into the image;
+  renamed from phase-4's `/work` at v1.0/8.6, pre-1.0 with no installs to
+  migrate): the rootdisk is
   read-only, so the entrypoint cannot mkdir mount points at boot, but `mount`
   overlays an existing empty dir on a RO rootfs (arbitrary guest paths would need
   a writable-root overlay — deferred). RO enforcement on AVF is `EROFS` at the
@@ -1011,6 +1069,75 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
 
 ---
 
+## Control-plane app + distribution (v1.0/phase-8)
+
+See also `docs/architecture/app.md`, `app/README.md`, `docs/build/updater.md`,
+`docs/build/clean-machine-acceptance.md`, and `docs/prds/v1.0/phase-8-*.md`.
+(The 8.1 PTY-attach and 8.2 async-job invariants are under Sandboxing /
+Capabilities above; this section covers the app + the distribution build.)
+
+- **The control-plane app is an ordinary IPC client (Principle 17).**
+  `proxenos-app` (the macOS-gated Tauri core under `app/src-tauri/`) reuses the
+  existing Rust client crates wholesale; it carries no authority of its own and
+  no daemon code path assumes the app is the caller. The UI shell is replaceable
+  by construction — everything rides the daemon IPC boundary.
+- **The wire protocol has exactly ONE client implementation — the Rust crates;
+  Rust↔TS drift is a build error.** Command DTOs live in
+  `app/src-tauri/src/types.rs` with `#[derive(TS)]`; `cargo test -p proxenos-app
+  --lib` regenerates `app/src/lib/bindings/` and CI fails on a dirty diff.
+  `app/src/lib/ipc.ts` is the only file that names invoke-command strings; the
+  frontend never speaks frames. Svelte 5 runes only; Bun is
+  package-manager/script-runner only (Vite bundles; nothing ships under Bun);
+  `svelte-check` + `bun audit` are in the gate.
+- **The daemon launch-defaults config file is the ONE sanctioned
+  daemon-behaviour addition outside 8.1/8.2 (v1.0/8.6).** `<state_dir>/config.toml`
+  (beside `node-name`/`socket-path`/`state.db` — NOT a home dotfile, so it honours
+  `--state-dir`). Precedence is **flag ▸ env ▸ file ▸ default** (clap
+  `ArgMatches::value_source`: a `CommandLine`/`EnvVariable` source wins; a
+  `DefaultValue` or unset `Option` lets the file supply it) — so the dev loop
+  (flags + `PROXENOS_*` env) is byte-for-byte unchanged. Contents = the
+  env-backed launch defaults ONLY (`http_listen`, `pool_probe_interval_secs`,
+  `route_policy`, `log_level`, `backend`); an absent file is ordinary, a
+  malformed / unknown-key file fails startup. App UI preferences stay
+  client-side in the app's localStorage (the state-dir override can't live in a
+  state-dir file — chicken-and-egg). No new authority, no audit kind. Impl:
+  `proxenos-daemon/src/config.rs`.
+- **Updater trust model: pinned pubkey, signed static manifest, downloads in
+  the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
+  the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
+  **https-only** — release builds hard-error on a non-https endpoint, and
+  `dangerousInsecureTransportProtocol` is a TEST-only build override (set by the
+  build script's `UPDATER_ENDPOINT` path), NEVER the committed config. Download +
+  verification happen in the Rust core, so the WebView CSP stays
+  no-remote-content. Production endpoint = GitHub Releases `latest.json` (zero-infra,
+  404-soft until public). The **private updater key NEVER lands in the repo**; the
+  update artifact is a gzip TAR (`tar -czf`, not a zip) of the signed+notarized
+  `.app`, signed with the updater key (`docs/build/updater.md`).
+- **The daemon helper updates with the app — one bundle, one version.** `proxd`
+  ships inside the `.app` as a Tauri `externalBin` sidecar (→ `Contents/MacOS/proxd`)
+  and runs as a per-user LaunchAgent registered via `launchctl` from the Settings
+  toggle (the SMAppService migration is a pre-release revisit —
+  `docs/release-engineering-followups.md`). The plist runs a BARE `proxd` that
+  reads its `config.toml`. No Mac App Store (the launchd helper rules it out).
+- **macOS signing is inside-out; the release embeds the REAL guest image.**
+  `codesign --deep` does NOT propagate a nested binary's entitlements, so `proxd`
+  (which needs `com.apple.security.virtualization`) is signed FIRST with
+  `proxd.entitlements`, then the app wrapper re-sealed over it
+  (`scripts/build-app-dmg-macos.sh`; `NOTARIZE=1` notarizes+staples the app and
+  the DMG). `externalBin` is injected at BUNDLE time (`--config`), NEVER the
+  committed `tauri.conf.json` — `tauri-build` validates the sidecar path at
+  COMPILE time, which would break `cargo build`/CI. `release.yml` builds the AVF
+  guest image on Linux and hands it to the macOS job via
+  `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`, so the released `proxd` embeds the real
+  image — the empty-file hatch in `ci.yml` is CI-test-only, NEVER release.
+- **The codesign self-probe is startup-logging only (v1.0/8.6).** The daemon's
+  macOS keychain advisory is gated on a real `codesign --verify -R="anchor apple
+  generic"` self-check (`is_release_signed`) — Apple-anchored ⇒ quiet,
+  ad-hoc/unsigned ⇒ advisory. No RPC, no audit kind; resolves the Phase-3.8
+  unconditional-advisory follow-up.
+
+---
+
 ## Build, image & versioning
 
 See also `docs/build/base-image.md`, `README.md` (Building from source),
@@ -1064,13 +1191,17 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   the core is an ADR-level decision (ADR 0009), never a quiet edit. The full AGPL
   text lives in `LICENSE`.
 
-- **Every authored `.rs` under `crates/` carries an SPDX header.** Each file begins
-  with `// SPDX-License-Identifier: AGPL-3.0-only` and a `// Copyright <year>
-  <holder>` line (incl. `build.rs`, crate roots, and test fixtures). `third_party/`
-  and generated/`target/` files are EXCLUDED — vendored code keeps its upstream
-  license (`NOTICE`). Rationale: a file copied out of the repo carries its license
-  with it, so cross-contamination is visible. Enforcement: the CI `license` job
-  greps the token in every in-scope file.
+- **Every authored `.rs` under `crates/` and `app/src-tauri/` carries an SPDX
+  header.** Each file begins with `// SPDX-License-Identifier: AGPL-3.0-only` and a
+  `// Copyright <year> <holder>` line (incl. `build.rs`, crate roots, and test
+  fixtures). `app/src-tauri` is the control-plane app's workspace member
+  (v1.0/8.3) — same rules as any `crates/*` member; authored frontend sources
+  (`app/src/**/*.{ts,svelte,css}`) carry the same header in their comment flavor.
+  `third_party/` and generated/`target/` files are EXCLUDED — vendored code keeps
+  its upstream license (`NOTICE`); the ts-rs-generated `app/src/lib/bindings/` is
+  generated, not authored. Rationale: a file copied out of the repo carries its
+  license with it, so cross-contamination is visible. Enforcement: the CI `license`
+  job greps the token in every in-scope `.rs` file.
 
 - **All contributions are CLA-covered — coverage is the invariant, not the
   flavor.** Every contribution is signed under whatever CLA is current (currently

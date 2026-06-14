@@ -1,0 +1,789 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Dustin Douglas
+
+     The routing pane (v1.0/8.4): the alias editor (the operator-
+     editable named-target layer, CRUD over tags 87-90) and the
+     dry-run explain view (tag 85) — target + flags in, the ranked
+     chain with per-candidate six-factor breakdowns out. The explain
+     view IS the policy live preview: it re-runs debounced on every
+     form change and after every alias edit. The daemon default preset
+     is displayed, never set, here: it is boot configuration
+     (--route-policy / PROXENOS_ROUTE_POLICY); the editable layer is
+     the alias table, per the phase-6 design. -->
+<script lang="ts">
+  import { connect, daemon } from "../daemon.svelte";
+  import {
+    describeError,
+    poolsList,
+    routeAliasRemove,
+    routeAliasesList,
+    routeAliasSet,
+    routeDryRun,
+    type DryRunOutcome,
+    type PoolView,
+    type RouteAlias,
+  } from "../ipc";
+
+  const PRESETS = [
+    "prefer_local",
+    "prefer_fastest",
+    "prefer_cheapest",
+    "prefer_largest_model",
+  ] as const;
+  const CLASSES = ["small", "mid", "large", "frontier"] as const;
+
+  const FACTORS = [
+    { key: "residency", color: "#2e7d32" },
+    { key: "locality", color: "#007ba7" },
+    { key: "cost", color: "#9a6700" },
+    { key: "throughput", color: "#7b1fa2" },
+    { key: "headroom", color: "#455a64" },
+    { key: "capability", color: "#c2185b" },
+  ] as const;
+
+  let aliases: RouteAlias[] = $state([]);
+  let pools: PoolView[] = $state([]);
+  let error: string | null = $state(null);
+  /** The effective daemon default preset, probed via a dry-run on a
+   * policy-less alias (the response preset is always concrete). */
+  let daemonDefault: string | null = $state(null);
+
+  // ---- The alias editor (one dialog, create + edit) ----
+  let dialogEl: HTMLDialogElement | undefined;
+  let editing: RouteAlias | null = $state(null);
+  let editingIsNew = $state(false);
+  /** Alias name armed for the two-click remove. */
+  let confirmRemove: string | null = $state(null);
+
+  // ---- The dry-run form ----
+  let target = $state("proxenos/default");
+  let allowHosted = $state(false);
+  let minContext = $state(0);
+  let modality = $state("");
+  let policyOverride = $state("");
+  let outcome: DryRunOutcome | null = $state(null);
+  let running = $state(false);
+
+  const modelByPoolId = $derived(
+    new Map(pools.map((p) => [p.id, p.model_variant_id])),
+  );
+  const modelIds = $derived([
+    ...new Set(pools.map((p) => p.model_variant_id)),
+  ]);
+
+  async function load() {
+    error = null;
+    try {
+      [aliases, pools] = await Promise.all([routeAliasesList(), poolsList()]);
+      await probeDaemonDefault();
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  /** Read the daemon default off a policy-less alias's dry-run: both
+   * decided and no-eligible outcomes carry the concrete preset. */
+  async function probeDaemonDefault() {
+    const probe = aliases.find((a) => a.policy === null);
+    if (!probe) {
+      daemonDefault = null;
+      return;
+    }
+    try {
+      const o = await routeDryRun({
+        target: probe.name,
+        allowHosted: false,
+        minContext: 0,
+        requiredModality: null,
+        policyOverride: null,
+      });
+      daemonDefault = o.outcome === "unresolved" ? null : o.preset;
+    } catch {
+      daemonDefault = null;
+    }
+  }
+
+  async function runDryRun() {
+    if (!target.trim()) {
+      outcome = null;
+      return;
+    }
+    running = true;
+    try {
+      outcome = await routeDryRun({
+        target: target.trim(),
+        allowHosted,
+        minContext,
+        requiredModality: modality || null,
+        policyOverride: policyOverride || null,
+      });
+    } catch (e) {
+      outcome = null;
+      error = describeError(e);
+    } finally {
+      running = false;
+    }
+  }
+
+  // The live preview: re-run debounced on any form change.
+  $effect(() => {
+    // Register the form fields as dependencies.
+    void [target, allowHosted, minContext, modality, policyOverride];
+    if (!daemon.status.connected) return;
+    const t = setTimeout(() => void runDryRun(), 350);
+    return () => clearTimeout(t);
+  });
+
+  $effect(() => {
+    if (daemon.status.connected) {
+      void load();
+    } else {
+      aliases = [];
+      pools = [];
+      outcome = null;
+      daemonDefault = null;
+    }
+  });
+
+  function openEditor(a: RouteAlias | null) {
+    editingIsNew = a === null;
+    editing = a
+      ? { ...a }
+      : {
+          name: "",
+          target_kind: "class",
+          target_value: "mid",
+          policy: null,
+          allow_hosted: false,
+        };
+    dialogEl?.showModal();
+  }
+
+  function closeEditor() {
+    dialogEl?.close();
+    editing = null;
+  }
+
+  function onKindChange(kind: string) {
+    if (!editing) return;
+    editing.target_kind = kind;
+    editing.target_value = kind === "class" ? "mid" : "";
+  }
+
+  async function saveAlias() {
+    if (!editing) return;
+    const a = editing;
+    closeEditor();
+    error = null;
+    try {
+      await routeAliasSet(a);
+      aliases = await routeAliasesList();
+      await probeDaemonDefault();
+      // The live preview: an edit to the dry-run's current target
+      // re-explains immediately.
+      if (target.trim() === a.name) void runDryRun();
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  async function removeAlias(name: string) {
+    if (confirmRemove !== name) {
+      confirmRemove = name;
+      setTimeout(() => {
+        if (confirmRemove === name) confirmRemove = null;
+      }, 3000);
+      return;
+    }
+    confirmRemove = null;
+    error = null;
+    try {
+      await routeAliasRemove(name);
+      aliases = await routeAliasesList();
+      if (target.trim() === name) void runDryRun();
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  function targetLabel(a: RouteAlias): string {
+    if (a.target_kind === "any") return "any (policy target)";
+    return `${a.target_kind}: ${a.target_value}`;
+  }
+
+  function poolName(id: string): string {
+    return modelByPoolId.get(id) ?? id.slice(0, 8);
+  }
+
+  const STAGE_LABELS: Record<string, string> = {
+    target_match: "doesn't serve the target",
+    context_window: "context window too small",
+    modality: "missing the required modality",
+    hosted_gate: "hosted — not allowed for this request",
+    flavor: "wrong API flavor",
+  };
+
+  function stageLabel(s: string): string {
+    return STAGE_LABELS[s] ?? s;
+  }
+</script>
+
+<div class="pane-head">
+  <h1>Routing</h1>
+  {#if daemon.status.connected}
+    <div class="head-actions">
+      <button class="btn" onclick={() => load()}>Refresh</button>
+    </div>
+  {/if}
+</div>
+
+{#if !daemon.status.connected}
+  <p class="muted">Not connected to the daemon.</p>
+  <button class="btn primary" disabled={daemon.busy} onclick={() => connect()}>
+    Connect
+  </button>
+{:else}
+  {#if error}
+    <p class="error">{error}</p>
+  {/if}
+
+  <p class="default-line">
+    Daemon default preset:
+    <span class="mono">{daemonDefault ?? "—"}</span>
+    <span class="muted">
+      — set at daemon start (--route-policy); per-alias and per-request
+      presets override it.
+    </span>
+  </p>
+
+  <h2 class="sec-head">
+    Aliases
+    <button class="btn small" onclick={() => openEditor(null)}>
+      New alias
+    </button>
+  </h2>
+  <p class="hint">
+    An alias is a model name clients can request — put it in a
+    request's <span class="mono">model</span> field and the engine
+    resolves it to real pools. Its target is a capability class
+    (a <em>floor</em>: <span class="mono">mid</span> means mid or
+    better), one exact model, or any pool (a policy-only name). An
+    alias may carry its own scoring preset; otherwise the daemon
+    default applies. Hosted pools are excluded unless the alias (or
+    the request) opts in.
+  </p>
+  {#if aliases.length === 0}
+    <p class="muted">No aliases.</p>
+  {:else}
+    <table class="data aliases">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Target</th>
+          <th>Preset</th>
+          <th>Hosted</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each aliases as a (a.name)}
+          <tr>
+            <td>
+              <button
+                class="linkish mono"
+                title="Explain this alias below"
+                onclick={() => (target = a.name)}
+              >
+                {a.name}
+              </button>
+            </td>
+            <td class="mono">{targetLabel(a)}</td>
+            <td>{a.policy ?? "daemon default"}</td>
+            <td>{a.allow_hosted ? "allowed" : "—"}</td>
+            <td class="row-actions">
+              <button class="btn small" onclick={() => openEditor(a)}>
+                Edit
+              </button>
+              <button
+                class="btn small"
+                class:danger={confirmRemove === a.name}
+                onclick={() => removeAlias(a.name)}
+              >
+                {confirmRemove === a.name ? "Confirm remove" : "Remove"}
+              </button>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  {/if}
+
+  <h2>Dry-run explain</h2>
+  <p class="hint">
+    What would a request do? Enter the <span class="mono">model</span>
+    a client would send: the engine shows the chain it would try —
+    each candidate scored by six weighted factors — or why every pool
+    was filtered out. Dry-runs send no traffic but are audited like
+    real decisions.
+  </p>
+  <div class="dry-form">
+    <label>
+      Target
+      <input
+        class="mono"
+        list="dry-targets"
+        bind:value={target}
+        placeholder="alias name or model id"
+      />
+      <datalist id="dry-targets">
+        {#each aliases as a (a.name)}<option value={a.name}></option>{/each}
+        {#each modelIds as m (m)}<option value={m}></option>{/each}
+      </datalist>
+    </label>
+    <label>
+      Preset override
+      <select bind:value={policyOverride} title="prefer_local: on-box + already-loaded first · prefer_fastest: throughput · prefer_cheapest: price · prefer_largest_model: capability">
+        <option value="">from alias / daemon default</option>
+        {#each PRESETS as p (p)}<option value={p}>{p}</option>{/each}
+      </select>
+    </label>
+    <label>
+      Min context
+      <select bind:value={minContext}>
+        <option value={0}>any</option>
+        <option value={8192}>8k</option>
+        <option value={16384}>16k</option>
+        <option value={32768}>32k</option>
+        <option value={65536}>64k</option>
+        <option value={131072}>128k</option>
+        <option value={262144}>256k</option>
+        <option value={524288}>512k</option>
+        <option value={1048576}>1M</option>
+      </select>
+    </label>
+    <label>
+      Modality
+      <select bind:value={modality}>
+        <option value="">any</option>
+        <option value="text">text</option>
+        <option value="vision">vision</option>
+        <option value="audio">audio</option>
+      </select>
+    </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={allowHosted} />
+      allow hosted
+    </label>
+  </div>
+
+  {#if outcome === null}
+    <p class="muted">{running ? "Explaining…" : "Enter a target to explain."}</p>
+  {:else if outcome.outcome === "decided"}
+    <p class="verdict">
+      Resolved as <span class="mono">{outcome.resolution_kind}</span>
+      <span class="mono">{outcome.resolution_value}</span> · scored with
+      <span class="mono">{outcome.preset}</span> ·
+      {outcome.chain.length} candidate{outcome.chain.length === 1 ? "" : "s"}
+    </p>
+    <div class="legend">
+      {#each FACTORS as f (f.key)}
+        <span class="legend-item">
+          <span class="swatch" style:background={f.color}></span>{f.key}
+        </span>
+      {/each}
+    </div>
+    <ol class="chain">
+      {#each outcome.chain as c, i (c.pool_id)}
+        <li class="candidate" class:winner={i === 0}>
+          <div class="cand-head">
+            <span class="rank">#{i + 1}</span>
+            <span class="mono name">{poolName(c.pool_id)}</span>
+            <span class="score">{c.score.toFixed(3)}</span>
+          </div>
+          {#if c.factors}
+            <div class="bar" title="total {c.factors.total.toFixed(3)}">
+              {#each FACTORS as f (f.key)}
+                <div
+                  class="seg"
+                  style:width="{Math.max(0, c.factors[f.key]) * 100}%"
+                  style:background={f.color}
+                  title="{f.key} {c.factors[f.key].toFixed(3)}"
+                ></div>
+              {/each}
+            </div>
+          {/if}
+        </li>
+      {/each}
+    </ol>
+  {:else if outcome.outcome === "no_eligible"}
+    <p class="verdict">
+      Resolved as <span class="mono">{outcome.resolution_kind}</span>
+      <span class="mono">{outcome.resolution_value}</span> — but
+      <strong>no pool survived the hard filters</strong> (preset
+      <span class="mono">{outcome.preset}</span> never got to score).
+    </p>
+    {#if outcome.near_misses.length === 0}
+      <p class="muted">No candidates at all serve this target.</p>
+    {:else}
+      <table class="data near">
+        <thead>
+          <tr><th>Pool</th><th>Eliminated because</th></tr>
+        </thead>
+        <tbody>
+          {#each outcome.near_misses as m, i (m.pool_id + i)}
+            <tr>
+              <td class="mono">{poolName(m.pool_id)}</td>
+              <td>{stageLabel(m.eliminated_by)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  {:else}
+    <p class="verdict">
+      <span class="mono">{outcome.target}</span> is neither an alias nor a
+      known model id.
+    </p>
+    <p class="muted">
+      Known aliases: {aliases.map((a) => a.name).join(", ") || "none"}.
+    </p>
+  {/if}
+{/if}
+
+<dialog bind:this={dialogEl} class="editor">
+  {#if editing}
+    <h3>{editingIsNew ? "New alias" : `Edit ${editing.name}`}</h3>
+    <div class="fields">
+      <label>
+        Name
+        <input
+          class="mono"
+          bind:value={editing.name}
+          disabled={!editingIsNew}
+          placeholder="e.g. team/coder"
+        />
+      </label>
+      <label>
+        Target kind
+        <select
+          value={editing.target_kind}
+          onchange={(e) => onKindChange(e.currentTarget.value)}
+        >
+          <option value="class">class (floor)</option>
+          <option value="model">model</option>
+          <option value="any">any (policy only)</option>
+        </select>
+      </label>
+      <p class="hint kind-hint">
+        {#if editing.target_kind === "class"}
+          A floor: <span class="mono">{editing.target_value || "mid"}</span>
+          admits that class or better. Unclassified models never
+          qualify for a class target.
+        {:else if editing.target_kind === "model"}
+          Exactly this model id, on whichever pools serve it.
+        {:else}
+          No target constraint — the alias only carries policy (preset
+          / hosted opt-in). Like the seeded
+          <span class="mono">proxenos/default</span>.
+        {/if}
+      </p>
+      {#if editing.target_kind === "class"}
+        <label>
+          Class
+          <select bind:value={editing.target_value}>
+            {#each CLASSES as c (c)}<option value={c}>{c}</option>{/each}
+          </select>
+        </label>
+      {:else if editing.target_kind === "model"}
+        <label>
+          Model
+          <input
+            class="mono"
+            list="dry-targets-models"
+            bind:value={editing.target_value}
+            placeholder="model_variant_id"
+          />
+          <datalist id="dry-targets-models">
+            {#each modelIds as m (m)}<option value={m}></option>{/each}
+          </datalist>
+        </label>
+      {/if}
+      <label>
+        Preset
+        <select
+          value={editing.policy ?? ""}
+          title="prefer_local: on-box + already-loaded first · prefer_fastest: throughput · prefer_cheapest: price · prefer_largest_model: capability"
+          onchange={(e) => {
+            if (editing) editing.policy = e.currentTarget.value || null;
+          }}
+        >
+          <option value="">daemon default</option>
+          {#each PRESETS as p (p)}<option value={p}>{p}</option>{/each}
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={editing.allow_hosted} />
+        allow hosted pools
+      </label>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick={() => closeEditor()}>Cancel</button>
+      <button
+        class="btn primary"
+        disabled={!editing.name.trim() ||
+          (editing.target_kind !== "any" && !editing.target_value.trim())}
+        onclick={() => saveAlias()}
+      >
+        Save
+      </button>
+    </div>
+  {/if}
+</dialog>
+
+<style>
+  .pane-head {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+
+  .pane-head h1 {
+    margin-right: auto;
+  }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .default-line {
+    max-width: 880px;
+  }
+
+  .hint {
+    max-width: 760px;
+    color: var(--fg-muted);
+    font-size: 13px;
+    margin: 2px 0 12px;
+  }
+
+  .kind-hint {
+    margin: 0;
+    font-size: 12px;
+  }
+
+  .aliases,
+  .near {
+    max-width: 880px;
+  }
+
+  .linkish {
+    border: none;
+    background: transparent;
+    padding: 0;
+    font: inherit;
+    color: var(--brand);
+    cursor: pointer;
+  }
+
+  .linkish:hover {
+    text-decoration: underline;
+  }
+
+  .row-actions {
+    display: flex;
+    gap: 6px;
+  }
+
+  .btn.small {
+    padding: 2px 10px;
+    font-size: 12px;
+  }
+
+  .btn.danger {
+    border-color: var(--err);
+    color: var(--err);
+  }
+
+  .dry-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: flex-end;
+    max-width: 880px;
+    margin-bottom: 14px;
+  }
+
+  .dry-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .dry-form label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg);
+    padding-bottom: 6px;
+  }
+
+  .dry-form input,
+  .dry-form select {
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  .dry-form input[list] {
+    min-width: 280px;
+  }
+
+
+  .verdict {
+    max-width: 880px;
+  }
+
+  .legend {
+    display: flex;
+    gap: 14px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    margin-bottom: 8px;
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+
+  .chain {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-width: 880px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .candidate {
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .candidate.winner {
+    border-color: var(--brand);
+    background: rgba(0, 123, 167, 0.04);
+  }
+
+  .cand-head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    margin-bottom: 6px;
+  }
+
+  .rank {
+    color: var(--fg-muted);
+    font-size: 12px;
+  }
+
+  .candidate.winner .rank {
+    color: var(--brand);
+    font-weight: 700;
+  }
+
+  .name {
+    margin-right: auto;
+  }
+
+  .score {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+
+  /* The score bar maps 0..1 across the full width; each segment is one
+     factor's weighted contribution, so the filled length IS the total
+     score and candidates compare visually down the chain. */
+  .bar {
+    display: flex;
+    height: 12px;
+    border-radius: 6px;
+    background: var(--bg-sidebar);
+    overflow: hidden;
+  }
+
+  .seg {
+    height: 100%;
+  }
+
+  .editor {
+    max-width: 420px;
+    padding: 20px 24px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .editor::backdrop {
+    background: rgba(28, 39, 48, 0.35);
+  }
+
+  .editor h3 {
+    margin: 0 0 14px;
+    font-size: 15px;
+  }
+
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .fields label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .fields label.check {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg);
+  }
+
+  .fields input,
+  .fields select {
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  .editor .actions {
+    margin: 18px 0 0;
+    justify-content: flex-end;
+  }
+</style>

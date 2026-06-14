@@ -101,17 +101,51 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace
 
+  app:
+    # Control-plane app frontend (v1.0/8.3): dependency audit, the ts-rs
+    # codegen drift check, type-check, and a production build. Runs on
+    # ubuntu because proxenos-app's cross-platform half (the ts-rs DTOs)
+    # deliberately needs none of the workspace's system deps (no protoc,
+    # no z3, no webkit2gtk) — the macOS-gated Tauri half is covered by
+    # the macos job's --workspace gates.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+      - name: Audit frontend dependencies
+        run: bun audit
+      - name: ts-rs codegen drift check
+        # The committed app/src/lib/bindings/*.ts must match a fresh
+        # export from the Rust DTOs — the single-source-of-truth rule.
+        run: |
+          cargo test -p proxenos-app --lib
+          git diff --exit-code src/lib/bindings
+      - name: Type-check (svelte-check + tsc)
+        run: bun run check
+      - name: Production build
+        run: bun run build
+
   license:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - name: SPDX headers present on every crate source
-        # Every authored .rs under crates/ must carry the AGPL-3.0-only SPDX
-        # header (docs/architecture/invariants.md -> "Licensing & contribution").
+        # Every authored .rs under crates/ AND app/src-tauri (the control-plane
+        # app's Rust core, v1.0/8.3) must carry the AGPL-3.0-only SPDX header
+        # (docs/architecture/invariants.md -> "Licensing & contribution").
         # A file copied out of the repo then carries its license with it, so
         # cross-contamination into the proprietary service repo is visible.
         run: |
-          missing=$(find crates -name '*.rs' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          missing=$(find crates app/src-tauri -name '*.rs' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
           if [ -n "$missing" ]; then
             echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
           fi

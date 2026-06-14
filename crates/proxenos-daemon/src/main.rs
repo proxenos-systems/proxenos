@@ -11,10 +11,11 @@
 //! timeout), then close the store pool to flush WAL.
 
 mod cli;
+mod config;
 mod node;
 
 use anyhow::Context;
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches};
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_backends::{
@@ -40,18 +41,33 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() -> anyhow::Result<()> {
-    let args = cli::Args::parse();
+    // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
+    // config layer can see each value's *source* — a flag/env value wins
+    // over the file, a clap default does not (v1.0/8.6, `config`).
+    let matches = cli::Args::command().get_matches();
+    let args = cli::Args::from_arg_matches(&matches)
+        .expect("from_arg_matches after a successful get_matches cannot fail");
+
+    // Resolve the state dir before anything else: the launch-defaults
+    // config file lives at `<state_dir>/config.toml`, so we need the dir
+    // before we can read it — and before tracing init, since `log_level`
+    // may come from the file (precedence flag ▸ env ▸ file ▸ default).
+    let state_dir = match &args.state_dir {
+        Some(p) => p.clone(),
+        None => proxenos_store::default_state_dir().context("resolve default state dir")?,
+    };
+
+    // Layer the config file under the parsed flag/env values. A malformed
+    // (or unknown-key) file fails startup here, before tracing is up, so
+    // the anyhow error surfaces on stderr — fail loud, never silently drop
+    // operator config.
+    let launch = config::resolve(&matches, &args, config::load(&state_dir)?);
 
     tracing_subscriber::fmt()
         .with_env_filter(
-            EnvFilter::try_new(&args.log_level).unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_new(&launch.log_level).unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-
-    let state_dir = match args.state_dir {
-        Some(p) => p,
-        None => proxenos_store::default_state_dir().context("resolve default state dir")?,
-    };
 
     let store = Store::open(&state_dir)
         .await
@@ -152,7 +168,7 @@ async fn main() -> anyhow::Result<()> {
     // builds. See the comment in this crate's Cargo.toml for the
     // concrete plan; tracked in CLAUDE.md's Phase 3 close-out
     // items.
-    let backend: Box<dyn StorageBackend> = match args.backend {
+    let backend: Box<dyn StorageBackend> = match launch.backend {
         BackendChoice::Keyring => Box::new(KeyringBackend::new()),
         BackendChoice::Memory => {
             tracing::warn!(
@@ -199,16 +215,21 @@ async fn main() -> anyhow::Result<()> {
 
     let broker: Arc<dyn Broker> = Arc::new(broker_impl);
 
-    // macOS unsigned-build awareness. Detection of code-signing
-    // status is non-trivial from inside a binary; for v1 we emit a
-    // single advisory line and trust the operator to know whether
-    // they're running a release build. Release-engineering work
-    // tracked separately.
+    // macOS code-sign awareness (v1.0/8.6 — the release-engineering
+    // follow-up). A real `codesign` self-probe replaces the Phase-3.8
+    // unconditional advisory: a Developer ID-signed build has a stable,
+    // Apple-anchored designated requirement, so the keychain ACL grant
+    // persists across rebuilds and there's nothing to warn about. Only an
+    // unsigned or ad-hoc build (cdhash churns each build → macOS
+    // re-authorizes keychain reads) gets the advisory.
     #[cfg(target_os = "macos")]
-    tracing::info!(
-        "macOS dev build: keychain access prompts may appear on first reads of \
-         items written by other binaries (Always-Allow once per build)"
-    );
+    if !is_release_signed() {
+        tracing::info!(
+            "unsigned or ad-hoc build: keychain access prompts may appear on first reads \
+             of items written by other binaries (Always-Allow once per build). A Developer \
+             ID-signed build suppresses this advisory."
+        );
+    }
 
     // ---- Endpoint composition (v1.0/phase-7) ----
     // Built BEFORE the sandbox backends: the per-sandbox inference channel
@@ -293,11 +314,11 @@ async fn main() -> anyhow::Result<()> {
     // The daemon's default routing preset (the fallback decide() uses absent a
     // request/alias override). An unrecognized PROXENOS_ROUTE_POLICY is a
     // startup error — fail fast over silently routing under the wrong policy.
-    let default_route_preset = policy_preset_from_str(&args.route_policy).with_context(|| {
+    let default_route_preset = policy_preset_from_str(&launch.route_policy).with_context(|| {
         format!(
-            "invalid --route-policy / PROXENOS_ROUTE_POLICY: {:?} \
+            "invalid --route-policy / PROXENOS_ROUTE_POLICY / config.toml route_policy: {:?} \
              (expected prefer_local | prefer_fastest | prefer_cheapest | prefer_largest_model)",
-            args.route_policy
+            launch.route_policy
         )
     })?;
 
@@ -662,7 +683,7 @@ async fn main() -> anyhow::Result<()> {
     {
         let registry = pool_registry.clone();
         let shutdown = shutdown.clone();
-        let interval = Duration::from_secs(args.pool_probe_interval_secs.max(1));
+        let interval = Duration::from_secs(launch.pool_probe_interval_secs.max(1));
         // The same adapter set + resolver the kernel holds (shared Arc); the
         // reconcile passes them by slice/ref.
         let adapters = backend_adapters.clone();
@@ -702,9 +723,12 @@ async fn main() -> anyhow::Result<()> {
     // fails startup (the task's own guard is defense-in-depth, but a task error
     // only warns). Serves the same axum router the per-sandbox channel feeds in
     // 7.4; 7.2 wired live non-streaming dispatch behind these surfaces.
-    if let Some(listen) = &args.http_listen {
+    if let Some(listen) = &launch.http_listen {
         let addr: std::net::SocketAddr = listen.parse().with_context(|| {
-            format!("parse PROXENOS_HTTP_LISTEN ({listen:?}) as an IP:port socket address")
+            format!(
+                "parse --http-listen / PROXENOS_HTTP_LISTEN / config.toml http_listen \
+                 ({listen:?}) as an IP:port socket address"
+            )
         })?;
         if !addr.ip().is_loopback() {
             anyhow::bail!(
@@ -865,6 +889,30 @@ fn spawn_accept(
             tracing::warn!(error = %e, "accept failed; continuing");
         }
     }
+}
+
+/// macOS code-sign self-probe (v1.0/8.6): is this binary signed with an
+/// Apple-anchored identity (Developer ID / Mac App Store), as opposed to
+/// ad-hoc or unsigned? Used only to decide whether to emit the keychain
+/// advisory at startup — startup-logging, no RPC, no audit kind.
+///
+/// Shells out to `/usr/bin/codesign` rather than the `Security.framework`
+/// `SecCode*` API: the daemon forbids `unsafe` (a raw FFI requirement),
+/// and a once-at-startup process spawn is negligible. `anchor apple
+/// generic` is satisfied by Developer ID and MAS signatures but not by
+/// ad-hoc (no anchor) or unsigned binaries. Fails safe to `false` (emit
+/// the advisory) on any error.
+#[cfg(target_os = "macos")]
+fn is_release_signed() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    std::process::Command::new("/usr/bin/codesign")
+        .args(["--verify", "--strict", "-R=anchor apple generic"])
+        .arg(&exe)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// Synthetic probe of the configured storage backend: write a fresh

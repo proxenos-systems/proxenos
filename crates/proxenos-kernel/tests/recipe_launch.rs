@@ -171,6 +171,15 @@ impl SandboxRegistry for FakeSandboxRegistry {
         })
     }
 
+    async fn attach_in(
+        &self,
+        _pass: CapabilityCheckPass,
+        _sandbox_id: SandboxId,
+        _command: proxenos_sandbox::AttachCommand,
+    ) -> Result<proxenos_sandbox::AttachSession, SandboxError> {
+        unimplemented!("not exercised by recipe_launch tests")
+    }
+
     async fn invoke_wasm(
         &self,
         _pass: CapabilityCheckPass,

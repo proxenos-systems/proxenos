@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+// Typed wrappers over the Tauri invoke boundary — the only place the
+// frontend names a command string. Types come from src/lib/bindings/,
+// generated from the Rust DTOs by ts-rs (`cargo test -p proxenos-app
+// --lib`); CI fails on drift, so these imports are always in sync with
+// the daemon-side definitions.
+
+import { invoke, type Channel } from "@tauri-apps/api/core";
+import type { DaemonStatus } from "./bindings/DaemonStatus";
+import type { AppError } from "./bindings/AppError";
+import type { SessionCapability } from "./bindings/SessionCapability";
+import type { BackendView } from "./bindings/BackendView";
+import type { PoolView } from "./bindings/PoolView";
+import type { JobView } from "./bindings/JobView";
+import type { RouteDecision } from "./bindings/RouteDecision";
+import type { RouteAlias } from "./bindings/RouteAlias";
+import type { DryRunOutcome } from "./bindings/DryRunOutcome";
+import type { CredentialView } from "./bindings/CredentialView";
+import type { CredentialUsageEvent } from "./bindings/CredentialUsageEvent";
+import type { RecipeView } from "./bindings/RecipeView";
+import type { SandboxView } from "./bindings/SandboxView";
+import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
+import type { LaunchMountArg } from "./bindings/LaunchMountArg";
+import type { OmlxProbe } from "./bindings/OmlxProbe";
+import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
+
+export type {
+  DaemonStatus,
+  AppError,
+  SessionCapability,
+  BackendView,
+  PoolView,
+  JobView,
+  RouteDecision,
+  RouteAlias,
+  DryRunOutcome,
+  CredentialView,
+  CredentialUsageEvent,
+  RecipeView,
+  SandboxView,
+  RecipeLaunchEvent,
+  LaunchMountArg,
+  OmlxProbe,
+  LaunchAgentStatus,
+};
+
+/** Connect to the daemon and open a session. `stateDir` overrides the
+ * default per-OS state directory for socket discovery. */
+export function daemonConnect(stateDir?: string): Promise<DaemonStatus> {
+  return invoke<DaemonStatus>("daemon_connect", { stateDir: stateDir ?? null });
+}
+
+/** Current connection snapshot; pings so a dead daemon reads as
+ * disconnected. */
+export function daemonStatus(): Promise<DaemonStatus> {
+  return invoke<DaemonStatus>("daemon_status");
+}
+
+/** Close the session (if any). */
+export function daemonDisconnect(): Promise<DaemonStatus> {
+  return invoke<DaemonStatus>("daemon_disconnect");
+}
+
+/** The session's capabilities (capability discovery — what this
+ * session holds). Rejects with `disconnected` when no session is
+ * open. */
+export function daemonCapabilities(): Promise<SessionCapability[]> {
+  return invoke<SessionCapability[]>("daemon_capabilities");
+}
+
+/** Registered backends with their advisory liveness facts. */
+export function backendsList(): Promise<BackendView[]> {
+  return invoke<BackendView[]>("backends_list");
+}
+
+/** All pools, disabled included, with effective class joined in. */
+export function poolsList(): Promise<PoolView[]> {
+  return invoke<PoolView[]>("pools_list");
+}
+
+/** Enable or disable a pool (the operator axis). */
+export function poolSetEnablement(
+  poolId: string,
+  enabled: boolean,
+): Promise<void> {
+  return invoke<void>("pool_set_enablement", { poolId, enabled });
+}
+
+/** Set (one of "small"|"mid"|"large"|"frontier") or clear (null) a
+ * model's class override. Per-model: every pool serving the model is
+ * affected. */
+export function classOverrideSet(
+  modelVariantId: string,
+  klass: string | null,
+): Promise<void> {
+  return invoke<void>("class_override_set", { modelVariantId, class: klass });
+}
+
+/** Submit an async pool calibration; returns the job id. Progress
+ * arrives as `job-changed` events (see jobs.svelte.ts). */
+export function calibrateSubmit(poolId: string): Promise<string> {
+  return invoke<string>("calibrate_submit", { poolId });
+}
+
+/** This session's jobs, submission-ordered. */
+export function jobsList(): Promise<JobView[]> {
+  return invoke<JobView[]>("jobs_list");
+}
+
+/** `route.decided` audit entries with sequence > sinceSequence,
+ * ascending, capped per page — a full page means "page again". */
+export function routeDecisionsRecent(
+  sinceSequence: number,
+  limit: number,
+): Promise<RouteDecision[]> {
+  return invoke<RouteDecision[]>("route_decisions_recent", {
+    sinceSequence,
+    limit,
+  });
+}
+
+/** Whether oMLX.app is installed (the tenet-1 deep-link affordance). */
+export function omlxDetect(): Promise<boolean> {
+  return invoke<boolean>("omlx_detect");
+}
+
+/** Onboarding's pre-registration probe: is an OpenAI-compatible engine
+ * serving at `endpoint` (default http://127.0.0.1:8000)? Never rejects
+ * — an unreachable engine is `serving: false`, not an error. */
+export function omlxProbe(endpoint?: string): Promise<OmlxProbe> {
+  return invoke<OmlxProbe>("omlx_probe", { endpoint: endpoint ?? null });
+}
+
+/** Register a detected oMLX as a local MLX backend (idempotent at the
+ * same endpoint); resolves to the backend id. Pools follow within a
+ * probe interval. */
+export function omlxRegister(endpoint?: string): Promise<string> {
+  return invoke<string>("omlx_register", { endpoint: endpoint ?? null });
+}
+
+/** Configure a hosted provider in one step: enroll the key + register
+ * the backend with a bind-time credential ref. `modelFilter` (prefix
+ * matches) bounds the pool set. Resolves to the backend id. The broker
+ * refuses `sk-ant-oat*` subscription tokens. */
+export function hostedRegister(args: {
+  provider: string;
+  apiKey: string;
+  modelFilter: string[];
+}): Promise<string> {
+  return invoke<string>("hosted_register", args);
+}
+
+/** Open oMLX.app — "Manage in oMLX". */
+export function omlxOpen(): Promise<void> {
+  return invoke<void>("omlx_open");
+}
+
+/** Host physical memory in bytes (single-node v1.0: every local
+ * backend's machine total). Null if unreadable. */
+export function hostMemoryTotal(): Promise<number | null> {
+  return invoke<number | null>("host_memory_total");
+}
+
+/** This app bundle's own version (for the Settings facts + version-skew
+ * callout). */
+export function appVersion(): Promise<string> {
+  return invoke<string>("app_version");
+}
+
+/** The resolved default state directory (where socket discovery looks
+ * when no override is set). */
+export function defaultStateDir(): Promise<string> {
+  return invoke<string>("default_state_dir");
+}
+
+/** Launch-at-login (LaunchAgent) status. `available:false` in an
+ * unbundled dev run (the toggle disables itself). */
+export function launchAgentStatus(): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("launch_agent_status");
+}
+
+/** Turn launch-at-login on/off; resolves to the new status. Enabling
+ * registers a per-user LaunchAgent for the bundled proxd and ensures a
+ * default config.toml (endpoint on) exists. */
+export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
+}
+
+/** The route-alias table, name-ordered. */
+export function routeAliasesList(): Promise<RouteAlias[]> {
+  return invoke<RouteAlias[]>("route_aliases_list");
+}
+
+/** Create or replace an alias (upsert by name; audited). */
+export function routeAliasSet(alias: RouteAlias): Promise<void> {
+  return invoke<void>("route_alias_set", { alias });
+}
+
+/** Remove an alias (audited). Resolves to whether it existed. */
+export function routeAliasRemove(name: string): Promise<boolean> {
+  return invoke<boolean>("route_alias_remove", { name });
+}
+
+/** Dry-run the routing engine — the explain view. Audited daemon-side
+ * (`route.decided`, dry-run attribution), so it also feeds the feed. */
+export function routeDryRun(args: {
+  target: string;
+  allowHosted: boolean;
+  minContext: number;
+  requiredModality: string | null;
+  policyOverride: string | null;
+}): Promise<DryRunOutcome> {
+  return invoke<DryRunOutcome>("route_dry_run", args);
+}
+
+/** Every active credential owned by the operator (metadata only — the
+ * wire view structurally never carries secret bytes). */
+export function credentialsList(): Promise<CredentialView[]> {
+  return invoke<CredentialView[]>("credentials_list");
+}
+
+/** Enroll a credential; resolves to the new credential id. The broker
+ * refuses `sk-ant-oat*` subscription tokens (`bad_request` naming the
+ * mount-pattern runbook). */
+export function credentialEnroll(args: {
+  provider: string;
+  kind: string;
+  label: string;
+  scopes: string[];
+  secret: string;
+  expiresAt: string | null;
+}): Promise<string> {
+  return invoke<string>("credential_enroll", args);
+}
+
+/** Replace a credential's secret; metadata unchanged. Same
+ * subscription-token refusal as enroll. */
+export function credentialRotate(
+  credentialId: string,
+  newSecret: string,
+): Promise<void> {
+  return invoke<void>("credential_rotate", { credentialId, newSecret });
+}
+
+/** Revoke a credential (metadata marked, keychain entry deleted;
+ * in-flight handles die with it). */
+export function credentialRevoke(
+  credentialId: string,
+  reason: string,
+): Promise<void> {
+  return invoke<void>("credential_revoke", { credentialId, reason });
+}
+
+/** The whole credential-usage history (handle issues/uses/denials +
+ * daemon-side resolutions), sequence-ascending. Group per credential
+ * client-side. */
+export function credentialUsage(): Promise<CredentialUsageEvent[]> {
+  return invoke<CredentialUsageEvent[]>("credential_usage");
+}
+
+/** Every recipe, disabled included. */
+export function recipesList(): Promise<RecipeView[]> {
+  return invoke<RecipeView[]>("recipes_list");
+}
+
+/** Create (`recipe.id === ""`) or replace (non-empty id) a recipe;
+ * resolves to the (new) recipe id. A replace is remove→register with
+ * a compensating restore — the audited record of an edit. */
+export function recipeSave(recipe: RecipeView): Promise<string> {
+  return invoke<string>("recipe_save", { recipe });
+}
+
+/** Toggle the operator kill-switch; resolves to the recipe's NEW id
+ * (the replace round-trip re-registers). */
+export function recipeSetEnabled(
+  recipeId: string,
+  enabled: boolean,
+): Promise<string> {
+  return invoke<string>("recipe_set_enabled", { recipeId, enabled });
+}
+
+/** Remove a recipe permanently (a removed seed never reseeds). */
+export function recipeRemove(recipeId: string): Promise<void> {
+  return invoke<void>("recipe_remove", { recipeId });
+}
+
+/** Submit an async recipe launch; resolves to the job id. Completion
+ * arrives as a `job-changed` event whose result carries the sandbox
+ * id. */
+export function recipeLaunchSubmit(
+  recipeId: string,
+  mounts: LaunchMountArg[],
+): Promise<string> {
+  return invoke<string>("recipe_launch_submit", { recipeId, mounts });
+}
+
+/** The operator's sandboxes (owner-scoped daemon-side). */
+export function sandboxesList(
+  includeTerminated: boolean,
+): Promise<SandboxView[]> {
+  return invoke<SandboxView[]>("sandboxes_list", { includeTerminated });
+}
+
+/** Destroy a sandbox (graceful shutdown, then kill after grace). */
+export function sandboxDestroy(
+  sandboxId: string,
+  reason: string,
+): Promise<void> {
+  return invoke<void>("sandbox_destroy", { sandboxId, reason });
+}
+
+/** The `recipe.launched` stream — the sandbox→recipe correlation. */
+export function recipeLaunchesRecent(): Promise<RecipeLaunchEvent[]> {
+  return invoke<RecipeLaunchEvent[]>("recipe_launches_recent");
+}
+
+/** Open a terminal attached to a sandbox (a dedicated daemon
+ * connection per terminal — the tag-91 mode switch consumes it).
+ * Output arrives on `onData` as RAW bytes (ArrayBuffer); lifecycle on
+ * the `attach-exit` event. Resolves to the attach id. */
+export function attachOpen(args: {
+  sandboxId: string;
+  argv: string[];
+  rows: number;
+  cols: number;
+  onData: Channel<ArrayBuffer>;
+}): Promise<string> {
+  return invoke<string>("attach_open", args);
+}
+
+/** Terminal keystrokes (xterm onData strings, UTF-8 to the PTY). */
+export function attachStdin(attachId: string, data: string): Promise<void> {
+  return invoke<void>("attach_stdin", { attachId, data });
+}
+
+/** Propagate a terminal resize (TIOCSWINSZ in-guest). */
+export function attachResize(
+  attachId: string,
+  rows: number,
+  cols: number,
+): Promise<void> {
+  return invoke<void>("attach_resize", { attachId, rows, cols });
+}
+
+/** Hang up a terminal session (SIGHUP guest-side; no reattach in
+ * v1.0). Idempotent. */
+export function attachClose(attachId: string): Promise<void> {
+  return invoke<void>("attach_close", { attachId });
+}
+
+/** Commands reject with the Rust `AppError` shape. */
+export function isAppError(e: unknown): e is AppError {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    typeof (e as AppError).code === "string" &&
+    typeof (e as AppError).message === "string"
+  );
+}
+
+export function describeError(e: unknown): string {
+  if (isAppError(e)) {
+    return `${e.message} (${e.code})`;
+  }
+  return String(e);
+}

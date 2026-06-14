@@ -10,6 +10,7 @@
 //! [`NativeSandboxBackend`](crate::NativeSandboxBackend) (4.4 / 4.5)
 //! and [`WasmSandboxBackend`](crate::WasmSandboxBackend) (4.6).
 
+use crate::attach::{AttachCommand, AttachSession};
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::sandbox::Sandbox;
@@ -63,6 +64,23 @@ pub trait SandboxRegistry: Send + Sync {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError>;
+
+    /// Start an interactive PTY exec inside an existing native
+    /// sandbox (v1.0/8.1) — [`Self::exec_in`]'s attach sibling. Same
+    /// authority (`SandboxExec { sandbox_patterns }` covering the
+    /// sandbox; the mode-switched connection downstream adds none);
+    /// instead of awaiting a report, returns the live
+    /// [`AttachSession`] the caller pumps terminal I/O through.
+    /// Returns [`SandboxError::KindMismatch`] for WASM sandboxes.
+    ///
+    /// (Method added at v1.0/8.1 — the phase-8 PRD's daemon-side
+    /// delivery; the "shape final as of 4.1" note above predates it.)
+    async fn attach_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: AttachCommand,
+    ) -> Result<AttachSession, SandboxError>;
 
     /// Invoke a function on a WASM sandbox. Requires
     /// `WasmModuleExec { module_patterns }` covering the module the

@@ -115,6 +115,12 @@ impl LiveDaemon {
                 "PROXENOS_POOL_PROBE_INTERVAL",
                 probe_interval_secs.to_string(),
             )
+            // Isolate the daemon's socket: `default_socket_path` honors
+            // TMPDIR, and without this the test daemon binds the SAME
+            // per-uid path as any live dev daemon, steals it (AddrInUse ->
+            // unlink -> rebind), and deletes it on exit — observed live at
+            // v1.0/8.4. The discovery file keeps client wiring transparent.
+            .env("TMPDIR", state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -193,6 +199,8 @@ impl LiveDaemon {
             // would race those manual writes. The immediate first tick still
             // fires, but no backend is registered yet, so it is a no-op.
             .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
+            // Socket isolation — see spawn_with_probe_interval.
+            .env("TMPDIR", self.state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -1176,7 +1184,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
         .expect("the seeded recipe declares npm_config_prefix");
     let script = format!(
         "cat /workspace/marker.txt && \
-         echo rw-probe > /work/probe.txt && \
+         echo rw-probe > /harness/probe.txt && \
          test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
          test \"$npm_config_prefix\" = \"{npm_prefix}\"",
         base = seed.endpoint_config.base_url,
@@ -1522,9 +1530,9 @@ pub async fn drive_live_claude_code_api_flagship(
         &sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             180_000,
         ),
@@ -1929,9 +1937,9 @@ pub async fn drive_live_claude_code_broker_flagship(
         &sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             300_000,
         ),
@@ -2165,9 +2173,9 @@ pub async fn drive_live_claude_code_broker_hosted(
         &sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             180_000,
         ),
@@ -2214,6 +2222,387 @@ pub async fn drive_live_claude_code_broker_hosted(
     );
     eprintln!(
         "{test_name}: route.decided sandbox:{sandbox_id} → alias {HOSTED_ALIAS} → hosted pool ✓"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/8.1: PTY attach live drive (shared by attach_live_e2e{,_macos}.rs)
+// =============================================================================
+
+/// Open a SECOND daemon connection with its own session, returning
+/// `(conn, next_request_id)`. An attach consumes its connection (the
+/// tag-91 mode switch never returns to RPC mode), so the live drive
+/// keeps `LiveDaemon::conn` for management ops and attaches on these.
+pub async fn open_attach_session(socket_path: &Path) -> Result<(Connection, u64)> {
+    let mut conn = Connection::connect(socket_path)
+        .await
+        .context("connect attach session")?;
+    conn.send(&proto::ClientFrame {
+        request_id: 1,
+        body: Some(proto::client_frame::Body::OpenSession(
+            proto::OpenSessionRequest {
+                client_name: "pty-attach-live".into(),
+                client_version: env!("CARGO_PKG_VERSION").into(),
+                client_host: "test".into(),
+            },
+        )),
+    })
+    .await?;
+    let resp: proto::ServerFrame = conn
+        .recv()
+        .await?
+        .ok_or_else(|| anyhow!("eof on attach-session OpenSession"))?;
+    match resp.body {
+        Some(proto::server_frame::Body::OpenSession(_)) => Ok((conn, 2)),
+        other => Err(anyhow!("attach-session OpenSession: {other:?}")),
+    }
+}
+
+/// `IssueCapability` over an attach-session connection (capabilities
+/// are session-bound, so the attach session mints its own).
+pub async fn issue_capability_on(
+    conn: &mut Connection,
+    rid: &mut u64,
+    grant_payload: &[u8],
+    label: &str,
+) -> Result<String> {
+    let id = *rid;
+    *rid += 1;
+    conn.send(&proto::ClientFrame {
+        request_id: id,
+        body: Some(proto::client_frame::Body::IssueCapability(
+            proto::IssueCapabilityRequest {
+                grant_payload: grant_payload.to_vec(),
+                binding: "session".into(),
+                expires_at: String::new(),
+                label: label.into(),
+            },
+        )),
+    })
+    .await?;
+    let resp: proto::ServerFrame = conn
+        .recv()
+        .await?
+        .ok_or_else(|| anyhow!("eof on IssueCapability"))?;
+    match resp.body {
+        Some(proto::server_frame::Body::IssueCapability(r)) => Ok(r.capability_id),
+        other => Err(anyhow!("IssueCapability: {other:?}")),
+    }
+}
+
+/// Send the tag-91 attach and retry through the control channel's
+/// startup window: post-create, `not_found` means "channel not ready
+/// yet", never "gone" (the recipe setup-exec precedent). Each refusal
+/// deliberately leaves the connection in RPC mode — the retry itself
+/// live-proves that property. Returns once the OK mode-switches the
+/// connection.
+pub async fn attach_until_ready(
+    conn: &mut Connection,
+    rid: &mut u64,
+    sandbox_id: &str,
+    exec_capability_id: &str,
+    argv: &[&str],
+    rows: u32,
+    cols: u32,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let id = *rid;
+        *rid += 1;
+        conn.send(&proto::ClientFrame {
+            request_id: id,
+            body: Some(proto::client_frame::Body::SandboxAttach(
+                proto::SandboxAttachRequest {
+                    sandbox_id: sandbox_id.into(),
+                    exec_capability_id: exec_capability_id.into(),
+                    argv: argv.iter().map(|s| s.to_string()).collect(),
+                    env: vec![],
+                    working_dir: String::new(),
+                    rows,
+                    cols,
+                    term: "xterm".into(),
+                },
+            )),
+        })
+        .await?;
+        let resp: proto::ServerFrame = conn
+            .recv()
+            .await?
+            .ok_or_else(|| anyhow!("eof on SandboxAttach"))?;
+        match resp.body {
+            Some(proto::server_frame::Body::SandboxAttach(_)) => return Ok(()),
+            Some(proto::server_frame::Body::Error(e))
+                if e.code == "not_found" && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            other => return Err(anyhow!("SandboxAttach: {other:?}")),
+        }
+    }
+}
+
+/// Post-switch: write terminal input.
+pub async fn attach_stdin(conn: &mut Connection, bytes: &[u8]) -> Result<()> {
+    conn.send(&proto::AttachClientFrame {
+        body: Some(proto::attach_client_frame::Body::StdinChunk(bytes.to_vec())),
+    })
+    .await
+    .context("attach stdin")
+}
+
+/// Post-switch: propagate a resize.
+pub async fn attach_resize(conn: &mut Connection, rows: u32, cols: u32) -> Result<()> {
+    conn.send(&proto::AttachClientFrame {
+        body: Some(proto::attach_client_frame::Body::Resize(
+            proto::AttachResize { rows, cols },
+        )),
+    })
+    .await
+    .context("attach resize")
+}
+
+/// Accumulate PTY output until `needle` appears; an exit frame or the
+/// deadline first is an error (the accumulated transcript rides the
+/// message for diagnosis).
+pub async fn attach_read_until(
+    conn: &mut Connection,
+    needle: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let deadline = Instant::now() + timeout;
+    let mut acc: Vec<u8> = Vec::new();
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| {
+                anyhow!(
+                    "timed out waiting for {needle:?}; transcript: {:?}",
+                    String::from_utf8_lossy(&acc)
+                )
+            })?;
+        let frame = tokio::time::timeout(remaining, conn.recv::<proto::AttachServerFrame>())
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "timed out waiting for {needle:?}; transcript: {:?}",
+                    String::from_utf8_lossy(&acc)
+                )
+            })??
+            .ok_or_else(|| anyhow!("connection closed waiting for {needle:?}"))?;
+        match frame.body {
+            Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                acc.extend_from_slice(&chunk);
+                let text = String::from_utf8_lossy(&acc);
+                if text.contains(needle) {
+                    return Ok(text.into_owned());
+                }
+            }
+            Some(proto::attach_server_frame::Body::Exit(e)) => {
+                return Err(anyhow!(
+                    "exit before {needle:?}: {e:?}; transcript: {:?}",
+                    String::from_utf8_lossy(&acc)
+                ));
+            }
+            None => {}
+        }
+    }
+}
+
+/// Drain output until the exit frame arrives; returns it.
+pub async fn attach_read_exit(
+    conn: &mut Connection,
+    timeout: Duration,
+) -> Result<proto::AttachExit> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| anyhow!("timed out waiting for the exit frame"))?;
+        let frame = tokio::time::timeout(remaining, conn.recv::<proto::AttachServerFrame>())
+            .await
+            .map_err(|_| anyhow!("timed out waiting for the exit frame"))??
+            .ok_or_else(|| anyhow!("connection closed before the exit frame"))?;
+        if let Some(proto::attach_server_frame::Body::Exit(e)) = frame.body {
+            return Ok(e);
+        }
+    }
+}
+
+/// The 8.1 live drive (acceptance #1): a real interactive PTY session
+/// against a real guest on whichever backend the wrapper names —
+/// attach a shell, prove the echo round trip, the initial winsize, a
+/// live resize, the 0x03 interrupt (the byte IS the interface; the
+/// guest line discipline raises SIGINT), in-guest exit-code
+/// propagation, and SIGHUP-on-client-disconnect; then the audit story
+/// (exec_started{tty=true} ×2, the exit_code=7 and signal=1 outcomes,
+/// chain verify).
+pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Result<()> {
+    let mut d = LiveDaemon::spawn().await?;
+    // (open_owner_lifecycle opens the session itself.)
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+
+    // Long-ish sandbox wall clock: the interactive script runs well
+    // under it, but a slow image boot must not eat the budget.
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 180_000;
+    let Some((sandbox_id, _exec_cap)) = create_live(
+        &mut d,
+        &lifecycle_cap,
+        vec![daemon_socket_mount()],
+        vec![],
+        limits,
+        "pty-attach",
+    )
+    .await?
+    else {
+        eprintln!("skipping {test_name}: sandbox create unavailable on this host");
+        return Ok(());
+    };
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected backend {expected_kind}, got {}",
+        summary.kind
+    );
+
+    // The attach rides its own connection + session (the mode switch
+    // consumes it); capabilities are session-bound, so it mints its
+    // own SandboxExec for the sandbox's name.
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    };
+
+    let (mut aconn, mut arid) = open_attach_session(&socket_path).await?;
+    let acap =
+        issue_capability_on(&mut aconn, &mut arid, &encode_grant(&exec_grant), "pty").await?;
+    attach_until_ready(
+        &mut aconn,
+        &mut arid,
+        &sandbox_id,
+        &acap,
+        &["/bin/sh"],
+        24,
+        80,
+    )
+    .await?;
+    eprintln!("{test_name}: attached /bin/sh; driving the interactive script");
+
+    // 1. Echo round trip. The $(...) keeps the assertable marker out
+    //    of the line-discipline's echo of our INPUT, so a match can
+    //    only come from the shell's output.
+    let marker = format!("pty-roundtrip-{}", Uuid::new_v4().simple());
+    let (head, tail) = marker.split_at(8);
+    attach_stdin(
+        &mut aconn,
+        format!("echo {head}$(echo {tail})\n").as_bytes(),
+    )
+    .await?;
+    attach_read_until(&mut aconn, &marker, Duration::from_secs(30)).await?;
+
+    // 2. The create-time winsize reached the PTY.
+    attach_stdin(&mut aconn, b"stty size\n").await?;
+    attach_read_until(&mut aconn, "24 80", Duration::from_secs(15)).await?;
+
+    // 3. A live resize lands as TIOCSWINSZ in-guest.
+    attach_resize(&mut aconn, 40, 100).await?;
+    attach_stdin(&mut aconn, b"stty size\n").await?;
+    attach_read_until(&mut aconn, "40 100", Duration::from_secs(15)).await?;
+
+    // 4. Ctrl-C is byte 0x03: it interrupts the foreground sleep and
+    //    the shell answers the next command — no signal plumbing.
+    attach_stdin(&mut aconn, b"sleep 300\n").await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    attach_stdin(&mut aconn, &[0x03]).await?;
+    let marker2 = format!("after-int-{}", Uuid::new_v4().simple());
+    let (h2, t2) = marker2.split_at(8);
+    attach_stdin(&mut aconn, format!("echo {h2}$(echo {t2})\n").as_bytes()).await?;
+    attach_read_until(&mut aconn, &marker2, Duration::from_secs(30)).await?;
+
+    // 5. The in-guest exit code rides the final frame; the daemon
+    //    closes the connection after it.
+    attach_stdin(&mut aconn, b"exit 7\n").await?;
+    let exit = attach_read_exit(&mut aconn, Duration::from_secs(30)).await?;
+    anyhow::ensure!(
+        (exit.exit_code, exit.signal) == (7, 0),
+        "unexpected exit: {exit:?}"
+    );
+    let eof: Option<proto::AttachServerFrame> = aconn.recv().await?;
+    anyhow::ensure!(eof.is_none(), "connection must close after the exit frame");
+    drop(aconn);
+    eprintln!("{test_name}: echo + winsize + resize + 0x03 + exit-code propagation OK");
+
+    // 6. Client-disconnect: attach `sleep 60` directly, vanish, and
+    //    let PtyClose -> master close -> SIGHUP kill it (the PTY-native
+    //    hangup; reattach is deferred in v1.0).
+    let (mut bconn, mut brid) = open_attach_session(&socket_path).await?;
+    let bcap =
+        issue_capability_on(&mut bconn, &mut brid, &encode_grant(&exec_grant), "pty-hup").await?;
+    attach_until_ready(
+        &mut bconn,
+        &mut brid,
+        &sandbox_id,
+        &bcap,
+        &["sleep", "60"],
+        24,
+        80,
+    )
+    .await?;
+    drop(bconn);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await?;
+
+    // 7. The audit story.
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let started = audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.exec_started".into()),
+            ..Default::default()
+        })
+        .await?;
+    let tty_started = started
+        .iter()
+        .filter_map(|e| audit_proto::SandboxExecStartedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.tty)
+        .count();
+    anyhow::ensure!(
+        tty_started == 2,
+        "expected 2 tty exec_started entries, got {tty_started}"
+    );
+    let failed = audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.exec_failed".into()),
+            ..Default::default()
+        })
+        .await?;
+    let details: Vec<String> = failed
+        .iter()
+        .filter_map(|e| audit_proto::SandboxExecFailedPayload::decode(&e.payload[..]).ok())
+        .map(|p| p.detail)
+        .collect();
+    anyhow::ensure!(
+        details.iter().any(|x| x == "exit_code=7"),
+        "missing the exit_code=7 outcome; got {details:?}"
+    );
+    anyhow::ensure!(
+        details.iter().any(|x| x == "signal=1"),
+        "missing the signal=1 (SIGHUP-on-disconnect) outcome; got {details:?}"
+    );
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    eprintln!(
+        "{test_name}: PASS — interactive PTY live on {expected_kind} \
+         (echo, winsize, resize, 0x03, exit 7, SIGHUP-on-disconnect, audit + chain)"
     );
     Ok(())
 }

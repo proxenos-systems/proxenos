@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Daemon-connection Tauri commands (macOS-gated with the rest of the
+//! runtime half).
+//!
+//! The app is an ordinary IPC client of `proxd`: socket discovery via
+//! the state-dir `socket-path` file (the test-client's exact
+//! convention), one long-lived session per connection, every
+//! consequential operation gated daemon-side by the session's
+//! capabilities. Nothing here adds authority — a failure to connect
+//! is a pane state, not an app error.
+
+use crate::types::{AppError, DaemonStatus, SessionCapability};
+use proxenos_ipc::Connection;
+use proxenos_proto::ipc as proto;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use tokio::sync::Mutex;
+
+/// One open daemon session and the identity facts the status pane
+/// shows. Owned by [`DaemonState`]; dropped on disconnect (the daemon
+/// expires the session with the connection).
+pub(crate) struct DaemonSession {
+    conn: Connection,
+    /// Monotonic per-connection request id (the frame protocol's
+    /// correlation field).
+    next_request_id: u64,
+    session_id: String,
+    user_handle: String,
+    capabilities_issued: u32,
+    socket_path: PathBuf,
+    daemon_version: String,
+    /// Discovered session capability ids by grant kind (the
+    /// test-client's per-call discovery, cached for the session's
+    /// lifetime — session-bound caps live exactly as long as we do).
+    cap_cache: HashMap<String, String>,
+}
+
+/// Tauri-managed state: the (at most one) open daemon session.
+#[derive(Default)]
+pub struct DaemonState {
+    pub(crate) session: Mutex<Option<DaemonSession>>,
+}
+
+impl DaemonSession {
+    /// The discovered daemon socket (the attach module opens its own
+    /// connections to the same daemon).
+    pub(crate) fn socket_path(&self) -> &std::path::Path {
+        &self.socket_path
+    }
+
+    fn status(&self) -> DaemonStatus {
+        DaemonStatus {
+            connected: true,
+            daemon_version: Some(self.daemon_version.clone()),
+            session_id: Some(self.session_id.clone()),
+            user_handle: Some(self.user_handle.clone()),
+            capabilities_issued: Some(self.capabilities_issued),
+            socket_path: Some(self.socket_path.display().to_string()),
+        }
+    }
+
+    pub(crate) async fn round_trip(
+        &mut self,
+        body: proto::client_frame::Body,
+    ) -> Result<proto::server_frame::Body, AppError> {
+        self.next_request_id += 1;
+        let frame = proto::ClientFrame {
+            request_id: self.next_request_id,
+            body: Some(body),
+        };
+        self.conn
+            .send(&frame)
+            .await
+            .map_err(|e| AppError::local("io", format!("send to daemon: {e}")))?;
+        let resp: proto::ServerFrame = self
+            .conn
+            .recv()
+            .await
+            .map_err(|e| AppError::local("io", format!("recv from daemon: {e}")))?
+            .ok_or_else(|| AppError::local("io", "daemon closed the connection"))?;
+        match resp.body {
+            Some(proto::server_frame::Body::Error(e)) => Err(AppError {
+                code: e.code,
+                message: e.message,
+            }),
+            Some(body) => Ok(body),
+            None => Err(AppError::local("io", "empty server frame")),
+        }
+    }
+
+    /// The session's capability id for `grant_kind`, discovered via
+    /// `ListCapabilities` and cached. The daemon re-validates on every
+    /// use, so a stale cache entry (revoked mid-session) surfaces as
+    /// the operation's own wire error, never silent authority.
+    pub(crate) async fn session_cap(&mut self, grant_kind: &str) -> Result<String, AppError> {
+        if let Some(id) = self.cap_cache.get(grant_kind) {
+            return Ok(id.clone());
+        }
+        let resp = self
+            .round_trip(proto::client_frame::Body::ListCapabilities(
+                proto::ListCapabilitiesRequest {
+                    scope: "session".into(),
+                },
+            ))
+            .await?;
+        let proto::server_frame::Body::ListCapabilities(resp) = resp else {
+            return Err(AppError::local(
+                "io",
+                "unexpected response to ListCapabilities",
+            ));
+        };
+        let id = resp
+            .capabilities
+            .into_iter()
+            .find(|c| c.grant_kind == grant_kind && !c.revoked)
+            .map(|c| c.id)
+            .ok_or_else(|| {
+                AppError::local(
+                    "missing_capability",
+                    format!("session holds no {grant_kind} capability"),
+                )
+            })?;
+        self.cap_cache.insert(grant_kind.to_string(), id.clone());
+        Ok(id)
+    }
+}
+
+/// Resolve the daemon socket: explicit state dir if given, else the
+/// canonical per-OS default, then the `socket-path` discovery file —
+/// byte-for-byte the test-client's convention.
+fn resolve_socket_path(state_dir: Option<String>) -> Result<PathBuf, AppError> {
+    let state_dir = match state_dir {
+        Some(p) => PathBuf::from(p),
+        None => proxenos_store::default_state_dir()
+            .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?,
+    };
+    let discovery = state_dir.join("socket-path");
+    let raw = std::fs::read_to_string(&discovery).map_err(|e| {
+        AppError::local(
+            "io",
+            format!(
+                "read discovery file {} (is the daemon running?): {e}",
+                discovery.display()
+            ),
+        )
+    })?;
+    Ok(PathBuf::from(raw.trim()))
+}
+
+/// Connect to the daemon, open a session, and report the resulting
+/// status. Idempotent-by-replacement: an already-open session is
+/// closed first.
+#[tauri::command]
+pub async fn daemon_connect(
+    state: tauri::State<'_, DaemonState>,
+    state_dir: Option<String>,
+) -> Result<DaemonStatus, AppError> {
+    let mut slot = state.session.lock().await;
+    if let Some(mut old) = slot.take() {
+        let _ = old
+            .round_trip(proto::client_frame::Body::CloseSession(
+                proto::CloseSessionRequest {},
+            ))
+            .await;
+    }
+
+    let socket_path = resolve_socket_path(state_dir)?;
+    let conn = Connection::connect(&socket_path).await.map_err(|e| {
+        AppError::local(
+            "io",
+            format!("connect to daemon at {}: {e}", socket_path.display()),
+        )
+    })?;
+
+    let mut session = DaemonSession {
+        conn,
+        next_request_id: 0,
+        session_id: String::new(),
+        user_handle: String::new(),
+        capabilities_issued: 0,
+        socket_path,
+        daemon_version: String::new(),
+        cap_cache: HashMap::new(),
+    };
+
+    let open = session
+        .round_trip(proto::client_frame::Body::OpenSession(
+            proto::OpenSessionRequest {
+                client_name: "proxenos-app".into(),
+                client_version: env!("CARGO_PKG_VERSION").into(),
+                client_host: String::new(),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::OpenSession(open) = open else {
+        return Err(AppError::local("io", "unexpected response to OpenSession"));
+    };
+    session.session_id = open.session_id;
+    session.user_handle = open.user_handle;
+    session.capabilities_issued = open.capabilities_issued;
+
+    let ping = session
+        .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+        .await?;
+    let proto::server_frame::Body::Ping(ping) = ping else {
+        return Err(AppError::local("io", "unexpected response to Ping"));
+    };
+    session.daemon_version = ping.daemon_version;
+
+    let status = session.status();
+    *slot = Some(session);
+    Ok(status)
+}
+
+/// Report the current connection state. Pings an open session so a
+/// dead daemon reads as disconnected rather than stale-connected.
+#[tauri::command]
+pub async fn daemon_status(state: tauri::State<'_, DaemonState>) -> Result<DaemonStatus, AppError> {
+    let mut slot = state.session.lock().await;
+    let Some(session) = slot.as_mut() else {
+        return Ok(DaemonStatus::disconnected());
+    };
+    match session
+        .round_trip(proto::client_frame::Body::Ping(proto::PingRequest {}))
+        .await
+    {
+        Ok(_) => Ok(session.status()),
+        Err(_) => {
+            // The daemon went away under us: drop the dead session and
+            // report the truth.
+            *slot = None;
+            Ok(DaemonStatus::disconnected())
+        }
+    }
+}
+
+/// List the session's capabilities (scope `"session"`) — the
+/// capability-discovery surface: what THIS session holds, straight
+/// from the daemon's `ListCapabilities`.
+#[tauri::command]
+pub async fn daemon_capabilities(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<Vec<SessionCapability>, AppError> {
+    let mut slot = state.session.lock().await;
+    let Some(session) = slot.as_mut() else {
+        return Err(AppError::local("disconnected", "not connected to a daemon"));
+    };
+    let resp = session
+        .round_trip(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".into(),
+            },
+        ))
+        .await?;
+    let proto::server_frame::Body::ListCapabilities(resp) = resp else {
+        return Err(AppError::local(
+            "io",
+            "unexpected response to ListCapabilities",
+        ));
+    };
+    Ok(resp
+        .capabilities
+        .into_iter()
+        .map(|c| SessionCapability {
+            id: c.id,
+            grant_kind: c.grant_kind,
+            binding: c.binding,
+            label: c.label,
+            issued_at: c.issued_at,
+            expires_at: c.expires_at,
+            revoked: c.revoked,
+        })
+        .collect())
+}
+
+/// Close the session (if any) and report the disconnected status.
+#[tauri::command]
+pub async fn daemon_disconnect(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<DaemonStatus, AppError> {
+    let mut slot = state.session.lock().await;
+    if let Some(mut session) = slot.take() {
+        let _ = session
+            .round_trip(proto::client_frame::Body::CloseSession(
+                proto::CloseSessionRequest {},
+            ))
+            .await;
+    }
+    Ok(DaemonStatus::disconnected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_discovery_file_is_an_io_error_naming_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = resolve_socket_path(Some(dir.path().display().to_string())).unwrap_err();
+        assert_eq!(err.code, "io");
+        assert!(err.message.contains("socket-path"));
+        assert!(err.message.contains("is the daemon running?"));
+    }
+
+    #[test]
+    fn discovery_file_contents_are_trimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("socket-path"), "/tmp/proxd.sock\n").unwrap();
+        let path = resolve_socket_path(Some(dir.path().display().to_string())).unwrap();
+        assert_eq!(path, PathBuf::from("/tmp/proxd.sock"));
+    }
+}

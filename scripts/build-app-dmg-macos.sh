@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Build the Proxenos control-plane app into a macOS DMG (v1.0/8.6).
+#
+# Bundles the daemon (`proxd`) inside the .app as a Tauri externalBin
+# sidecar (Contents/MacOS/proxd) and signs the bundle INSIDE-OUT, which
+# is the milestone's known papercut: `codesign --deep` does NOT propagate
+# a nested binary's entitlements, so `proxd` — which needs
+# `com.apple.security.virtualization` for AVF — must be signed on its own
+# first, then the app re-sealed over it.
+#
+# Signing identity is `SIGN_IDENTITY` (default `-`, ad-hoc). The ad-hoc
+# build proves the bundle structure + helper plumbing locally; a real
+# Developer ID identity + notarization is the founder-in-the-loop step
+# (recommendation A / the release CI). The launchd helper that registers
+# this `proxd` is wired in milestone 8.6 commit 2b.
+#
+# Usage:
+#   scripts/build-app-dmg-macos.sh                       # ad-hoc DMG
+#   SIGN_IDENTITY="Developer ID Application: … (TEAMID)" \
+#     scripts/build-app-dmg-macos.sh                     # real-signed app
+#
+# Output: target/dmg/Proxenos.dmg (override dir with OUT_DIR=…).
+
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Darwin" ]]; then
+    echo "build-app-dmg-macos.sh: skipping (not on macOS)" >&2
+    exit 0
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+OUT_DIR="${OUT_DIR:-${REPO_ROOT}/target/dmg}"
+ENTITLEMENTS="${REPO_ROOT}/crates/proxenos-daemon/proxd.entitlements"
+TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
+
+NOTARIZE="${NOTARIZE:-0}"
+mkdir -p "${OUT_DIR}"
+
+echo "build-app-dmg-macos.sh: identity=${SIGN_IDENTITY} triple=${TRIPLE} notarize=${NOTARIZE}"
+
+# Notarization (NOTARIZE=1) needs a real Developer ID identity + App Store
+# Connect credentials — either a stored notarytool keychain profile
+# (NOTARY_PROFILE, preferred: no secret on the command line, the
+# founder/local path) or the APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID triple
+# (the release-CI path, fed from secrets). The ad-hoc default path
+# (NOTARIZE unset) is untouched by the notarize_* helpers (they no-op).
+NOTARY_PROFILE="${NOTARY_PROFILE:-}"
+NOTARY_AUTH=()
+if [[ "${NOTARIZE}" == "1" ]]; then
+    if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+        echo "build-app-dmg-macos.sh: NOTARIZE=1 needs a real Developer ID SIGN_IDENTITY (not ad-hoc)" >&2
+        exit 1
+    fi
+    if [[ -n "${NOTARY_PROFILE}" ]]; then
+        NOTARY_AUTH=(--keychain-profile "${NOTARY_PROFILE}")
+    else
+        : "${APPLE_ID:?NOTARIZE=1 requires NOTARY_PROFILE or APPLE_ID}"
+        : "${APPLE_PASSWORD:?NOTARIZE=1 requires NOTARY_PROFILE or APPLE_PASSWORD (app-specific)}"
+        : "${APPLE_TEAM_ID:?NOTARIZE=1 requires NOTARY_PROFILE or APPLE_TEAM_ID}"
+        NOTARY_AUTH=(--apple-id "${APPLE_ID}" --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}")
+    fi
+fi
+
+# Notarize + staple the .app (submitted as a zip) / the .dmg. Both no-op
+# unless NOTARIZE=1. Stapling makes Gatekeeper accept the artifact
+# offline on a clean machine (acceptance #7).
+notarize_app() {
+    [[ "${NOTARIZE}" == "1" ]] || return 0
+    echo "==> notarizing the app"
+    local zip="${OUT_DIR}/Proxenos.app.zip"
+    /usr/bin/ditto -c -k --keepParent "${APP}" "${zip}"
+    xcrun notarytool submit "${zip}" "${NOTARY_AUTH[@]}" --wait
+    xcrun stapler staple "${APP}"
+    rm -f "${zip}"
+}
+notarize_dmg() {
+    [[ "${NOTARIZE}" == "1" ]] || return 0
+    echo "==> notarizing the DMG"
+    xcrun notarytool submit "${DMG}" "${NOTARY_AUTH[@]}" --wait
+    xcrun stapler staple "${DMG}"
+}
+
+# 1. Build proxd (release). On this host build.rs embeds the real macOS
+#    guest image; for a true release DMG ensure the image is current
+#    (see assets/macos-guest/build.sh — a devbox concern).
+echo "==> building proxd (release)"
+cargo build --release -p proxenos-daemon
+
+# 2. Stage proxd as the Tauri externalBin sidecar (triple-suffixed).
+echo "==> staging proxd sidecar"
+mkdir -p "${REPO_ROOT}/app/src-tauri/binaries"
+cp "${REPO_ROOT}/target/release/proxd" \
+   "${REPO_ROOT}/app/src-tauri/binaries/proxd-${TRIPLE}"
+
+# 3. Build the .app (unsigned — Tauri has no signingIdentity configured;
+#    we sign manually below). `tauri build` runs beforeBuildCommand
+#    (bun run build → vite) itself. externalBin is injected HERE via
+#    --config rather than the committed tauri.conf.json: tauri-build
+#    validates externalBin existence at *compile* time, so keeping it out
+#    of the committed config lets `cargo build`/CI compile proxenos-app
+#    without the (gitignored, build-only) sidecar present.
+#    UPDATER_ENDPOINT, if set, overrides the committed GitHub Releases
+#    updater endpoint at build time — for building a test artifact that
+#    checks a LOCAL manifest (the acceptance-#7 dry-run). Unset = the
+#    committed production endpoint.
+echo "==> building the .app bundle"
+TAURI_CFG='{"bundle":{"externalBin":["binaries/proxd"]}'
+if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
+    echo "    updater endpoint override: ${UPDATER_ENDPOINT}"
+    # dangerousInsecureTransportProtocol allows a non-https (local) endpoint
+    # — release builds otherwise hard-error on http. Test-only: the
+    # committed config has neither the override nor this flag.
+    TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+TAURI_CFG="${TAURI_CFG}}"
+( cd "${REPO_ROOT}/app" && bun install \
+    && bun tauri build --bundles app --config "${TAURI_CFG}" )
+
+APP="$(find "${REPO_ROOT}/target" -type d -name 'Proxenos.app' -path '*bundle/macos*' 2>/dev/null | head -1)"
+if [[ -z "${APP}" || ! -d "${APP}" ]]; then
+    echo "build-app-dmg-macos.sh: could not locate Proxenos.app under target/" >&2
+    exit 1
+fi
+echo "==> bundled app: ${APP}"
+
+# 4. Inside-out signing: nested proxd (with its entitlements) FIRST, then
+#    re-seal the app wrapper over it (no --deep — that would re-sign proxd
+#    WITHOUT the entitlements, the exact bug we are avoiding).
+echo "==> signing proxd (virtualization entitlement)"
+codesign --force --options runtime --entitlements "${ENTITLEMENTS}" \
+         -s "${SIGN_IDENTITY}" "${APP}/Contents/MacOS/proxd"
+echo "==> re-sealing the app bundle"
+codesign --force --options runtime -s "${SIGN_IDENTITY}" "${APP}"
+echo "==> verifying the bundle seal"
+codesign --verify --deep --strict --verbose=2 "${APP}"
+codesign -d --entitlements - "${APP}/Contents/MacOS/proxd" 2>&1 \
+    | grep -F com.apple.security.virtualization >/dev/null \
+    && echo "    proxd carries com.apple.security.virtualization"
+
+# 4b. Notarize + staple the app BEFORE wrapping it in the DMG, so the
+#     ticket travels inside the image (no-op unless NOTARIZE=1).
+notarize_app
+
+# 5. DMG via hdiutil: a staging dir holding the app + an /Applications
+#    symlink (the conventional drag-to-install layout).
+echo "==> building DMG"
+STAGING="$(mktemp -d)"
+trap 'rm -rf "${STAGING}"' EXIT
+cp -R "${APP}" "${STAGING}/"
+ln -s /Applications "${STAGING}/Applications"
+mkdir -p "${OUT_DIR}"
+DMG="${OUT_DIR}/Proxenos.dmg"
+rm -f "${DMG}"
+hdiutil create -volname Proxenos -srcfolder "${STAGING}" -ov -format UDZO "${DMG}"
+codesign --force -s "${SIGN_IDENTITY}" "${DMG}"
+
+# 6. Notarize + staple the DMG itself (no-op unless NOTARIZE=1).
+notarize_dmg
+
+echo "build-app-dmg-macos.sh: done -> ${DMG}"

@@ -221,6 +221,10 @@ pub struct ModelFacts {
     pub mtp_capable: bool,
     /// Model family (e.g. `llama-3.3`, `gpt-oss`). `None` = unknown.
     pub family: Option<String>,
+    /// On-device weight size in bytes (the memory a load consumes —
+    /// measured when the backend reports it, else its estimate).
+    /// `None` = unknown. Feeds the memory view (v1.0/8.4).
+    pub size_bytes: Option<u64>,
 }
 
 impl ModelFacts {
@@ -243,6 +247,7 @@ impl ModelFacts {
             "quantization Some(\"\"); use None",
         )?;
         reject_blank(self.family.as_deref(), "family Some(\"\"); use None")?;
+        reject_zero(self.size_bytes == Some(0), "size_bytes Some(0); use None")?;
         Ok(())
     }
 }
@@ -656,6 +661,7 @@ mod tests {
                 quantization: Some("mxfp4".to_string()),
                 mtp_capable: false,
                 family: Some("gpt-oss".to_string()),
+                size_bytes: None,
             },
             acceleration: Acceleration {
                 mtp_active: false,

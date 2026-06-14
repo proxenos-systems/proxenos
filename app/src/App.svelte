@@ -1,0 +1,176 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Dustin Douglas
+
+     The control-plane shell: sidebar nav + pane area. Panes live in
+     src/lib/panes/ and share the daemon-connection state module
+     (src/lib/daemon.svelte.ts); stubs land with their phase-8
+     milestones. -->
+<script lang="ts">
+  import Symbolon from "./lib/Symbolon.svelte";
+  import { initAttachEvents } from "./lib/attach.svelte";
+  import { daemon, refresh } from "./lib/daemon.svelte";
+  import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
+  import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
+  import OnboardingPane from "./lib/panes/OnboardingPane.svelte";
+  import PoolsPane from "./lib/panes/PoolsPane.svelte";
+  import RecipesPane from "./lib/panes/RecipesPane.svelte";
+  import RoutingPane from "./lib/panes/RoutingPane.svelte";
+  import SettingsPane from "./lib/panes/SettingsPane.svelte";
+  import StatusPane from "./lib/panes/StatusPane.svelte";
+  import TerminalPane from "./lib/panes/TerminalPane.svelte";
+  import { PANES, ui } from "./lib/ui.svelte";
+
+  // First paint reflects reality, not an assumed "disconnected".
+  $effect(() => {
+    void refresh();
+    void initJobEvents();
+    void initAttachEvents();
+  });
+
+  // Jobs are session-scoped daemon-side: when the session ends, every
+  // job died with it — mirror that here. (Terminal sessions ride their
+  // own connections; their pumps report their own deaths.)
+  $effect(() => {
+    if (!daemon.status.connected) clearJobs();
+  });
+</script>
+
+<div class="shell">
+  <aside class="sidebar">
+    <div class="masthead">
+      <span class="mark"><Symbolon size={26} /></span>
+      <span class="title">Proxenos</span>
+    </div>
+    <nav>
+      {#each PANES as pane (pane)}
+        <button
+          class="nav-item"
+          class:active={ui.active === pane}
+          onclick={() => (ui.active = pane)}
+        >
+          {pane}
+        </button>
+      {/each}
+    </nav>
+    <div class="conn-dot" class:up={daemon.status.connected}>
+      {daemon.status.connected ? "connected" : "disconnected"}
+    </div>
+  </aside>
+
+  <main class="pane">
+    {#if ui.active === "Setup"}
+      <OnboardingPane />
+    {:else if ui.active === "Status"}
+      <StatusPane />
+    {:else if ui.active === "Sandbox Recipes"}
+      <RecipesPane />
+    {:else if ui.active === "Pools"}
+      <PoolsPane />
+    {:else if ui.active === "Routing"}
+      <RoutingPane />
+    {:else if ui.active === "Credentials"}
+      <CredentialsPane />
+    {:else if ui.active === "Settings"}
+      <SettingsPane />
+    {/if}
+    <!-- Always mounted, hidden when inactive: terminal sessions are
+         app-level and a pane switch must never tear down (= hang up)
+         a live PTY. -->
+    <div class="terminal-keepalive" class:hidden={ui.active !== "Terminal"}>
+      <TerminalPane />
+    </div>
+  </main>
+</div>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: 200px 1fr;
+    height: 100vh;
+  }
+
+  .sidebar {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-sidebar);
+    border-right: 1px solid var(--border);
+    padding: 14px 10px;
+    gap: 14px;
+  }
+
+  .masthead {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 2px 8px;
+    color: var(--brand);
+  }
+
+  .mark {
+    display: flex;
+  }
+
+  .title {
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: 0.2px;
+    color: var(--fg);
+  }
+
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .nav-item {
+    text-align: left;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--fg-muted);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .nav-item:hover {
+    background: rgba(0, 123, 167, 0.08);
+  }
+
+  .nav-item.active {
+    background: rgba(0, 123, 167, 0.12);
+    color: var(--brand);
+    font-weight: 600;
+  }
+
+  .conn-dot {
+    margin-top: auto;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .conn-dot::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 7px;
+    background: var(--fg-muted);
+  }
+
+  .conn-dot.up::before {
+    background: var(--ok);
+  }
+
+  .pane {
+    padding: 26px 32px;
+    overflow-y: auto;
+  }
+
+  .terminal-keepalive.hidden {
+    display: none;
+  }
+</style>

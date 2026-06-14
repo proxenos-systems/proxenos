@@ -148,6 +148,7 @@ fn discovered(model: &str, residency: Residency) -> DiscoveredPool {
             quantization: None,
             mtp_capable: false,
             family: Some("test".to_string()),
+            size_bytes: None,
         },
         acceleration: Acceleration {
             mtp_active: false,

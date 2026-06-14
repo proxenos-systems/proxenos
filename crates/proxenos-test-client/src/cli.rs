@@ -69,6 +69,12 @@ pub enum Command {
     /// Harness-recipe operations (register / remove / list / get / policy / launch).
     #[command(subcommand)]
     Recipe(RecipeCommand),
+    /// Async-job operations (status / list) — v1.0/8.2. Jobs are
+    /// session-scoped: only useful within one process's session (the
+    /// in-process --async + poll pattern, or the app's long-lived
+    /// connection).
+    #[command(subcommand)]
+    Job(JobCommand),
     /// Dry-run the routing engine for a target (alias name or model id): render
     /// the resolved target, the scoring preset, and the ranked candidate chain
     /// with per-candidate explanations — or the near-miss / unresolved report.
@@ -284,6 +290,26 @@ pub enum SandboxCommand {
         #[arg(long, default_value_t = 30_000)]
         wall_time_ms: u64,
     },
+    /// Attach an interactive PTY exec to a sandbox (v1.0/8.1). The
+    /// local terminal goes raw and the connection mode-switches into
+    /// the PTY relay after the daemon's OK; Ctrl-C is byte 0x03 to
+    /// the guest, and the session ends when the command exits (e.g.
+    /// `exit` in a shell).
+    Attach {
+        sandbox_id: String,
+        /// CapabilityId of the `SandboxExec` cap covering the sandbox.
+        #[arg(long)]
+        exec_cap: String,
+        /// argv; pass repeatedly. The first entry is the program.
+        #[arg(long = "arg", required = true)]
+        argv: Vec<String>,
+        /// Extra literal env (KEY=VALUE); pass repeatedly.
+        #[arg(long = "env")]
+        env: Vec<String>,
+        /// Working directory inside the sandbox.
+        #[arg(long, default_value = "")]
+        cwd: String,
+    },
     /// Send a signal to a sandbox.
     Signal {
         sandbox_id: String,
@@ -431,10 +457,25 @@ pub enum PoolCommand {
     /// which on a demand-paged backend (oMLX) EVICTS whatever is currently
     /// resident. It is the only writer of `effective_throughput`. Hosted pools
     /// are not supported (their throughput is never measured).
-    Calibrate { pool_id: String },
+    Calibrate {
+        pool_id: String,
+        /// Submit as an async job (tag 93, v1.0/8.2); see `recipe launch
+        /// --async` for the session-scoping caveat.
+        #[arg(long = "async")]
+        submit_async: bool,
+    },
     /// Model-class override operations (get / set / clear).
     #[command(subcommand)]
     Class(PoolClassCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum JobCommand {
+    /// Print one job's status (state, timestamps, decoded result or
+    /// the wire error).
+    Status { job_id: String },
+    /// List the calling session's jobs, submission order.
+    List,
 }
 
 #[derive(Debug, Subcommand)]
@@ -508,6 +549,13 @@ pub enum RecipeCommand {
         /// Host path bound at the recipe's `work` mount role, if it has one.
         #[arg(long)]
         work: Option<String>,
+        /// Submit as an async job (tag 92, v1.0/8.2): print the job id
+        /// immediately and poll with `job status <id>` — note jobs are
+        /// session-scoped, so the poll must reuse THIS process's session;
+        /// across invocations the id reads not_found (the recorded
+        /// limitation; the app's long-lived session is the real consumer).
+        #[arg(long = "async")]
+        submit_async: bool,
     },
 }
 

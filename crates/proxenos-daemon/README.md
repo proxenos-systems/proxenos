@@ -28,6 +28,32 @@ The state directory and database file are created mode `0o700` /
 `0o600` on Unix; the daemon refuses to run without exclusive
 `flock(2)` on `<state_dir>/daemon.lock`.
 
+## Launch-defaults config file (v1.0/8.6)
+
+Launch settings also read from an optional **`<state_dir>/config.toml`**,
+so the bundled launchd helper's signed plist can run a bare `proxd` and
+still enable the inference endpoint (`--http-listen` must be on for the
+app/CLI to reach it) without hardcoding flags into a system file. The
+file lives beside the rest of the daemon's state — it honours
+`--state-dir` and keeps daemon config with daemon state. (The app's own
+UI preferences are separate and stay client-side; the state-dir override
+can't live in a state-dir file.)
+
+Precedence is **flag ▸ env ▸ config file ▸ built-in default**: the file
+only supplies a setting that neither a CLI flag nor an environment
+variable set, so a dev loop driven by flags + `PROXENOS_*` env is
+unchanged. An absent file is the ordinary case; a malformed file (or an
+unknown key) is a startup error.
+
+```toml
+# <state_dir>/config.toml — every key optional
+http_listen = "127.0.0.1:8645"   # inference endpoint (loopback-only)
+pool_probe_interval_secs = 30
+route_policy = "prefer_local"    # prefer_local|prefer_fastest|prefer_cheapest|prefer_largest_model
+log_level = "info"
+backend = "keyring"              # keyring|memory
+```
+
 ## IPC discovery
 
 The daemon binds a UDS at the per-UID default path

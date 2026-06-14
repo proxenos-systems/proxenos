@@ -14,11 +14,32 @@ links here rather than carrying the detail inline.
   `--backend memory` error out at runtime in release builds. See TODO comments in
   `crates/proxenos-daemon/Cargo.toml` and `crates/proxenos-daemon/src/main.rs` for
   the concrete steps.
-- **macOS code-sign detection**: the daemon emits an unconditional "dev build
-  keychain prompts may appear" advisory at startup (Phase 3.8). Detection of
-  code-signing status from inside the binary is non-trivial; before release,
-  replace this with an actual `codesign -dv` probe so signed builds don't emit a
-  spurious warning.
+- **macOS code-sign detection** — **RESOLVED (v1.0/8.6).** The Phase-3.8
+  unconditional "dev build keychain prompts may appear" advisory is now gated on
+  a real `codesign --verify -R="anchor apple generic"` self-probe
+  (`crates/proxenos-daemon/src/main.rs::is_release_signed`): a Developer
+  ID-signed build (stable Apple-anchored designated requirement) stays quiet;
+  only an unsigned/ad-hoc build gets the advisory. Shells out rather than
+  linking `Security.framework` `SecCode*` because the daemon forbids `unsafe`.
+- **Launch-at-login: revisit `launchctl` → SMAppService (decided at v1.0/8.6).**
+  8.6 registers the bundled `proxd` LaunchAgent via `launchctl`
+  (`app/src-tauri/src/launchd.rs`) — chosen because `SMAppService` needs `objc2`
+  `unsafe` (outside the no-`unsafe` allow-list, which lists only
+  ipc/sandbox/agent-entrypoint) and a Developer-ID signature to register, while
+  `launchctl` is plain-safe Rust and works under the ad-hoc dev DMG. Before
+  release, revisit migrating to **`SMAppService`** (`objc2-service-management`):
+  it surfaces the agent in **System Settings ▸ Login Items** (user-visible /
+  approvable) and uses a bundle-relative `BundleProgram` that survives the app
+  being moved (the `launchctl` plist hardcodes an absolute `proxd` path,
+  re-written on launch as the mitigation). The cost is the deliberate one:
+  **expand the `unsafe` allow-list to include `app/src-tauri`** (README +
+  `invariants.md` + per-block `// SAFETY:` comments) for ~3–4 benign `objc2`
+  calls (`agentService` / `register` / `unregister` / `status`). Now that
+  Developer ID signing is the release default, the can't-register-under-ad-hoc
+  objection no longer applies. Decision: weigh the Login Items integration +
+  relocation-survival against the allow-list expansion; if yes, swap the
+  `launchd.rs` internals — the command surface (`launch_agent_status` /
+  `launch_agent_set`) and the Settings toggle stay unchanged.
 - **`cargo-semver-checks` baseline**: the plan called for adding this as
   regression defense for the `Secret` type's no-Display/Serialize/PartialEq
   invariants. Pre-1.0 we deferred the install + CI-lane work — the four

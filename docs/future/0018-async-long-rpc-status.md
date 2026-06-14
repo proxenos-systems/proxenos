@@ -1,6 +1,20 @@
 # Future 0018 — Async status for long-running RPCs
 
-> **Status:** Deferred (pattern recorded; no code in v1.0).
+> **Status:** RESOLVED at v1.0/8.2 (phase-8 — the expected trigger). The shape
+> shipped exactly as recorded: generic submit → job id → status poll (IPC tags
+> 92–95), an in-memory session-scoped `JobRegistry` on the kernel, BOTH long
+> RPCs migrated onto connection-free `*_operation` internals with the sync
+> tags (84, 86) kept as thin doors over the same fns (no per-RPC bespoke async
+> paths), and no new audit kinds. The phase-7 question resolved itself: the
+> inference stream and this status channel share NO frame type — inference
+> rides its own data-plane channel (vsock 52002 / inference.sock), and the job
+> status poll is plain request/response on the host socket; they never needed
+> a common transport. Jobs do not survive daemon restart and drop at session
+> close — recorded limitations (phase-8 PRD §8.2 / design-notes decision 4).
+>
+> Original record below, kept verbatim.
+>
+> **Status (original):** Deferred (pattern recorded; no code in v1.0).
 > **Severity:** Deferred refinement. Not blocking — v1.0's two long RPCs are correct for a single-operator, CLI-driven daemon (tokio never blocks the daemon; the test-client simply waits). The cost is recorded so the v1 synchronous choice stays a conscious one and the pattern gets solved once, not per-RPC.
 > **First flagged:** 2026-06-11, during v1.0/phase-6 (routing) milestone 6.4 — `calibrate_pool` became the second long synchronous RPC.
 > **Owner:** founder

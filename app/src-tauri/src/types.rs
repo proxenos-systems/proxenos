@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Command DTOs — the single source of truth for the frontend's
+//! TypeScript types.
+//!
+//! Every type a Tauri command sends across the webview boundary lives
+//! here with a `#[derive(TS)]`; `cargo test -p proxenos-app --lib`
+//! regenerates `app/src/lib/bindings/*.ts` (the `export_bindings_*`
+//! tests ts-rs derives), and CI fails on a dirty diff — the drift
+//! check. This module is deliberately cross-platform: the codegen
+//! check runs on plain Linux CI with none of the macOS half's deps.
+
+use serde::Serialize;
+use ts_rs::TS;
+
+/// The daemon-connection pane's whole state: one snapshot answering
+/// "am I connected, as whom, over what". All `Option` fields are
+/// `None` while disconnected.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct DaemonStatus {
+    /// Whether an IPC session to `proxd` is currently open.
+    pub connected: bool,
+    /// The daemon's self-reported version (from `Ping`).
+    pub daemon_version: Option<String>,
+    /// The open session's id, as the daemon allocated it.
+    pub session_id: Option<String>,
+    /// The identity the session authenticated as.
+    pub user_handle: Option<String>,
+    /// Session-bound capabilities instantiated at open (the owner
+    /// template count — 7 for a fresh owner session).
+    pub capabilities_issued: Option<u32>,
+    /// The daemon socket the session is connected over.
+    pub socket_path: Option<String>,
+}
+
+impl DaemonStatus {
+    /// The disconnected snapshot.
+    pub fn disconnected() -> Self {
+        Self {
+            connected: false,
+            daemon_version: None,
+            session_id: None,
+            user_handle: None,
+            capabilities_issued: None,
+            socket_path: None,
+        }
+    }
+}
+
+/// One session-visible capability, as the daemon's `ListCapabilities`
+/// reports it (the compact `CapabilitySummary` view — the structured
+/// grant stays daemon-side; the pane shows what the session *holds*,
+/// it never interprets authority).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SessionCapability {
+    /// Capability id (UUID).
+    pub id: String,
+    /// Append-only grant-kind discriminant (e.g. `"sandbox_lifecycle"`).
+    pub grant_kind: String,
+    /// `"session"` | `"task"` | `"user"`.
+    pub binding: String,
+    /// Operator-facing label from the issuing template (may be empty).
+    pub label: String,
+    /// RFC 3339 issue timestamp.
+    pub issued_at: String,
+    /// RFC 3339 expiry; empty when none.
+    pub expires_at: String,
+    /// Whether the capability has been revoked.
+    pub revoked: bool,
+}
+
+/// One registered backend instance, projected for the pools pane
+/// (v1.0/8.4). Enum-valued facts carry the canonical append-only
+/// discriminant strings (`proxenos_pools::types::*_str`); presentation
+/// labels are the frontend's concern.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct BackendView {
+    /// Backend instance id (UUID).
+    pub id: String,
+    /// Engine / provider discriminant (e.g. `"mlx"`, `"anthropic"`).
+    pub kind: String,
+    /// Paging-policy discriminant (e.g. `"demand_paged"`, `"hosted"`).
+    pub paging_policy: String,
+    /// Node-local endpoint URL.
+    pub endpoint_url: String,
+    /// Advisory reachability discriminant (`"reachable"` /
+    /// `"unreachable"`), written by the probe.
+    pub reachability: String,
+    /// Backend-reported version; `None` until a reachable probe.
+    pub backend_version: Option<String>,
+    /// RFC 3339 timestamp of the last probe; `None` = never probed.
+    pub last_probed_at: Option<String>,
+    /// Reconcile-time `model_variant_id` prefix filters.
+    pub model_filter: Vec<String>,
+    /// Memory admission ceiling in bytes (probe-observed for oMLX,
+    /// else operator-set); `None` = unknown/unbounded. The memory
+    /// view's frame. Well under 2^53, so `number` is exact.
+    #[ts(type = "number | null")]
+    pub memory_ceiling_bytes: Option<u64>,
+}
+
+/// A measured throughput sample (see `ThroughputSample`).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct ThroughputView {
+    /// Tokens per second measured.
+    pub tok_per_s: f32,
+    /// Concurrency at measurement (`1` = idle calibration).
+    pub measured_at_concurrency: u32,
+}
+
+/// A pool's nonzero cost vector; omitted entirely when both prices are
+/// zero (local pools are ≈ free — showing `$0` would imply a measured
+/// price).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CostView {
+    /// Input price in USD per million tokens.
+    pub input_usd_per_mtok: f64,
+    /// Output price in USD per million tokens.
+    pub output_usd_per_mtok: f64,
+}
+
+/// One pool, projected for the pools pane (v1.0/8.4). The class is the
+/// *effective* class (override ▸ facts-thresholds ▸ unclassified, the
+/// 6.1 derivation) — `None` means unclassified, which the routing
+/// engine treats conservatively.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct PoolView {
+    /// Pool id (UUID).
+    pub id: String,
+    /// The backend instance serving this pool (join key into the
+    /// backends list).
+    pub backend_instance: String,
+    /// Backend-reported model identity.
+    pub model_variant_id: String,
+    /// Serving-config discriminator; `None` for the plain pool.
+    pub serving_variant: Option<String>,
+    /// Effective capability class discriminant (`"small"` …
+    /// `"frontier"`); `None` = unclassified.
+    pub class: Option<String>,
+    /// Whether `class` comes from an operator override (vs derived
+    /// from model facts).
+    pub class_overridden: bool,
+    /// Advisory residency discriminant (e.g. `"resident"`).
+    pub residency: String,
+    /// Last calibrated throughput; `None` = never calibrated.
+    pub effective_throughput: Option<ThroughputView>,
+    /// Operator enable/disable (the third orthogonal axis).
+    pub enabled: bool,
+    /// RFC 3339 timestamp of the last probe; `None` = never probed.
+    pub last_probed_at: Option<String>,
+    /// Context window in tokens; `None` = unknown.
+    pub context_window: Option<u32>,
+    /// Cost per million tokens; `None` when ≈ free (local).
+    pub cost: Option<CostView>,
+    /// On-device weight size in bytes (measured, else the backend's
+    /// estimate); `None` = unknown. The memory view's box sizes.
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
+}
+
+/// A decoded async-job result, by job kind (the 8.2 discriminants;
+/// one decode per kind, mirroring the sync response codec — "one
+/// codec, both doors").
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub enum JobResultView {
+    /// `calibrate_pool`'s sample (throughput's only writer).
+    PoolCalibrate {
+        tok_per_s: f32,
+        measured_at_concurrency: u32,
+    },
+    /// `recipe_launch`'s provisioned sandbox (consumed by the 8.5
+    /// recipes pane; decoded here so the job surface is complete).
+    RecipeLaunch { sandbox_id: String },
+}
+
+/// One async job as the app tracks it (v1.0/8.2 registry semantics:
+/// session-scoped, in-memory, dropped at session close). Also the
+/// payload of the `job-changed` Tauri event.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct JobView {
+    /// Job id (UUID).
+    pub id: String,
+    /// `"recipe_launch"` | `"pool_calibrate"` (append-only).
+    pub kind: String,
+    /// `"running"` | `"completed"` | `"failed"` (append-only).
+    pub state: String,
+    /// RFC 3339 submission timestamp.
+    pub submitted_at: String,
+    /// RFC 3339 completion timestamp; `None` while running.
+    pub finished_at: Option<String>,
+    /// Wire error code (one of the eight); `None` unless failed.
+    pub error_code: Option<String>,
+    /// Human-readable failure detail; `None` unless failed.
+    pub error_message: Option<String>,
+    /// Decoded result; `None` unless completed.
+    pub result: Option<JobResultView>,
+}
+
+/// One `route.decided` audit entry, projected for the status pane's
+/// feed (the audit-browser down-payment). Field semantics follow the
+/// append-only `RouteDecidedPayload`.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteDecision {
+    /// Audit-chain sequence (the feed's poll cursor). Monotonic and
+    /// session-lifetime-small; `number` is safe far beyond any local
+    /// log size.
+    #[ts(type = "number")]
+    pub sequence: u64,
+    /// RFC 3339 entry timestamp.
+    pub timestamp: String,
+    /// The request's target string (alias or model id).
+    pub target: String,
+    /// `"alias"` | `"model"` | `"unresolved"`.
+    pub resolution: String,
+    /// `"decided"` | `"no_eligible"` | `"unresolved"`.
+    pub outcome: String,
+    /// The selected pool; `None` unless decided.
+    pub selected_pool_id: Option<String>,
+    /// The preset that scored (or would have); `None` when unresolved.
+    pub preset: Option<String>,
+    /// Chain length (decided) / near-miss count (no_eligible) / 0.
+    pub candidate_count: u32,
+    /// Structural attribution: `"host-loopback"` / `"sandbox:<id>"`;
+    /// `None` for a dry-run.
+    pub requestor_context: Option<String>,
+}
+
+/// One route alias — the operator-editable named-target table row
+/// (v1.0/phase-6). Both a command result AND a command input (the
+/// editor round-trips it), hence `Deserialize`.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteAlias {
+    /// The operator-facing key (e.g. `proxenos/small`).
+    pub name: String,
+    /// `"class"` | `"model"`.
+    pub target_kind: String,
+    /// A class discriminant (`"small"` … `"frontier"`) or a
+    /// `model_variant_id`, per `target_kind`. The seeded
+    /// `proxenos/default` uses the `"any"` policy target.
+    pub target_value: String,
+    /// Per-alias preset discriminant; `None` = the daemon default
+    /// applies.
+    pub policy: Option<String>,
+    /// Per-alias hosted opt-in (OR'd with the request's).
+    pub allow_hosted: bool,
+}
+
+/// The six-factor score breakdown for one dry-run candidate (each a
+/// weighted contribution; `total` is their sum — the ranking key).
+#[derive(Debug, Clone, Copy, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteFactors {
+    pub residency: f64,
+    pub locality: f64,
+    pub cost: f64,
+    pub throughput: f64,
+    pub headroom: f64,
+    pub capability: f64,
+    pub total: f64,
+}
+
+/// One ranked dry-run candidate.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RouteCandidateView {
+    /// Pool id (join key into the pools list for display names).
+    pub pool_id: String,
+    /// Total score (the chain is ordered by it, best first).
+    pub score: f64,
+    /// The factor breakdown; absent only if the daemon omitted it.
+    pub factors: Option<RouteFactors>,
+}
+
+/// One near-miss: a candidate a hard filter eliminated before scoring.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct NearMissView {
+    /// Pool id (join key).
+    pub pool_id: String,
+    /// Filter-stage discriminant (`"target_match"`, `"context_window"`,
+    /// `"modality"`, `"hosted_gate"`, `"flavor"`).
+    pub eliminated_by: String,
+}
+
+/// A dry-run outcome — the explain view's whole payload, mirroring the
+/// engine's `RouteOutcome` 1:1.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub enum DryRunOutcome {
+    /// A ranked chain exists.
+    Decided {
+        /// `"alias"` | `"model"` — how the target resolved.
+        resolution_kind: String,
+        /// The resolved alias name or model id.
+        resolution_value: String,
+        /// The preset that scored (always concrete).
+        preset: String,
+        /// Best first, with per-candidate factor breakdowns.
+        chain: Vec<RouteCandidateView>,
+    },
+    /// The target resolved but every candidate was hard-filtered out.
+    NoEligible {
+        resolution_kind: String,
+        resolution_value: String,
+        /// The preset that WOULD have scored.
+        preset: String,
+        near_misses: Vec<NearMissView>,
+    },
+    /// The target is neither an alias nor a known model id.
+    Unresolved { target: String },
+}
+
+/// One enrolled credential's metadata, projected for the credentials
+/// pane (v1.0/8.5). Structurally secret-free: the wire view
+/// (`CredentialMetadata`) never carries the bytes — those live in the
+/// OS keychain and only ever reach an operation at use time.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CredentialView {
+    /// Credential id (UUID).
+    pub id: String,
+    /// Provider tag (e.g. `"anthropic"`, `"github"`); operator-chosen.
+    pub provider: String,
+    /// `"api_key"` | `"oauth_token"` | `"ssh_private_key"` |
+    /// `"username_password"` | `"generic"`.
+    pub kind: String,
+    /// Operator-facing label (unique per provider).
+    pub label: String,
+    /// Free-form scope strings.
+    pub scopes: Vec<String>,
+    /// RFC 3339 enrollment timestamp.
+    pub created_at: String,
+    /// RFC 3339 timestamp of the last handle use; `None` = never used.
+    pub last_used_at: Option<String>,
+    /// RFC 3339 expiry; `None` = no expiry.
+    pub expires_at: Option<String>,
+    /// Whether the credential has been revoked.
+    pub revoked: bool,
+}
+
+/// One credential-usage audit event, projected for the credentials
+/// pane's per-credential history (v1.0/8.5) — a read-only join over
+/// the four existing kinds (`handle.issued` / `handle.used` /
+/// `handle.use_denied` / `credential.resolved`); denials carry no
+/// credential id on the wire and are attributed through the issued
+/// events' handle→credential map.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CredentialUsageEvent {
+    /// Audit-chain sequence (stable sort key). Local log sizes sit far
+    /// under 2^53, so `number` is exact.
+    #[ts(type = "number")]
+    pub sequence: u64,
+    /// RFC 3339 entry timestamp.
+    pub timestamp: String,
+    /// The credential the event concerns (the pane's group key).
+    pub credential_id: String,
+    /// `"handle.issued"` | `"handle.used"` | `"handle.use_denied"` |
+    /// `"credential.resolved"` (append-only audit kinds, verbatim).
+    pub event_kind: String,
+    /// What the event authorized or performed: the operation (used),
+    /// the allowed operations joined `", "` (issued), or the
+    /// daemon-side consumer discriminant (resolved). `None` for
+    /// denials.
+    pub operation: Option<String>,
+    /// Sandbox attribution when the use came through
+    /// `use_handle_from_sandbox`; `None` for direct session use.
+    pub calling_sandbox: Option<String>,
+    /// Denial reason discriminant (`handle.use_denied` only).
+    pub reason: Option<String>,
+}
+
+/// One mount-structure entry of a recipe: guest-side shape only — the
+/// host path arrives at launch time, never stored.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeMountView {
+    /// `"project"` | `"work"` (the canonical `mount_role_str` set).
+    pub role: String,
+    /// Absolute path inside the sandbox.
+    pub guest_path: String,
+    /// `true` mounts read-write; `false` read-only.
+    pub read_write: bool,
+}
+
+/// One egress allow-list entry. `pattern` is the PRD textual form
+/// (`api.github.com` exact; `*.github.com` subdomain glob — never the
+/// apex). Ports/protocols ride along for round-trip fidelity; the
+/// editor adds plain HTTPS rows and carries existing rows verbatim.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AllowedDestinationView {
+    /// Textual host pattern (`DnsHostPattern::parse`'s input form).
+    pub pattern: String,
+    /// Explicit ports; empty = the protocol's scheme default (443/…).
+    pub ports: Vec<u32>,
+    /// `"https"` | `"http"` | `"ssh"` | `"tcp"` — pane-local labels for
+    /// the wire enum (no canonical string set exists for it; v1.0
+    /// egress enforces HTTPS-CONNECT regardless).
+    pub protocols: Vec<String>,
+}
+
+/// One credential the launch issues a fresh handle for (the recipe
+/// names the credential, never bytes; v1.0/5.4).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CredentialHandleRefView {
+    /// The credential's UUID (join key into the credentials pane).
+    pub credential_id: String,
+    /// `operation_str` discriminant (e.g. `"env_inject:ANTHROPIC_API_KEY"`).
+    pub operation: String,
+    /// The env var the resolved secret is injected as.
+    pub env_name: String,
+}
+
+/// One literal env entry (endpoint vars win on name collision).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EnvVarView {
+    pub name: String,
+    pub value: String,
+}
+
+/// A recipe's resource caps. WASM-only fields (fuel, epoch) are not
+/// carried: v1.0 recipes are native and the editor would only ever
+/// write `None` for them.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeLimitsView {
+    /// Hard memory cap in bytes (well under 2^53).
+    #[ts(type = "number")]
+    pub memory_bytes: u64,
+    /// Millicores; 1000 = one full core.
+    pub cpu_millicores: u32,
+    /// Max pids; `None` inherits the parent cgroup's value.
+    pub pids_max: Option<u32>,
+    /// Wall-clock kill time in milliseconds.
+    #[ts(type = "number")]
+    pub wall_time_ms: u64,
+}
+
+/// A recipe's endpoint env-injection config.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EndpointConfigView {
+    /// `http(s)://…` host root (never `/v1`-suffixed) or the
+    /// `proxenos://broker` sentinel (phase-7).
+    pub base_url: String,
+    /// `"anthropic"` | `"openai_compatible"` (canonical
+    /// `api_flavor_str` set).
+    pub api_flavor: String,
+    /// Model the harness should request; `None` = its default.
+    pub model_override: Option<String>,
+}
+
+/// One harness recipe, projected for the recipes pane (v1.0/8.5) —
+/// the FULL descriptor, both a command result and a command input
+/// (the editor round-trips it through the canonical domain
+/// conversions, which validate before any mutation).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeView {
+    /// Recipe id (UUID). Empty for a not-yet-registered recipe; the
+    /// daemon assigns ids server-side (a save returns the new id).
+    pub id: String,
+    /// Operator-facing name; unique among enabled recipes.
+    pub name: String,
+    /// The recipe's own version string.
+    pub recipe_version: String,
+    /// One-shot provisioning argv; `None` = no setup step.
+    pub setup_command: Option<Vec<String>>,
+    /// The harness invocation argv (e.g. `["claude"]`).
+    pub entrypoint: Vec<String>,
+    /// `"native"` | `"wasm"` (pane-local projection of the request
+    /// enum; v1.0 launches are native).
+    pub kind_requested: String,
+    pub limits: RecipeLimitsView,
+    pub mount_spec: Vec<RecipeMountView>,
+    /// The egress allow-list (the policy's operator-meaningful axis;
+    /// the single source for launches and tag-60).
+    pub allowed_destinations: Vec<AllowedDestinationView>,
+    /// Plain-HTTP opt-in (lattice/forward-compat; inert in v1.0).
+    pub allow_http: bool,
+    /// Per-connection bandwidth cap (lattice/forward-compat; inert in
+    /// v1.0). Carried for round-trip fidelity, not edited.
+    #[ts(type = "number | null")]
+    pub bandwidth_cap_bps: Option<u64>,
+    pub credential_handles: Vec<CredentialHandleRefView>,
+    pub endpoint_config: EndpointConfigView,
+    /// `"session"` | `"one_shot"` (canonical `lifetime_str` set).
+    pub lifetime: String,
+    pub extra_env: Vec<EnvVarView>,
+    /// The operator kill-switch; a disabled recipe is not launchable
+    /// and its name is reusable.
+    pub enabled: bool,
+}
+
+/// One sandbox, projected for the recipes pane's status section.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct SandboxView {
+    /// Sandbox id (UUID).
+    pub id: String,
+    /// `kind_str` discriminant (`"native_linux"` | `"native_macos_vm"`
+    /// | `"wasm_instance"`).
+    pub kind: String,
+    /// Backend-assigned name (the exec/attach scope key).
+    pub name: String,
+    /// Owning task; `None` = session-bound.
+    pub owning_task: Option<String>,
+    /// RFC 3339 creation timestamp.
+    pub created_at: String,
+    /// RFC 3339 termination timestamp; `None` while live.
+    pub terminated_at: Option<String>,
+    /// Observation-based termination reason; `None` while live.
+    pub termination_reason: Option<String>,
+    /// Memory cap in bytes (well under 2^53).
+    #[ts(type = "number")]
+    pub memory_bytes: u64,
+    /// Effective cpu allocation in millicores.
+    pub cpu_millicores: u32,
+}
+
+/// One `recipe.launched` audit entry — the sandbox→recipe correlation
+/// the status section joins on (the payload links recipe id → name →
+/// sandbox id; emitted only on a fully-provisioned launch).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct RecipeLaunchEvent {
+    /// Audit-chain sequence (stable sort key; far under 2^53).
+    #[ts(type = "number")]
+    pub sequence: u64,
+    /// RFC 3339 entry timestamp.
+    pub timestamp: String,
+    pub recipe_id: String,
+    pub recipe_name: String,
+    pub sandbox_id: String,
+}
+
+/// One launch-time `(role, host path)` mount argument (the recipe
+/// stores structure; host paths are launch arguments, never
+/// persisted).
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchMountArg {
+    /// `"project"` | `"work"`.
+    pub role: String,
+    /// Absolute host path to bind.
+    pub host_path: String,
+}
+
+/// The `attach-exit` Tauri event payload: a terminal session ended
+/// (the guest process exited, or the attach connection died). Codes
+/// follow the wire `AttachExit` semantics: `signal != 0` means
+/// killed-by-signal with `exit_code = -1`; both `None` means the
+/// connection dropped without a final frame.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AttachExitEvent {
+    /// The app-side attach session id.
+    pub attach_id: String,
+    /// Process exit code; `None` when the connection died first.
+    pub exit_code: Option<i32>,
+    /// Killing signal number; `None`/0-suppressed.
+    pub signal: Option<i32>,
+}
+
+/// The result of onboarding's pre-registration oMLX probe (v1.0/8.6):
+/// "is an OpenAI-compatible engine serving at this endpoint?" A normal
+/// answer either way — `serving: false` with `error: None` is the
+/// ordinary nothing-there-yet case, not a failure.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct OmlxProbe {
+    /// Whether the endpoint answered `/v1/models` with a model list.
+    pub serving: bool,
+    /// The endpoint probed (normalized: trimmed, no trailing slash) —
+    /// echoed so the UI shows exactly what was checked.
+    pub endpoint: String,
+    /// How many models the engine listed (the full count, even when
+    /// `models` is sampled).
+    pub model_count: u32,
+    /// A sample of served model ids (capped — enough to show it's real).
+    pub models: Vec<String>,
+    /// A human-readable reason when `serving` is false for a noteworthy
+    /// reason (wrong shape on the port, an HTTP error). `None` for the
+    /// ordinary unreachable/timeout case.
+    pub error: Option<String>,
+}
+
+/// Launch-at-login (LaunchAgent) state for the Settings toggle
+/// (v1.0/8.6). `available` is false when the app isn't running from a
+/// `.app` bundle (a dev `cargo run`), so the toggle disables itself
+/// rather than register a dev binary.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct LaunchAgentStatus {
+    /// Whether launch-at-login can be managed here (running from a
+    /// bundle with a sibling `proxd`).
+    pub available: bool,
+    /// Whether the LaunchAgent plist is installed (the toggle is on).
+    pub registered: bool,
+    /// Whether launchd currently reports the agent loaded/running.
+    pub running: bool,
+    /// The resolved bundled `proxd` path; `None` when not bundled.
+    pub proxd_path: Option<String>,
+}
+
+/// A command failure crossing the webview boundary. `code` carries the
+/// daemon's wire error code verbatim when the failure came from IPC
+/// (the eight append-only strings), or one of the app-local codes
+/// (`"disconnected"`, `"io"`, `"missing_capability"`) when it didn't
+/// reach the daemon.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct AppError {
+    /// Machine-readable discriminant (wire code or app-local).
+    pub code: String,
+    /// Human-readable detail.
+    pub message: String,
+}
+
+impl AppError {
+    /// An app-local error (never reached the daemon).
+    pub fn local(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            code: code.to_string(),
+            message: message.into(),
+        }
+    }
+}

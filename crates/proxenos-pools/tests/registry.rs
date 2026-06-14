@@ -130,6 +130,7 @@ fn sample_probe(
             quantization: Some("mxfp4".to_string()),
             mtp_capable: false,
             family: Some("gpt-oss".to_string()),
+            size_bytes: None,
         },
         acceleration: Acceleration {
             mtp_active: false,
@@ -251,6 +252,68 @@ async fn upsert_inserts_then_updates_preserving_enabled() {
 
     // pool.discovered fired exactly once (insert only).
     assert_eq!(count_kind(&audit, "pool.discovered").await, 1);
+}
+
+#[tokio::test]
+async fn upsert_preserves_calibrated_throughput_when_probe_carries_none() {
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let backend = reg
+        .register_backend(sample_config("local"), actor)
+        .await
+        .unwrap();
+    let pid = reg
+        .upsert_pool_from_probe(sample_probe(
+            backend,
+            "gpt-oss-120b",
+            None,
+            Residency::Resident,
+        ))
+        .await
+        .unwrap();
+
+    // The operator calibrates (6.4: trigger_bench -> record_pool_throughput,
+    // throughput's only writer).
+    let sample = ThroughputSample {
+        tok_per_s: 125.0,
+        measured_at_concurrency: 1,
+    };
+    reg.record_pool_throughput(&pid, sample).await.unwrap();
+
+    // The next reconcile pass re-sights the pool. The probe never benches,
+    // so its ProbedPool carries None — the calibration must survive.
+    // (Live-found at v1.0/8.4: every pass wiped every calibration.)
+    reg.upsert_pool_from_probe(sample_probe(
+        backend,
+        "gpt-oss-120b",
+        None,
+        Residency::Evictable,
+    ))
+    .await
+    .unwrap();
+    let p = reg.get_pool(&pid).await.unwrap().unwrap();
+    assert_eq!(
+        p.effective_throughput,
+        Some(sample),
+        "calibrated sample survived a sample-less probe upsert"
+    );
+
+    // A probe that DOES carry a sample (a backend exposing its own prior
+    // bench) updates it — probe-supplied wins over stored.
+    let mut probe = sample_probe(backend, "gpt-oss-120b", None, Residency::Resident);
+    probe.effective_throughput = Some(ThroughputSample {
+        tok_per_s: 200.0,
+        measured_at_concurrency: 2,
+    });
+    reg.upsert_pool_from_probe(probe).await.unwrap();
+    let p = reg.get_pool(&pid).await.unwrap().unwrap();
+    assert_eq!(
+        p.effective_throughput,
+        Some(ThroughputSample {
+            tok_per_s: 200.0,
+            measured_at_concurrency: 2,
+        }),
+        "probe-supplied sample replaced the stored one"
+    );
 }
 
 #[tokio::test]

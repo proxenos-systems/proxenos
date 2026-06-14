@@ -50,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::Backend(cmd) => backend_dispatch(&mut conn, cmd).await?,
         cli::Command::Pool(cmd) => pool_dispatch(&mut conn, cmd).await?,
         cli::Command::Recipe(cmd) => recipe_dispatch(&mut conn, cmd).await?,
+        cli::Command::Job(cmd) => job_dispatch(&mut conn, cmd).await?,
         cli::Command::Route {
             target,
             allow_hosted,
@@ -736,6 +737,13 @@ async fn sandbox_dispatch(
             let command_payload = build_exec_command_payload(argv.clone(), *wall_time_ms);
             sandbox_exec(conn, sandbox_id, command_payload, exec_cap).await
         }
+        cli::SandboxCommand::Attach {
+            sandbox_id,
+            exec_cap,
+            argv,
+            env,
+            cwd,
+        } => sandbox_attach(conn, sandbox_id, exec_cap, argv.clone(), env.clone(), cwd).await,
         cli::SandboxCommand::Signal {
             sandbox_id,
             signal,
@@ -865,6 +873,183 @@ async fn sandbox_exec(
         }
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to SandboxExec: {other:?}")),
+    }
+}
+
+/// Restores the saved termios on every exit path (incl. panics in
+/// this thread's unwind) so an attach never leaves the operator's
+/// terminal raw.
+struct RawModeGuard {
+    saved: rustix::termios::Termios,
+}
+
+impl RawModeGuard {
+    fn enable() -> anyhow::Result<Self> {
+        use std::os::fd::AsFd;
+        let stdin = std::io::stdin();
+        let saved = rustix::termios::tcgetattr(stdin.as_fd()).context("tcgetattr")?;
+        let mut raw = saved.clone();
+        raw.make_raw();
+        rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &raw)
+            .context("tcsetattr raw")?;
+        Ok(Self { saved })
+    }
+}
+
+impl Drop for RawModeGuard {
+    fn drop(&mut self) {
+        use std::os::fd::AsFd;
+        let _ = rustix::termios::tcsetattr(
+            std::io::stdin().as_fd(),
+            rustix::termios::OptionalActions::Now,
+            &self.saved,
+        );
+    }
+}
+
+/// `sandbox attach` (v1.0/8.1): send the tag-91 request, then — after
+/// the OK mode-switches the connection — relay the local terminal
+/// against the in-sandbox PTY until the child exits. Raw mode applies
+/// only when stdin is a tty (scripted/piped use skips it and sends
+/// 0x0 geometry); Ctrl-C is byte 0x03 to the guest line discipline.
+async fn sandbox_attach(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    exec_capability_id: &str,
+    argv: Vec<String>,
+    env: Vec<String>,
+    cwd: &str,
+) -> anyhow::Result<Value> {
+    use std::io::Write as _;
+    use std::os::fd::AsFd;
+
+    let stdin_is_tty = rustix::termios::isatty(std::io::stdin().as_fd());
+    let (rows, cols) = if stdin_is_tty {
+        match rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
+            Ok(ws) => (u32::from(ws.ws_row), u32::from(ws.ws_col)),
+            Err(_) => (0, 0),
+        }
+    } else {
+        (0, 0)
+    };
+    let term = std::env::var("TERM").unwrap_or_default();
+
+    let frame = proto::ClientFrame {
+        request_id: 91,
+        body: Some(proto::client_frame::Body::SandboxAttach(
+            proto::SandboxAttachRequest {
+                sandbox_id: sandbox_id.to_string(),
+                exec_capability_id: exec_capability_id.to_string(),
+                argv,
+                env,
+                working_dir: cwd.to_string(),
+                rows,
+                cols,
+                term,
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send SandboxAttach")?;
+    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxAttach").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::SandboxAttach(_)) => {}
+        Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
+        other => return Err(anyhow!("unexpected response to SandboxAttach: {other:?}")),
+    }
+
+    // Mode switch done: from here the connection carries
+    // AttachClientFrame / AttachServerFrame. Go raw, pump stdin on a
+    // blocking thread, translate SIGWINCH into resize frames.
+    let raw = if stdin_is_tty {
+        Some(RawModeGuard::enable()?)
+    } else {
+        None
+    };
+
+    let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut stdin = std::io::stdin();
+        let mut buf = [0u8; 4096];
+        loop {
+            match stdin.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => {
+                    if stdin_tx.blocking_send(buf[..n].to_vec()).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    let mut winch = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())
+        .context("install SIGWINCH handler")?;
+
+    // `stdin_rx` becomes None after local-EOF so the select stops
+    // polling a closed receiver (output keeps relaying — a piped
+    // driver may close stdin and still want the child's last words).
+    let mut stdin_rx = Some(stdin_rx);
+    enum Step {
+        Stdin(Option<Vec<u8>>),
+        Winch,
+        Inbound(Result<Option<proto::AttachServerFrame>, proxenos_ipc::IpcError>),
+    }
+    let exit = loop {
+        let step = tokio::select! {
+            inbound = conn.recv::<proto::AttachServerFrame>() => Step::Inbound(inbound),
+            chunk = async {
+                match stdin_rx.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => Step::Stdin(chunk),
+            _ = winch.recv() => Step::Winch,
+        };
+        match step {
+            Step::Inbound(Ok(Some(frame))) => match frame.body {
+                Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                    let mut out = std::io::stdout().lock();
+                    out.write_all(&chunk).context("write stdout")?;
+                    out.flush().context("flush stdout")?;
+                }
+                Some(proto::attach_server_frame::Body::Exit(e)) => break Some(e),
+                None => {}
+            },
+            // Daemon closed without an exit frame (sandbox teardown /
+            // daemon shutdown): treat as detached.
+            Step::Inbound(Ok(None) | Err(_)) => break None,
+            Step::Stdin(Some(chunk)) => {
+                let frame = proto::AttachClientFrame {
+                    body: Some(proto::attach_client_frame::Body::StdinChunk(chunk)),
+                };
+                if conn.send(&frame).await.is_err() {
+                    break None;
+                }
+            }
+            Step::Stdin(None) => stdin_rx = None,
+            Step::Winch => {
+                if let Ok(ws) = rustix::termios::tcgetwinsize(std::io::stdout().as_fd()) {
+                    let frame = proto::AttachClientFrame {
+                        body: Some(proto::attach_client_frame::Body::Resize(
+                            proto::AttachResize {
+                                rows: u32::from(ws.ws_row),
+                                cols: u32::from(ws.ws_col),
+                            },
+                        )),
+                    };
+                    if conn.send(&frame).await.is_err() {
+                        break None;
+                    }
+                }
+            }
+        }
+    };
+
+    // Restore the terminal BEFORE the summary prints.
+    drop(raw);
+    match exit {
+        Some(e) => Ok(json!({ "exit_code": e.exit_code, "signal": e.signal })),
+        None => Ok(json!({ "detached": true })),
     }
 }
 
@@ -1141,7 +1326,10 @@ async fn pool_dispatch(conn: &mut Connection, cmd: &cli::PoolCommand) -> anyhow:
         }
         cli::PoolCommand::Enable { pool_id } => pool_set_enablement(conn, pool_id, true).await,
         cli::PoolCommand::Disable { pool_id } => pool_set_enablement(conn, pool_id, false).await,
-        cli::PoolCommand::Calibrate { pool_id } => pool_calibrate(conn, pool_id).await,
+        cli::PoolCommand::Calibrate {
+            pool_id,
+            submit_async,
+        } => pool_calibrate(conn, pool_id, *submit_async).await,
         cli::PoolCommand::Class(c) => match c {
             cli::PoolClassCommand::Get { model } => pool_class_get(conn, model).await,
             cli::PoolClassCommand::Set { model, class } => {
@@ -1424,24 +1612,52 @@ async fn pool_routable(
     }
 }
 
-async fn pool_calibrate(conn: &mut Connection, pool_id: &str) -> anyhow::Result<Value> {
+async fn pool_calibrate(
+    conn: &mut Connection,
+    pool_id: &str,
+    submit_async: bool,
+) -> anyhow::Result<Value> {
     // State the consequence plainly BEFORE perturbing the backend (the bench
     // trigger faults the model in and may evict resident models). Stderr so it
-    // never pollutes the JSON result on stdout.
+    // never pollutes the JSON result on stdout. The async door perturbs just
+    // the same — only the waiting moves.
     eprintln!(
         "calibrating pool {pool_id}: this faults the model into memory and runs a \
          real benchmark — on a demand-paged backend (oMLX) it may EVICT currently-\
          resident models. This can take a while on first model load."
     );
     let capability_id = pool_manage_cap(conn).await?;
+    let request = proto::CalibratePoolRequest {
+        capability_id,
+        pool_id: pool_id.to_string(),
+    };
+    if submit_async {
+        let frame = proto::ClientFrame {
+            request_id: 93,
+            body: Some(proto::client_frame::Body::SubmitCalibratePool(
+                proto::SubmitCalibratePoolRequest {
+                    request: Some(request),
+                },
+            )),
+        };
+        conn.send(&frame)
+            .await
+            .context("send SubmitCalibratePool")?;
+        let resp = recv_or_eof(conn, "SubmitCalibratePool").await?;
+        return match resp.body {
+            Some(proto::server_frame::Body::SubmitCalibratePool(r)) => Ok(json!({
+                "job_id": r.job_id,
+                "kind": "pool_calibrate",
+            })),
+            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+            other => Err(anyhow!(
+                "unexpected response to SubmitCalibratePool: {other:?}"
+            )),
+        };
+    }
     let frame = proto::ClientFrame {
         request_id: 86,
-        body: Some(proto::client_frame::Body::CalibratePool(
-            proto::CalibratePoolRequest {
-                capability_id,
-                pool_id: pool_id.to_string(),
-            },
-        )),
+        body: Some(proto::client_frame::Body::CalibratePool(request)),
     };
     conn.send(&frame).await.context("send CalibratePool")?;
     let resp = recv_or_eof(conn, "CalibratePool").await?;
@@ -1820,6 +2036,7 @@ fn model_facts_to_json(m: &poolproto::ModelFactsProto) -> Value {
         "quantization": opt_string(&m.quantization),
         "mtp_capable": m.mtp_capable,
         "family": opt_string(&m.family),
+        "size_bytes": opt_u64_json(m.size_bytes),
     })
 }
 
@@ -1909,7 +2126,8 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             recipe_id,
             project,
             work,
-        } => recipe_launch(conn, recipe_id, project, work.as_deref()).await,
+            submit_async,
+        } => recipe_launch(conn, recipe_id, project, work.as_deref(), *submit_async).await,
     }
 }
 
@@ -2057,6 +2275,7 @@ async fn recipe_launch(
     recipe_id: &str,
     project: &str,
     work: Option<&str>,
+    submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     let mut mounts = vec![proto::RecipeLaunchMount {
@@ -2069,41 +2288,151 @@ async fn recipe_launch(
             host_path: w.to_string(),
         });
     }
+    let request = proto::LaunchRecipeRequest {
+        capability_id,
+        recipe_id: recipe_id.to_string(),
+        mounts,
+    };
+    if submit_async {
+        let frame = proto::ClientFrame {
+            request_id: 92,
+            body: Some(proto::client_frame::Body::SubmitLaunchRecipe(
+                proto::SubmitLaunchRecipeRequest {
+                    request: Some(request),
+                },
+            )),
+        };
+        conn.send(&frame).await.context("send SubmitLaunchRecipe")?;
+        let resp = recv_or_eof(conn, "SubmitLaunchRecipe").await?;
+        return match resp.body {
+            Some(proto::server_frame::Body::SubmitLaunchRecipe(r)) => Ok(json!({
+                "job_id": r.job_id,
+                "kind": "recipe_launch",
+            })),
+            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+            other => Err(anyhow!(
+                "unexpected response to SubmitLaunchRecipe: {other:?}"
+            )),
+        };
+    }
     let frame = proto::ClientFrame {
         request_id: 84,
-        body: Some(proto::client_frame::Body::LaunchRecipe(
-            proto::LaunchRecipeRequest {
-                capability_id,
-                recipe_id: recipe_id.to_string(),
-                mounts,
-            },
-        )),
+        body: Some(proto::client_frame::Body::LaunchRecipe(request)),
     };
     conn.send(&frame).await.context("send LaunchRecipe")?;
     let resp = recv_or_eof(conn, "LaunchRecipe").await?;
     match resp.body {
-        Some(proto::server_frame::Body::LaunchRecipe(r)) => {
-            let setup_report = if r.setup_report_payload.is_empty() {
-                Value::Null
-            } else {
-                let report = sbx::ExecutionReportProto::decode(r.setup_report_payload.as_slice())
-                    .context("decode setup-command ExecutionReport")?;
-                execution_report_to_json(&report)
-            };
-            Ok(json!({
-                "sandbox_id": r.sandbox_id,
-                "kind": r.kind,
-                "effective_cpu_millicores": r.effective_cpu_millicores,
-                "lifecycle_capability_id": r.lifecycle_capability_id,
-                "network_policy_capability_id": r.network_policy_capability_id,
-                "exec_capability_id": r.exec_capability_id,
-                "entrypoint": r.entrypoint,
-                "setup_report": setup_report,
-            }))
-        }
+        Some(proto::server_frame::Body::LaunchRecipe(r)) => launch_response_to_json(&r),
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to LaunchRecipe: {other:?}")),
     }
+}
+
+/// The LaunchRecipeResponse JSON shape, shared by the sync door and a
+/// completed `recipe_launch` job's decoded result.
+fn launch_response_to_json(r: &proto::LaunchRecipeResponse) -> anyhow::Result<Value> {
+    let setup_report = if r.setup_report_payload.is_empty() {
+        Value::Null
+    } else {
+        let report = sbx::ExecutionReportProto::decode(r.setup_report_payload.as_slice())
+            .context("decode setup-command ExecutionReport")?;
+        execution_report_to_json(&report)
+    };
+    Ok(json!({
+        "sandbox_id": r.sandbox_id,
+        "kind": r.kind,
+        "effective_cpu_millicores": r.effective_cpu_millicores,
+        "lifecycle_capability_id": r.lifecycle_capability_id,
+        "network_policy_capability_id": r.network_policy_capability_id,
+        "exec_capability_id": r.exec_capability_id,
+        "entrypoint": r.entrypoint,
+        "setup_report": setup_report,
+    }))
+}
+
+// =============================================================================
+// v1.0/8.2: async-job dispatch (status / list)
+// =============================================================================
+
+async fn job_dispatch(conn: &mut Connection, cmd: &cli::JobCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::JobCommand::Status { job_id } => job_status(conn, job_id).await,
+        cli::JobCommand::List => job_list(conn).await,
+    }
+}
+
+async fn job_status(conn: &mut Connection, job_id: &str) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 94,
+        body: Some(proto::client_frame::Body::JobStatus(
+            proto::JobStatusRequest {
+                job_id: job_id.to_string(),
+            },
+        )),
+    };
+    conn.send(&frame).await.context("send JobStatus")?;
+    let resp = recv_or_eof(conn, "JobStatus").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::JobStatus(r)) => {
+            let job = r.job.ok_or_else(|| anyhow!("JobStatus carried no job"))?;
+            job_to_json(&job)
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to JobStatus: {other:?}")),
+    }
+}
+
+async fn job_list(conn: &mut Connection) -> anyhow::Result<Value> {
+    let frame = proto::ClientFrame {
+        request_id: 95,
+        body: Some(proto::client_frame::Body::JobList(proto::JobListRequest {})),
+    };
+    conn.send(&frame).await.context("send JobList")?;
+    let resp = recv_or_eof(conn, "JobList").await?;
+    match resp.body {
+        Some(proto::server_frame::Body::JobList(r)) => {
+            let jobs: Vec<Value> = r
+                .jobs
+                .iter()
+                .map(job_to_json)
+                .collect::<anyhow::Result<_>>()?;
+            Ok(json!({ "jobs": jobs }))
+        }
+        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+        other => Err(anyhow!("unexpected response to JobList: {other:?}")),
+    }
+}
+
+/// Render a JobProto, decoding a completed job's result_payload with
+/// the sync response codec for its kind (one codec, both doors).
+fn job_to_json(job: &proto::JobProto) -> anyhow::Result<Value> {
+    let result = if job.result_payload.is_empty() {
+        Value::Null
+    } else {
+        match job.kind.as_str() {
+            "recipe_launch" => {
+                let r = proto::LaunchRecipeResponse::decode(job.result_payload.as_slice())
+                    .context("decode LaunchRecipeResponse job result")?;
+                launch_response_to_json(&r)?
+            }
+            "pool_calibrate" => {
+                let r = proto::CalibratePoolResponse::decode(job.result_payload.as_slice())
+                    .context("decode CalibratePoolResponse job result")?;
+                json!({ "throughput": r.sample.as_ref().map(throughput_to_json) })
+            }
+            other => json!({ "undecoded_kind": other }),
+        }
+    };
+    Ok(json!({
+        "id": job.id,
+        "kind": job.kind,
+        "state": job.state,
+        "submitted_at": job.submitted_at,
+        "finished_at": if job.finished_at.is_empty() { Value::Null } else { Value::String(job.finished_at.clone()) },
+        "result": result,
+        "error_code": if job.error_code.is_empty() { Value::Null } else { Value::String(job.error_code.clone()) },
+        "error_message": if job.error_message.is_empty() { Value::Null } else { Value::String(job.error_message.clone()) },
+    }))
 }
 
 fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {

@@ -310,6 +310,15 @@ impl PoolStore {
                     // Preserve id + the operator `enabled` flag; refresh the
                     // probe-derived fields and stamp a fresh `last_probed_at`
                     // (the registry owns the probe timestamp).
+                    //
+                    // `effective_throughput`: a probe that carries no sample
+                    // keeps the stored one — the probe never benches, so on
+                    // every reconcile pass `probed` is `None` here and the
+                    // operator's calibration (`record_pool_throughput`,
+                    // throughput's only writer) must survive it. A probe that
+                    // DOES carry a sample (a backend exposing its own prior
+                    // bench) updates it. Live-found at v1.0/8.4: without the
+                    // `.or`, every pass silently wiped every calibration.
                     let pool = Pool {
                         id: prev.id,
                         backend_instance: probed.backend_instance,
@@ -320,7 +329,9 @@ impl PoolStore {
                         acceleration: probed.acceleration.clone(),
                         cost_vector: probed.cost_vector,
                         residency: probed.residency,
-                        effective_throughput: probed.effective_throughput,
+                        effective_throughput: probed
+                            .effective_throughput
+                            .or(prev.effective_throughput),
                         enabled: prev.enabled,
                         last_probed_at: Some(now.clone()),
                     };

@@ -22,6 +22,12 @@ proxenos-ipc.workspace = true
 proxenos-proto.workspace = true
 proxenos-recipes.workspace = true
 proxenos-store.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+# v1.0/8.1 `sandbox attach`: `termios` gives safe raw-mode +
+# winsize calls (`unsafe` is disallowed in this crate; rustix is
+# already a workspace dep — feature addition, not a new dep).
+rustix = { workspace = true, features = ["termios"] }
+# `signal` for SIGWINCH -> resize frames; `sync` for the stdin
+# pump's mpsc (v1.0/8.1).
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
 uuid.workspace = true
 zeroize.workspace = true

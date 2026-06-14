@@ -12,12 +12,14 @@
 //! always emits `session.closed` via the identity store.
 
 use crate::error_codes;
+use crate::jobs::{JobFailure, JobSnapshot, job_state_str};
 use crate::recipe_launch::{RecipeLaunchError, recipe_launch};
 use crate::sandbox_create::{
     CreateRefusal, SuppliedCapRefusal, check_supplied_capability_value, create_sandbox_in_process,
 };
 use crate::{Kernel, KernelError};
 
+use prost::Message as _;
 use proxenos_audit::AuditQuery;
 use proxenos_backends::AdapterError;
 use proxenos_capabilities::{
@@ -42,8 +44,8 @@ use proxenos_sandbox::{
     NetworkConnectionRow, Sandbox, SandboxError, SandboxRegistry, Signal, codec as sandbox_codec,
 };
 use proxenos_types::{
-    BackendInstanceId, CapabilityId, CredentialId, HandleId, NodeId, PoolId, RecipeId, SandboxId,
-    SessionId, TaskId, UserId,
+    BackendInstanceId, CapabilityId, CredentialId, HandleId, JobId, NodeId, PoolId, RecipeId,
+    SandboxId, SessionId, TaskId, UserId,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -192,6 +194,12 @@ pub async fn handle_connection(
     )
     .await;
 
+    // 8a. Drop the session's async jobs (v1.0/8.2): visibility is
+    //    session-scoped, so nothing can read them after this; running
+    //    tasks detach (their products are session-bound and cascade
+    //    with the session anyway) and their completions no-op.
+    kernel.jobs.drop_session(session_id);
+
     // 8. Revoke any session-bound capabilities before closing the
     //    session, so the audit log reflects the right ordering
     //    (capability.revoked × N, then session.closed).
@@ -227,7 +235,7 @@ pub async fn handle_connection(
 /// Inner request loop, separated so the cleanup in
 /// [`handle_connection`] always runs.
 async fn run_dispatch(
-    kernel: &Kernel,
+    kernel: &Arc<Kernel>,
     conn: &mut Connection,
     user: &proxenos_identity::User,
     session_id: proxenos_types::SessionId,
@@ -383,6 +391,38 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::SandboxExec(req)) => {
                 handle_sandbox_exec(kernel, conn, request_id, user.id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::SandboxAttach(req)) => {
+                // v1.0/8.1 — the one mode-switching RPC: on success the
+                // relay has consumed the connection (it spoke
+                // Attach*Frames after the OK and ends with close), so
+                // exit the dispatch loop and let the normal session
+                // teardown run. On any refusal the handler already
+                // answered an Error frame and the connection stays in
+                // RPC mode.
+                if handle_sandbox_attach(
+                    kernel, conn, request_id, user.id, session_id, shutdown, req,
+                )
+                .await?
+                {
+                    *close_reason = "attach_closed";
+                    return Ok(());
+                }
+            }
+            // ---- v1.0/phase-8 milestone 8.2 (async jobs) ----
+            Some(proto::client_frame::Body::SubmitLaunchRecipe(req)) => {
+                handle_submit_launch_recipe(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::SubmitCalibratePool(req)) => {
+                handle_submit_calibrate_pool(kernel, conn, request_id, user.id, session_id, req)
+                    .await?;
+            }
+            Some(proto::client_frame::Body::JobStatus(req)) => {
+                handle_job_status(kernel, conn, request_id, session_id, req).await?;
+            }
+            Some(proto::client_frame::Body::JobList(_)) => {
+                handle_job_list(kernel, conn, request_id, session_id).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
@@ -619,7 +659,15 @@ async fn map_capability_error_to_wire(
     request_id: u64,
     err: CapabilityError,
 ) -> Result<(), KernelError> {
-    let (code, message) = match &err {
+    let (code, message) = capability_error_wire_code(&err);
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+/// Pure half of [`map_capability_error_to_wire`] (v1.0/8.2): the (code, message) table,
+/// shared with the async-job door so the two doors cannot drift.
+fn capability_error_wire_code(err: &CapabilityError) -> (&'static str, String) {
+    match err {
         CapabilityError::NotFound => (error_codes::NOT_FOUND, "capability not found".to_string()),
         CapabilityError::Revoked => (error_codes::REVOKED, "capability revoked".to_string()),
         CapabilityError::Expired => (error_codes::REVOKED, "capability expired".to_string()),
@@ -651,9 +699,7 @@ async fn map_capability_error_to_wire(
             tracing::warn!(error = %err, "internal capability error");
             (error_codes::INTERNAL, "internal error".to_string())
         }
-    };
-    send_error(conn, request_id, code, &message).await?;
-    Ok(())
+    }
 }
 
 fn parse_binding_string(s: &str, session: SessionId, user: UserId) -> Option<CapabilityBinding> {
@@ -1684,7 +1730,15 @@ async fn map_credential_error_to_wire(
     request_id: u64,
     err: CredentialError,
 ) -> Result<(), KernelError> {
-    let (code, message) = match &err {
+    let (code, message) = credential_error_wire_code(&err);
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+/// Pure half of [`map_credential_error_to_wire`] (v1.0/8.2): the (code, message) table,
+/// shared with the async-job door so the two doors cannot drift.
+fn credential_error_wire_code(err: &CredentialError) -> (&'static str, String) {
+    match err {
         CredentialError::NotFound => (error_codes::NOT_FOUND, "credential not found".to_string()),
         CredentialError::HandleNotFound => (error_codes::NOT_FOUND, "handle not found".to_string()),
         CredentialError::Revoked => (error_codes::REVOKED, "credential revoked".to_string()),
@@ -1745,9 +1799,7 @@ async fn map_credential_error_to_wire(
             tracing::warn!(error = %err, "unhandled credential error variant");
             (error_codes::INTERNAL, "internal error".to_string())
         }
-    };
-    send_error(conn, request_id, code, &message).await?;
-    Ok(())
+    }
 }
 
 fn credential_to_metadata(cred: &Credential) -> proto::CredentialMetadata {
@@ -1964,32 +2016,25 @@ async fn map_create_refusal_to_wire(
     request_id: u64,
     refusal: CreateRefusal,
 ) -> Result<(), KernelError> {
-    match refusal {
-        CreateRefusal::BadRequest(msg) => {
-            send_error(conn, request_id, error_codes::BAD_REQUEST, msg).await?;
-        }
-        CreateRefusal::CapabilityNotFound => {
-            send_error(
-                conn,
-                request_id,
-                error_codes::NOT_FOUND,
-                "capability not found",
-            )
-            .await?;
-        }
-        CreateRefusal::Capability(e) => map_capability_error_to_wire(conn, request_id, e).await?,
-        CreateRefusal::Unavailable => {
-            send_error(
-                conn,
-                request_id,
-                error_codes::UNAVAILABLE,
-                "sandbox backend not available on this host",
-            )
-            .await?;
-        }
-        CreateRefusal::Sandbox(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
-    }
+    let (code, message) = create_refusal_wire_code(&refusal);
+    send_error(conn, request_id, code, &message).await?;
     Ok(())
+}
+
+/// Pure half of [`map_create_refusal_to_wire`] (v1.0/8.2).
+fn create_refusal_wire_code(refusal: &CreateRefusal) -> (&'static str, String) {
+    match refusal {
+        CreateRefusal::BadRequest(msg) => (error_codes::BAD_REQUEST, msg.to_string()),
+        CreateRefusal::CapabilityNotFound => {
+            (error_codes::NOT_FOUND, "capability not found".to_string())
+        }
+        CreateRefusal::Capability(e) => capability_error_wire_code(e),
+        CreateRefusal::Unavailable => (
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host".to_string(),
+        ),
+        CreateRefusal::Sandbox(e) => sandbox_error_wire_code(e),
+    }
 }
 
 async fn handle_sandbox_destroy(
@@ -2383,6 +2428,209 @@ async fn handle_sandbox_exec(
     Ok(())
 }
 
+/// `SandboxAttach` (tag 91, v1.0/8.1): start an interactive PTY exec
+/// and mode-switch this connection into its duplex relay.
+///
+/// The gate chain is [`handle_sandbox_exec`]'s verbatim — registry
+/// guard, sandbox-id parse, owner-opacity load, a `SandboxExec`
+/// capability whose name patterns cover the target — so attach grants
+/// exactly the authority exec already grants; the mode-switched
+/// connection downstream adds none (the client can express only
+/// terminal bytes + resizes, and never names an exec). On success the
+/// OK response is sent and the connection becomes the PTY relay until
+/// the session ends; returns `Ok(true)` iff that switch happened (the
+/// caller must then exit the dispatch loop). Every refusal answers an
+/// Error frame BEFORE any switch and returns `Ok(false)` with the
+/// connection still in RPC mode.
+#[allow(clippy::too_many_arguments)] // the dispatch-handler signature family + shutdown
+async fn handle_sandbox_attach(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    shutdown: &CancellationToken,
+    req: proto::SandboxAttachRequest,
+) -> Result<bool, KernelError> {
+    let Some(registry) = kernel.sandbox_registry.as_ref() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let Some(sandbox_id) = parse_sandbox_id(&req.sandbox_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "sandbox_id is not a UUID",
+        )
+        .await?;
+        return Ok(false);
+    };
+    if req.argv.is_empty() {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "argv must not be empty",
+        )
+        .await?;
+        return Ok(false);
+    }
+    let Some(sandbox) = load_owned_sandbox(registry, conn, request_id, user_id, sandbox_id).await?
+    else {
+        return Ok(false);
+    };
+    let required = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![sandbox.name.clone()],
+    };
+    let Some(pass) = check_supplied_capability(
+        kernel,
+        conn,
+        request_id,
+        user_id,
+        session_id,
+        &req.exec_capability_id,
+        &required,
+        "sandbox_attach",
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+
+    // Literal env only (KEY=VALUE, split on the first '='); entries
+    // without '=' are dropped. Credentials never ride this surface.
+    let env: Vec<(String, String)> = req
+        .env
+        .iter()
+        .filter_map(|s| {
+            s.split_once('=')
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+        })
+        .collect();
+    let command = proxenos_sandbox::AttachCommand {
+        argv: req.argv,
+        env,
+        cwd: if req.working_dir.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(req.working_dir))
+        },
+        rows: req.rows,
+        cols: req.cols,
+        term: req.term,
+    };
+    let session = match registry.attach_in(pass, sandbox_id, command).await {
+        Ok(s) => s,
+        Err(e) => {
+            map_sandbox_error_to_wire(conn, request_id, e).await?;
+            return Ok(false);
+        }
+    };
+
+    // The mode switch: after this frame, the connection carries
+    // AttachClientFrame / AttachServerFrame until close.
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SandboxAttach(
+            proto::SandboxAttachResponse {},
+        )),
+    })
+    .await?;
+
+    run_attach_relay(conn, session, shutdown).await;
+    Ok(true)
+}
+
+/// One step of the post-switch relay select. Pulled into a value so
+/// the `select!` arms only *construct* (no conflicting `conn` /
+/// `session` borrows in the bodies); the match below acts.
+enum AttachRelayStep {
+    Shutdown,
+    Event(Option<proxenos_sandbox::AttachEvent>),
+    Inbound(Result<Option<proto::AttachClientFrame>, IpcError>),
+}
+
+/// The post-switch duplex relay: session events → `AttachServerFrame`s
+/// (output, then the final exit), client frames → the attach session
+/// (stdin bytes, resizes). Ends when the child exits (exit frame sent,
+/// connection closes after return), the client disconnects (PTY hangup
+/// via `close()` — in-guest SIGHUP; no reattach in v1.0), the sandbox
+/// dies (event stream ends), or the daemon shuts down.
+async fn run_attach_relay(
+    conn: &mut Connection,
+    mut session: proxenos_sandbox::AttachSession,
+    shutdown: &CancellationToken,
+) {
+    loop {
+        let step = tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => AttachRelayStep::Shutdown,
+            event = session.next_event() => AttachRelayStep::Event(event),
+            inbound = conn.recv::<proto::AttachClientFrame>() => AttachRelayStep::Inbound(inbound),
+        };
+        match step {
+            AttachRelayStep::Shutdown => {
+                session.close().await;
+                return;
+            }
+            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Output(chunk))) => {
+                let frame = proto::AttachServerFrame {
+                    body: Some(proto::attach_server_frame::Body::OutputChunk(chunk)),
+                };
+                if conn.send(&frame).await.is_err() {
+                    session.close().await;
+                    return;
+                }
+            }
+            AttachRelayStep::Event(Some(proxenos_sandbox::AttachEvent::Exit {
+                exit_code,
+                signal,
+            })) => {
+                let frame = proto::AttachServerFrame {
+                    body: Some(proto::attach_server_frame::Body::Exit(proto::AttachExit {
+                        exit_code,
+                        signal,
+                    })),
+                };
+                let _ = conn.send(&frame).await;
+                return;
+            }
+            // The control channel died (sandbox teardown): nothing
+            // more can arrive; the connection closing on return is
+            // the client's signal.
+            AttachRelayStep::Event(None) => return,
+            AttachRelayStep::Inbound(Ok(Some(frame))) => {
+                let forwarded = match frame.body {
+                    Some(proto::attach_client_frame::Body::StdinChunk(chunk)) => {
+                        session.send_stdin(chunk).await
+                    }
+                    Some(proto::attach_client_frame::Body::Resize(r)) => {
+                        session.resize(r.rows, r.cols).await
+                    }
+                    None => Ok(()),
+                };
+                // A dead control channel: the exit/None event will end
+                // the relay, but don't keep accepting input meanwhile.
+                if forwarded.is_err() {
+                    return;
+                }
+            }
+            // Client gone (clean EOF or error): hang the PTY up.
+            AttachRelayStep::Inbound(Ok(None) | Err(_)) => {
+                session.close().await;
+                return;
+            }
+        }
+    }
+}
+
 /// Map a [`SandboxError`] onto one of the eight append-only wire
 /// codes. `CapabilityDenied` delegates to the capability mapper for a
 /// precise code; everything internal collapses to `internal`.
@@ -2391,10 +2639,17 @@ async fn map_sandbox_error_to_wire(
     request_id: u64,
     err: SandboxError,
 ) -> Result<(), KernelError> {
-    let (code, message) = match err {
-        SandboxError::CapabilityDenied(ce) => {
-            return map_capability_error_to_wire(conn, request_id, ce).await;
-        }
+    let (code, message) = sandbox_error_wire_code(&err);
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+/// Pure half of [`map_sandbox_error_to_wire`] (v1.0/8.2).
+/// `CapabilityDenied` delegates to the capability table for a precise
+/// code; everything internal collapses to `internal`.
+fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, String) {
+    match err {
+        SandboxError::CapabilityDenied(ce) => capability_error_wire_code(ce),
         SandboxError::NotFound => (error_codes::NOT_FOUND, "sandbox not found".to_string()),
         SandboxError::AlreadyTerminated => (
             error_codes::NOT_FOUND,
@@ -2418,9 +2673,7 @@ async fn map_sandbox_error_to_wire(
             tracing::warn!(error = %other, "internal sandbox error");
             (error_codes::INTERNAL, "internal error".to_string())
         }
-    };
-    send_error(conn, request_id, code, &message).await?;
-    Ok(())
+    }
 }
 
 // =============================================================================
@@ -2531,7 +2784,15 @@ async fn map_pool_error_to_wire(
     request_id: u64,
     err: PoolError,
 ) -> Result<(), KernelError> {
-    let (code, message) = match &err {
+    let (code, message) = pool_error_wire_code(&err);
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+/// Pure half of [`map_pool_error_to_wire`] (v1.0/8.2): the (code, message) table,
+/// shared with the async-job door so the two doors cannot drift.
+fn pool_error_wire_code(err: &PoolError) -> (&'static str, String) {
+    match err {
         PoolError::InvalidDescriptor(m) | PoolError::InvalidEncoding(m) => {
             (error_codes::BAD_REQUEST, (*m).to_string())
         }
@@ -2555,9 +2816,7 @@ async fn map_pool_error_to_wire(
             tracing::warn!(error = %other, "unhandled pool registry error variant");
             (error_codes::INTERNAL, "internal error".to_string())
         }
-    };
-    send_error(conn, request_id, code, &message).await?;
-    Ok(())
+    }
 }
 
 /// Map an [`AdapterError`] (from the v1.0/6.4 `calibrate_pool` bench trigger) to
@@ -2571,12 +2830,11 @@ async fn map_pool_error_to_wire(
 /// — the backend could not produce a measurement, akin to a down probe. The
 /// detail of `MalformedResponse` is surfaced verbatim: it is the bench's
 /// operator-facing error (e.g. "Model type … not supported"), never a secret.
-async fn map_adapter_error_to_wire(
-    conn: &mut Connection,
-    request_id: u64,
-    err: AdapterError,
-) -> Result<(), KernelError> {
-    let (code, message) = match &err {
+/// The `AdapterError` (code, message) table (v1.0/8.2 — formerly the
+/// conn-coupled `map_adapter_error_to_wire`; `calibrate_pool` is its
+/// only consumer and now reaches it through the shared operation).
+fn adapter_error_wire_code(err: &AdapterError) -> (&'static str, String) {
+    match err {
         AdapterError::Unsupported { kind } => (
             error_codes::BAD_REQUEST,
             format!("throughput calibration is not supported for {kind:?} backends"),
@@ -2603,9 +2861,7 @@ async fn map_adapter_error_to_wire(
             tracing::warn!(error = %other, "unhandled adapter error variant");
             (error_codes::INTERNAL, "internal error".to_string())
         }
-    };
-    send_error(conn, request_id, code, &message).await?;
-    Ok(())
+    }
 }
 
 async fn handle_register_backend(
@@ -3044,41 +3300,74 @@ async fn handle_calibrate_pool(
     session_id: SessionId,
     req: proto::CalibratePoolRequest,
 ) -> Result<(), KernelError> {
-    if !gate_pool_manage(
+    match calibrate_pool_operation(kernel, user_id, session_id, req).await? {
+        Ok(resp) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::CalibratePool(resp)),
+            })
+            .await?;
+        }
+        Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
+    }
+    Ok(())
+}
+
+/// The whole calibrate-pool operation, connection-free, capability
+/// gate included (v1.0/8.2) — the single implementation behind BOTH
+/// doors (tag 86 sync, tag 93 submit). Outer `Err` is a
+/// datastore-level [`KernelError`] (the sync door propagates it
+/// exactly as before; the job door folds it to `internal`); inner
+/// `Err` is the wire (code, message) the sync door answers.
+///
+/// The body is the v1.0/6.4 handler verbatim: resolve pool → backend
+/// → the kind-matched adapter → the bind-time credential narrowing →
+/// `trigger_bench` (the long, faults-a-model-in step) →
+/// `record_pool_throughput` (throughput's only writer, stamps
+/// `last_probed_at`).
+async fn calibrate_pool_operation(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::CalibratePoolRequest,
+) -> Result<Result<proto::CalibratePoolResponse, JobFailure>, KernelError> {
+    match check_supplied_capability_value(
         kernel,
-        conn,
-        request_id,
         user_id,
         session_id,
         &req.capability_id,
+        &CapabilityGrant::PoolManage,
         "calibrate_pool",
     )
     .await?
     {
-        return Ok(());
+        Ok(_pass) => {}
+        Err(refusal) => return Ok(Err(supplied_cap_refusal_to_failure(refusal))),
     }
     let Some(registry) = kernel.pool_registry.as_ref() else {
-        return pool_unavailable(conn, request_id).await;
+        return Ok(Err((
+            error_codes::UNAVAILABLE,
+            "pool registry not available".to_string(),
+        )
+            .into()));
     };
     let Some(id) = parse_pool_id(&req.pool_id) else {
-        send_error(
-            conn,
-            request_id,
+        return Ok(Err((
             error_codes::BAD_REQUEST,
-            "pool_id is not a UUID",
+            "pool_id is not a UUID".to_string(),
         )
-        .await?;
-        return Ok(());
+            .into()));
     };
 
     // Resolve the pool, then its backend.
     let pool = match registry.get_pool(&id).await {
         Ok(Some(p)) => p,
         Ok(None) => {
-            send_error(conn, request_id, error_codes::NOT_FOUND, "pool not found").await?;
-            return Ok(());
+            return Ok(Err(
+                (error_codes::NOT_FOUND, "pool not found".to_string()).into()
+            ));
         }
-        Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+        Err(e) => return Ok(Err(pool_error_wire_code(&e).into())),
     };
     let backend = match registry.get_backend(&pool.backend_instance).await {
         Ok(Some(b)) => b,
@@ -3090,10 +3379,11 @@ async fn handle_calibrate_pool(
                 backend_id = %pool.backend_instance.0,
                 "calibrate: pool references a backend that no longer exists"
             );
-            send_error(conn, request_id, error_codes::INTERNAL, "internal error").await?;
-            return Ok(());
+            return Ok(Err(
+                (error_codes::INTERNAL, "internal error".to_string()).into()
+            ));
         }
-        Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
+        Err(e) => return Ok(Err(pool_error_wire_code(&e).into())),
     };
 
     // Find the adapter for the backend's kind. Hosted kinds have one too (it
@@ -3104,19 +3394,16 @@ async fn handle_calibrate_pool(
         .iter()
         .find(|a| a.kind() == backend.kind)
     else {
-        send_error(
-            conn,
-            request_id,
+        return Ok(Err((
             error_codes::UNAVAILABLE,
-            "no backend adapter for this pool's backend kind",
+            "no backend adapter for this pool's backend kind".to_string(),
         )
-        .await?;
-        return Ok(());
+            .into()));
     };
 
     // Resolve the backend's bind-time credential iff it has one (keyless oMLX →
     // None). The resolved Secret is held only for the trigger_bench borrow and
-    // zeroizes on drop. See this fn's doc + the invariant narrowing.
+    // zeroizes on drop. See the narrowing note on Kernel::credential_resolver.
     let credential = match &backend.credential {
         Some(cid) => {
             let consumer = ResolveConsumer::PoolCalibrate {
@@ -3124,7 +3411,7 @@ async fn handle_calibrate_pool(
             };
             match kernel.credential_resolver.resolve(*cid, &consumer).await {
                 Ok(secret) => Some(secret),
-                Err(e) => return map_credential_error_to_wire(conn, request_id, e).await,
+                Err(e) => return Ok(Err(credential_error_wire_code(&e).into())),
             }
         }
         None => None,
@@ -3141,24 +3428,18 @@ async fn handle_calibrate_pool(
         .await
     {
         Ok(s) => s,
-        Err(e) => return map_adapter_error_to_wire(conn, request_id, e).await,
+        Err(e) => return Ok(Err(adapter_error_wire_code(&e).into())),
     };
 
     // Write-through: record_pool_throughput stamps last_probed_at (the phase-2
     // rule). This is throughput's only writer.
     if let Err(e) = registry.record_pool_throughput(&id, sample).await {
-        return map_pool_error_to_wire(conn, request_id, e).await;
+        return Ok(Err(pool_error_wire_code(&e).into()));
     }
 
-    send_pool_frame(
-        conn,
-        request_id,
-        proto::server_frame::Body::CalibratePool(proto::CalibratePoolResponse {
-            sample: Some(pool_codec::throughput_sample_to_proto(&sample)),
-        }),
-    )
-    .await?;
-    Ok(())
+    Ok(Ok(proto::CalibratePoolResponse {
+        sample: Some(pool_codec::throughput_sample_to_proto(&sample)),
+    }))
 }
 
 async fn handle_get_class_override(
@@ -3342,32 +3623,6 @@ async fn gate_recipe_manage(
     .is_some())
 }
 
-/// Authorize a recipe LAUNCH. Requires `RecipeManage` in v1; the v2
-/// non-owner-launcher refinement is the distinguishable site that would
-/// move to a narrower `RecipeLaunch` grant.
-async fn gate_recipe_launch(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
-    capability_id: &str,
-    op: &str,
-) -> Result<bool, KernelError> {
-    Ok(check_supplied_capability(
-        kernel,
-        conn,
-        request_id,
-        user_id,
-        session_id,
-        capability_id,
-        &CapabilityGrant::RecipeManage,
-        op,
-    )
-    .await?
-    .is_some())
-}
-
 /// The registry-absent arm (kernel-level tests construct `recipe_registry =
 /// None`; the daemon always has one). Mirrors `pool_unavailable`.
 async fn recipe_unavailable(conn: &mut Connection, request_id: u64) -> Result<(), KernelError> {
@@ -3395,7 +3650,15 @@ async fn map_recipe_error_to_wire(
     request_id: u64,
     err: RecipeError,
 ) -> Result<(), KernelError> {
-    let (code, message) = match &err {
+    let (code, message) = recipe_error_wire_code(&err);
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}
+
+/// Pure half of [`map_recipe_error_to_wire`] (v1.0/8.2): the (code, message) table,
+/// shared with the async-job door so the two doors cannot drift.
+fn recipe_error_wire_code(err: &RecipeError) -> (&'static str, String) {
+    match err {
         RecipeError::InvalidDescriptor(m)
         | RecipeError::InvalidEncoding(m)
         | RecipeError::InvalidLaunchParams(m)
@@ -3422,66 +3685,47 @@ async fn map_recipe_error_to_wire(
             tracing::warn!(error = %other, "unhandled recipe registry error variant");
             (error_codes::INTERNAL, "internal error".to_string())
         }
-    };
-    send_error(conn, request_id, code, &message).await?;
-    Ok(())
+    }
 }
 
 /// Map a [`RecipeLaunchError`] to a wire error code. Delegates to the shared
 /// mappers for the embedded `RecipeError` / `CreateRefusal` / capability /
 /// sandbox errors so the launch path reports identically to the direct RPCs.
-async fn map_recipe_launch_error_to_wire(
-    conn: &mut Connection,
-    request_id: u64,
-    err: RecipeLaunchError,
-) -> Result<(), KernelError> {
+/// The `RecipeLaunchError` (code, message) table (v1.0/8.2 — formerly
+/// the conn-coupled `map_recipe_launch_error_to_wire`; the launch
+/// operation behind both doors is its only consumer).
+fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'static str, String) {
     match err {
-        RecipeLaunchError::RecipeRegistryUnavailable => {
-            recipe_unavailable(conn, request_id).await?;
-        }
-        RecipeLaunchError::SandboxBackendUnavailable => {
-            send_error(
-                conn,
-                request_id,
-                error_codes::UNAVAILABLE,
-                "sandbox backend not available on this host",
-            )
-            .await?;
-        }
+        RecipeLaunchError::RecipeRegistryUnavailable => (
+            error_codes::UNAVAILABLE,
+            "recipe registry not available".to_string(),
+        ),
+        RecipeLaunchError::SandboxBackendUnavailable => (
+            error_codes::UNAVAILABLE,
+            "sandbox backend not available on this host".to_string(),
+        ),
         RecipeLaunchError::RecipeNotFound => {
-            send_error(conn, request_id, error_codes::NOT_FOUND, "recipe not found").await?;
+            (error_codes::NOT_FOUND, "recipe not found".to_string())
         }
         // The recipe exists but the operator disabled it: a client-correctable
         // condition (enable it, or pick another), so bad_request — not the
         // not_found opacity the per-user sandbox/credential surfaces use
         // (recipes are global, un-scoped infrastructure).
         RecipeLaunchError::RecipeDisabled => {
-            send_error(
-                conn,
-                request_id,
-                error_codes::BAD_REQUEST,
-                "recipe is disabled",
-            )
-            .await?;
+            (error_codes::BAD_REQUEST, "recipe is disabled".to_string())
         }
-        RecipeLaunchError::Recipe(e) => map_recipe_error_to_wire(conn, request_id, e).await?,
-        RecipeLaunchError::Capability(e) => {
-            map_capability_error_to_wire(conn, request_id, e).await?;
-        }
-        RecipeLaunchError::Credential(e) => {
-            // A recipe-declared credential handle could not be issued (missing /
-            // revoked / not owned). Reuse the credential-error wire mapping (the
-            // RecipeLaunchError Display already names the enroll step for logs).
-            map_credential_error_to_wire(conn, request_id, e).await?;
-        }
-        RecipeLaunchError::Create(refusal) => {
-            map_create_refusal_to_wire(conn, request_id, refusal).await?;
-        }
-        RecipeLaunchError::Sandbox(e) => map_sandbox_error_to_wire(conn, request_id, e).await?,
+        RecipeLaunchError::Recipe(e) => recipe_error_wire_code(e),
+        RecipeLaunchError::Capability(e) => capability_error_wire_code(e),
+        // A recipe-declared credential handle could not be issued (missing /
+        // revoked / not owned). Reuse the credential-error table (the
+        // RecipeLaunchError Display already names the enroll step for logs).
+        RecipeLaunchError::Credential(e) => credential_error_wire_code(e),
+        RecipeLaunchError::Create(refusal) => create_refusal_wire_code(refusal),
+        RecipeLaunchError::Sandbox(e) => sandbox_error_wire_code(e),
         e @ RecipeLaunchError::LifecycleTemplateMissing => {
             // A server seed/schema fault, not a caller error.
             tracing::warn!(error = %e, "recipe_launch: owner SandboxLifecycle template missing");
-            send_error(conn, request_id, error_codes::INTERNAL, "internal error").await?;
+            (error_codes::INTERNAL, "internal error".to_string())
         }
         e @ RecipeLaunchError::SetupCommandFailed { .. } => {
             // The sandbox WAS created and is still running; the failure is the
@@ -3489,21 +3733,305 @@ async fn map_recipe_launch_error_to_wire(
             // the detail (sandbox id + exit + stderr tail) so the operator can
             // inspect/destroy it via the caller-held lifecycle capability.
             tracing::warn!(error = %e, "recipe_launch setup command failed");
-            send_error(conn, request_id, error_codes::INTERNAL, &e.to_string()).await?;
+            (error_codes::INTERNAL, e.to_string())
         }
         e @ RecipeLaunchError::Audit(_) => {
             // The launch fully succeeded; only the audit append failed.
             tracing::warn!(error = %e, "recipe_launch succeeded but its audit append failed");
-            send_error(
-                conn,
-                request_id,
+            (
                 error_codes::INTERNAL,
-                "the launch succeeded but its audit write failed; do not blindly retry",
+                "the launch succeeded but its audit write failed; do not blindly retry".to_string(),
             )
-            .await?;
         }
     }
+}
+
+// =============================================================================
+// v1.0/phase-8 milestone 8.2: async jobs (future/0018 resolved)
+// =============================================================================
+//
+// `recipe_launch` and `calibrate_pool` are the two recorded long RPCs. Each is
+// ONE connection-free implementation — the `*_operation` fns, capability gate
+// included — behind TWO doors: the original sync tag (84 / 86; the handler
+// sends the result on the connection) and the tag-92/93 submit form (a
+// spawned task stores the result in the session-scoped JobRegistry). The pure
+// `*_wire_code` halves of the error mappers keep the doors' codes identical
+// by construction. Jobs add no authority (the same gates run, at execution)
+// and no audit kinds (the wrapped operations already audit).
+
+/// Map a capability-supply refusal to the wire pair
+/// [`check_supplied_capability`] would have sent.
+fn supplied_cap_refusal_to_failure(refusal: SuppliedCapRefusal) -> JobFailure {
+    match refusal {
+        SuppliedCapRefusal::NotAUuid => (
+            error_codes::BAD_REQUEST,
+            "capability_id is not a UUID".to_string(),
+        )
+            .into(),
+        SuppliedCapRefusal::NotFound => {
+            (error_codes::NOT_FOUND, "capability not found".to_string()).into()
+        }
+        SuppliedCapRefusal::Check(e) => capability_error_wire_code(&e).into(),
+    }
+}
+
+/// The whole launch-recipe operation, connection-free, capability gate
+/// included (v1.0/8.2) — the single implementation behind BOTH doors
+/// (tag 84 sync, tag 92 submit). Outer `Err` is a datastore-level
+/// [`KernelError`] (the sync door propagates it exactly as before; the
+/// job door folds it to `internal`); inner `Err` is the wire (code,
+/// message) the sync door answers.
+async fn launch_recipe_operation(
+    kernel: &Kernel,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::LaunchRecipeRequest,
+) -> Result<Result<proto::LaunchRecipeResponse, JobFailure>, KernelError> {
+    match check_supplied_capability_value(
+        kernel,
+        user_id,
+        session_id,
+        &req.capability_id,
+        &CapabilityGrant::RecipeManage,
+        "launch_recipe",
+    )
+    .await?
+    {
+        Ok(_pass) => {}
+        Err(refusal) => return Ok(Err(supplied_cap_refusal_to_failure(refusal))),
+    }
+    let Some(recipe_id) = parse_recipe_id(&req.recipe_id) else {
+        return Ok(Err((
+            error_codes::BAD_REQUEST,
+            "recipe_id is not a UUID".to_string(),
+        )
+            .into()));
+    };
+    let mut host_paths = Vec::with_capacity(req.mounts.len());
+    for m in req.mounts {
+        let role = match recipe_codec::proto_to_mount_role(m.role) {
+            Ok(r) => r,
+            Err(e) => return Ok(Err(recipe_error_wire_code(&e).into())),
+        };
+        host_paths.push((role, PathBuf::from(m.host_path)));
+    }
+    let params = LaunchParams { host_paths };
+    // recipe_launch does its own registry-absent / backend-absent fail-fast
+    // (before any capability is minted), so there is no registry guard here.
+    match recipe_launch(kernel, user_id, session_id, recipe_id, params).await {
+        Ok(outcome) => {
+            let setup_report_payload = outcome
+                .setup_report
+                .as_ref()
+                .map(sandbox_codec::encode_execution_report)
+                .unwrap_or_default();
+            Ok(Ok(proto::LaunchRecipeResponse {
+                sandbox_id: outcome.sandbox.id.0.to_string(),
+                kind: sandbox_codec::kind_str(outcome.sandbox.kind).to_string(),
+                effective_cpu_millicores: outcome.sandbox.limits.cpu_millicores,
+                lifecycle_capability_id: outcome.lifecycle_capability_id.0.to_string(),
+                network_policy_capability_id: outcome.network_policy_capability_id.0.to_string(),
+                exec_capability_id: outcome.exec_capability_id.0.to_string(),
+                entrypoint: outcome.entrypoint,
+                setup_report_payload,
+            }))
+        }
+        Err(e) => Ok(Err(recipe_launch_error_wire_code(&e).into())),
+    }
+}
+
+/// `submit_launch_recipe` (tag 92): register a Running job, spawn the
+/// launch operation, answer the job id immediately. The embedded
+/// request must be present; UUID/registry validation happens INSIDE
+/// the job (gate-at-execution — identical sequencing and audit trail
+/// to the sync door).
+async fn handle_submit_launch_recipe(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SubmitLaunchRecipeRequest,
+) -> Result<(), KernelError> {
+    let Some(inner) = req.request else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "missing embedded LaunchRecipeRequest",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Ok(job_id) = kernel.jobs.submit(session_id, "recipe_launch") else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "job registry full for this session",
+        )
+        .await?;
+        return Ok(());
+    };
+    let k = kernel.clone();
+    tokio::spawn(async move {
+        let outcome = match launch_recipe_operation(&k, user_id, session_id, inner).await {
+            Ok(Ok(resp)) => Ok(resp.encode_to_vec()),
+            Ok(Err(failure)) => Err(failure),
+            Err(e) => {
+                tracing::warn!(error = %e, "recipe_launch job: internal kernel error");
+                Err((error_codes::INTERNAL, "internal error".to_string()).into())
+            }
+        };
+        k.jobs.complete(session_id, job_id, outcome);
+    });
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SubmitLaunchRecipe(
+            proto::SubmitLaunchRecipeResponse {
+                job_id: job_id.0.to_string(),
+            },
+        )),
+    })
+    .await?;
     Ok(())
+}
+
+/// `submit_calibrate_pool` (tag 93): the calibrate sibling of
+/// [`handle_submit_launch_recipe`].
+async fn handle_submit_calibrate_pool(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    req: proto::SubmitCalibratePoolRequest,
+) -> Result<(), KernelError> {
+    let Some(inner) = req.request else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "missing embedded CalibratePoolRequest",
+        )
+        .await?;
+        return Ok(());
+    };
+    let Ok(job_id) = kernel.jobs.submit(session_id, "pool_calibrate") else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "job registry full for this session",
+        )
+        .await?;
+        return Ok(());
+    };
+    let k = kernel.clone();
+    tokio::spawn(async move {
+        let outcome = match calibrate_pool_operation(&k, user_id, session_id, inner).await {
+            Ok(Ok(resp)) => Ok(resp.encode_to_vec()),
+            Ok(Err(failure)) => Err(failure),
+            Err(e) => {
+                tracing::warn!(error = %e, "pool_calibrate job: internal kernel error");
+                Err((error_codes::INTERNAL, "internal error".to_string()).into())
+            }
+        };
+        k.jobs.complete(session_id, job_id, outcome);
+    });
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::SubmitCalibratePool(
+            proto::SubmitCalibratePoolResponse {
+                job_id: job_id.0.to_string(),
+            },
+        )),
+    })
+    .await?;
+    Ok(())
+}
+
+/// `job_status` (tag 94). Session-scoped: an unknown id and another
+/// session's job are both `not_found` (opacity).
+async fn handle_job_status(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    session_id: SessionId,
+    req: proto::JobStatusRequest,
+) -> Result<(), KernelError> {
+    let Ok(uuid) = Uuid::parse_str(&req.job_id) else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "job_id is not a UUID",
+        )
+        .await?;
+        return Ok(());
+    };
+    match kernel.jobs.get(session_id, JobId(uuid)) {
+        Some(snapshot) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::JobStatus(
+                    proto::JobStatusResponse {
+                        job: Some(job_snapshot_to_proto(&snapshot)),
+                    },
+                )),
+            })
+            .await?;
+        }
+        None => send_error(conn, request_id, error_codes::NOT_FOUND, "job not found").await?,
+    }
+    Ok(())
+}
+
+/// `job_list` (tag 95): the calling session's jobs, submission order.
+async fn handle_job_list(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    session_id: SessionId,
+) -> Result<(), KernelError> {
+    let jobs = kernel
+        .jobs
+        .list(session_id)
+        .iter()
+        .map(job_snapshot_to_proto)
+        .collect();
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::JobList(proto::JobListResponse {
+            jobs,
+        })),
+    })
+    .await?;
+    Ok(())
+}
+
+fn job_snapshot_to_proto(snapshot: &JobSnapshot) -> proto::JobProto {
+    proto::JobProto {
+        id: snapshot.id.0.to_string(),
+        kind: snapshot.kind.to_string(),
+        state: job_state_str(snapshot.state).to_string(),
+        submitted_at: snapshot.submitted_at.format(&Rfc3339).unwrap_or_default(),
+        finished_at: snapshot
+            .finished_at
+            .and_then(|t| t.format(&Rfc3339).ok())
+            .unwrap_or_default(),
+        result_payload: snapshot.result_payload.clone(),
+        error_code: snapshot
+            .failure
+            .as_ref()
+            .map(|f| f.code.to_string())
+            .unwrap_or_default(),
+        error_message: snapshot
+            .failure
+            .as_ref()
+            .map(|f| f.message.clone())
+            .unwrap_or_default(),
+    }
 }
 
 /// Tag-60 (v1.0/phase-3, resolved at v1.0/4.5): return the `NetworkPolicy` a
@@ -3774,68 +4302,15 @@ async fn handle_launch_recipe(
     session_id: SessionId,
     req: proto::LaunchRecipeRequest,
 ) -> Result<(), KernelError> {
-    if !gate_recipe_launch(
-        kernel,
-        conn,
-        request_id,
-        user_id,
-        session_id,
-        &req.capability_id,
-        "launch_recipe",
-    )
-    .await?
-    {
-        return Ok(());
-    }
-    let Some(recipe_id) = parse_recipe_id(&req.recipe_id) else {
-        send_error(
-            conn,
-            request_id,
-            error_codes::BAD_REQUEST,
-            "recipe_id is not a UUID",
-        )
-        .await?;
-        return Ok(());
-    };
-    let mut host_paths = Vec::with_capacity(req.mounts.len());
-    for m in req.mounts {
-        let role = match recipe_codec::proto_to_mount_role(m.role) {
-            Ok(r) => r,
-            Err(e) => return map_recipe_error_to_wire(conn, request_id, e).await,
-        };
-        host_paths.push((role, PathBuf::from(m.host_path)));
-    }
-    let params = LaunchParams { host_paths };
-    // recipe_launch does its own registry-absent / backend-absent fail-fast
-    // (before any capability is minted), so there is no registry guard here.
-    match recipe_launch(kernel, user_id, session_id, recipe_id, params).await {
-        Ok(outcome) => {
-            let setup_report_payload = outcome
-                .setup_report
-                .as_ref()
-                .map(sandbox_codec::encode_execution_report)
-                .unwrap_or_default();
+    match launch_recipe_operation(kernel, user_id, session_id, req).await? {
+        Ok(resp) => {
             conn.send(&proto::ServerFrame {
                 request_id,
-                body: Some(proto::server_frame::Body::LaunchRecipe(
-                    proto::LaunchRecipeResponse {
-                        sandbox_id: outcome.sandbox.id.0.to_string(),
-                        kind: sandbox_codec::kind_str(outcome.sandbox.kind).to_string(),
-                        effective_cpu_millicores: outcome.sandbox.limits.cpu_millicores,
-                        lifecycle_capability_id: outcome.lifecycle_capability_id.0.to_string(),
-                        network_policy_capability_id: outcome
-                            .network_policy_capability_id
-                            .0
-                            .to_string(),
-                        exec_capability_id: outcome.exec_capability_id.0.to_string(),
-                        entrypoint: outcome.entrypoint,
-                        setup_report_payload,
-                    },
-                )),
+                body: Some(proto::server_frame::Body::LaunchRecipe(resp)),
             })
             .await?;
         }
-        Err(e) => map_recipe_launch_error_to_wire(conn, request_id, e).await?,
+        Err(f) => send_error(conn, request_id, f.code, &f.message).await?,
     }
     Ok(())
 }

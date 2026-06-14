@@ -293,7 +293,7 @@ mod tests {
                 },
                 RecipeMount {
                     role: MountRole::Work,
-                    guest_path: PathBuf::from("/work"),
+                    guest_path: PathBuf::from("/harness"),
                     read_write: false,
                 },
             ],
@@ -349,7 +349,7 @@ mod tests {
                 },
                 Mount::Bind {
                     host: PathBuf::from("/home/op/work"),
-                    guest: PathBuf::from("/work"),
+                    guest: PathBuf::from("/harness"),
                     readonly: true,
                 },
                 Mount::DaemonSocket,

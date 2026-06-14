@@ -1,0 +1,3 @@
+# Tauri externalBin sidecars (v1.0/8.6): the bundled `proxd` is built +
+# triple-suffixed by scripts/build-app-dmg-macos.sh, never committed.
+/binaries/

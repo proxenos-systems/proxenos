@@ -17,16 +17,25 @@
 //!   hold; the owner task pops and sends.
 //! - **inbound `recv`** — the owner task awaits the next inbound
 //!   frame, decodes, and routes `ExecOutput`/`ExitFrame` to the
-//!   matching exec_id slot.
+//!   matching exec_id slot (and, since v1.0/8.1, `PtyOutput` to the
+//!   matching attach slot).
 //!
 //! On disconnect or write error, the owner task drains the active-exec
-//! map (closing exit channels, signaling failure to any in-flight
-//! `exec_in`) and exits. The backend's per-sandbox map drops the
-//! `LiveControlChannel` when the supervisor task observes the init's
-//! exit OR `destroy()` runs.
+//! and active-attach maps (closing exit channels, signaling failure to
+//! any in-flight `exec_in` or live attach) and exits. The backend's
+//! per-sandbox map drops the `LiveControlChannel` when the supervisor
+//! task observes the init's exit OR `destroy()` runs.
 
+use crate::attach::{AttachCommand, AttachEvent, AttachSession, DEFAULT_TERM};
+use crate::error::SandboxError;
+use proxenos_audit::AuditLog;
+use proxenos_proto::audit::{
+    SandboxExecCompletedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
+};
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
-use proxenos_proto::sandbox_control::{ExecOutput, ExitFrame, SandboxControlFrame};
+use proxenos_proto::sandbox_control::{
+    ExecOutput, ExecRequest, ExitFrame, PtyOutput, SandboxControlFrame,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, mpsc, oneshot};
@@ -48,6 +57,12 @@ pub struct LiveControlChannel {
     /// and waits on `exit_rx`; the owner task removes the entry
     /// when the matching `ExitFrame` arrives.
     pub active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>>,
+    /// Attach sibling of `active_execs` (v1.0/8.1): exec_id → the
+    /// routing handles of a live PTY attach. [`Self::start_attach`]
+    /// inserts; the owner task removes on the matching `ExitFrame`.
+    /// Disjoint from `active_execs` by construction — one allocator
+    /// (the backend's `next_exec_id`) feeds both.
+    pub active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
 }
 
 /// Per-exec routing handles installed by `exec_in` and consumed by
@@ -62,6 +77,20 @@ pub struct ActiveExec {
     pub exit_tx: Option<oneshot::Sender<ExitFrame>>,
 }
 
+/// Per-attach routing handles installed by
+/// [`LiveControlChannel::start_attach`] (v1.0/8.1).
+#[derive(Debug)]
+pub struct ActiveAttach {
+    /// Sender for `PtyOutput` chunks. The exit does NOT ride this
+    /// directly — it goes through `exit_tx` to the attach's
+    /// exit-waiter task, which audits and then forwards the final
+    /// [`AttachEvent::Exit`] on its own clone of this sender (so the
+    /// audit entry never races the slot teardown).
+    pub event_tx: mpsc::Sender<AttachEvent>,
+    /// One-shot for the `ExitFrame`, consumed by the exit-waiter.
+    pub exit_tx: Option<oneshot::Sender<ExitFrame>>,
+}
+
 impl LiveControlChannel {
     /// Construct a new channel by handing the connection to a
     /// dedicated owner task. Returns the backend-side handle.
@@ -72,19 +101,216 @@ impl LiveControlChannel {
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<SandboxControlFrame>(64);
         let active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>> =
+            Arc::new(Mutex::new(HashMap::new()));
 
         tokio::spawn(owner_task(
             sandbox_id,
             conn,
             outgoing_rx,
             active_execs.clone(),
+            active_attaches.clone(),
         ));
 
         LiveControlChannel {
             outgoing: outgoing_tx,
             active_execs,
+            active_attaches,
         }
     }
+
+    /// Start a `tty: true` exec on this channel and return the live
+    /// duplex [`AttachSession`] (v1.0/8.1). Shared by both backends'
+    /// `attach_in` — the Linux/macOS pair are the two immediate
+    /// callers that justify the shared fn.
+    ///
+    /// Mirrors the backends' `exec_in` sequence: register the routing
+    /// slot BEFORE sending the request; audit `sandbox.exec_started`
+    /// (with `tty = true` — the append-only payload field, not a new
+    /// kind); send the `ExecRequest`; spawn the exit-waiter that
+    /// audits `sandbox.exec_completed`/`exec_failed` (the same
+    /// mapping `exec_in` applies) and forwards the final
+    /// [`AttachEvent::Exit`]. A send failure cleans the slot up and
+    /// audits `exec_failed("entrypoint_disconnected")`, like
+    /// `exec_in`. No per-exec wall clock: an interactive session has
+    /// no natural timeout (the sandbox-lifetime wall clock still
+    /// applies), so `wall_time_ms = 0` rides the frame.
+    pub async fn start_attach(
+        &self,
+        sandbox_id: proxenos_types::SandboxId,
+        exec_id: i64,
+        command: &AttachCommand,
+        audit: Arc<dyn AuditLog>,
+        authorizing_capability: String,
+    ) -> Result<AttachSession, SandboxError> {
+        let argv_hash = sha256_argv_hash(&command.argv);
+
+        let (event_tx, event_rx) = mpsc::channel::<AttachEvent>(64);
+        let (exit_tx, exit_rx) = oneshot::channel::<ExitFrame>();
+        self.active_attaches.lock().await.insert(
+            exec_id,
+            ActiveAttach {
+                event_tx: event_tx.clone(),
+                exit_tx: Some(exit_tx),
+            },
+        );
+
+        let started = SandboxExecStartedPayload {
+            sandbox_id: sandbox_id.to_string(),
+            argv_hash: argv_hash.clone(),
+            authorizing_capability,
+            wall_time_ms: 0,
+            tty: true,
+        };
+        let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
+        let _ = audit.append(event).await;
+
+        // Literal env entries + the guaranteed TERM. The resolved
+        // term wins over any TERM in `env`: it is pushed last and the
+        // entrypoint applies entries in order (later wins).
+        let term = if command.term.is_empty() {
+            DEFAULT_TERM
+        } else {
+            &command.term
+        };
+        let mut env: Vec<String> = command
+            .env
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        env.push(format!("TERM={term}"));
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::ExecRequest(ExecRequest {
+                exec_id,
+                argv: command.argv.clone(),
+                env,
+                working_dir: command
+                    .cwd
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                wall_time_ms: 0,
+                tty: true,
+                init_rows: command.rows,
+                init_cols: command.cols,
+            })),
+        };
+        let started_at = std::time::Instant::now();
+        if self.outgoing.send(frame).await.is_err() {
+            self.active_attaches.lock().await.remove(&exec_id);
+            audit_attach_failed(
+                &audit,
+                sandbox_id,
+                &argv_hash,
+                "entrypoint_disconnected",
+                "",
+            )
+            .await;
+            return Err(SandboxError::Backend(
+                "control channel closed before exec_request send".into(),
+            ));
+        }
+
+        // Exit-waiter: forwards the final event to the consumer and
+        // audits the outcome. Holding its own event_tx clone means
+        // the exit delivery never races the owner task's slot
+        // removal. An Err on the oneshot means the owner task died
+        // (sandbox teardown / entrypoint disconnect) before an exit
+        // frame arrived.
+        tokio::spawn(async move {
+            match exit_rx.await {
+                Ok(exit) => {
+                    let _ = event_tx
+                        .send(AttachEvent::Exit {
+                            exit_code: exit.exit_code,
+                            signal: exit.signal,
+                        })
+                        .await;
+                    let elapsed_ms = started_at.elapsed().as_millis() as u64;
+                    if exit.signal == 0 && exit.exit_code == 0 {
+                        let payload = SandboxExecCompletedPayload {
+                            sandbox_id: sandbox_id.to_string(),
+                            argv_hash,
+                            exit_code: 0,
+                            wall_time_elapsed_ms: elapsed_ms,
+                            peak_memory_bytes: 0,
+                        };
+                        let event = proxenos_audit::build_event(
+                            payload,
+                            None,
+                            None,
+                            None,
+                            Some(sandbox_id),
+                        );
+                        let _ = audit.append(event).await;
+                    } else {
+                        let detail = if exit.signal != 0 {
+                            format!("signal={}", exit.signal)
+                        } else {
+                            format!("exit_code={}", exit.exit_code)
+                        };
+                        audit_attach_failed(&audit, sandbox_id, &argv_hash, "child_spawn", &detail)
+                            .await;
+                    }
+                }
+                Err(_) => {
+                    audit_attach_failed(
+                        &audit,
+                        sandbox_id,
+                        &argv_hash,
+                        "entrypoint_disconnected",
+                        "",
+                    )
+                    .await;
+                }
+            }
+        });
+
+        Ok(AttachSession::new(exec_id, self.outgoing.clone(), event_rx))
+    }
+}
+
+/// `sandbox.exec_failed` emission for the attach path (the
+/// free-function analogue of the backends' `audit_exec_failed`
+/// method — the exit-waiter task has no backend `self`).
+async fn audit_attach_failed(
+    audit: &Arc<dyn AuditLog>,
+    sandbox_id: proxenos_types::SandboxId,
+    argv_hash: &str,
+    reason: &str,
+    detail: &str,
+) {
+    let payload = SandboxExecFailedPayload {
+        sandbox_id: sandbox_id.to_string(),
+        argv_hash: argv_hash.to_string(),
+        reason: reason.to_string(),
+        detail: detail.to_string(),
+    };
+    let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
+    let _ = audit.append(event).await;
+}
+
+/// SHA-256 of `argv[0..]` joined by 0x00, hex-encoded. Matches the
+/// `argv_hash` field semantics in `proto/audit_events.proto`.
+/// Shared home since v1.0/8.1 (`start_attach` joins the two
+/// backends' `exec_in` as the third caller).
+pub(crate) fn sha256_argv_hash(argv: &[String]) -> String {
+    use sha2::Digest;
+    let mut hasher = sha2::Sha256::new();
+    for (i, a) in argv.iter().enumerate() {
+        if i > 0 {
+            hasher.update([0u8]);
+        }
+        hasher.update(a.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        write!(&mut out, "{b:02x}").expect("write to String");
+    }
+    out
 }
 
 async fn owner_task(
@@ -92,6 +318,7 @@ async fn owner_task(
     mut conn: proxenos_ipc::Connection,
     mut outgoing_rx: mpsc::Receiver<SandboxControlFrame>,
     active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>>,
+    active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
 ) {
     loop {
         tokio::select! {
@@ -131,8 +358,11 @@ async fn owner_task(
                         Some(ScfBody::ExecOutput(out)) => {
                             route_exec_output(&active_execs, out).await;
                         }
+                        Some(ScfBody::PtyOutput(out)) => {
+                            route_pty_output(&active_attaches, out).await;
+                        }
                         Some(ScfBody::ExitFrame(exit)) => {
-                            route_exit_frame(&active_execs, exit).await;
+                            route_exit_frame(&active_execs, &active_attaches, exit).await;
                         }
                         Some(ScfBody::EntrypointHello(_)) => {
                             tracing::debug!(sandbox_id = %sandbox_id, "entrypoint hello received");
@@ -163,9 +393,11 @@ async fn owner_task(
     }
 
     // Cleanup: drop active execs so any pending exec_in futures see
-    // their exit_rx close and return an error.
-    let mut execs = active_execs.lock().await;
-    execs.clear();
+    // their exit_rx close and return an error, and active attaches so
+    // each exit-waiter audits entrypoint_disconnected and the relay's
+    // event stream ends.
+    active_execs.lock().await.clear();
+    active_attaches.lock().await.clear();
 }
 
 async fn route_exec_output(active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>, out: ExecOutput) {
@@ -182,12 +414,40 @@ async fn route_exec_output(active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>, 
     let _ = tx.send(out.chunk).await;
 }
 
-async fn route_exit_frame(active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>, exit: ExitFrame) {
-    let mut execs = active_execs.lock().await;
-    let Some(mut slot) = execs.remove(&exit.exec_id) else {
+/// Route a `PtyOutput` chunk to its live attach slot. No slot means
+/// output racing teardown (trailing bytes after a `PtyClose` /
+/// after the exit) — dropped deliberately; the consumer is gone.
+async fn route_pty_output(
+    active_attaches: &Arc<Mutex<HashMap<i64, ActiveAttach>>>,
+    out: PtyOutput,
+) {
+    let attaches = active_attaches.lock().await;
+    let Some(slot) = attaches.get(&out.exec_id) else {
         return;
     };
-    if let Some(tx) = slot.exit_tx.take() {
-        let _ = tx.send(exit);
+    let _ = slot.event_tx.send(AttachEvent::Output(out.chunk)).await;
+}
+
+/// Route an `ExitFrame` to whichever table owns the exec_id (the two
+/// are disjoint — one allocator feeds both).
+async fn route_exit_frame(
+    active_execs: &Arc<Mutex<HashMap<i64, ActiveExec>>>,
+    active_attaches: &Arc<Mutex<HashMap<i64, ActiveAttach>>>,
+    exit: ExitFrame,
+) {
+    {
+        let mut execs = active_execs.lock().await;
+        if let Some(mut slot) = execs.remove(&exit.exec_id) {
+            if let Some(tx) = slot.exit_tx.take() {
+                let _ = tx.send(exit);
+            }
+            return;
+        }
+    }
+    let mut attaches = active_attaches.lock().await;
+    if let Some(mut slot) = attaches.remove(&exit.exec_id) {
+        if let Some(tx) = slot.exit_tx.take() {
+            let _ = tx.send(exit);
+        }
     }
 }

@@ -16,16 +16,19 @@ the comparison instead of re-deriving it.
 > "divergence" gets resolved — by us adopting it or by it failing — move
 > it to the ledger with a note rather than deleting it.
 
-**Last reviewed:** 2026-06-10 (IronClaw entry added; MXC/OpenShell
-sections unchanged from the 2026-06-03 pass).
+**Last reviewed:** 2026-06-13 (oMLX Integrations-pane entry added at
+v1.0/8.6; IronClaw entry from 2026-06-10; MXC/OpenShell from 2026-06-03).
 
 ## The systems
 
-Three systems are tracked. The first two are **substrate-layer**
+Four systems are tracked. The first two are **substrate-layer**
 (they occupy the same stack position as proxd); the third is
 **runtime-layer** (it occupies the position `strategos` will occupy in
 the v2/v3 era, and is therefore validation for a *deferred* bet rather
-than competition for a current one).
+than competition for a current one); the fourth (**oMLX**) is an
+**inference engine — Proxenos's own supplier** — whose desktop app has
+grown an overlapping *launcher* surface, so it is tracked for **territory**
+(the control-plane layer, v1.0/phase-8), not isolation primitives.
 
 Two relevant substrate systems launched at Microsoft Build 2026
 (2026-06-02). They are **cooperating layers, not competitors**, and
@@ -64,6 +67,17 @@ vertically-integrated system.
   inference defaults to NEAR AI's serving infrastructure. A parallel
   ground-up rewrite ("Reborn," separate binary and state root) is in
   flight on a branch, suggesting the legacy architecture is mid-restructure.
+- **oMLX (engine + its desktop app).** The local inference engine
+  Proxenos consumes as a backend (the oMLX adapter, v1.0/phase-2) — its
+  *supplier*: every engine improvement accrues to Proxenos pools. Its own
+  app has grown an **Integrations pane**: host-level, env-wired
+  convenience launchers (`omlx launch claude|codex|opencode|openclaw|
+  hermes|pi|copilot`), a two-state Cloud/Local toggle, per-integration
+  default models, a shared MCP config. What it is *not*: no sandboxing, no
+  network policy, no audit, no credential brokering, no multi-backend. The
+  engine's cockpit grew a launcher hub. This touches the **control-plane**
+  bet (v1.0/phase-8): it's the nearest neighbour to the Proxenos app's
+  "launch a harness" surface.
 
 **Where Proxenos sits relative to the substrate systems:** it is *both
 layers fused* — its own substrate (`libcontainer`/youki on Linux, Apple
@@ -87,6 +101,23 @@ origin of ADR
 [0002](../decisions/0002-no-local-tcp-boundary.md)'s motivating
 incident: the *ClawJacked* localhost-hijack class was demonstrated
 against OpenClaw, the system IronClaw reimplements.
+
+**Where Proxenos sits relative to oMLX:** *downstream and adjacent, not in
+competition.* The cores don't collide — oMLX is the **engine** (and
+Proxenos's supplier); Proxenos is the **containment/brokering/fleet
+plane**. The one real overlap is two "run Claude Code locally" buttons,
+and the division is stated, not hidden: oMLX's Integrations pane is the
+quick, trusted, **unsandboxed, single-engine** launch; the Proxenos app's
+recipe surface is the **contained, policy-bounded, audited, any-backend**
+launch (design-notes decision 1, the four tenets the app implements). The
+**foil to the [`future/0017`](../future/0017-wasm-component-host.md)
+containment thesis** is exactly this: OpenClaw/Hermes/Pi launched
+host-level-trusted from a launcher hub is the un-contained shape 0017
+argues against — orchestrators consolidating at host-level launchers is
+the trend to watch. **Revisit rule:** if oMLX grows sandboxing or
+multi-backend brokering, the territorial calculus reopens; until then the
+differentiation (containment + fleet + audit + multi-backend) holds, and
+oMLX remains the supplier whose improvements accrue to Proxenos pools.
 
 ## Convergence ledger — bets the industry independently matched
 
@@ -299,6 +330,8 @@ can't is a separate-kernel micro-VM escalation tier.
 - [`sandboxing.md`](sandboxing.md) — the shipped sandbox architecture.
 - [`harness-recipes.md`](harness-recipes.md) — the mechanism by which
   IronClaw-class runtimes are hosted today, ahead of strategos.
+- [`app.md`](app.md) — the control-plane app (v1.0/phase-8), where the
+  four oMLX tenets are implemented and the launcher-hub division lives.
 - ADR [0002](../decisions/0002-no-local-tcp-boundary.md) — the UDS-only
   boundary; ClawJacked originates in IronClaw's product lineage.
 - ADR [0007](../decisions/0007-sandbox-session-authority-hardening.md) —

@@ -64,6 +64,9 @@ proxenos/
 │   ├── proxenos-agent-entrypoint/   # binary: in-sandbox PID-1        (foundation 4)
 │   ├── proxenos-doctor/             # environment diagnostics
 │   └── proxenos-test-client/        # CLI test harness for the daemon
+├── app/                             # control-plane app               (v1.0 phase 8)
+│   ├── src-tauri/                   # workspace member: proxenos-app (Tauri core)
+│   └── src/                         # Svelte 5 + TS frontend (Bun + Vite; see app/README.md)
 └── proto/                           # .proto files
 ```
 
@@ -203,6 +206,14 @@ cargo build --workspace
 ```
 
 The `rpm-ostree install dbus-devel pkgconf-pkg-config` route also works but overlays the package onto the base image and requires a reboot — overkill for a build dep. See `docs/architecture/credentials.md` "Verified on Linux" for the broader Aurora/KDE Plasma setup notes and a documented binary-safety limitation in KDE's Secret Service shim.
+
+## The control-plane app (macOS)
+
+v1.0 ships a desktop **control-plane app** (`app/` — the `proxenos-app` Tauri core + a Svelte 5 frontend), macOS-only in v1.0 (the Linux fast-follow flips the cfg gates). It is an ordinary daemon IPC client carrying no authority of its own; the daemon (`proxd`) ships inside the app bundle and runs as a per-user launchd login item, so installing the app brings up the node. Distribution is a signed + notarized **DMG** with in-app updates (`tauri-plugin-updater`) and a pending-public Homebrew Cask. The bundled daemon reads its launch defaults from `<state_dir>/config.toml` (precedence flag ▸ env ▸ file ▸ default), so the signed plist runs a bare `proxd`.
+
+- Dev loop + frontend conventions: [`app/README.md`](app/README.md).
+- Architecture: [`docs/architecture/app.md`](docs/architecture/app.md).
+- Build a DMG: [`scripts/build-app-dmg-macos.sh`](scripts/build-app-dmg-macos.sh) (ad-hoc by default; `SIGN_IDENTITY=… NOTARIZE=1` for a release build). See [`docs/build/updater.md`](docs/build/updater.md) and [`docs/build/clean-machine-acceptance.md`](docs/build/clean-machine-acceptance.md).
 
 ## License
 

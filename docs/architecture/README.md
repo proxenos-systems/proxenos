@@ -16,6 +16,9 @@ normative specs).
 | [backends.md]        | `BackendAdapter` trait, the three adapters (oMLX/Anthropic/OpenAI-compatible), the credential resolver, reconcile loop | v1.0/2+5 |
 | [network-policy.md]  | Egress proxy, CONNECT-passthrough, allow-list enforcement, `network.*` audit | v1.0/3 |
 | [harness-recipes.md] | `HarnessRecipe`, `recipe_launch` pre-issuance, the seeded Claude Code default, `RecipeManage` | v1.0/4 |
+| [routing.md]         | Routing engine: pure `decide()`, six-factor scorer, presets, route aliases, the bench trigger | v1.0/6 |
+| [endpoint.md]        | Unified inference endpoint: dispatch, flavor/alias routing, bind-time credential attach, the per-sandbox inference channel | v1.0/7 |
+| [app.md]             | Control-plane app + distribution: the Tauri client, the launch surfaces, PTY/jobs, signing/notarization/updater/launchd | v1.0/8 |
 | [invariants.md]      | Consolidated normative "do-not-break" rules (all subsystems) | — |
 | [licensing-and-contribution.md] | Open-core/AGPL boundary, ownership + aggregation shields, dual-license, CLA, cross-repo rules | — |
 
@@ -43,6 +46,9 @@ Not subsystem deep-dives, but they reason at the architecture level:
 [backends.md]: ./backends.md
 [network-policy.md]: ./network-policy.md
 [harness-recipes.md]: ./harness-recipes.md
+[routing.md]: ./routing.md
+[endpoint.md]: ./endpoint.md
+[app.md]: ./app.md
 [invariants.md]: ./invariants.md
 [licensing-and-contribution.md]: ./licensing-and-contribution.md
 [landscape.md]: ./landscape.md

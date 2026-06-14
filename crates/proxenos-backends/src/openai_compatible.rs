@@ -151,12 +151,21 @@ struct Architecture {
 // Pure mappers
 // =============================================================================
 
-/// Parse a USD-per-token price string to USD-per-million-tokens. A missing or
-/// unparseable value is `0.0` (not an error — pricing is opportunistic
-/// enrichment; a provider that omits or garbles it is treated as free, never a
-/// probe failure).
+/// Parse a USD-per-token price string to USD-per-million-tokens. A missing,
+/// unparseable, or negative value is `0.0` (not an error — pricing is
+/// opportunistic enrichment; a provider that omits or garbles it is treated as
+/// unpriced, never a probe failure).
 fn price_per_mtok(s: Option<&str>) -> f64 {
     s.and_then(|v| v.trim().parse::<f64>().ok())
+        // OpenRouter returns "-1" as a "variable / not-fixed price" sentinel on
+        // its router/meta models (openrouter/auto, fusion, pareto-code,
+        // bodybuilder), where the real cost depends on the model the router
+        // picks per request. It is NOT a price — and a negative cost would both
+        // make the pool score as the cheapest possible AND, via a negative
+        // `min_cost`, zero out every priced peer's cost factor in the scorer
+        // (proxenos-routing). Treat any negative as unpriced, the same 0.0 a
+        // missing/garbled value already yields.
+        .filter(|&per_tok| per_tok >= 0.0)
         .map(|per_tok| per_tok * 1_000_000.0)
         .unwrap_or(0.0)
 }
@@ -198,6 +207,7 @@ fn map_model(m: &OaiModel) -> DiscoveredPool {
             quantization: None,
             mtp_capable: false,
             family: None,
+            size_bytes: None,
         },
         acceleration: Acceleration {
             mtp_active: false,
@@ -287,6 +297,26 @@ mod tests {
         assert_eq!(p.cost_vector.output_usd_per_mtok, 0.0);
         assert_eq!(p.cost_vector.free_tier_quota_tok, None);
         assert_eq!(p.model_facts.modality, vec![Modality::Text]);
+    }
+
+    #[test]
+    fn negative_price_sentinel_is_treated_as_unpriced() {
+        // OpenRouter returns "-1" on its router/meta models (openrouter/auto,
+        // fusion, pareto-code, bodybuilder) to mean "variable price" — the
+        // cost depends on the underlying model the router selects. It must map
+        // to 0.0 (unpriced), NEVER a negative cost: a negative blended cost
+        // corrupts the scorer's cost factor (it scores as cheapest-possible
+        // and drags `min_cost` negative, zeroing every priced peer).
+        let list = parse(
+            r#"{"data":[{"id":"openrouter/auto",
+                "pricing":{"prompt":"-1","completion":"-1"}}]}"#,
+        );
+        let p = &map_model(&list.data[0]);
+        assert_eq!(p.cost_vector.input_usd_per_mtok, 0.0);
+        assert_eq!(p.cost_vector.output_usd_per_mtok, 0.0);
+        // And specifically not negative (the bug this guards).
+        assert!(p.cost_vector.input_usd_per_mtok >= 0.0);
+        assert!(p.cost_vector.output_usd_per_mtok >= 0.0);
     }
 
     #[test]

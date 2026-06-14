@@ -156,7 +156,10 @@ fn proto_to_mount(p: proto::RecipeMountProto) -> Result<RecipeMount, RecipeError
     })
 }
 
-fn mount_role_to_proto(r: MountRole) -> proto::MountRoleProto {
+/// Map a domain [`MountRole`] to its wire enum. Public for the same
+/// reason as [`proto_to_mount_role`]: `LaunchRecipe` clients carry
+/// mount roles on the wire (one host path per role).
+pub fn mount_role_to_proto(r: MountRole) -> proto::MountRoleProto {
     use proto::MountRoleProto as P;
     match r {
         MountRole::Project => P::MountRoleProject,
@@ -333,7 +336,7 @@ mod tests {
                 },
                 RecipeMount {
                     role: MountRole::Work,
-                    guest_path: PathBuf::from("/work"),
+                    guest_path: PathBuf::from("/harness"),
                     read_write: true,
                 },
             ],

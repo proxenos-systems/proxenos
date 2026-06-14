@@ -228,9 +228,9 @@ async fn live_macos_recipe_launch_claude_code_against_omlx() -> Result<()> {
         &launched.sandbox_id,
         &recipe_sh(
             "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/work/claude-stderr.txt; rc=$?; \
-             cat /work/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /work/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
              exit $rc",
             180_000,
         ),

@@ -17,6 +17,7 @@
 mod dispatch;
 mod error;
 pub mod error_codes;
+pub mod jobs;
 pub mod recipe_launch;
 mod sandbox_create;
 
@@ -126,6 +127,12 @@ pub struct Kernel {
     pub node: NodeId,
     /// Daemon build version, returned in `PingResponse.daemon_version`.
     pub daemon_version: &'static str,
+    /// In-memory async-job registry (v1.0/8.2 — `future/0018`). The
+    /// session-scoped submit/status/list bookkeeping over the two
+    /// recorded long RPCs. Not a datastore: never `None`, never
+    /// persisted, constructed internally by [`Kernel::new`] (no
+    /// constructor churn).
+    pub jobs: Arc<jobs::JobRegistry>,
 }
 
 impl Kernel {
@@ -164,6 +171,7 @@ impl Kernel {
             default_route_preset,
             node,
             daemon_version,
+            jobs: Arc::new(jobs::JobRegistry::new()),
         }
     }
 }

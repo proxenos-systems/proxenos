@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main-window baseline: core Tauri APIs, the native file-dialog plugin (v1.0/8.5 — the launch dialog's folder pickers), and the updater + process plugins (v1.0/8.6 — in-app updates and the relaunch that follows). Every daemon operation goes through the explicit invoke commands.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "dialog:default",
+    "updater:default",
+    "process:default"
+  ]
+}

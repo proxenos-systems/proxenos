@@ -196,6 +196,7 @@ message SandboxExecStartedPayload {
   string argv_hash = 2;                  // hex SHA-256 of argv joined by 0x00; full argv is not audited
   string authorizing_capability = 3;     // CapabilityId of the SandboxExec cap
   uint64 wall_time_ms = 4;               // per-exec timeout from ExecCommand
+  bool tty = 5;                          // v1.0/8.1: true for an interactive PTY attach (append-only payload field, not a new kind)
 }
 
 // AUDITED: kind = "sandbox.exec_completed"
