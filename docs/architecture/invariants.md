@@ -1042,9 +1042,22 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   no directive or no wired sink ⇒ no channel, no pump). Possession of the
   channel IS the inference grant in v1 (no `LlmInference` capability; a
   first-class one is a recorded v2 multi-principal question).
-- **The host listener is opt-in and loopback-only** (`PROXENOS_HTTP_LISTEN`,
-  default off; non-loopback refused at startup AND at bind). No TLS, no
-  off-box exposure in v1.
+- **The host listener is loopback-only and performs NO caller authentication —
+  by design, not omission** (`PROXENOS_HTTP_LISTEN`; non-loopback refused at
+  startup AND at bind, with an accept-time loopback filter as a third barrier).
+  No TLS, no off-box exposure in v1. It is **enabled-and-visible by default**
+  for packaged installs (the launchd flow writes `http_listen`; the Settings
+  pane discloses it with an OFF switch — v1.0/8r, Finding A), *safe by default*
+  because its only access control is an **Origin/Host allow-list** on the
+  `HostLoopback` path (`host_loopback_guard`): a request carrying a browser
+  `Origin`, or a non-loopback `Host`, is `403`'d **before dispatch**, closing
+  the DNS-rebinding-via-browser vector. A possession token is deliberately NOT
+  added: the per-principal boundary is the (v2) mesh ingress
+  (`Requestor::FleetPeer`), never a loopback socket — a listener-local secret
+  proves only "the local operator", never a seat (see the seat-boundary
+  invariant under Capabilities, and `docs/future/0021`). The guard is scoped to
+  `HostLoopback`; the per-sandbox channel (`Attribution::Sandbox`) is never
+  browser-reachable and is untouched.
 - **NO_PROXY is injected, not assumed** (live-found at the 7.4 flagship —
   the corrected decision-1 assumption): whenever a backend injects the egress
   proxy vars it also injects `NO_PROXY`/`no_proxy=localhost,127.0.0.1,::1`,

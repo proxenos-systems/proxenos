@@ -449,7 +449,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   NO mid-stream failover; attribution is structural (an append-only `route.decided`
   payload field, not a kind); `RouterState` counters balance on every exit path; the
   channel exists iff the recipe targets `proxenos://broker` (fail-closed both
-  backends); the host listener is opt-in loopback-only; NO_PROXY is injected, never
+  backends); the host listener is loopback-only + does NO caller auth by design,
+  gated only by an Origin/Host allow-list on the `HostLoopback` path
+  (`host_loopback_guard`, v1.0/8r — closes DNS-rebinding; a token is the wrong
+  primitive, `future/0021`); NO_PROXY is injected, never
   assumed; the `/v1`-suffix convention is now FOUR sites; seed generations are
   sentinel-gated per-generation; `AliasTarget::Any` declares NO class floor — it never
   relaxes the unclassified-vs-floor rule. Deep-dive: `docs/architecture/endpoint.md`.

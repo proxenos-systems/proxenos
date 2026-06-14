@@ -16,8 +16,11 @@
     appVersion,
     defaultStateDir,
     describeError,
+    endpointListenSet,
+    endpointListenStatus,
     launchAgentSet,
     launchAgentStatus,
+    type EndpointListenStatus,
     type LaunchAgentStatus,
   } from "../ipc";
   import {
@@ -41,14 +44,23 @@
   let launchBusy = $state(false);
   let launchError: string | null = $state(null);
 
+  // Loopback inference-endpoint launch default — read from config.toml,
+  // no daemon connection needed (v1.0/8r, Finding A).
+  let endpoint: EndpointListenStatus | null = $state(null);
+  let endpointBusy = $state(false);
+  let endpointError: string | null = $state(null);
+
   // App version is a build constant; the default state dir is a one-shot
-  // resolve; the launch-agent status is a local probe. None need a
-  // connection.
+  // resolve; the launch-agent + endpoint status are local probes. None
+  // need a connection.
   $effect(() => {
     void appVersion().then((v) => (appVer = v));
     void defaultStateDir().then((v) => (defaultDir = v));
     void launchAgentStatus()
       .then((s) => (launchAgent = s))
+      .catch(() => {});
+    void endpointListenStatus()
+      .then((s) => (endpoint = s))
       .catch(() => {});
   });
 
@@ -61,6 +73,18 @@
       launchError = describeError(e);
     } finally {
       launchBusy = false;
+    }
+  }
+
+  async function setEndpoint(enabled: boolean) {
+    endpointBusy = true;
+    endpointError = null;
+    try {
+      endpoint = await endpointListenSet(enabled);
+    } catch (e) {
+      endpointError = describeError(e);
+    } finally {
+      endpointBusy = false;
     }
   }
 
@@ -237,6 +261,43 @@
     {#if launchError}
       <p class="error">{launchError}</p>
     {/if}
+  {/if}
+</section>
+
+<!-- Local inference endpoint -->
+<section>
+  <h2>Local inference endpoint</h2>
+  <p class="hint">
+    A small HTTP endpoint on <span class="mono">localhost</span> that a coding
+    harness running on this Mac can point at (set its base URL to
+    <span class="mono">http://{endpoint?.address ?? "127.0.0.1:8645"}</span>) to
+    use Proxenos for inference. It listens on the loopback interface only and
+    refuses browser requests, so it isn't reachable from other machines or web
+    pages — it's on by default and safe to leave on.
+  </p>
+  <label class="toggle">
+    <input
+      type="checkbox"
+      checked={endpoint?.enabled ?? false}
+      disabled={endpointBusy || endpoint === null}
+      onchange={(e) => setEndpoint(e.currentTarget.checked)}
+    />
+    <span>Serve the local inference endpoint</span>
+  </label>
+  {#if endpoint}
+    <span class="sub">
+      {#if endpoint.enabled}
+        On — the daemon listens on <span class="mono">{endpoint.address}</span>
+        (loopback only; browser-origin requests refused). Changes apply the next
+        time the daemon starts.
+      {:else}
+        Off — no local inference endpoint. Turn it on to point a host-side
+        harness at Proxenos.
+      {/if}
+    </span>
+  {/if}
+  {#if endpointError}
+    <p class="error">{endpointError}</p>
   {/if}
 </section>
 

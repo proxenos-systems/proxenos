@@ -29,7 +29,10 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0015 | `recipe-base-image-layering` | Deferred refinement | Not blocking v1.0; v1.0/phase-4 ships option A (Node in the base image). Build-time harness layer (§1, v1.x) once a non-harness sandbox population emerges or the 200 MB base ceiling strains; recipe-time/operator-supplied userland composition (§2, v2+). |
 | 0016 | `in-sandbox-plain-http-inference` | Functional limitation | Not blocking v1.0 (v1.0 ships with the limitation, fully diagnosed); phase-7 brokered endpoint is the designed resolution. Component-hosted orchestrators are unaffected (`future/0017`). |
 | 0017 | `wasm-component-host` | Deferred feature | Not blocking v1.0; the component-host primitive + `strategos` resident orchestrator are the v2/v3 era. Tags 46–49 reserved untouched. |
-| 0018 | `async-long-rpc-status` | Deferred refinement | Not blocking v1.0; `recipe_launch` (4.7) and `calibrate_pool` (6.4) hold a dispatch connection for operator-scale durations — correct for a single-operator CLI. Generic submit/status (or status-stream) pattern, solved once; trigger = the first UI-facing consumer (phase-8 app expected; phase-7 endpoint streaming a possible early arrival). |
+| 0018 | `async-long-rpc-status` | Deferred refinement | Not blocking v1.0; `recipe_launch` (4.7) and `calibrate_pool` (6.4) hold a dispatch connection for operator-scale durations — correct for a single-operator CLI. Generic submit/status (or status-stream) pattern, solved once; trigger = the first UI-facing consumer (phase-8 app expected; phase-7 endpoint streaming a possible early arrival). Resolved at v1.0/8.2 (the async-job registry). |
+| 0019 | `pty-reattach-after-disconnect` | Deferred feature | Not blocking v1.0 (deliberate scope cut, v1.0/8.1); client disconnect = SIGHUP hangup, no reattach. Trigger = an operator-facing reattach need. |
+| 0020 | `stale-socket-steal-liveness` | Low | Not blocking; dev-loop footgun, the common trigger fixed at v1.0/8.4. |
+| 0021 | `host-listener-disclosure-and-non-loopback` | Low | Not blocking; the DNS-rebinding-via-browser vector is closed at v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS + multi-tenant-propagation revisit triggers, and records why a listener-local token is the wrong primitive. |
 
 ## When to add a note here
 

@@ -29,6 +29,10 @@ mod state;
 use std::net::SocketAddr;
 
 use axum::Router;
+use axum::extract::Request;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
@@ -63,6 +67,15 @@ pub fn router(state: EndpointState) -> Router {
 /// **Loopback-only**: a non-loopback `addr` is refused before the bind (the
 /// endpoint never listens off-box in v1 — no TLS, no remote exposure; the daemon
 /// also validates this at startup so a bad `PROXENOS_HTTP_LISTEN` fails fast).
+///
+/// **Caller auth (v1.0/8r, Finding A):** the host listener performs *no* caller
+/// authentication — by design, not omission. It is the one ingress a browser
+/// origin or a DNS-rebinding request can physically reach, so it is gated by an
+/// Origin/Host allow-list (`host_loopback_guard`, added in [`serve_connections`])
+/// and an accept-time loopback filter (`LoopbackOnly`). A possession token would
+/// be the *wrong* primitive: a secret readable on a loopback socket proves only
+/// "the local operator", never a specific seat — per-principal authentication
+/// lives at the (v2) mesh ingress, never here (see `docs/future/0021`).
 pub async fn serve_host_listener(
     addr: SocketAddr,
     state: EndpointState,
@@ -74,7 +87,16 @@ pub async fn serve_host_listener(
         local = %listener.local_addr()?,
         "inference endpoint host listener bound (loopback-only)"
     );
-    serve_connections(listener, Attribution::HostLoopback, state, shutdown).await
+    // Wrap in the accept-time loopback filter (defense-in-depth, independent of
+    // the bind-time `ensure_loopback` check) and serve through the shared seam;
+    // `serve_connections` adds the Origin/Host browser guard for `HostLoopback`.
+    serve_connections(
+        LoopbackOnly(listener),
+        Attribution::HostLoopback,
+        state,
+        shutdown,
+    )
+    .await
 }
 
 /// Serve [`router`] over an accepted-connection source, tagging every request
@@ -99,7 +121,16 @@ where
 {
     // Inject the attribution into every request's extensions (decision 5); 7.2
     // dispatch reads it for the `route.decided` requestor-context field.
-    let app = router(state).layer(axum::Extension(attribution));
+    let is_host_loopback = matches!(attribution, Attribution::HostLoopback);
+    let mut app = router(state).layer(axum::Extension(attribution));
+    // The host TCP listener is the one ingress a browser origin or a
+    // DNS-rebinding request can physically reach (v1.0/8r, Finding A). Gate it
+    // with an Origin/Host allow-list applied ONLY to that path; the per-sandbox
+    // channel (`Attribution::Sandbox`) is never browser-reachable and is left
+    // untouched — its requests carry no browser `Origin`.
+    if is_host_loopback {
+        app = app.layer(axum::middleware::from_fn(host_loopback_guard));
+    }
     axum::serve(listener, app)
         .with_graceful_shutdown(async move { shutdown.cancelled().await })
         .await
@@ -120,9 +151,165 @@ fn ensure_loopback(addr: SocketAddr) -> std::io::Result<()> {
     }
 }
 
+/// Reject a request the loopback inference listener must not serve: any browser
+/// `Origin` (legitimate SDK/CLI harness clients never send one), or a `Host`
+/// that is not a loopback name (the lever a DNS-rebinding browser pulls).
+/// Applied ONLY to the [`Attribution::HostLoopback`] path (see
+/// [`serve_connections`]); the per-sandbox channel is never browser-reachable.
+async fn host_loopback_guard(req: Request, next: Next) -> Response {
+    if let Err(msg) = check_host_loopback(req.headers()) {
+        return (StatusCode::FORBIDDEN, msg).into_response();
+    }
+    next.run(req).await
+}
+
+/// The pure header check behind [`host_loopback_guard`] (unit-tested directly).
+/// `Err` carries the refusal reason; `Ok` lets the request through.
+fn check_host_loopback(headers: &HeaderMap) -> Result<(), &'static str> {
+    // Browsers attach `Origin` to fetch/XHR; CLI/SDK inference clients do not.
+    // A present `Origin` therefore means a browser is driving the loopback
+    // endpoint — refused outright (there is no CORS surface in v1).
+    if headers.contains_key(header::ORIGIN) {
+        return Err("the loopback inference endpoint refuses requests carrying an Origin header");
+    }
+    // DNS rebinding rides the `Host`: the victim browser resolves an
+    // attacker-controlled name to 127.0.0.1 and sends `Host: attacker.example`.
+    // Requiring a loopback `Host` defeats it; a missing `Host` is refused too
+    // (every legitimate loopback client sends one).
+    match headers.get(header::HOST) {
+        None => Err("the loopback inference endpoint requires a loopback Host header"),
+        Some(value) => match value.to_str() {
+            Ok(v) if host_header_is_loopback(v) => Ok(()),
+            _ => Err("the loopback inference endpoint refuses a non-loopback Host header"),
+        },
+    }
+}
+
+/// Whether a `Host` header value names a loopback host, ignoring any `:port`.
+/// Accepts `localhost` (case-insensitive), any `127.0.0.0/8` IPv4, and a
+/// bracketed `[::1]` IPv6 literal. The port is not a security boundary here —
+/// the loopback-ness of the host is.
+fn host_header_is_loopback(value: &str) -> bool {
+    let value = value.trim();
+    // Bracketed IPv6 literal: `[::1]` or `[::1]:port`.
+    if let Some(rest) = value.strip_prefix('[') {
+        return match rest.split_once(']') {
+            Some((inner, _port)) => inner
+                .parse::<std::net::Ipv6Addr>()
+                .map(|a| a.is_loopback())
+                .unwrap_or(false),
+            None => false,
+        };
+    }
+    // `host` or `host:port` — a DNS name or IPv4 has no embedded colon, so the
+    // host is everything before the first colon.
+    let host = value.split(':').next().unwrap_or(value);
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .map(|a| a.is_loopback())
+        .unwrap_or(false)
+}
+
+/// An [`axum::serve::Listener`] wrapper that drops any accepted connection whose
+/// peer is not loopback — accept-time defense-in-depth, independent of the
+/// bind-time [`ensure_loopback`] guard. A socket bound to a loopback address
+/// cannot physically receive a non-loopback peer, so this only ever fires if a
+/// future change lets a non-loopback bind through; it costs one address check
+/// per connection.
+struct LoopbackOnly(TcpListener);
+
+impl axum::serve::Listener for LoopbackOnly {
+    type Io = tokio::net::TcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let (io, addr) = axum::serve::Listener::accept(&mut self.0).await;
+            if addr.ip().is_loopback() {
+                return (io, addr);
+            }
+            tracing::warn!(
+                peer = %addr,
+                "inference host listener: dropped a non-loopback connection"
+            );
+            drop(io);
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        axum::serve::Listener::local_addr(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::HeaderValue;
+
+    fn headers(pairs: &[(header::HeaderName, &str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(k.clone(), HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    #[test]
+    fn loopback_hosts_are_recognized() {
+        for s in [
+            "127.0.0.1",
+            "127.0.0.1:8645",
+            "127.0.0.5:1",
+            "localhost",
+            "localhost:8645",
+            "LOCALHOST",
+            "[::1]",
+            "[::1]:8645",
+        ] {
+            assert!(host_header_is_loopback(s), "{s} should be loopback");
+        }
+    }
+
+    #[test]
+    fn non_loopback_hosts_are_rejected() {
+        for s in [
+            "attacker.example",
+            "attacker.example:8645",
+            "10.0.0.1",
+            "192.168.1.10:8645",
+            "0.0.0.0",
+            "[2001:db8::1]",
+            "",
+        ] {
+            assert!(!host_header_is_loopback(s), "{s} should NOT be loopback");
+        }
+    }
+
+    #[test]
+    fn guard_passes_loopback_host_without_origin() {
+        assert!(check_host_loopback(&headers(&[(header::HOST, "127.0.0.1:8645")])).is_ok());
+    }
+
+    #[test]
+    fn guard_refuses_any_origin() {
+        let h = headers(&[
+            (header::HOST, "127.0.0.1:8645"),
+            (header::ORIGIN, "https://evil.example"),
+        ]);
+        assert!(check_host_loopback(&h).is_err());
+    }
+
+    #[test]
+    fn guard_refuses_non_loopback_host() {
+        assert!(check_host_loopback(&headers(&[(header::HOST, "attacker.example")])).is_err());
+    }
+
+    #[test]
+    fn guard_refuses_missing_host() {
+        assert!(check_host_loopback(&HeaderMap::new()).is_err());
+    }
 
     #[test]
     fn loopback_addresses_are_accepted() {

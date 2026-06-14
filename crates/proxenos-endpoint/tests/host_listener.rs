@@ -84,6 +84,56 @@ async fn skeleton_routes_serve() {
 }
 
 #[tokio::test]
+async fn host_listener_guard_refuses_a_browser_origin(/* v1.0/8r, Finding A */) {
+    let h = Harness::new().await;
+    h.aliases.seed_default_aliases().await.unwrap();
+    let state = h.state(PolicyPreset::PreferLocal);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let server = tokio::spawn(serve_connections(
+        listener,
+        Attribution::HostLoopback,
+        state,
+        shutdown.clone(),
+    ));
+    let base = format!("http://{addr}");
+    let client = reqwest::Client::new();
+
+    // A browser `Origin` on the loopback inference endpoint is refused at the
+    // guard — 403, BEFORE dispatch. Dispatch never produces a 403 (its codes are
+    // 400/404/500/502), so a 403 here proves the guard pre-empted routing and no
+    // `route.decided` was emitted. This is the DNS-rebinding-via-browser close.
+    let r = client
+        .post(format!("{base}/v1/messages"))
+        .header(reqwest::header::ORIGIN, "https://evil.example")
+        .json(&serde_json::json!({ "model": "proxenos/small" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 403, "a browser Origin must be refused");
+
+    // The same request from a normal loopback client (reqwest sends a loopback
+    // `Host` and no `Origin`) passes the guard and reaches dispatch — here it
+    // 404s because no pools are registered, NOT 403. Legit clients are served.
+    let r = client
+        .post(format!("{base}/v1/messages"))
+        .json(&serde_json::json!({ "model": "proxenos/small" }))
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(
+        r.status().as_u16(),
+        403,
+        "a loopback client with no Origin must pass the guard"
+    );
+
+    shutdown.cancel();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn host_listener_refuses_a_non_loopback_bind() {
     let h = Harness::new().await;
     let state = h.state(PolicyPreset::PreferLocal);
