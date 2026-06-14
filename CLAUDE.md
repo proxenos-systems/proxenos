@@ -117,7 +117,10 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.8.0**.
+Registered audit kinds total **43**; workspace version **0.8.1** (the v1.0/8r
+review-remediation + multi-seat-seam-hardening cleanup — see
+[`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md);
+phase-8 closed at `0.8.0`).
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
 as-builts, and the commit bodies (`git show <sha>` is verbose by design); this
