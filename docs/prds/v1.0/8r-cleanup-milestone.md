@@ -310,6 +310,14 @@ split is the most likely place such a branch could creep in.
   committed ADR* — monetization is the v2 mesh/seat tier, not single-machine
   seats — so the false finding stops re-spawning on future review passes. Keep
   the annotation dated and pointing at ADR-0009 + Amendment 03 by name.
+  - **As-built (v1.0/8r):** the founder chose to *freeze* the handoff doc rather
+    than annotate it, and — once every finding was integrated into the tree — to
+    remove `proxenos-review-handoff.md` from the repo. So the seat-gate
+    reconciliation lives **only** in `licensing-and-contribution.md` (the "What
+    is NOT in the core" paragraph), stated generically (it does not name the
+    handoff doc); the review doc is intentionally absent. This is the
+    plan-sanctioned "leave the review doc frozen and capture the reconciliation
+    only in the licensing deep-dive" option.
 
 ---
 
