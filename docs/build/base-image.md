@@ -180,21 +180,28 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# STALE as of v1.0/8.1 (the entrypoint gained the PTY exec mode — openpty
-# + the PTY frame handlers — which is a base-image input). Recapture on
-# the x86_64 devbox at the 8.1 youki live pass, the 7.4 pattern below.
-#
-# Inference-pump baseline — captured 2026-06-12 on x86_64 Aurora at the
-# v1.0/7.4 youki pass. Same image as the 4.7 baseline (trixie-slim +
-# ca-certificates curl git wget bash + the node:24-trixie-slim donor
-# payload, node v24.16.0, npm 11.13.0); the only input delta is the
-# entrypoint gaining the v1.0/phase-7 inference pump
-# (`PROXENOS_INFERENCE_LISTEN` / `/run/proxenos/inference.sock`).
-# Artifact 68 MB compressed (unchanged — the pump is entrypoint code,
-# not a new payload). Verified byte-reproducible: an independent
-# `build.sh` run and the cargo-embedded proxenos-sandbox OUT_DIR
-# artifact both produced this hash.
+# PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
+# v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
+# deferred here). Input delta over the inference-pump baseline: the
+# entrypoint gained the PTY exec mode (openpty + the PTY frame handlers,
+# v1.0/8.1) AND the youki PTY substrate fix landed this session — the
+# agent's landlock ruleset now grants file-RW + device-ioctl on the
+# /dev/pts devpts subtree (`DEFAULT_WRITABLE_DEVICES`, linux.rs). The
+# paired devpts OCI mount is daemon-side (`oci_spec.rs`) and is NOT a
+# base-image input, so it does not move this hash. Artifact 68 MB
+# compressed (68,386,529 bytes; the PTY code + landlock grant are
+# entrypoint code, not a new payload). Verified byte-reproducible: the
+# cargo build-profile and clippy-profile proxenos-sandbox OUT_DIR
+# artifacts both produced this hash.
 #   $ sha256sum target/debug/build/proxenos-sandbox-*/out/proxenos-base-image.tar.zst
+#   a2a26622e7425db54ed2ba6a8713a91bb90cfb03d08a1716225a74f9f9a1025e  proxenos-base-image.tar.zst
+#
+# Inference-pump baseline (bisect reference) — captured 2026-06-12 on
+# x86_64 Aurora at the v1.0/7.4 youki pass. Same image as the 4.7
+# baseline (trixie-slim + ca-certificates curl git wget bash + the
+# node:24-trixie-slim donor payload, node v24.16.0, npm 11.13.0); the
+# input delta was the entrypoint gaining the v1.0/phase-7 inference pump
+# (`PROXENOS_INFERENCE_LISTEN` / `/run/proxenos/inference.sock`):
 #   e80ba0b8f558944e91c99f37b6d91ae0a9053274f7f8358831f586511ce9704f  proxenos-base-image.tar.zst
 #
 # Node-bearing baseline (bisect reference) — captured 2026-06-09 on
