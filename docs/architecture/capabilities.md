@@ -265,10 +265,16 @@ higher-level policies is v2 work; the engine in v1 is the
 enforcement primitive a future policy engine compiles to. The
 shape of that DSL is deliberately not pinned in Phase 2.
 
-**Signed cross-host tokens (Phase 7 A2A).** Cross-host capability
-delegation needs an Ed25519-signed wrapper format (peer audience +
-issuance metadata); Phase 2's `Capability` struct is serialisable
-enough for that, the wrapper lands in Phase 7.
+**Signed cross-host tokens (deferred to v2.0 mesh — `docs/future/0022`).**
+Cross-host capability delegation needs an Ed25519-signed *envelope*
+(issuing-node id + peer audience + issuance metadata) over the grant. The grant
+payload already has a stable protobuf wire form (`codec::encode_grant`), so the
+v2 gap is the **signed envelope**, not basic serializability of the grant —
+`Capability`'s local identity fields (`owner_user` / `issued_by_session`) are
+DB-local UUIDs, meaningless cross-node, which the envelope (not the struct)
+carries. Originally scoped to "Phase 7 design"; v1.0/phase-7 was repurposed to
+the inference endpoint and mesh moved to v2.0 (ADR-0005), so this is tracked as
+`docs/future/0022` rather than left as a "serialisable enough" aside here.
 
 **Issue-authority bounding deferred.** `CapabilityIssue` is unbounded
 in v1 (see Wire layer): a holder can mint any grant, by design, to

@@ -74,6 +74,11 @@ proxenos-routing.workspace = true
 proxenos-sandbox.workspace = true
 proxenos-store.workspace = true
 proxenos-types.workspace = true
+# v1.0/8r (Finding A): read the launch-default `http_listen` from
+# `<state_dir>/config.toml` for the Settings endpoint disclosure/off-switch.
+# Already a workspace dep (the daemon parses the same file with it); the
+# off-switch writes via a line-scoped edit, so no format-preserving editor.
+toml.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 

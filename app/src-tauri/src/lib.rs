@@ -22,6 +22,8 @@ mod credentials;
 #[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
+mod endpoint;
+#[cfg(target_os = "macos")]
 mod jobs;
 #[cfg(target_os = "macos")]
 mod launchd;
@@ -95,6 +97,8 @@ pub fn run() {
             settings::default_state_dir,
             launchd::launch_agent_status,
             launchd::launch_agent_set,
+            endpoint::endpoint_listen_status,
+            endpoint::endpoint_listen_set,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");

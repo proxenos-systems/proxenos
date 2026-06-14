@@ -49,10 +49,20 @@ operator's own sandboxes is acceptable and useful).
 sources serve the **same router**, differing only in the
 [`Attribution`](#attribution-is-structural) injected:
 
-1. **The opt-in host listener** (`PROXENOS_HTTP_LISTEN`, default **off**):
-   loopback-only, refused otherwise — validated at daemon startup (fail-fast)
-   and again at bind (defense in depth). No TLS, no off-box exposure in v1.
-   Tagged `Attribution::HostLoopback`.
+1. **The host listener** (`PROXENOS_HTTP_LISTEN`): loopback-only, refused
+   otherwise — validated at daemon startup (fail-fast), again at bind, and a
+   third time by an accept-time loopback filter (`LoopbackOnly`). No TLS, no
+   off-box exposure in v1. Tagged `Attribution::HostLoopback`. It is
+   **enabled-and-visible by default** for packaged installs (the launchd flow
+   writes `http_listen`; the Settings pane discloses it with an OFF switch —
+   v1.0/8r, Finding A). It performs **no caller authentication** by design (a
+   loopback-socket token would prove only "the local operator", never a seat —
+   per-principal auth is the v2 mesh ingress, `docs/future/0021`); its sole
+   access control is an **Origin/Host allow-list** (`host_loopback_guard`,
+   scoped to this path): any request carrying a browser `Origin`, or a
+   non-loopback `Host`, is `403`'d before dispatch, which closes the
+   DNS-rebinding-via-browser vector while leaving CLI/SDK harness clients
+   (which send neither a browser `Origin` nor a foreign `Host`) served.
 2. **The per-sandbox inference channel** (below): each sandbox's accepted
    connections are served through a `ChannelListener` — an
    `axum::serve::Listener` over an mpsc of already-accepted byte streams —

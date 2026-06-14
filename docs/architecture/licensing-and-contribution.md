@@ -101,6 +101,45 @@ service repository must:
 No proprietary (non-AGPL) code belongs in this repository. These rules protect
 the separation shield and keep the option to take core contributions clean.
 
+## Forward-compat: the open-core boundary is additive, never subtractive
+
+The v1.0 single-machine core deliberately pre-builds the multi-user / mesh /
+org-shaped seams as **dormant additive extension points**, so the commercial
+boundary is an architectural fact, not a later subtractive retrofit that would
+cripple the open core and burn self-hoster goodwill. The load-bearing seams (all
+already present and stable at `0.8.x`):
+
+- **The audit actor model** — every consequential record carries the
+  `(actor_user, actor_session, actor_task, actor_sandbox)` tuple, and the
+  `Requestor` enum stays `#[non_exhaustive]` so the v2 `FleetPeer` variant lands
+  non-breaking (the cross-node audit-aggregation seam — see Amendment 03).
+- **`NodeId` + `CrossNodeBackendView`** — the sole cross-node projection, which
+  structurally omits node-local `endpoint_url`; v1.0 never builds these (single
+  node).
+- **`BindingTarget::User` + `owner_user`** ("capabilities never cross users") —
+  the team-credential-brokering arm.
+- **The `UserStatus` / `AuthMethod` (`#[non_exhaustive]`, "future SSO/WebAuthn") /
+  `RoleBinding` substrate** — the multi-user identity substrate (Principle 1).
+- **The IPC wire as the ONLY service → core surface** (ADR-0009): org-shaped
+  value (cross-node audit aggregation, team credential brokering, SSO, fleet
+  policy) is built ADDITIVELY on top, over IPC, in a separate repo — never carved
+  OUT of the core.
+
+**What is NOT in the core, and is not planned to be.** There is no runtime
+license key, seat count, active-user counter, tenant gate, or entitlement check
+anywhere in the daemon (verified at `0.8.0`). The only single-user enforcement is
+`IdentityError::AutoCreateRefused` — a structural refusal to silently
+auto-provision a second OS identity — which is identity hygiene, **not** a
+license check. Monetization per ADR-0009 / Amendment 03 is the **v2.0 mesh /
+hosted coordination tier** (cross-machine inference + fleet coordination; paid
+tiers tied to mesh infrastructure costs), **not** a single-machine per-seat gate;
+v1.0 single-machine is genuinely free and multi-user-capable by design. (This
+reconciles a recurring mis-statement — that "the daemon refuses >1 active user
+without a license" — which has no committed ADR and is not implemented.) If a
+single-machine seat licence ever became a chosen direction it would be a NEW gate
+added ON TOP of the existing `UserId` / `SessionId` tuple + the
+`AutoCreateRefused` path, requiring zero carve-out from the core.
+
 ## Per-file headers and the dependency gate
 
 Every authored `.rs` under `crates/` begins with an SPDX header

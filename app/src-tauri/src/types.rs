@@ -619,6 +619,20 @@ pub struct LaunchAgentStatus {
     pub proxd_path: Option<String>,
 }
 
+/// Launch-default state of the loopback inference listener, for the Settings
+/// pane's disclosure + OFF switch (v1.0/8r, Finding A). Read from / written to
+/// `http_listen` in `<state_dir>/config.toml`; a change applies on the daemon's
+/// next (re)start (there is no runtime reload).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct EndpointListenStatus {
+    /// Whether `config.toml` configures the listener on (an `http_listen`
+    /// value is present and non-empty).
+    pub enabled: bool,
+    /// The configured loopback address when enabled (e.g. `127.0.0.1:8645`).
+    pub address: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

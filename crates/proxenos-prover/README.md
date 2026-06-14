@@ -60,7 +60,13 @@ runnable `chain.smt2` model the design brief shipped with.
 
 Shipped: the host-pattern slice (`HostPattern` exact/suffix/any) — the
 component the reachability query exercises — plus the differential test over
-it.
+it. The reachability query (`check_exfil_recombination`) bounds the
+host-pattern recombination shape **only**, not all exfiltration: it does not
+model L7-bypass / same-host-tunnel exfil (a policy-allowed binary tunnelling a
+credential out through a policy-allowed, in-scope host), which is a runtime
+property of the CONNECT-passthrough egress proxy, not a lattice component — see
+the "Deliberate non-goals" list in `ARCHITECTURE.md` and the egress threat model
+in `docs/architecture/network-policy.md`.
 
 Deferred follow-ons (see `ARCHITECTURE.md`): extend the differential test to
 the other lattice components (`PathGlob`, `HttpMethodSet` bitmask,

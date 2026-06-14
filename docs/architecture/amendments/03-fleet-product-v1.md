@@ -37,6 +37,14 @@ The bounded threat model: in v1.0, no untrusted code runs inside the daemon's pr
 
 **Principle 9 (Hash-chained audit log).** Per-machine in v1.0. Each daemon maintains its own audit log. Cross-machine aggregation is a v2.0 concern, handled by the hosted control plane on opt-in basis.
 
+> **v2.0 audit-aggregation forward-compat (recorded v1.0/8r).** The fork is already chosen above — per-node chains aggregated at the hosted control plane, the *extends-fine* option, **not** a global tamper-evident ledger. The mechanism, recorded now so it is decided-on-paper rather than re-derived under mesh pressure:
+> 1. Each node keeps its genesis-anchored single-writer chain **unchanged** — the v1.0 design (`HashInput` / `compute_entry_hash`, the permanent byte layout) is preserved verbatim per node.
+> 2. Origin attribution is added at **aggregation time** — a `node_id` envelope or an append-only `node_id` column — and is **never stamped into the hash**: stamping `node_id` into `HashInput` would be a hash-format change requiring `audit_entries_v2` per the permanent-layout invariant, whereas an append-only column leaves every per-node `entry_hash` byte (and `GENESIS_HASH`) intact.
+> 3. The control plane aggregates **metadata only** and re-verifies each node's chain **independently** — no global causal order, consistent with the content-blind hosted-layer posture (Principle 15 below).
+> 4. Cross-node ordering is best-effort by timestamp, explicitly **not** a tamper-evident global sequence.
+>
+> Specify this together with the `Requestor::FleetPeer { node_id }` audit-attribution column (the v2 actor-origin field), so the attribution column and the aggregation design land as one v2 spec. This refutes the "we may have accidentally signed up for a distributed ledger" worry: we have not — the harder fork is not required.
+
 **Principle 10 (Least privilege at process and filesystem level).** Daemon runs as the user, drops privileges if started with them, tight permissions on state files.
 
 **Principle 12 (Build for the update path from day one).** Critical in v1.0 even without a hosted update server. Sparkle for the Mac app, with the daemon bundled inside the Mac app and updated via the same path. Signed releases via the Apple Developer signing identity, notarized. Static signed appcast hosted on a CDN. v2.0 adds advisory surface in the hosted control plane.

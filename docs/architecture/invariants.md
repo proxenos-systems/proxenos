@@ -75,7 +75,25 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `Requestor` enum is `#[non_exhaustive]` so v2.0's `FleetPeer` and v3+'s `Task` /
   `Sandbox` variants can be added without breakage. The IPC, broker, and
   (forthcoming) routing surfaces must all accept and propagate `Requestor` as a
-  non-optional parameter.
+  non-optional parameter. **The inference/endpoint request path is
+  attribution-bearing (v1.0/8r):** its structural attribution
+  (`route.decided`'s `requestor_context` today) is the single-user v1
+  representation of the principal, and the session-less `SessionId(Uuid::nil())`
+  on the HTTP path is a single-user *convenience*, NOT a licence to attribute
+  inference without a principal. Any refactor (the Tier-3 dispatch split,
+  `docs/future/0023`) must keep a threading path for a real `Requestor` through
+  to the routing decision AND the audit envelope, so the v2 shared-node
+  multi-seat product can bind quota/RBAC to a verified `Requestor::FleetPeer`
+  without restructuring dispatch. The routing entry point takes `Requestor` as a
+  parameter, never a hardcoded constant.
+- **The `(actor_user, actor_session, actor_task, actor_sandbox)` identity tuple
+  is first-class and threaded on every consequential record; no code path may
+  collapse it to "the local operator" or assume a single user exists**
+  (Principle 1; v1.0/8r). `UserId` is the seat/principal abstraction — multi-seat
+  is an *additive* layer over it and must require zero schema migration. A
+  refactor that replaces a threaded `UserId`/`actor_user` with a hardcoded
+  operator identity, or introduces a global "current user", is a structural
+  violation. v1 has exactly one user; the structure does not assume it.
 
 ---
 
@@ -192,7 +210,24 @@ See also `docs/architecture/capabilities.md`,
   recipe data model (v1.0/phase-4) captures per-harness configuration
   declaratively; runtime dispatch stays harness-neutral. `match recipe_id { ... }`
   in the routing engine, the credential broker, or the audit attribution code is a
-  structural violation, not a special case.
+  structural violation, not a special case. The Tier-3 dispatch-module split
+  (`docs/future/0023`, v1.0/8r) must preserve this: the per-subsystem extraction
+  must not introduce caller-type or recipe-id branching into the attribution
+  path.
+- **The seat boundary is the mesh ingress, not the host listener** (v1.0/8r,
+  Finding A). Per-principal authentication for shared / multi-seat deployments
+  lives at the (v2) mesh ingress — a verified `Requestor::FleetPeer` carried by
+  the signed envelope of `docs/future/0022` — NEVER at the host inference
+  listener. The host listener performs no caller authentication *because no
+  listener-local primitive can*: a token/secret on a loopback socket proves only
+  "a process that could read it" = the local operator, never a specific seat, so
+  per-seat attribution is structurally impossible at that layer. The host
+  listener must therefore never gain token / seat / RBAC logic; multi-seat
+  infrastructure disables it in favour of mesh / UDS channels. This forecloses
+  the IMDSv1 trap (a single-tenant-adequate local endpoint inherited into a
+  seat-serving role it cannot attribute) and the recurring "just add a token to
+  the listener" suggestion. See the host-listener invariant (Inference endpoint)
+  and `docs/future/0021`.
 
 ---
 
@@ -1042,9 +1077,22 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   no directive or no wired sink ⇒ no channel, no pump). Possession of the
   channel IS the inference grant in v1 (no `LlmInference` capability; a
   first-class one is a recorded v2 multi-principal question).
-- **The host listener is opt-in and loopback-only** (`PROXENOS_HTTP_LISTEN`,
-  default off; non-loopback refused at startup AND at bind). No TLS, no
-  off-box exposure in v1.
+- **The host listener is loopback-only and performs NO caller authentication —
+  by design, not omission** (`PROXENOS_HTTP_LISTEN`; non-loopback refused at
+  startup AND at bind, with an accept-time loopback filter as a third barrier).
+  No TLS, no off-box exposure in v1. It is **enabled-and-visible by default**
+  for packaged installs (the launchd flow writes `http_listen`; the Settings
+  pane discloses it with an OFF switch — v1.0/8r, Finding A), *safe by default*
+  because its only access control is an **Origin/Host allow-list** on the
+  `HostLoopback` path (`host_loopback_guard`): a request carrying a browser
+  `Origin`, or a non-loopback `Host`, is `403`'d **before dispatch**, closing
+  the DNS-rebinding-via-browser vector. A possession token is deliberately NOT
+  added: the per-principal boundary is the (v2) mesh ingress
+  (`Requestor::FleetPeer`), never a loopback socket — a listener-local secret
+  proves only "the local operator", never a seat (see the seat-boundary
+  invariant under Capabilities, and `docs/future/0021`). The guard is scoped to
+  `HostLoopback`; the per-sandbox channel (`Attribution::Sandbox`) is never
+  browser-reachable and is untouched.
 - **NO_PROXY is injected, not assumed** (live-found at the 7.4 flagship —
   the corrected decision-1 assumption): whenever a backend injects the egress
   proxy vars it also injects `NO_PROXY`/`no_proxy=localhost,127.0.0.1,::1`,

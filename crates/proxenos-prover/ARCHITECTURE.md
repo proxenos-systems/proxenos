@@ -77,6 +77,20 @@ precomputed subset bits if performance ever demands it.
   (`PathGlob`, `HttpMethodSet`, `CredentialUse`, namespace prefixes,
   `DnsHostPattern`, `NetworkPolicy`) are follow-ons that extend the same
   `lattice_smt` + differential-test pattern.
+- **L7-bypass / same-host-tunnel exfil is out of model.** The reachability query
+  (`check_exfil_recombination`) models destination-host-*pattern* reachability
+  only — it proves a tail cannot reach a *disallowed* host. It does **not** model
+  the case where a policy-allowed binary (`git-remote-https`, `ssh`, `nc`)
+  tunnels a credential out through a connection to a host that *is* in policy and
+  for which the credential *is* in scope (there `reaches(host)` is legitimately
+  true, which the query treats as safe). That is a runtime property of
+  `proxenos-sandbox`'s CONNECT-passthrough egress proxy — which splices the TLS
+  tunnel blind to protocol/payload — not a lattice component, and it is accepted
+  as a v1.0 trust-boundary non-goal in `docs/architecture/network-policy.md` (the
+  recipe author / capability grant vouch for the in-sandbox binaries). A
+  binary/protocol-capability prover dimension is a v1.x follow-on, weighed
+  against the MITM TLS-termination decision in `docs/future/0013` (the
+  enforcement counterpart, refused in v1.0).
 
 ## What it depends on
 

@@ -25,6 +25,7 @@ import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
 import type { OmlxProbe } from "./bindings/OmlxProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
+import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
 
 export type {
   DaemonStatus,
@@ -44,6 +45,7 @@ export type {
   LaunchMountArg,
   OmlxProbe,
   LaunchAgentStatus,
+  EndpointListenStatus,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -186,6 +188,20 @@ export function launchAgentStatus(): Promise<LaunchAgentStatus> {
  * default config.toml (endpoint on) exists. */
 export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
+}
+
+/** Launch-default state of the loopback inference listener, read from
+ * `config.toml`. (v1.0/8r — the endpoint is safe-and-visible by default.) */
+export function endpointListenStatus(): Promise<EndpointListenStatus> {
+  return invoke<EndpointListenStatus>("endpoint_listen_status");
+}
+
+/** Turn the launch-default loopback inference listener on/off (edits
+ * `http_listen` in config.toml); applies on the daemon's next restart. */
+export function endpointListenSet(
+  enabled: boolean,
+): Promise<EndpointListenStatus> {
+  return invoke<EndpointListenStatus>("endpoint_listen_set", { enabled });
 }
 
 /** The route-alias table, name-ordered. */
