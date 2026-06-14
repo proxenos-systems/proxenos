@@ -110,8 +110,20 @@ attach. Time it; goal < 10 min.
   the real keychain (used for app-pane demos this phase).
 - Merge the branch and delete it (local + remote), e.g.
   `gh pr merge --delete-branch`.
-- Re-run the youki live twin + the Linux base-image SHA recapture on the
-  x86_64 devbox (carried from 8.1) — independent of this close.
+- **DONE (2026-06-14, x86_64 Aurora devbox).** The youki PTY live twin
+  (`live_linux_pty_attach_interactive_session`) is live-proven PASS — but
+  only after fixing a real **two-layer bug the deferral had masked**
+  (acceptance #1's "both platforms" was in fact false on Linux): the youki
+  container had no `/dev/pts` devpts mount (so libcontainer's unconditional
+  `/dev/ptmx → pts/ptmx` symlink dangled → `open` ENOENT), and even with the
+  mount the agent's landlock ruleset denied file-RW + device-ioctl on the PTY
+  devices (`open` EACCES, then `ioctl` EPERM — landlock ABI 5 on the 7.0.x
+  kernel gates device ioctls). Fix: devpts OCI mount (`oci_spec.rs`, + pinned
+  unit test) + landlock file-RW/`IoctlDev` on `/dev/pts`
+  (`DEFAULT_WRITABLE_DEVICES`, `linux.rs`). The base-image SHA was recaptured
+  to the PTY-attach baseline `a2a26622…` (byte-reproducible; see
+  `docs/build/base-image.md`). The AVF (macOS) half was already proven at 8.1,
+  so acceptance #1 is now honestly met on both platforms.
 
 ## Explicitly out of scope (not part of the 8.6 close)
 

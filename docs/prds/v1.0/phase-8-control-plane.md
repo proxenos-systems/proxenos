@@ -1,7 +1,11 @@
 # PRD: v1.0/phase-8 — Control plane app + distribution
 
-> **Status:** CLOSED — `0.8.0`, v1.0 feature-complete (2026-06-13). 8.1 shipped (AVF-live-proven 2026-06-12; the
-> youki live twin + Linux base-image SHA recapture ride the devbox session),
+> **Status:** CLOSED — `0.8.0`, v1.0 feature-complete (2026-06-13). 8.1 shipped (AVF-live-proven 2026-06-12;
+> the youki PTY live twin live-proven 2026-06-14 on x86_64 — the devbox close-out
+> found + fixed a real two-layer PTY-substrate bug, so acceptance #1's
+> "both platforms" was false on Linux until then: a missing `/dev/pts` devpts
+> mount + a landlock device-ioctl/RW gap; base-image SHA recaptured to the
+> PTY-attach baseline),
 > 8.2 shipped (async jobs, `future/0018` resolved), 8.3 shipped (the app
 > scaffold), 8.4 shipped (status + routing surfaces: the pools/memory/routing
 > panes, the Tauri event layer, calibrate-as-job; one additive proto field —

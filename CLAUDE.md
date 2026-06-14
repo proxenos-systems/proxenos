@@ -104,9 +104,11 @@ under `docs/architecture/`, close detail in commit bodies):
   codesign self-probe; `tauri-plugin-updater` (pinned pubkey, GitHub Releases) +
   `release.yml`; pending-public Homebrew Cask. All ten acceptance criteria met
   (notarized DMG installs clean; the in-app 0.7.0→0.7.1 update e2e; onboarding
-  ~40 s — live-proven 2026-06-13). Deep-dive: `app.md`. Open follow-ups: youki
-  PTY live twin + Linux base-image SHA recapture (devbox); reattach
-  `future/0019`.
+  ~40 s — live-proven 2026-06-13). Deep-dive: `app.md`. The youki PTY live
+  twin (the deferred devbox item) ran 2026-06-14 on x86_64 — it found + fixed
+  a two-layer PTY-substrate bug (missing `/dev/pts` devpts mount + a landlock
+  device-ioctl/RW gap) that had left acceptance #1's "both platforms" false on
+  Linux; base-image SHA recaptured. Open follow-up: reattach `future/0019`.
 
 **v1.0 is feature-complete at `0.8.0`** — all eight v1.0 phases closed. The
 remaining work to a tagged public release (CI signing secrets, the
