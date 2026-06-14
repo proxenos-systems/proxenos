@@ -25,13 +25,21 @@
 //! var. The entrypoint side of the boundary lives in
 //! `proxenos-agent-entrypoint::main`.
 //!
-//! When the host kernel is too old (<5.13), the entrypoint's
-//! `restrict_self()` call will fail; the entrypoint logs and
-//! continues without the restriction. The
+//! Enforcement is **fail-closed** at the entrypoint (v1.0/8r doc fix —
+//! the prior narration here described a fail-open behavior the code does
+//! not have). `restrict_self()` is applied before mode dispatch; on a
+//! kernel without Landlock the best-effort ruleset reports `NotEnforced`,
+//! and the entrypoint then **refuses to proceed** (`Err` →
+//! `std::process::exit(64)`) *unless* `/` is mounted read-only. The root
+//! daemon's RO-rootfs mount is an independent filesystem-confinement
+//! backstop, so a non-enforced ruleset is tolerated only there; the
+//! rootless daemon (the default) has no such mount and so fails closed
+//! rather than serve execs unconfined. The
 //! [`KernelFeatures::landlock_v2`](super::kernel_features::KernelFeatures)
-//! probe (kernel 5.19+ is the V2 floor) lets the daemon surface a
-//! warning at startup; runtime gating in 4.4b is a graceful-skip
-//! pattern, not a hard error.
+//! probe (kernel **5.19+** is the ABI-V2 floor) lets the daemon surface a
+//! startup warning; it does not relax the entrypoint's fail-closed gate.
+//! The apply + the `rootfs_is_read_only()` backstop live in
+//! `proxenos-agent-entrypoint` (`linux.rs`, `apply_landlock_from_env`).
 
 use crate::spec::{Mount as SbMount, SandboxSpec};
 use std::path::PathBuf;
