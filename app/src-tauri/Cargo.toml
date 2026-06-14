@@ -48,6 +48,10 @@ tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
+# v1.0/8.6: tauri::generate_context! expands to code referencing
+# serde_json once plugins.updater is configured (the embedded updater
+# config). Standard for a Tauri app; workspace dep.
+serde_json.workspace = true
 # v1.0/8.6: the launch-at-login helper (launchd.rs) reads the current
 # uid for the `gui/<uid>` launchctl domain — rustix::process::getuid is
 # the safe (no-unsafe) way to get it. Already a workspace dep.
