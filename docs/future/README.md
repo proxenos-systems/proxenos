@@ -34,6 +34,7 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0020 | `stale-socket-steal-liveness` | Low | Not blocking; dev-loop footgun, the common trigger fixed at v1.0/8.4. |
 | 0021 | `host-listener-disclosure-and-non-loopback` | Low | Not blocking; the DNS-rebinding-via-browser vector is closed at v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS + multi-tenant-propagation revisit triggers, and records why a listener-local token is the wrong primitive. |
 | 0022 | `cross-host-capability-token` | Deferred feature | Not blocking v1.0/v1.x; v2.0 mesh. The signed Ed25519 envelope (issuing-node + audience) over the grant that makes `Requestor::FleetPeer` non-forgeable. Converts the orphaned phase-2 "verify during Phase 7" checkpoint into a tracked seam (Finding B). |
+| 0023 | `endpoint-snapshot-cache-and-dispatch-split` | Low | Not blocking; maintainability (Finding E). The `build_snapshot` 3+N-read generation-counter cache (with the exact writer-invalidation list) and the behavior-preserving `dispatch.rs`/`main()` subsystem split — the latter is where invariants 4.1/4.4 say to thread `Requestor` cleanly. Each its own scoped session. |
 
 ## When to add a note here
 
