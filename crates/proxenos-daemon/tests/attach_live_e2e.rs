@@ -12,12 +12,16 @@
 //! file contributes the platform gate and the expected kind. The
 //! macOS twin is `attach_live_e2e_macos.rs`.
 //!
-//! Prerequisites (else self-skip via the create-failure arm, keeping
-//! `cargo test --workspace` green): a `proxd` with a non-empty
-//! embedded base image and a host where unprivileged containers work
-//! (cgroup v2 + user namespaces) — the x86_64 devbox per the
-//! recorded dev-loop division. To run for real:
-//!   cargo test -p proxenos-daemon --test attach_live_e2e -- --nocapture
+//! Prerequisites: opt-in via `PROXENOS_LIVE_PTY_TESTS` (the drive
+//! gates on it — see `common::live_pty_skip_reason`), PLUS a `proxd`
+//! with a non-empty embedded base image and a host where unprivileged
+//! containers AND the in-container PTY substrate stand up (the x86_64
+//! devbox per the recorded dev-loop division). The opt-in gate exists
+//! because hosted rootless CI creates the sandbox fine but cannot
+//! stand up the in-guest PTY — a gap not reproducible on the devbox
+//! (`docs/future/0021`); leaving the var unset keeps `ubuntu-latest`
+//! green. To run for real:
+//!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test attach_live_e2e -- --nocapture
 
 #![cfg(target_os = "linux")]
 

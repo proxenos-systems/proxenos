@@ -11,10 +11,11 @@
 //! SIGHUP-on-disconnect, audit + chain.
 //!
 //! Prerequisites (else self-skip, keeping `cargo test --workspace`
-//! green): Apple Silicon; a `proxd` with a non-empty embedded guest
-//! image; the ad-hoc signing the harness applies before spawn. To
-//! run for real:
-//!   cargo test -p proxenos-daemon --test attach_live_e2e_macos -- --nocapture
+//! green): opt-in via `PROXENOS_LIVE_PTY_TESTS` (the shared drive gates
+//! on it — see `common::live_pty_skip_reason`); Apple Silicon; a
+//! `proxd` with a non-empty embedded guest image; the ad-hoc signing
+//! the harness applies before spawn. To run for real:
+//!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test attach_live_e2e_macos -- --nocapture
 
 #![cfg(target_os = "macos")]
 

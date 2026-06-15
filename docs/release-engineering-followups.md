@@ -63,7 +63,13 @@ links here rather than carrying the detail inline.
   (root's absolute cgroupfs path + `MS_RDONLY` rootfs are currently only exercised
   by the same `native_linux` suite run rootless on the devbox); (4) the
   **packaging / systemd-unit** change that runs `proxd` as a non-root user by
-  default, plus deployment docs for the root fallback. See
+  default, plus deployment docs for the root fallback; and (5) the
+  **hosted-CI in-container PTY substrate gap** — the live PTY attach twin
+  (`live_linux_pty_attach_interactive_session`) fails on hosted `ubuntu-latest`
+  rootless (the create succeeds but the in-guest ptmx/slave setup dies on that
+  kernel's rootless devpts/landlock substrate) and is opt-in-gated behind
+  `PROXENOS_LIVE_PTY_TESTS` until a privileged/matching lane can reproduce and
+  fix it; detail in `docs/future/0021-rootless-hosted-ci-pty-substrate.md`. See
   `docs/decisions/0008-rootless-by-default.md`.
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,

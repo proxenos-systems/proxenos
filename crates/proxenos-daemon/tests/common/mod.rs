@@ -584,6 +584,32 @@ pub fn real_internet_skip_reason() -> Option<&'static str> {
     }
 }
 
+/// `Some(reason)` unless `PROXENOS_LIVE_PTY_TESTS` is set non-empty — the opt-in
+/// gate for the live interactive-PTY attach drive ([`drive_live_pty_attach`]),
+/// mirroring [`real_internet_skip_reason`].
+///
+/// Unlike the other live drives, this one self-skips on a host where the sandbox
+/// *creates* fine but the in-container PTY substrate cannot stand up. The
+/// hosted `ubuntu-latest` rootless runner is exactly that host: the create
+/// succeeds (the unprivileged-userns container boots), but the in-guest PTY
+/// allocation fails on that kernel's rootless devpts/landlock substrate — the
+/// agent dies during PTY setup ("peer closed"). It is NOT reproducible on the
+/// kernel-7.0 / landlock-ABI-5 devbox, where the same drive PASSES even with no
+/// controlling terminal in the process tree, so it cannot be debugged or fixed
+/// blind. Left opt-in, hosted CI skips cleanly and the devbox (which exports the
+/// var) exercises the full attach. See `docs/future/0021` for the gap and the
+/// rootless-operationalization follow-up it belongs to.
+pub fn live_pty_skip_reason() -> Option<&'static str> {
+    match std::env::var_os("PROXENOS_LIVE_PTY_TESTS") {
+        Some(v) if !v.is_empty() => None,
+        _ => Some(
+            "PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; \
+             hosted rootless CI cannot stand up the in-container PTY \
+             substrate — see docs/future/0021)",
+        ),
+    }
+}
+
 /// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
 /// smart-HTTP refs/upload-pack hits for `https://github.com/...`) AND
 /// `*.github.com` (codeload and friends). `DnsHostPattern::parse("*.github.com")`
@@ -2488,6 +2514,15 @@ pub async fn attach_read_exit(
 /// (exec_started{tty=true} ×2, the exit_code=7 and signal=1 outcomes,
 /// chain verify).
 pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Result<()> {
+    // Opt-in: the live interactive-PTY attach needs a host whose rootless
+    // in-container PTY substrate stands up (the devbox; not hosted CI). The
+    // sandbox-create skip below only catches "no image / backend unavailable" —
+    // on the hosted rootless runner the create succeeds but the PTY setup dies,
+    // so this drive needs its own gate (mirrors `real_internet_skip_reason`).
+    if let Some(reason) = live_pty_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
     let mut d = LiveDaemon::spawn().await?;
     // (open_owner_lifecycle opens the session itself.)
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
