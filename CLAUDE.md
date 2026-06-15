@@ -117,8 +117,11 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.8.1** (the v1.0/8r
-review-remediation + multi-seat-seam-hardening cleanup — see
+Registered audit kinds total **43**; workspace version **0.8.2** (CI/CD
+housekeeping — cargo-nextest test parallelism + the `serial-sandboxes` group, the
+`scripts/gate.sh` wrapper, repo-committed Claude skills, and the PR-review
+Action; the v1.0/8r review-remediation + multi-seat-seam-hardening cleanup was
+`0.8.1`, see
 [`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md);
 phase-8 closed at `0.8.0`).
 
