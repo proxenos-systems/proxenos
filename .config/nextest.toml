@@ -1,0 +1,53 @@
+# cargo-nextest configuration.
+#
+# The load-bearing piece is the `serial-sandboxes` test group. nextest runs test
+# BINARIES concurrently by default; the Linux real-container test binaries must
+# never create containers concurrently — concurrent rootless transient-scope
+# creation over the systemd-user dbus wedges ~1-in-6 runs (docs/future/0009).
+# The in-file process-global guards only serialize WITHIN one binary; this group
+# serializes ACROSS binaries.
+#
+# These targets are all `#![cfg(target_os = "linux")]`, so on macOS the filter
+# matches nothing and the AVF binaries (sandbox_live_e2e_macos, ...) run with
+# normal parallelism — bounded per-binary by the env-tunable semaphore in
+# crates/proxenos-daemon/tests/common/mod.rs (PROXENOS_TEST_VM_CONCURRENCY).
+#
+# Plain `cargo test` (no nextest) stays correct independently: it runs binaries
+# one-at-a-time and each hazard binary holds an in-process guard.
+
+[test-groups]
+serial-sandboxes = { max-threads = 1 }
+
+[profile.default]
+# Kill a genuinely hung test after 3 * 120s; fast tests finish far under this,
+# and the live AVF/container tests boot well within one period.
+slow-timeout = { period = "120s", terminate-after = 3 }
+
+[[profile.default.overrides]]
+filter = """
+    (package(proxenos-sandbox) & binary(native_linux)) |
+    (package(proxenos-daemon)  & binary(sandbox_live_e2e)) |
+    (package(proxenos-daemon)  & binary(recipes_live_e2e)) |
+    (package(proxenos-daemon)  & binary(attach_live_e2e))
+"""
+test-group = "serial-sandboxes"
+
+# CI profile: same serialization, one retry for the timing-sensitive live tests,
+# and JUnit output. nextest profiles do NOT inherit overrides from `default`, so
+# the override block is repeated verbatim — keep the two in lockstep.
+[profile.ci]
+slow-timeout = { period = "120s", terminate-after = 3 }
+retries = 1
+fail-fast = false
+
+[profile.ci.junit]
+path = "junit.xml"
+
+[[profile.ci.overrides]]
+filter = """
+    (package(proxenos-sandbox) & binary(native_linux)) |
+    (package(proxenos-daemon)  & binary(sandbox_live_e2e)) |
+    (package(proxenos-daemon)  & binary(recipes_live_e2e)) |
+    (package(proxenos-daemon)  & binary(attach_live_e2e))
+"""
+test-group = "serial-sandboxes"

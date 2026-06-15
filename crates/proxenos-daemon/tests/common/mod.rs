@@ -46,16 +46,46 @@ pub const SECRET_ENV: &str = "SECRET";
 // Serialization
 // =============================================================================
 
-/// `cargo test` runs test fns in parallel by default, but each test here spawns
-/// a full `proxd` + a REAL sandbox; concurrent live sandboxes (and the OOM
-/// memhog) interfere. Serialize through a process-wide async mutex so only one
-/// live sandbox exists at a time. `tokio`'s `Mutex` does NOT poison on panic, so
-/// a failing test still releases it.
-static SERIAL: std::sync::LazyLock<tokio::sync::Mutex<()>> =
-    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+/// Bounds how many live `proxd` daemons run concurrently within one test binary.
+/// The ceiling is a semaphore, not a single mutex, because the constraint
+/// differs by platform:
+///
+/// - **Linux: 1.** The live-sandbox tests create real rootless containers, and
+///   concurrent transient-scope creation over the systemd-user dbus wedges
+///   ~1-in-6 runs; only fully-serial creation is wedge-free (`docs/future/0009`).
+///   A hard correctness lock. The memory-backend e2e binaries don't create
+///   sandboxes but share this guard and simply inherit the serial bound
+///   (harmless — they're fast).
+/// - **macOS: 4 by default** (override `PROXENOS_TEST_VM_CONCURRENCY`). AVF VMs
+///   are independent — each `proxd` has a process-local CID allocator and each VM
+///   owns its own vsock device — so the only ceiling is host RAM, and the macOS
+///   suite has no memory-stress tests. macOS is the primary dev env; raising this
+///   on a high-RAM Mac parallelizes further.
+///
+/// The shared-proxd codesign hazard is handled separately by `flock` in
+/// `ensure_proxd_signed`, NOT by this guard — so it stays correct even at
+/// `>1` permits. `tokio`'s `Semaphore` does NOT poison on panic, so a failing
+/// test still releases its permit. nextest additionally serializes the Linux
+/// sandbox binaries *across* binaries via the `serial-sandboxes` group
+/// (`.config/nextest.toml`); this semaphore is the within-binary bound and the
+/// correctness path for plain `cargo test`.
+static SERIAL: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(vm_test_concurrency()));
 
-pub async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().await
+fn vm_test_concurrency() -> usize {
+    if cfg!(target_os = "linux") {
+        1
+    } else {
+        std::env::var("PROXENOS_TEST_VM_CONCURRENCY")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(4)
+    }
+}
+
+pub async fn serial_guard() -> tokio::sync::SemaphorePermit<'static> {
+    SERIAL.acquire().await.expect("semaphore is never closed")
 }
 
 // =============================================================================
@@ -241,6 +271,15 @@ pub fn locate_test_client_bin() -> Option<PathBuf> {
 /// macOS: ad-hoc sign `proxd` with the virtualization entitlement so AVF
 /// `create()` can validate/start a VM. Idempotent (`--force`); the entitlements
 /// plist is located relative to the workspace root.
+///
+/// The sign is serialized ACROSS PROCESSES by an exclusive `flock`. Every
+/// daemon-spawning test binary ad-hoc-signs the SAME `target/debug/proxd`, and
+/// under cargo-nextest those binaries run in parallel; concurrent
+/// `codesign --force` invocations clobber each other's temp file (the symptom is
+/// `replacing existing signature` -> `No such file or directory`). The lock is
+/// held only for the ~tens-of-ms sign, so the tests themselves stay parallel.
+/// (Plain `cargo test` runs binaries one-at-a-time, so the lock is simply
+/// uncontended there.) flock releases when `lock` drops.
 #[cfg(target_os = "macos")]
 fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -250,6 +289,17 @@ fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
         }
     }
     let entitlements = root.join("crates/proxenos-daemon/proxd.entitlements");
+
+    let lock_path = proxd.with_extension("codesign.lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("open codesign lock {}", lock_path.display()))?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+        .context("acquire codesign lock")?;
+
     let status = std::process::Command::new("codesign")
         .args([
             "--sign",

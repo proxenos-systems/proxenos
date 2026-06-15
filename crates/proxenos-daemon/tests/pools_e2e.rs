@@ -193,8 +193,8 @@ fn all_pool_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)> 
 
 #[tokio::test]
 async fn pool_management_through_ipc() -> Result<()> {
-    // Serialize daemon spawns: on macOS `spawn` ad-hoc-signs the shared proxd
-    // binary, and concurrent codesigns clobber each other.
+    // Bound concurrent daemon spawns (shared `serial_guard`); the macOS
+    // shared-proxd codesign is independently flock-guarded in `ensure_proxd_signed`.
     let _serial = serial_guard().await;
     let mut d = LiveDaemon::spawn().await?;
     let open = open_session(&mut d).await?;
