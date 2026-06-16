@@ -106,3 +106,15 @@ links here rather than carrying the detail inline.
   bites, narrow the trigger from `[opened, synchronize]` to `[opened]` or gate it
   behind a label. No conflict with the unarmed CLA bot (separate concurrency
   group).
+- **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
+  the `preflight` job skips the redundant CI run on the post-merge push to `main`
+  when the merge introduced nothing beyond the already-tested PR head
+  (`tree(merge) == tree(^2)`; any interim merge changes the tree → it runs). It is
+  a stopgap for the no-merge-queue world. When the **merge queue** is enabled at
+  the go-public milestone (alongside branch protection + CLA arming), the queue's
+  `merge_group` integration run supersedes it — at that point **delete the
+  `preflight` job and the `needs: preflight` / `if:` guards on the four CI jobs**,
+  drop the `push: main` trigger, and run CI on `pull_request` + `merge_group`.
+  (Merge-queue setup is non-trivial: it also needs the `concurrency` group keyed
+  so queue entries don't cancel each other — the current `${{ github.workflow }}`
+  + `cancel-in-progress` would.)
