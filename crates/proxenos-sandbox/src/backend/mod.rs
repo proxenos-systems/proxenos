@@ -57,6 +57,8 @@ pub use native_linux::{NativeLinuxBackend, ReconcileReport};
 #[cfg(target_os = "macos")]
 pub use native_macos_vm::{NativeMacOsVmBackend, ReconcileReport};
 
+use crate::exec::Signal;
+
 /// Marker trait for a native (kernel container or VM) sandbox
 /// backend. Method surface finalized in milestone 4.4 (Linux native
 /// via `youki`) and milestone 4.5 (macOS native via Apple
@@ -74,4 +76,32 @@ pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
 pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
     /// Stable identifier for the backend. Example: `"wasmtime"`.
     fn name(&self) -> &'static str;
+}
+
+/// Map a [`Signal`] to its POSIX number. Shared by both native backends — the
+/// in-guest entrypoint interprets the integer the same way regardless of host.
+/// Append-only: a new variant must be added here AND in [`signal_str`].
+fn signal_to_int(s: Signal) -> i32 {
+    match s {
+        Signal::Term => 15,
+        Signal::Kill => 9,
+        Signal::Int => 2,
+        Signal::Hup => 1,
+        Signal::Usr1 => 10,
+        Signal::Usr2 => 12,
+    }
+}
+
+/// Discriminant string for the `sandbox.signal_sent` audit payload. Shared by
+/// both native backends. Append-only; matches the documented set in
+/// `proto/audit_events.proto:202`.
+fn signal_str(s: Signal) -> &'static str {
+    match s {
+        Signal::Term => "term",
+        Signal::Kill => "kill",
+        Signal::Int => "int",
+        Signal::Hup => "hup",
+        Signal::Usr1 => "usr1",
+        Signal::Usr2 => "usr2",
+    }
 }

@@ -1063,7 +1063,7 @@ impl NativeLinuxBackend {
         let frame = SandboxControlFrame {
             body: Some(ScfBody::SignalRequest(ScSignalRequest {
                 exec_id: 0,
-                signal: signal_to_int(signal),
+                signal: super::signal_to_int(signal),
             })),
         };
         sender
@@ -1073,7 +1073,7 @@ impl NativeLinuxBackend {
 
         let payload = SandboxSignalSentPayload {
             sandbox_id: sandbox_id.to_string(),
-            signal: signal_str(signal).to_string(),
+            signal: super::signal_str(signal).to_string(),
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
@@ -1776,34 +1776,6 @@ fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
         }
     }
     PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}"))
-}
-
-/// Map [`Signal`] to its POSIX number. Append-only — adding a
-/// variant requires extending here AND in
-/// [`signal_str`].
-fn signal_to_int(s: Signal) -> i32 {
-    match s {
-        Signal::Term => 15,
-        Signal::Kill => 9,
-        Signal::Int => 2,
-        Signal::Hup => 1,
-        Signal::Usr1 => 10,
-        Signal::Usr2 => 12,
-    }
-}
-
-/// Discriminant string for the `sandbox.signal_sent` audit
-/// payload. Append-only; matches the documented set in
-/// `proto/audit_events.proto:202`.
-fn signal_str(s: Signal) -> &'static str {
-    match s {
-        Signal::Term => "term",
-        Signal::Kill => "kill",
-        Signal::Int => "int",
-        Signal::Hup => "hup",
-        Signal::Usr1 => "usr1",
-        Signal::Usr2 => "usr2",
-    }
 }
 
 #[cfg(test)]
