@@ -38,3 +38,21 @@ pidfile beside the socket is the belt-and-braces variant if connect-probing
 proves racy. Pre-1.0 nice-to-have; pairs naturally with the launchd-helper
 work (v1.0/8.6), where double-start protection becomes an actual product
 concern rather than a dev-loop one.
+
+## Test-harness manifestation (resolved in tests; production still open)
+
+The same steal bit the e2e suite under cargo-nextest. The v1.0/8.4 isolation
+set `TMPDIR` to each test's state dir, but `default_socket_path` resolves
+`${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/proxenos-${uid}.sock` — XDG_RUNTIME_DIR
+takes **precedence** over TMPDIR. On any host where XDG_RUNTIME_DIR is set
+(the devbox and the GitHub `ubuntu-latest` runner both set it), the TMPDIR
+isolation was silently bypassed: every concurrent test daemon for one uid
+bound the same `${XDG_RUNTIME_DIR}/proxenos-${uid}.sock`, stole it from the
+others, and deleted it on exit — surfacing as flaky `not_found` / "discovery
+file did not appear" failures across the daemon e2e suite (reproduced locally
+under a 2-core `taskset`; isolating XDG_RUNTIME_DIR made 5/5 contention runs
+green). Fixed by also pinning `XDG_RUNTIME_DIR` to the per-test state dir at
+every daemon-spawn site (`DBUS_SESSION_BUS_ADDRESS` is left untouched so the
+rootless systemd-user bus stays reachable for container creates). The
+**production** liveness-probe fix above is still the open item — the test
+isolation just stops the suite from tripping over it.

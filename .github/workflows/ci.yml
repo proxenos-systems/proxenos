@@ -31,6 +31,10 @@ jobs:
           # for this target, build.rs panics at line 112.
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Install protoc + libseccomp-dev + libdbus-1-dev + libz3-dev
         # libseccomp-dev provides the shared object the daemon
         # links against (4.4b enabled the libseccomp feature on
@@ -53,8 +57,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: test
-        run: cargo test --workspace
+      - name: test (nextest, serial-sandboxes enforced)
+        run: cargo nextest run --workspace --profile ci
+      - name: doctests
+        # nextest does not run doctests; the workspace's executable doctests are
+        # normative compile_fail structural guards (secret.rs, pass.rs).
+        run: cargo test --doc --workspace
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings
@@ -68,6 +76,10 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: Install protoc + z3
         # z3 provides the system libz3 that proxenos-prover links
         # against (the z3 crate's `bundled` feature is intentionally
@@ -94,8 +106,12 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: test
-        run: cargo test --workspace
+      - name: test (nextest, serial-sandboxes enforced)
+        run: cargo nextest run --workspace --profile ci
+      - name: doctests
+        # nextest does not run doctests; the workspace's executable doctests are
+        # normative compile_fail structural guards (secret.rs, pass.rs).
+        run: cargo test --doc --workspace
       - name: doc
         env:
           RUSTDOCFLAGS: -D warnings

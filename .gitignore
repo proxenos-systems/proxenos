@@ -30,8 +30,13 @@ target
 .idea/
 .vscode/
 
-# Claude Code local runtime state (scheduled-tasks lock, etc.).
-.claude/
+# Claude Code: local runtime/state stays local; repo-shared agent assets
+# (slash commands + skills) are tracked. A bare `.claude/` ignore can't be
+# re-included per-path, hence `.claude/*` + negations.
+.claude/*
+!.claude/commands/
+!.claude/skills/
+.claude/settings.local.json
 
 # git bundles produced by local `git bundle` exports.
 *.bundle

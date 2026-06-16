@@ -46,16 +46,46 @@ pub const SECRET_ENV: &str = "SECRET";
 // Serialization
 // =============================================================================
 
-/// `cargo test` runs test fns in parallel by default, but each test here spawns
-/// a full `proxd` + a REAL sandbox; concurrent live sandboxes (and the OOM
-/// memhog) interfere. Serialize through a process-wide async mutex so only one
-/// live sandbox exists at a time. `tokio`'s `Mutex` does NOT poison on panic, so
-/// a failing test still releases it.
-static SERIAL: std::sync::LazyLock<tokio::sync::Mutex<()>> =
-    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+/// Bounds how many live `proxd` daemons run concurrently within one test binary.
+/// The ceiling is a semaphore, not a single mutex, because the constraint
+/// differs by platform:
+///
+/// - **Linux: 1.** The live-sandbox tests create real rootless containers, and
+///   concurrent transient-scope creation over the systemd-user dbus wedges
+///   ~1-in-6 runs; only fully-serial creation is wedge-free (`docs/future/0009`).
+///   A hard correctness lock. The memory-backend e2e binaries don't create
+///   sandboxes but share this guard and simply inherit the serial bound
+///   (harmless — they're fast).
+/// - **macOS: 4 by default** (override `PROXENOS_TEST_VM_CONCURRENCY`). AVF VMs
+///   are independent — each `proxd` has a process-local CID allocator and each VM
+///   owns its own vsock device — so the only ceiling is host RAM, and the macOS
+///   suite has no memory-stress tests. macOS is the primary dev env; raising this
+///   on a high-RAM Mac parallelizes further.
+///
+/// The shared-proxd codesign hazard is handled separately by `flock` in
+/// `ensure_proxd_signed`, NOT by this guard — so it stays correct even at
+/// `>1` permits. `tokio`'s `Semaphore` does NOT poison on panic, so a failing
+/// test still releases its permit. nextest additionally serializes the Linux
+/// sandbox binaries *across* binaries via the `serial-sandboxes` group
+/// (`.config/nextest.toml`); this semaphore is the within-binary bound and the
+/// correctness path for plain `cargo test`.
+static SERIAL: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(vm_test_concurrency()));
 
-pub async fn serial_guard() -> tokio::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().await
+fn vm_test_concurrency() -> usize {
+    if cfg!(target_os = "linux") {
+        1
+    } else {
+        std::env::var("PROXENOS_TEST_VM_CONCURRENCY")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(4)
+    }
+}
+
+pub async fn serial_guard() -> tokio::sync::SemaphorePermit<'static> {
+    SERIAL.acquire().await.expect("semaphore is never closed")
 }
 
 // =============================================================================
@@ -115,12 +145,21 @@ impl LiveDaemon {
                 "PROXENOS_POOL_PROBE_INTERVAL",
                 probe_interval_secs.to_string(),
             )
-            // Isolate the daemon's socket: `default_socket_path` honors
-            // TMPDIR, and without this the test daemon binds the SAME
-            // per-uid path as any live dev daemon, steals it (AddrInUse ->
-            // unlink -> rebind), and deletes it on exit — observed live at
-            // v1.0/8.4. The discovery file keeps client wiring transparent.
+            // Isolate the daemon's socket so concurrent test daemons (and any
+            // live dev daemon) never share one per-uid path and steal it from
+            // each other (AddrInUse -> unlink -> rebind -> deleted on exit;
+            // observed v1.0/8.4, docs/future/0020). `default_socket_path`
+            // resolves `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/proxenos-${uid}.sock`
+            // — XDG_RUNTIME_DIR takes PRECEDENCE over TMPDIR, so BOTH must point
+            // at the per-test state dir or the isolation is silently bypassed on
+            // any host where XDG_RUNTIME_DIR is set (this devbox + the GitHub
+            // ubuntu-latest runner — the original incomplete fix isolated only
+            // TMPDIR and flaked hard under nextest's concurrent daemon spawns).
+            // DBUS_SESSION_BUS_ADDRESS is left untouched, so the rootless
+            // systemd-user bus stays reachable for container creates. The
+            // discovery file keeps client wiring transparent.
             .env("TMPDIR", state_dir.path())
+            .env("XDG_RUNTIME_DIR", state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -199,8 +238,10 @@ impl LiveDaemon {
             // would race those manual writes. The immediate first tick still
             // fires, but no backend is registered yet, so it is a no-op.
             .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
-            // Socket isolation — see spawn_with_probe_interval.
+            // Socket isolation (TMPDIR + the higher-precedence XDG_RUNTIME_DIR)
+            // — see spawn_with_probe_interval.
             .env("TMPDIR", self.state_dir.path())
+            .env("XDG_RUNTIME_DIR", self.state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -241,6 +282,15 @@ pub fn locate_test_client_bin() -> Option<PathBuf> {
 /// macOS: ad-hoc sign `proxd` with the virtualization entitlement so AVF
 /// `create()` can validate/start a VM. Idempotent (`--force`); the entitlements
 /// plist is located relative to the workspace root.
+///
+/// The sign is serialized ACROSS PROCESSES by an exclusive `flock`. Every
+/// daemon-spawning test binary ad-hoc-signs the SAME `target/debug/proxd`, and
+/// under cargo-nextest those binaries run in parallel; concurrent
+/// `codesign --force` invocations clobber each other's temp file (the symptom is
+/// `replacing existing signature` -> `No such file or directory`). The lock is
+/// held only for the ~tens-of-ms sign, so the tests themselves stay parallel.
+/// (Plain `cargo test` runs binaries one-at-a-time, so the lock is simply
+/// uncontended there.) flock releases when `lock` drops.
 #[cfg(target_os = "macos")]
 fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -250,6 +300,17 @@ fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
         }
     }
     let entitlements = root.join("crates/proxenos-daemon/proxd.entitlements");
+
+    let lock_path = proxd.with_extension("codesign.lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("open codesign lock {}", lock_path.display()))?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+        .context("acquire codesign lock")?;
+
     let status = std::process::Command::new("codesign")
         .args([
             "--sign",
@@ -531,6 +592,32 @@ pub fn real_internet_skip_reason() -> Option<&'static str> {
     match std::env::var_os("PROXENOS_LIVE_INTERNET_TESTS") {
         Some(v) if !v.is_empty() => None,
         _ => Some("PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)"),
+    }
+}
+
+/// `Some(reason)` unless `PROXENOS_LIVE_PTY_TESTS` is set non-empty — the opt-in
+/// gate for the live interactive-PTY attach drive ([`drive_live_pty_attach`]),
+/// mirroring [`real_internet_skip_reason`].
+///
+/// Unlike the other live drives, this one self-skips on a host where the sandbox
+/// *creates* fine but the in-container PTY substrate cannot stand up. The
+/// hosted `ubuntu-latest` rootless runner is exactly that host: the create
+/// succeeds (the unprivileged-userns container boots), but the in-guest PTY
+/// allocation fails on that kernel's rootless devpts/landlock substrate — the
+/// agent dies during PTY setup ("peer closed"). It is NOT reproducible on the
+/// kernel-7.0 / landlock-ABI-5 devbox, where the same drive PASSES even with no
+/// controlling terminal in the process tree, so it cannot be debugged or fixed
+/// blind. Left opt-in, hosted CI skips cleanly and the devbox (which exports the
+/// var) exercises the full attach. See `docs/future/0021` for the gap and the
+/// rootless-operationalization follow-up it belongs to.
+pub fn live_pty_skip_reason() -> Option<&'static str> {
+    match std::env::var_os("PROXENOS_LIVE_PTY_TESTS") {
+        Some(v) if !v.is_empty() => None,
+        _ => Some(
+            "PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; \
+             hosted rootless CI cannot stand up the in-container PTY \
+             substrate — see docs/future/0021)",
+        ),
     }
 }
 
@@ -2438,6 +2525,15 @@ pub async fn attach_read_exit(
 /// (exec_started{tty=true} ×2, the exit_code=7 and signal=1 outcomes,
 /// chain verify).
 pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Result<()> {
+    // Opt-in: the live interactive-PTY attach needs a host whose rootless
+    // in-container PTY substrate stands up (the devbox; not hosted CI). The
+    // sandbox-create skip below only catches "no image / backend unavailable" —
+    // on the hosted rootless runner the create succeeds but the PTY setup dies,
+    // so this drive needs its own gate (mirrors `real_internet_skip_reason`).
+    if let Some(reason) = live_pty_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
     let mut d = LiveDaemon::spawn().await?;
     // (open_owner_lifecycle opens the session itself.)
     let lifecycle_cap = open_owner_lifecycle(&mut d).await?;

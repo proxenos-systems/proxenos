@@ -44,10 +44,12 @@ async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
         .arg("info")
         .arg("--backend")
         .arg("memory")
-        // Socket isolation: default_socket_path honors TMPDIR — without
-        // this the test daemon steals (and on exit deletes) a live dev
-        // daemon's socket. See tests/common/mod.rs.
+        // Socket isolation: `default_socket_path` resolves XDG_RUNTIME_DIR
+        // BEFORE TMPDIR, so both must point at the per-test state dir or the
+        // test daemon shares (and on exit deletes) the per-uid socket of a live
+        // dev daemon / a concurrent test daemon. See tests/common/mod.rs.
         .env("TMPDIR", state_dir.path())
+        .env("XDG_RUNTIME_DIR", state_dir.path())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()

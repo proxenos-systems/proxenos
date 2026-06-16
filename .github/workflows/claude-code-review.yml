@@ -1,0 +1,66 @@
+# Automatic Claude Code review on every pull request. Authenticates with a
+# subscription OAuth token (CLAUDE_CODE_OAUTH_TOKEN, from `claude setup-token`)
+# rather than a metered API key. NOTE: as of ~2026-06-15, GitHub Action usage
+# may draw from a separate "Agent SDK credit pool" at API rates rather than the
+# interactive subscription quota — verify against the official
+# anthropics/claude-code-action docs; the YAML is identical either way. No review
+# runs until the CLAUDE_CODE_OAUTH_TOKEN repo secret is set.
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+# Cancel an in-flight review when the PR is pushed again — only the latest diff
+# is worth reviewing. Keyed per-PR so parallel PRs review independently (and so
+# this never collides with the CI workflow's own concurrency group).
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Review this pull request for Proxenos, a capability-mediated
+            inference broker. Post findings as inline PR comments. Priority order:
+
+            1. NORMATIVE INVARIANTS (CLAUDE.md / docs/architecture/invariants.md).
+               Flag any change that: adds a consequential operation without a
+               capability check (Principle 16); makes a daemon code path assume a
+               specific harness/caller (Principle 17); edits the audit hash
+               function or the genesis hash; reorders the credential
+               load -> binding -> check -> increment sequence; lets raw secret
+               bytes reach an OCI spec / kernel cmdline / log / audit; renames an
+               append-only IPC tag, audit kind, error-code string, or
+               grant/binding discriminant; or touches any item marked
+               "permanent" / "append-only". If a normative spec looks wrong,
+               surface it for a human decision — do NOT assume the PR is correct
+               to change it.
+            2. The acceptance gate: fmt, `clippy -D warnings`, the full test
+               suite, and `cargo doc -D warnings`. Note anything likely to break
+               it.
+            3. New `.rs` files under crates/ or app/src-tauri/ must carry the
+               `// SPDX-License-Identifier: AGPL-3.0-only` header. New deps must
+               be AGPL-outbound-compatible (deny.toml allow-list; no
+               GPL-2.0-only).
+            4. A new test binary that launches a real Linux sandbox must be added
+               to the serial-sandboxes group in `.config/nextest.toml`.
+            5. General correctness/security and the repo conventions ("no
+               premature abstraction"; "comments explain why, not what").
+
+            Keep comments specific and actionable; prefer a few high-signal
+            findings over noise. If the PR looks clean, say so briefly.
+          claude_args: '--allowed-tools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*)"'

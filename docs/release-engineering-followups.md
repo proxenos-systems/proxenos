@@ -63,7 +63,13 @@ links here rather than carrying the detail inline.
   (root's absolute cgroupfs path + `MS_RDONLY` rootfs are currently only exercised
   by the same `native_linux` suite run rootless on the devbox); (4) the
   **packaging / systemd-unit** change that runs `proxd` as a non-root user by
-  default, plus deployment docs for the root fallback. See
+  default, plus deployment docs for the root fallback; and (5) the
+  **hosted-CI in-container PTY substrate gap** — the live PTY attach twin
+  (`live_linux_pty_attach_interactive_session`) fails on hosted `ubuntu-latest`
+  rootless (the create succeeds but the in-guest ptmx/slave setup dies on that
+  kernel's rootless devpts/landlock substrate) and is opt-in-gated behind
+  `PROXENOS_LIVE_PTY_TESTS` until a privileged/matching lane can reproduce and
+  fix it; detail in `docs/future/0021-rootless-hosted-ci-pty-substrate.md`. See
   `docs/decisions/0008-rootless-by-default.md`.
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
@@ -87,3 +93,16 @@ links here rather than carrying the detail inline.
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
   (except ADR 0009's Context). See `docs/architecture/licensing-and-contribution.md`.
+- **Claude Code PR-review Action — secret + billing confirmation (0.8.2)**: the
+  `.github/workflows/claude-code-review.yml` workflow is committed but **inert
+  until the `CLAUDE_CODE_OAUTH_TOKEN` repo secret is set** (`claude setup-token` →
+  Settings ▸ Secrets and variables ▸ Actions). Before relying on it per-PR,
+  **confirm the billing pool**: as of ~2026-06-15, programmatic / GitHub-Action
+  usage may draw from a separate "Agent SDK credit pool" at API rates rather than
+  the interactive subscription quota — verify against the official
+  `anthropics/claude-code-action` docs, and confirm the pinned action major
+  version (`@v1`) and the `claude_code_oauth_token` input key are current. The
+  workflow YAML is identical regardless of pool; only cost/quota differs. If cost
+  bites, narrow the trigger from `[opened, synchronize]` to `[opened]` or gate it
+  behind a label. No conflict with the unarmed CLA bot (separate concurrency
+  group).
