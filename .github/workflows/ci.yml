@@ -18,7 +18,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # THROWAWAY — remove at the go-public merge-queue milestone (see
+  # docs/release-engineering-followups.md). Skips the redundant CI run on the
+  # post-merge push to `main` when the merge introduced nothing beyond the PR
+  # head CI just tested. A GitHub merge commit's 2nd parent (^2) IS that PR head,
+  # and git trees are content-addressed, so tree(merge) == tree(^2) means `main`
+  # did not diverge in the interim (no other PR merged in between) — the PR's
+  # green run already covers this exact tree. If another PR DID merge in between,
+  # the merged tree differs and we run. pull_request events always run. A merge
+  # queue's `merge_group` run supersedes this entirely — hence temporary.
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2 # the merge commit + both parents (need ^2's tree)
+      - id: decide
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "pull_request (or non-push) — run."
+            echo "run=true" >>"$GITHUB_OUTPUT"; exit 0
+          fi
+          sha="${{ github.sha }}"
+          nparents=$(( $(git rev-list --parents -n1 "$sha" | wc -w) - 1 ))
+          if [ "$nparents" -ne 2 ]; then
+            echo "Not a 2-parent merge (nparents=$nparents) — direct/squash/octopus push, run."
+            echo "run=true" >>"$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$(git rev-parse "$sha^{tree}")" = "$(git rev-parse "$sha^2^{tree}")" ]; then
+            echo "Merge tree == tested PR-head tree — skipping the redundant post-merge run."
+            echo "run=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "Merge integrated interim changes — running."
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
+
   linux:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -69,6 +109,8 @@ jobs:
         run: cargo doc --no-deps --workspace
 
   macos:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v5
@@ -118,6 +160,8 @@ jobs:
         run: cargo doc --no-deps --workspace
 
   app:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
     # Control-plane app frontend (v1.0/8.3): dependency audit, the ts-rs
     # codegen drift check, type-check, and a production build. Runs on
     # ubuntu because proxenos-app's cross-platform half (the ts-rs DTOs)
@@ -151,6 +195,8 @@ jobs:
         run: bun run build
 
   license:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
