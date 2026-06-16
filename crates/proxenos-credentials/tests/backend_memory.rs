@@ -7,34 +7,13 @@
 
 #![cfg(feature = "test-memory-backend")]
 
+use proxenos_credentials::Secret;
 use proxenos_credentials::backend::{MemoryBackend, StorageBackend};
-use proxenos_credentials::{BackendError, Secret};
 
-#[tokio::test]
-async fn dyn_storage_backend_round_trip() {
-    let backend: Box<dyn StorageBackend> = Box::new(MemoryBackend::new());
-
-    let stored = backend
-        .put("cred-abcd", &Secret::new(b"token-bytes".to_vec()))
-        .await
-        .unwrap();
-    assert_eq!(stored, "cred-abcd");
-
-    let got = backend.get(&stored).await.unwrap();
-    assert_eq!(got.as_bytes(), b"token-bytes");
-
-    backend.delete(&stored).await.unwrap();
-    assert!(matches!(
-        backend.get(&stored).await.unwrap_err(),
-        BackendError::NotFound
-    ));
-}
-
-#[tokio::test]
-async fn dyn_storage_backend_kind_is_memory() {
-    let backend: Box<dyn StorageBackend> = Box::new(MemoryBackend::new());
-    assert_eq!(backend.kind(), "memory");
-}
+// NOTE: the plain put/get round-trip and `.kind()` are covered by the inline
+// unit tests in `src/backend/memory.rs`; this file keeps only what those cannot
+// reach — `dyn StorageBackend` dyn-compatibility plus reference isolation and
+// concurrent access.
 
 #[tokio::test]
 async fn many_credentials_isolated_by_reference() {

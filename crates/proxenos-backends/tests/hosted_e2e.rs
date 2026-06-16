@@ -18,7 +18,7 @@
 
 mod common;
 
-use common::{cred_harness, hosted_backend_config, open_registry};
+use common::{cred_harness, hosted_backend_config, json_200, open_registry};
 use proxenos_backends::{
     AnthropicAdapter, BackendAdapter, OpenAiCompatibleAdapter, reconcile_pools,
 };
@@ -31,12 +31,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 /// continuation cursor) — drive the real two-page stitch over the wire.
 const ANTHROPIC_PAGE1: &str = include_str!("fixtures/anthropic-2026-06-10/models-page1.json");
 const ANTHROPIC_PAGE2: &str = include_str!("fixtures/anthropic-2026-06-10/models-page2.json");
-
-/// A 200 response carrying `body` as JSON (and asserting it is valid JSON).
-fn json_200(body: &str) -> ResponseTemplate {
-    let value: serde_json::Value = serde_json::from_str(body).expect("fixture must be valid JSON");
-    ResponseTemplate::new(200).set_body_json(value)
-}
 
 /// Both hosted adapters in one slice (dispatch is by `kind`).
 fn hosted_adapters() -> Vec<Box<dyn BackendAdapter>> {

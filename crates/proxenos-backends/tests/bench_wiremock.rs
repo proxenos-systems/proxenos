@@ -19,7 +19,7 @@
 
 mod common;
 
-use common::{backend_config, cred_harness, open_registry};
+use common::{backend_config, cred_harness, json_200, open_registry};
 use proxenos_backends::{
     AdapterError, AnthropicAdapter, BackendAdapter, MlxAdapter, OpenAiCompatibleAdapter,
     reconcile_pools,
@@ -27,7 +27,7 @@ use proxenos_backends::{
 use proxenos_pools::PoolRegistry;
 use std::sync::Arc;
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer};
 
 const HEALTH: &str = include_str!("fixtures/omlx-0.4.2/health.json");
 const OPENAPI_INFO: &str = include_str!("fixtures/omlx-0.4.2/openapi-info.json");
@@ -39,11 +39,6 @@ const BENCH_ERROR: &str = include_str!("fixtures/omlx-bench-2026-06-11/results.e
 /// The `bench_id` the committed `start.json` returns — so the adapter polls this
 /// exact `/results` path.
 const BENCH_ID: &str = "bench-52536889406b";
-
-fn json_200(body: &str) -> ResponseTemplate {
-    let value: serde_json::Value = serde_json::from_str(body).expect("fixture must be valid JSON");
-    ResponseTemplate::new(200).set_body_json(value)
-}
 
 fn openapi_doc() -> String {
     format!(r#"{{"info":{OPENAPI_INFO}}}"#)
