@@ -80,11 +80,13 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   (`route.decided`'s `requestor_context` today) is the single-user v1
   representation of the principal, and the session-less `SessionId(Uuid::nil())`
   on the HTTP path is a single-user *convenience*, NOT a licence to attribute
-  inference without a principal. Any refactor (the Tier-3 dispatch split,
-  `docs/future/0023`) must keep a threading path for a real `Requestor` through
-  to the routing decision AND the audit envelope, so the v2 shared-node
-  multi-seat product can bind quota/RBAC to a verified `Requestor::FleetPeer`
-  without restructuring dispatch. The routing entry point takes `Requestor` as a
+  inference without a principal. Any refactor must keep a threading path for a
+  real `Requestor` through to the routing decision AND the audit envelope, so the
+  v2 shared-node multi-seat product can bind quota/RBAC to a verified
+  `Requestor::FleetPeer` without restructuring dispatch (the Tier-3 dispatch-module
+  split — `docs/future/0023` Part B, done — preserved this: it relocated the
+  `handle_*` handlers into per-subsystem submodules without touching the
+  attribution threading). The routing entry point takes `Requestor` as a
   parameter, never a hardcoded constant.
 - **The `(actor_user, actor_session, actor_task, actor_sandbox)` identity tuple
   is first-class and threaded on every consequential record; no code path may
@@ -211,9 +213,10 @@ See also `docs/architecture/capabilities.md`,
   declaratively; runtime dispatch stays harness-neutral. `match recipe_id { ... }`
   in the routing engine, the credential broker, or the audit attribution code is a
   structural violation, not a special case. The Tier-3 dispatch-module split
-  (`docs/future/0023`, v1.0/8r) must preserve this: the per-subsystem extraction
-  must not introduce caller-type or recipe-id branching into the attribution
-  path.
+  (`docs/future/0023` Part B, v1.0/8r — done) preserved this: the per-subsystem
+  extraction (`crates/proxenos-kernel/src/dispatch/`) introduced no caller-type or
+  recipe-id branching into the attribution path — it is pure code motion behind the
+  `run_dispatch` registry.
 - **The seat boundary is the mesh ingress, not the host listener** (v1.0/8r,
   Finding A). Per-principal authentication for shared / multi-seat deployments
   lives at the (v2) mesh ingress — a verified `Requestor::FleetPeer` carried by

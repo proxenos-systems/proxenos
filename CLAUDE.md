@@ -316,8 +316,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
   close, restart-non-surviving — recorded.
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing. The Tier-3
-  dispatch-module split (`future/0023`) must not add caller-type/recipe-id branching
-  to the attribution path.
+  dispatch-module split (`future/0023` Part B — done; `run_dispatch` registry +
+  per-subsystem submodules under `crates/proxenos-kernel/src/dispatch/`) added no
+  caller-type/recipe-id branching to the attribution path.
 - The seat boundary is the mesh ingress, NOT the host listener (v1.0/8r): per-principal
   auth is the v2 `Requestor::FleetPeer` signed envelope (`future/0022`); a listener-local
   token can't attribute a seat, so the host listener never gains token/seat/RBAC logic

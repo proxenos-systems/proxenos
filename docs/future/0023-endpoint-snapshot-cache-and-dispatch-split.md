@@ -2,11 +2,14 @@
 
 **Severity:** low (maintainability; not a correctness or security defect)
 
-**Status:** deferred. Recorded at v1.0/8r (the Fable-5 review's Finding E,
-maintainability half) so a future session does not re-derive these. **Do not
-implement either as a drive-by** — each has a real hazard (below) that warrants
-its own scoped session, and both touch the `Requestor`-threading seam fenced by
-invariants 4.1 / 4.4 (`invariants.md`).
+**Status:** Part A (snapshot cache) **deferred**; Part B (dispatch split) **done**
+(per-subsystem submodules under `crates/proxenos-kernel/src/dispatch/` behind the
+`run_dispatch` registry — pure, behavior-preserving code motion; gate-proven). Both
+were recorded at v1.0/8r (the Fable-5 review's Finding E, maintainability half) so a
+future session does not re-derive these. **Do not implement Part A as a drive-by** —
+it has a real invalidation-correctness hazard (below) that warrants its own scoped
+session, and it touches the `Requestor`-threading seam fenced by invariants 4.1 / 4.4
+(`invariants.md`).
 
 ## A. `build_snapshot` hot-path reads → generation-counter cache
 
@@ -44,7 +47,22 @@ call site) is the least-missable shape.
 
 ## B. `dispatch.rs` / `main()` subsystem split
 
-**Confirmed at 0.8.0:** `crates/proxenos-kernel/src/dispatch.rs` is ~4707 lines —
+**Resolved (the `dispatch.rs` half):** the 4707-line flat file is now a
+`dispatch/` module — `mod.rs` keeps the registry (`run_dispatch`'s
+`match client_frame::Body` + `handle_connection`) and the 91 `handle_*` handlers +
+their per-domain helpers/error-mappers moved into per-subsystem submodules
+(`shared`, `capabilities`, `credentials`, `sandbox`, `pools`, `recipes`, `routing`,
+`jobs`), grouped by proto tag range. Pure, behavior-preserving code motion: the only
+executable-code change is the `pub(crate)` visibility the cross-module calls require
+(verified by a line-level diff of the moved code against the original, and the full
+gate incl. the daemon e2e round-trip). The submodules share scope via `use super::*`
++ glob re-exports in `mod.rs`; a module-doc breadcrumb in `mod.rs` records the
+tag-range → submodule map and the "add an RPC here, handler there; thread `Requestor`,
+never branch on caller/recipe id" rule. The daemon `main()` split (below) was left
+as a still-open companion (no appetite this session; independent of the dispatch
+half).
+
+**Confirmed at 0.8.0:** `crates/proxenos-kernel/src/dispatch.rs` was ~4707 lines —
 a flat `match client_frame::Body` registry of ~54 RPC arms; phase-8 added the
 PTY-attach and async-job arms to it. The daemon `main()`
 (`crates/proxenos-daemon/src/main.rs`) is one ~820-line fn. Both are maintainability
