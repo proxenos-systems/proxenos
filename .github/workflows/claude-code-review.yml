@@ -33,42 +33,14 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Maintain one updating summary comment so even a clean (no-finding)
-          # review is visible — without it a clean run posts nothing at all.
-          use_sticky_comment: true
-          prompt: |
-            Review this pull request for Proxenos, a capability-mediated
-            inference broker. Post findings as inline PR comments. Priority order:
-
-            1. NORMATIVE INVARIANTS (CLAUDE.md / docs/architecture/invariants.md).
-               Flag any change that: adds a consequential operation without a
-               capability check (Principle 16); makes a daemon code path assume a
-               specific harness/caller (Principle 17); edits the audit hash
-               function or the genesis hash; reorders the credential
-               load -> binding -> check -> increment sequence; lets raw secret
-               bytes reach an OCI spec / kernel cmdline / log / audit; renames an
-               append-only IPC tag, audit kind, error-code string, or
-               grant/binding discriminant; or touches any item marked
-               "permanent" / "append-only". If a normative spec looks wrong,
-               surface it for a human decision — do NOT assume the PR is correct
-               to change it.
-            2. The acceptance gate: fmt, `clippy -D warnings`, the full test
-               suite, and `cargo doc -D warnings`. Note anything likely to break
-               it.
-            3. New `.rs` files under crates/ or app/src-tauri/ must carry the
-               `// SPDX-License-Identifier: AGPL-3.0-only` header. New deps must
-               be AGPL-outbound-compatible (deny.toml allow-list; no
-               GPL-2.0-only).
-            4. A new test binary that launches a real Linux sandbox must be added
-               to the serial-sandboxes group in `.config/nextest.toml`.
-            5. General correctness/security and the repo conventions ("no
-               premature abstraction"; "comments explain why, not what").
-
-            Keep comments specific and actionable; prefer a few high-signal
-            findings over noise. If the PR looks clean, say so briefly.
-          # NOTE: do NOT pin `claude_args: --allowed-tools` to a bare allowlist.
-          # It REPLACES the action's default toolset rather than adding to it, and
-          # the defaults are what include the GitHub comment-posting tools.
-          # Confirmed in CI on PR #31: the resolved allowedTools held only the 5
-          # listed tools, so a real 19-turn review posted nothing. The defaults
-          # already exclude arbitrary Bash, keeping the prompt-injection surface low.
+          # Use the OFFICIAL `code-review` plugin — the documented path for
+          # automatic PR review — rather than a hand-rolled prompt. The plugin
+          # wires up the GitHub comment-posting tools internally; a free-form
+          # `prompt:` + manual `--allowedTools` silently dropped them (in CI's
+          # non-interactive "don't ask" mode an un-listed tool is denied with no
+          # error), so a real ~19-turn review posted nothing (PRs #31/#33). The
+          # plugin reads CLAUDE.md, so our normative-invariants checklist still
+          # drives the review without restating it here.
+          plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
+          plugins: "code-review@claude-code-plugins"
+          prompt: "/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
