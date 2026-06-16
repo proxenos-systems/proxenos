@@ -28,7 +28,6 @@ use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId, WasmMod
 use sqlx::Row;
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 /// CRUD layer over the Phase 4 schema. Cloned by the registry
@@ -682,11 +681,11 @@ fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
 }
 
 fn format_ts(t: OffsetDateTime) -> Result<String, SandboxError> {
-    t.format(&Rfc3339)
+    proxenos_store::format_rfc3339(t)
         .map_err(|_| SandboxError::Backend("timestamp format failed".into()))
 }
 
 fn parse_ts(s: &str) -> Result<OffsetDateTime, SandboxError> {
-    OffsetDateTime::parse(s, &Rfc3339)
+    proxenos_store::parse_rfc3339(s)
         .map_err(|_| SandboxError::Backend(format!("timestamp parse failed: {s}")))
 }

@@ -17,6 +17,7 @@ proxenos-credentials.workspace = true
 proxenos-audit.workspace = true
 proxenos-ipc.workspace = true
 proxenos-proto.workspace = true
+proxenos-store.workspace = true
 async-trait.workspace = true
 prost.workspace = true
 serde.workspace = true
@@ -74,7 +75,6 @@ getrandom.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-proxenos-store.workspace = true
 proxenos-identity.workspace = true
 # `test-memory-backend` is the same feature flag the daemon enables
 # in production for now (pre-release). It's a dev-only path here
