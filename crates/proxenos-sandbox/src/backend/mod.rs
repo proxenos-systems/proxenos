@@ -58,6 +58,10 @@ pub use native_linux::{NativeLinuxBackend, ReconcileReport};
 pub use native_macos_vm::{NativeMacOsVmBackend, ReconcileReport};
 
 use crate::exec::Signal;
+use proxenos_proto::audit::{
+    SandboxDestroyedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
+};
+use proxenos_types::SandboxId;
 
 /// Marker trait for a native (kernel container or VM) sandbox
 /// backend. Method surface finalized in milestone 4.4 (Linux native
@@ -103,5 +107,53 @@ fn signal_str(s: Signal) -> &'static str {
         Signal::Hup => "hup",
         Signal::Usr1 => "usr1",
         Signal::Usr2 => "usr2",
+    }
+}
+
+/// Build the `sandbox.exec_started` audit payload. Shared by the two native
+/// backends (`tty = false`) and the PTY-attach path in
+/// [`control_channel`](crate::backend::control_channel) (`tty = true`), so the
+/// payload shape cannot drift between them.
+fn exec_started_payload(
+    sandbox_id: SandboxId,
+    argv_hash: &str,
+    authorizing_capability: &str,
+    wall_time_ms: u64,
+    tty: bool,
+) -> SandboxExecStartedPayload {
+    SandboxExecStartedPayload {
+        sandbox_id: sandbox_id.to_string(),
+        argv_hash: argv_hash.to_string(),
+        authorizing_capability: authorizing_capability.to_string(),
+        wall_time_ms,
+        tty,
+    }
+}
+
+/// Build the `sandbox.exec_failed` audit payload. Shared by both native backends.
+fn exec_failed_payload(
+    sandbox_id: SandboxId,
+    argv_hash: &str,
+    reason: &str,
+    detail: &str,
+) -> SandboxExecFailedPayload {
+    SandboxExecFailedPayload {
+        sandbox_id: sandbox_id.to_string(),
+        argv_hash: argv_hash.to_string(),
+        reason: reason.to_string(),
+        detail: detail.to_string(),
+    }
+}
+
+/// Build the `sandbox.destroyed` audit payload. Shared by both native backends.
+fn destroyed_payload(
+    sandbox_id: SandboxId,
+    reason: &str,
+    authorizing_capability: &str,
+) -> SandboxDestroyedPayload {
+    SandboxDestroyedPayload {
+        sandbox_id: sandbox_id.to_string(),
+        reason: reason.to_string(),
+        authorizing_capability: authorizing_capability.to_string(),
     }
 }

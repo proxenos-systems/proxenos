@@ -41,8 +41,7 @@ use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
 use proxenos_ipc::Connection;
 use proxenos_proto::audit::{
-    SandboxCreatedPayload, SandboxDestroyedPayload, SandboxExecCompletedPayload,
-    SandboxExecFailedPayload, SandboxExecStartedPayload, SandboxSignalSentPayload,
+    SandboxCreatedPayload, SandboxExecCompletedPayload, SandboxSignalSentPayload,
 };
 use proxenos_proto::ipc::{self, ServerFrame, server_frame};
 use proxenos_proto::sandbox_control::{
@@ -875,13 +874,13 @@ impl NativeLinuxBackend {
 
         // sandbox.exec_started audit: argv is hashed (the full argv
         // is not audited, per the proto field comment).
-        let started = SandboxExecStartedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            argv_hash: argv_hash.clone(),
-            authorizing_capability: pass.capability_id().to_string(),
+        let started = super::exec_started_payload(
+            sandbox_id,
+            &argv_hash,
+            &pass.capability_id().to_string(),
             wall_time_ms,
-            tty: false,
-        };
+            false,
+        );
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
         let _ = self.audit.append(event).await;
 
@@ -1088,12 +1087,7 @@ impl NativeLinuxBackend {
         reason: &str,
         detail: &str,
     ) {
-        let payload = SandboxExecFailedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            argv_hash: argv_hash.to_string(),
-            reason: reason.to_string(),
-            detail: detail.to_string(),
-        };
+        let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
         let _ = self.audit.append(event).await;
     }
@@ -1214,11 +1208,8 @@ impl NativeLinuxBackend {
             .await?
             .map(|r| r.sandbox.owner_user)
             .ok_or(SandboxError::NotFound)?;
-        let payload = SandboxDestroyedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            reason: reason.clone(),
-            authorizing_capability: pass.capability_id().to_string(),
-        };
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
         let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
         self.audit
             .append(event)
