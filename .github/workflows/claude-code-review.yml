@@ -33,6 +33,9 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Maintain one updating summary comment so even a clean (no-finding)
+          # review is visible — without it a clean run posts nothing at all.
+          use_sticky_comment: true
           prompt: |
             Review this pull request for Proxenos, a capability-mediated
             inference broker. Post findings as inline PR comments. Priority order:
@@ -63,4 +66,9 @@ jobs:
 
             Keep comments specific and actionable; prefer a few high-signal
             findings over noise. If the PR looks clean, say so briefly.
-          claude_args: '--allowed-tools "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*)"'
+          # NOTE: do NOT pin `claude_args: --allowed-tools` to a bare allowlist.
+          # It REPLACES the action's default toolset rather than adding to it, and
+          # the defaults are what include the GitHub comment-posting tools.
+          # Confirmed in CI on PR #31: the resolved allowedTools held only the 5
+          # listed tools, so a real 19-turn review posted nothing. The defaults
+          # already exclude arbitrary Bash, keeping the prompt-injection surface low.
