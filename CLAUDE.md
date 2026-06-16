@@ -242,6 +242,9 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 ```
 
+Run all four compactly with `scripts/gate.sh` (or `/gate`) — one PASS/FAIL line
+per gate, full output only on failure; it uses cargo-nextest when present.
+
 CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
 `macos-14`. WSL2 coverage is deferred to a later phase (no Phase 1
 work depends on it).
