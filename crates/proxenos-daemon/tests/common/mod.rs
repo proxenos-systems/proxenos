@@ -145,12 +145,21 @@ impl LiveDaemon {
                 "PROXENOS_POOL_PROBE_INTERVAL",
                 probe_interval_secs.to_string(),
             )
-            // Isolate the daemon's socket: `default_socket_path` honors
-            // TMPDIR, and without this the test daemon binds the SAME
-            // per-uid path as any live dev daemon, steals it (AddrInUse ->
-            // unlink -> rebind), and deletes it on exit — observed live at
-            // v1.0/8.4. The discovery file keeps client wiring transparent.
+            // Isolate the daemon's socket so concurrent test daemons (and any
+            // live dev daemon) never share one per-uid path and steal it from
+            // each other (AddrInUse -> unlink -> rebind -> deleted on exit;
+            // observed v1.0/8.4, docs/future/0020). `default_socket_path`
+            // resolves `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/proxenos-${uid}.sock`
+            // — XDG_RUNTIME_DIR takes PRECEDENCE over TMPDIR, so BOTH must point
+            // at the per-test state dir or the isolation is silently bypassed on
+            // any host where XDG_RUNTIME_DIR is set (this devbox + the GitHub
+            // ubuntu-latest runner — the original incomplete fix isolated only
+            // TMPDIR and flaked hard under nextest's concurrent daemon spawns).
+            // DBUS_SESSION_BUS_ADDRESS is left untouched, so the rootless
+            // systemd-user bus stays reachable for container creates. The
+            // discovery file keeps client wiring transparent.
             .env("TMPDIR", state_dir.path())
+            .env("XDG_RUNTIME_DIR", state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()
@@ -229,8 +238,10 @@ impl LiveDaemon {
             // would race those manual writes. The immediate first tick still
             // fires, but no backend is registered yet, so it is a no-op.
             .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
-            // Socket isolation — see spawn_with_probe_interval.
+            // Socket isolation (TMPDIR + the higher-precedence XDG_RUNTIME_DIR)
+            // — see spawn_with_probe_interval.
             .env("TMPDIR", self.state_dir.path())
+            .env("XDG_RUNTIME_DIR", self.state_dir.path())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()

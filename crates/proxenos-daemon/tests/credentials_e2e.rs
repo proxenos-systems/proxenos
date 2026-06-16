@@ -60,8 +60,10 @@ async fn credential_lifecycle_through_ipc() -> Result<()> {
         .arg("info")
         .arg("--backend")
         .arg("memory")
-        // Socket isolation — see tests/common/mod.rs.
+        // Socket isolation (TMPDIR + the higher-precedence XDG_RUNTIME_DIR)
+        // — see tests/common/mod.rs.
         .env("TMPDIR", state_dir.path())
+        .env("XDG_RUNTIME_DIR", state_dir.path())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .spawn()
