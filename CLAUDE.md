@@ -233,17 +233,30 @@ qualify the track:
 
 ## Acceptance gate
 
-Every commit must leave all four green:
+Every commit must leave the gate green. The canonical runner is `scripts/gate.sh`
+(or `/gate`) — one PASS/FAIL line per gate, full output only on failure:
+
+```
+scripts/gate.sh          # full gate: fmt, clippy, nextest, doctests, doc
+scripts/gate.sh fast     # inner-loop: fmt, clippy, nextest only (skips doctests + doc)
+```
+
+By hand, the full gate is these five — note the **test runner is cargo-nextest,
+not `cargo test`**, and **doctests run separately** (nextest does not execute
+them, and the workspace's executable `compile_fail` doctests are normative
+structural guards):
 
 ```
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo nextest run --workspace        # honors .config/nextest.toml (serial-sandboxes group)
+cargo test --doc --workspace         # doctests — NOT covered by nextest
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 ```
 
-Run all four compactly with `scripts/gate.sh` (or `/gate`) — one PASS/FAIL line
-per gate, full output only on failure; it uses cargo-nextest when present.
+`gate.sh` falls back to `cargo test --workspace` (doctests included) when
+cargo-nextest is not installed. See the `testing` skill for the full story
+(serialization, the macOS VM-concurrency knob, and the live-test env gates).
 
 CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
 `macos-14`. WSL2 coverage is deferred to a later phase (no Phase 1

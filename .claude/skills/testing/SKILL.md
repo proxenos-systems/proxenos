@@ -10,6 +10,12 @@ Run `scripts/gate.sh` (or `/gate`): fmt, clippy, `cargo nextest run --workspace`
 `cargo test --doc --workspace`, and `cargo doc -D warnings`. Never claim green
 without `GATE: PASSED`.
 
+`scripts/gate.sh fast` is the inner-loop tier — fmt + clippy + nextest only
+(skips the doctest + `cargo doc` gates) for quick iteration during a change. A
+commit must still pass the FULL gate (`scripts/gate.sh`, no arg). The
+live/devbox/AVF tests are a separate manual tier (see "Live sandbox / VM tests"
+below); they are env-gated and not part of either `gate.sh` tier.
+
 ## nextest + serialization (load-bearing)
 - Runner is cargo-nextest (`cargo install cargo-nextest --locked`, or
   `taiki-e/install-action` in CI). Config: `.config/nextest.toml`. CI uses
