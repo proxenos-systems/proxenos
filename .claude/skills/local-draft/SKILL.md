@@ -29,13 +29,13 @@ tools/offload/git-context main | tools/offload/offload run --task draft-pr --mod
 - Show the draft **verbatim** for review. NEVER run `git commit` / `gh pr create` yourself.
 - `local/draft` → Qwen3.6-35B-A3B (fast MoE; needs oMLX thinking-off, else falls back to Qwen3-30B-A3B-Instruct).
 - No open local model matches Claude's writing — for a side-by-side calibration against
-  Claude, use `/draft-bakeoff`.
+  Claude, use `/draft-arena`.
 
 ## Provenance (honest attribution)
 
 Drafts come back **trailer-free** (the templates forbid trailers, so a local model can't
 copy the Opus `Co-Authored-By` from the few-shot and self-attribute). When the user
-commits a message a LOCAL model drafted and judged sufficient, add a `Draft-Provenance`
+commits a message a LOCAL model drafted and deemed sufficient, add a `Draft-Provenance`
 trailer recording the decision, e.g.:
 
     Draft-Provenance: commit message by Qwen3.6-35B-A3B-OptiQ-4bit (local, via Proxenos), selected over the Opus reference

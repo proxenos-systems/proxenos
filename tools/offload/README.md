@@ -81,7 +81,7 @@ names the real model, not the alias.
 offload models                                            # list routable aliases/ids
 offload run --task summarize    --model local/digest --input FILE
 offload run --task draft-commit --model local/draft  --input -      # read stdin
-offload bakeoff --task draft-commit --models a,b --reference claude-cli --input -
+offload arena --task draft-commit --models a,b --reference claude-cli --input -
 ```
 
 `run` prints the result to stdout (stats to stderr), so it pipes cleanly. Tasks map to
@@ -95,38 +95,38 @@ global use, symlink them into `~/.claude/` (`ln -s "$PWD/.claude/skills/local-dr
 
 - **Skills** (Claude invokes them when relevant): `local-summarize`, `local-draft`.
 - **Slash-commands** (you invoke): `/local-summarize <path>`, `/draft-commit`,
-  `/draft-pr [base]`, `/draft-bakeoff [task]`.
+  `/draft-pr [base]`, `/draft-arena [task]`.
 
 The draft commands assemble context via `tools/offload/git-context` (recent commits as
 labeled STYLE EXAMPLES + the diff as THE CHANGE TO DESCRIBE), so they auto-adapt per repo
 *and* the few-shot examples aren't conflated with the change being drafted.
 
-## The bake-off (calibration)
+## The arena (calibration)
 
-`/draft-bakeoff` (or `offload bakeoff`) runs one task across several local models **and**
+`/draft-arena` (or `offload arena`) runs one task across several local models **and**
 a Claude reference, side-by-side, so you can calibrate how close local is to Claude on
 *your* corpus. The reference uses your **subscription** via `claude -p` (`--reference
 claude-cli`, the default) — not the metered API. Other modes: `--reference <proxenos-alias>`
 (routes the reference through Proxenos; the sandbox-compatible path) or `--reference none`.
 Commit drafts get a deterministic **style-lint** (conventional prefix, subject length,
-body, trailer) as an objective layer under the human read. Add **`--judge`** (on by
-default in `/draft-bakeoff`) to have the frontier model itself rate and rank the
-candidates via `claude -p` — an LLM-as-judge verdict on top of the deterministic lint.
+body, trailer) as an objective layer under the human read. Add **`--critic`** (on by
+default in `/draft-arena`) to have the frontier model itself rate and rank the
+candidates via `claude -p` — a task-aware LLM-as-critic verdict on top of the deterministic lint.
 
-The models compared come from **`tools/offload/bakeoff.models`** (one id/alias per line —
+The models compared come from **`tools/offload/arena.models`** (one id/alias per line —
 edit it as new models land); override per-run with `--models a,b,c` or
-`OFFLOAD_BAKEOFF_MODELS`. Keep it to ~3–4 for a readable side-by-side. Reasoning models
+`OFFLOAD_ARENA_MODELS`. Keep it to ~3–4 for a readable side-by-side. Reasoning models
 (e.g. gpt-oss) need `--max-tokens ≥ ~1500` (the default 2048 is fine), or they spend the
 whole budget reasoning and return no text (the CLI surfaces that explicitly).
 
-**Loop:** bake-off a few real diffs → read side-by-side + lint → promote the model you
-trust to the `local/draft` (or `local/digest`) alias.
+**Loop:** run a few real diffs through the arena → read side-by-side + lint → promote the
+model you trust to the `local/draft` (or `local/digest`) alias.
 
 ## Commit-message provenance
 
 Drafts come back **trailer-free** (the templates forbid trailers, so a local model can't
 copy the Opus `Co-Authored-By` from the few-shot and falsely self-attribute). When you
-commit a message a **local** model drafted and judged sufficient, add a `Draft-Provenance`
+commit a message a **local** model drafted and deemed sufficient, add a `Draft-Provenance`
 trailer recording the decision:
 
 ```

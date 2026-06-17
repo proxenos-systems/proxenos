@@ -1,7 +1,7 @@
-# Bake-off model set — the models `offload bakeoff` compares when you don't pass --models.
+# Arena model set — the models `offload arena` compares when you don't pass --models.
 # One model id (or Proxenos alias) per line; '#' comments and blank lines are ignored.
-# Edit freely as new models land — the CLI, the skills, and /draft-bakeoff all read this.
-# Override per-run with `--models a,b,c` or `OFFLOAD_BAKEOFF_MODELS=a,b,c`.
+# Edit freely as new models land — the CLI, the skills, and /draft-arena all read this.
+# Override per-run with `--models a,b,c` or `OFFLOAD_ARENA_MODELS=a,b,c`.
 # The Claude reference is added separately (--reference); see the README.
 #
 # Use exact oMLX ids (run `offload models` to list) or your own local/* aliases.

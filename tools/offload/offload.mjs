@@ -25,12 +25,12 @@ const USAGE = `offload — delegate summaries/drafts to local models via Proxeno
 USAGE
   offload models
   offload run     --task <name> --model <alias|id> [--input FILE|-] [--text STR] [opts]
-  offload bakeoff --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [--judge] [opts]
+  offload arena   --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [--critic] [opts]
 
 COMMANDS
   models    List the routable aliases + model ids the endpoint exposes (GET /v1/models).
   run       Send one task to one model; print the result to stdout (stats to stderr).
-  bakeoff   Run one task across several models side-by-side for calibration. Drafts get
+  arena     Run one task across several models side-by-side for calibration. Drafts get
             a deterministic style-lint, and (by default) a Claude reference via your
             subscription (claude -p).
 
@@ -41,15 +41,15 @@ OPTIONS
   --task NAME            Selects templates/NAME.md as the system prompt.
   --model ALIAS|ID       Route target: an alias (local/digest, local/draft, proxenos/default)
                          or an exact oMLX model id. (run)
-  --models A,B,C         Comma-separated route targets to compare (bakeoff). Omit to use
-                         OFFLOAD_BAKEOFF_MODELS or the editable bakeoff.models file.
+  --models A,B,C         Comma-separated route targets to compare (arena). Omit to use
+                         OFFLOAD_ARENA_MODELS or the editable arena.models file.
   --input FILE|-         Read the user message from a file, or '-' / omitted for stdin.
   --text STR             Inline user message (instead of --input).
-  --reference MODE       bakeoff reference: 'claude-cli' (default, your subscription via
+  --reference MODE       arena reference: 'claude-cli' (default, your subscription via
                          claude -p), a Proxenos alias/id, or 'none'.
-  --reference-model M    Model for the claude-cli / judge calls (e.g. sonnet). Default:
+  --reference-model M    Model for the claude-cli / critic calls (e.g. sonnet). Default:
                          your configured Claude Code model.
-  --judge                After the run, have the frontier model (claude -p) rate + rank
+  --critic               After the run, have the frontier model (claude -p) rate + rank
                          the candidates on faithfulness, completeness, and format.
   --max-tokens N         Output cap (default 2048).
   --temperature F        Sampling temperature (optional).
@@ -59,8 +59,8 @@ OPTIONS
 
 ENV
   PROXENOS_ENDPOINT      Base URL of the Proxenos endpoint (host listener or sandbox broker).
-  OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the bakeoff reference.
-  OFFLOAD_BAKEOFF_MODELS Default bake-off set (comma-separated); overrides bakeoff.models.
+  OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the arena reference.
+  OFFLOAD_ARENA_MODELS   Default arena set (comma-separated); overrides arena.models.
   ANTHROPIC_API_KEY      Sent as x-api-key if set; Proxenos strips it (harmless).`;
 
 const options = {
@@ -74,7 +74,7 @@ const options = {
   temperature: { type: 'string' },
   reference: { type: 'string' },
   'reference-model': { type: 'string' },
-  judge: { type: 'boolean' },
+  critic: { type: 'boolean' },
   stream: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
@@ -94,22 +94,22 @@ function resolveEndpoint(opts) {
   return (opts.endpoint || process.env.PROXENOS_ENDPOINT || DEFAULT_ENDPOINT).replace(/\/+$/, '');
 }
 
-// The bake-off comparison set: --models flag → OFFLOAD_BAKEOFF_MODELS env → the editable
-// `bakeoff.models` file (one model id/alias per line; '#' comments and blanks ignored).
+// The arena comparison set: --models flag → OFFLOAD_ARENA_MODELS env → the editable
+// `arena.models` file (one model id/alias per line; '#' comments and blanks ignored).
 // Edit the file as new models land — no need to touch the command or the CLI.
-async function resolveBakeoffModels(opts) {
+async function resolveArenaModels(opts) {
   const fromList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
   if (opts.models) return fromList(opts.models);
-  if (process.env.OFFLOAD_BAKEOFF_MODELS) return fromList(process.env.OFFLOAD_BAKEOFF_MODELS);
-  const p = path.join(SCRIPT_DIR, 'bakeoff.models');
+  if (process.env.OFFLOAD_ARENA_MODELS) return fromList(process.env.OFFLOAD_ARENA_MODELS);
+  const p = path.join(SCRIPT_DIR, 'arena.models');
   let text;
   try {
     text = await readFile(p, 'utf8');
   } catch {
-    throw new OffloadError(`bakeoff: pass --models a,b,c, set OFFLOAD_BAKEOFF_MODELS, or create ${p}`);
+    throw new OffloadError(`arena: pass --models a,b,c, set OFFLOAD_ARENA_MODELS, or create ${p}`);
   }
   const models = text.split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean);
-  if (!models.length) throw new OffloadError(`bakeoff: ${p} is empty (one model id or alias per line)`);
+  if (!models.length) throw new OffloadError(`arena: ${p} is empty (one model id or alias per line)`);
   return models;
 }
 
@@ -243,7 +243,7 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
   return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0) };
 }
 
-// The bakeoff "reference": a fresh Claude draft via the user's subscription (claude -p),
+// The arena "reference": a fresh Claude draft via the user's subscription (claude -p),
 // folding the system instructions into the single headless prompt. No tools, text output.
 function callClaudeCli({ system, user, model }) {
   const prompt = system ? `${system}\n\n---\n\n${user}` : user;
@@ -291,8 +291,8 @@ function styleLintCommit(text) {
   ];
 }
 
-function renderBakeoff({ task, lintCommit, results, reference, judge }) {
-  const out = [`# Bake-off: ${task}`, ''];
+function renderArena({ task, lintCommit, results, reference, critic }) {
+  const out = [`# Arena: ${task}`, ''];
   for (const r of [...results, ...(reference ? [reference] : [])]) {
     const stats = [
       r.latencyMs != null ? `${r.latencyMs} ms` : null,
@@ -309,7 +309,7 @@ function renderBakeoff({ task, lintCommit, results, reference, judge }) {
     }
     out.push('');
   }
-  if (judge) out.push('---', '', '## ⚖️  Frontier rating (claude)', '', judge.text, '');
+  if (critic) out.push('---', '', '## ⚖️  Critic (claude)', '', critic.text, '');
   return out.join('\n');
 }
 
@@ -357,23 +357,41 @@ async function cmdRun(opts) {
   process.stderr.write(`[${opts.model}${resolved} · ${latencyMs} ms${u}]\n`);
 }
 
-const JUDGE_SYSTEM = `You are a terse, decisive code reviewer. Several local models each drafted a message for the SAME change; the diff is provided. Rate each candidate.
+// The critic's format criteria are task-specific: a commit message and a PR description
+// have different right shapes, so a single static rubric mis-rates one of them. Build
+// the rubric from the task at hand.
+function criticSystem(task) {
+  const artifact =
+    task === 'draft-commit' ? 'a commit message'
+      : task === 'draft-pr' ? 'a pull-request description'
+        : task === 'summarize' ? 'a summary'
+          : `output for the '${task}' task`;
+  const shape =
+    task === 'draft-commit'
+      ? 'a conventional-commit subject (≤72 chars, imperative mood), a blank line, then a prose what/why body — NOT a PR-style `## Changes`/`## Testing` layout'
+      : task === 'draft-pr'
+        ? 'a short summary paragraph followed by structured sections (e.g. `## Changes`, `## Testing`); it must NOT open with a commit-style `type(scope):` subject line'
+        : task === 'summarize'
+          ? 'concise, well-structured, faithful prose with no preamble and no invented facts'
+          : 'whatever shape the task calls for';
+  return `You are a terse, decisive reviewer. Several local models each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
 
-Score each 1-10 on: faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format (e.g. for commits: conventional-commit subject <=72 chars and imperative, blank line, structured body).
+Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}.
 
 Output ONLY a compact markdown table ranked best-first: | rank | model | score /10 | one-line rationale |. Then a final line: "Winner: <model> — <why, one clause>." No preamble, no per-criterion breakdown.`;
+}
 
-async function cmdBakeoff(opts) {
+async function cmdArena(opts) {
   const endpoint = resolveEndpoint(opts);
-  if (!opts.task) throw new OffloadError('bakeoff: --task <name> is required');
-  const models = await resolveBakeoffModels(opts);
+  if (!opts.task) throw new OffloadError('arena: --task <name> is required');
+  const models = await resolveArenaModels(opts);
   const system = await loadTemplate(opts.task);
   const user = await readInput(opts);
-  if (!user.trim()) throw new OffloadError('bakeoff: empty input');
+  if (!user.trim()) throw new OffloadError('arena: empty input');
   const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
   const refMode = opts.reference ?? 'claude-cli';
 
-  process.stderr.write(`Bake-off '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
+  process.stderr.write(`Arena '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
 
   const results = [];
   for (const model of models) {
@@ -399,22 +417,22 @@ async function cmdBakeoff(opts) {
     }
   }
 
-  // LLM-as-judge: have the frontier model rate + rank the local candidates.
-  let judge = null;
-  if (opts.judge) {
+  // LLM-as-critic: have the frontier model rate + rank the local candidates.
+  let critic = null;
+  if (opts.critic) {
     const ranked = results.filter((r) => !r.error);
     if (ranked.length) {
-      process.stderr.write('  ⚖️  frontier rating…\n');
+      process.stderr.write('  ⚖️  frontier critic…\n');
       const candidates = ranked.map((r) => `### ${r.label}\n${r.text}`).join('\n\n');
-      judge = await callClaudeCli({
-        system: JUDGE_SYSTEM,
+      critic = await callClaudeCli({
+        system: criticSystem(opts.task),
         user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
         model: opts['reference-model'],
       });
     }
   }
 
-  console.log(renderBakeoff({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, reference, judge }));
+  console.log(renderArena({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, reference, critic }));
 }
 
 async function main() {
@@ -433,7 +451,7 @@ async function main() {
   try {
     if (cmd === 'models') await cmdModels(opts);
     else if (cmd === 'run') await cmdRun(opts);
-    else if (cmd === 'bakeoff') await cmdBakeoff(opts);
+    else if (cmd === 'arena') await cmdArena(opts);
     else fail(`unknown command '${cmd}'\n\n${USAGE}`);
   } catch (e) {
     if (e instanceof OffloadError) fail(e.message);
