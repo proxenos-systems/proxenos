@@ -1,0 +1,51 @@
+---
+name: selfhost
+description: Manage the persistent self-hosted Proxenos dogfood daemon that powers the offload tooling (/draft-commit, /draft-arena, /local-summarize). Use when asked to update/restart/check/rollback/promote the local Proxenos daemon to the latest dev code, or when the offload tools report the endpoint at 127.0.0.1:8645 is unreachable.
+---
+
+# selfhost — self-hosted Proxenos dogfood daemon lifecycle
+
+A persistent `proxd` running as a macOS LaunchAgent, kept **fully separate** from
+the dev/test build tree (own signed binary in `~/.proxenos/selfhost/bin/`, own state in
+`~/.proxenos/selfhost/state/`), so `cargo build` and the AVF/sandbox test harness never
+churn it. It serves the host inference endpoint on `:8645` that the offload tools
+POST to, routing to a local oMLX on `:8000`.
+
+Run the lifecycle tool and show its output verbatim:
+
+```
+tools/selfhost/selfhost status      # current/lkg sha, daemon up?, :8645 + :8000, aliases
+tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -> restart -> verify
+tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
+tools/selfhost/selfhost promote      # mark the running build as last-known-good
+tools/selfhost/selfhost install      # first-time setup (update also self-bootstraps)
+tools/selfhost/selfhost start|stop|logs|uninstall
+```
+
+## When to use which verb
+
+- **"is the local daemon up?" / offload says "cannot reach Proxenos"** → `status`
+  (it reports `:8645` and `:8000` health and warns if oMLX is down or the running
+  build is unpromoted). If down, `start`.
+- **"update the dogfood daemon to the latest code"** (after a pull/commit) →
+  `update`. It smoke-tests the new build in isolation first and **auto-rolls back**
+  if the live daemon fails its health check, so it's safe to run.
+- **a fresh update misbehaves** → `rollback` (returns to the last promoted-good).
+- **the new build looks good** → `promote` (so future rollbacks land here).
+
+## Rules
+
+- This is a developer convenience over an ordinary daemon — it adds **no** new
+  daemon authority. Don't reach for it for anything but lifecycle management.
+- Never run it alongside the phase-8 **installed app**'s proxd login-item — they
+  collide on `:8645`, the IPC socket, and the keychain. Run one or the other.
+- `update` builds with the empty-guest-image hatch (routing-only; no sandboxes),
+  so it's just a Rust compile — but it still recompiles the workspace; expect a
+  build. It does **not** touch `target/`-based dev work beyond a normal `cargo
+  build` (the running daemon is a separate signed copy).
+- After `update`, `status` will warn `current != lkg` until you `promote`. That's
+  expected, not an error.
+- If `status` shows `:8645` down right after `update`, the auto-rollback already
+  fired; check `tools/selfhost/selfhost logs`.
+
+See `tools/selfhost/README.md` for layout, signing, and env overrides.
