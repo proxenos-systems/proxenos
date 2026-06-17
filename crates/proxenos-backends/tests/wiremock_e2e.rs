@@ -13,7 +13,7 @@
 
 mod common;
 
-use common::{backend_config, count_kind, cred_harness, open_registry};
+use common::{backend_config, count_kind, cred_harness, json_200, open_registry};
 use proxenos_backends::{BackendAdapter, MlxAdapter, reconcile_pools};
 use proxenos_pools::{Modality, PoolRegistry, Reachability, Residency};
 use std::sync::Arc;
@@ -24,14 +24,6 @@ const HEALTH: &str = include_str!("fixtures/omlx-0.4.2/health.json");
 const OPENAPI_INFO: &str = include_str!("fixtures/omlx-0.4.2/openapi-info.json");
 const WARM: &str = include_str!("fixtures/omlx-0.4.2/models-status.warm.json");
 const SECOND_PASS: &str = include_str!("fixtures/omlx-0.4.2/models-status.second-pass.json");
-
-/// A 200 response carrying the fixture as JSON. Parsing the fixture into a
-/// `Value` here also asserts, at test time, that the committed file is
-/// well-formed JSON.
-fn json_200(body: &str) -> ResponseTemplate {
-    let value: serde_json::Value = serde_json::from_str(body).expect("fixture must be valid JSON");
-    ResponseTemplate::new(200).set_body_json(value)
-}
 
 /// The adapter reads `.info.version` from `/openapi.json`; the committed
 /// `openapi-info.json` fixture is just that `.info` object, so wrap it.

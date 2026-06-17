@@ -20,7 +20,6 @@ use crate::{BindingKind, Capability, CapabilityTemplate};
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 const CAP_COLUMNS: &str = "id, parent_id, grant_kind, grant_payload, owner_user, \
@@ -449,11 +448,11 @@ fn ctx_msg(ctx: &'static str) -> &'static str {
 }
 
 fn format_ts(t: OffsetDateTime) -> Result<String, CapabilityError> {
-    t.format(&Rfc3339)
+    proxenos_store::format_rfc3339(t)
         .map_err(|_| CapabilityError::InvalidBinding("timestamp format failed"))
 }
 
 fn parse_ts(s: &str) -> Result<OffsetDateTime, CapabilityError> {
-    OffsetDateTime::parse(s, &Rfc3339)
+    proxenos_store::parse_rfc3339(s)
         .map_err(|_| CapabilityError::InvalidBinding("timestamp parse failed"))
 }

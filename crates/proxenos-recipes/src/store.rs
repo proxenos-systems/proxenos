@@ -23,8 +23,6 @@ use crate::error::RecipeError;
 use crate::types::HarnessRecipe;
 use proxenos_types::RecipeId;
 use sqlx::SqlitePool;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 /// SQLite-backed persistence for the recipe registry. Public to the crate;
 /// the `SqliteRecipeRegistry` in `registry_impl.rs` owns access (other
@@ -111,19 +109,17 @@ impl RecipeStore {
 /// [`RecipeError::Storage`]. (The recipe id is a server-assigned v4 UUID, so
 /// the only realistic unique violation is the enabled-name index.)
 fn map_unique(e: sqlx::Error, ctx: &'static str) -> RecipeError {
-    if let sqlx::Error::Database(db) = &e {
-        if db.is_unique_violation() {
-            return RecipeError::Conflict(ctx);
-        }
+    if proxenos_store::is_unique_violation(&e) {
+        RecipeError::Conflict(ctx)
+    } else {
+        RecipeError::Storage(e)
     }
-    RecipeError::Storage(e)
 }
 
 /// The current instant as an RFC 3339 `Z` string (the `created_at` /
 /// `updated_at` bookkeeping columns; the audit hash commits to its own
 /// timestamp separately).
 fn now_ts() -> Result<String, RecipeError> {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
+    proxenos_store::now_rfc3339()
         .map_err(|_| RecipeError::InvalidEncoding("timestamp format failed"))
 }

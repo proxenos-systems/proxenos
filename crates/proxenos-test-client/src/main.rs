@@ -181,6 +181,25 @@ fn server_error(e: &proto::Error) -> anyhow::Error {
     anyhow!("daemon error: code={} message={}", e.code, e.message)
 }
 
+/// Send `$frame`, await one server frame, and match it. On the expected
+/// `$variant($binding)` run `$ok`; map a `Body::Error` via `server_error`;
+/// anything else is an "unexpected response" bail. `$ctx` (an RPC name literal)
+/// is reused for the send context, the recv label, and the error text.
+macro_rules! send_and_match {
+    ($conn:expr, $frame:expr, $ctx:literal, $variant:path, $binding:ident => $ok:expr $(,)?) => {{
+        $conn.send(&$frame).await.context(concat!("send ", $ctx))?;
+        let resp = recv_or_eof($conn, $ctx).await?;
+        match resp.body {
+            Some($variant($binding)) => $ok,
+            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+            other => Err(anyhow!(
+                concat!("unexpected response to ", $ctx, ": {:?}"),
+                other
+            )),
+        }
+    }};
+}
+
 fn open_session_to_json(r: &proto::OpenSessionResponse) -> Value {
     json!({
         "session_id": r.session_id,
@@ -297,17 +316,15 @@ async fn cap_list(conn: &mut Connection, scope: &str) -> anyhow::Result<Value> {
             },
         )),
     };
-    conn.send(&frame).await.context("send ListCapabilities")?;
-    let resp = recv_or_eof(conn, "ListCapabilities").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListCapabilities(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListCapabilities",
+        proto::server_frame::Body::ListCapabilities,
+        r => Ok(Value::Array(
             r.capabilities.iter().map(summary_to_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to ListCapabilities: {other:?}"
-        )),
-    }
+        ))
+    )
 }
 
 async fn cap_get(conn: &mut Connection, capability_id: &str) -> anyhow::Result<Value> {
@@ -319,16 +336,16 @@ async fn cap_get(conn: &mut Connection, capability_id: &str) -> anyhow::Result<V
             },
         )),
     };
-    conn.send(&frame).await.context("send GetCapability")?;
-    let resp = recv_or_eof(conn, "GetCapability").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetCapability(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "GetCapability",
+        proto::server_frame::Body::GetCapability,
+        r => Ok(json!({
             "summary": r.summary.as_ref().map(summary_to_json).unwrap_or(Value::Null),
             "grant_payload_base64": B64.encode(&r.grant_payload),
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to GetCapability: {other:?}")),
-    }
+        }))
+    )
 }
 
 async fn cap_issue(
@@ -349,15 +366,15 @@ async fn cap_issue(
             },
         )),
     };
-    conn.send(&frame).await.context("send IssueCapability")?;
-    let resp = recv_or_eof(conn, "IssueCapability").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::IssueCapability(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "IssueCapability",
+        proto::server_frame::Body::IssueCapability,
+        r => Ok(json!({
             "capability_id": r.capability_id,
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to IssueCapability: {other:?}")),
-    }
+        }))
+    )
 }
 
 async fn cap_attenuate(
@@ -380,19 +397,15 @@ async fn cap_attenuate(
             },
         )),
     };
-    conn.send(&frame)
-        .await
-        .context("send AttenuateCapability")?;
-    let resp = recv_or_eof(conn, "AttenuateCapability").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::AttenuateCapability(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "AttenuateCapability",
+        proto::server_frame::Body::AttenuateCapability,
+        r => Ok(json!({
             "capability_id": r.capability_id,
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to AttenuateCapability: {other:?}"
-        )),
-    }
+        }))
+    )
 }
 
 async fn cap_revoke(
@@ -409,17 +422,15 @@ async fn cap_revoke(
             },
         )),
     };
-    conn.send(&frame).await.context("send RevokeCapability")?;
-    let resp = recv_or_eof(conn, "RevokeCapability").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RevokeCapability(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "RevokeCapability",
+        proto::server_frame::Body::RevokeCapability,
+        r => Ok(json!({
             "cascade_count": r.cascade_count,
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to RevokeCapability: {other:?}"
-        )),
-    }
+        }))
+    )
 }
 
 fn summary_to_json(s: &proto::CapabilitySummary) -> Value {
@@ -520,17 +531,15 @@ async fn cred_enroll(
             },
         )),
     };
-    conn.send(&frame).await.context("send EnrollCredential")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "EnrollCredential").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::EnrollCredential(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "EnrollCredential",
+        proto::server_frame::Body::EnrollCredential,
+        r => Ok(json!({
             "credential_id": r.credential_id,
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to EnrollCredential: {other:?}"
-        )),
-    }
+        }))
+    )
 }
 
 async fn cred_list(conn: &mut Connection) -> anyhow::Result<Value> {
@@ -540,15 +549,15 @@ async fn cred_list(conn: &mut Connection) -> anyhow::Result<Value> {
             proto::ListCredentialsRequest {},
         )),
     };
-    conn.send(&frame).await.context("send ListCredentials")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "ListCredentials").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListCredentials(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "ListCredentials",
+        proto::server_frame::Body::ListCredentials,
+        r => Ok(json!({
             "credentials": r.credentials.iter().map(credential_to_json).collect::<Vec<_>>(),
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to ListCredentials: {other:?}")),
-    }
+        }))
+    )
 }
 
 async fn cred_get(conn: &mut Connection, credential_id: &str) -> anyhow::Result<Value> {
@@ -560,20 +569,16 @@ async fn cred_get(conn: &mut Connection, credential_id: &str) -> anyhow::Result<
             },
         )),
     };
-    conn.send(&frame)
-        .await
-        .context("send GetCredentialMetadata")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "GetCredentialMetadata").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetCredentialMetadata(r)) => match r.metadata {
+    send_and_match!(
+        conn,
+        frame,
+        "GetCredentialMetadata",
+        proto::server_frame::Body::GetCredentialMetadata,
+        r => match r.metadata {
             Some(m) => Ok(credential_to_json(&m)),
             None => Ok(json!(null)),
-        },
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to GetCredentialMetadata: {other:?}"
-        )),
-    }
+        }
+    )
 }
 
 async fn cred_rotate(
@@ -593,15 +598,13 @@ async fn cred_rotate(
             },
         )),
     };
-    conn.send(&frame).await.context("send RotateCredential")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "RotateCredential").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RotateCredential(_)) => Ok(json!({"ok": true})),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to RotateCredential: {other:?}"
-        )),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "RotateCredential",
+        proto::server_frame::Body::RotateCredential,
+        _r => Ok(json!({"ok": true}))
+    )
 }
 
 async fn cred_revoke(
@@ -620,15 +623,13 @@ async fn cred_revoke(
             },
         )),
     };
-    conn.send(&frame).await.context("send RevokeCredential")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "RevokeCredential").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RevokeCredential(_)) => Ok(json!({"ok": true})),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to RevokeCredential: {other:?}"
-        )),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "RevokeCredential",
+        proto::server_frame::Body::RevokeCredential,
+        _r => Ok(json!({"ok": true}))
+    )
 }
 
 async fn handle_dispatch(conn: &mut Connection, cmd: &cli::HandleCommand) -> anyhow::Result<Value> {
@@ -654,15 +655,15 @@ async fn handle_dispatch(conn: &mut Connection, cmd: &cli::HandleCommand) -> any
                     },
                 )),
             };
-            conn.send(&frame).await.context("send IssueHandle")?;
-            let resp: proto::ServerFrame = recv_or_eof(conn, "IssueHandle").await?;
-            match resp.body {
-                Some(proto::server_frame::Body::IssueHandle(r)) => Ok(json!({
+            send_and_match!(
+                conn,
+                frame,
+                "IssueHandle",
+                proto::server_frame::Body::IssueHandle,
+                r => Ok(json!({
                     "handle_id": r.handle_id,
-                })),
-                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-                other => Err(anyhow!("unexpected response to IssueHandle: {other:?}")),
-            }
+                }))
+            )
         }
         cli::HandleCommand::Revoke { handle_id, reason } => {
             let frame = proto::ClientFrame {
@@ -674,13 +675,13 @@ async fn handle_dispatch(conn: &mut Connection, cmd: &cli::HandleCommand) -> any
                     },
                 )),
             };
-            conn.send(&frame).await.context("send RevokeHandle")?;
-            let resp: proto::ServerFrame = recv_or_eof(conn, "RevokeHandle").await?;
-            match resp.body {
-                Some(proto::server_frame::Body::RevokeHandle(_)) => Ok(json!({"ok": true})),
-                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-                other => Err(anyhow!("unexpected response to RevokeHandle: {other:?}")),
-            }
+            send_and_match!(
+                conn,
+                frame,
+                "RevokeHandle",
+                proto::server_frame::Body::RevokeHandle,
+                _r => Ok(json!({"ok": true}))
+            )
         }
     }
 }
@@ -834,17 +835,17 @@ async fn sandbox_create(
             },
         )),
     };
-    conn.send(&frame).await.context("send SandboxCreate")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxCreate").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SandboxCreate(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "SandboxCreate",
+        proto::server_frame::Body::SandboxCreate,
+        r => Ok(json!({
             "sandbox_id": r.sandbox_id,
             "kind": r.kind,
             "effective_cpu_millicores": r.effective_cpu_millicores,
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SandboxCreate: {other:?}")),
-    }
+        }))
+    )
 }
 
 async fn sandbox_exec(
@@ -863,17 +864,17 @@ async fn sandbox_exec(
             },
         )),
     };
-    conn.send(&frame).await.context("send SandboxExec")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxExec").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SandboxExec(r)) => {
+    send_and_match!(
+        conn,
+        frame,
+        "SandboxExec",
+        proto::server_frame::Body::SandboxExec,
+        r => {
             let report = sbx::ExecutionReportProto::decode(r.report_payload.as_slice())
                 .context("decode ExecutionReport")?;
             Ok(execution_report_to_json(&report))
         }
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SandboxExec: {other:?}")),
-    }
+    )
 }
 
 /// Restores the saved termios on every exit path (incl. panics in
@@ -1069,13 +1070,13 @@ async fn sandbox_signal(
             },
         )),
     };
-    conn.send(&frame).await.context("send SandboxSignal")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxSignal").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SandboxSignal(_)) => Ok(json!({"ok": true})),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SandboxSignal: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "SandboxSignal",
+        proto::server_frame::Body::SandboxSignal,
+        _r => Ok(json!({"ok": true}))
+    )
 }
 
 async fn sandbox_destroy(
@@ -1094,13 +1095,13 @@ async fn sandbox_destroy(
             },
         )),
     };
-    conn.send(&frame).await.context("send SandboxDestroy")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxDestroy").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SandboxDestroy(_)) => Ok(json!({"ok": true})),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SandboxDestroy: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "SandboxDestroy",
+        proto::server_frame::Body::SandboxDestroy,
+        _r => Ok(json!({"ok": true}))
+    )
 }
 
 async fn sandbox_list(conn: &mut Connection, include_terminated: bool) -> anyhow::Result<Value> {
@@ -1110,15 +1111,15 @@ async fn sandbox_list(conn: &mut Connection, include_terminated: bool) -> anyhow
             proto::SandboxListRequest { include_terminated },
         )),
     };
-    conn.send(&frame).await.context("send SandboxList")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxList").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SandboxList(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "SandboxList",
+        proto::server_frame::Body::SandboxList,
+        r => Ok(Value::Array(
             r.sandboxes.iter().map(sandbox_summary_to_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SandboxList: {other:?}")),
-    }
+        ))
+    )
 }
 
 async fn sandbox_get(conn: &mut Connection, sandbox_id: &str) -> anyhow::Result<Value> {
@@ -1130,17 +1131,17 @@ async fn sandbox_get(conn: &mut Connection, sandbox_id: &str) -> anyhow::Result<
             },
         )),
     };
-    conn.send(&frame).await.context("send SandboxGet")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "SandboxGet").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SandboxGet(r)) => Ok(r
+    send_and_match!(
+        conn,
+        frame,
+        "SandboxGet",
+        proto::server_frame::Body::SandboxGet,
+        r => Ok(r
             .sandbox
             .as_ref()
             .map(sandbox_summary_to_json)
-            .unwrap_or(Value::Null)),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SandboxGet: {other:?}")),
-    }
+            .unwrap_or(Value::Null))
+    )
 }
 
 fn sandbox_summary_to_json(s: &proto::SandboxSummary) -> Value {
@@ -1200,19 +1201,15 @@ async fn network_events(
             },
         )),
     };
-    conn.send(&frame)
-        .await
-        .context("send ListRecentNetworkEvents")?;
-    let resp: proto::ServerFrame = recv_or_eof(conn, "ListRecentNetworkEvents").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListRecentNetworkEvents(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListRecentNetworkEvents",
+        proto::server_frame::Body::ListRecentNetworkEvents,
+        r => Ok(Value::Array(
             r.events.iter().map(network_event_to_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to ListRecentNetworkEvents: {other:?}"
-        )),
-    }
+        ))
+    )
 }
 
 fn network_event_to_json(e: &proto::NetworkEvent) -> Value {
@@ -1486,13 +1483,13 @@ async fn backend_remove(conn: &mut Connection, backend_id: &str) -> anyhow::Resu
             },
         )),
     };
-    conn.send(&frame).await.context("send RemoveBackend")?;
-    let resp = recv_or_eof(conn, "RemoveBackend").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RemoveBackend(_)) => Ok(json!({ "ok": true })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to RemoveBackend: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "RemoveBackend",
+        proto::server_frame::Body::RemoveBackend,
+        _r => Ok(json!({ "ok": true }))
+    )
 }
 
 async fn backend_list(conn: &mut Connection) -> anyhow::Result<Value> {
@@ -1503,18 +1500,18 @@ async fn backend_list(conn: &mut Connection) -> anyhow::Result<Value> {
             proto::ListBackendsRequest { capability_id },
         )),
     };
-    conn.send(&frame).await.context("send ListBackends")?;
-    let resp = recv_or_eof(conn, "ListBackends").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListBackends(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListBackends",
+        proto::server_frame::Body::ListBackends,
+        r => Ok(Value::Array(
             r.backends
                 .iter()
                 .map(backend_instance_summary_json)
                 .collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to ListBackends: {other:?}")),
-    }
+        ))
+    )
 }
 
 async fn backend_get(conn: &mut Connection, backend_id: &str) -> anyhow::Result<Value> {
@@ -1528,17 +1525,17 @@ async fn backend_get(conn: &mut Connection, backend_id: &str) -> anyhow::Result<
             },
         )),
     };
-    conn.send(&frame).await.context("send GetBackend")?;
-    let resp = recv_or_eof(conn, "GetBackend").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetBackend(r)) => Ok(r
+    send_and_match!(
+        conn,
+        frame,
+        "GetBackend",
+        proto::server_frame::Body::GetBackend,
+        r => Ok(r
             .backend
             .as_ref()
             .map(backend_instance_to_json)
-            .unwrap_or(Value::Null)),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to GetBackend: {other:?}")),
-    }
+            .unwrap_or(Value::Null))
+    )
 }
 
 async fn pool_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Result<Value> {
@@ -1552,15 +1549,15 @@ async fn pool_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Res
             },
         )),
     };
-    conn.send(&frame).await.context("send ListPools")?;
-    let resp = recv_or_eof(conn, "ListPools").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListPools(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListPools",
+        proto::server_frame::Body::ListPools,
+        r => Ok(Value::Array(
             r.pools.iter().map(pool_summary_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to ListPools: {other:?}")),
-    }
+        ))
+    )
 }
 
 async fn pool_get(conn: &mut Connection, pool_id: &str) -> anyhow::Result<Value> {
@@ -1572,15 +1569,13 @@ async fn pool_get(conn: &mut Connection, pool_id: &str) -> anyhow::Result<Value>
             pool_id: pool_id.to_string(),
         })),
     };
-    conn.send(&frame).await.context("send GetPool")?;
-    let resp = recv_or_eof(conn, "GetPool").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetPool(r)) => {
-            Ok(r.pool.as_ref().map(pool_to_json).unwrap_or(Value::Null))
-        }
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to GetPool: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "GetPool",
+        proto::server_frame::Body::GetPool,
+        r => Ok(r.pool.as_ref().map(pool_to_json).unwrap_or(Value::Null))
+    )
 }
 
 async fn pool_routable(
@@ -1599,17 +1594,15 @@ async fn pool_routable(
             },
         )),
     };
-    conn.send(&frame).await.context("send ListRoutablePools")?;
-    let resp = recv_or_eof(conn, "ListRoutablePools").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListRoutablePools(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListRoutablePools",
+        proto::server_frame::Body::ListRoutablePools,
+        r => Ok(Value::Array(
             r.pools.iter().map(pool_summary_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to ListRoutablePools: {other:?}"
-        )),
-    }
+        ))
+    )
 }
 
 async fn pool_calibrate(
@@ -1640,36 +1633,32 @@ async fn pool_calibrate(
                 },
             )),
         };
-        conn.send(&frame)
-            .await
-            .context("send SubmitCalibratePool")?;
-        let resp = recv_or_eof(conn, "SubmitCalibratePool").await?;
-        return match resp.body {
-            Some(proto::server_frame::Body::SubmitCalibratePool(r)) => Ok(json!({
+        return send_and_match!(
+            conn,
+            frame,
+            "SubmitCalibratePool",
+            proto::server_frame::Body::SubmitCalibratePool,
+            r => Ok(json!({
                 "job_id": r.job_id,
                 "kind": "pool_calibrate",
-            })),
-            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-            other => Err(anyhow!(
-                "unexpected response to SubmitCalibratePool: {other:?}"
-            )),
-        };
+            }))
+        );
     }
     let frame = proto::ClientFrame {
         request_id: 86,
         body: Some(proto::client_frame::Body::CalibratePool(request)),
     };
-    conn.send(&frame).await.context("send CalibratePool")?;
-    let resp = recv_or_eof(conn, "CalibratePool").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::CalibratePool(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "CalibratePool",
+        proto::server_frame::Body::CalibratePool,
+        r => Ok(json!({
             "ok": true,
             "pool_id": pool_id,
             "throughput": r.sample.as_ref().map(throughput_to_json),
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to CalibratePool: {other:?}")),
-    }
+        }))
+    )
 }
 
 async fn pool_set_enablement(
@@ -1688,17 +1677,13 @@ async fn pool_set_enablement(
             },
         )),
     };
-    conn.send(&frame).await.context("send SetPoolEnablement")?;
-    let resp = recv_or_eof(conn, "SetPoolEnablement").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SetPoolEnablement(_)) => {
-            Ok(json!({ "ok": true, "enabled": enabled }))
-        }
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to SetPoolEnablement: {other:?}"
-        )),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "SetPoolEnablement",
+        proto::server_frame::Body::SetPoolEnablement,
+        _r => Ok(json!({ "ok": true, "enabled": enabled }))
+    )
 }
 
 async fn pool_class_get(conn: &mut Connection, model: &str) -> anyhow::Result<Value> {
@@ -1712,18 +1697,16 @@ async fn pool_class_get(conn: &mut Connection, model: &str) -> anyhow::Result<Va
             },
         )),
     };
-    conn.send(&frame).await.context("send GetClassOverride")?;
-    let resp = recv_or_eof(conn, "GetClassOverride").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetClassOverride(r)) => Ok(json!({
+    send_and_match!(
+        conn,
+        frame,
+        "GetClassOverride",
+        proto::server_frame::Body::GetClassOverride,
+        r => Ok(json!({
             "model_variant_id": model,
             "class": if r.present { json!(capability_class_str(r.class)) } else { Value::Null },
-        })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to GetClassOverride: {other:?}"
-        )),
-    }
+        }))
+    )
 }
 
 /// `Some(class)` sets the override (`clear=false`); `None` clears it
@@ -1752,15 +1735,13 @@ async fn pool_class_set(
             },
         )),
     };
-    conn.send(&frame).await.context("send SetClassOverride")?;
-    let resp = recv_or_eof(conn, "SetClassOverride").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SetClassOverride(_)) => Ok(json!({ "ok": true })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to SetClassOverride: {other:?}"
-        )),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "SetClassOverride",
+        proto::server_frame::Body::SetClassOverride,
+        _r => Ok(json!({ "ok": true }))
+    )
 }
 
 // -----------------------------------------------------------------------------
@@ -2187,13 +2168,13 @@ async fn recipe_remove(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
             },
         )),
     };
-    conn.send(&frame).await.context("send RemoveRecipe")?;
-    let resp = recv_or_eof(conn, "RemoveRecipe").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RemoveRecipe(_)) => Ok(json!({ "ok": true })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to RemoveRecipe: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "RemoveRecipe",
+        proto::server_frame::Body::RemoveRecipe,
+        _r => Ok(json!({ "ok": true }))
+    )
 }
 
 async fn recipe_list(conn: &mut Connection, include_disabled: bool) -> anyhow::Result<Value> {
@@ -2207,15 +2188,15 @@ async fn recipe_list(conn: &mut Connection, include_disabled: bool) -> anyhow::R
             },
         )),
     };
-    conn.send(&frame).await.context("send ListRecipes")?;
-    let resp = recv_or_eof(conn, "ListRecipes").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListRecipes(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListRecipes",
+        proto::server_frame::Body::ListRecipes,
+        r => Ok(Value::Array(
             r.recipes.iter().map(recipe_summary_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to ListRecipes: {other:?}")),
-    }
+        ))
+    )
 }
 
 async fn recipe_get(conn: &mut Connection, recipe_id: &str) -> anyhow::Result<Value> {
@@ -2229,17 +2210,17 @@ async fn recipe_get(conn: &mut Connection, recipe_id: &str) -> anyhow::Result<Va
             },
         )),
     };
-    conn.send(&frame).await.context("send GetRecipe")?;
-    let resp = recv_or_eof(conn, "GetRecipe").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetRecipe(r)) => Ok(r
+    send_and_match!(
+        conn,
+        frame,
+        "GetRecipe",
+        proto::server_frame::Body::GetRecipe,
+        r => Ok(r
             .recipe
             .as_ref()
             .map(recipe_summary_json)
-            .unwrap_or(Value::Null)),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to GetRecipe: {other:?}")),
-    }
+            .unwrap_or(Value::Null))
+    )
 }
 
 async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result<Value> {
@@ -2253,21 +2234,17 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
             },
         )),
     };
-    conn.send(&frame)
-        .await
-        .context("send GetNetworkPolicyForRecipe")?;
-    let resp = recv_or_eof(conn, "GetNetworkPolicyForRecipe").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetNetworkPolicyForRecipe(r)) => Ok(r
+    send_and_match!(
+        conn,
+        frame,
+        "GetNetworkPolicyForRecipe",
+        proto::server_frame::Body::GetNetworkPolicyForRecipe,
+        r => Ok(r
             .policy
             .as_ref()
             .map(network_policy_json)
-            .unwrap_or(Value::Null)),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to GetNetworkPolicyForRecipe: {other:?}"
-        )),
-    }
+            .unwrap_or(Value::Null))
+    )
 }
 
 async fn recipe_launch(
@@ -2302,30 +2279,28 @@ async fn recipe_launch(
                 },
             )),
         };
-        conn.send(&frame).await.context("send SubmitLaunchRecipe")?;
-        let resp = recv_or_eof(conn, "SubmitLaunchRecipe").await?;
-        return match resp.body {
-            Some(proto::server_frame::Body::SubmitLaunchRecipe(r)) => Ok(json!({
+        return send_and_match!(
+            conn,
+            frame,
+            "SubmitLaunchRecipe",
+            proto::server_frame::Body::SubmitLaunchRecipe,
+            r => Ok(json!({
                 "job_id": r.job_id,
                 "kind": "recipe_launch",
-            })),
-            Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-            other => Err(anyhow!(
-                "unexpected response to SubmitLaunchRecipe: {other:?}"
-            )),
-        };
+            }))
+        );
     }
     let frame = proto::ClientFrame {
         request_id: 84,
         body: Some(proto::client_frame::Body::LaunchRecipe(request)),
     };
-    conn.send(&frame).await.context("send LaunchRecipe")?;
-    let resp = recv_or_eof(conn, "LaunchRecipe").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::LaunchRecipe(r)) => launch_response_to_json(&r),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to LaunchRecipe: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "LaunchRecipe",
+        proto::server_frame::Body::LaunchRecipe,
+        r => launch_response_to_json(&r)
+    )
 }
 
 /// The LaunchRecipeResponse JSON shape, shared by the sync door and a
@@ -2370,16 +2345,16 @@ async fn job_status(conn: &mut Connection, job_id: &str) -> anyhow::Result<Value
             },
         )),
     };
-    conn.send(&frame).await.context("send JobStatus")?;
-    let resp = recv_or_eof(conn, "JobStatus").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::JobStatus(r)) => {
+    send_and_match!(
+        conn,
+        frame,
+        "JobStatus",
+        proto::server_frame::Body::JobStatus,
+        r => {
             let job = r.job.ok_or_else(|| anyhow!("JobStatus carried no job"))?;
             job_to_json(&job)
         }
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to JobStatus: {other:?}")),
-    }
+    )
 }
 
 async fn job_list(conn: &mut Connection) -> anyhow::Result<Value> {
@@ -2387,10 +2362,12 @@ async fn job_list(conn: &mut Connection) -> anyhow::Result<Value> {
         request_id: 95,
         body: Some(proto::client_frame::Body::JobList(proto::JobListRequest {})),
     };
-    conn.send(&frame).await.context("send JobList")?;
-    let resp = recv_or_eof(conn, "JobList").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::JobList(r)) => {
+    send_and_match!(
+        conn,
+        frame,
+        "JobList",
+        proto::server_frame::Body::JobList,
+        r => {
             let jobs: Vec<Value> = r
                 .jobs
                 .iter()
@@ -2398,9 +2375,7 @@ async fn job_list(conn: &mut Connection) -> anyhow::Result<Value> {
                 .collect::<anyhow::Result<_>>()?;
             Ok(json!({ "jobs": jobs }))
         }
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to JobList: {other:?}")),
-    }
+    )
 }
 
 /// Render a JobProto, decoding a completed job's result_payload with
@@ -2559,13 +2534,13 @@ async fn route_dry_run(
             },
         )),
     };
-    conn.send(&frame).await.context("send RouteDryRun")?;
-    let resp = recv_or_eof(conn, "RouteDryRun").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RouteDryRun(r)) => Ok(route_outcome_json(&r)),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to RouteDryRun: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "RouteDryRun",
+        proto::server_frame::Body::RouteDryRun,
+        r => Ok(route_outcome_json(&r))
+    )
 }
 
 async fn route_alias_dispatch(
@@ -2623,13 +2598,13 @@ async fn route_alias_set(
             },
         )),
     };
-    conn.send(&frame).await.context("send SetRouteAlias")?;
-    let resp = recv_or_eof(conn, "SetRouteAlias").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::SetRouteAlias(_)) => Ok(json!({ "ok": true })),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to SetRouteAlias: {other:?}")),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "SetRouteAlias",
+        proto::server_frame::Body::SetRouteAlias,
+        _r => Ok(json!({ "ok": true }))
+    )
 }
 
 async fn route_alias_remove(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
@@ -2643,17 +2618,13 @@ async fn route_alias_remove(conn: &mut Connection, name: &str) -> anyhow::Result
             },
         )),
     };
-    conn.send(&frame).await.context("send RemoveRouteAlias")?;
-    let resp = recv_or_eof(conn, "RemoveRouteAlias").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::RemoveRouteAlias(r)) => {
-            Ok(json!({ "ok": true, "existed": r.existed }))
-        }
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to RemoveRouteAlias: {other:?}"
-        )),
-    }
+    send_and_match!(
+        conn,
+        frame,
+        "RemoveRouteAlias",
+        proto::server_frame::Body::RemoveRouteAlias,
+        r => Ok(json!({ "ok": true, "existed": r.existed }))
+    )
 }
 
 async fn route_alias_list(conn: &mut Connection) -> anyhow::Result<Value> {
@@ -2664,17 +2635,15 @@ async fn route_alias_list(conn: &mut Connection) -> anyhow::Result<Value> {
             proto::ListRouteAliasesRequest { capability_id },
         )),
     };
-    conn.send(&frame).await.context("send ListRouteAliases")?;
-    let resp = recv_or_eof(conn, "ListRouteAliases").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::ListRouteAliases(r)) => Ok(Value::Array(
+    send_and_match!(
+        conn,
+        frame,
+        "ListRouteAliases",
+        proto::server_frame::Body::ListRouteAliases,
+        r => Ok(Value::Array(
             r.aliases.iter().map(route_alias_json).collect(),
-        )),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!(
-            "unexpected response to ListRouteAliases: {other:?}"
-        )),
-    }
+        ))
+    )
 }
 
 async fn route_alias_get(conn: &mut Connection, name: &str) -> anyhow::Result<Value> {
@@ -2688,16 +2657,16 @@ async fn route_alias_get(conn: &mut Connection, name: &str) -> anyhow::Result<Va
             },
         )),
     };
-    conn.send(&frame).await.context("send GetRouteAlias")?;
-    let resp = recv_or_eof(conn, "GetRouteAlias").await?;
-    match resp.body {
-        Some(proto::server_frame::Body::GetRouteAlias(r)) => Ok(match (r.present, &r.alias) {
+    send_and_match!(
+        conn,
+        frame,
+        "GetRouteAlias",
+        proto::server_frame::Body::GetRouteAlias,
+        r => Ok(match (r.present, &r.alias) {
             (true, Some(a)) => route_alias_json(a),
             _ => Value::Null,
-        }),
-        Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
-        other => Err(anyhow!("unexpected response to GetRouteAlias: {other:?}")),
-    }
+        })
+    )
 }
 
 // --- routing render + input helpers ---

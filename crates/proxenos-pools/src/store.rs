@@ -31,8 +31,6 @@ use crate::types::{
 use proxenos_types::{BackendInstanceId, NodeId, PoolId};
 use sqlx::sqlite::SqliteConnection;
 use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 /// SQLite-backed persistence for the pool registry. Public to the crate; the
@@ -575,20 +573,17 @@ async fn finish_txn(conn: &mut SqliteConnection, committed: bool) -> Result<(), 
 /// Map a SQLite `UNIQUE`-constraint violation to a typed [`PoolError::Conflict`];
 /// any other database error stays a [`PoolError::Storage`].
 fn map_unique(e: sqlx::Error, ctx: &'static str) -> PoolError {
-    if let sqlx::Error::Database(db) = &e {
-        if db.is_unique_violation() {
-            return PoolError::Conflict(ctx);
-        }
+    if proxenos_store::is_unique_violation(&e) {
+        PoolError::Conflict(ctx)
+    } else {
+        PoolError::Storage(e)
     }
-    PoolError::Storage(e)
 }
 
 /// The current instant as an RFC 3339 `Z` string (the `created_at` / `updated_at`
 /// bookkeeping columns; the audit hash commits to its own timestamp separately).
 fn now_ts() -> Result<String, PoolError> {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
-        .map_err(|_| PoolError::InvalidEncoding("timestamp format failed"))
+    proxenos_store::now_rfc3339().map_err(|_| PoolError::InvalidEncoding("timestamp format failed"))
 }
 
 fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, PoolError> {

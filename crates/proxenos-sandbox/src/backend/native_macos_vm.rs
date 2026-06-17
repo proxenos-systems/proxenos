@@ -52,8 +52,7 @@ use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection};
 use proxenos_proto::audit::{
-    SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxDestroyedPayload,
-    SandboxExecCompletedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
+    SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxExecCompletedPayload,
     SandboxOrphanReconciledPayload, SandboxSignalSentPayload,
 };
 use proxenos_proto::ipc::{self, ServerFrame, server_frame};
@@ -1156,13 +1155,13 @@ impl NativeMacOsVmBackend {
             (ch.outgoing.clone(), stdout_rx, stderr_rx, exit_rx)
         };
 
-        let started = SandboxExecStartedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            argv_hash: argv_hash.clone(),
-            authorizing_capability: pass.capability_id().to_string(),
+        let started = super::exec_started_payload(
+            sandbox_id,
+            &argv_hash,
+            &pass.capability_id().to_string(),
             wall_time_ms,
-            tty: false,
-        };
+            false,
+        );
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
         let _ = self.audit.append(event).await;
 
@@ -1337,7 +1336,7 @@ impl NativeMacOsVmBackend {
         let frame = SandboxControlFrame {
             body: Some(ScfBody::SignalRequest(ScSignalRequest {
                 exec_id: 0,
-                signal: signal_to_int(signal),
+                signal: super::signal_to_int(signal),
             })),
         };
         sender
@@ -1347,7 +1346,7 @@ impl NativeMacOsVmBackend {
 
         let payload = SandboxSignalSentPayload {
             sandbox_id: sandbox_id.to_string(),
-            signal: signal_str(signal).to_string(),
+            signal: super::signal_str(signal).to_string(),
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
@@ -1362,12 +1361,7 @@ impl NativeMacOsVmBackend {
         reason: &str,
         detail: &str,
     ) {
-        let payload = SandboxExecFailedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            argv_hash: argv_hash.to_string(),
-            reason: reason.to_string(),
-            detail: detail.to_string(),
-        };
+        let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
         let _ = self.audit.append(event).await;
     }
@@ -1462,11 +1456,8 @@ impl NativeMacOsVmBackend {
             .await?
             .map(|r| r.sandbox.owner_user)
             .ok_or(SandboxError::NotFound)?;
-        let payload = SandboxDestroyedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            reason: reason.clone(),
-            authorizing_capability: pass.capability_id().to_string(),
-        };
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
         let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
         self.audit
             .append(event)
@@ -1970,35 +1961,6 @@ async fn handshake_one_conn(
             },
         )
         .await
-}
-
-/// Map [`Signal`] to its POSIX number. Mirrors the Linux helper;
-/// the entrypoint inside the guest interprets the integer the
-/// same way regardless of host.
-fn signal_to_int(s: Signal) -> i32 {
-    match s {
-        Signal::Term => 15,
-        Signal::Kill => 9,
-        Signal::Int => 2,
-        Signal::Hup => 1,
-        Signal::Usr1 => 10,
-        Signal::Usr2 => 12,
-    }
-}
-
-/// Discriminant string for the `sandbox.signal_sent` audit
-/// payload. Append-only; matches `signal_str` in the Linux
-/// backend and the documented set in
-/// `proto/audit_events.proto:202`.
-fn signal_str(s: Signal) -> &'static str {
-    match s {
-        Signal::Term => "term",
-        Signal::Kill => "kill",
-        Signal::Int => "int",
-        Signal::Hup => "hup",
-        Signal::Usr1 => "usr1",
-        Signal::Usr2 => "usr2",
-    }
 }
 
 #[cfg(test)]

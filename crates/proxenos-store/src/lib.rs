@@ -15,6 +15,8 @@
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 use std::path::{Path, PathBuf};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 /// Errors returned by this crate.
 #[derive(Debug, thiserror::Error)]
@@ -111,6 +113,41 @@ pub fn default_state_dir() -> Result<PathBuf, StoreError> {
     }
 }
 
+// ---- Shared persistence helpers ---------------------------------------------
+//
+// Small primitives every per-crate `*Store` would otherwise re-inline: the
+// canonical RFC 3339 `Z` timestamp encoding and the SQLite UNIQUE-violation
+// predicate. They live here because every store crate already depends on
+// `proxenos-store`. Callers wrap the (effectively unreachable) timestamp errors
+// in their own error enum. New stores should reuse these rather than re-inlining
+// `t.format(&Rfc3339)` or a hand-rolled unique-violation check.
+
+/// Format an instant as RFC 3339 with the `Z` suffix.
+///
+/// The single source for the timestamp byte string Proxenos writes to every
+/// `*_at` column. The audit hash commits to the exact same RFC 3339 `Z`
+/// encoding (see `proxenos-audit`), so keeping one formatter here keeps a store
+/// from drifting to a subtly different shape.
+pub fn format_rfc3339(t: OffsetDateTime) -> Result<String, time::error::Format> {
+    t.format(&Rfc3339)
+}
+
+/// Parse an RFC 3339 timestamp string — the inverse of [`format_rfc3339`].
+pub fn parse_rfc3339(s: &str) -> Result<OffsetDateTime, time::error::Parse> {
+    OffsetDateTime::parse(s, &Rfc3339)
+}
+
+/// The current UTC instant, formatted via [`format_rfc3339`].
+pub fn now_rfc3339() -> Result<String, time::error::Format> {
+    format_rfc3339(OffsetDateTime::now_utc())
+}
+
+/// True iff `err` is a SQLite `UNIQUE`-constraint violation — the canonical
+/// "row already exists" signal a store maps to its own conflict error.
+pub fn is_unique_violation(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db) if db.is_unique_violation())
+}
+
 /// SQLite-backed persistence handle for Proxenos.
 ///
 /// Owns the connection pool, the state directory path, and the exclusive
@@ -197,6 +234,14 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rfc3339_round_trips_with_z_suffix() {
+        let s = now_rfc3339().expect("now formats");
+        assert!(s.ends_with('Z'), "expected RFC 3339 Z suffix, got {s}");
+        let parsed = parse_rfc3339(&s).expect("parses back");
+        assert_eq!(format_rfc3339(parsed).expect("re-formats"), s);
+    }
 
     #[tokio::test]
     async fn open_applies_migrations_and_seeds_roles() {

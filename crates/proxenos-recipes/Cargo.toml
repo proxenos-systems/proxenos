@@ -16,6 +16,7 @@ proxenos-capabilities.workspace = true
 # The spec types a recipe stores verbatim (SandboxKindRequest,
 # ResourceLimits) and their shared proto codecs.
 proxenos-sandbox.workspace = true
+proxenos-store.workspace = true
 async-trait.workspace = true
 prost.workspace = true
 sqlx.workspace = true
@@ -25,8 +26,5 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-# 4.2 exercises the registry against a real migrated SQLite DB via
-# proxenos_store::Store::open(TempDir); no daemon / IPC / launch.
-proxenos-store.workspace = true
 tempfile.workspace = true
 tokio.workspace = true

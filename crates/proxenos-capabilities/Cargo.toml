@@ -10,6 +10,7 @@ repository.workspace = true
 proxenos-types.workspace = true
 proxenos-proto.workspace = true
 proxenos-audit.workspace = true
+proxenos-store.workspace = true
 async-trait.workspace = true
 prost.workspace = true
 sqlx.workspace = true
@@ -20,6 +21,5 @@ uuid.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-proxenos-store.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -29,9 +29,7 @@
 use crate::attach::{AttachCommand, AttachEvent, AttachSession, DEFAULT_TERM};
 use crate::error::SandboxError;
 use proxenos_audit::AuditLog;
-use proxenos_proto::audit::{
-    SandboxExecCompletedPayload, SandboxExecFailedPayload, SandboxExecStartedPayload,
-};
+use proxenos_proto::audit::{SandboxExecCompletedPayload, SandboxExecFailedPayload};
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
 use proxenos_proto::sandbox_control::{
     ExecOutput, ExecRequest, ExitFrame, PtyOutput, SandboxControlFrame,
@@ -155,13 +153,8 @@ impl LiveControlChannel {
             },
         );
 
-        let started = SandboxExecStartedPayload {
-            sandbox_id: sandbox_id.to_string(),
-            argv_hash: argv_hash.clone(),
-            authorizing_capability,
-            wall_time_ms: 0,
-            tty: true,
-        };
+        let started =
+            super::exec_started_payload(sandbox_id, &argv_hash, &authorizing_capability, 0, true);
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
         let _ = audit.append(event).await;
 

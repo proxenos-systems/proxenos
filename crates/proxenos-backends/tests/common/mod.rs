@@ -30,6 +30,7 @@ use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
+use wiremock::ResponseTemplate;
 
 /// Open a tempdir-backed registry + audit log and seed an operator session. The
 /// `TempDir` / `Store` are returned so the caller keeps them (and the DB file)
@@ -199,6 +200,13 @@ impl CredHarness {
             .await
             .unwrap()
     }
+}
+
+/// Wrap a JSON-string fixture in a wiremock 200 response. Shared by the
+/// adapter wiremock e2e tests (oMLX, hosted, bench).
+pub fn json_200(body: &str) -> ResponseTemplate {
+    let value: serde_json::Value = serde_json::from_str(body).expect("fixture must be valid JSON");
+    ResponseTemplate::new(200).set_body_json(value)
 }
 
 /// Count audit events of a given kind (e.g. `pool.removed`).

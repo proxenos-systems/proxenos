@@ -18,8 +18,6 @@
 use crate::error::RoutingError;
 use crate::types::{AliasTarget, RouteAlias, policy_preset_from_str, policy_preset_str};
 use sqlx::SqlitePool;
-use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 
 /// SQLite-backed persistence for the route-alias registry. Public to the crate;
 /// the `SqliteRouteAliasRegistry` in `registry_impl.rs` owns access (other
@@ -152,7 +150,6 @@ fn decode_alias(
 /// `updated_at` bookkeeping columns; the audit hash commits to its own
 /// timestamp separately).
 fn now_ts() -> Result<String, RoutingError> {
-    OffsetDateTime::now_utc()
-        .format(&Rfc3339)
+    proxenos_store::now_rfc3339()
         .map_err(|_| RoutingError::InvalidEncoding("timestamp format failed"))
 }

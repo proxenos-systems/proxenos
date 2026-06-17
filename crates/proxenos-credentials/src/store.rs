@@ -20,7 +20,6 @@ use crate::{Credential, CredentialHandle, CredentialKind, CredentialOperation};
 use proxenos_types::{CapabilityId, CredentialId, HandleId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
-use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 const CRED_COLUMNS: &str = "id, owner_user, provider, kind, label, scopes, \
@@ -572,24 +571,19 @@ fn ctx_uuid(ctx: &'static str) -> &'static str {
 }
 
 fn format_ts(t: OffsetDateTime) -> Result<String, CredentialError> {
-    t.format(&Rfc3339)
+    proxenos_store::format_rfc3339(t)
         .map_err(|_| CredentialError::InvalidInput("timestamp format failed"))
 }
 
 fn parse_ts(s: &str) -> Result<OffsetDateTime, CredentialError> {
-    OffsetDateTime::parse(s, &Rfc3339)
+    proxenos_store::parse_rfc3339(s)
         .map_err(|_| CredentialError::InvalidInput("timestamp parse failed"))
 }
 
 fn map_unique_violation(e: sqlx::Error) -> CredentialError {
-    // SQLite reports UNIQUE violations via its database error string.
-    // Match defensively rather than on a numeric code so this stays
-    // robust across sqlx versions.
-    if let Some(db_err) = e.as_database_error() {
-        let msg = db_err.message().to_lowercase();
-        if msg.contains("unique") {
-            return CredentialError::DuplicateLabel;
-        }
+    if proxenos_store::is_unique_violation(&e) {
+        CredentialError::DuplicateLabel
+    } else {
+        CredentialError::Storage(e)
     }
-    CredentialError::Storage(e)
 }
