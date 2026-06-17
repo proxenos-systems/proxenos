@@ -202,11 +202,20 @@ change):
 #     daemon start via macos_guest_image::unpack_if_needed's .hash sentinel.
 #     No committed code constant tracks it — a doc baseline only.
 #
-#   * Linux rootfs (proxenos-base-image.tar.zst) — STILL PENDING: the rebuild
-#     + sha256sum is an x86_64 devbox task (build.rs writes a placeholder on
-#     macOS). Add the Linux baseline below at the devbox pass; the in-guest
-#     `/usr/local/bin/bun --version` assertion added to sandbox_live_e2e.rs
-#     validates Bun there.
+#   * Linux rootfs (proxenos-base-image.tar.zst) — CAPTURED 2026-06-17 on
+#     x86_64 Aurora (this devbox):
+#       05d3f2b742d423f02e9a6ea5be05380daac33ea6717b9faf4bc101dceff85b50
+#     94,491,766 bytes (+~26 MB compressed; +26,105,237 bytes over the
+#     pre-Bun PTY baseline a2a26622… below, 68,386,529 bytes). The bun
+#     binary is ~92 MB uncompressed (91,802,480 bytes) at /usr/local/bin/bun;
+#     zstd --ultra -22 packs it down to the ~26 MB .tar.zst delta. Byte-
+#     reproducible here: the cargo build-profile and the gate's clippy/test-
+#     profile proxenos-sandbox OUT_DIR artifacts (distinct fingerprints,
+#     separate build.sh runs) both produced this exact hash. Validated
+#     in-guest by sandbox_live_e2e::live_happy_path_create_exec_destroy
+#     (`/usr/local/bin/bun --version` -> 1.3.14). The Node and Bun donor
+#     digests match assets/macos-guest/Containerfile (bumped in lockstep);
+#     the macOS AVF guest baseline is recorded above.
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
