@@ -5,15 +5,22 @@
 # vsock listener fails with errno 19 (ENODEV) on macOS, and the AVF
 # control channel is unavailable.
 #
-# Ad-hoc signing (-s -) is sufficient for AVF in dev; full Developer
-# ID signing is a release-engineering follow-up. The macOS code-sign
-# detection at daemon startup (CLAUDE.md release-engineering items)
-# still emits its advisory unconditionally — that's a separate item.
+# Ad-hoc signing (-s -) is the default and is sufficient for AVF in dev.
+# To stop the macOS keychain re-prompting on every rebuild — an ad-hoc
+# signature has no stable identity, so the credential keychain treats each
+# build as a brand-new app and re-prompts — set PROXD_SIGN_ID to a stable
+# code-signing identity (your "Developer ID Application: ..." or a
+# self-signed "code signing" cert). Sign once with it, click "Always Allow"
+# on the next keychain prompt, and later rebuilds re-signed with the same
+# identity are recognized without prompting. Full Developer ID signing for
+# release/notarization remains a separate release-engineering item.
 #
 # Usage:
 #   scripts/codesign-proxd-macos.sh                 # signs target/release/proxd
 #   scripts/codesign-proxd-macos.sh PATH            # signs PATH instead
 #   PROFILE=debug scripts/codesign-proxd-macos.sh   # signs target/debug/proxd
+#   PROXD_SIGN_ID="Developer ID Application: ..." \
+#     scripts/codesign-proxd-macos.sh               # stable identity, no keychain re-prompts
 #
 # Idempotent: re-running on an already-signed binary replaces the
 # signature (--force).
@@ -35,6 +42,9 @@ fi
 
 PROFILE="${PROFILE:-release}"
 BINARY="${1:-${REPO_ROOT}/target/${PROFILE}/proxd}"
+# Signing identity: ad-hoc ('-') by default; set PROXD_SIGN_ID to a stable
+# code-signing identity to stop the keychain re-prompting across rebuilds.
+SIGN_ID="${PROXD_SIGN_ID:--}"
 
 if [[ ! -f "${BINARY}" ]]; then
     echo "codesign-proxd-macos.sh: binary not found at ${BINARY}" >&2
@@ -43,12 +53,12 @@ if [[ ! -f "${BINARY}" ]]; then
 fi
 
 codesign \
-    --sign - \
+    --sign "${SIGN_ID}" \
     --entitlements "${ENTITLEMENTS}" \
     --force \
     --options runtime \
     "${BINARY}"
 
-echo "codesign-proxd-macos.sh: signed ${BINARY}"
+echo "codesign-proxd-macos.sh: signed ${BINARY} (identity: ${SIGN_ID})"
 codesign -d --entitlements - "${BINARY}" 2>&1 | grep -F com.apple.security.virtualization >/dev/null \
     && echo "codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present"
