@@ -35,6 +35,8 @@ Each note carries a `Severity:` header (Trivial, Minor, Optimization). Things th
 | 0021 | `host-listener-disclosure-and-non-loopback` | Low | Not blocking; the DNS-rebinding-via-browser vector is closed at v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS + multi-tenant-propagation revisit triggers, and records why a listener-local token is the wrong primitive. |
 | 0022 | `cross-host-capability-token` | Deferred feature | Not blocking v1.0/v1.x; v2.0 mesh. The signed Ed25519 envelope (issuing-node + audience) over the grant that makes `Requestor::FleetPeer` non-forgeable. Converts the orphaned phase-2 "verify during Phase 7" checkpoint into a tracked seam (Finding B). |
 | 0023 | `endpoint-snapshot-cache-and-dispatch-split` | Low | Not blocking; maintainability (Finding E). The `build_snapshot` 3+N-read generation-counter cache (with the exact writer-invalidation list) and the behavior-preserving `dispatch.rs`/`main()` subsystem split — the latter is where invariants 4.1/4.4 say to thread `Requestor` cleanly. Each its own scoped session. |
+| 0024 | `macos-nextest-syspolicyd-thrash` | Low | Not blocking; dev-experience + CI throughput. Mitigated (warm-up in `scripts/warm-macos-test-binaries.sh` + `gate.sh` + the `macos` CI job); root-cause fix (shrink the giant test-binary count) deferred. |
+| 0025 | `customize-code-review-plugin-output` | Deferred refinement | Not blocking; the stock auto-review posts (0.8.2 fix, validated on #35). Enhancement — a substantive review comment (surface the discarded step-3 summary + a "checked against" line) and an optionally lower/retargeted confidence bar. In-repo plugin fork recommended; owner intends, not immediate. |
 
 ## When to add a note here
 
