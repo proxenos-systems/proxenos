@@ -11,16 +11,17 @@ to the model, not your context; you get back a draft to show the user.
 ## Commit message (from the staged diff)
 
 ```
-{ git log -n 6 --no-merges --format='=== %s%n%b'; printf '\n--- STAGED DIFF ---\n'; git diff --staged; } | tools/offload/offload run --task draft-commit --model local/draft --input -
+tools/offload/git-context | tools/offload/offload run --task draft-commit --model local/draft --input -
 ```
 
-The recent log gives the model the repo's commit style as few-shot; the staged diff is
-what it drafts from. If the staged diff is empty, tell the user to stage changes first.
+`git-context` emits two labeled sections — recent commits as STYLE EXAMPLES (format only)
+and the staged diff as THE CHANGE TO DESCRIBE — so the model doesn't conflate the few-shot
+with the change. If the staged diff is empty, tell the user to stage changes first.
 
 ## PR description (from a base branch, default `main`)
 
 ```
-{ git log -n 8 --no-merges --format='=== %s%n%b' main..HEAD; printf '\n--- DIFF ---\n'; git diff main...HEAD; } | tools/offload/offload run --task draft-pr --model local/draft --input -
+tools/offload/git-context main | tools/offload/offload run --task draft-pr --model local/draft --input -
 ```
 
 ## Rules

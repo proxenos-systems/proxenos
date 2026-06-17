@@ -90,8 +90,9 @@ global use, symlink them into `~/.claude/` (`ln -s "$PWD/.claude/skills/local-dr
 - **Slash-commands** (you invoke): `/local-summarize <path>`, `/draft-commit`,
   `/draft-pr [base]`, `/draft-bakeoff [task]`.
 
-The draft commands inject this repo's commit style as few-shot via `git log` at call
-time, so they auto-adapt per repo — no hardcoded conventions.
+The draft commands assemble context via `tools/offload/git-context` (recent commits as
+labeled STYLE EXAMPLES + the diff as THE CHANGE TO DESCRIBE), so they auto-adapt per repo
+*and* the few-shot examples aren't conflated with the change being drafted.
 
 ## The bake-off (calibration)
 
@@ -102,6 +103,12 @@ claude-cli`, the default) — not the metered API. Other modes: `--reference <pr
 (routes the reference through Proxenos; the sandbox-compatible path) or `--reference none`.
 Commit drafts get a deterministic **style-lint** (conventional prefix, subject length,
 body, trailer) as an objective layer under the human read.
+
+The models compared come from **`tools/offload/bakeoff.models`** (one id/alias per line —
+edit it as new models land); override per-run with `--models a,b,c` or
+`OFFLOAD_BAKEOFF_MODELS`. Keep it to ~3–4 for a readable side-by-side. Reasoning models
+(e.g. gpt-oss) need `--max-tokens ≥ ~1500` (the default 2048 is fine), or they spend the
+whole budget reasoning and return no text (the CLI surfaces that explicitly).
 
 **Loop:** bake-off a few real diffs → read side-by-side + lint → promote the model you
 trust to the `local/draft` (or `local/digest`) alias.

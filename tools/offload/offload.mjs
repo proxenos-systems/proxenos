@@ -25,7 +25,7 @@ const USAGE = `offload — delegate summaries/drafts to local models via Proxeno
 USAGE
   offload models
   offload run     --task <name> --model <alias|id> [--input FILE|-] [--text STR] [opts]
-  offload bakeoff --task <name> --models a,b,c [--input FILE|-] [--reference <mode>] [opts]
+  offload bakeoff --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [opts]
 
 COMMANDS
   models    List the routable aliases + model ids the endpoint exposes (GET /v1/models).
@@ -41,7 +41,8 @@ OPTIONS
   --task NAME            Selects templates/NAME.md as the system prompt.
   --model ALIAS|ID       Route target: an alias (local/digest, local/draft, proxenos/default)
                          or an exact oMLX model id. (run)
-  --models A,B,C         Comma-separated route targets to compare. (bakeoff)
+  --models A,B,C         Comma-separated route targets to compare (bakeoff). Omit to use
+                         OFFLOAD_BAKEOFF_MODELS or the editable bakeoff.models file.
   --input FILE|-         Read the user message from a file, or '-' / omitted for stdin.
   --text STR             Inline user message (instead of --input).
   --reference MODE       bakeoff reference: 'claude-cli' (default, your subscription via
@@ -57,6 +58,7 @@ OPTIONS
 ENV
   PROXENOS_ENDPOINT      Base URL of the Proxenos endpoint (host listener or sandbox broker).
   OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the bakeoff reference.
+  OFFLOAD_BAKEOFF_MODELS Default bake-off set (comma-separated); overrides bakeoff.models.
   ANTHROPIC_API_KEY      Sent as x-api-key if set; Proxenos strips it (harmless).`;
 
 const options = {
@@ -87,6 +89,25 @@ function truncate(s, n) {
 
 function resolveEndpoint(opts) {
   return (opts.endpoint || process.env.PROXENOS_ENDPOINT || DEFAULT_ENDPOINT).replace(/\/+$/, '');
+}
+
+// The bake-off comparison set: --models flag → OFFLOAD_BAKEOFF_MODELS env → the editable
+// `bakeoff.models` file (one model id/alias per line; '#' comments and blanks ignored).
+// Edit the file as new models land — no need to touch the command or the CLI.
+async function resolveBakeoffModels(opts) {
+  const fromList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  if (opts.models) return fromList(opts.models);
+  if (process.env.OFFLOAD_BAKEOFF_MODELS) return fromList(process.env.OFFLOAD_BAKEOFF_MODELS);
+  const p = path.join(SCRIPT_DIR, 'bakeoff.models');
+  let text;
+  try {
+    text = await readFile(p, 'utf8');
+  } catch {
+    throw new OffloadError(`bakeoff: pass --models a,b,c, set OFFLOAD_BAKEOFF_MODELS, or create ${p}`);
+  }
+  const models = text.split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean);
+  if (!models.length) throw new OffloadError(`bakeoff: ${p} is empty (one model id or alias per line)`);
+  return models;
 }
 
 function readStdin() {
@@ -198,7 +219,13 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
     return { text, usage, latencyMs: Math.round(performance.now() - t0) };
   }
   const data = await res.json();
-  return { text: extractText(data), usage: data.usage ?? null, latencyMs: Math.round(performance.now() - t0) };
+  let text = extractText(data);
+  if (!text && data.usage?.output_tokens) {
+    // Reasoning models (e.g. gpt-oss) can spend the whole budget on hidden reasoning;
+    // surface that instead of a confusing empty result.
+    text = `(no message text — model emitted ${data.usage.output_tokens} tokens of reasoning only; raise --max-tokens)`;
+  }
+  return { text, usage: data.usage ?? null, latencyMs: Math.round(performance.now() - t0) };
 }
 
 // The bakeoff "reference": a fresh Claude draft via the user's subscription (claude -p),
@@ -315,9 +342,7 @@ async function cmdRun(opts) {
 async function cmdBakeoff(opts) {
   const endpoint = resolveEndpoint(opts);
   if (!opts.task) throw new OffloadError('bakeoff: --task <name> is required');
-  if (!opts.models) throw new OffloadError('bakeoff: --models a,b,c is required');
-  const models = opts.models.split(',').map((s) => s.trim()).filter(Boolean);
-  if (!models.length) throw new OffloadError('bakeoff: --models is empty');
+  const models = await resolveBakeoffModels(opts);
   const system = await loadTemplate(opts.task);
   const user = await readInput(opts);
   if (!user.trim()) throw new OffloadError('bakeoff: empty input');

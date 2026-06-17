@@ -8,7 +8,7 @@ Run this one pipeline (the diff is sent straight to the local model — keep it 
 your context):
 
 ```
-{ git log -n 6 --no-merges --format='=== %s%n%b'; printf '\n--- STAGED DIFF ---\n'; git diff --staged; } | tools/offload/offload run --task draft-commit --model local/draft --input -
+tools/offload/git-context | tools/offload/offload run --task draft-commit --model local/draft --input -
 ```
 
 The recent log is the few-shot for this repo's commit style; the staged diff is what it
