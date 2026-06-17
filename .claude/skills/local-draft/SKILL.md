@@ -27,7 +27,7 @@ tools/offload/git-context main | tools/offload/offload run --task draft-pr --mod
 ## Rules
 
 - Show the draft **verbatim** for review. NEVER run `git commit` / `gh pr create` yourself.
-- `local/draft` → Qwen3-30B-A3B-Instruct (non-thinking, MoE-fast, strong instruction-following).
+- `local/draft` → Qwen3.6-35B-A3B (fast MoE; needs oMLX thinking-off, else falls back to Qwen3-30B-A3B-Instruct).
 - No open local model matches Claude's writing — for a side-by-side calibration against
   Claude, use `/draft-bakeoff`.
 
@@ -38,8 +38,10 @@ copy the Opus `Co-Authored-By` from the few-shot and self-attribute). When the u
 commits a message a LOCAL model drafted and judged sufficient, add a `Draft-Provenance`
 trailer recording the decision, e.g.:
 
-    Draft-Provenance: commit message by Qwen3-30B-A3B-Instruct-2507 (local, via Proxenos), selected over the Opus reference
+    Draft-Provenance: commit message by Qwen3.6-35B-A3B-OptiQ-4bit (local, via Proxenos), selected over the Opus reference
 
-`Co-Authored-By:` still reflects who co-authored the *code*; absence of `Draft-Provenance`
+Name the **resolved** model (the one `offload run` prints after the `→`, e.g.
+`[local/draft → Qwen3.6-35B-A3B-OptiQ-4bit …]`), not the alias. `Co-Authored-By:` still
+reflects who co-authored the *code*; absence of `Draft-Provenance`
 ⇒ the frontier model drafted the message. (When local *coding* models later do real code
 work, this convention gets revisited.)

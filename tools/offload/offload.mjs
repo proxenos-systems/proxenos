@@ -165,6 +165,7 @@ async function consumeSSE(res, onDelta) {
   let buf = '';
   let text = '';
   let usage = null;
+  let model = null;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -187,12 +188,13 @@ async function consumeSSE(res, onDelta) {
         onDelta?.(evt.delta.text);
       } else if (evt.usage) {
         usage = { ...(usage || {}), ...evt.usage };
-      } else if (evt.message?.usage) {
-        usage = { ...(usage || {}), ...evt.message.usage };
+      } else if (evt.message) {
+        if (evt.message.usage) usage = { ...(usage || {}), ...evt.message.usage };
+        if (evt.message.model) model = evt.message.model;
       }
     }
   }
-  return { text: stripThinking(text), usage };
+  return { text: stripThinking(text), usage, model };
 }
 
 async function callModel({ endpoint, model, system, user, maxTokens, temperature, stream, onDelta }) {
@@ -218,8 +220,8 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
     throw new OffloadError(`HTTP ${res.status} from ${url}: ${truncate(errText, 600)}`);
   }
   if (stream) {
-    const { text, usage } = await consumeSSE(res, onDelta);
-    return { text, usage, latencyMs: Math.round(performance.now() - t0) };
+    const { text, usage, model } = await consumeSSE(res, onDelta);
+    return { text, usage, model, latencyMs: Math.round(performance.now() - t0) };
   }
   const data = await res.json();
   let text = extractText(data);
@@ -228,7 +230,7 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
     // surface that instead of a confusing empty result.
     text = `(no message text — model emitted ${data.usage.output_tokens} tokens of reasoning only; raise --max-tokens)`;
   }
-  return { text, usage: data.usage ?? null, latencyMs: Math.round(performance.now() - t0) };
+  return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0) };
 }
 
 // The bakeoff "reference": a fresh Claude draft via the user's subscription (claude -p),
@@ -329,18 +331,20 @@ async function cmdRun(opts) {
   const temperature = opts.temperature != null ? parseFloat(opts.temperature) : undefined;
 
   if (opts.stream) {
-    const { latencyMs } = await callModel({
+    const { model, latencyMs } = await callModel({
       endpoint, model: opts.model, system, user, maxTokens, temperature,
       stream: true, onDelta: (t) => process.stdout.write(t),
     });
     process.stdout.write('\n');
-    process.stderr.write(`[${opts.model} · ${latencyMs} ms]\n`);
+    const resolved = model && model !== opts.model ? ` → ${model}` : '';
+    process.stderr.write(`[${opts.model}${resolved} · ${latencyMs} ms]\n`);
     return;
   }
-  const { text, usage, latencyMs } = await callModel({ endpoint, model: opts.model, system, user, maxTokens, temperature });
+  const { text, usage, model, latencyMs } = await callModel({ endpoint, model: opts.model, system, user, maxTokens, temperature });
   process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
   const u = usage ? ` · in/out ${usage.input_tokens ?? '?'}/${usage.output_tokens ?? '?'}` : '';
-  process.stderr.write(`[${opts.model} · ${latencyMs} ms${u}]\n`);
+  const resolved = model && model !== opts.model ? ` → ${model}` : '';
+  process.stderr.write(`[${opts.model}${resolved} · ${latencyMs} ms${u}]\n`);
 }
 
 const JUDGE_SYSTEM = `You are a terse, decisive code reviewer. Several local models each drafted a message for the SAME change; the diff is provided. Rate each candidate.

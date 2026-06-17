@@ -53,7 +53,7 @@ The CLI routes by **alias**. Point the curated `local/*` aliases at your models
 ```
 proxenos-test-client route-alias set local/digest      --model Llama-3.3-70B-Instruct-4bit
 proxenos-test-client route-alias set local/digest-long --model Qwen3-30B-A3B-Instruct-2507-8bit
-proxenos-test-client route-alias set local/draft       --model Qwen3-30B-A3B-Instruct-2507-8bit
+proxenos-test-client route-alias set local/draft       --model Qwen3.6-35B-A3B-OptiQ-4bit
 proxenos-test-client route local/digest        # dry-run: confirm a local, decided chain
 ```
 
@@ -61,12 +61,19 @@ proxenos-test-client route local/digest        # dry-run: confirm a local, decid
 |---|---|---|
 | `local/digest` | Llama-3.3-70B-Instruct-4bit | Faithful summaries (128K ctx) |
 | `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K, MoE-fast) |
-| `local/draft` | Qwen3-30B-A3B-Instruct-2507-8bit | Commit/PR drafts (non-thinking, strong IF) |
+| `local/draft` | Qwen3.6-35B-A3B-OptiQ-4bit | Commit/PR drafts (fast MoE; needs oMLX thinking-off — see below) |
 
 All `local/*` aliases keep `allow_hosted = false` (the default), so offloaded work
 **never** leaks to a hosted backend even if one is registered. Prefer **non-thinking
 instruct** models — thinking models dump their reasoning into the output. Pinning the
 alias targets in oMLX keeps them warm (removes first-call load latency).
+
+`local/draft` → **Qwen3.6-35B-A3B** drafts cleanest of the local set *with oMLX thinking
+**off***. That's an oMLX-side dependency — if thinking is re-enabled it dumps
+chain-of-thought, so keep `Qwen3-30B-A3B-Instruct-2507` (intrinsically non-thinking) as
+the fallback. `offload run` prints the **resolved** model behind an alias (e.g.
+`[local/draft → Qwen3.6-35B-A3B-OptiQ-4bit …]`), so a `Draft-Provenance` trailer always
+names the real model, not the alias.
 
 ## Usage — the CLI
 
