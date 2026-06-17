@@ -61,6 +61,15 @@ jobs:
     if: needs.preflight.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
+      - name: Free up runner disk
+        # The linux job builds + embeds the real ~94 MB base image across every
+        # clippy/test/doc artifact; target/ is borderline on the ~14 GB runner
+        # root volume and the final `doc` step ENOSPC'd. Reclaim the big unused
+        # preinstalled SDKs (~20 GB). df bookends document the headroom in the log.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
