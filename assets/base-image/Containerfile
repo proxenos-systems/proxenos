@@ -25,6 +25,22 @@
 # libgcc_s) are satisfied by the trixie userland as-is.
 FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
 
+# ---- Donor stage: Bun ----
+# Bun joins Node as a guest JS runtime. Concrete driver: the in-repo
+# offload CLI (tools/offload, via the `offload` sh shim) prefers `bun`
+# over `node` for speed; more broadly Bun is a fast general runtime for
+# harness workloads. Donor-only — we COPY the single `bun` binary out
+# (Bun isn't packaged in Debian); it links only libc.so.6, already in
+# the rootfs, so no extra packages are needed.
+#
+# Pinning: multi-arch index digest captured 2026-06-17 via
+#   `docker buildx imagetools inspect oven/bun:1-debian`
+# (Bun 1.3.14; the `1` tag holds the stable Zig line — do NOT bump
+# across the Zig->Rust rewrite boundary until that core is the soaked
+# stable channel). The SAME digest pins the arm64 manifest in
+# assets/macos-guest/Containerfile — bump both in lockstep.
+FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
+
 # ---- The base image ----
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 
@@ -90,6 +106,10 @@ COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
  && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+
+# Bun runtime from the donor stage — a single binary at
+# /usr/local/bin/bun (no module tree to recreate, unlike Node).
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
 # Inject the statically-linked entrypoint built earlier in the
 # pipeline (build.sh stages it into the build context as

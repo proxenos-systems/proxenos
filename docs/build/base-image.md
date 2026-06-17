@@ -16,7 +16,7 @@ they need to:
 
 | Path | Purpose |
 |---|---|
-| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS donor stage; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
+| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS + Bun donor stages; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
 | `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
 | `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
 | `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
@@ -28,8 +28,10 @@ The base image is a stripped Debian-slim: glibc, dpkg, apt, bash,
 coreutils, ca-certificates, plus Node.js LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
-Node; the layering refinement is `docs/future/0015`) and the
-entrypoint binary. The
+Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
+binary `COPY --from` a digest-pinned `oven/bun:1-debian` donor — the
+in-repo offload CLI prefers it over Node, and it links only glibc so no
+extra packages are needed), and the entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
 locales except `en`/`en@boldquot`/`en@quot`/`en_US`/`en_US.UTF-8`,
 and apt's package-list / archive caches.
@@ -66,14 +68,18 @@ Current pins (in `assets/base-image/Containerfile`):
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
 ```
 
 Debian digest captured 2026-05-07 via `skopeo inspect
 docker://debian:trixie-slim`. Node donor digest (multi-arch index;
 Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
-imagetools inspect node:24-trixie-slim`; the same digest is pinned in
-`assets/macos-guest/Containerfile` — bump the two Node pins in
-lockstep.
+imagetools inspect node:24-trixie-slim`. Bun donor digest (multi-arch
+index; Bun 1.3.14, the stable Zig `1` line — do not bump across the
+Zig->Rust rewrite boundary) captured 2026-06-17 via `docker buildx
+imagetools inspect oven/bun:1-debian`. The same Node and Bun digests are
+pinned in `assets/macos-guest/Containerfile` — bump each pin in lockstep
+across both files.
 
 To bump:
 
@@ -180,6 +186,37 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Bun-bearing rebuild:
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-06-17
+#     on Apple Silicon (this Mac):
+#       64685afe2bed6691166bfe1579c33c6ba48503fb0a059bfb99482c26de302bad
+#     147,954,725 bytes (+~26 MB over the pre-Bun 122 MB; the bun binary is
+#     ~92 MB at /usr/local/bin/bun in the rootdisk). Byte-reproducible here:
+#     the cargo build.rs OUT_DIR artifact and a standalone build.sh run both
+#     produced this exact hash. Validated in-guest by
+#     sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+#     (`/usr/local/bin/bun --version` -> 1.3.14). This SHA is host-CPU-specific
+#     (zstd -T0 thread count varies by chip family — see the "Reproducibility"
+#     note in assets/macos-guest/build.sh); a different Mac re-unpacks on first
+#     daemon start via macos_guest_image::unpack_if_needed's .hash sentinel.
+#     No committed code constant tracks it — a doc baseline only.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — CAPTURED 2026-06-17 on
+#     x86_64 Aurora (this devbox):
+#       05d3f2b742d423f02e9a6ea5be05380daac33ea6717b9faf4bc101dceff85b50
+#     94,491,766 bytes (+~26 MB compressed; +26,105,237 bytes over the
+#     pre-Bun PTY baseline a2a26622… below, 68,386,529 bytes). The bun
+#     binary is ~92 MB uncompressed (91,802,480 bytes) at /usr/local/bin/bun;
+#     zstd --ultra -22 packs it down to the ~26 MB .tar.zst delta. Byte-
+#     reproducible here: the cargo build-profile and the gate's clippy/test-
+#     profile proxenos-sandbox OUT_DIR artifacts (distinct fingerprints,
+#     separate build.sh runs) both produced this exact hash. Validated
+#     in-guest by sandbox_live_e2e::live_happy_path_create_exec_destroy
+#     (`/usr/local/bin/bun --version` -> 1.3.14). The Node and Bun donor
+#     digests match assets/macos-guest/Containerfile (bumped in lockstep);
+#     the macOS AVF guest baseline is recorded above.
+#
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
 # deferred here). Input delta over the inference-pump baseline: the
