@@ -1,0 +1,146 @@
+# offload — delegate summaries & drafts to local models via Proxenos
+
+A small, dependency-free CLI (plus Claude Code skills and slash-commands) that offloads
+two categories of work — **summaries/digests** and **user-facing drafts** (commit
+messages, PR descriptions) — to local oMLX models, routed through Proxenos's own
+inference endpoint. It dogfoods the v1.0 path (host listener / broker → routing →
+aliases → oMLX adapter) on real daily work, and keeps large sources and diffs **out of
+the main model's context** (and off metered tokens): content is piped straight to a
+local model, and only the result comes back.
+
+> Why a CLI and not a subagent? Claude Code has no per-subagent base-URL override
+> (`ANTHROPIC_BASE_URL` is session-global), so "send *this* to a local model while the
+> main loop stays on Claude" can't be a `.claude/agents/*.md`. It's a tool the session
+> calls instead — surfaced as skills + slash-commands.
+
+## How it works
+
+```
+Claude Code (main loop = Claude)
+   │  skill / slash-command runs:
+   ▼
+offload.mjs ──POST /v1/messages──► PROXENOS_ENDPOINT (default 127.0.0.1:8645)
+   │                                  flavor filter → alias routing → model rewrite
+   └─ prints result / side-by-side  → oMLX :8000 (local models)
+```
+
+The endpoint is **env-driven** (`PROXENOS_ENDPOINT`), never hardcoded — on the host it's
+the loopback listener `:8645`; inside a brokered Proxenos sandbox it's the per-sandbox
+broker `:52002`, same code.
+
+## Prerequisites
+
+1. **proxd running with the host listener on.** Set it once in
+   `<state_dir>/config.toml` (macOS: `~/Library/Application Support/proxenos/`):
+   ```toml
+   http_listen = "127.0.0.1:8645"
+   route_policy = "prefer_local"
+   ```
+   (or `PROXENOS_HTTP_LISTEN=127.0.0.1:8645`, or `proxd --http-listen 127.0.0.1:8645`).
+2. **An oMLX backend registered + reachable.** Check `proxenos-test-client backend list`;
+   if absent:
+   ```
+   proxenos-test-client backend register --kind mlx --paging-policy demand-paged \
+     --endpoint http://127.0.0.1:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok
+   ```
+3. **`bun`** (preferred) or **`node`** on `PATH`. No npm install — zero deps.
+
+## One-time setup: aliases & pinning
+
+The CLI routes by **alias**. Point the curated `local/*` aliases at your models
+(`route-alias set` upserts; `--model` is the exact oMLX model id from `pool routable`):
+
+```
+proxenos-test-client route-alias set local/digest      --model Llama-3.3-70B-Instruct-4bit
+proxenos-test-client route-alias set local/digest-long --model Qwen3-30B-A3B-Instruct-2507-8bit
+proxenos-test-client route-alias set local/draft       --model Qwen3-30B-A3B-Instruct-2507-8bit
+proxenos-test-client route local/digest        # dry-run: confirm a local, decided chain
+```
+
+| Alias | Model | For |
+|---|---|---|
+| `local/digest` | Llama-3.3-70B-Instruct-4bit | Faithful summaries (128K ctx) |
+| `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K, MoE-fast) |
+| `local/draft` | Qwen3-30B-A3B-Instruct-2507-8bit | Commit/PR drafts (non-thinking, strong IF) |
+
+All `local/*` aliases keep `allow_hosted = false` (the default), so offloaded work
+**never** leaks to a hosted backend even if one is registered. Prefer **non-thinking
+instruct** models — thinking models dump their reasoning into the output. Pinning the
+alias targets in oMLX keeps them warm (removes first-call load latency).
+
+## Usage — the CLI
+
+```
+offload models                                            # list routable aliases/ids
+offload run --task summarize    --model local/digest --input FILE
+offload run --task draft-commit --model local/draft  --input -      # read stdin
+offload bakeoff --task draft-commit --models a,b --reference claude-cli --input -
+```
+
+`run` prints the result to stdout (stats to stderr), so it pipes cleanly. Tasks map to
+`templates/<task>.md` system prompts: `summarize`, `draft-commit`, `draft-pr`.
+`--stream` streams tokens; `--max-tokens`, `--temperature`, `--endpoint` as expected.
+
+## Usage — Claude Code surfaces
+
+These live in the repo's `.claude/` and are auto-active when working in this repo. For
+global use, symlink them into `~/.claude/` (`ln -s "$PWD/.claude/skills/local-draft" ~/.claude/skills/`).
+
+- **Skills** (Claude invokes them when relevant): `local-summarize`, `local-draft`.
+- **Slash-commands** (you invoke): `/local-summarize <path>`, `/draft-commit`,
+  `/draft-pr [base]`, `/draft-bakeoff [task]`.
+
+The draft commands inject this repo's commit style as few-shot via `git log` at call
+time, so they auto-adapt per repo — no hardcoded conventions.
+
+## The bake-off (calibration)
+
+`/draft-bakeoff` (or `offload bakeoff`) runs one task across several local models **and**
+a Claude reference, side-by-side, so you can calibrate how close local is to Claude on
+*your* corpus. The reference uses your **subscription** via `claude -p` (`--reference
+claude-cli`, the default) — not the metered API. Other modes: `--reference <proxenos-alias>`
+(routes the reference through Proxenos; the sandbox-compatible path) or `--reference none`.
+Commit drafts get a deterministic **style-lint** (conventional prefix, subject length,
+body, trailer) as an objective layer under the human read.
+
+**Loop:** bake-off a few real diffs → read side-by-side + lint → promote the model you
+trust to the `local/draft` (or `local/digest`) alias.
+
+## Commit-message provenance
+
+Drafts come back **trailer-free** (the templates forbid trailers, so a local model can't
+copy the Opus `Co-Authored-By` from the few-shot and falsely self-attribute). When you
+commit a message a **local** model drafted and judged sufficient, add a `Draft-Provenance`
+trailer recording the decision:
+
+```
+Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
+Draft-Provenance: commit message by Qwen3-30B-A3B-Instruct-2507 (local, via Proxenos), selected over the Opus reference
+```
+
+`Co-Authored-By:` still reflects who co-authored the *code*; absence of `Draft-Provenance`
+⇒ the frontier model drafted the message. This makes "a local model sufficed here" a
+visible, auditable calibration signal. (Scope: message drafting only — revisited when
+local *coding* models do substantive code work.)
+
+## Runtime & sandbox notes
+
+`offload.mjs` is portable ESM (Web `fetch` + `node:` builtins only), launched by the
+`offload` POSIX-sh shim which prefers `bun` and falls back to `node`. So it runs fast on
+the host (Bun) and verbatim in a Proxenos sandbox guest (Node 24 today; Bun once it's in
+the guest image). Inside a brokered sandbox the recipe injects
+`PROXENOS_ENDPOINT=http://127.0.0.1:52002` and the same code routes through the broker.
+The `claude -p` reference is host-only (a sandbox has no subscription egress — use a
+Proxenos alias or `none` there).
+
+## Troubleshooting
+
+- **"cannot reach Proxenos"** — proxd isn't running, or the host listener is off. Start
+  proxd and confirm `config.toml` has `http_listen`. Test: `curl -s 127.0.0.1:8645/healthz`.
+- **Output contains "Thinking Process" / `<think>` noise** — you routed to a *thinking*
+  model. Use a non-thinking instruct alias (`local/digest`, `local/draft`). The CLI strips
+  `<think>` tags but can't strip free-text reasoning.
+- **`NoEligiblePool` from `route <alias>`** — the alias' model isn't discovered yet (wait
+  for the ≤30 s probe) or isn't enabled. Check `proxenos-test-client pool routable`.
+- **First call is slow** — the model loads on demand (~0.16 s/GB). Pin the alias targets
+  in oMLX to keep them warm.

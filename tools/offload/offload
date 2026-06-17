@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Dustin Douglas
+#
+# Launch offload.mjs under Bun (preferred — fast) or Node (fallback). The .mjs is
+# runtime-agnostic, so the same file works on the host (Bun) and in the sandbox guest
+# (Node 24, or Bun once it's in the guest image).
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if command -v bun >/dev/null 2>&1; then exec bun "$dir/offload.mjs" "$@"; fi
+if command -v node >/dev/null 2>&1; then exec node "$dir/offload.mjs" "$@"; fi
+echo "offload: neither 'bun' nor 'node' found on PATH" >&2
+exit 127

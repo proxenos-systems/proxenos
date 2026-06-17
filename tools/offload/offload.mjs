@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+// Offload CLI — delegate summaries and drafts to local oMLX models through the
+// Proxenos inference endpoint. Dogfoods the v1.0 path (host listener / broker →
+// routing → aliases → oMLX adapter) from inside a Claude Code session.
+//
+// Portable on purpose: plain ESM using only Web `fetch` + `node:` builtins, so the
+// same file runs verbatim under `bun` (host, fast) and `node` (the sandbox guest).
+// No npm deps. The endpoint is env-driven (PROXENOS_ENDPOINT), never hardcoded, so a
+// brokered sandbox can point it at :52002 with no code change.
+
+import { readFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const DEFAULT_ENDPOINT = 'http://127.0.0.1:8645';
+const ANTHROPIC_VERSION = '2023-06-01';
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+const USAGE = `offload — delegate summaries/drafts to local models via Proxenos
+
+USAGE
+  offload models
+  offload run     --task <name> --model <alias|id> [--input FILE|-] [--text STR] [opts]
+  offload bakeoff --task <name> --models a,b,c [--input FILE|-] [--reference <mode>] [opts]
+
+COMMANDS
+  models    List the routable aliases + model ids the endpoint exposes (GET /v1/models).
+  run       Send one task to one model; print the result to stdout (stats to stderr).
+  bakeoff   Run one task across several models side-by-side for calibration. Drafts get
+            a deterministic style-lint, and (by default) a Claude reference via your
+            subscription (claude -p).
+
+TASKS (templates/<name>.md is the system prompt)
+  summarize · draft-commit · draft-pr
+
+OPTIONS
+  --task NAME            Selects templates/NAME.md as the system prompt.
+  --model ALIAS|ID       Route target: an alias (local/digest, local/draft, proxenos/default)
+                         or an exact oMLX model id. (run)
+  --models A,B,C         Comma-separated route targets to compare. (bakeoff)
+  --input FILE|-         Read the user message from a file, or '-' / omitted for stdin.
+  --text STR             Inline user message (instead of --input).
+  --reference MODE       bakeoff reference: 'claude-cli' (default, your subscription via
+                         claude -p), a Proxenos alias/id, or 'none'.
+  --reference-model M    Model for the claude-cli reference (e.g. sonnet). Default: your
+                         configured Claude Code model.
+  --max-tokens N         Output cap (default 2048).
+  --temperature F        Sampling temperature (optional).
+  --stream               Stream tokens as they arrive (run only).
+  --endpoint URL         Override PROXENOS_ENDPOINT (default ${DEFAULT_ENDPOINT}).
+  -h, --help             This help.
+
+ENV
+  PROXENOS_ENDPOINT      Base URL of the Proxenos endpoint (host listener or sandbox broker).
+  OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the bakeoff reference.
+  ANTHROPIC_API_KEY      Sent as x-api-key if set; Proxenos strips it (harmless).`;
+
+const options = {
+  endpoint: { type: 'string' },
+  task: { type: 'string' },
+  model: { type: 'string' },
+  models: { type: 'string' },
+  input: { type: 'string' },
+  text: { type: 'string' },
+  'max-tokens': { type: 'string' },
+  temperature: { type: 'string' },
+  reference: { type: 'string' },
+  'reference-model': { type: 'string' },
+  stream: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+};
+
+class OffloadError extends Error {}
+
+function fail(msg) {
+  process.stderr.write(`offload: ${msg}\n`);
+  process.exit(1);
+}
+
+function truncate(s, n) {
+  return s && s.length > n ? `${s.slice(0, n)}…` : s;
+}
+
+function resolveEndpoint(opts) {
+  return (opts.endpoint || process.env.PROXENOS_ENDPOINT || DEFAULT_ENDPOINT).replace(/\/+$/, '');
+}
+
+function readStdin() {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (c) => (data += c));
+    process.stdin.on('end', () => resolve(data));
+    process.stdin.on('error', reject);
+  });
+}
+
+async function readInput(opts) {
+  if (opts.text != null) return opts.text;
+  const src = opts.input;
+  if (src && src !== '-') return readFile(src, 'utf8');
+  if (process.stdin.isTTY) {
+    throw new OffloadError('no input — pass --input FILE, --text STR, or pipe via stdin');
+  }
+  return readStdin();
+}
+
+async function loadTemplate(task) {
+  if (!/^[a-z0-9-]+$/.test(task)) throw new OffloadError(`invalid --task '${task}'`);
+  const p = path.join(SCRIPT_DIR, 'templates', `${task}.md`);
+  try {
+    return (await readFile(p, 'utf8')).trim();
+  } catch {
+    throw new OffloadError(`no template for task '${task}' (expected ${p})`);
+  }
+}
+
+// Drop explicit reasoning blocks some models emit before the answer. For summaries
+// and drafts the chain-of-thought is never wanted; non-thinking instruct models won't
+// emit these at all, so this is just defensive cleanup.
+function stripThinking(s) {
+  return s.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').replace(/^\s+/, '');
+}
+
+function extractText(data) {
+  if (Array.isArray(data?.content)) {
+    return stripThinking(data.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
+  }
+  if (data?.choices?.[0]?.message?.content) return stripThinking(data.choices[0].message.content);
+  return JSON.stringify(data);
+}
+
+// Parse Anthropic-flavor SSE, accumulating text deltas (and usage if present).
+async function consumeSSE(res, onDelta) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let text = '';
+  let usage = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trimEnd();
+      buf = buf.slice(idx + 1);
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let evt;
+      try {
+        evt = JSON.parse(payload);
+      } catch {
+        continue;
+      }
+      if (evt.type === 'content_block_delta' && evt.delta?.text) {
+        text += evt.delta.text;
+        onDelta?.(evt.delta.text);
+      } else if (evt.usage) {
+        usage = { ...(usage || {}), ...evt.usage };
+      } else if (evt.message?.usage) {
+        usage = { ...(usage || {}), ...evt.message.usage };
+      }
+    }
+  }
+  return { text: stripThinking(text), usage };
+}
+
+async function callModel({ endpoint, model, system, user, maxTokens, temperature, stream, onDelta }) {
+  const url = `${endpoint}/v1/messages`;
+  const body = { model, max_tokens: maxTokens, messages: [{ role: 'user', content: user }] };
+  if (system) body.system = system;
+  if (temperature != null) body.temperature = temperature;
+  if (stream) body.stream = true;
+  const headers = { 'content-type': 'application/json', 'anthropic-version': ANTHROPIC_VERSION };
+  if (process.env.ANTHROPIC_API_KEY) headers['x-api-key'] = process.env.ANTHROPIC_API_KEY;
+
+  const t0 = performance.now();
+  let res;
+  try {
+    res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  } catch (e) {
+    throw new OffloadError(
+      `cannot reach Proxenos at ${endpoint} (${e.message}). Is proxd running with http_listen set? Override with PROXENOS_ENDPOINT.`,
+    );
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new OffloadError(`HTTP ${res.status} from ${url}: ${truncate(errText, 600)}`);
+  }
+  if (stream) {
+    const { text, usage } = await consumeSSE(res, onDelta);
+    return { text, usage, latencyMs: Math.round(performance.now() - t0) };
+  }
+  const data = await res.json();
+  return { text: extractText(data), usage: data.usage ?? null, latencyMs: Math.round(performance.now() - t0) };
+}
+
+// The bakeoff "reference": a fresh Claude draft via the user's subscription (claude -p),
+// folding the system instructions into the single headless prompt. No tools, text output.
+function callClaudeCli({ system, user, model }) {
+  const prompt = system ? `${system}\n\n---\n\n${user}` : user;
+  const args = ['-p', prompt, '--output-format', 'text'];
+  if (model) args.push('--model', model);
+  const cmd = process.env.OFFLOAD_CLAUDE_CMD || 'claude';
+  const t0 = performance.now();
+  return new Promise((resolve) => {
+    let out = '';
+    let err = '';
+    let child;
+    try {
+      child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      resolve({ text: `(claude reference unavailable: ${e.message})`, latencyMs: 0, error: true });
+      return;
+    }
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.on('error', (e) =>
+      resolve({ text: `(claude reference failed: ${e.message}; is the 'claude' CLI on PATH?)`, latencyMs: Math.round(performance.now() - t0), error: true }),
+    );
+    child.on('close', (code) =>
+      code === 0
+        ? resolve({ text: out.trim(), latencyMs: Math.round(performance.now() - t0) })
+        : resolve({ text: `(claude reference exited ${code}: ${truncate(err.trim(), 300)})`, latencyMs: Math.round(performance.now() - t0), error: true }),
+    );
+  });
+}
+
+// Deterministic, free format checks for commit drafts — an objective layer under the
+// human read. Measures instruction-following (did the model honor the asked-for shape?).
+function styleLintCommit(text) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const subject = lines[0] ?? '';
+  const prefixRe = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: .+/;
+  const hasBlank = lines.length > 1 && lines[1].trim() === '';
+  const hasBody = lines.slice(2).some((l) => l.trim().length > 0);
+  const hasTrailer = /\n[A-Z][A-Za-z-]+: .+\s*$/.test(text) || /Co-Authored-By:/i.test(text);
+  return [
+    { name: 'conventional prefix', ok: prefixRe.test(subject) },
+    { name: `subject ≤ 72 (${subject.length})`, ok: subject.length > 0 && subject.length <= 72 },
+    { name: 'blank line + body', ok: hasBlank && hasBody },
+    { name: 'trailer present', ok: hasTrailer },
+  ];
+}
+
+function renderBakeoff({ task, lintCommit, results, reference }) {
+  const out = [`# Bake-off: ${task}`, ''];
+  for (const r of [...results, ...(reference ? [reference] : [])]) {
+    const stats = [
+      r.latencyMs != null ? `${r.latencyMs} ms` : null,
+      r.usage ? `in/out ${r.usage.input_tokens ?? '?'}/${r.usage.output_tokens ?? '?'}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    out.push(`## ${r.label}${stats ? `  \`${stats}\`` : ''}`, '', '```', r.text, '```');
+    if (lintCommit && !r.error) {
+      const summary = styleLintCommit(r.text)
+        .map((c) => `${c.ok ? '✓' : '✗'} ${c.name}`)
+        .join(' · ');
+      out.push('', `_style-lint: ${summary}_`);
+    }
+    out.push('');
+  }
+  return out.join('\n');
+}
+
+async function cmdModels(opts) {
+  const endpoint = resolveEndpoint(opts);
+  let res;
+  try {
+    res = await fetch(`${endpoint}/v1/models`);
+  } catch (e) {
+    throw new OffloadError(`cannot reach ${endpoint} (${e.message}). Is proxd running with http_listen set?`);
+  }
+  if (!res.ok) throw new OffloadError(`HTTP ${res.status} from ${endpoint}/v1/models`);
+  const data = await res.json();
+  const items = data.data ?? data.models ?? [];
+  if (!items.length) {
+    process.stderr.write('(no models — register an oMLX backend and wait for the probe)\n');
+    return;
+  }
+  for (const m of items) console.log(m.id ?? m.name ?? JSON.stringify(m));
+}
+
+async function cmdRun(opts) {
+  const endpoint = resolveEndpoint(opts);
+  if (!opts.model) throw new OffloadError('run: --model <alias|id> is required (e.g. local/digest, local/draft)');
+  const system = opts.task ? await loadTemplate(opts.task) : null;
+  const user = await readInput(opts);
+  if (!user.trim()) throw new OffloadError('run: empty input');
+  const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
+  const temperature = opts.temperature != null ? parseFloat(opts.temperature) : undefined;
+
+  if (opts.stream) {
+    const { latencyMs } = await callModel({
+      endpoint, model: opts.model, system, user, maxTokens, temperature,
+      stream: true, onDelta: (t) => process.stdout.write(t),
+    });
+    process.stdout.write('\n');
+    process.stderr.write(`[${opts.model} · ${latencyMs} ms]\n`);
+    return;
+  }
+  const { text, usage, latencyMs } = await callModel({ endpoint, model: opts.model, system, user, maxTokens, temperature });
+  process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
+  const u = usage ? ` · in/out ${usage.input_tokens ?? '?'}/${usage.output_tokens ?? '?'}` : '';
+  process.stderr.write(`[${opts.model} · ${latencyMs} ms${u}]\n`);
+}
+
+async function cmdBakeoff(opts) {
+  const endpoint = resolveEndpoint(opts);
+  if (!opts.task) throw new OffloadError('bakeoff: --task <name> is required');
+  if (!opts.models) throw new OffloadError('bakeoff: --models a,b,c is required');
+  const models = opts.models.split(',').map((s) => s.trim()).filter(Boolean);
+  if (!models.length) throw new OffloadError('bakeoff: --models is empty');
+  const system = await loadTemplate(opts.task);
+  const user = await readInput(opts);
+  if (!user.trim()) throw new OffloadError('bakeoff: empty input');
+  const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
+  const refMode = opts.reference ?? 'claude-cli';
+
+  process.stderr.write(`Bake-off '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
+
+  const results = [];
+  for (const model of models) {
+    process.stderr.write(`  → ${model}\n`);
+    try {
+      results.push({ label: model, ...(await callModel({ endpoint, model, system, user, maxTokens })) });
+    } catch (e) {
+      results.push({ label: model, text: `(error: ${e.message})`, error: true });
+    }
+  }
+
+  let reference = null;
+  if (refMode === 'claude-cli') {
+    process.stderr.write('  → reference: claude (subscription)\n');
+    const r = await callClaudeCli({ system, user, model: opts['reference-model'] });
+    reference = { label: `claude (subscription${opts['reference-model'] ? ` · ${opts['reference-model']}` : ''})`, ...r };
+  } else if (refMode !== 'none') {
+    process.stderr.write(`  → reference: ${refMode} (via Proxenos)\n`);
+    try {
+      reference = { label: `${refMode} (via Proxenos)`, ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) };
+    } catch (e) {
+      reference = { label: refMode, text: `(error: ${e.message})`, error: true };
+    }
+  }
+
+  console.log(renderBakeoff({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, reference }));
+}
+
+async function main() {
+  let parsed;
+  try {
+    parsed = parseArgs({ args: process.argv.slice(2), options, allowPositionals: true, strict: true });
+  } catch (e) {
+    fail(`${e.message}\n\n${USAGE}`);
+  }
+  const opts = parsed.values;
+  const cmd = parsed.positionals[0];
+  if (opts.help || !cmd) {
+    console.log(USAGE);
+    process.exit(opts.help ? 0 : 1);
+  }
+  try {
+    if (cmd === 'models') await cmdModels(opts);
+    else if (cmd === 'run') await cmdRun(opts);
+    else if (cmd === 'bakeoff') await cmdBakeoff(opts);
+    else fail(`unknown command '${cmd}'\n\n${USAGE}`);
+  } catch (e) {
+    if (e instanceof OffloadError) fail(e.message);
+    throw e;
+  }
+}
+
+main();
