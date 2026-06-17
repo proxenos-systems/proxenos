@@ -21,6 +21,7 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  issues: write
   id-token: write
 
 jobs:
@@ -33,14 +34,22 @@ jobs:
       - uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Use the OFFICIAL `code-review` plugin — the documented path for
-          # automatic PR review — rather than a hand-rolled prompt. The plugin
-          # wires up the GitHub comment-posting tools internally; a free-form
-          # `prompt:` + manual `--allowedTools` silently dropped them (in CI's
-          # non-interactive "don't ask" mode an un-listed tool is denied with no
-          # error), so a real ~19-turn review posted nothing (PRs #31/#33). The
-          # plugin reads CLAUDE.md, so our normative-invariants checklist still
-          # drives the review without restating it here.
+          # Official `code-review` plugin — the documented automatic-PR-review path.
+          # It reads CLAUDE.md, so our normative-invariants checklist drives the
+          # review without restating it here. Three things are load-bearing for it to
+          # actually POST (it ran full reviews but posted nothing on #31/#33/#34):
+          #   1. `--comment` on the prompt: the plugin command's step 7 stops before
+          #      posting unless this is passed (bare = terminal/log output only).
+          #   2. The allow-list below: the action is deny-by-default in non-interactive
+          #      mode and does NOT honor the plugin's frontmatter allowed-tools there,
+          #      so the posting tools must be granted at the action level. `--allowedTools`
+          #      REPLACES the toolset (commit 2ebd99d), so this is the FULL set the
+          #      review needs and MUST name the inline-comment MCP tool. Least-privilege:
+          #      read + comment only — no Write/Edit/unrestricted-Bash/WebFetch.
+          #   3. `issues: write` (above): `gh pr comment` posts via the issue-comments API.
+          # Posting via the plugin's own `--comment` also sidesteps upstream
+          # anthropics/claude-code-action#1087 (empty result-capture), still open.
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
-          prompt: "/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
+          prompt: "/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }} --comment"
+          claude_args: '--allowedTools "Bash(gh:*),Bash(git:*),Read,Grep,Glob,Task,TodoWrite,mcp__github_inline_comment__create_inline_comment"'
