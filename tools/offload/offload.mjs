@@ -150,6 +150,14 @@ function stripThinking(s) {
   return s.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').replace(/^\s+/, '');
 }
 
+// Heuristic: detect plain-text chain-of-thought that leaked into the answer (a thinking
+// model with thinking still ON in the backend). `<think>` tags are stripped above; this
+// catches the untagged prose form so a thinking-on regression is loud, not silent.
+function looksLikeReasoning(s) {
+  const head = (s || '').slice(0, 300).toLowerCase();
+  return /thinking process|here'?s (a|my) (thinking|reasoning|thought)|let me (start|analyze|think|break|first)|okay,? (let|so)\b|^\s*1\.\s+\*\*analyze/.test(head);
+}
+
 function extractText(data) {
   if (Array.isArray(data?.content)) {
     return stripThinking(data.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
@@ -229,6 +237,8 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
     // Reasoning models (e.g. gpt-oss) can spend the whole budget on hidden reasoning;
     // surface that instead of a confusing empty result.
     text = `(no message text — model emitted ${data.usage.output_tokens} tokens of reasoning only; raise --max-tokens)`;
+  } else if (looksLikeReasoning(text)) {
+    process.stderr.write(`⚠ ${data.model ?? model} output looks like leaked chain-of-thought — is thinking disabled for this model at the backend?\n`);
   }
   return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0) };
 }
