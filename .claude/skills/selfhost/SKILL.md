@@ -18,8 +18,9 @@ tools/selfhost/selfhost status      # current/lkg sha, daemon up?, :8645 + :8000
 tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -> restart -> verify
 tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
 tools/selfhost/selfhost promote      # mark the running build as last-known-good
+tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (auto-connects to this daemon)
 tools/selfhost/selfhost install      # first-time setup (update also self-bootstraps)
-tools/selfhost/selfhost start|stop|logs|uninstall
+tools/selfhost/selfhost app-stop|start|stop|logs|uninstall
 ```
 
 ## When to use which verb
@@ -32,6 +33,11 @@ tools/selfhost/selfhost start|stop|logs|uninstall
   if the live daemon fails its health check, so it's safe to run.
 - **a fresh update misbehaves** → `rollback` (returns to the last promoted-good).
 - **the new build looks good** → `promote` (so future rollbacks land here).
+- **"open / launch the UI" / "the Tauri app can't connect"** → `app`. It builds +
+  launches the control-plane app pre-wired to this daemon (via `PROXENOS_STATE_DIR`),
+  so it connects with no manual Settings step. Re-run it to resync after changes;
+  `app-stop` stops it. (If a hand-launched app can't connect, it's pointed at the
+  default state dir — set Settings → State directory to `~/.proxenos/selfhost/state`.)
 
 ## Rules
 

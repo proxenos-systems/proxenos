@@ -65,8 +65,10 @@ tools/selfhost/selfhost install      # one-time setup (or just run `update` once
 tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -> restart -> verify
 tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
 tools/selfhost/selfhost promote      # mark the running build as lkg
-tools/selfhost/selfhost status       # sha's, daemon up?, :8645 + :8000, aliases
-tools/selfhost/selfhost start|stop   # load / unload the LaunchAgent
+tools/selfhost/selfhost status       # sha's, daemon up?, :8645 + :8000, app, aliases
+tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (auto-connects)
+tools/selfhost/selfhost app-stop     # stop the app
+tools/selfhost/selfhost start|stop   # load / unload the daemon LaunchAgent
 tools/selfhost/selfhost logs [-f]    # tail proxd stderr
 tools/selfhost/selfhost uninstall [--purge]
 ```
@@ -85,6 +87,38 @@ unproven build) until you `promote`.
 `promote` moves `lkg` up to the running build once you trust it. `rollback` always
 lands on the last promoted-good. `status` warns whenever you're on an unpromoted
 build or oMLX is down.
+
+## Control-plane app (UI)
+
+`selfhost app` builds the Tauri control-plane app and launches it **wired to this
+daemon**, so it connects automatically — no manual Settings step. It:
+
+1. builds a macOS **`.app` bundle** via `tauri build --bundles app` — a prod
+   build (which embeds the frontend `app/dist`, so it runs with no vite dev
+   server) packaged as a real bundle so the dock and app-switcher show the
+   **symbolon** icon. (A bare `cargo build` gives both a blank window — *dev*
+   mode bakes in the dev-server URL — and a generic executable icon.)
+2. copies the bundle out of `target/` to `~/.proxenos/selfhost/bin/Proxenos.app`
+   (churn-safe) and launches its **inner** executable with
+   `PROXENOS_STATE_DIR=~/.proxenos/selfhost/state` (which `open` can't pass, while
+   macOS still sources the dock icon from the enclosing bundle) so its socket
+   discovery points at this daemon;
+3. records the build sha (`app.sha`) and pid (`app.pid`); re-running `app`
+   replaces the running instance, so it doubles as "resync the UI".
+
+The app is an **on-demand GUI**, not a KeepAlive daemon — it's launched when you
+ask, not at login. **In-sync updates:** if the app is running when you
+`selfhost update`, the daemon update also rebuilds + relaunches the app so the two
+stay on the same tree; if it's not running, `update` stays fast and the next
+`selfhost app` picks up the current code. `status` shows the app's run state +
+build sha; `app-stop` stops it; `uninstall` stops it too.
+
+The connection relies on a small, additive app change: `resolve_socket_path` falls
+back to `PROXENOS_STATE_DIR` before the per-OS default (an explicit Settings
+override still wins; an unset env var leaves the shipped app unchanged). Without
+the env wiring you can still connect any app by setting **Settings → State
+directory** to `~/.proxenos/selfhost/state` and "Apply & reconnect" (persists in
+localStorage).
 
 ## Prerequisites
 
