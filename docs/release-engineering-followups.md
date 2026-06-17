@@ -93,12 +93,12 @@ links here rather than carrying the detail inline.
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
   (except ADR 0009's Context). See `docs/architecture/licensing-and-contribution.md`.
-- **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied
-  2026-06-17, pending validation)**: `.github/workflows/claude-code-review.yml` is
+- **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied +
+  validated 2026-06-17)**: `.github/workflows/claude-code-review.yml` is
   armed (the `CLAUDE_CODE_OAUTH_TOKEN` secret is set) and the review runs, but the
   earlier "runs a full review, posts nothing" failure (#31 / #33 / #34) traced to
-  **three independent gaps**, now addressed in the workflow — validate on a PR that
-  does **not** edit the workflow (the action skips/401s PRs that touch it):
+  **three independent gaps**, now addressed in the workflow and **validated on PR
+  #35** (which doesn't edit the workflow; the action skips/401s PRs that touch it):
   (1) the `code-review` plugin's command **stops before posting unless `--comment`
   is on the prompt** (bare = terminal/log output only); (2) the action is
   deny-by-default in non-interactive mode and does **not** honor the plugin's
@@ -110,16 +110,22 @@ links here rather than carrying the detail inline.
   via the plugin's own `--comment` also sidesteps upstream
   **anthropics/claude-code-action#1087** (the action's result-capture returns empty
   because the session's final turn is a `TodoWrite`; **OPEN** as of 2026-03-19 — if
-  it lands, the result-capture path works too, belt-and-suspenders). **Still
-  open — confirm the billing pool**: as of ~2026-06-15, GitHub-Action usage may
-  draw from a separate "Agent SDK credit pool" at API rates rather than the
-  interactive subscription quota — verify against the official
-  `anthropics/claude-code-action` docs (the `@v1` pin + `claude_code_oauth_token`
-  input remain current). **Cost data point**: one review of PR #34 (~5k-line diff)
-  cost **$5.23 over 27 turns** — the plugin fans out 4 parallel agents (opus for
-  bug-hunting), so cost scales with diff size. If cost bites, narrow the trigger
-  from `[opened, synchronize]` to `[opened]` or gate behind a label. No conflict
-  with the unarmed CLA bot (separate concurrency group).
+  it lands, the result-capture path works too, belt-and-suspenders). **Validation
+  result (PR #35, run 27662766355)**: the summary comment posted via `gh pr comment`
+  — posting CONFIRMED. Two loose ends: the *inline* path stayed unexercised (clean
+  branch → no high-confidence issues), and 14 residual non-comment tool denials
+  remain (they did NOT block posting) — both provable in one seeded-issue run with
+  `show_full_output` if wanted. **Billing (clarified 2026-06-17)**: the feared
+  June-15 change — a separate Agent-SDK/Action budget billed at API rates — was
+  **cancelled**, so Action usage draws from the owner's Max-plan usage (far more
+  headroom than API rates); ~$5.5/run is fine for now. Anthropic billing is in flux
+  — revisit if it changes again (the `@v1` pin + `claude_code_oauth_token` input
+  remain current). **Cost data point**: ~**$5.5/run, roughly flat** — PR #34 (~5k
+  lines) was $5.23 / 27 turns; PR #35 (~600 lines) was $5.54 / 26 turns (the smaller
+  PR cost *more*). The 4-parallel-agent opus fan-out dominates, so cost is **not**
+  diff-size-driven — trimming PR size won't help; to cut it, change the plugin's
+  model/agent-count, narrow the trigger, `paths-ignore` docs, or label-gate. No
+  conflict with the unarmed CLA bot (separate concurrency group).
 - **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
   the `preflight` job skips the redundant CI run on the post-merge push to `main`
   when the merge introduced nothing beyond the already-tested PR head
