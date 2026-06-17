@@ -210,6 +210,36 @@ async fn live_macos_happy_path_create_exec_destroy() -> Result<()> {
             "stdout should be the workspace file bytes (virtio-fs RO read)"
         );
 
+        // Prove the Bun donor stage landed in the guest rootdisk (commit
+        // 8b13f12): `bun` runs in-guest. Invoked by absolute path —
+        // /usr/local/bin is NOT on a bare exec's default PATH (only recipe
+        // launches set it), so /usr/local/bin tools resolve by full path here.
+        // Readiness is already established by the exec above, so a plain
+        // `sandbox_exec` suffices; a SEPARATE exec keeps that test's
+        // exact-stdout assertion intact.
+        let bun = sandbox_exec(
+            &mut d,
+            &created.sandbox_id,
+            &sh_cmd("/usr/local/bin/bun --version"),
+            &exec_cap,
+        )
+        .await?;
+        assert!(
+            bun.has_exit_code,
+            "bun --version produced no exit code: {bun:?}"
+        );
+        let bun_stderr = String::from_utf8_lossy(&bun.stderr).into_owned();
+        assert_eq!(
+            bun.exit_code, 0,
+            "`bun --version` should run in-guest (Bun donor stage); stderr: {bun_stderr}"
+        );
+        let bun_version = String::from_utf8_lossy(&bun.stdout).trim().to_string();
+        assert!(
+            !bun_version.is_empty(),
+            "`bun --version` printed nothing; stderr: {bun_stderr}"
+        );
+        eprintln!("live_macos_happy_path: in-guest bun {bun_version}");
+
         sandbox_destroy(&mut d, &created.sandbox_id, &lifecycle_cap).await?;
     }
 

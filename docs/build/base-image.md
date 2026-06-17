@@ -186,13 +186,27 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
-# Bun-bearing rebuild — PENDING (the Containerfile gained the
-# oven/bun:1-debian donor + `COPY --from=bun /usr/local/bin/bun` this
-# session). The new SHA is NOT captured yet: the Linux rootfs rebuild +
-# sha256sum is an x86_64 devbox task (build.rs writes a placeholder on
-# macOS), and the macOS AVF guest rebuild + its SHA is a this-Mac task.
-# Capture both at the rebuild, add the Linux baseline below, and bump the
-# macOS guest hash.
+# Bun-bearing rebuild:
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — CAPTURED 2026-06-17
+#     on Apple Silicon (this Mac):
+#       64685afe2bed6691166bfe1579c33c6ba48503fb0a059bfb99482c26de302bad
+#     147,954,725 bytes (+~26 MB over the pre-Bun 122 MB; the bun binary is
+#     ~92 MB at /usr/local/bin/bun in the rootdisk). Byte-reproducible here:
+#     the cargo build.rs OUT_DIR artifact and a standalone build.sh run both
+#     produced this exact hash. Validated in-guest by
+#     sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+#     (`/usr/local/bin/bun --version` -> 1.3.14). This SHA is host-CPU-specific
+#     (zstd -T0 thread count varies by chip family — see the "Reproducibility"
+#     note in assets/macos-guest/build.sh); a different Mac re-unpacks on first
+#     daemon start via macos_guest_image::unpack_if_needed's .hash sentinel.
+#     No committed code constant tracks it — a doc baseline only.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — STILL PENDING: the rebuild
+#     + sha256sum is an x86_64 devbox task (build.rs writes a placeholder on
+#     macOS). Add the Linux baseline below at the devbox pass; the in-guest
+#     `/usr/local/bin/bun --version` assertion added to sandbox_live_e2e.rs
+#     validates Bun there.
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
