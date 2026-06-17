@@ -30,6 +30,14 @@ without `GATE: PASSED`.
 - Plain `cargo test --workspace` also works without nextest: it runs binaries
   one-at-a-time and each hazard binary has an in-process guard. Keep those
   guards — they are the non-nextest correctness path.
+- **macOS: the gate warms the test binaries first**
+  (`scripts/warm-macos-test-binaries.sh`, invoked by `gate.sh` + the `macos` CI
+  job; no-op elsewhere). Without it, nextest's concurrent `--list` of ~40 cold
+  ~165 MB binaries thrashes `syspolicyd`'s one-time first-exec security
+  assessment and the list phase wedges for **minutes** — this is NOT stuck
+  processes, so `pkill -9 -f target/debug/deps` + retry does **not** help.
+  Tunables: `PROXENOS_WARM_JOBS` (default 3), `PROXENOS_WARM_TIMEOUT` (20 s).
+  Full root cause + the deferred binary-size fix: `docs/future/0024`.
 
 ## Always run the full crate, never just --lib
 `--lib` skips `tests/*.rs` integration tests (counts, seeds, e2e) and has bitten

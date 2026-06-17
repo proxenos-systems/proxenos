@@ -28,6 +28,11 @@ run() {
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy --workspace --all-targets -- -D warnings
 if command -v cargo-nextest >/dev/null 2>&1; then
+  # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
+  # so the kernel's first-exec security assessment doesn't thrash syspolicyd
+  # under nextest's concurrent `--list` enumeration (a multi-minute wedge
+  # otherwise). No-op on every other host. See the script header for the why.
+  scripts/warm-macos-test-binaries.sh default || true
   run "test (nextest)" cargo nextest run --workspace
   run "doctests"       cargo test --doc --workspace
 else

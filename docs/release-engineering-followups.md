@@ -93,19 +93,33 @@ links here rather than carrying the detail inline.
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
   (except ADR 0009's Context). See `docs/architecture/licensing-and-contribution.md`.
-- **Claude Code PR-review Action — secret + billing confirmation (0.8.2)**: the
-  `.github/workflows/claude-code-review.yml` workflow is committed but **inert
-  until the `CLAUDE_CODE_OAUTH_TOKEN` repo secret is set** (`claude setup-token` →
-  Settings ▸ Secrets and variables ▸ Actions). Before relying on it per-PR,
-  **confirm the billing pool**: as of ~2026-06-15, programmatic / GitHub-Action
-  usage may draw from a separate "Agent SDK credit pool" at API rates rather than
-  the interactive subscription quota — verify against the official
-  `anthropics/claude-code-action` docs, and confirm the pinned action major
-  version (`@v1`) and the `claude_code_oauth_token` input key are current. The
-  workflow YAML is identical regardless of pool; only cost/quota differs. If cost
-  bites, narrow the trigger from `[opened, synchronize]` to `[opened]` or gate it
-  behind a label. No conflict with the unarmed CLA bot (separate concurrency
-  group).
+- **Claude Code PR-review Action — billing confirmation (0.8.2; posting fix applied
+  2026-06-17, pending validation)**: `.github/workflows/claude-code-review.yml` is
+  armed (the `CLAUDE_CODE_OAUTH_TOKEN` secret is set) and the review runs, but the
+  earlier "runs a full review, posts nothing" failure (#31 / #33 / #34) traced to
+  **three independent gaps**, now addressed in the workflow — validate on a PR that
+  does **not** edit the workflow (the action skips/401s PRs that touch it):
+  (1) the `code-review` plugin's command **stops before posting unless `--comment`
+  is on the prompt** (bare = terminal/log output only); (2) the action is
+  deny-by-default in non-interactive mode and does **not** honor the plugin's
+  frontmatter `allowed-tools` there, so the posting tools (`Bash(gh:*)` for
+  `gh pr comment` + the `mcp__github_inline_comment__create_inline_comment` MCP
+  tool) must be granted via `claude_args: --allowedTools` — which **replaces** the
+  toolset, so the list is the full review set and names the MCP tool explicitly;
+  (3) `issues: write` is required (`gh pr comment` → issue-comments API). Posting
+  via the plugin's own `--comment` also sidesteps upstream
+  **anthropics/claude-code-action#1087** (the action's result-capture returns empty
+  because the session's final turn is a `TodoWrite`; **OPEN** as of 2026-03-19 — if
+  it lands, the result-capture path works too, belt-and-suspenders). **Still
+  open — confirm the billing pool**: as of ~2026-06-15, GitHub-Action usage may
+  draw from a separate "Agent SDK credit pool" at API rates rather than the
+  interactive subscription quota — verify against the official
+  `anthropics/claude-code-action` docs (the `@v1` pin + `claude_code_oauth_token`
+  input remain current). **Cost data point**: one review of PR #34 (~5k-line diff)
+  cost **$5.23 over 27 turns** — the plugin fans out 4 parallel agents (opus for
+  bug-hunting), so cost scales with diff size. If cost bites, narrow the trigger
+  from `[opened, synchronize]` to `[opened]` or gate behind a label. No conflict
+  with the unarmed CLA bot (separate concurrency group).
 - **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
   the `preflight` job skips the redundant CI run on the post-merge push to `main`
   when the merge introduced nothing beyond the already-tested PR head

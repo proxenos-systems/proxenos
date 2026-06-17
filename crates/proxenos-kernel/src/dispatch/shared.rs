@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Cross-cutting dispatch helpers shared by the per-subsystem handler
+//! modules: error-frame emission, the session-grant and supplied-capability
+//! gates, the RFC3339 / task-id parse helpers, and the audit-entry codec.
+
+use super::*;
+
+pub(crate) async fn send_error(
+    conn: &mut Connection,
+    request_id: u64,
+    code: &str,
+    message: &str,
+) -> Result<(), IpcError> {
+    let frame = proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::Error(proto::Error {
+            code: code.to_string(),
+            message: message.to_string(),
+        })),
+    };
+    conn.send(&frame).await
+}
+
+/// Look up an active session-bound capability whose grant covers
+/// `required`, then engine.check it. Sends a `permission_denied`
+/// error frame to the client and returns `Ok(false)` if no such
+/// capability exists; returns `Ok(true)` after a successful check.
+///
+/// Both denial paths emit a `capability.denied` audit entry: the
+/// engine.check path emits one with the row's id; the "no cap held"
+/// path emits one with empty `capability_id` and `reason = "not_held"`.
+pub(crate) async fn require_session_grant(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    required: &CapabilityGrant,
+    operation_summary: &str,
+) -> Result<bool, KernelError> {
+    let session_caps = kernel.capabilities.list_for_session(session_id).await?;
+    let now = OffsetDateTime::now_utc();
+    let candidate = session_caps.into_iter().find(|c| {
+        c.owner_user == user_id
+            && c.revoked_at.is_none()
+            && c.expires_at.map(|e| e > now).unwrap_or(true)
+            && required.is_at_most_as_permissive_as(&c.grant)
+    });
+    let Some(cap) = candidate else {
+        // Record the dispatch-layer denial in the audit chain so the
+        // forensic story is complete: the engine never saw this
+        // request because the session held no satisfying cap, but the
+        // audit log shouldn't be silent about it.
+        let payload = proxenos_proto::audit::CapabilityDeniedPayload {
+            capability_id: String::new(),
+            required_grant_kind: grant_kind_str(required).to_string(),
+            reason: "not_held".to_string(),
+            calling_task: String::new(),
+            calling_session: session_id.0.to_string(),
+            calling_sandbox: String::new(),
+        };
+        if let Err(e) = kernel
+            .audit
+            .append(proxenos_audit::build_event(
+                payload,
+                None,
+                Some(session_id),
+                None,
+                None,
+            ))
+            .await
+        {
+            tracing::warn!(error = %e, op = operation_summary, "failed to audit dispatch denial");
+        }
+        send_error(
+            conn,
+            request_id,
+            error_codes::PERMISSION_DENIED,
+            "session does not hold a capability for this operation",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let ctx = CheckContext {
+        calling_task: None,
+        calling_session: session_id,
+        calling_sandbox: None,
+        operation_summary: operation_summary.to_string(),
+    };
+    match kernel.capabilities.check(cap.id, required, ctx).await {
+        Ok(_pass) => Ok(true),
+        Err(e) => {
+            map_capability_error_to_wire(conn, request_id, e).await?;
+            Ok(false)
+        }
+    }
+}
+
+/// Mint a `CapabilityCheckPass` for a specific capability the
+/// caller named in their request. Used by the cred_* / handle_*
+/// arms to convert a `manage_capability_id` / `use_capability_id`
+/// string into the pass token the broker needs.
+///
+/// Distinct from `require_session_grant` (which scans the calling
+/// session's caps for any one that covers the operation): here the
+/// PRD specifies the client supplies a *specific* capability id so
+/// audit attribution is explicit. Returns Ok(Some(pass)) on
+/// success, Ok(None) after sending an error frame, or propagates
+/// internal errors.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn check_supplied_capability(
+    kernel: &Kernel,
+    conn: &mut Connection,
+    request_id: u64,
+    user_id: UserId,
+    session_id: SessionId,
+    cap_id_str: &str,
+    required: &CapabilityGrant,
+    operation_summary: &str,
+) -> Result<Option<proxenos_capabilities::CapabilityCheckPass>, KernelError> {
+    // The check itself (uuid parse, same-user ownership for cross-user
+    // opacity, engine.check with its capability.checked/denied audits)
+    // lives connection-free in `sandbox_create` since v1.0/4.3, where
+    // `recipe_launch` is its second caller; this wrapper only maps the
+    // refusals to the same frames it sent before the extraction.
+    match check_supplied_capability_value(
+        kernel,
+        user_id,
+        session_id,
+        cap_id_str,
+        required,
+        operation_summary,
+    )
+    .await?
+    {
+        Ok(pass) => Ok(Some(pass)),
+        Err(SuppliedCapRefusal::NotAUuid) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::BAD_REQUEST,
+                "capability_id is not a UUID",
+            )
+            .await?;
+            Ok(None)
+        }
+        Err(SuppliedCapRefusal::NotFound) => {
+            send_error(
+                conn,
+                request_id,
+                error_codes::NOT_FOUND,
+                "capability not found",
+            )
+            .await?;
+            Ok(None)
+        }
+        Err(SuppliedCapRefusal::Check(e)) => {
+            map_capability_error_to_wire(conn, request_id, e).await?;
+            Ok(None)
+        }
+    }
+}
+
+pub(crate) fn parse_optional_rfc3339(
+    s: &str,
+) -> Result<Option<OffsetDateTime>, time::error::Parse> {
+    if s.is_empty() {
+        Ok(None)
+    } else {
+        OffsetDateTime::parse(s, &Rfc3339).map(Some)
+    }
+}
+
+/// Parse the `owning_task` field: empty = session-scoped (`None`), a
+/// UUID = task-bound, anything else = malformed.
+pub(crate) fn parse_optional_task(s: &str) -> Result<Option<TaskId>, ()> {
+    if s.is_empty() {
+        return Ok(None);
+    }
+    Uuid::parse_str(s).map(|u| Some(TaskId(u))).map_err(|_| ())
+}
+
+pub(crate) fn audit_entry_to_proto(entry: proxenos_audit::AuditEntry) -> proto::AuditEntry {
+    proto::AuditEntry {
+        id: entry.id.to_string(),
+        sequence: entry.sequence,
+        timestamp: entry
+            .timestamp
+            .format(&Rfc3339)
+            .expect("Rfc3339 formatter cannot fail on a valid OffsetDateTime"),
+        event_kind: entry.event_kind,
+        actor_user: entry.actor_user.map(|u| u.to_string()).unwrap_or_default(),
+        actor_session: entry
+            .actor_session
+            .map(|s| s.to_string())
+            .unwrap_or_default(),
+        actor_task: entry.actor_task.map(|t| t.to_string()).unwrap_or_default(),
+        actor_sandbox: entry
+            .actor_sandbox
+            .map(|s| s.to_string())
+            .unwrap_or_default(),
+        payload: entry.payload,
+    }
+}
