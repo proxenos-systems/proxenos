@@ -16,7 +16,7 @@ they need to:
 
 | Path | Purpose |
 |---|---|
-| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS donor stage; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
+| `assets/base-image/Containerfile` | OCI build recipe. Pinned base digest; Node LTS + Bun donor stages; cleanup; entrypoint COPY; `mkdir /run/proxenos`. |
 | `assets/base-image/build.sh` | The build pipeline `proxenos-sandbox`'s `build.rs` invokes. Stages the entrypoint, runs `podman build`, exports the rootfs, re-tars deterministically, zstd-compresses. |
 | `crates/proxenos-agent-entrypoint/` | The Rust binary that lives at `/usr/local/bin/proxenos-agent-entrypoint` inside the rootfs. Statically linked against musl. |
 | `crates/proxenos-sandbox/build.rs` | Cargo build hook. On Linux: invokes `build.sh`, drops the artifact in `OUT_DIR`. On non-Linux: writes an empty placeholder. |
@@ -28,8 +28,10 @@ The base image is a stripped Debian-slim: glibc, dpkg, apt, bash,
 coreutils, ca-certificates, plus Node.js LTS (with npm/npx/corepack;
 `COPY --from` a digest-pinned `node:24-trixie-slim` donor stage —
 v1.0/phase-4 design-notes decision 4, every first-class harness is
-Node; the layering refinement is `docs/future/0015`) and the
-entrypoint binary. The
+Node; the layering refinement is `docs/future/0015`), Bun (the `bun`
+binary `COPY --from` a digest-pinned `oven/bun:1-debian` donor — the
+in-repo offload CLI prefers it over Node, and it links only glibc so no
+extra packages are needed), and the entrypoint binary. The
 cleanup pass removes documentation, man pages, info pages, all
 locales except `en`/`en@boldquot`/`en@quot`/`en_US`/`en_US.UTF-8`,
 and apt's package-list / archive caches.
@@ -66,14 +68,18 @@ Current pins (in `assets/base-image/Containerfile`):
 ```
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
 FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
 ```
 
 Debian digest captured 2026-05-07 via `skopeo inspect
 docker://debian:trixie-slim`. Node donor digest (multi-arch index;
 Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
-imagetools inspect node:24-trixie-slim`; the same digest is pinned in
-`assets/macos-guest/Containerfile` — bump the two Node pins in
-lockstep.
+imagetools inspect node:24-trixie-slim`. Bun donor digest (multi-arch
+index; Bun 1.3.14, the stable Zig `1` line — do not bump across the
+Zig->Rust rewrite boundary) captured 2026-06-17 via `docker buildx
+imagetools inspect oven/bun:1-debian`. The same Node and Bun digests are
+pinned in `assets/macos-guest/Containerfile` — bump each pin in lockstep
+across both files.
 
 To bump:
 
@@ -180,6 +186,14 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# Bun-bearing rebuild — PENDING (the Containerfile gained the
+# oven/bun:1-debian donor + `COPY --from=bun /usr/local/bin/bun` this
+# session). The new SHA is NOT captured yet: the Linux rootfs rebuild +
+# sha256sum is an x86_64 devbox task (build.rs writes a placeholder on
+# macOS), and the macOS AVF guest rebuild + its SHA is a this-Mac task.
+# Capture both at the rebuild, add the Linux baseline below, and bump the
+# macOS guest hash.
+#
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
 # deferred here). Input delta over the inference-pump baseline: the
