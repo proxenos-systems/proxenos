@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Dustin Douglas
+#
+# Emit labeled context for local commit/PR drafting so the few-shot style
+# examples (recent commits) are not conflated with the change being described.
+#   tools/offload/git-context           # staged diff   (draft-commit)
+#   tools/offload/git-context <base>    # HEAD vs <base> (draft-pr)
+set -eu
+base="${1:-}"
+cat <<'HDR'
+### STYLE EXAMPLES — recent commits, shown ONLY so you match this repo's prefix
+### style, voice, and body shape. They are PREVIOUS, UNRELATED commits: never
+### restate, reuse, or inherit their subject, scope, or content. The change to
+### describe is in "THE CHANGE TO DESCRIBE" below.
+
+HDR
+git log -n 6 --no-merges --format='--- past commit (style only) ---%n%s%n%n%b'
+printf '\n\n### THE CHANGE TO DESCRIBE — write the message for ONLY this diff:\n\n'
+if [ -n "$base" ]; then
+  git --no-pager diff "$base"...HEAD
+else
+  git --no-pager diff --staged
+fi

@@ -1,0 +1,17 @@
+# Arena model set — the models `offload arena` compares when you don't pass --models.
+# One model id (or Proxenos alias) per line; '#' comments and blank lines are ignored.
+# Edit freely as new models land — the CLI, the skills, and /draft-arena all read this.
+# Override per-run with `--models a,b,c` or `OFFLOAD_ARENA_MODELS=a,b,c`.
+# The Claude reference is added separately (--reference); see the README.
+#
+# Use exact oMLX ids (run `offload models` to list) or your own local/* aliases.
+# A bigger set is fine for exploring; trim to a fast few once you've calibrated.
+
+Qwen3-30B-A3B-Instruct-2507-8bit     # 30B MoE / 3B active — fast, strong all-rounder
+Qwen3.6-35B-A3B-OptiQ-4bit           # 35B MoE — fast; needs thinking OFF in oMLX (else dumps CoT)
+Qwen3.5-9B-OptiQ-4bit                # small Qwen; needs thinking OFF in oMLX
+Llama-3.3-70B-Instruct-4bit          # faithful, steady voice
+gpt-oss-120b-MXFP4-Q8                # reasoning — needs --max-tokens >= ~1500 (default 2048 is fine)
+gpt-oss-20b-MXFP4-Q8                 # smaller reasoning sibling
+phi-4-4bit                           # 14B non-thinking; weaker instruction-following
+Qwen3-Coder-Next-8bit                # 80B/3B coder, 89 GB — surprisingly strong at commit drafting

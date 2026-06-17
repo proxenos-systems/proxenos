@@ -535,6 +535,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - **Show the commit message for review before running `git commit`.**
   Commit bodies are deliberately verbose: what changed, what tests
   cover it, what deps were added, and any noted deviations.
+- **Draft commit messages on a local model by default** (dogfooding):
+  `/draft-commit` (→ the `local/draft` alias) drafts from the staged diff;
+  review per the rule above before committing. Locally-drafted messages add a
+  `Draft-Provenance:` trailer naming the resolved model (the CLI prints it);
+  `Co-Authored-By` stays for the code. Needs proxd's host listener (else draft
+  directly). Tooling/summaries: `tools/offload/README.md`.
 - One commit per logical unit of work. The Phase 1 history is a good
   template; the only multi-commit milestone so far (1.3) was split
   because the hash-chain piece is uniquely load-bearing.
