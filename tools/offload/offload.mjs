@@ -25,7 +25,7 @@ const USAGE = `offload — delegate summaries/drafts to local models via Proxeno
 USAGE
   offload models
   offload run     --task <name> --model <alias|id> [--input FILE|-] [--text STR] [opts]
-  offload bakeoff --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [opts]
+  offload bakeoff --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [--judge] [opts]
 
 COMMANDS
   models    List the routable aliases + model ids the endpoint exposes (GET /v1/models).
@@ -47,8 +47,10 @@ OPTIONS
   --text STR             Inline user message (instead of --input).
   --reference MODE       bakeoff reference: 'claude-cli' (default, your subscription via
                          claude -p), a Proxenos alias/id, or 'none'.
-  --reference-model M    Model for the claude-cli reference (e.g. sonnet). Default: your
-                         configured Claude Code model.
+  --reference-model M    Model for the claude-cli / judge calls (e.g. sonnet). Default:
+                         your configured Claude Code model.
+  --judge                After the run, have the frontier model (claude -p) rate + rank
+                         the candidates on faithfulness, completeness, and format.
   --max-tokens N         Output cap (default 2048).
   --temperature F        Sampling temperature (optional).
   --stream               Stream tokens as they arrive (run only).
@@ -72,6 +74,7 @@ const options = {
   temperature: { type: 'string' },
   reference: { type: 'string' },
   'reference-model': { type: 'string' },
+  judge: { type: 'boolean' },
   stream: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
@@ -276,7 +279,7 @@ function styleLintCommit(text) {
   ];
 }
 
-function renderBakeoff({ task, lintCommit, results, reference }) {
+function renderBakeoff({ task, lintCommit, results, reference, judge }) {
   const out = [`# Bake-off: ${task}`, ''];
   for (const r of [...results, ...(reference ? [reference] : [])]) {
     const stats = [
@@ -294,6 +297,7 @@ function renderBakeoff({ task, lintCommit, results, reference }) {
     }
     out.push('');
   }
+  if (judge) out.push('---', '', '## ⚖️  Frontier rating (claude)', '', judge.text, '');
   return out.join('\n');
 }
 
@@ -339,6 +343,12 @@ async function cmdRun(opts) {
   process.stderr.write(`[${opts.model} · ${latencyMs} ms${u}]\n`);
 }
 
+const JUDGE_SYSTEM = `You are a terse, decisive code reviewer. Several local models each drafted a message for the SAME change; the diff is provided. Rate each candidate.
+
+Score each 1-10 on: faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format (e.g. for commits: conventional-commit subject <=72 chars and imperative, blank line, structured body).
+
+Output ONLY a compact markdown table ranked best-first: | rank | model | score /10 | one-line rationale |. Then a final line: "Winner: <model> — <why, one clause>." No preamble, no per-criterion breakdown.`;
+
 async function cmdBakeoff(opts) {
   const endpoint = resolveEndpoint(opts);
   if (!opts.task) throw new OffloadError('bakeoff: --task <name> is required');
@@ -375,7 +385,22 @@ async function cmdBakeoff(opts) {
     }
   }
 
-  console.log(renderBakeoff({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, reference }));
+  // LLM-as-judge: have the frontier model rate + rank the local candidates.
+  let judge = null;
+  if (opts.judge) {
+    const ranked = results.filter((r) => !r.error);
+    if (ranked.length) {
+      process.stderr.write('  ⚖️  frontier rating…\n');
+      const candidates = ranked.map((r) => `### ${r.label}\n${r.text}`).join('\n\n');
+      judge = await callClaudeCli({
+        system: JUDGE_SYSTEM,
+        user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
+        model: opts['reference-model'],
+      });
+    }
+  }
+
+  console.log(renderBakeoff({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, reference, judge }));
 }
 
 async function main() {

@@ -102,7 +102,9 @@ a Claude reference, side-by-side, so you can calibrate how close local is to Cla
 claude-cli`, the default) — not the metered API. Other modes: `--reference <proxenos-alias>`
 (routes the reference through Proxenos; the sandbox-compatible path) or `--reference none`.
 Commit drafts get a deterministic **style-lint** (conventional prefix, subject length,
-body, trailer) as an objective layer under the human read.
+body, trailer) as an objective layer under the human read. Add **`--judge`** (on by
+default in `/draft-bakeoff`) to have the frontier model itself rate and rank the
+candidates via `claude -p` — an LLM-as-judge verdict on top of the deterministic lint.
 
 The models compared come from **`tools/offload/bakeoff.models`** (one id/alias per line —
 edit it as new models land); override per-run with `--models a,b,c` or
