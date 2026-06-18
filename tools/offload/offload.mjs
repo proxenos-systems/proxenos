@@ -399,7 +399,7 @@ function criticSystem(task) {
           : 'whatever shape the task calls for';
   return `You are a terse, decisive reviewer. Several candidates each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
 
-Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}.
+Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only (the prefix, the subject's length and mood, and the body shape above); do NOT deduct for cosmetic typography — double spaces, line-wrap width, minor capitalization, or punctuation style — which is trivial or already normalized at the output boundary.
 
 Output ONLY a compact markdown table ranked best-first: | rank | model | score /10 | one-line rationale |. Then a final line: "Winner: <model> — <why, one clause>." No preamble, no per-criterion breakdown.`;
 }
