@@ -344,7 +344,7 @@ function renderArena({ task, lintCommit, results, references, critic }) {
     }
     out.push('');
   }
-  if (critic) out.push('---', '', '## ⚖️  Critic (claude)', '', critic.text, '');
+  if (critic) out.push('---', '', `## ⚖️  Critic (claude${critic.criticModel ? ` · ${critic.criticModel}` : ''})`, '', critic.text, '');
   return out.join('\n');
 }
 
@@ -476,13 +476,16 @@ async function cmdArena(opts) {
   if (opts.critic) {
     const ranked = [...results, ...references].filter((r) => !r.error);
     if (ranked.length) {
-      process.stderr.write('  ⚖️  frontier critic…\n');
+      process.stderr.write(`  ⚖️  frontier critic (${opts['critic-model'] || 'claude default'})…\n`);
       const candidates = ranked.map((r) => `### ${r.label}\n${r.text}`).join('\n\n');
-      critic = await callClaudeCli({
-        system: criticSystem(opts.task),
-        user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
-        model: opts['critic-model'],
-      });
+      critic = {
+        ...(await callClaudeCli({
+          system: criticSystem(opts.task),
+          user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
+          model: opts['critic-model'],
+        })),
+        criticModel: opts['critic-model'],
+      };
     }
   }
 
