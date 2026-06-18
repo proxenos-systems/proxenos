@@ -155,6 +155,21 @@ function stripThinking(s) {
   return s.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '').replace(/^\s+/, '');
 }
 
+// Map lookalike / invisible Unicode to ASCII. Polished-prose models (notably the gpt-oss
+// family) emit non-breaking hyphens, smart quotes, and non-breaking spaces from a strong
+// learned habit that an ASCII instruction only partly suppresses — so we sanitize at the
+// boundary rather than trusting the prompt: a committed draft must not carry a U+2011 that
+// silently breaks search, copy-paste, or `grep`. Legitimate em/en dashes and ellipses are
+// kept (valid in this repo's commit voice); only the deceptive glyphs are normalized.
+function normalizePunct(s) {
+  return s
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'") // curly single quotes -> '
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"') // curly double quotes -> "
+    .replace(/[\u2010\u2011\u2012]/g, '-') // hyphen / non-breaking hyphen / figure dash -> -
+    .replace(/[\u00A0\u2007\u2009\u202F]/g, ' ') // nbsp / figure / thin / narrow nbsp -> space
+    .replace(/[\u200B\u200C\u200D\u2060\uFEFF\u00AD]/g, ''); // zero-width / soft hyphen -> drop
+}
+
 // Heuristic: detect plain-text chain-of-thought that leaked into the answer (a thinking
 // model with thinking still ON in the backend). `<think>` tags are stripped above; this
 // catches the untagged prose form so a thinking-on regression is loud, not silent.
@@ -165,9 +180,9 @@ function looksLikeReasoning(s) {
 
 function extractText(data) {
   if (Array.isArray(data?.content)) {
-    return stripThinking(data.content.filter((b) => b.type === 'text').map((b) => b.text).join(''));
+    return normalizePunct(stripThinking(data.content.filter((b) => b.type === 'text').map((b) => b.text).join('')));
   }
-  if (data?.choices?.[0]?.message?.content) return stripThinking(data.choices[0].message.content);
+  if (data?.choices?.[0]?.message?.content) return normalizePunct(stripThinking(data.choices[0].message.content));
   return JSON.stringify(data);
 }
 
@@ -207,7 +222,7 @@ async function consumeSSE(res, onDelta) {
       }
     }
   }
-  return { text: stripThinking(text), usage, model };
+  return { text: normalizePunct(stripThinking(text)), usage, model };
 }
 
 async function callModel({ endpoint, model, system, user, maxTokens, temperature, stream, onDelta }) {
@@ -273,7 +288,7 @@ function callClaudeCli({ system, user, model }) {
     );
     child.on('close', (code) =>
       code === 0
-        ? resolve({ text: out.trim(), latencyMs: Math.round(performance.now() - t0) })
+        ? resolve({ text: normalizePunct(out.trim()), latencyMs: Math.round(performance.now() - t0) })
         : resolve({ text: `(claude reference exited ${code}: ${truncate(err.trim(), 300)})`, latencyMs: Math.round(performance.now() - t0), error: true }),
     );
   });
