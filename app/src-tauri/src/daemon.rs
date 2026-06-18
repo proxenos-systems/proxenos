@@ -128,13 +128,22 @@ impl DaemonSession {
 }
 
 /// Resolve the daemon socket: explicit state dir if given, else the
-/// canonical per-OS default, then the `socket-path` discovery file —
-/// byte-for-byte the test-client's convention.
+/// `PROXENOS_STATE_DIR` env var, else the canonical per-OS default, then
+/// the `socket-path` discovery file — byte-for-byte the test-client's
+/// convention.
 fn resolve_socket_path(state_dir: Option<String>) -> Result<PathBuf, AppError> {
     let state_dir = match state_dir {
         Some(p) => PathBuf::from(p),
-        None => proxenos_store::default_state_dir()
-            .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?,
+        // No explicit (Settings) override: fall back to PROXENOS_STATE_DIR
+        // before the per-OS default. Lets a launcher (e.g. the tools/selfhost
+        // dev daemon) point the app at a non-default state dir with no manual
+        // Settings entry; the Settings override still takes precedence, and an
+        // unset env var leaves the shipped app's behaviour unchanged.
+        None => match std::env::var_os("PROXENOS_STATE_DIR") {
+            Some(p) => PathBuf::from(p),
+            None => proxenos_store::default_state_dir()
+                .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?,
+        },
     };
     let discovery = state_dir.join("socket-path");
     let raw = std::fs::read_to_string(&discovery).map_err(|e| {

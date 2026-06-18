@@ -1,0 +1,537 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Dustin Douglas
+#
+# selfhost — stand up and manage a persistent, self-hosted Proxenos daemon
+# for dogfooding during active development.
+#
+# This daemon powers the in-repo offload tooling (/draft-commit, /draft-arena,
+# /local-summarize), which POST to proxd's HTTP endpoint at
+# http://127.0.0.1:8645 (PROXENOS_ENDPOINT), routed to a local oMLX at :8000.
+#
+# It is a FULLY SEPARATE artifact from the dev/test build tree: its binary
+# lives in ~/.proxenos/selfhost/bin (a signed COPY, never target/), and its state
+# lives in ~/.proxenos/selfhost/state. So `cargo build`, `cargo clean`, and the
+# AVF/sandbox live-test harness (which `codesign --force`s target/debug/proxd on
+# every run) never touch the running daemon.
+#
+# Lifecycle: a stamped, signed `proxd-<gitsha>` per build; two symlinks —
+# `current` (what the LaunchAgent runs) and `lkg` (last promoted-good). update
+# swaps `current` to a new build; rollback swaps it back to `lkg`; promote
+# marks the running build good.
+#
+# macOS-only by design (the dev machine). Do NOT run alongside the phase-8
+# installed app's bundled proxd login-item — they collide on :8645, the IPC
+# socket, and the keychain. For active dev, this is the alternative to that.
+#
+# Usage: tools/selfhost/selfhost <command> [args]
+#   install            first-time setup: dirs, config, signed binary, LaunchAgent,
+#                      oMLX backend registration
+#   update             build current tree -> sign -> smoke -> swap current ->
+#                      restart -> verify (auto-rollback on failure). Prints old->new.
+#   rollback           point current back to lkg -> restart. Instant recovery.
+#   promote            mark the running build as lkg (after you confirm it's good)
+#   status             current/lkg sha, daemon up?, :8645 + :8000 reachable, app, aliases
+#   app                build + launch the Tauri control-plane app wired to this daemon
+#   app-stop           stop the control-plane app
+#   start | stop       load / unload the daemon LaunchAgent
+#   logs [-f]          tail the daemon's stderr log (-f to follow)
+#   uninstall [--purge]  remove the LaunchAgent (--purge also deletes ~/.proxenos/selfhost)
+#
+# Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
+#   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+
+set -euo pipefail
+
+# --- Paths ------------------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+
+# Namespaced under ~/.proxenos/selfhost so we never collide with sibling files
+# there (e.g. the phase-8 updater keys at ~/.proxenos/updater.key).
+SELFHOST_HOME="${SELFHOST_HOME:-$HOME/.proxenos/selfhost}"
+BIN_DIR="$SELFHOST_HOME/bin"
+STATE_DIR="$SELFHOST_HOME/state"
+LOG_DIR="$SELFHOST_HOME/logs"
+CURRENT="$BIN_DIR/current"
+LKG="$BIN_DIR/lkg"
+
+LABEL="systems.proxenos.dogfood"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+SERVICE="$DOMAIN/$LABEL"
+
+# --- Config (overridable) ---------------------------------------------------
+HTTP_LISTEN="${SELFHOST_HTTP_LISTEN:-127.0.0.1:8645}"
+OMLX_ENDPOINT="${SELFHOST_OMLX_ENDPOINT:-http://127.0.0.1:8000/v1}"
+OMLX_BASE="${OMLX_ENDPOINT%/v1}"
+SMOKE_PORT="${SELFHOST_SMOKE_PORT:-8646}"
+PROFILE="${SELFHOST_PROFILE:-release}"
+KEEP="${SELFHOST_KEEP:-5}"
+# Default to STABLE signing (the whole point — keychain recognizes proxd across
+# updates, one "Always Allow" becomes permanent). Override PROXD_SIGN_ID to
+# change identity, or set it to '-' for ad-hoc.
+export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Dustin Douglas (9ZFZ9363G2)}"
+
+BUILT="$REPO_ROOT/target/$PROFILE/proxd"
+TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
+
+# The control-plane app (Tauri). Built as a proper macOS .app bundle via
+# `tauri build` (NOT a bare binary): the bundle carries the Info.plist + the
+# symbolon icon, so the dock/app-switcher show the brand mark instead of a
+# generic executable icon, and the prod build embeds the frontend so it runs
+# with no vite dev server. The bundle is copied out of target/ (churn-safe) and
+# its inner executable is launched env-wired at the selfhost state dir so it
+# connects to THIS daemon. On-demand GUI (not a KeepAlive daemon), pid-tracked.
+APP_BUNDLE_SRC="$REPO_ROOT/target/release/bundle/macos/Proxenos.app"
+APP_BUNDLE="$BIN_DIR/Proxenos.app"
+APP_PID_FILE="$BIN_DIR/app.pid"
+APP_SHA_FILE="$BIN_DIR/app.sha"
+
+# --- Output helpers ---------------------------------------------------------
+info() { printf '\033[0;36m[selfhost]\033[0m %s\n' "$*"; }
+ok()   { printf '\033[0;32m[selfhost]\033[0m %s\n' "$*"; }
+warn() { printf '\033[0;33m[selfhost] WARNING:\033[0m %s\n' "$*" >&2; }
+die()  { printf '\033[0;31m[selfhost] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+require_macos() {
+    [ "$(uname -s)" = "Darwin" ] || die "selfhost is macOS-only (got $(uname -s))"
+}
+
+# --- Git stamp --------------------------------------------------------------
+git_stamp() {
+    local sha dirty=""
+    sha="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null)" || die "not a git repo"
+    [ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ] && dirty="-dirty"
+    printf '%s%s' "$sha" "$dirty"
+}
+
+# --- HTTP helpers -----------------------------------------------------------
+# `curl` emits `000` via -w on connection failure and exits nonzero; `|| true`
+# swallows that under `set -e` so callers always get a code string, never an abort.
+http_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$1" 2>/dev/null || true; }
+
+# `timeout` is in seconds; the loop polls 5x/s (sleep 0.2), hence the `timeout * 5`.
+wait_http_200() {
+    local url="$1" timeout="${2:-10}" _
+    for _ in $(seq 1 $((timeout * 5))); do
+        [ "$(http_code "$url")" = "200" ] && return 0
+        sleep 0.2
+    done
+    return 1
+}
+
+# --- launchctl helpers ------------------------------------------------------
+agent_loaded() { launchctl print "$SERVICE" >/dev/null 2>&1; }
+
+bootstrap_agent() {
+    write_plist
+    launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
+    launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed"
+}
+
+# kickstart only restarts an already-bootstrapped agent, so fall back to a full
+# bootstrap when it isn't loaded yet (e.g. the first run after install).
+restart_agent() {
+    if agent_loaded; then
+        launchctl kickstart -k "$SERVICE" || die "launchctl kickstart failed"
+    else
+        bootstrap_agent
+    fi
+}
+
+# --- Scaffold ---------------------------------------------------------------
+ensure_dirs() { mkdir -p "$BIN_DIR" "$STATE_DIR" "$LOG_DIR"; }
+
+ensure_config() {
+    local cfg="$STATE_DIR/config.toml"
+    [ -f "$cfg" ] && return 0
+    cat >"$cfg" <<TOML
+# Proxenos self-hosted dogfood daemon launch defaults (tools/selfhost).
+# Precedence is flag > env > this file > default; edit freely.
+http_listen = "$HTTP_LISTEN"
+route_policy = "prefer_local"
+TOML
+    info "wrote $cfg"
+}
+
+write_plist() {
+    mkdir -p "$(dirname "$PLIST")"
+    cat >"$PLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$CURRENT</string>
+        <string>--state-dir</string>
+        <string>$STATE_DIR</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>StandardOutPath</key>
+    <string>$LOG_DIR/proxd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>$LOG_DIR/proxd.err.log</string>
+</dict>
+</plist>
+PLIST
+}
+
+# --- Build / sign / smoke ---------------------------------------------------
+build() {
+    info "building proxd + proxenos-test-client ($PROFILE, empty-image hatch)..."
+    local empty profile_flag=""
+    empty="$(mktemp -t selfhost-empty-img)"
+    [ "$PROFILE" = "release" ] && profile_flag="--release"
+    (
+        cd "$REPO_ROOT"
+        PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$empty" \
+        PROXENOS_PREBUILT_BASE_IMAGE="$empty" \
+            cargo build $profile_flag -p proxenos-daemon -p proxenos-test-client
+    ) || { rm -f "$empty"; die "cargo build failed"; }
+    rm -f "$empty"
+    [ -x "$BUILT" ] || die "expected binary not found at $BUILT"
+}
+
+# One immutable signed artifact per build, named by sha and kept outside target/
+# so cargo and the test harness never churn it. Echoes the stamped path.
+stamp_and_sign() {
+    local stamp stamped
+    stamp="$(git_stamp)"
+    stamped="$BIN_DIR/proxd-$stamp"
+    cp "$BUILT" "$stamped"
+    "$REPO_ROOT/scripts/codesign-proxd-macos.sh" "$stamped" >/dev/null \
+        || die "codesign failed for $stamped"
+    printf '%s' "$stamped"
+}
+
+# Boot a candidate binary in full isolation (throwaway port + temp state +
+# memory backend) and confirm GET /v1/models == 200. No collision with the
+# running daemon, no keychain touch, no inference cost.
+smoke() {
+    local bin="$1" tmp pid rc=1
+    tmp="$(mktemp -d)"
+    info "smoke-testing $(basename "$bin") on 127.0.0.1:$SMOKE_PORT (isolated)..."
+    "$bin" --backend memory --state-dir "$tmp" \
+        --http-listen "127.0.0.1:$SMOKE_PORT" --log-level warn \
+        >"$tmp/smoke.log" 2>&1 &
+    pid=$!
+    if wait_http_200 "http://127.0.0.1:$SMOKE_PORT/v1/models" 8; then rc=0; fi
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+    if [ "$rc" -ne 0 ]; then
+        warn "smoke failed; candidate daemon log:"
+        sed 's/^/    /' "$tmp/smoke.log" >&2 || true
+    fi
+    rm -rf "$tmp"
+    return "$rc"
+}
+
+# --- Backend registration (idempotent) --------------------------------------
+register_backend() {
+    [ -x "$TEST_CLIENT" ] || { warn "test-client not built; skipping backend registration"; return 0; }
+    if "$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null | grep -qi "mlx"; then
+        info "oMLX backend already registered"
+        return 0
+    fi
+    info "registering local oMLX backend ($OMLX_ENDPOINT)..."
+    "$TEST_CLIENT" --state-dir "$STATE_DIR" backend register \
+        --kind mlx --paging-policy demand-paged --endpoint "$OMLX_ENDPOINT" \
+        --concurrency-budget 4 --concurrency-profile concurrent-ok \
+        || warn "backend register failed — register it by hand (see tools/offload/README.md)"
+}
+
+# --- Control-plane app (Tauri) ----------------------------------------------
+app_pid() { cat "$APP_PID_FILE" 2>/dev/null || true; }
+
+app_running() {
+    local p
+    p="$(app_pid)"
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null
+}
+
+app_stop_quiet() {
+    local p
+    p="$(app_pid)"
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && kill "$p" 2>/dev/null || true
+    rm -f "$APP_PID_FILE"
+}
+
+# Build the .app bundle via `tauri build`. PROD mode embeds the frontend
+# (`app/dist`) into the binary — a bare `cargo build` (any profile) instead bakes
+# in the vite dev-server URL, yielding a blank window. The .app bundle (vs a bare
+# binary) is what gives the dock its Info.plist + symbolon icon. `tauri build`
+# runs `beforeBuildCommand` (vite build) itself; `--bundles app` builds the .app
+# only (no .dmg).
+build_app() {
+    command -v bun >/dev/null 2>&1 || die "bun not found on PATH (needed to build the app)"
+    info "building control-plane app (tauri build: vite build + prod release + .app bundle)..."
+    (
+        cd "$REPO_ROOT/app"
+        [ -d node_modules ] || bun install
+        bunx tauri build --bundles app
+    ) || die "app build failed"
+    [ -d "$APP_BUNDLE_SRC" ] || die "app bundle not found at $APP_BUNDLE_SRC"
+}
+
+# Build + (re)launch the app, env-wired at the selfhost state dir so it connects
+# to THIS daemon. Replaces any running instance (so it doubles as "resync the
+# UI"). The .app bundle is copied out of target/ (churn-safe) and we exec its
+# inner binary directly so PROXENOS_STATE_DIR reaches it (which `open` can't
+# pass) while macOS still sources the dock icon from the enclosing bundle.
+launch_app() {
+    build_app
+    rm -rf "$APP_BUNDLE"
+    cp -R "$APP_BUNDLE_SRC" "$APP_BUNDLE"
+    git_stamp >"$APP_SHA_FILE"
+    local inner
+    inner="$(find "$APP_BUNDLE/Contents/MacOS" -maxdepth 1 -type f | head -1)"
+    [ -n "$inner" ] || die "no executable in $APP_BUNDLE/Contents/MacOS"
+    app_stop_quiet
+    PROXENOS_STATE_DIR="$STATE_DIR" "$inner" >"$LOG_DIR/app.out.log" 2>&1 &
+    echo "$!" >"$APP_PID_FILE"
+    ok "launched app (pid $!, build $(cat "$APP_SHA_FILE")) -> $STATE_DIR"
+}
+
+# --- Symlink / sha helpers --------------------------------------------------
+link_sha() {
+    local t
+    t="$(readlink "$1" 2>/dev/null || true)"
+    if [ -n "$t" ]; then basename "$t" | sed 's/^proxd-//'; else printf '(none)'; fi
+}
+
+prune() {
+    local keep_current keep_lkg f
+    keep_current="$(readlink "$CURRENT" 2>/dev/null || true)"
+    keep_lkg="$(readlink "$LKG" 2>/dev/null || true)"
+    # ls -t for mtime ordering (BSD find has no portable -printf); stamped names
+    # are alphanumeric+dash, so word-splitting is safe here.
+    # shellcheck disable=SC2012
+    ls -t "$BIN_DIR"/proxd-* 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r f; do
+        [ "$f" = "$keep_current" ] && continue
+        [ "$f" = "$keep_lkg" ] && continue
+        rm -f "$f"
+        info "pruned $(basename "$f")"
+    done
+}
+
+# --- Commands ---------------------------------------------------------------
+cmd_install() {
+    require_macos
+    info "installing self-hosted Proxenos daemon under $SELFHOST_HOME"
+    ensure_dirs
+    ensure_config
+    build
+    local stamped
+    stamped="$(stamp_and_sign)"
+    smoke "$stamped" || die "install aborted: fresh build failed smoke test"
+    ln -sfn "$stamped" "$CURRENT"
+    ln -sfn "$stamped" "$LKG"
+    info "current = lkg = $(link_sha "$CURRENT")"
+    bootstrap_agent
+    info "waiting for daemon on $HTTP_LISTEN (if macOS shows a keychain prompt, click 'Always Allow') ..."
+    wait_http_200 "http://$HTTP_LISTEN/healthz" 30 \
+        || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log (a pending keychain prompt can block boot — approve it, then re-run 'selfhost install')"
+    register_backend
+    ok "installed and running."
+    echo
+    cmd_status
+}
+
+cmd_update() {
+    require_macos
+    # Fresh machine: first `update` == install.
+    if [ ! -e "$CURRENT" ]; then cmd_install; return; fi
+    ensure_dirs
+    ensure_config
+    local old new prev stamped
+    old="$(link_sha "$CURRENT")"
+    build
+    stamped="$(stamp_and_sign)"
+    smoke "$stamped" || die "update aborted: new build failed smoke test (current daemon untouched)"
+    prev="$(readlink "$CURRENT" 2>/dev/null || true)"
+    new="$(basename "$stamped" | sed 's/^proxd-//')"
+    ln -sfn "$stamped" "$CURRENT"
+    info "swapped current -> $new; restarting daemon..."
+    restart_agent
+    if ! wait_http_200 "http://$HTTP_LISTEN/healthz" 15; then
+        warn "new build failed health check; auto-rolling back to $(basename "${prev:-?}" | sed 's/^proxd-//')"
+        tail -n 20 "$LOG_DIR/proxd.err.log" 2>/dev/null | sed 's/^/    /' >&2 || true
+        if [ -n "$prev" ]; then ln -sfn "$prev" "$CURRENT"; restart_agent; fi
+        die "update failed and was rolled back."
+    fi
+    prune
+    ok "updated $old -> $new"
+    # Keep the UI in-sync: if the control app is up, rebuild + relaunch it so
+    # it matches the new proxd. If it's not running, skip (keeps update fast).
+    if app_running; then
+        info "control app is running; rebuilding it to stay in-sync with proxd..."
+        launch_app
+    fi
+    [ "$(link_sha "$CURRENT")" != "$(link_sha "$LKG")" ] \
+        && warn "running an UNPROMOTED build ($new); 'selfhost promote' once you trust it, or 'selfhost rollback'."
+    echo
+    cmd_status
+}
+
+cmd_rollback() {
+    require_macos
+    [ -e "$LKG" ] || die "no last-known-good set (nothing to roll back to)"
+    local target
+    target="$(readlink "$LKG")"
+    ln -sfn "$target" "$CURRENT"
+    info "rolling current back to lkg ($(link_sha "$LKG")); restarting..."
+    restart_agent
+    wait_http_200 "http://$HTTP_LISTEN/healthz" 15 || warn "daemon not healthy after rollback; check logs"
+    ok "rolled back to $(link_sha "$CURRENT")"
+    echo
+    cmd_status
+}
+
+cmd_promote() {
+    [ -e "$CURRENT" ] || die "nothing installed to promote"
+    local target
+    target="$(readlink "$CURRENT")"
+    ln -sfn "$target" "$LKG"
+    ok "promoted $(link_sha "$LKG") to last-known-good"
+}
+
+cmd_app() {
+    require_macos
+    [ -e "$CURRENT" ] || die "daemon not installed; run: selfhost install"
+    launch_app
+    info "the app auto-connects to this daemon via PROXENOS_STATE_DIR=$STATE_DIR."
+    info "logs: $LOG_DIR/app.out.log   stop: selfhost app-stop"
+}
+
+cmd_app_stop() {
+    if app_running; then
+        app_stop_quiet
+        ok "stopped app"
+    else
+        info "app is not running"
+    fi
+}
+
+cmd_status() {
+    local cur lkg dcode dstate ocode astate
+    cur="$(link_sha "$CURRENT")"
+    lkg="$(link_sha "$LKG")"
+    if agent_loaded; then dstate="loaded"; else dstate="not loaded"; fi
+    dcode="$(http_code "http://$HTTP_LISTEN/healthz")"
+    ocode="$(http_code "$OMLX_BASE/v1/models")"
+    if app_running; then
+        astate="running (pid $(app_pid), build $(cat "$APP_SHA_FILE" 2>/dev/null || echo '?'))"
+    else
+        astate="stopped"
+    fi
+
+    echo   "Proxenos self-hosted daemon ($SELFHOST_HOME)"
+    printf '  current build : %s\n' "$cur"
+    printf '  lkg build     : %s\n' "$lkg"
+    printf '  LaunchAgent   : %s (%s)\n' "$dstate" "$LABEL"
+    printf '  endpoint      : http://%s  ->  %s\n' "$HTTP_LISTEN" \
+        "$([ "$dcode" = 200 ] && echo 'up (200)' || echo "DOWN ($dcode)")"
+    printf '  oMLX backend  : %s  ->  %s\n' "$OMLX_BASE" \
+        "$([ "$ocode" = 200 ] && echo 'up (200)' || echo "DOWN ($ocode)")"
+    printf '  control app   : %s\n' "$astate"
+
+    if [ "$dcode" = 200 ]; then
+        echo   "  routable models / aliases:"
+        curl -s --max-time 3 "http://$HTTP_LISTEN/v1/models" 2>/dev/null \
+            | grep -oE '"id":"[^"]+"' | sed 's/.*:"//;s/"$//;s/^/    - /' || true
+    fi
+
+    [ "$cur" != "$lkg" ] && warn "current ($cur) != lkg ($lkg) — running an unpromoted build."
+    [ "$ocode" != 200 ] && warn "oMLX is unreachable at $OMLX_BASE — start it (port 8000) for inference to route."
+    return 0
+}
+
+cmd_start() {
+    require_macos
+    [ -e "$CURRENT" ] || die "not installed yet; run: selfhost install"
+    if agent_loaded; then info "already running"; else bootstrap_agent; ok "started"; fi
+}
+
+cmd_stop() {
+    require_macos
+    launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 \
+        || launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
+    ok "stopped"
+}
+
+cmd_logs() {
+    local log="$LOG_DIR/proxd.err.log"
+    [ -f "$log" ] || die "no log yet at $log"
+    if [ "${1:-}" = "-f" ] || [ "${1:-}" = "--follow" ]; then
+        tail -f "$log"
+    else
+        tail -n 50 "$log"
+    fi
+}
+
+cmd_uninstall() {
+    require_macos
+    app_stop_quiet
+    launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
+    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
+    rm -f "$PLIST"
+    ok "removed LaunchAgent ($LABEL)"
+    if [ "${1:-}" = "--purge" ]; then
+        rm -rf "$SELFHOST_HOME"
+        ok "purged $SELFHOST_HOME"
+    else
+        info "left $SELFHOST_HOME in place (binaries + state); pass --purge to delete it."
+    fi
+}
+
+usage() {
+    cat <<'USAGE'
+selfhost — manage the persistent self-hosted Proxenos dogfood daemon.
+
+Usage: tools/selfhost/selfhost <command> [args]
+  install            first-time setup: dirs, config, signed binary, LaunchAgent,
+                     oMLX backend registration
+  update             build current tree -> sign -> smoke -> swap current ->
+                     restart -> verify (auto-rollback on failure). Prints old->new.
+  rollback           point current back to lkg -> restart. Instant recovery.
+  promote            mark the running build as lkg (after you confirm it's good)
+  status             current/lkg sha, daemon up?, :8645 + :8000 reachable, app, aliases
+  app                build + launch the Tauri control-plane app, wired to THIS
+                     daemon (auto-connects); re-run to resync it after changes
+  app-stop           stop the control-plane app
+  start | stop       load / unload the daemon LaunchAgent
+  logs [-f]          tail the daemon's stderr log (-f to follow)
+  uninstall [--purge]  remove the LaunchAgent + app (--purge also deletes ~/.proxenos/selfhost)
+
+Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
+  SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+USAGE
+}
+
+# --- Dispatch ---------------------------------------------------------------
+cmd="${1:-status}"
+[ $# -gt 0 ] && shift || true
+case "$cmd" in
+    install)   cmd_install "$@" ;;
+    update)    cmd_update "$@" ;;
+    rollback)  cmd_rollback "$@" ;;
+    promote)   cmd_promote "$@" ;;
+    status)    cmd_status "$@" ;;
+    app)       cmd_app "$@" ;;
+    app-stop)  cmd_app_stop "$@" ;;
+    start)     cmd_start "$@" ;;
+    stop)      cmd_stop "$@" ;;
+    logs)      cmd_logs "$@" ;;
+    uninstall) cmd_uninstall "$@" ;;
+    help|-h|--help) usage ;;
+    *) die "unknown command: $cmd (try: selfhost help)" ;;
+esac
