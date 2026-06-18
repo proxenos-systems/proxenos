@@ -416,6 +416,23 @@ async function cmdArena(opts) {
 
   process.stderr.write(`Arena '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
 
+  // Kick the claude-cli references off FIRST so they run concurrently: each is an
+  // independent `claude -p` subprocess (network-bound, no shared local resource), so they
+  // fan out among themselves AND overlap the local loop below — the reference phase hides
+  // under local compute instead of adding to it. A comma-list of `--reference-model`s
+  // calibrates against several Claude tiers in one run; an empty list keeps the single
+  // default-model reference. The local loop stays serial: the locals all contend for the
+  // one oMLX backend, and parallel model loads would thrash memory.
+  let referencesPromise = Promise.resolve([]);
+  if (refMode === 'claude-cli') {
+    const refModels = (opts['reference-model'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const slots = refModels.length ? refModels : [undefined];
+    slots.forEach((m) => process.stderr.write(`  → reference: claude (subscription${m ? ` · ${m}` : ''})\n`));
+    referencesPromise = Promise.all(
+      slots.map(async (m) => ({ label: `claude (subscription${m ? ` · ${m}` : ''})`, ...(await callClaudeCli({ system, user, model: m })) })),
+    );
+  }
+
   const results = [];
   for (const model of models) {
     process.stderr.write(`  → ${model}\n`);
@@ -426,24 +443,15 @@ async function cmdArena(opts) {
     }
   }
 
-  // The claude-cli reference accepts a comma-list of subscription models, so one arena
-  // run can calibrate the locals against several Claude tiers (e.g. opus,sonnet,haiku).
-  // An empty list keeps the single default-model reference.
-  const references = [];
-  if (refMode === 'claude-cli') {
-    const refModels = (opts['reference-model'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    const slots = refModels.length ? refModels : [undefined];
-    for (const m of slots) {
-      process.stderr.write(`  → reference: claude (subscription${m ? ` · ${m}` : ''})\n`);
-      const r = await callClaudeCli({ system, user, model: m });
-      references.push({ label: `claude (subscription${m ? ` · ${m}` : ''})`, ...r });
-    }
-  } else if (refMode !== 'none') {
+  // A `--reference <alias>` ref routes back through Proxenos and shares the oMLX backend,
+  // so it runs AFTER the local loop (sequential) to avoid contending with it.
+  let references = await referencesPromise;
+  if (refMode !== 'claude-cli' && refMode !== 'none') {
     process.stderr.write(`  → reference: ${refMode} (via Proxenos)\n`);
     try {
-      references.push({ label: `${refMode} (via Proxenos)`, ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) });
+      references = [{ label: `${refMode} (via Proxenos)`, ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) }];
     } catch (e) {
-      references.push({ label: refMode, text: `(error: ${e.message})`, error: true });
+      references = [{ label: refMode, text: `(error: ${e.message})`, error: true }];
     }
   }
 
