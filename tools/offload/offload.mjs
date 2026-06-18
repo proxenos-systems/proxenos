@@ -99,6 +99,14 @@ function resolveEndpoint(opts) {
   return (opts.endpoint || process.env.PROXENOS_ENDPOINT || DEFAULT_ENDPOINT).replace(/\/+$/, '');
 }
 
+// Output-budget defaults are per task: a commit/PR message is short and bounded, but a
+// summary scales with its input — a flat 2048 cap truncates digests of large docs, and
+// since the claude-cli references run effectively uncapped, a low local cap also skews the
+// arena. Summaries get generous headroom; an explicit --max-tokens always overrides.
+function defaultMaxTokens(task) {
+  return task === 'summarize' ? 8192 : 2048;
+}
+
 // The arena comparison set: --models flag → OFFLOAD_ARENA_MODELS env → the editable
 // `arena.models` file (one model id/alias per line; '#' comments and blanks ignored).
 // Edit the file as new models land — no need to touch the command or the CLI.
@@ -260,7 +268,10 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
   } else if (looksLikeReasoning(text)) {
     process.stderr.write(`⚠ ${data.model ?? model} output looks like leaked chain-of-thought — is thinking disabled for this model at the backend?\n`);
   }
-  return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0) };
+  // Surface truncation explicitly (Anthropic `stop_reason` / OpenAI `finish_reason`) — a
+  // capped summary silently loses content, which is otherwise only caught by the cut-off.
+  const truncated = data.stop_reason === 'max_tokens' || data.choices?.[0]?.finish_reason === 'length';
+  return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0), truncated };
 }
 
 // The arena "reference": a fresh Claude draft via the user's subscription (claude -p),
@@ -320,6 +331,7 @@ function renderArena({ task, lintCommit, results, references, critic }) {
     const stats = [
       r.latencyMs != null ? `${r.latencyMs} ms` : null,
       r.usage ? `in/out ${r.usage.input_tokens ?? '?'}/${r.usage.output_tokens ?? '?'}` : null,
+      r.truncated ? '⚠ truncated' : null,
     ]
       .filter(Boolean)
       .join(' · ');
@@ -360,7 +372,7 @@ async function cmdRun(opts) {
   const system = opts.task ? await loadTemplate(opts.task) : null;
   const user = await readInput(opts);
   if (!user.trim()) throw new OffloadError('run: empty input');
-  const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
+  const maxTokens = parseInt(opts['max-tokens'] ?? String(defaultMaxTokens(opts.task)), 10);
   const temperature = opts.temperature != null ? parseFloat(opts.temperature) : undefined;
 
   if (opts.stream) {
@@ -373,7 +385,8 @@ async function cmdRun(opts) {
     process.stderr.write(`[${opts.model}${resolved} · ${latencyMs} ms]\n`);
     return;
   }
-  const { text, usage, model, latencyMs } = await callModel({ endpoint, model: opts.model, system, user, maxTokens, temperature });
+  const { text, usage, model, latencyMs, truncated } = await callModel({ endpoint, model: opts.model, system, user, maxTokens, temperature });
+  if (truncated) process.stderr.write(`⚠ output truncated at the ${maxTokens}-token cap — raise --max-tokens for full output\n`);
   process.stdout.write(text.endsWith('\n') ? text : `${text}\n`);
   const u = usage ? ` · in/out ${usage.input_tokens ?? '?'}/${usage.output_tokens ?? '?'}` : '';
   const resolved = model && model !== opts.model ? ` → ${model}` : '';
@@ -411,7 +424,7 @@ async function cmdArena(opts) {
   const system = await loadTemplate(opts.task);
   const user = await readInput(opts);
   if (!user.trim()) throw new OffloadError('arena: empty input');
-  const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
+  const maxTokens = parseInt(opts['max-tokens'] ?? String(defaultMaxTokens(opts.task)), 10);
   const refMode = opts.reference ?? 'claude-cli';
 
   process.stderr.write(`Arena '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
