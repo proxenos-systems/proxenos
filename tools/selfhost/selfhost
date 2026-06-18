@@ -107,11 +107,11 @@ git_stamp() {
 }
 
 # --- HTTP helpers -----------------------------------------------------------
-# Echo the HTTP status code (or 000 if unreachable). curl prints 000 via -w on
-# connection failure; `|| true` swallows its nonzero exit under `set -e`.
+# `curl` emits `000` via -w on connection failure and exits nonzero; `|| true`
+# swallows that under `set -e` so callers always get a code string, never an abort.
 http_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$1" 2>/dev/null || true; }
 
-# Poll URL until it returns 200, up to ~timeout seconds. Returns 0 on success.
+# `timeout` is in seconds; the loop polls 5x/s (sleep 0.2), hence the `timeout * 5`.
 wait_http_200() {
     local url="$1" timeout="${2:-10}" _
     for _ in $(seq 1 $((timeout * 5))); do
@@ -130,7 +130,8 @@ bootstrap_agent() {
     launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed"
 }
 
-# Restart the running agent in place; bootstrap it if not yet loaded.
+# kickstart only restarts an already-bootstrapped agent, so fall back to a full
+# bootstrap when it isn't loaded yet (e.g. the first run after install).
 restart_agent() {
     if agent_loaded; then
         launchctl kickstart -k "$SERVICE" || die "launchctl kickstart failed"
@@ -200,7 +201,8 @@ build() {
     [ -x "$BUILT" ] || die "expected binary not found at $BUILT"
 }
 
-# Copy the freshly-built proxd to a stamped path and sign it. Echoes the path.
+# One immutable signed artifact per build, named by sha and kept outside target/
+# so cargo and the test harness never churn it. Echoes the stamped path.
 stamp_and_sign() {
     local stamp stamped
     stamp="$(git_stamp)"
