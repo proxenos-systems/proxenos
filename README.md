@@ -2,14 +2,16 @@
 
 In Ancient Greece, a *proxenos* (πρόξενος) was a citizen of one city who hosted and
 vouched for travelers from another — a trusted broker who belonged to neither side. The
-role was, in many cities, hereditary; per Mackil & Pyzyk (*JEH* 2024) it materially
-expanded inter-polis trade by lowering the cost of trust.
+role was, in many cities, hereditary; [Creanza's 2024 study in the *Journal of Economic
+History*](https://doi.org/10.1017/S0022050723000505) argues it materially expanded
+inter-polis trade by lowering the cost of trust.
 
-**Proxenos is that broker for AI coding agents** — a local daemon that holds your
-credentials, sandboxes every agent, and routes its inference across local and hosted
-models. The agent never touches a secret, never reaches the network unmediated, and
-never acts without a record. A proxenos is trusted by both parties and belongs to
-neither; the platform's first commitment is that the daemon is structurally that.
+**Proxenos is that broker for AI coding agents** — a local daemon that sandboxes every
+agent and stands between it and everything it reaches: your credentials, your models
+(local and hosted), the network. The agent gets no ambient access; it works only with
+what the daemon deliberately grants, mediates, and records. A proxenos is trusted by both
+parties and belongs to neither; the platform's first commitment is that the daemon is
+structurally that.
 
 ## What it is
 
@@ -17,13 +19,14 @@ Point a coding harness — Claude Code today; any OpenAI-compatible client by de
 Proxenos, and the daemon stands between it and everything it needs:
 
 - **It runs the harness inside an OS-enforced sandbox** (an OCI container on Linux via
-  `libcontainer`/youki, an Apple Virtualization Framework VM on macOS). The bind-mounted
-  daemon socket is the harness's only outbound surface — no ambient network, filesystem,
-  keychain, or environment access.
+  `libcontainer`/youki; an Apple Virtualization Framework VM on macOS — Apple Silicon
+  only). A single per-sandbox daemon channel — a bind-mounted Unix socket on Linux, a
+  vsock listener on macOS — is the harness's only outbound surface: no ambient network,
+  filesystem, keychain, or environment access.
 - **It brokers credentials.** API keys are enrolled into the OS keychain and attached
-  daemon-side at the moment of dispatch — they are never present in the guest. (A
-  subscription login is the documented exception: a config-directory mount pattern,
-  interactive-only.)
+  daemon-side at dispatch — never present in the guest. Provider *subscriptions* can't be
+  brokered that way (their terms restrict it), so the common alternative is to mount your
+  own credential into the sandbox — a deliberate, interactive choice, not ambient access.
 - **It exposes every backend through one OpenAI-compatible endpoint** and routes each
   request by policy across local pools (oMLX on Apple Silicon) and hosted providers
   (Anthropic, OpenRouter) — balancing capability, latency, and cost.
@@ -79,9 +82,10 @@ flowchart TB
 
 The harness is the only untrusted component, and it can reach the outside world *only*
 through `proxd` — inference over a per-sandbox channel, network only through the egress
-proxy. Secrets stay in the OS keychain and are attached to backend calls at dispatch,
-never inside the sandbox. Every consequential action is capability-checked and written to
-the audit log. The control-plane app is just another IPC client with no authority of its
+proxy. Brokered secrets stay in the OS keychain, attached to backend calls at dispatch and
+never inside the sandbox; provider subscriptions, which can't be brokered, are instead
+mounted into the guest as your own credential. Every consequential action is
+capability-checked and written to the audit log. The control-plane app is just another IPC client with no authority of its
 own.
 
 ## What makes it different
@@ -89,9 +93,14 @@ own.
 These are structural commitments — properties enforced by the architecture, not
 guidelines the code tries to honor.
 
-1. **The broker mediates everything; secrets never enter the sandbox.** Credential
-   custody is preventive, not detective — there is no scanning step to forget, because
-   the raw secret is resolved daemon-side and was never in the guest to leak.
+1. **Credentials are brokered, not ambient.** Enrolled API keys live in the OS keychain —
+   never baked into the sandbox image, OCI spec, or command line — and on the brokered
+   inference path the key is attached daemon-side at the backend boundary, never entering
+   the guest; custody is preventive, not a scan-for-leaks. The common other case is
+   provider *subscriptions*: their terms restrict token brokering, so the supported
+   pattern is mounting your own credential into the sandbox — a deliberate, interactive
+   choice, not ambient access. (A provider-sanctioned flow that brokered subscriptions out
+   of the guest too would be better; that needs the provider's blessing.)
 2. **Sandboxed by default.** Harnesses are untrusted code and run contained from the
    first launch (`libcontainer` on Linux, AVF VMs on macOS) — containment is the
    defense, not a hardening toggle.
@@ -109,14 +118,16 @@ guidelines the code tries to honor.
 6. **Local-first and private.** The control plane speaks only over Unix-domain sockets —
    there is no TCP control listener, which makes the whole class of
    browser-hijacks-your-localhost-daemon attacks structurally impossible. The inference
-   endpoint adds at most an opt-in, loopback-only, Origin/Host-guarded HTTP listener
-   (off by default). Secrets live in the OS keychain. It runs on your machine.
+   endpoint adds at most a loopback-only, Origin/Host-guarded HTTP listener — off by
+   default from source, on by default in the packaged app, where the Origin/Host guard
+   (not its on/off state) is the protection and Settings exposes the switch. Secrets live
+   in the OS keychain. It runs on your machine.
 
 ## Status
 
 Proxenos is **v1.0 feature-complete** and proven end-to-end on both sandbox backends
-(Linux containers and macOS VMs), including a real harness running real inference through
-the brokered endpoint. Per [SemVer](https://semver.org/) it is **pre-1.0 (`0.x`)** — the
+(Linux containers, and macOS VMs on Apple Silicon), including a real harness running real
+inference through the brokered endpoint. Per [SemVer](https://semver.org/) it is **pre-1.0 (`0.x`)** — the
 IPC and on-disk surfaces are still allowed to change, which is exactly what `0.y.z`
 signals — and it is hardening toward a tagged public release. See
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md) for the
@@ -124,15 +135,21 @@ remaining gate.
 
 ## Getting started
 
-**On macOS**, the simplest path is the control-plane app: install it, complete the short
-onboarding (optionally enroll a hosted-provider key and/or point it at a local oMLX
-server), and launch a harness. See [`docs/architecture/app.md`](docs/architecture/app.md)
-and [`app/README.md`](app/README.md).
+**On macOS**, the control-plane app is the turnkey experience — but there's no published
+build yet (no tagged release or Homebrew Cask; those land at the public-release gate).
+Until then, build it from source with
+[`scripts/build-app-dmg-macos.sh`](scripts/build-app-dmg-macos.sh), then complete the short
+onboarding (optionally enroll a hosted-provider key and/or point it at a local oMLX server)
+and launch a harness. See [`docs/architecture/app.md`](docs/architecture/app.md) and
+[`app/README.md`](app/README.md).
 
-**From source**, build the workspace (see below), run `proxd`, and point your harness at
-the brokered inference endpoint. The seeded Claude Code recipe works out of the box; the
-per-subsystem deep-dives under [`docs/architecture/`](docs/architecture/) cover enrolling
-credentials, registering backends, and editing routing.
+**From source**, build the workspace (see below) and run `proxd`. For a source build the
+operator surface is the `proxenos-test-client` CLI (`recipe launch …`): the seeded Claude
+Code recipe needs no routing setup (its alias resolves to your best available pool), though
+launching it end-to-end is a few steps. See
+[`docs/architecture/harness-recipes.md`](docs/architecture/harness-recipes.md) for the
+enroll / register / launch commands, and the other deep-dives under
+[`docs/architecture/`](docs/architecture/) for credentials, backends, and routing.
 
 ## Building from source
 
@@ -182,7 +199,9 @@ core + a Svelte 5 frontend), macOS-only in v1.0 (the Linux build is a fast-follo
 Tauri core is already cross-platform behind cfg gates). It is an ordinary daemon IPC
 client carrying no authority of its own. The daemon (`proxd`) ships inside the app bundle
 and runs as a per-user launchd login item, so installing the app brings up the node.
-Distribution is a signed + notarized **DMG** with in-app updates (`tauri-plugin-updater`).
+Distribution is, by design, a signed + notarized **DMG** with in-app updates
+(`tauri-plugin-updater`) — wired up in `release.yml` but not yet published; until the
+public-release gate, build the DMG locally with the script below.
 
 - Dev loop + frontend conventions: [`app/README.md`](app/README.md).
 - Architecture: [`docs/architecture/app.md`](docs/architecture/app.md).
@@ -235,7 +254,7 @@ proxenos/
 │   │
 │   ├── proxenos-agent-entrypoint/  # binary: in-sandbox PID-1
 │   ├── proxenos-doctor/            # environment diagnostics
-│   └── proxenos-test-client/       # CLI test harness for the daemon
+│   └── proxenos-test-client/       # CLI client: daemon test + operator surface
 └── app/                            # control-plane app (macOS in v1.0)
     ├── src-tauri/                  # workspace member: proxenos-app (Tauri core)
     └── src/                        # Svelte 5 + TS frontend (Bun + Vite)
