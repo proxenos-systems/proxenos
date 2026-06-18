@@ -51,7 +51,7 @@ The CLI routes by **alias**. Point the curated `local/*` aliases at your models
 (`route-alias set` upserts; `--model` is the exact oMLX model id from `pool routable`):
 
 ```
-proxenos-test-client route-alias set local/digest      --model Llama-3.3-70B-Instruct-4bit
+proxenos-test-client route-alias set local/digest      --model Qwen3.6-35B-A3B-OptiQ-4bit
 proxenos-test-client route-alias set local/digest-long --model Qwen3-30B-A3B-Instruct-2507-8bit
 proxenos-test-client route-alias set local/draft       --model Qwen3.6-35B-A3B-OptiQ-4bit
 proxenos-test-client route local/digest        # dry-run: confirm a local, decided chain
@@ -59,8 +59,8 @@ proxenos-test-client route local/digest        # dry-run: confirm a local, decid
 
 | Alias | Model | For |
 |---|---|---|
-| `local/digest` | Llama-3.3-70B-Instruct-4bit | Faithful summaries (128K ctx) |
-| `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K, MoE-fast) |
+| `local/digest` | Qwen3.6-35B-A3B-OptiQ-4bit | Summaries — top local summarizer (arena-validated); needs oMLX thinking-off |
+| `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K ctx, intrinsically non-thinking) |
 | `local/draft` | Qwen3.6-35B-A3B-OptiQ-4bit | Commit/PR drafts (fast MoE; needs oMLX thinking-off — see below) |
 
 All `local/*` aliases keep `allow_hosted = false` (the default), so offloaded work
@@ -68,12 +68,16 @@ All `local/*` aliases keep `allow_hosted = false` (the default), so offloaded wo
 instruct** models — thinking models dump their reasoning into the output. Pinning the
 alias targets in oMLX keeps them warm (removes first-call load latency).
 
-`local/draft` → **Qwen3.6-35B-A3B** drafts cleanest of the local set *with oMLX thinking
-**off***. That's an oMLX-side dependency — if thinking is re-enabled it dumps
-chain-of-thought, so keep `Qwen3-30B-A3B-Instruct-2507` (intrinsically non-thinking) as
-the fallback. `offload run` prints the **resolved** model behind an alias (e.g.
-`[local/draft → Qwen3.6-35B-A3B-OptiQ-4bit …]`), so a `Draft-Provenance` trailer always
-names the real model, not the alias.
+**Qwen3.6-35B-A3B** is the strongest local model on *both* tasks — it drafts cleanest AND
+summarizes most faithfully (arena-validated against opus/sonnet/haiku: it ties Sonnet and
+trails Opus by one point on each), so it backs both `local/draft` and `local/digest`. It
+needs oMLX thinking **off** — an oMLX-side dependency; if thinking is re-enabled it dumps
+chain-of-thought, so `local/digest-long` stays on `Qwen3-30B-A3B-Instruct-2507`
+(intrinsically non-thinking, 256K ctx), serving as both the long-input tier and the
+thinking-off fallback. (`Llama-3.3-70B` was the prior `local/digest` model; the summarize
+arena retired it — slow, and it produced near-nothing on a dense doc.) `offload run` prints
+the **resolved** model behind an alias (e.g. `[local/draft → Qwen3.6-35B-A3B-OptiQ-4bit …]`),
+so a `Draft-Provenance` trailer always names the real model, not the alias.
 
 ## Usage — the CLI
 
