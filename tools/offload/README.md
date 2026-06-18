@@ -108,10 +108,13 @@ a Claude reference, side-by-side, so you can calibrate how close local is to Cla
 *your* corpus. The reference uses your **subscription** via `claude -p` (`--reference
 claude-cli`, the default) — not the metered API. Other modes: `--reference <proxenos-alias>`
 (routes the reference through Proxenos; the sandbox-compatible path) or `--reference none`.
-Commit drafts get a deterministic **style-lint** (conventional prefix, subject length,
-body, trailer) as an objective layer under the human read. Add **`--critic`** (on by
-default in `/draft-arena`) to have the frontier model itself rate and rank the
-candidates via `claude -p` — a task-aware LLM-as-critic verdict on top of the deterministic lint.
+Pass several Claude tiers in one run with `--reference-model opus,sonnet,haiku` to
+calibrate the locals against the whole ladder at once. Commit drafts get a deterministic
+**style-lint** (conventional prefix, subject length, body, no-trailer) as an objective
+layer under the human read. Add **`--critic`** (on by default in `/draft-arena`) to have
+the frontier model rate and rank **every** candidate — locals and references together —
+via `claude -p`; the critic itself runs on `--critic-model` (default: your Claude Code
+model), never the comma-list passed to `--reference-model`.
 
 The models compared come from **`tools/offload/arena.models`** (one id/alias per line —
 edit it as new models land); override per-run with `--models a,b,c` or
@@ -126,12 +129,20 @@ model you trust to the `local/draft` (or `local/digest`) alias.
 
 Drafts come back **trailer-free** (the templates forbid trailers, so a local model can't
 copy the Opus `Co-Authored-By` from the few-shot and falsely self-attribute). When you
-commit a message a **local** model drafted and deemed sufficient, add a `Draft-Provenance`
-trailer recording the decision:
+commit a message a **local** model drafted, add a `Draft-Provenance` trailer recording
+the decision — and keep it honest about two things:
+
+- **Edits you made** to the draft after selecting it (subject trimmed, quotes
+  straightened, a fact corrected, …), so the trailer doesn't over-credit the model.
+- **The frontier delta**, when you picked the local draft *over* a higher-ranked arena
+  reference: name the gap (e.g. critic scores, what the frontier draft covered that the
+  local one missed). The bias toward local is deliberate — prefer it when it's in the
+  same ballpark of accuracy — so the trailer should make that judgement reviewable, not
+  silent.
 
 ```
 Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
-Draft-Provenance: commit message by Qwen3-30B-A3B-Instruct-2507 (local, via Proxenos), selected over the Opus reference
+Draft-Provenance: commit message body by Qwen3.6-35B-A3B-OptiQ-4bit (local, via Proxenos), selected over the Opus reference — same-ballpark accuracy (arena critic 8.7 vs 9.5; Opus additionally cited the ADRs and dates this body omits). Edited: trimmed subject to <=72, straightened smart quotes.
 ```
 
 `Co-Authored-By:` still reflects who co-authored the *code*; absence of `Draft-Provenance`

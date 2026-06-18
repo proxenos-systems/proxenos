@@ -47,10 +47,14 @@ OPTIONS
   --text STR             Inline user message (instead of --input).
   --reference MODE       arena reference: 'claude-cli' (default, your subscription via
                          claude -p), a Proxenos alias/id, or 'none'.
-  --reference-model M    Model for the claude-cli / critic calls (e.g. sonnet). Default:
-                         your configured Claude Code model.
+  --reference-model M    Subscription model(s) for the claude-cli reference. Accepts a
+                         comma-list to compare several Claude tiers in one run
+                         (e.g. opus,sonnet,haiku). Default: your configured Claude Code model.
   --critic               After the run, have the frontier model (claude -p) rate + rank
-                         the candidates on faithfulness, completeness, and format.
+                         every candidate (locals AND references) on faithfulness,
+                         completeness, and format.
+  --critic-model M       Single model for the critic call (e.g. opus). Default: your
+                         configured Claude Code model. (Not the --reference-model list.)
   --max-tokens N         Output cap (default 2048).
   --temperature F        Sampling temperature (optional).
   --stream               Stream tokens as they arrive (run only).
@@ -74,6 +78,7 @@ const options = {
   temperature: { type: 'string' },
   reference: { type: 'string' },
   'reference-model': { type: 'string' },
+  'critic-model': { type: 'string' },
   critic: { type: 'boolean' },
   stream: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
@@ -282,18 +287,21 @@ function styleLintCommit(text) {
   const prefixRe = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: .+/;
   const hasBlank = lines.length > 1 && lines[1].trim() === '';
   const hasBody = lines.slice(2).some((l) => l.trim().length > 0);
+  // The template forbids trailers — they're appended at commit time so attribution stays
+  // honest (a local model can't copy the Opus Co-Authored-By from the few-shot). So a
+  // clean draft has NO trailer; flag one as a rule violation, not a missing feature.
   const hasTrailer = /\n[A-Z][A-Za-z-]+: .+\s*$/.test(text) || /Co-Authored-By:/i.test(text);
   return [
     { name: 'conventional prefix', ok: prefixRe.test(subject) },
     { name: `subject ≤ 72 (${subject.length})`, ok: subject.length > 0 && subject.length <= 72 },
     { name: 'blank line + body', ok: hasBlank && hasBody },
-    { name: 'trailer present', ok: hasTrailer },
+    { name: 'no trailer (added at commit)', ok: !hasTrailer },
   ];
 }
 
-function renderArena({ task, lintCommit, results, reference, critic }) {
+function renderArena({ task, lintCommit, results, references, critic }) {
   const out = [`# Arena: ${task}`, ''];
-  for (const r of [...results, ...(reference ? [reference] : [])]) {
+  for (const r of [...results, ...references]) {
     const stats = [
       r.latencyMs != null ? `${r.latencyMs} ms` : null,
       r.usage ? `in/out ${r.usage.input_tokens ?? '?'}/${r.usage.output_tokens ?? '?'}` : null,
@@ -374,7 +382,7 @@ function criticSystem(task) {
         : task === 'summarize'
           ? 'concise, well-structured, faithful prose with no preamble and no invented facts'
           : 'whatever shape the task calls for';
-  return `You are a terse, decisive reviewer. Several local models each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
+  return `You are a terse, decisive reviewer. Several candidates each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
 
 Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}.
 
@@ -403,36 +411,46 @@ async function cmdArena(opts) {
     }
   }
 
-  let reference = null;
+  // The claude-cli reference accepts a comma-list of subscription models, so one arena
+  // run can calibrate the locals against several Claude tiers (e.g. opus,sonnet,haiku).
+  // An empty list keeps the single default-model reference.
+  const references = [];
   if (refMode === 'claude-cli') {
-    process.stderr.write('  → reference: claude (subscription)\n');
-    const r = await callClaudeCli({ system, user, model: opts['reference-model'] });
-    reference = { label: `claude (subscription${opts['reference-model'] ? ` · ${opts['reference-model']}` : ''})`, ...r };
+    const refModels = (opts['reference-model'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const slots = refModels.length ? refModels : [undefined];
+    for (const m of slots) {
+      process.stderr.write(`  → reference: claude (subscription${m ? ` · ${m}` : ''})\n`);
+      const r = await callClaudeCli({ system, user, model: m });
+      references.push({ label: `claude (subscription${m ? ` · ${m}` : ''})`, ...r });
+    }
   } else if (refMode !== 'none') {
     process.stderr.write(`  → reference: ${refMode} (via Proxenos)\n`);
     try {
-      reference = { label: `${refMode} (via Proxenos)`, ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) };
+      references.push({ label: `${refMode} (via Proxenos)`, ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) });
     } catch (e) {
-      reference = { label: refMode, text: `(error: ${e.message})`, error: true };
+      references.push({ label: refMode, text: `(error: ${e.message})`, error: true });
     }
   }
 
-  // LLM-as-critic: have the frontier model rate + rank the local candidates.
+  // LLM-as-critic: have the frontier model rate + rank every candidate — locals AND the
+  // subscription references — so the ranking shows where each local lands against the
+  // Claude tiers. The critic itself runs on one model (--critic-model, else the claude
+  // default), never the comma-list passed to --reference-model.
   let critic = null;
   if (opts.critic) {
-    const ranked = results.filter((r) => !r.error);
+    const ranked = [...results, ...references].filter((r) => !r.error);
     if (ranked.length) {
       process.stderr.write('  ⚖️  frontier critic…\n');
       const candidates = ranked.map((r) => `### ${r.label}\n${r.text}`).join('\n\n');
       critic = await callClaudeCli({
         system: criticSystem(opts.task),
         user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
-        model: opts['reference-model'],
+        model: opts['critic-model'],
       });
     }
   }
 
-  console.log(renderArena({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, reference, critic }));
+  console.log(renderArena({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, references, critic }));
 }
 
 async function main() {
