@@ -8,10 +8,12 @@
 # A bigger set is fine for exploring; trim to a fast few once you've calibrated.
 
 Qwen3-30B-A3B-Instruct-2507-8bit     # 30B MoE / 3B active — fast, strong all-rounder
-Qwen3.6-35B-A3B-OptiQ-4bit           # 35B MoE — fast; needs thinking OFF in oMLX (else dumps CoT)
+Qwen3.6-35B-A3B-OptiQ-4bit           # 35B MoE — fast, top local drafter; needs thinking OFF in oMLX
 Qwen3.5-9B-OptiQ-4bit                # small Qwen; needs thinking OFF in oMLX
-Llama-3.3-70B-Instruct-4bit          # faithful, steady voice
-gpt-oss-120b-MXFP4-Q8                # reasoning — needs --max-tokens >= ~1500 (default 2048 is fine)
-gpt-oss-20b-MXFP4-Q8                 # smaller reasoning sibling
-phi-4-4bit                           # 14B non-thinking; weaker instruction-following
-Qwen3-Coder-Next-8bit                # 80B/3B coder, 89 GB — surprisingly strong at commit drafting
+gpt-oss-120b-MXFP4-Q8                # reasoning — strong on code diffs, slower; needs --max-tokens >= ~1500
+
+# Dropped — not pulling their weight on draft-commit (arena-measured; uncomment to retry):
+# Llama-3.3-70B-Instruct-4bit        # weak draft + ~69 s/run; kept as the local/digest summary alias, just not for drafting
+# gpt-oss-20b-MXFP4-Q8               # spends the default token budget on reasoning, returns no message
+# phi-4-4bit                         # violates output rules (wraps in code fences) + 16K ctx overflows a real diff
+# Qwen3-Coder-Next-8bit              # 89 GB — OOMs the memory ceiling on this host every run
