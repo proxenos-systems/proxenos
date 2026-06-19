@@ -25,12 +25,12 @@ const USAGE = `offload — delegate summaries/drafts to local models via Proxeno
 USAGE
   offload models
   offload run     --task <name> --model <alias|id> [--input FILE|-] [--text STR] [opts]
-  offload arena   --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [--critic] [opts]
+  offload stage   --task <name> [--models a,b,c] [--input FILE|-] [--reference <mode>] [--critic] [opts]
 
 COMMANDS
   models    List the routable aliases + model ids the endpoint exposes (GET /v1/models).
   run       Send one task to one model; print the result to stdout (stats to stderr).
-  arena     Run one task across several models side-by-side for calibration. Drafts get
+  stage     Run one task across several models side-by-side for calibration. Drafts get
             a deterministic style-lint, and (by default) a Claude reference via your
             subscription (claude -p).
 
@@ -41,11 +41,11 @@ OPTIONS
   --task NAME            Selects templates/NAME.md as the system prompt.
   --model ALIAS|ID       Route target: an alias (local/digest, local/draft, proxenos/default)
                          or an exact oMLX model id. (run)
-  --models A,B,C         Comma-separated route targets to compare (arena). Omit to use
-                         OFFLOAD_ARENA_MODELS or the editable arena.models file.
+  --models A,B,C         Comma-separated route targets to compare (stage). Omit to use
+                         OFFLOAD_STAGE_MODELS or the editable stage.models file.
   --input FILE|-         Read the user message from a file, or '-' / omitted for stdin.
   --text STR             Inline user message (instead of --input).
-  --reference MODE       arena reference: 'claude-cli' (default, your subscription via
+  --reference MODE       stage reference: 'claude-cli' (default, your subscription via
                          claude -p), a Proxenos alias/id, or 'none'.
   --reference-model M    Subscription model(s) for the claude-cli reference. Accepts a
                          comma-list to compare several Claude tiers in one run
@@ -55,16 +55,20 @@ OPTIONS
                          completeness, and format.
   --critic-model M       Single model for the critic call (e.g. opus). Default: your
                          configured Claude Code model. (Not the --reference-model list.)
+  --critic-via MODE      Where the critic runs: 'claude-cli' (default, subscription) or
+                         'proxenos' (a local/endpoint model — strictly-local critique).
   --max-tokens N         Output cap (default 2048).
   --temperature F        Sampling temperature (optional).
   --stream               Stream tokens as they arrive (run only).
+  --json                 stage: emit one machine-readable JSON object to stdout instead
+                         of the markdown report (progress still goes to stderr).
   --endpoint URL         Override PROXENOS_ENDPOINT (default ${DEFAULT_ENDPOINT}).
   -h, --help             This help.
 
 ENV
   PROXENOS_ENDPOINT      Base URL of the Proxenos endpoint (host listener or sandbox broker).
-  OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the arena reference.
-  OFFLOAD_ARENA_MODELS   Default arena set (comma-separated); overrides arena.models.
+  OFFLOAD_CLAUDE_CMD     Override the 'claude' binary used for the stage reference.
+  OFFLOAD_STAGE_MODELS   Default stage set (comma-separated); overrides stage.models.
   ANTHROPIC_API_KEY      Sent as x-api-key if set; Proxenos strips it (harmless).`;
 
 const options = {
@@ -79,8 +83,10 @@ const options = {
   reference: { type: 'string' },
   'reference-model': { type: 'string' },
   'critic-model': { type: 'string' },
+  'critic-via': { type: 'string' },
   critic: { type: 'boolean' },
   stream: { type: 'boolean' },
+  json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 };
 
@@ -102,27 +108,27 @@ function resolveEndpoint(opts) {
 // Output-budget defaults are per task: a commit/PR message is short and bounded, but a
 // summary scales with its input — a flat 2048 cap truncates digests of large docs, and
 // since the claude-cli references run effectively uncapped, a low local cap also skews the
-// arena. Summaries get generous headroom; an explicit --max-tokens always overrides.
+// stage. Summaries get generous headroom; an explicit --max-tokens always overrides.
 function defaultMaxTokens(task) {
   return task === 'summarize' ? 8192 : 2048;
 }
 
-// The arena comparison set: --models flag → OFFLOAD_ARENA_MODELS env → the editable
-// `arena.models` file (one model id/alias per line; '#' comments and blanks ignored).
+// The stage comparison set: --models flag → OFFLOAD_STAGE_MODELS env → the editable
+// `stage.models` file (one model id/alias per line; '#' comments and blanks ignored).
 // Edit the file as new models land — no need to touch the command or the CLI.
-async function resolveArenaModels(opts) {
+async function resolveStageModels(opts) {
   const fromList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
   if (opts.models) return fromList(opts.models);
-  if (process.env.OFFLOAD_ARENA_MODELS) return fromList(process.env.OFFLOAD_ARENA_MODELS);
-  const p = path.join(SCRIPT_DIR, 'arena.models');
+  if (process.env.OFFLOAD_STAGE_MODELS) return fromList(process.env.OFFLOAD_STAGE_MODELS);
+  const p = path.join(SCRIPT_DIR, 'stage.models');
   let text;
   try {
     text = await readFile(p, 'utf8');
   } catch {
-    throw new OffloadError(`arena: pass --models a,b,c, set OFFLOAD_ARENA_MODELS, or create ${p}`);
+    throw new OffloadError(`stage: pass --models a,b,c, set OFFLOAD_STAGE_MODELS, or create ${p}`);
   }
   const models = text.split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean);
-  if (!models.length) throw new OffloadError(`arena: ${p} is empty (one model id or alias per line)`);
+  if (!models.length) throw new OffloadError(`stage: ${p} is empty (one model id or alias per line)`);
   return models;
 }
 
@@ -274,11 +280,14 @@ async function callModel({ endpoint, model, system, user, maxTokens, temperature
   return { text, usage: data.usage ?? null, model: data.model ?? null, latencyMs: Math.round(performance.now() - t0), truncated };
 }
 
-// The arena "reference": a fresh Claude draft via the user's subscription (claude -p),
-// folding the system instructions into the single headless prompt. No tools, text output.
+// The stage "reference": a fresh Claude draft via the user's subscription (claude -p),
+// folding the system instructions into the single headless prompt. No tools.
+// `--output-format json` (vs text) is used so we can recover the RESOLVED model version
+// (`modelUsage[0]`, e.g. `claude-opus-4-8-…`) even when the caller passed a tier alias
+// like `opus` — the stage surfaces it so "Opus 5 vs Opus 4.8" comparisons are explicit.
 function callClaudeCli({ system, user, model }) {
   const prompt = system ? `${system}\n\n---\n\n${user}` : user;
-  const args = ['-p', prompt, '--output-format', 'text'];
+  const args = ['-p', prompt, '--output-format', 'json'];
   if (model) args.push('--model', model);
   const cmd = process.env.OFFLOAD_CLAUDE_CMD || 'claude';
   const t0 = performance.now();
@@ -286,6 +295,7 @@ function callClaudeCli({ system, user, model }) {
     let out = '';
     let err = '';
     let child;
+    const ms = () => Math.round(performance.now() - t0);
     try {
       child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (e) {
@@ -295,13 +305,38 @@ function callClaudeCli({ system, user, model }) {
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (err += d));
     child.on('error', (e) =>
-      resolve({ text: `(claude reference failed: ${e.message}; is the 'claude' CLI on PATH?)`, latencyMs: Math.round(performance.now() - t0), error: true }),
+      resolve({ text: `(claude reference failed: ${e.message}; is the 'claude' CLI on PATH?)`, latencyMs: ms(), error: true }),
     );
-    child.on('close', (code) =>
-      code === 0
-        ? resolve({ text: normalizePunct(out.trim()), latencyMs: Math.round(performance.now() - t0) })
-        : resolve({ text: `(claude reference exited ${code}: ${truncate(err.trim(), 300)})`, latencyMs: Math.round(performance.now() - t0), error: true }),
-    );
+    child.on('close', (code) => {
+      if (code !== 0) {
+        resolve({ text: `(claude reference exited ${code}: ${truncate(err.trim(), 300)})`, latencyMs: ms(), error: true });
+        return;
+      }
+      // `--output-format json` emits an array of events; the terminal `result` element
+      // carries the final text + the resolved model id(s) in `modelUsage`.
+      try {
+        const events = JSON.parse(out);
+        const result = Array.isArray(events) ? events.find((e) => e.type === 'result') : events;
+        if (!result || result.subtype !== 'success' || typeof result.result !== 'string') {
+          resolve({ text: `(claude reference: no successful result in output)`, latencyMs: ms(), error: true });
+          return;
+        }
+        // Resolve the model that actually produced the answer from the
+        // assistant events' message model — NOT modelUsage's first key, which
+        // can be an auxiliary haiku call (e.g. an opus run reports modelUsage
+        // ["claude-haiku-4-5-…","claude-opus-4-8"]). Fall back to the LAST
+        // modelUsage key (the main model is appended last).
+        const asst = (Array.isArray(events) ? events : [])
+          .filter((e) => e.type === 'assistant' && e.message?.model)
+          .map((e) => e.message.model);
+        const usageKeys =
+          result.modelUsage && typeof result.modelUsage === 'object' ? Object.keys(result.modelUsage) : [];
+        const resolved = asst.at(-1) ?? usageKeys.at(-1) ?? null;
+        resolve({ text: normalizePunct(stripThinking(result.result)), latencyMs: ms(), model: resolved });
+      } catch (e) {
+        resolve({ text: `(claude reference: unparseable JSON: ${e.message})`, latencyMs: ms(), error: true });
+      }
+    });
   });
 }
 
@@ -325,8 +360,8 @@ function styleLintCommit(text) {
   ];
 }
 
-function renderArena({ task, lintCommit, results, references, critic }) {
-  const out = [`# Arena: ${task}`, ''];
+function renderStage({ task, lintCommit, results, references, critic }) {
+  const out = [`# Stage: ${task}`, ''];
   for (const r of [...results, ...references]) {
     const stats = [
       r.latencyMs != null ? `${r.latencyMs} ms` : null,
@@ -346,6 +381,48 @@ function renderArena({ task, lintCommit, results, references, critic }) {
   }
   if (critic) out.push('---', '', `## ⚖️  Critic (claude${critic.criticModel ? ` · ${critic.criticModel}` : ''})`, '', critic.text, '');
   return out.join('\n');
+}
+
+// Machine-readable mirror of exactly the data `renderStage` consumes — a second serializer,
+// not new computation. Additive: `--json` opts in; the markdown report stays the default.
+// Programmatic consumers (the Proxenos app's critic pane) parse this instead of scraping
+// markdown. The critic winner stays inside `critic.text` ("Winner: …"), faithful to the
+// report; consumers parse that line.
+// One response serialized for the JSON consumer. `r.kind` ('local' | 'reference') is set
+// on the object by cmdStage; `resolvedModel` is the backend-reported id for locals and the
+// resolved Claude version (e.g. `claude-opus-4-8-…`) for references.
+function responseJson(r, lintCommit) {
+  return {
+    label: r.label,
+    kind: r.kind ?? 'local',
+    resolvedModel: r.model ?? null,
+    text: r.text,
+    latencyMs: r.latencyMs ?? null,
+    inputTokens: r.usage?.input_tokens ?? null,
+    outputTokens: r.usage?.output_tokens ?? null,
+    truncated: r.truncated ?? false,
+    error: r.error ?? false,
+    lint: lintCommit && !r.error ? styleLintCommit(r.text) : null,
+  };
+}
+
+function stageJson({ task, lintCommit, results, references, critic }, { models, refMode, refModels }) {
+  return {
+    schema: 1,
+    task,
+    lintCommit,
+    models,
+    reference: { mode: refMode, models: refModels },
+    responses: [...results, ...references].map((r) => responseJson(r, lintCommit)),
+    critic: critic
+      ? {
+          model: critic.criticModel ?? null,
+          resolvedModel: critic.model ?? null,
+          text: critic.text,
+          error: !!critic.error,
+        }
+      : null,
+  };
 }
 
 async function cmdModels(opts) {
@@ -396,7 +473,7 @@ async function cmdRun(opts) {
 // The critic's format criteria are task-specific: a commit message and a PR description
 // have different right shapes, so a single static rubric mis-rates one of them. Build
 // the rubric from the task at hand.
-function criticSystem(task) {
+function criticArtifactShape(task) {
   const artifact =
     task === 'draft-commit' ? 'a commit message'
       : task === 'draft-pr' ? 'a pull-request description'
@@ -410,6 +487,12 @@ function criticSystem(task) {
         : task === 'summarize'
           ? 'concise, well-structured, faithful prose with no preamble and no invented facts'
           : 'whatever shape the task calls for';
+  return { artifact, shape };
+}
+
+// Markdown-table critic — the CLI `stage --critic` one-shot path.
+function criticSystem(task) {
+  const { artifact, shape } = criticArtifactShape(task);
   return `You are a terse, decisive reviewer. Several candidates each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
 
 Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only (the prefix, the subject's length and mood, and the body shape above); do NOT deduct for cosmetic typography — double spaces, line-wrap width, minor capitalization, or punctuation style — which is trivial or already normalized at the output boundary.
@@ -417,56 +500,130 @@ Score each 1-10 on faithfulness (no invented or missing changes vs the diff), co
 Output ONLY a compact markdown table ranked best-first: | rank | model | score /10 | one-line rationale |. Then a final line: "Winner: <model> — <why, one clause>." No preamble, no per-criterion breakdown.`;
 }
 
-async function cmdArena(opts) {
+// Structured-JSON critic — the app's two-phase `critic` command. Per-candidate
+// scores merge straight into the pane's table (no redundant rendered table).
+function criticSystemJson(task) {
+  const { artifact, shape } = criticArtifactShape(task);
+  return `You are a terse, decisive reviewer. Several candidates each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
+
+Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only; do NOT deduct for cosmetic typography.
+
+Output ONLY a JSON object — no prose, no markdown, no code fences:
+{"winner":"<exact model label of the best candidate>","rankings":[{"model":"<exact model label>","score":<integer 1-10>,"rationale":"<one clause>"}]}
+Use the EXACT model labels shown after "### " in the candidates. Rank best-first.`;
+}
+
+// Dispatch the critic call to the subscription (claude -p) or a local/endpoint
+// model (`--critic-via proxenos`) so strictly-local users can critique too.
+async function callCritic({ via, model, system, user, endpoint, maxTokens }) {
+  if (via === 'proxenos') {
+    if (!model) return { text: '(critic error: a local critic needs --critic-model)', error: true };
+    try {
+      const r = await callModel({ endpoint, model, system, user, maxTokens });
+      return { text: r.text, latencyMs: r.latencyMs, model: r.model };
+    } catch (e) {
+      return { text: `(critic error: ${e.message})`, error: true };
+    }
+  }
+  return callClaudeCli({ system, user, model });
+}
+
+// Parse the critic's JSON verdict defensively (slice to the outermost object —
+// tolerates code fences / stray prose from weaker models). Empty rankings on any
+// failure; the caller keeps the raw text for display.
+function parseCriticJson(text) {
+  const start = (text ?? '').indexOf('{');
+  const end = (text ?? '').lastIndexOf('}');
+  if (start < 0 || end <= start) return { winner: null, rankings: [] };
+  try {
+    const obj = JSON.parse(text.slice(start, end + 1));
+    const rankings = Array.isArray(obj.rankings)
+      ? obj.rankings
+          .filter((x) => x && typeof x.model === 'string')
+          .map((x) => ({ model: x.model, score: Number(x.score) || 0, rationale: String(x.rationale ?? '') }))
+      : [];
+    return { winner: typeof obj.winner === 'string' ? obj.winner : null, rankings };
+  } catch {
+    return { winner: null, rankings: [] };
+  }
+}
+
+async function cmdStage(opts) {
   const endpoint = resolveEndpoint(opts);
-  if (!opts.task) throw new OffloadError('arena: --task <name> is required');
-  const models = await resolveArenaModels(opts);
+  if (!opts.task) throw new OffloadError('stage: --task <name> is required');
+  const models = await resolveStageModels(opts);
   const system = await loadTemplate(opts.task);
   const user = await readInput(opts);
-  if (!user.trim()) throw new OffloadError('arena: empty input');
+  if (!user.trim()) throw new OffloadError('stage: empty input');
   const maxTokens = parseInt(opts['max-tokens'] ?? String(defaultMaxTokens(opts.task)), 10);
   const refMode = opts.reference ?? 'claude-cli';
+  const lintCommit = opts.task === 'draft-commit';
 
-  process.stderr.write(`Arena '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
+  process.stderr.write(`Stage '${opts.task}': ${models.length} model(s)${refMode !== 'none' ? ' + reference' : ''}…\n`);
 
-  // Kick the claude-cli references off FIRST so they run concurrently: each is an
-  // independent `claude -p` subprocess (network-bound, no shared local resource), so they
-  // fan out among themselves AND overlap the local loop below — the reference phase hides
-  // under local compute instead of adding to it. A comma-list of `--reference-model`s
-  // calibrates against several Claude tiers in one run; an empty list keeps the single
-  // default-model reference. The local loop stays serial: the locals all contend for the
-  // one oMLX backend, and parallel model loads would thrash memory.
-  let referencesPromise = Promise.resolve([]);
+  // In --json mode, stream each response as a NDJSON line the moment it completes, so a
+  // consumer (the app pane) renders result boxes as they land instead of waiting for the
+  // whole run; a final `{type:"result"}` line carries the canonical full object (ordered
+  // + critic). The markdown path collects everything and renders once at the end.
+  const results = [];
+  const references = [];
+  const emitResponse = (resp) => {
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify({ type: 'response', response: responseJson(resp, lintCommit) })}\n`);
+    }
+  };
+
+  // Kick the claude-cli references off FIRST so they run concurrently with the serial
+  // local loop (each is an independent network-bound `claude -p`; the locals contend for
+  // the one oMLX backend so they stay serial). Emit each reference the moment it resolves
+  // — interleaved with the locals at their await points, in true completion order. A
+  // comma-list of `--reference-model`s calibrates against several Claude tiers at once.
+  const refPromises = [];
+  let refModels = [];
   if (refMode === 'claude-cli') {
-    const refModels = (opts['reference-model'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    refModels = (opts['reference-model'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const slots = refModels.length ? refModels : [undefined];
-    slots.forEach((m) => process.stderr.write(`  → reference: claude (subscription${m ? ` · ${m}` : ''})\n`));
-    referencesPromise = Promise.all(
-      slots.map(async (m) => ({ label: `claude (subscription${m ? ` · ${m}` : ''})`, ...(await callClaudeCli({ system, user, model: m })) })),
-    );
+    for (const m of slots) {
+      const label = `claude (subscription${m ? ` · ${m}` : ''})`;
+      process.stderr.write(`  → reference: ${label}\n`);
+      refPromises.push(
+        callClaudeCli({ system, user, model: m }).then((r) => {
+          const resp = { label, kind: 'reference', ...r };
+          references.push(resp);
+          emitResponse(resp);
+        }),
+      );
+    }
   }
 
-  const results = [];
   for (const model of models) {
     process.stderr.write(`  → ${model}\n`);
+    let resp;
     try {
-      results.push({ label: model, ...(await callModel({ endpoint, model, system, user, maxTokens })) });
+      resp = { label: model, kind: 'local', ...(await callModel({ endpoint, model, system, user, maxTokens })) };
     } catch (e) {
-      results.push({ label: model, text: `(error: ${e.message})`, error: true });
+      resp = { label: model, kind: 'local', text: `(error: ${e.message})`, error: true };
     }
+    results.push(resp);
+    emitResponse(resp);
   }
 
-  // A `--reference <alias>` ref routes back through Proxenos and shares the oMLX backend,
-  // so it runs AFTER the local loop (sequential) to avoid contending with it.
-  let references = await referencesPromise;
+  // A `--reference <alias>` ref routes back through Proxenos and shares the backend, so it
+  // runs AFTER the local loop to avoid contending with it.
   if (refMode !== 'claude-cli' && refMode !== 'none') {
     process.stderr.write(`  → reference: ${refMode} (via Proxenos)\n`);
+    let resp;
     try {
-      references = [{ label: `${refMode} (via Proxenos)`, ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) }];
+      resp = { label: `${refMode} (via Proxenos)`, kind: 'reference', ...(await callModel({ endpoint, model: refMode, system, user, maxTokens })) };
     } catch (e) {
-      references = [{ label: refMode, text: `(error: ${e.message})`, error: true }];
+      resp = { label: refMode, kind: 'reference', text: `(error: ${e.message})`, error: true };
     }
+    references.push(resp);
+    emitResponse(resp);
   }
+
+  // Ensure every concurrent reference has resolved (and emitted) before the critic ranks.
+  await Promise.all(refPromises);
 
   // LLM-as-critic: have the frontier model rate + rank every candidate — locals AND the
   // subscription references — so the ranking shows where each local lands against the
@@ -476,20 +633,70 @@ async function cmdArena(opts) {
   if (opts.critic) {
     const ranked = [...results, ...references].filter((r) => !r.error);
     if (ranked.length) {
-      process.stderr.write(`  ⚖️  frontier critic (${opts['critic-model'] || 'claude default'})…\n`);
+      const via = opts['critic-via'] === 'proxenos' ? 'proxenos' : 'claude-cli';
+      process.stderr.write(`  ⚖️  frontier critic (${opts['critic-model'] || (via === 'proxenos' ? 'local' : 'claude default')}, via ${via})…\n`);
       const candidates = ranked.map((r) => `### ${r.label}\n${r.text}`).join('\n\n');
       critic = {
-        ...(await callClaudeCli({
+        ...(await callCritic({
+          via,
+          model: opts['critic-model'],
           system: criticSystem(opts.task),
           user: `THE CHANGE (the diff the messages describe):\n\n${user}\n\nCANDIDATES:\n\n${candidates}`,
-          model: opts['critic-model'],
+          endpoint,
+          maxTokens,
         })),
         criticModel: opts['critic-model'],
       };
     }
   }
 
-  console.log(renderArena({ task: opts.task, lintCommit: opts.task === 'draft-commit', results, references, critic }));
+  const payload = { task: opts.task, lintCommit, results, references, critic };
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify({ type: 'result', ...stageJson(payload, { models, refMode, refModels }) })}\n`);
+  } else {
+    console.log(renderStage(payload));
+  }
+}
+
+// `offload critic` — the app's two-phase critic: rank already-generated
+// candidates without regenerating them, so the critic model can be swapped and
+// re-run freely. Reads `{input, candidates:[{label,text}]}` JSON on stdin and
+// emits one structured `{winner, rankings, …}` JSON object on stdout.
+async function cmdCritic(opts) {
+  const endpoint = resolveEndpoint(opts);
+  if (!opts.task) throw new OffloadError('critic: --task <name> is required');
+  let payload;
+  try {
+    payload = JSON.parse(await readStdin());
+  } catch (e) {
+    throw new OffloadError(`critic: stdin must be JSON {input, candidates:[{label,text}]} (${e.message})`);
+  }
+  const candidates = Array.isArray(payload?.candidates) ? payload.candidates : [];
+  if (!candidates.length) throw new OffloadError('critic: no candidates provided');
+  const via = opts['critic-via'] === 'proxenos' ? 'proxenos' : 'claude-cli';
+  const maxTokens = parseInt(opts['max-tokens'] ?? '2048', 10);
+  process.stderr.write(`  ⚖️  critic (${opts['critic-model'] || (via === 'proxenos' ? 'local' : 'claude default')}, via ${via})…\n`);
+  const candidatesText = candidates.map((c) => `### ${c.label}\n${c.text}`).join('\n\n');
+  const r = await callCritic({
+    via,
+    model: opts['critic-model'],
+    system: criticSystemJson(opts.task),
+    user: `THE CHANGE (the diff the messages describe):\n\n${payload.input ?? ''}\n\nCANDIDATES:\n\n${candidatesText}`,
+    endpoint,
+    maxTokens,
+  });
+  const parsed = parseCriticJson(r.text);
+  process.stdout.write(
+    `${JSON.stringify({
+      type: 'critic',
+      model: opts['critic-model'] ?? null,
+      resolvedModel: r.model ?? null,
+      winner: parsed.winner,
+      rankings: parsed.rankings,
+      text: r.text,
+      error: !!r.error,
+    })}\n`,
+  );
 }
 
 async function main() {
@@ -508,7 +715,8 @@ async function main() {
   try {
     if (cmd === 'models') await cmdModels(opts);
     else if (cmd === 'run') await cmdRun(opts);
-    else if (cmd === 'arena') await cmdArena(opts);
+    else if (cmd === 'stage') await cmdStage(opts);
+    else if (cmd === 'critic') await cmdCritic(opts);
     else fail(`unknown command '${cmd}'\n\n${USAGE}`);
   } catch (e) {
     if (e instanceof OffloadError) fail(e.message);
