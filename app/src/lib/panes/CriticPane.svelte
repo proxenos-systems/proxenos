@@ -67,6 +67,7 @@
   let workDir = $state("");
   let prBase = $state("main");
   let loadingInput = $state(false);
+  let loadError = $state<string | null>(null); // load-specific; shown at the Load button
 
   // ---- Phase-2 critic ----
   let criticSource = $state<"subscription" | "local">("subscription");
@@ -328,11 +329,16 @@
   }
   async function loadFromGit() {
     loadingInput = true;
-    error = null;
+    loadError = null;
     try {
       input = await stageGitContext(workDir, task === "draft-pr" ? prBase : null);
     } catch (e) {
-      error = describeError(e);
+      const m = describeError(e);
+      loadError = /nothing staged/i.test(m)
+        ? "Nothing staged — stage a change or paste a diff."
+        : /no diff between/i.test(m)
+          ? `No diff vs ${prBase || "main"} to describe.`
+          : m;
     } finally {
       loadingInput = false;
     }
@@ -551,6 +557,9 @@
           <button class="btn" disabled={loadingInput} onclick={() => loadFromGit()}>
             {loadingInput ? "Loading…" : task === "draft-pr" ? `Load diff vs ${prBase || "main"}` : "Load staged diff"}
           </button>
+          <!-- Reserved slot: a load failure shows here, at the button, without
+               reflowing the input below (invariants.md "No layout-shifting UI"). -->
+          <p class="load-error">{loadError ?? ""}</p>
         </div>
       {/if}
 
@@ -953,6 +962,15 @@
     background: var(--bg-sidebar);
     padding: 1px 5px;
     border-radius: 4px;
+  }
+  /* Reserved slot — always occupies its line so a load error never shifts the
+     input/Stage below it (invariants.md "No layout-shifting UI"). */
+  .load-error {
+    min-height: 1.3em;
+    margin: 2px 0 0;
+    font-size: 11px;
+    line-height: 1.3;
+    color: var(--err);
   }
   .run-row {
     margin-top: 4px;

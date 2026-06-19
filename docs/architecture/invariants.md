@@ -1140,6 +1140,16 @@ Capabilities above; this section covers the app + the distribution build.)
   frontend never speaks frames. Svelte 5 runes only; Bun is
   package-manager/script-runner only (Vite bundles; nothing ships under Bun);
   `svelte-check` + `bun audit` are in the gate.
+- **No layout-shifting UI — reserve space, don't reflow.** A UI element that
+  appears, disappears, or resizes MUST NOT move already-placed elements. Give
+  transient/conditional content a *reserved* slot that fills in place — an
+  error / hint / validation line, a `loading…` / `Queued ✓` state, a badge, a
+  streaming row — so its neighbours stay put; or take it out of flow
+  (absolute/overlay). Carving out and filling a fixed region is fine; *moving*
+  an element that's already on screen is not. The check: trigger any state
+  change and every other element is exactly where it was. The narrow exception
+  is genuinely additive growth the user is watching (appending rows to a
+  streaming list); spontaneous appear/disappear jolts are not.
 - **The daemon launch-defaults config file is the ONE sanctioned
   daemon-behaviour addition outside 8.1/8.2 (v1.0/8.6).** `<state_dir>/config.toml`
   (beside `node-name`/`socket-path`/`state.db` — NOT a home dotfile, so it honours

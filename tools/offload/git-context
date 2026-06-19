@@ -6,8 +6,25 @@
 # examples (recent commits) are not conflated with the change being described.
 #   tools/offload/git-context           # staged diff   (draft-commit)
 #   tools/offload/git-context <base>    # HEAD vs <base> (draft-pr)
+#
+# Refuses an empty diff (nothing staged / no commits vs <base>) with a non-zero
+# exit, so a draft is never fanned out over a change that isn't there.
 set -eu
 base="${1:-}"
+
+# Refuse before emitting anything, so the caller surfaces a clear error rather
+# than models drafting a message for thin air.
+if [ -n "$base" ]; then
+  git diff --quiet "$base"...HEAD && {
+    echo "no diff between $base and HEAD — nothing to describe." >&2
+    exit 1
+  }
+else
+  git diff --staged --quiet && {
+    echo "nothing staged — 'git add' your change first (or paste a diff)." >&2
+    exit 1
+  }
+fi
 cat <<'HDR'
 ### STYLE EXAMPLES — recent commits, shown ONLY so you match this repo's prefix
 ### style, voice, and body shape. They are PREVIOUS, UNRELATED commits: never

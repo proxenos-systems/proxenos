@@ -496,6 +496,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - The app is an ordinary IPC client (Principle 17, no authority); the wire
   protocol has ONE client (the Rust crates); Rust↔TS DTO drift is a build error
   (ts-rs codegen, CI-checked). Svelte-5-runes-only; Bun is pm/script-runner only.
+- No UI element shifts already-placed elements (no-CLS): transient/conditional
+  content fills a *reserved* slot or goes out-of-flow; carving/filling space is
+  fine, moving an on-screen element is not.
 - `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
   outside 8.1/8.2: precedence flag ▸ env ▸ file ▸ default; launch-defaults only;
   app UI prefs stay client-side. No new authority/audit kind.
