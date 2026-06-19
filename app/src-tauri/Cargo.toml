@@ -47,7 +47,11 @@ tauri-plugin-dialog = "2"
 # release step — see docs/build/updater.md.
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-tokio = { workspace = true, features = ["macros", "net", "sync", "time"] }
+# `process` + `io-util`: the dev-only critic pane (critic.rs) spawns
+# `offload stage --json` and drains its stdout/stderr while writing stdin
+# (tokio::process::Command + AsyncRead/Write). `process` pulls io-util
+# transitively; it is listed explicitly for clarity.
+tokio = { workspace = true, features = ["macros", "net", "sync", "time", "process", "io-util"] }
 # v1.0/8.6: tauri::generate_context! expands to code referencing
 # serde_json once plugins.updater is configured (the embedded updater
 # config). Standard for a Tauri app; workspace dep.

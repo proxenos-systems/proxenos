@@ -1,7 +1,7 @@
-# Arena model set — the models `offload arena` compares when you don't pass --models.
+# Stage model set — the models `offload stage` compares when you don't pass --models.
 # One model id (or Proxenos alias) per line; '#' comments and blank lines are ignored.
-# Edit freely as new models land — the CLI, the skills, and /draft-arena all read this.
-# Override per-run with `--models a,b,c` or `OFFLOAD_ARENA_MODELS=a,b,c`.
+# Edit freely as new models land — the CLI, the skills, and /draft-critic all read this.
+# Override per-run with `--models a,b,c` or `OFFLOAD_STAGE_MODELS=a,b,c`.
 # The Claude reference is added separately (--reference); see the README.
 #
 # Use exact oMLX ids (run `offload models` to list) or your own local/* aliases.
@@ -12,7 +12,7 @@ Qwen3.6-35B-A3B-OptiQ-4bit           # 35B MoE — fast, top local drafter; need
 Qwen3.5-9B-OptiQ-4bit                # small Qwen; needs thinking OFF in oMLX
 gpt-oss-120b-MXFP4-Q8                # reasoning — strong on code diffs, slower; needs --max-tokens >= ~1500
 
-# Dropped — not pulling their weight on draft-commit (arena-measured; uncomment to retry):
+# Dropped — not pulling their weight on draft-commit (stage-measured; uncomment to retry):
 # Llama-3.3-70B-Instruct-4bit        # weak draft + ~69 s/run; kept as the local/digest summary alias, just not for drafting
 # gpt-oss-20b-MXFP4-Q8               # spends the default token budget on reasoning, returns no message
 # phi-4-4bit                         # violates output rules (wraps in code fences) + 16K ctx overflows a real diff

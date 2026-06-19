@@ -59,7 +59,7 @@ proxenos-test-client route local/digest        # dry-run: confirm a local, decid
 
 | Alias | Model | For |
 |---|---|---|
-| `local/digest` | Qwen3.6-35B-A3B-OptiQ-4bit | Summaries — top local summarizer (arena-validated); needs oMLX thinking-off |
+| `local/digest` | Qwen3.6-35B-A3B-OptiQ-4bit | Summaries — top local summarizer (stage-validated); needs oMLX thinking-off |
 | `local/digest-long` | Qwen3-30B-A3B-Instruct-2507-8bit | Very long inputs (256K ctx, intrinsically non-thinking) |
 | `local/draft` | Qwen3.6-35B-A3B-OptiQ-4bit | Commit/PR drafts (fast MoE; needs oMLX thinking-off — see below) |
 
@@ -69,13 +69,13 @@ instruct** models — thinking models dump their reasoning into the output. Pinn
 alias targets in oMLX keeps them warm (removes first-call load latency).
 
 **Qwen3.6-35B-A3B** is the strongest local model on *both* tasks — it drafts cleanest AND
-summarizes most faithfully (arena-validated against opus/sonnet/haiku: it ties Sonnet and
+summarizes most faithfully (stage-validated against opus/sonnet/haiku: it ties Sonnet and
 trails Opus by one point on each), so it backs both `local/draft` and `local/digest`. It
 needs oMLX thinking **off** — an oMLX-side dependency; if thinking is re-enabled it dumps
 chain-of-thought, so `local/digest-long` stays on `Qwen3-30B-A3B-Instruct-2507`
 (intrinsically non-thinking, 256K ctx), serving as both the long-input tier and the
 thinking-off fallback. (`Llama-3.3-70B` was the prior `local/digest` model; the summarize
-arena retired it — slow, and it produced near-nothing on a dense doc.) `offload run` prints
+stage retired it — slow, and it produced near-nothing on a dense doc.) `offload run` prints
 the **resolved** model behind an alias (e.g. `[local/draft → Qwen3.6-35B-A3B-OptiQ-4bit …]`),
 so a `Draft-Provenance` trailer always names the real model, not the alias.
 
@@ -85,7 +85,7 @@ so a `Draft-Provenance` trailer always names the real model, not the alias.
 offload models                                            # list routable aliases/ids
 offload run --task summarize    --model local/digest --input FILE
 offload run --task draft-commit --model local/draft  --input -      # read stdin
-offload arena --task draft-commit --models a,b --reference claude-cli --input -
+offload stage --task draft-commit --models a,b --reference claude-cli --input -
 ```
 
 `run` prints the result to stdout (stats to stderr), so it pipes cleanly. Tasks map to
@@ -99,15 +99,15 @@ global use, symlink them into `~/.claude/` (`ln -s "$PWD/.claude/skills/local-dr
 
 - **Skills** (Claude invokes them when relevant): `local-summarize`, `local-draft`.
 - **Slash-commands** (you invoke): `/local-summarize <path>`, `/draft-commit`,
-  `/draft-pr [base]`, `/draft-arena [task]`.
+  `/draft-pr [base]`, `/draft-critic [task]`.
 
 The draft commands assemble context via `tools/offload/git-context` (recent commits as
 labeled STYLE EXAMPLES + the diff as THE CHANGE TO DESCRIBE), so they auto-adapt per repo
 *and* the few-shot examples aren't conflated with the change being drafted.
 
-## The arena (calibration)
+## Stage & critic (calibration)
 
-`/draft-arena` (or `offload arena`) runs one task across several local models **and**
+`/draft-critic` (or `offload stage`) runs one task across several local models **and**
 a Claude reference, side-by-side, so you can calibrate how close local is to Claude on
 *your* corpus. The reference uses your **subscription** via `claude -p` (`--reference
 claude-cli`, the default) — not the metered API. Other modes: `--reference <proxenos-alias>`
@@ -115,18 +115,28 @@ claude-cli`, the default) — not the metered API. Other modes: `--reference <pr
 Pass several Claude tiers in one run with `--reference-model opus,sonnet,haiku` to
 calibrate the locals against the whole ladder at once. Commit drafts get a deterministic
 **style-lint** (conventional prefix, subject length, body, no-trailer) as an objective
-layer under the human read. Add **`--critic`** (on by default in `/draft-arena`) to have
-the frontier model rate and rank **every** candidate — locals and references together —
+layer under the human read. Add **`--critic`** (on by default in `/draft-critic`) to have
+the frontier model rate and rank **every** response — locals and references together —
 via `claude -p`; the critic itself runs on `--critic-model` (default: your Claude Code
 model), never the comma-list passed to `--reference-model`.
 
-The models compared come from **`tools/offload/arena.models`** (one id/alias per line —
+The models compared come from **`tools/offload/stage.models`** (one id/alias per line —
 edit it as new models land); override per-run with `--models a,b,c` or
-`OFFLOAD_ARENA_MODELS`. Keep it to ~3–4 for a readable side-by-side. Reasoning models
+`OFFLOAD_STAGE_MODELS`. Keep it to ~3–4 for a readable side-by-side. Reasoning models
 (e.g. gpt-oss) need `--max-tokens ≥ ~1500` (the default 2048 is fine), or they spend the
 whole budget reasoning and return no text (the CLI surfaces that explicitly).
 
-**Loop:** run a few real diffs through the arena → read side-by-side + lint → promote the
+**Machine-readable output:** `offload stage --json …` streams NDJSON to stdout (progress
+still on stderr): one `{type:"response", response:{…}}` line per model the moment it
+completes, then a final `{type:"result", …}` line with the canonical full object —
+`{schema, task, lintCommit, models[], reference:{mode,models[]}, responses:[{label, kind,
+resolvedModel, text, latencyMs, inputTokens, outputTokens, truncated, error, lint}],
+critic:{model, resolvedModel, text, error}|null}`. `resolvedModel` is the backend model id
+for locals and the resolved Claude version (e.g. `claude-opus-4-8-…`) for references — so
+alias runs (`opus`) show exactly what ran. The critic winner stays inside `critic.text`
+("Winner: …"). The Proxenos app's critic pane consumes this to populate boxes as they land.
+
+**Loop:** run a few real diffs through the stage → read side-by-side + lint → promote the
 model you trust to the `local/draft` (or `local/digest`) alias.
 
 ## Commit-message provenance
@@ -138,7 +148,7 @@ the decision — and keep it honest about two things:
 
 - **Edits you made** to the draft after selecting it (subject trimmed, quotes
   straightened, a fact corrected, …), so the trailer doesn't over-credit the model.
-- **The frontier delta**, when you picked the local draft *over* a higher-ranked arena
+- **The frontier delta**, when you picked the local draft *over* a higher-ranked stage
   reference: name the gap (e.g. critic scores, what the frontier draft covered that the
   local one missed). The bias toward local is deliberate — prefer it when it's in the
   same ballpark of accuracy — so the trailer should make that judgement reviewable, not
@@ -146,7 +156,7 @@ the decision — and keep it honest about two things:
 
 ```
 Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>
-Draft-Provenance: commit message body by Qwen3.6-35B-A3B-OptiQ-4bit (local, via Proxenos), selected over the Opus reference — same-ballpark accuracy (arena critic 8.7 vs 9.5; Opus additionally cited the ADRs and dates this body omits). Edited: trimmed subject to <=72, straightened smart quotes.
+Draft-Provenance: commit message body by Qwen3.6-35B-A3B-OptiQ-4bit (local, via Proxenos), selected over the Opus reference — same-ballpark accuracy (stage critic 8.7 vs 9.5; Opus additionally cited the ADRs and dates this body omits). Edited: trimmed subject to <=72, straightened smart quotes.
 ```
 
 `Co-Authored-By:` still reflects who co-authored the *code*; absence of `Draft-Provenance`

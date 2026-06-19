@@ -33,6 +33,23 @@
   $effect(() => {
     if (!daemon.status.connected) clearJobs();
   });
+
+  // The Critic pane is dev-only: loaded lazily and ONLY in a dev build,
+  // so its code (and marked/dompurify) is dropped from the production
+  // bundle — `import.meta.env.DEV` is a build-time-false constant in
+  // prod, so Rollup prunes the dynamic import entirely. The nav already
+  // hides it (PANES in ui.svelte.ts); this keeps it out of the bytes.
+  type CriticPaneT = (typeof import("./lib/panes/CriticPane.svelte"))["default"];
+  let CriticPane = $state<CriticPaneT | null>(null);
+  $effect(() => {
+    if (
+      (import.meta.env.DEV || import.meta.env.VITE_PROXENOS_CRITIC === "1") &&
+      ui.active === "Critic" &&
+      !CriticPane
+    ) {
+      void import("./lib/panes/CriticPane.svelte").then((m) => (CriticPane = m.default));
+    }
+  });
 </script>
 
 <div class="shell">
@@ -72,6 +89,8 @@
       <CredentialsPane />
     {:else if ui.active === "Settings"}
       <SettingsPane />
+    {:else if ui.active === "Critic"}
+      {#if CriticPane}<CriticPane />{/if}
     {/if}
     <!-- Always mounted, hidden when inactive: terminal sessions are
          app-level and a pane switch must never tear down (= hang up)

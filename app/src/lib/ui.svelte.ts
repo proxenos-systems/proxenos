@@ -5,7 +5,9 @@
 // renders it; panes navigate by writing it (e.g. launch-and-attach
 // jumps to the Terminal pane, onboarding jumps to Sandbox Recipes).
 
-export const PANES = [
+// Every possible pane (the type is stable; the runtime nav list below
+// may omit dev-only entries). "Critic" is dev-only — see CRITIC_ENABLED.
+const ALL_PANES = [
   "Setup",
   "Status",
   "Sandbox Recipes",
@@ -14,9 +16,22 @@ export const PANES = [
   "Credentials",
   "Terminal",
   "Settings",
+  "Critic",
 ] as const;
 
-export type PaneName = (typeof PANES)[number];
+export type PaneName = (typeof ALL_PANES)[number];
+
+// The Critic pane shells out to the in-repo tools/offload (and a `claude`
+// binary), neither of which exists in a shipped .app — so it's present
+// under `tauri dev` / `vite dev` and tree-shaken out of the production
+// bundle. The escape hatch (VITE_PROXENOS_CRITIC=1) is for a packaged dev
+// build; the Rust command still degrades gracefully if offload is absent.
+const CRITIC_ENABLED =
+  import.meta.env.DEV || import.meta.env.VITE_PROXENOS_CRITIC === "1";
+
+export const PANES: readonly PaneName[] = ALL_PANES.filter(
+  (p) => p !== "Critic" || CRITIC_ENABLED,
+);
 
 // First-run gate (v1.0/8.6): until onboarding is finished/skipped once,
 // the app opens on Setup. A plain localStorage flag — the app is

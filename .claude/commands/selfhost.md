@@ -4,7 +4,7 @@ argument-hint: [update | rollback | promote | status | start | stop | logs | ins
 ---
 
 Run the self-hosted Proxenos dogfood-daemon lifecycle command. This daemon powers
-the offload tools (`/draft-commit`, `/draft-arena`, `/local-summarize`) — it serves
+the offload tools (`/draft-commit`, `/draft-critic`, `/local-summarize`) — it serves
 the inference endpoint on `127.0.0.1:8645`, routed to a local oMLX on `:8000`, and
 is kept fully separate from the dev/test build tree.
 
