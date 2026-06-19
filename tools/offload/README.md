@@ -13,6 +13,9 @@ local model, and only the result comes back.
 > main loop stays on Claude" can't be a `.claude/agents/*.md`. It's a tool the session
 > calls instead — surfaced as skills + slash-commands.
 
+See **[`PROMPTING.md`](PROMPTING.md)** for the local-model prompting patterns the
+`templates/` apply — and the failure modes to expect when driving smaller models.
+
 ## How it works
 
 ```
