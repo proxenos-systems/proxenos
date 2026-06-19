@@ -192,11 +192,37 @@ function looksLikeReasoning(s) {
   return /thinking process|here'?s (a|my) (thinking|reasoning|thought)|let me (start|analyze|think|break|first)|okay,? (let|so)\b|^\s*1\.\s+\*\*analyze/.test(head);
 }
 
+// Commit/PR drafts must not carry trailers — Co-Authored-By, Signed-off-by,
+// Draft-Provenance, or a "Generated with [Claude Code]" footer — since those are
+// appended at commit/PR time so attribution stays honest. Weaker models inherit
+// them from the STYLE EXAMPLES despite the prompt forbidding it, so strip them
+// deterministically at the output boundary the same way normalizePunct handles
+// Unicode the prompt can't fully suppress. A no-op for summaries and the critic's
+// table/JSON (neither ends in a trailer block).
+function stripTrailers(s) {
+  const keyRe = /^(Co-authored-by|Signed-off-by|Acked-by|Reviewed-by|Tested-by|Reported-by|Draft-Provenance)\s*:/i;
+  const footerRe = /^\s*(🤖\s*)?Generated with \[Claude Code\]/i;
+  const opensTrailer = (line) => keyRe.test(line) || footerRe.test(line);
+  let text = s.replace(/\s+$/, '');
+  // Drop trailing trailer "paragraphs" (a block after the final blank line whose
+  // first line opens a trailer) — captures a wrapped Draft-Provenance whole.
+  for (;;) {
+    const sep = text.lastIndexOf('\n\n');
+    if (sep === -1) break;
+    if (!opensTrailer(text.slice(sep + 2).split('\n', 1)[0])) break;
+    text = text.slice(0, sep).replace(/\s+$/, '');
+  }
+  // Fallback: drop any trailing single trailer lines left without a blank line.
+  const lines = text.split('\n');
+  while (lines.length && opensTrailer(lines[lines.length - 1])) lines.pop();
+  return lines.join('\n').replace(/\s+$/, '');
+}
+
 function extractText(data) {
   if (Array.isArray(data?.content)) {
-    return normalizePunct(stripThinking(data.content.filter((b) => b.type === 'text').map((b) => b.text).join('')));
+    return stripTrailers(normalizePunct(stripThinking(data.content.filter((b) => b.type === 'text').map((b) => b.text).join(''))));
   }
-  if (data?.choices?.[0]?.message?.content) return normalizePunct(stripThinking(data.choices[0].message.content));
+  if (data?.choices?.[0]?.message?.content) return stripTrailers(normalizePunct(stripThinking(data.choices[0].message.content)));
   return JSON.stringify(data);
 }
 
@@ -236,7 +262,7 @@ async function consumeSSE(res, onDelta) {
       }
     }
   }
-  return { text: normalizePunct(stripThinking(text)), usage, model };
+  return { text: stripTrailers(normalizePunct(stripThinking(text))), usage, model };
 }
 
 async function callModel({ endpoint, model, system, user, maxTokens, temperature, stream, onDelta }) {
@@ -332,7 +358,7 @@ function callClaudeCli({ system, user, model }) {
         const usageKeys =
           result.modelUsage && typeof result.modelUsage === 'object' ? Object.keys(result.modelUsage) : [];
         const resolved = asst.at(-1) ?? usageKeys.at(-1) ?? null;
-        resolve({ text: normalizePunct(stripThinking(result.result)), latencyMs: ms(), model: resolved });
+        resolve({ text: stripTrailers(normalizePunct(stripThinking(result.result))), latencyMs: ms(), model: resolved });
       } catch (e) {
         resolve({ text: `(claude reference: unparseable JSON: ${e.message})`, latencyMs: ms(), error: true });
       }
@@ -481,7 +507,7 @@ function criticArtifactShape(task) {
           : `output for the '${task}' task`;
   const shape =
     task === 'draft-commit'
-      ? 'a conventional-commit subject (≤72 chars, imperative mood), a blank line, then a prose what/why body — NOT a PR-style `## Changes`/`## Testing` layout'
+      ? 'a conventional-commit subject (imperative mood), a blank line, then a what/why body (prose, bullets, or a mix all fine) — NOT a PR-style `## Changes`/`## Testing` sectioned layout'
       : task === 'draft-pr'
         ? 'a short summary paragraph followed by structured sections (e.g. `## Changes`, `## Testing`); it must NOT open with a commit-style `type(scope):` subject line'
         : task === 'summarize'
@@ -495,7 +521,7 @@ function criticSystem(task) {
   const { artifact, shape } = criticArtifactShape(task);
   return `You are a terse, decisive reviewer. Several candidates each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
 
-Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only (the prefix, the subject's length and mood, and the body shape above); do NOT deduct for cosmetic typography — double spaces, line-wrap width, minor capitalization, or punctuation style — which is trivial or already normalized at the output boundary.
+Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only (the prefix, the subject's imperative mood, and the body shape above); do NOT deduct for cosmetic or taste details — double spaces, line-wrap width, minor capitalization, punctuation style, subject length (the ~50/72 limit is a soft suggestion, never scored — a long subject is fine), or a body that uses bullets instead of prose (bullets convey changes well). An uninformative body is a COMPLETENESS issue, not a format one.
 
 Output ONLY a compact markdown table ranked best-first: | rank | model | score /10 | one-line rationale |. Then a final line: "Winner: <model> — <why, one clause>." No preamble, no per-criterion breakdown.`;
 }
@@ -506,7 +532,7 @@ function criticSystemJson(task) {
   const { artifact, shape } = criticArtifactShape(task);
   return `You are a terse, decisive reviewer. Several candidates each drafted ${artifact} for the SAME change; the diff is provided. Rate each candidate.
 
-Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only; do NOT deduct for cosmetic typography.
+Score each 1-10 on faithfulness (no invented or missing changes vs the diff), completeness (covers the substantive changes), and format. For this task the right format is ${shape}. Judge format on STRUCTURE only (prefix, imperative subject mood, body shape); do NOT deduct for cosmetic or taste details — typography, line-wrap, subject length (the ~50/72 limit is a soft suggestion, never scored), or a bullet-list body (bullets convey changes well). An uninformative body is a completeness issue, not a format one.
 
 Output ONLY a JSON object — no prose, no markdown, no code fences:
 {"winner":"<exact model label of the best candidate>","rankings":[{"model":"<exact model label>","score":<integer 1-10>,"rationale":"<one clause>"}]}
