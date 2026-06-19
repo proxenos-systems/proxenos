@@ -20,6 +20,8 @@ mod audit;
 #[cfg(target_os = "macos")]
 mod credentials;
 #[cfg(target_os = "macos")]
+mod critic;
+#[cfg(target_os = "macos")]
 mod daemon;
 #[cfg(target_os = "macos")]
 mod endpoint;
@@ -99,6 +101,9 @@ pub fn run() {
             launchd::launch_agent_set,
             endpoint::endpoint_listen_status,
             endpoint::endpoint_listen_set,
+            critic::stage_responses,
+            critic::stage_git_context,
+            critic::run_critic,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Proxenos app");

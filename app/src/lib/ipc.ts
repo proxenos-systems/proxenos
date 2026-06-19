@@ -26,6 +26,13 @@ import type { LaunchMountArg } from "./bindings/LaunchMountArg";
 import type { OmlxProbe } from "./bindings/OmlxProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
+import type { StageRequest } from "./bindings/StageRequest";
+import type { StageResult } from "./bindings/StageResult";
+import type { StageResponse } from "./bindings/StageResponse";
+import type { CriticResult } from "./bindings/CriticResult";
+import type { CriticRanking } from "./bindings/CriticRanking";
+import type { CriticRequest } from "./bindings/CriticRequest";
+import type { StageLintCheck } from "./bindings/StageLintCheck";
 
 export type {
   DaemonStatus,
@@ -46,6 +53,13 @@ export type {
   OmlxProbe,
   LaunchAgentStatus,
   EndpointListenStatus,
+  StageRequest,
+  StageResult,
+  StageResponse,
+  CriticResult,
+  CriticRanking,
+  CriticRequest,
+  StageLintCheck,
 };
 
 /** Connect to the daemon and open a session. `stateDir` overrides the
@@ -364,6 +378,34 @@ export function attachResize(
  * v1.0). Idempotent. */
 export function attachClose(attachId: string): Promise<void> {
   return invoke<void>("attach_close", { attachId });
+}
+
+/** Stage responses (dev-only): fan one input across the chosen models
+ * + reference(s), to be judged separately by the critic. Progress
+ * arrives as `critic-progress` events (one string per offload stderr
+ * line; see CriticPane.svelte). Rejects with `io` when the offload tool
+ * isn't present (e.g. a shipped build with no repo tree). */
+export function stageResponses(req: StageRequest): Promise<StageResult> {
+  return invoke<StageResult>("stage_responses", { req });
+}
+
+/** Fill the stage input from a repo via tools/offload/git-context, run in
+ * `dir` (empty = the Proxenos repo, the dev default). `base` switches to
+ * HEAD-vs-base for a PR draft. Dev-only; rejects with `io` if
+ * git-context or the repo isn't available. */
+export function stageGitContext(
+  dir: string,
+  base: string | null,
+): Promise<string> {
+  return invoke<string>("stage_git_context", { dir: dir || null, base });
+}
+
+/** Phase-2 critic: rank already-generated candidates (no regeneration) via a
+ * Claude subscription model or a local model (`critic_via`). Returns the
+ * structured verdict (winner + per-candidate scores; raw text on parse
+ * failure). Dev-only. */
+export function runCritic(req: CriticRequest): Promise<CriticResult> {
+  return invoke<CriticResult>("run_critic", { req });
 }
 
 /** Commands reject with the Rust `AppError` shape. */

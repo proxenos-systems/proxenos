@@ -656,3 +656,159 @@ impl AppError {
         }
     }
 }
+
+/// One deterministic style-lint check on a staged response (commit
+/// drafts only — an objective layer under the human read).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct StageLintCheck {
+    /// The check's label (e.g. `"conventional prefix"`).
+    pub name: String,
+    /// Whether the draft passed it.
+    pub ok: bool,
+}
+
+/// One model's output in a stage run, with the per-generation metrics
+/// the `offload stage --json` mirror carries. Richer runtime metrics
+/// (where it ran, memory footprint, calibrated throughput) are joined
+/// client-side against the pools/backends inventory by
+/// `resolved_model` → `PoolView.model_variant_id`.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct StageResponse {
+    /// Display label — the model id, or the reference's name.
+    pub label: String,
+    /// `"local"` (a Proxenos-routed model) or `"reference"` (a Claude
+    /// subscription / aliased reference).
+    pub kind: String,
+    /// Backend-reported resolved model id — the join key into the pools
+    /// inventory. `None` for a `claude -p` reference (no id is returned).
+    pub resolved_model: Option<String>,
+    /// The response's output text (markdown).
+    pub text: String,
+    /// Round-trip latency in ms; `None` only on a reference spawn failure.
+    #[ts(type = "number | null")]
+    pub latency_ms: Option<u64>,
+    /// Backend-reported input tokens; `None` if absent.
+    #[ts(type = "number | null")]
+    pub input_tokens: Option<u64>,
+    /// Backend-reported output tokens; `None` if absent.
+    #[ts(type = "number | null")]
+    pub output_tokens: Option<u64>,
+    /// Whether the output hit the max-tokens cap.
+    pub truncated: bool,
+    /// Whether this response errored (the message is carried in `text`).
+    pub error: bool,
+    /// Style-lint checks (commit-draft task, non-error responses only);
+    /// `None` otherwise.
+    pub lint: Option<Vec<StageLintCheck>>,
+}
+
+/// The frontier critic's ranking of a stage run. The winner is named
+/// inside `text` ("Winner: …"), faithful to the markdown report.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CriticResult {
+    /// The critic model as requested (`--critic-model`, e.g. `claude-opus-4-8`
+    /// or a local model id); `None` = the claude default.
+    pub model: Option<String>,
+    /// The resolved critic version (e.g. `claude-opus-4-8-…`) or local model
+    /// id; `None` if it couldn't be determined.
+    pub resolved_model: Option<String>,
+    /// The winning candidate's label; `None` if the critic named none.
+    pub winner: Option<String>,
+    /// Per-candidate structured scores (merged into the pane's table by
+    /// matching `model` to `StageResponse.label`). Empty when the critic
+    /// output couldn't be parsed — then `text` holds the raw verdict.
+    pub rankings: Vec<CriticRanking>,
+    /// The critic's raw text — a markdown table for the CLI `stage --critic`
+    /// path, or the raw JSON / fallback for the app's `critic` command.
+    pub text: String,
+    /// Whether the critic call errored.
+    pub error: bool,
+}
+
+/// One candidate's row in the critic's structured ranking.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CriticRanking {
+    /// The candidate's label (matches `StageResponse.label`).
+    pub model: String,
+    /// The critic's 1–10 score.
+    pub score: f64,
+    /// One-line rationale.
+    pub rationale: String,
+}
+
+/// A completed stage run, projected for the critic pane (dev-only,
+/// v1.0/8r follow-on). A faithful mirror of `offload stage --json` — the
+/// same data the markdown report renders, structured for the UI.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct StageResult {
+    /// The task template that ran (`"draft-commit"` | `"draft-pr"` |
+    /// `"summarize"`).
+    pub task: String,
+    /// Whether commit-draft style-lint applies (task is `draft-commit`).
+    pub lint_commit: bool,
+    /// The local model set that ran (resolved stage models, run order).
+    pub models: Vec<String>,
+    /// Reference mode (`"claude-cli"` | `"none"` | a Proxenos alias/id).
+    pub reference_mode: String,
+    /// The reference model slots that ran (the claude-cli ladder; empty
+    /// = the single default reference).
+    pub reference_models: Vec<String>,
+    /// Every response (locals then references), in render order.
+    pub responses: Vec<StageResponse>,
+    /// The critic ranking; `None` when `--critic` was off or nothing was
+    /// rankable.
+    pub critic: Option<CriticResult>,
+}
+
+/// The critic pane's stage request — the knob set the operator chose. Both
+/// the command input and (round-tripped) the run's parameters, hence
+/// `Deserialize`.
+#[derive(Debug, Clone, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct StageRequest {
+    /// Task template (`"draft-commit"` | `"draft-pr"` | `"summarize"`).
+    pub task: String,
+    /// Comparison model set (ids/aliases); empty = the offload default set.
+    pub models: Vec<String>,
+    /// Reference mode (`"claude-cli"` | `"none"` | a Proxenos alias/id).
+    pub reference_mode: String,
+    /// Reference model ladder (claude-cli only; comma-joined for the CLI).
+    pub reference_models: Vec<String>,
+    /// Whether to run the frontier critic.
+    pub critic: bool,
+    /// The critic model; `None` = the claude default.
+    pub critic_model: Option<String>,
+    /// The user input (diff/text) piped to offload on stdin.
+    pub input: String,
+}
+
+/// The two-phase critic request — rank already-generated candidates without
+/// regenerating them (so the critic model can be swapped + re-run freely).
+#[derive(Debug, Clone, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CriticRequest {
+    /// Task template (drives the critic's format rubric).
+    pub task: String,
+    /// The critic model (a Claude version or a local model id).
+    pub critic_model: Option<String>,
+    /// Where the critic runs: `"claude-cli"` (subscription) or `"proxenos"`
+    /// (a local/endpoint model).
+    pub critic_via: String,
+    /// The original input (diff/text) the candidates drafted from.
+    pub input: String,
+    /// The candidates to rank (label + output text).
+    pub candidates: Vec<CriticCandidate>,
+}
+
+/// One candidate handed to the critic (label + its output text).
+#[derive(Debug, Clone, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CriticCandidate {
+    pub label: String,
+    pub text: String,
+}
