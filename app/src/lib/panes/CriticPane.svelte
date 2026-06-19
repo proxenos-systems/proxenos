@@ -72,6 +72,7 @@
   let criticSource = $state<"subscription" | "local">("subscription");
   let criticModel = $state("claude-opus-4-8");
   let criticRunning = $state(false);
+  let criticQueued = $state(false); // armed mid-stage; fires when staging ends
   let criticResult = $state<CriticResult | null>(null);
 
   // ---- Inventory (model picker + metrics join) ----
@@ -123,11 +124,23 @@
     new Map((criticResult?.rankings ?? []).map((r) => [r.model, r])),
   );
   // Rank (1 = best) by score, independent of the table's current sort.
+  // Competition ranking: tied scores share a place (1, 1, 3), so a top tie
+  // reads as #1 for both rows instead of bumping one down to a lower number.
   const rankByLabel = $derived.by(() => {
     const ranked = [...(criticResult?.rankings ?? [])].sort(
       (a, b) => b.score - a.score,
     );
-    return new Map(ranked.map((r, i) => [r.model, i + 1]));
+    const map = new Map<string, number>();
+    let prevScore: number | null = null;
+    let prevRank = 0;
+    ranked.forEach((r, i) => {
+      const rank =
+        prevScore !== null && r.score === prevScore ? prevRank : i + 1;
+      map.set(r.model, rank);
+      prevScore = r.score;
+      prevRank = rank;
+    });
+    return map;
   });
   const winnerLabel = $derived(criticResult?.winner ?? null);
 
@@ -149,11 +162,13 @@
     responses.find((c) => c.label === focusedLabel) ?? responses[0] ?? null,
   );
   const nonErrorCount = $derived(responses.filter((c) => !c.error).length);
+  // A critic source is usable once it has something to run: the subscription
+  // always is; a local critic needs a chosen model.
+  const criticModelValid = $derived(
+    criticSource === "subscription" || criticModel.trim() !== "",
+  );
   const canCritic = $derived(
-    nonErrorCount > 0 &&
-      !criticRunning &&
-      !running &&
-      (criticSource === "subscription" || criticModel.trim() !== ""),
+    nonErrorCount > 0 && !criticRunning && !running && criticModelValid,
   );
 
   const inputCmd = $derived(
@@ -243,6 +258,7 @@
     progress = [];
     focusedLabel = null;
     sortKey = "default";
+    criticQueued = false;
     try {
       result = await stageResponses({
         task,
@@ -260,6 +276,11 @@
       error = describeError(e);
     } finally {
       running = false;
+    }
+    // If a critic was queued mid-run, fire it now that staging has settled.
+    if (criticQueued) {
+      criticQueued = false;
+      if (canCritic) void critique();
     }
   }
 
@@ -287,6 +308,17 @@
       error = describeError(e);
     } finally {
       criticRunning = false;
+    }
+  }
+
+  // The critic button doubles as a queue control while staging runs: pressing
+  // it mid-run arms the critic to fire the instant staging finishes, so you
+  // don't have to wait around to kick it off.
+  function onCriticButton() {
+    if (running) {
+      criticQueued = !criticQueued;
+    } else {
+      void critique();
     }
   }
 
@@ -522,6 +554,12 @@
         </div>
       {/if}
 
+      <div class="run-row">
+        <button class="btn primary" disabled={running || !input.trim()} onclick={() => stage()}>
+          {running ? "Running…" : "Stage responses"}
+        </button>
+      </div>
+
       <label class="ctrl">
         Input
         <textarea bind:value={input} rows="7" placeholder={inputPlaceholder}></textarea>
@@ -533,12 +571,6 @@
           Paste any text or document to summarize.
         {/if}
       </p>
-
-      <div class="run-row">
-        <button class="btn primary" disabled={running || !input.trim()} onclick={() => stage()}>
-          {running ? "Running…" : "Stage responses"}
-        </button>
-      </div>
     </section>
 
     <!-- Right column: results table + critic + focused response. -->
@@ -550,8 +582,9 @@
         </div>
       {/if}
 
-      {#if responses.length > 0}
-        <!-- Phase-2 critic bar (fixed above the table — nothing pops below). -->
+      {#if running || responses.length > 0}
+        <!-- Phase-2 critic bar. Shown during a run too, so you can queue the
+             critic to fire the moment staging finishes — no waiting around. -->
         <div class="critic-bar">
           <div class="critic-row">
             <span class="critic-label">Critic</span>
@@ -569,17 +602,34 @@
                 <option value="" disabled>(no local models registered)</option>
               {/each}
             </select>
-            <button class="btn primary" disabled={!canCritic} onclick={() => critique()}>
-              {criticRunning ? "Judging…" : criticResult ? "Re-run critic" : "Run critic"}
+            <button
+              class="btn primary"
+              disabled={running ? !criticModelValid : !canCritic}
+              onclick={() => onCriticButton()}
+            >
+              {criticRunning
+                ? "Judging…"
+                : running
+                  ? criticQueued
+                    ? "Queued ✓"
+                    : "Queue critic"
+                  : criticResult
+                    ? "Re-run critic"
+                    : "Run critic"}
             </button>
             {#if criticRunning}<span class="spinner"></span>{/if}
             {#if winnerLabel}<span class="winner-tag">★ {winnerLabel}</span>{/if}
           </div>
+          {#if running && criticQueued}
+            <span class="sub-hint">Critic will run when staging finishes — click "Queued ✓" to cancel.</span>
+          {/if}
           {#if criticResult && criticResult.rankings.length === 0 && !criticRunning}
             <span class="sub-hint">Couldn't parse the critic's response — raw verdict below.</span>
           {/if}
         </div>
+      {/if}
 
+      {#if responses.length > 0}
         <!-- Response table: rows stream in; rank/score fill in place when the
              critic runs (no reflow). Click a header to sort. -->
         <table class="data critic-table">
@@ -610,10 +660,10 @@
                 </td>
                 <td>{c.kind}</td>
                 <td class="num">{c.latency_ms == null ? "—" : `${(c.latency_ms / 1000).toFixed(1)}s`}</td>
-                <td class="num">{runTokPerSec(c) == null ? "—" : runTokPerSec(c)!.toFixed(0)}</td>
+                <td class="num">{runTokPerSec(c) == null ? "—" : runTokPerSec(c)!.toFixed(1)}</td>
                 <td class="num">{poolFor(c)?.size_bytes != null ? fmtGb(poolFor(c)?.size_bytes) : "—"}</td>
                 <td class="num score" title={criticByLabel.get(c.label)?.rationale ?? ""}>
-                  {scoreOf(c) == null ? "—" : scoreOf(c)}
+                  {scoreOf(c) == null ? "—" : scoreOf(c)!.toFixed(1)}
                 </td>
               </tr>
             {/each}
@@ -694,7 +744,7 @@
 
             {#if ranking}
               <p class="critic-rationale">
-                <span class="ml">Critic</span> {ranking.score}/10 — {ranking.rationale}
+                <span class="ml">Critic</span> {ranking.score.toFixed(1)}/10 — {ranking.rationale}
               </p>
             {/if}
 
