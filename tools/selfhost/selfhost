@@ -5,7 +5,7 @@
 # selfhost — stand up and manage a persistent, self-hosted Proxenos daemon
 # for dogfooding during active development.
 #
-# This daemon powers the in-repo offload tooling (/draft-commit, /draft-arena,
+# This daemon powers the in-repo offload tooling (/draft-commit, /draft-critic,
 # /local-summarize), which POST to proxd's HTTP endpoint at
 # http://127.0.0.1:8645 (PROXENOS_ENDPOINT), routed to a local oMLX at :8000.
 #

@@ -4,7 +4,7 @@ A small lifecycle tool (plus a Claude Code skill + slash-command) that stands up
 a **separate, persistent** Proxenos daemon (`proxd`) and lets you **update** it to
 the latest dev code with one command, keep a **Last-Known-Good** build, and
 **rollback** instantly. It powers the in-repo offload tooling (`/draft-commit`,
-`/draft-arena`, `/local-summarize`), which POST to proxd's HTTP endpoint at
+`/draft-critic`, `/local-summarize`), which POST to proxd's HTTP endpoint at
 `http://127.0.0.1:8645` and route to a local oMLX at `:8000`.
 
 > macOS-only by design (the dev machine). No Linux/systemd support until needed.

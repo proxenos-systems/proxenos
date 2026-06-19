@@ -29,7 +29,7 @@ tools/offload/git-context main | tools/offload/offload run --task draft-pr --mod
 - Show the draft **verbatim** for review. NEVER run `git commit` / `gh pr create` yourself.
 - `local/draft` → Qwen3.6-35B-A3B (fast MoE; needs oMLX thinking-off, else falls back to Qwen3-30B-A3B-Instruct).
 - No open local model matches Claude's writing — for a side-by-side calibration against
-  Claude, use `/draft-arena`.
+  Claude, use `/draft-critic`.
 
 ## Provenance (honest attribution)
 
