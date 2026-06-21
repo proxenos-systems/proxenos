@@ -801,6 +801,43 @@ See also `docs/architecture/sandboxing.md`,
   as a short `Option<&Secret>` borrow and lives otherwise only in the resolver's
   `Zeroizing` cache — never in a log, error, audit payload, or panic message (the
   credentials-section plaintext rules apply end-to-end).
+- **LM Studio is a `Local`, dual-flavor backend** (v1.0/phase-9). `BackendKind::
+  LmStudio` is `SovereigntyClass::Local` and `flavor_admits_kind` admits it on
+  **both** `ApiFlavor` arms — because LM Studio serves a native Anthropic
+  `/v1/messages` *and* the OpenAI `/v1/chat/completions`, so Claude Code reaches it
+  with no translation and it routes WITHOUT `allow_hosted`. `flavor_admits_kind`'s
+  kind membership is a `matches!` allow-list (NOT a compile-checked exhaustive
+  match), so a direct test (`flavor_admits_lm_studio_on_both_flavors`) pins
+  both-flavor admission — forgetting an arm would *silently* sever Claude Code from
+  every LM Studio backend. Mis-classifying it `Hosted` (the fail-closed gate) is a
+  regression that severs local Linux inference. `LmStudio` is its OWN kind, not a
+  reuse of `OpenAiCompatible` (Hosted, OpenAI-only, different probe). The proto tag
+  (`BACKEND_KIND_LM_STUDIO = 4`, node-local band 1–99) and the `"lm_studio"`
+  discriminant string are append-only like their peers.
+- **`LmStudioAdapter` probes the native `/api/v1/models` via `origin()`, with one
+  call as liveness AND discovery** (v1.0/phase-9). LM Studio has no `/health`, so
+  the single `GET {origin}/api/v1/models` (origin derived by the shared
+  `crate::origin` helper from the stored `/v1` base — the second user that
+  justified hoisting it out of `mlx.rs`; inference still rides `/v1/...` unchanged)
+  serves both: a connection failure → clean `reachable:false` (no-churn); a backend
+  that *answered* with a non-success status or unparseable body → `Err` (the
+  destructive-empty rule — never reachable-with-no-pools). Residency derives from
+  the **`loaded_instances`** array (non-empty → `Evictable`, empty → `PagedOut`);
+  **`Resident` is reserved** — LM Studio exposes no pin/lock guarantee, and
+  Amendment 07 forbids claiming a stronger fact than the source supports (so a
+  loaded LM Studio model is honestly `Evictable`, below a pinned oMLX `Resident`).
+  The generative allow-list is `type ∈ {llm, vlm}` (live `/api/v1` emits `llm` +
+  `embedding`; `embedding` and any future type are skipped); Vision comes from
+  `capabilities.vision`, NOT the type. `quantization` is the native object's
+  `.name` (not id-parsed); the bare `key` is the `model_variant_id`. The probe
+  NEVER benchmarks and `trigger_bench` stays `Unsupported` (no LM Studio bench
+  surface; a portable calibrator is `docs/future/0027`). Credentials are optional
+  (keyless default; the backend's own key flows through the phase-7 bind-time
+  resolver when set — no new credential code). Inference dispatch, the sandbox
+  transport, routing, and audit are reused unchanged (audit kinds stay 43). The
+  live field shapes were re-grounded against a live instance (the design-notes
+  decisions 2 & 3 described the older `/api/v0` form — see the dated amendment).
+  Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (via `issue_from_template` from the seeded
   owner template) and `NetworkPolicy` (direct scoped `issue`, grant = EXACTLY the recipe's

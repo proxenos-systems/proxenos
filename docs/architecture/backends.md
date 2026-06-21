@@ -10,11 +10,12 @@ or expose an inference endpoint (phase-7).
 
 The abstraction is the
 [`BackendAdapter`](../../crates/proxenos-backends/src/lib.rs) trait; v1.0
-ships **three** implementations across two phases:
+ships **four** implementations across three phases:
 
 | Adapter | `BackendKind` | Phase | Probes | Auth |
 |---|---|---|---|---|
 | [`MlxAdapter`](../../crates/proxenos-backends/src/mlx.rs) | `Mlx` | v1.0/2 | [oMLX](https://github.com/jundot/omlx) — local, demand-paged, Apple Silicon | none (keyless loopback) |
+| [`LmStudioAdapter`](../../crates/proxenos-backends/src/lmstudio.rs) | `LmStudio` | v1.0/9 | LM Studio — local, dual-flavor, cross-platform; native `/api/v1/models` | none (keyless default; optional Bearer) |
 | [`AnthropicAdapter`](../../crates/proxenos-backends/src/anthropic.rs) | `Anthropic` | v1.0/5 | Anthropic's native API (`/v1/models`) | `x-api-key` + `anthropic-version` |
 | [`OpenAiCompatibleAdapter`](../../crates/proxenos-backends/src/openai_compatible.rs) | `OpenaiCompatible` | v1.0/5 | any OpenAI-shape provider (`/models`); first instance **OpenRouter** | `Authorization: Bearer` |
 
@@ -119,6 +120,67 @@ and never benchmarks: `effective_throughput` is populated *only* if oMLX's own
 prefix-cache-aware benchmark already exposes a prior result, else `None` (its
 first consumer is phase-6 routing). This is the adapter's defining behavioral
 commitment and a normative invariant.
+
+## `LmStudioAdapter`: the second local engine (v1.0/phase-9)
+
+LM Studio is the second *local* engine — and the first that runs on **Linux**,
+which makes it the concrete unblock for running the UI + backends e2e there. It
+is a **flavor-peer to oMLX, not an OpenAI-only backend**: as of v0.4.1 it serves
+a native Anthropic-compatible `/v1/messages` *in addition to* the OpenAI
+`/v1/chat/completions`, so Claude Code reaches it with **no translation** and the
+phase-7 cross-flavor-translation deferral stays deferred. It is therefore
+`BackendKind::LmStudio` (mirroring `Mlx`'s role — local, residency-aware,
+dual-flavor), **not** a reuse of `OpenAiCompatible` (which is `Hosted`,
+OpenAI-only, and probes a different surface). `flavor_admits_kind` admits
+`LmStudio` on **both** arms — a `matches!` allow-list, *not* a compile-checked
+exhaustive match, so a direct guard test pins both-flavor admission (forgetting
+an arm would silently sever Claude Code from LM Studio).
+
+The adapter is a near-structural copy of `MlxAdapter`, differing only in the four
+per-engine specifics (decision 7's seam):
+
+1. **Probe.** `GET {origin}/api/v1/models` via the shared
+   [`origin()`](../../crates/proxenos-backends/src/lib.rs) helper (the second user
+   that justified hoisting it out of `mlx.rs`) — the native REST API, richer than
+   the OpenAI `/v1/models` list. LM Studio has **no `/health`**, so this single
+   call is *both* liveness and discovery: a connection failure is a clean
+   `reachable:false` (no-churn); a backend that *answered* with a non-success
+   status or unparseable body is an `Err` (the destructive-empty rule — never
+   reachable-with-no-pools). The discovery path lives at the server root
+   (`/api/v1/...`) while inference rides `/v1/...` on the same origin, so
+   `inference_url` is unchanged.
+2. **Residency.** From the **`loaded_instances`** array (no flat `state` field):
+   non-empty → `Evictable`, empty → `PagedOut`. **`Resident` is reserved** — LM
+   Studio exposes no pin/lock guarantee (a loaded model can be JIT-evicted), and
+   Amendment 07 forbids claiming a stronger fact than the source supports. (So in
+   a mixed fleet an oMLX *pinned* `Resident` pool rightly outranks an
+   LM-Studio-loaded `Evictable` one on the residency sub-score.) Register LM
+   Studio with `PagingPolicy::DemandPaged` so `Evictable` is policy-legal.
+3. **Flavor.** Admitted on both `ApiFlavor` arms (above); `SovereigntyClass::Local`
+   so it routes **without** `allow_hosted` — mis-classifying it `Hosted` would put
+   a local engine behind the fail-closed hosted gate.
+4. **Calibration.** No `trigger_bench` override → the default
+   `AdapterError::Unsupported` (LM Studio has no `/admin/bench`). `PreferFastest`
+   stays data-free for LM Studio pools, as for hosted today; a portable
+   synthetic calibrator is recorded at [`docs/future/0027`](../future/0027-generic-synthetic-throughput-calibration.md).
+
+Normalization (grounded against a live `/api/v1/models`, 2026-06-20 — the
+design-notes' decisions 2 & 3 described the older `/api/v0` shape, see the
+design-notes amendment): `type ∈ {llm, embedding}` (no `vlm` — the generative
+allow-list keeps `llm`, and Vision comes from **`capabilities.vision`**, not the
+type); `quantization` is an **object** whose `.name` is the precision token (taken
+directly, *not* id-parsed as oMLX must); `max_context_length` → `context_window`
+(`Some(0)`→`None`); the bare **`key`** is the `model_variant_id` (exactly what
+`/v1/messages` accepts as `model`), `selected_variant` → `serving_variant`;
+`size_bytes` is the on-disk weight size. No server-version or admission-ceiling
+field exists, so `backend_version` / `observed_memory_ceiling_bytes` are `None`.
+
+Everything downstream — inference dispatch, the sandbox transport, credentials,
+routing, audit, the app's panes — is reused **unchanged** (audit kinds stay 43).
+The seeded `claude-code` recipe routes to an LM Studio pool with no edit (the
+`proxenos/default` Any alias). Credentials are optional: keyless by default; when
+the operator enables LM Studio auth, the backend's own key attaches via the
+phase-7 bind-time resolver (no new credential code).
 
 ## The hosted adapters (v1.0/phase-5)
 

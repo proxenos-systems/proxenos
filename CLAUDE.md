@@ -110,20 +110,40 @@ under `docs/architecture/`, close detail in commit bodies):
   device-ioctl/RW gap) that had left acceptance #1's "both platforms" false on
   Linux; base-image SHA recaptured. Open follow-up: reattach `future/0019`.
 
-**v1.0 is feature-complete at `0.8.0`** — all eight v1.0 phases closed. The
+- **9 — LM Studio backend** (`0.9.0`): `proxenos-backends` gains `LmStudioAdapter`
+  + `BackendKind::LmStudio` (Local, **dual-flavor** — OpenAI + native Anthropic
+  `/v1/messages`), the second *local* engine alongside oMLX and the first that
+  runs on Linux. The probe hits LM Studio's native `/api/v1/models` via the
+  shared `origin()` helper (residency from `loaded_instances` presence; native
+  object `quantization.name`; `type=llm` + `capabilities.vision`; `key` as model
+  id); `trigger_bench` stays `Unsupported`. Inference dispatch, transport,
+  credentials, routing, audit, and the panes are reused unchanged (the per-engine
+  surface is the four specifics — probe/residency/flavor/calibration, decision 7);
+  the seeded `claude-code` recipe reaches it with no edit. Onboarding generalized
+  to a `local_engine_*` detect-and-offer pair (oMLX + LM Studio cards).
+  **macOS-live-proven, Linux-structurally-ready**: the macOS brokered flagship
+  (oMLX + LM Studio coexisting) is the in-phase live gate; the Linux
+  youki→LM Studio live flagship is the **next phase's hard acceptance gate** (the
+  Linux GUI/LM Studio bringup), not "both platforms." No new audit kinds (stays
+  43), no new dep. Deep-dive: `backends.md`.
+
+**v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
+**phase-9 (LM Studio) is the first post-feature-complete extension of the v1.0
+phase track, shipped at `0.9.0`** — additive, still pre-1.0, the v1.0
+public-release acceptance gate unchanged. The
 remaining work to a tagged public release (CI signing secrets, the
 go-public / ADR-0009 licensing items, the launchctl→SMAppService revisit) is
 the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.8.2** (CI/CD
-housekeeping — cargo-nextest test parallelism + the `serial-sandboxes` group, the
-`scripts/gate.sh` wrapper, repo-committed Claude skills, and the PR-review
-Action; the v1.0/8r review-remediation + multi-seat-seam-hardening cleanup was
-`0.8.1`, see
-[`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md);
-phase-8 closed at `0.8.0`).
+Registered audit kinds total **43**; workspace version **0.9.0** (v1.0/phase-9 —
+the LM Studio backend, a second local engine; macOS-live-proven,
+Linux-structurally-ready). The `0.8.x` line: phase-8 closed at `0.8.0`, the
+v1.0/8r review-remediation + multi-seat-seam-hardening cleanup at `0.8.1` (see
+[`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md)),
+and CI/CD housekeeping (cargo-nextest parallelism + the `serial-sandboxes` group,
+`scripts/gate.sh`, repo-committed Claude skills, the PR-review Action) at `0.8.2`.
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
 as-builts, and the commit bodies (`git show <sha>` is verbose by design); this
@@ -166,7 +186,7 @@ qualify the track:
 | Qualifier | Track | Phases |
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
-| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app |
+| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio (post-feature-complete) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -203,8 +223,10 @@ qualify the track:
   (**v1.0/phase-4 close**, milestone 4.7 — harness recipes) → `0.5.0` (**v1.0/phase-5
   close**, milestone 5.5 — hosted adapters) → `0.6.0` (**v1.0/phase-6 close**,
   milestone 6.5 — routing engine + the bench trigger) → `0.7.0` (**v1.0/phase-7
-  close**, milestone 7.5 — the unified inference endpoint + the brokered flagship).
-  The next minor `0.8.0` lands at v1.0/phase-8 (mac app) close, and so on.
+  close**, milestone 7.5 — the unified inference endpoint + the brokered flagship)
+  → `0.8.0` (**v1.0/phase-8 close** — the control-plane app + distribution;
+  v1.0 feature-complete) → `0.9.0` (**v1.0/phase-9 close** — the LM Studio
+  backend, the first post-feature-complete phase-track extension), and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
@@ -430,6 +452,18 @@ or change an invariant, write it **in full there** and add/update **one line** h
   secret is a short `Option<&Secret>` borrow + the resolver's `Zeroizing` cache, never in
   logs/errors/audit; hosted cost vectors are probe-derived or zeros — no static price tables.
   Subsystem deep-dive: `docs/architecture/backends.md`.
+- LM Studio adapter (v1.0/phase-9): `LmStudio` is **`Local` + dual-flavor** —
+  `flavor_admits_kind` admits it on BOTH arms (a `matches!` allow-list, NOT
+  compile-checked → guarded by a direct test), and it routes without `allow_hosted`;
+  mis-classifying it `Hosted` severs Claude Code from local Linux inference. The probe
+  hits the native `/api/v1/models` via the shared `origin()` helper (one call =
+  liveness + discovery; no `/health`), residency from `loaded_instances` presence
+  (non-empty→`Evictable`, empty→`PagedOut`, **`Resident` reserved** — no pin signal),
+  native object `quantization.name` (not id-parsed), generative-only `type∈{llm,vlm}`
+  with Vision from `capabilities.vision`, `key` as `model_variant_id`; the empty result
+  is destructive (a reachable-but-unreadable `/api/v1/models` is `Err`); `trigger_bench`
+  stays `Unsupported`; credential optional (keyless default). No new audit kinds, no
+  transport/translation change. Deep-dive: `docs/architecture/backends.md`.
 - Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
   grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
   direct-scoped to the recipe's policy, before the shared create core validates them;

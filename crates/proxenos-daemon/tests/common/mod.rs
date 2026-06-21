@@ -1714,21 +1714,25 @@ pub async fn drive_live_claude_code_api_flagship(
 // v1.0/phase-7 milestone 7.4 — the flagship brokered-inference live drive
 // =============================================================================
 
-/// Register an oMLX backend (tag 70) with the live-test defaults. The
-/// endpoint URL follows the stored oMLX convention (`http://host:port/v1`).
-pub async fn register_mlx_backend(
+/// Register a local backend (tag 70) with the live-test defaults: demand-paged,
+/// `Local` sovereignty, keyless. The endpoint URL follows the stored
+/// `http://host:port/v1` convention (the adapter derives its probe origin from
+/// it). Used by both the oMLX and the v1.0/phase-9 LM Studio live drives — the
+/// genuine second caller that justifies the shared helper.
+pub async fn register_local_backend(
     d: &mut LiveDaemon,
     pool_cap: &str,
+    kind: proxenos_pools::BackendKind,
     endpoint_url: &str,
 ) -> Result<String> {
     use proxenos_pools::{
-        BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId,
-        PagingPolicy, SovereigntyClass, TrustClassIsolation,
+        BackendConfig, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId, PagingPolicy,
+        SovereigntyClass, TrustClassIsolation,
     };
     let cfg = BackendConfig {
         // The daemon stamps its own node identity; this field is ignored.
         node: NodeId::local(),
-        kind: BackendKind::Mlx,
+        kind,
         paging_policy: PagingPolicy::DemandPaged,
         endpoint_url: endpoint_url.to_string(),
         memory_ceiling_bytes: None,
@@ -1919,30 +1923,34 @@ pub async fn find_recipe_by_name(
 /// `http://127.0.0.1:8000`, or `PROXENOS_LIVE_OMLX_BASE_URL`), and
 /// `PROXENOS_LIVE_OMLX_MODEL` (a model id it serves; prefer one already
 /// loaded).
-pub async fn drive_live_claude_code_broker_flagship(
+async fn drive_live_claude_code_broker_local_engine(
     expected_kind: &str,
     test_name: &str,
+    engine: LocalEngineLive,
 ) -> Result<()> {
     if let Some(reason) = real_internet_skip_reason() {
         eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
-    if std::env::var("PROXENOS_LIVE_OMLX_TESTS").is_err() {
-        eprintln!("skipping {test_name}: PROXENOS_LIVE_OMLX_TESTS not set (opt-in oMLX test)");
+    if std::env::var(engine.tests_env).is_err() {
+        eprintln!(
+            "skipping {test_name}: {} not set (opt-in {} test)",
+            engine.tests_env, engine.engine_label
+        );
         return Ok(());
     }
-    let Ok(model) = std::env::var("PROXENOS_LIVE_OMLX_MODEL") else {
+    let Ok(model) = std::env::var(engine.model_env) else {
         eprintln!(
-            "skipping {test_name}: PROXENOS_LIVE_OMLX_MODEL not set (a model id the local \
-             oMLX serves; check /v1/models/status)"
+            "skipping {test_name}: {} not set (a model id the local {} serves)",
+            engine.model_env, engine.engine_label
         );
         return Ok(());
     };
-    // The stored oMLX endpoint convention is `http://host:port/v1`. Unlike
-    // the 4.7 direct-egress test, loopback is FINE here: the DAEMON dials
-    // the backend (host-side), not the guest — no nip.io workaround needed.
-    let omlx_url = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:8000/v1".to_string());
+    // The stored endpoint convention is `http://host:port/v1`. Unlike the 4.7
+    // direct-egress test, loopback is FINE here: the DAEMON dials the backend
+    // (host-side), not the guest — no nip.io workaround needed.
+    let base_url =
+        std::env::var(engine.base_url_env).unwrap_or_else(|_| engine.default_base_url.to_string());
 
     let project = TempDir::new().context("project tempdir")?;
     let work = TempDir::new().context("work tempdir")?;
@@ -1958,9 +1966,12 @@ pub async fn drive_live_claude_code_broker_flagship(
 
     // ---- the local inference substrate: backend → probed pool, NOTHING else
     // (no classification — the zero-operator-action proof).
-    register_mlx_backend(&mut d, &pool_cap, &omlx_url).await?;
+    register_local_backend(&mut d, &pool_cap, engine.kind, &base_url).await?;
     let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
-    eprintln!("{test_name}: oMLX pool {pool_id} for {model} discovered (left unclassified)");
+    eprintln!(
+        "{test_name}: {} pool {pool_id} for {model} discovered (left unclassified)",
+        engine.engine_label
+    );
 
     // ---- the daemon-SEEDED broker recipe, launched UNEDITED ----------------
     let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, "claude-code").await?;
@@ -2045,7 +2056,8 @@ pub async fn drive_live_claude_code_broker_flagship(
         "claude -p printed nothing; stderr: {stderr}"
     );
     eprintln!(
-        "{test_name}: claude (brokered, local oMLX) replied: {}",
+        "{test_name}: claude (brokered, local {}) replied: {}",
+        engine.engine_label,
         stdout.trim()
     );
 
@@ -2076,8 +2088,9 @@ pub async fn drive_live_claude_code_broker_flagship(
         .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
         .ok_or_else(|| {
             anyhow!(
-                "no sandbox-attributed route.decided selected the local oMLX pool {pool_id}; \
-                 got: {decided:?}"
+                "no sandbox-attributed route.decided selected the local {} pool {pool_id}; \
+                 got: {decided:?}",
+                engine.engine_label
             )
         })?;
     anyhow::ensure!(
@@ -2088,6 +2101,76 @@ pub async fn drive_live_claude_code_broker_flagship(
         "{test_name}: route.decided sandbox:{sandbox_id} → alias proxenos/default → pool {pool_id} ✓"
     );
     Ok(())
+}
+
+/// Per-engine knobs for [`drive_live_claude_code_broker_local_engine`] — the only
+/// things that differ between the oMLX and the v1.0/phase-9 LM Studio brokered
+/// flagships (the seeded recipe, the broker channel, and the assertions are
+/// identical because LM Studio is a dual-flavor local peer).
+struct LocalEngineLive {
+    /// Human label for skip / success lines (`oMLX`, `LM Studio`).
+    engine_label: &'static str,
+    /// The opt-in gate env var.
+    tests_env: &'static str,
+    /// The model-id env var (a model the engine serves).
+    model_env: &'static str,
+    /// The base-URL override env var.
+    base_url_env: &'static str,
+    /// The `http://host:port/v1` default if the override is unset.
+    default_base_url: &'static str,
+    /// The backend kind to register.
+    kind: proxenos_pools::BackendKind,
+}
+
+/// The v1.0/7.4 brokered flagship against a local **oMLX** backend (the founding
+/// loop). Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_OMLX_TESTS` +
+/// `PROXENOS_LIVE_OMLX_MODEL` (`PROXENOS_LIVE_OMLX_BASE_URL` overrides the
+/// `http://127.0.0.1:8000/v1` default).
+pub async fn drive_live_claude_code_broker_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_claude_code_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "oMLX",
+            tests_env: "PROXENOS_LIVE_OMLX_TESTS",
+            model_env: "PROXENOS_LIVE_OMLX_MODEL",
+            base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Mlx,
+        },
+    )
+    .await
+}
+
+/// The v1.0/phase-9 brokered flagship against a local **LM Studio** backend —
+/// the same founding loop, proving LM Studio is a dual-flavor local peer Claude
+/// Code reaches with no translation (the macOS half of decision 9; the Linux
+/// half is the next phase's hard gate). The seeded `claude-code` recipe is
+/// launched UNEDITED: the Anthropic `/v1/messages` flavor passes through to LM
+/// Studio byte-for-byte. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`
+/// (`PROXENOS_LIVE_LMSTUDIO_BASE_URL` overrides the `http://127.0.0.1:1234/v1`
+/// default).
+pub async fn drive_live_claude_code_broker_lmstudio(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_claude_code_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "LM Studio",
+            tests_env: "PROXENOS_LIVE_LMSTUDIO_TESTS",
+            model_env: "PROXENOS_LIVE_LMSTUDIO_MODEL",
+            base_url_env: "PROXENOS_LIVE_LMSTUDIO_BASE_URL",
+            default_base_url: "http://127.0.0.1:1234/v1",
+            kind: proxenos_pools::BackendKind::LmStudio,
+        },
+    )
+    .await
 }
 
 /// The hosted-bound brokered variant (v1.0/7.4, the PRD's "when a key is

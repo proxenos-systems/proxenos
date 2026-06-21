@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! Onboarding commands (v1.0/8.6) — the first-run flow that turns a
-//! fresh daemon into a usable node: detect a running oMLX and offer to
-//! register it, and (optionally) wire a hosted provider.
+//! Onboarding commands (v1.0/8.6; generalized to multiple local engines
+//! at v1.0/phase-9) — the first-run flow that turns a fresh daemon into a
+//! usable node: detect a running LOCAL engine (oMLX or LM Studio) and
+//! offer to register it, and (optionally) wire a hosted provider.
 //!
-//! The four oMLX tenets (phase-8 design-notes decision 1) hold here:
-//! this module NEVER manages the engine — it probes for one (a one-shot
+//! The four oMLX tenets (phase-8 design-notes decision 1) hold per-engine:
+//! this module NEVER manages an engine — it probes for one (a one-shot
 //! reachability check, not an adapter; the daemon's own probe loop is
 //! still the only thing that talks to a backend on the routing path),
 //! and then registers it as an ordinary backend over the existing
@@ -15,7 +16,7 @@
 //! makes.
 
 use crate::daemon::DaemonState;
-use crate::types::{AppError, OmlxProbe};
+use crate::types::{AppError, LocalEngineProbe};
 use prost::Message;
 use proxenos_pools::{
     BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId,
@@ -29,6 +30,24 @@ use zeroize::Zeroizing;
 /// (`proxenos-recipes` `DEFAULT_OMLX_BASE_URL`), so a detected-and-
 /// registered oMLX matches the seed out of the box.
 const DEFAULT_OMLX_ENDPOINT: &str = "http://127.0.0.1:8000";
+
+/// LM Studio's own server default (`lms server start` / the app's local
+/// server listen on `:1234`).
+const DEFAULT_LMSTUDIO_ENDPOINT: &str = "http://127.0.0.1:1234";
+
+/// Resolve a local-engine selector to its `BackendKind` and default
+/// endpoint. The selector strings are the append-only `backend_kind_str`
+/// discriminants the frontend already renders (`format.ts`).
+fn local_engine_shape(engine: &str) -> Result<(BackendKind, &'static str), AppError> {
+    match engine {
+        "mlx" => Ok((BackendKind::Mlx, DEFAULT_OMLX_ENDPOINT)),
+        "lm_studio" => Ok((BackendKind::LmStudio, DEFAULT_LMSTUDIO_ENDPOINT)),
+        other => Err(AppError::local(
+            "bad_request",
+            format!("unknown local engine {other:?} (expected mlx | lm_studio)"),
+        )),
+    }
+}
 
 /// How many model ids the probe surfaces to the UI — enough to show the
 /// engine is real, not the whole catalog.
@@ -49,16 +68,26 @@ struct ModelEntry {
 }
 
 /// Probe a candidate local-engine endpoint for an OpenAI-compatible
-/// `/v1/models` listing — the "is oMLX running here?" check onboarding
-/// runs BEFORE offering to register (tenet 4). Free: a model list, not
-/// an inference call. Never errors as a command — an unreachable engine
-/// is a normal answer (`serving: false`), not a failure.
+/// `/v1/models` listing — the "is this engine running here?" check
+/// onboarding runs BEFORE offering to register (tenet 4). `engine`
+/// selects the default endpoint when none is given (`mlx` → :8000,
+/// `lm_studio` → :1234); both serve the OpenAI `/v1/models` surface, so
+/// the probe is engine-agnostic. Free: a model list, not an inference
+/// call. Never errors as a command — an unreachable engine is a normal
+/// answer (`serving: false`), not a failure.
 #[tauri::command]
-pub async fn omlx_probe(endpoint: Option<String>) -> OmlxProbe {
+pub async fn local_engine_probe(engine: String, endpoint: Option<String>) -> LocalEngineProbe {
+    let default_endpoint = match local_engine_shape(&engine) {
+        Ok((_, default_endpoint)) => default_endpoint,
+        // An unknown engine selector is a benign not-serving answer (the
+        // probe never errors as a command); the typed refusal lives in the
+        // register path.
+        Err(_) => DEFAULT_OMLX_ENDPOINT,
+    };
     let endpoint = endpoint
         .map(|e| e.trim().trim_end_matches('/').to_string())
         .filter(|e| !e.is_empty())
-        .unwrap_or_else(|| DEFAULT_OMLX_ENDPOINT.to_string());
+        .unwrap_or_else(|| default_endpoint.to_string());
     let url = format!("{endpoint}/v1/models");
 
     let client = match reqwest::Client::builder()
@@ -67,7 +96,7 @@ pub async fn omlx_probe(endpoint: Option<String>) -> OmlxProbe {
     {
         Ok(c) => c,
         Err(e) => {
-            return OmlxProbe {
+            return LocalEngineProbe {
                 serving: false,
                 endpoint,
                 model_count: 0,
@@ -88,7 +117,7 @@ pub async fn omlx_probe(endpoint: Option<String>) -> OmlxProbe {
                     .collect();
                 let model_count = ids.len() as u32;
                 ids.truncate(PROBE_MODEL_SAMPLE);
-                OmlxProbe {
+                LocalEngineProbe {
                     serving: true,
                     endpoint,
                     model_count,
@@ -98,7 +127,7 @@ pub async fn omlx_probe(endpoint: Option<String>) -> OmlxProbe {
             }
             // Reachable but not OpenAI-shaped — something else is on the
             // port. Report it as not-serving with the reason.
-            Err(e) => OmlxProbe {
+            Err(e) => LocalEngineProbe {
                 serving: false,
                 endpoint,
                 model_count: 0,
@@ -106,21 +135,21 @@ pub async fn omlx_probe(endpoint: Option<String>) -> OmlxProbe {
                 error: Some(format!("response was not a model list: {e}")),
             },
         },
-        Ok(resp) => OmlxProbe {
+        Ok(resp) => LocalEngineProbe {
             serving: false,
             endpoint,
             model_count: 0,
             models: vec![],
             error: Some(format!("engine responded {}", resp.status())),
         },
-        Err(e) if e.is_connect() || e.is_timeout() => OmlxProbe {
+        Err(e) if e.is_connect() || e.is_timeout() => LocalEngineProbe {
             serving: false,
             endpoint,
             model_count: 0,
             models: vec![],
             error: None, // the ordinary "nothing there yet" case — no scary text
         },
-        Err(e) => OmlxProbe {
+        Err(e) => LocalEngineProbe {
             serving: false,
             endpoint,
             model_count: 0,
@@ -130,23 +159,27 @@ pub async fn omlx_probe(endpoint: Option<String>) -> OmlxProbe {
     }
 }
 
-/// Register a detected oMLX as a local MLX backend (tag 70) with the
-/// canonical local-engine config (the `register_mlx_backend` test
-/// helper's shape: demand-paged, local sovereignty, keyless). The
-/// daemon's probe loop then discovers its pools within a probe interval.
+/// Register a detected local engine (oMLX or LM Studio) as a local
+/// backend (tag 70) with the canonical local-engine config: demand-paged
+/// (so a loaded model maps to `Evictable`), `Local` sovereignty (routes
+/// without `allow_hosted`), keyless. The daemon's probe loop then
+/// discovers its pools within a probe interval. `engine` selects the kind
+/// + default endpoint via [`local_engine_shape`].
 ///
-/// Re-runnable: if an MLX backend at this endpoint already exists, its
-/// id is returned without registering a duplicate (onboarding can be
+/// Re-runnable: if a backend of this kind at this endpoint already exists,
+/// its id is returned without registering a duplicate (onboarding can be
 /// revisited).
 #[tauri::command]
-pub async fn omlx_register(
+pub async fn local_engine_register(
     state: tauri::State<'_, DaemonState>,
+    engine: String,
     endpoint: Option<String>,
 ) -> Result<String, AppError> {
+    let (kind, default_endpoint) = local_engine_shape(&engine)?;
     let endpoint = endpoint
         .map(|e| e.trim().trim_end_matches('/').to_string())
         .filter(|e| !e.is_empty())
-        .unwrap_or_else(|| DEFAULT_OMLX_ENDPOINT.to_string());
+        .unwrap_or_else(|| default_endpoint.to_string());
 
     let mut slot = state.session.lock().await;
     let session = slot
@@ -154,7 +187,7 @@ pub async fn omlx_register(
         .ok_or_else(|| AppError::local("disconnected", "not connected to a daemon"))?;
     let capability_id = session.session_cap("pool_manage").await?;
 
-    // Idempotency: don't stack duplicate MLX backends at the same
+    // Idempotency: don't stack duplicate backends of this kind at the same
     // endpoint if onboarding is re-run.
     let listed = session
         .round_trip(proto::client_frame::Body::ListBackends(
@@ -169,7 +202,7 @@ pub async fn omlx_register(
     for b in &listed.backends {
         let decoded = proxenos_pools::codec::decode_backend_instance(&b.encode_to_vec())
             .map_err(|e| AppError::local("io", format!("decode backend descriptor: {e}")))?;
-        if decoded.kind == BackendKind::Mlx && decoded.endpoint_url == endpoint {
+        if decoded.kind == kind && decoded.endpoint_url == endpoint {
             return Ok(decoded.id.to_string());
         }
     }
@@ -177,7 +210,7 @@ pub async fn omlx_register(
     let cfg = BackendConfig {
         // The daemon stamps its own node identity; this field is ignored.
         node: NodeId::local(),
-        kind: BackendKind::Mlx,
+        kind,
         paging_policy: PagingPolicy::DemandPaged,
         endpoint_url: endpoint,
         memory_ceiling_bytes: None,

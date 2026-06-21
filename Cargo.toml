@@ -28,11 +28,13 @@ exclude = ["third_party/arcbox-vz"]
 # (hosted adapters) close; 0.6.0 phase-6 (routing); 0.7.0 phase-7
 # (inference endpoint); 0.8.0 is v1.0/phase-8 (control-plane app +
 # distribution) close — v1.0 feature-complete (not yet the public ship;
-# see docs/release-engineering-followups.md).
+# see docs/release-engineering-followups.md); 0.9.0 is v1.0/phase-9
+# (LM Studio backend) close — the first post-feature-complete phase-track
+# extension (a second local engine), still pre-1.0.
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.8.2"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"

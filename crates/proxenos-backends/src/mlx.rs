@@ -65,26 +65,6 @@ impl MlxAdapter {
         Ok(Self { http })
     }
 
-    /// The oMLX server origin (`scheme://host[:port]`) derived from the
-    /// registered `/v1` endpoint URL. oMLX serves `/health` and `/openapi.json`
-    /// at the server root and `/v1/…` under it, so the adapter builds absolute
-    /// paths from the origin rather than joining onto the `/v1` base (where a
-    /// missing trailing slash would silently drop the `/v1` segment).
-    fn origin(endpoint_url: &str) -> Result<String, AdapterError> {
-        let parsed = url::Url::parse(endpoint_url).map_err(|e| AdapterError::InvalidEndpoint {
-            url: endpoint_url.to_string(),
-            detail: e.to_string(),
-        })?;
-        let origin = parsed.origin();
-        if !origin.is_tuple() {
-            return Err(AdapterError::InvalidEndpoint {
-                url: endpoint_url.to_string(),
-                detail: "endpoint has no usable scheme/host origin".to_string(),
-            });
-        }
-        Ok(origin.ascii_serialization())
-    }
-
     /// `GET {origin}/health` → reachable. A connection failure (the backend is
     /// down) is a clean `false`, not an error. Liveness is HTTP 2xx, not a
     /// body-string match — robust against a `/health` body that drifts across
@@ -272,7 +252,7 @@ impl BackendAdapter for MlxAdapter {
         // oMLX is keyless on loopback (v1); the credential slot is unused.
         _credential: Option<&Secret>,
     ) -> Result<ProbeResult, AdapterError> {
-        let origin = Self::origin(endpoint_url)?;
+        let origin = crate::origin(endpoint_url)?;
         // /health is the liveness gate. A down backend is a clean
         // Ok(reachable: false) — NOT an Err — so the reconcile marks it
         // Unreachable and (down-backend no-churn) leaves its pools untouched.
@@ -317,7 +297,7 @@ impl BackendAdapter for MlxAdapter {
         credential: Option<&Secret>,
         model_variant_id: &str,
     ) -> Result<ThroughputSample, AdapterError> {
-        let origin = Self::origin(endpoint_url)?;
+        let origin = crate::origin(endpoint_url)?;
         let bench_id = self
             .bench_start(&origin, credential, model_variant_id)
             .await?;
@@ -527,20 +507,6 @@ mod tests {
         // so the adapter must be object-safe.
         let adapter: Box<dyn BackendAdapter> = Box::new(MlxAdapter::new().expect("client init"));
         assert_eq!(adapter.kind(), BackendKind::Mlx);
-    }
-
-    #[test]
-    fn origin_drops_the_v1_path() {
-        let o = MlxAdapter::origin("http://127.0.0.1:8000/v1").expect("origin");
-        assert_eq!(o, "http://127.0.0.1:8000");
-    }
-
-    #[test]
-    fn origin_rejects_non_http_scheme() {
-        assert!(matches!(
-            MlxAdapter::origin("file:///etc/passwd"),
-            Err(AdapterError::InvalidEndpoint { .. })
-        ));
     }
 
     #[test]

@@ -75,6 +75,7 @@ enum BackendKindProto {
   BACKEND_KIND_MLX = 1;                  // oMLX (Apple Silicon)
   BACKEND_KIND_LEMONADE = 2;             // AMD (ROCm / Vulkan / FastFlowLM)
   BACKEND_KIND_VLLM = 3;                 // Nvidia
+  BACKEND_KIND_LM_STUDIO = 4;            // LM Studio (cross-platform; dual-flavor)
 
   // ---- Hosted / remote API providers (100+) ----
   // Generic OpenAI-compatible API: the catch-all for the long tail of hosted

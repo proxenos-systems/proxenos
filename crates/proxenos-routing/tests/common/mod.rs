@@ -70,6 +70,12 @@ impl BackendBuilder {
         Self::new(id, BackendKind::Mlx, PagingPolicy::DemandPaged)
     }
 
+    /// A local LM-Studio-shaped backend (DemandPaged, Local sovereignty,
+    /// dual-flavor like oMLX).
+    pub fn lm_studio(id: BackendInstanceId) -> Self {
+        Self::new(id, BackendKind::LmStudio, PagingPolicy::DemandPaged)
+    }
+
     /// A hosted Anthropic-shaped backend (Hosted paging, HostedTrusted).
     pub fn anthropic(id: BackendInstanceId) -> Self {
         Self::new(id, BackendKind::Anthropic, PagingPolicy::Hosted)

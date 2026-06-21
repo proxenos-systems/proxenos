@@ -71,6 +71,28 @@ pub fn backend_config(node: &str, endpoint_url: &str) -> BackendConfig {
     }
 }
 
+/// An LM Studio register config (v1.0/phase-9): a local, demand-paged,
+/// dual-flavor engine — `DemandPaged` (so loaded models map to `Evictable`) and
+/// `Local` sovereignty (routes without `allow_hosted`), keyless by default. The
+/// reconcile probes `{endpoint_url}` → `/api/v1/models` via the adapter's origin.
+pub fn lmstudio_backend_config(node: &str, endpoint_url: &str) -> BackendConfig {
+    BackendConfig {
+        node: NodeId::new(node).unwrap(),
+        kind: BackendKind::LmStudio,
+        paging_policy: PagingPolicy::DemandPaged,
+        endpoint_url: endpoint_url.to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
+    }
+}
+
 /// A hosted-backend register config: `Hosted` paging, the given kind / endpoint
 /// / credential / model_filter, `HostedTrusted` sovereignty (v1.0/phase-5).
 pub fn hosted_backend_config(

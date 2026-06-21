@@ -16,8 +16,10 @@ the comparison instead of re-deriving it.
 > "divergence" gets resolved — by us adopting it or by it failing — move
 > it to the ledger with a note rather than deleting it.
 
-**Last reviewed:** 2026-06-13 (oMLX Integrations-pane entry added at
-v1.0/8.6; IronClaw entry from 2026-06-10; MXC/OpenShell from 2026-06-03).
+**Last reviewed:** 2026-06-20 (the LM Studio dual-flavor local-engine entry +
+the local-engine-field-consolidation note added at v1.0/9; oMLX Integrations-pane
+entry from v1.0/8.6; IronClaw entry from 2026-06-10; MXC/OpenShell from
+2026-06-03).
 
 ## The systems
 
@@ -118,6 +120,22 @@ the trend to watch. **Revisit rule:** if oMLX grows sandboxing or
 multi-backend brokering, the territorial calculus reopens; until then the
 differentiation (containment + fleet + audit + multi-backend) holds, and
 oMLX remains the supplier whose improvements accrue to Proxenos pools.
+
+**LM Studio (engine) + the local-engine field consolidating (v1.0/9).** LM
+Studio is the second local engine Proxenos consumes (`LmStudioAdapter`,
+v1.0/phase-9) — and the first that runs on **Linux**, where oMLX (Apple-Silicon-
+only) cannot, which is the concrete unblock for the mesh-era "UI + backends e2e
+on Linux" goal. The broader observation worth tracking: the local-inference field
+is **consolidating on dual-flavor servers** that speak *both* the OpenAI
+(`/v1/chat/completions`) and a native **Anthropic-compatible** (`/v1/messages`)
+surface — oMLX and LM Studio both do, and Ollama / llama.cpp are the obvious next
+ones. That convergence is exactly what lets Proxenos broker any of them to Claude
+Code **uniformly, with no translation** (the phase-7 cross-flavor-translation
+deferral stays deferred). Proxenos's per-engine surface is the four adapter
+specifics (probe / residency / flavor / calibration); everything downstream is
+backend-generic, so each new dual-flavor engine is an adapter, not a re-plumb.
+The same adjacency tenets apply per-engine: Proxenos never manages the engine
+(no model download/load/quantize UI) — `lms` and the LM Studio app own that.
 
 ## Convergence ledger — bets the industry independently matched
 

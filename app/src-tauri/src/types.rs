@@ -578,13 +578,14 @@ pub struct AttachExitEvent {
     pub signal: Option<i32>,
 }
 
-/// The result of onboarding's pre-registration oMLX probe (v1.0/8.6):
-/// "is an OpenAI-compatible engine serving at this endpoint?" A normal
-/// answer either way — `serving: false` with `error: None` is the
-/// ordinary nothing-there-yet case, not a failure.
+/// The result of onboarding's pre-registration local-engine probe
+/// (v1.0/8.6; generalized to any local engine at v1.0/phase-9): "is an
+/// OpenAI-compatible engine serving at this endpoint?" A normal answer
+/// either way — `serving: false` with `error: None` is the ordinary
+/// nothing-there-yet case, not a failure.
 #[derive(Debug, Clone, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
-pub struct OmlxProbe {
+pub struct LocalEngineProbe {
     /// Whether the endpoint answered `/v1/models` with a model list.
     pub serving: bool,
     /// The endpoint probed (normalized: trimmed, no trailing slash) —

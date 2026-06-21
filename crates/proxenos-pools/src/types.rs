@@ -93,6 +93,10 @@ pub enum BackendKind {
     Lemonade,
     /// vLLM on Nvidia.
     Vllm,
+    /// LM Studio — a cross-platform local engine that serves BOTH the OpenAI
+    /// (`/v1/chat/completions`) and the native Anthropic (`/v1/messages`) wire
+    /// flavors, like oMLX. Probed via its native `/api/v1/models` REST API.
+    LmStudio,
     /// A generic hosted OpenAI-compatible API (Cerebras, Groq, Together,
     /// OpenRouter, …), distinguished from its peers by `endpoint_url`.
     OpenAiCompatible,
@@ -593,6 +597,7 @@ pub fn backend_kind_str(k: BackendKind) -> &'static str {
         BackendKind::Mlx => "mlx",
         BackendKind::Lemonade => "lemonade",
         BackendKind::Vllm => "vllm",
+        BackendKind::LmStudio => "lm_studio",
         BackendKind::OpenAiCompatible => "openai_compatible",
         BackendKind::Anthropic => "anthropic",
         BackendKind::OpenAi => "openai",

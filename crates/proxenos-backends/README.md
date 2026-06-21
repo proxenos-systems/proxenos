@@ -16,6 +16,13 @@ left it inert; this crate drives it by probing real inference backends.
   `record_backend_probe` / `upsert_pool_from_probe` write surface.
 - **`MlxAdapter`** (`mlx.rs`) — the oMLX implementation. oMLX is a demand-paged,
   continuously-batching MLX server on Apple Silicon with an OpenAI-compatible API.
+- **`LmStudioAdapter`** (`lmstudio.rs`, v1.0/phase-9) — the second *local* engine,
+  and the first that runs on Linux. Dual-flavor (OpenAI + native Anthropic
+  `/v1/messages`) and `Local`, so Claude Code reaches it with no translation. Probes
+  the native `/api/v1/models` via the shared `origin()` helper (one call = liveness +
+  discovery; residency from `loaded_instances`; native object `quantization.name`;
+  Vision from `capabilities.vision`; `key` as the model id). No bench surface →
+  `trigger_bench` inherits `Unsupported`.
 
 ## The probe contract
 

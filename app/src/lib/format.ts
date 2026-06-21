@@ -13,6 +13,8 @@ export function backendKindLabel(kind: string): string {
       return "Lemonade";
     case "vllm":
       return "vLLM";
+    case "lm_studio":
+      return "LM Studio";
     case "openai_compatible":
       return "OpenAI-compatible";
     case "anthropic":
