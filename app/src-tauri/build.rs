@@ -2,9 +2,13 @@
 // Copyright 2026 Dustin Douglas
 
 fn main() {
-    // Build scripts compile for the HOST, so this cfg mirrors the
-    // manifest's macOS gate: on Linux there is no tauri-build dep and
-    // nothing to do.
-    #[cfg(target_os = "macos")]
-    tauri_build::build();
+    // Run Tauri's compile-time codegen only when the desktop runtime half is
+    // being built (macOS per-push, the Linux Tauri build job, the bundle
+    // scripts — all pass `--features desktop`). Build scripts read crate
+    // features through `CARGO_FEATURE_*`, not `#[cfg(feature = ...)]`. The cheap
+    // webkit2gtk-less `--workspace` gate leaves `desktop` off, so this no-ops
+    // (tauri-build is the codegen crate — it pulls no gtk/webkit system lib).
+    if std::env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
+        tauri_build::build();
+    }
 }

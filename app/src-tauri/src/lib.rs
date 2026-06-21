@@ -13,36 +13,54 @@
 
 pub mod types;
 
-#[cfg(target_os = "macos")]
+// The functional modules are platform-neutral IPC-client code; they compile on
+// every desktop OS. v1.0/10.2 — the Linux fast-follow: the gate moved from
+// `cfg(target_os = "macos")` to the `desktop` feature so Linux builds the same
+// half (the platform split is now launchd-vs-systemd below, not the whole app).
+#[cfg(feature = "desktop")]
 mod attach;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod audit;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod credentials;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod critic;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod daemon;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod endpoint;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod jobs;
-#[cfg(target_os = "macos")]
-mod launchd;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod onboarding;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod pools;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod recipes;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod routing;
-#[cfg(target_os = "macos")]
+#[cfg(feature = "desktop")]
 mod settings;
 
-/// Build and run the Tauri app. macOS-only in v1.0 (phase-8 PRD); the
-/// Linux fast-follow flips the cfg gates.
-#[cfg(target_os = "macos")]
+// The daemon-lifecycle helper is the one platform-specific module: macOS uses a
+// launchd LaunchAgent, Linux a systemd user service. Both compile only under
+// `desktop`, expose the same two #[tauri::command]s (launch_agent_status /
+// launch_agent_set), and are aliased to `daemon_lifecycle` so the handler list
+// (and the frontend's ipc.ts) name a single path regardless of OS (v1.0/10.2).
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+mod launchd;
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+use launchd as daemon_lifecycle;
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+mod systemd;
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+use systemd as daemon_lifecycle;
+
+/// Build and run the Tauri app. Behind the `desktop` feature (macOS + Linux as
+/// of v1.0/10.2) — a no-feature build compiles only the cross-platform `types`
+/// half so the webkit2gtk-less `--workspace` gate stays green.
+#[cfg(feature = "desktop")]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -97,8 +115,8 @@ pub fn run() {
             routing::route_dry_run,
             settings::app_version,
             settings::default_state_dir,
-            launchd::launch_agent_status,
-            launchd::launch_agent_set,
+            daemon_lifecycle::launch_agent_status,
+            daemon_lifecycle::launch_agent_set,
             endpoint::endpoint_listen_status,
             endpoint::endpoint_listen_set,
             critic::stage_responses,
