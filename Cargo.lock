@@ -4096,10 +4096,12 @@ dependencies = [
 name = "proxenos-endpoint"
 version = "0.10.4"
 dependencies = [
+ "async-trait",
  "axum",
  "futures-util",
  "prost",
  "proxenos-audit",
+ "proxenos-backends",
  "proxenos-capabilities",
  "proxenos-credentials",
  "proxenos-pools",

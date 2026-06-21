@@ -149,6 +149,34 @@ pub trait BackendAdapter: Send + Sync {
     ) -> Result<ThroughputSample, AdapterError> {
         Err(AdapterError::Unsupported { kind: self.kind() })
     }
+
+    /// Ensure `model_variant_id` is loaded and ready to serve, for backends with
+    /// an on-demand load API (v1.0/0.10.5). Called by the inference path
+    /// (`proxenos-endpoint` dispatch) BEFORE forwarding to a target whose
+    /// advisory residency is [`proxenos_pools::Residency::PagedOut`] — the
+    /// demand-driven load, NOT the probe. The never-fault-in-to-measure rule for
+    /// [`BackendAdapter::probe`] is UNCHANGED: this is a separate, demand-path
+    /// action, never reached from a probe.
+    ///
+    /// The default is a **no-op**: a backend with no load API is "already ready"
+    /// from the caller's view, so routing proceeds exactly as today (oMLX,
+    /// Anthropic, OpenAI-compatible). Only backends that can load on demand
+    /// (LM Studio) override it.
+    ///
+    /// `endpoint_url`/`credential` mirror [`BackendAdapter::probe`].
+    /// Implementations MUST be **idempotent** — a no-op when the model is already
+    /// loaded — because a blind load can spawn a duplicate instance on some
+    /// engines (LM Studio's `/load` is not idempotent). Errors are advisory: the
+    /// caller logs and dispatches anyway (a still-unloaded target then fails on
+    /// its own, through the normal before-first-byte path).
+    async fn ensure_loaded(
+        &self,
+        _endpoint_url: &str,
+        _credential: Option<&Secret>,
+        _model_variant_id: &str,
+    ) -> Result<(), AdapterError> {
+        Ok(())
+    }
 }
 
 /// A fault during a probe that is NOT "the backend is down" (which is a normal

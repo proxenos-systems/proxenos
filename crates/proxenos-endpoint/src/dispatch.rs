@@ -21,7 +21,7 @@ use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::Stream;
 use proxenos_credentials::ResolveConsumer;
-use proxenos_pools::{BackendInstance, BackendInstanceId, BackendKind, PoolFilter};
+use proxenos_pools::{BackendInstance, BackendInstanceId, BackendKind, PoolFilter, Residency};
 use proxenos_routing::{
     ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool, RegistrySnapshot,
     RouteCandidate, RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
@@ -241,6 +241,35 @@ async fn forward_chain(
             },
             None => None,
         };
+
+        // Load-on-demand (v1.0/0.10.5 Item 3): a target whose ADVISORY residency
+        // is PagedOut is (probably) not in memory. Ask the backend's adapter to
+        // load it before we forward, so a paged-out local model serves instead of
+        // erroring. The probe NEVER does this — only this demand path. No-op for
+        // backends without a load API; idempotent for those that have one. The
+        // load is advisory: on error we log and forward anyway (a still-unloaded
+        // target then fails on its own, through the normal before-first-byte
+        // path). `routable = enabled AND reachable` is untouched — residency
+        // stays advisory; this is an inference-path action, not a routing gate.
+        if pool.residency == Residency::PagedOut {
+            if let Some(adapter) = state.adapters.iter().find(|a| a.kind() == backend.kind) {
+                if let Err(e) = adapter
+                    .ensure_loaded(
+                        &backend.endpoint_url,
+                        secret.as_ref(),
+                        &pool.model_variant_id,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        error = %e,
+                        backend = %backend.id.0,
+                        model = %pool.model_variant_id,
+                        "ensure_loaded failed; forwarding anyway"
+                    );
+                }
+            }
+        }
 
         // The model rewrite — the ONLY body mutation; everything else verbatim.
         let mut out_body = body.clone();

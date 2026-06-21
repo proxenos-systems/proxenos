@@ -126,6 +126,65 @@ impl BackendAdapter for LmStudioAdapter {
     // No `trigger_bench` override: LM Studio exposes no benchmark surface, so it
     // inherits the default `AdapterError::Unsupported` (a generic synthetic
     // calibrator over `/v1/chat/completions` tok/s is a recorded follow-up).
+
+    /// Load `model_variant_id` on demand via LM Studio's native load API
+    /// (v1.0/0.10.5 Item 3). The inference path calls this for a `PagedOut`
+    /// target before forwarding, so a paged-out model serves instead of erroring.
+    /// The probe path NEVER calls it (the never-fault-in rule holds).
+    async fn ensure_loaded(
+        &self,
+        endpoint_url: &str,
+        _credential: Option<&Secret>,
+        model_variant_id: &str,
+    ) -> Result<(), AdapterError> {
+        let origin = crate::origin(endpoint_url)?;
+        // Check-then-load. LM Studio's `POST /api/v1/models/load` is NOT
+        // idempotent: a POST against an already-loaded model spawns a SECOND
+        // instance (`…:2`), wasting memory. So confirm it isn't already loaded
+        // first, keyed on the same `loaded_instances` signal the probe reads. A
+        // down backend (`None`) is left to the inference path's own
+        // before-first-byte failover — `ensure_loaded` only acts when it can see
+        // the model is reachable-but-unloaded.
+        match self.fetch_models(&origin).await? {
+            None => return Ok(()),
+            Some(body) => {
+                if body
+                    .models
+                    .iter()
+                    .any(|m| m.key == model_variant_id && !m.loaded_instances.is_empty())
+                {
+                    return Ok(());
+                }
+            }
+        }
+        const ENDPOINT: &str = "/api/v1/models/load";
+        let url = format!("{origin}{ENDPOINT}");
+        let resp = self
+            .http
+            .post(&url)
+            .json(&LoadRequest {
+                model: model_variant_id,
+            })
+            .send()
+            .await
+            .map_err(|e| AdapterError::MalformedResponse {
+                endpoint: ENDPOINT.to_string(),
+                detail: format!("load request failed: {e}"),
+            })?;
+        resp.error_for_status()
+            .map_err(|e| AdapterError::MalformedResponse {
+                endpoint: ENDPOINT.to_string(),
+                detail: format!("load returned non-success: {e}"),
+            })?;
+        Ok(())
+    }
+}
+
+/// The `POST /api/v1/models/load` request body — `{"model": "<key>"}` (the
+/// only required field; learned live against the native API 2026-06-21).
+#[derive(serde::Serialize)]
+struct LoadRequest<'a> {
+    model: &'a str,
 }
 
 // =============================================================================

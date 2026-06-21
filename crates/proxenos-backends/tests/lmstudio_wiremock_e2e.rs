@@ -115,6 +115,89 @@ async fn full_probe_maps_the_native_api_fields() {
 }
 
 #[tokio::test]
+async fn ensure_loaded_noops_when_already_loaded() {
+    // The model is reported loaded (qwen has a loaded instance in WARM). A blind
+    // `POST /load` would spawn a duplicate instance, so check-then-load MUST skip
+    // the load entirely — it only reads `/api/v1/models`.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .mount(&server)
+        .await;
+    let adapter = LmStudioAdapter::new().unwrap();
+    let url = format!("{}/v1", server.uri());
+    adapter
+        .ensure_loaded(&url, None, "qwen/qwen3.6-35b-a3b")
+        .await
+        .unwrap();
+    let reqs = server.received_requests().await.unwrap();
+    assert!(
+        reqs.iter().all(|r| r.url.path() != "/api/v1/models/load"),
+        "an already-loaded model must NOT be re-loaded (LM Studio /load is not idempotent)"
+    );
+    assert!(
+        reqs.iter().any(|r| r.url.path() == "/api/v1/models"),
+        "ensure_loaded checks the model list before deciding to load"
+    );
+}
+
+#[tokio::test]
+async fn ensure_loaded_loads_a_paged_out_model() {
+    // The model is reported NOT loaded (gemma-4-e2b has zero instances in WARM) →
+    // ensure_loaded issues `POST /api/v1/models/load` with `{"model": "<key>"}`.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/models/load"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"status":"loaded"}"#))
+        .mount(&server)
+        .await;
+    let adapter = LmStudioAdapter::new().unwrap();
+    let url = format!("{}/v1", server.uri());
+    adapter
+        .ensure_loaded(&url, None, "google/gemma-4-e2b")
+        .await
+        .unwrap();
+    let reqs = server.received_requests().await.unwrap();
+    let load = reqs
+        .iter()
+        .find(|r| r.url.path() == "/api/v1/models/load")
+        .expect("a paged-out model must be loaded on demand");
+    let body: serde_json::Value = serde_json::from_slice(&load.body).unwrap();
+    assert_eq!(
+        body.get("model").and_then(|v| v.as_str()),
+        Some("google/gemma-4-e2b"),
+        "the load names the requested model key"
+    );
+}
+
+#[tokio::test]
+async fn probe_never_issues_a_load() {
+    // The probe NEVER faults a model in (the never-fault-in-to-measure rule):
+    // even with paged-out models in the response, a probe touches only the
+    // discovery GET, never `/load`.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .mount(&server)
+        .await;
+    let adapter = LmStudioAdapter::new().unwrap();
+    let url = format!("{}/v1", server.uri());
+    adapter.probe(&url, None).await.unwrap();
+    let reqs = server.received_requests().await.unwrap();
+    assert!(
+        reqs.iter().all(|r| r.url.path() != "/api/v1/models/load"),
+        "the probe must never load a model"
+    );
+}
+
+#[tokio::test]
 async fn down_backend_is_reachable_false_not_an_error() {
     // No mock mounted → the GET fails to connect → a clean reachable:false, and
     // (down-backend no-churn) no pools are touched. This is the connection-failure
