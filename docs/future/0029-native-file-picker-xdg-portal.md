@@ -3,9 +3,18 @@
 **Severity:** Minor (native-integration polish; the picker works, it's just not
 the host-native one).
 
-**Status:** documented; out of v1.0/phase-10 scope (phase-10 makes no
-Linux-specific UI change — only the `desktop` cfg-flip + the systemd lifecycle).
-No fix intended in phase-10.
+**Status:** RESOLVED at v1.0/0.10.5 (Item 5). `app/src-tauri/Cargo.toml` now
+selects rfd's `xdg-portal` backend for `tauri-plugin-dialog` on Linux
+(`[target.'cfg(target_os = "linux")'.dependencies]` → `default-features = false,
+features = ["xdg-portal"]`), so the picker is the host-native KDE/GNOME portal
+dialog instead of the GTK chooser. macOS keeps the crate default (its native
+dialog; rfd's `gtk3`/`xdg-portal` backends are Linux-only). Verified: the app
+builds `--features desktop` with the backend resolving to `rfd → xdg-portal →
+ashpd` (NOT gtk3), and the host carries `xdg-desktop-portal` +
+`xdg-desktop-portal-kde`, so under Plasma the FileChooser portal serves the
+native Breeze dialog. The final visual confirmation is a GUI glance via the
+running AppImage. Client-side only — no daemon/authority/CSP/permission change
+(`dialog:default` unchanged).
 
 ## Observation
 
