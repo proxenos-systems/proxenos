@@ -117,6 +117,8 @@ pub fn run() {
             settings::default_state_dir,
             daemon_lifecycle::launch_agent_status,
             daemon_lifecycle::launch_agent_set,
+            daemon_lifecycle::proxd_refresh_status,
+            daemon_lifecycle::proxd_refresh,
             endpoint::endpoint_listen_status,
             endpoint::endpoint_listen_set,
             critic::stage_responses,

@@ -127,10 +127,11 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.10.2** (v1.0/phase-10 —
-the Linux app + AppImage; the patch digit revs per milestone commit — M10.2, the
-first-ever Linux Tauri build + self-contained AppImage behind a `desktop` cargo feature;
-M10.1 was the Linux youki→LM Studio brokered flagship, live-recorded 2026-06-21). The `0.8.x` line: phase-8 closed at `0.8.0`, the
+Registered audit kinds total **43**; workspace version **0.10.3** (v1.0/phase-10 —
+the Linux app + AppImage; the patch digit revs per milestone commit — M10.3, the Linux
+daemon lifecycle (`systemd.rs` user service, installed-then-bundled `proxd`, the
+decision-4 version-refresh offer); M10.2 was the first Linux Tauri build + AppImage, M10.1
+the LM Studio brokered flagship recorded 2026-06-21). The `0.8.x` line: phase-8 closed at `0.8.0`, the
 v1.0/8r review-remediation + multi-seat-seam-hardening cleanup at `0.8.1` (see
 [`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md)),
 and CI/CD housekeeping (cargo-nextest parallelism + the `serial-sandboxes` group,

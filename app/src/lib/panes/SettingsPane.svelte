@@ -20,8 +20,11 @@
     endpointListenStatus,
     launchAgentSet,
     launchAgentStatus,
+    proxdRefresh,
+    proxdRefreshStatus,
     type EndpointListenStatus,
     type LaunchAgentStatus,
+    type ProxdRefreshState,
   } from "../ipc";
   import {
     REFRESH_OPTIONS,
@@ -43,6 +46,14 @@
   let launchAgent: LaunchAgentStatus | null = $state(null);
   let launchBusy = $state(false);
   let launchError: string | null = $state(null);
+
+  // Daemon refresh (decision 4): on Linux the running user-service proxd can lag
+  // the app's bundled copy after an app update; offer to redeploy + restart.
+  // Always no-refresh-needed on macOS (the bundle update is atomic), so the
+  // offer never shows there.
+  let proxdRefreshState: ProxdRefreshState | null = $state(null);
+  let refreshBusy = $state(false);
+  let refreshError: string | null = $state(null);
 
   // Loopback inference-endpoint launch default — read from config.toml,
   // no daemon connection needed (v1.0/8r, Finding A).
@@ -141,6 +152,29 @@
     appVer !== null && daemonVer != null && appVer !== daemonVer,
   );
 
+  // Re-evaluate the daemon-refresh offer (decision 4) whenever the connected
+  // daemon version changes. Passes the running version; the command compares it
+  // to the proxd the app would (re)deploy and reports whether to offer a
+  // refresh (never for an externally-managed proxd).
+  $effect(() => {
+    void proxdRefreshStatus(daemonVer)
+      .then((s) => (proxdRefreshState = s))
+      .catch(() => {});
+  });
+
+  async function doProxdRefresh() {
+    refreshBusy = true;
+    refreshError = null;
+    try {
+      launchAgent = await proxdRefresh();
+      proxdRefreshState = await proxdRefreshStatus(daemonVer);
+    } catch (e) {
+      refreshError = describeError(e);
+    } finally {
+      refreshBusy = false;
+    }
+  }
+
   async function pickStateDir() {
     const picked = await pickFolder({ directory: true, multiple: false });
     if (typeof picked === "string") dirDraft = picked;
@@ -233,8 +267,8 @@
   <p class="hint">
     Start the Proxenos daemon automatically when you log in, so the app
     and the <span class="mono">proxenos</span> CLI always find it — and the
-    local inference endpoint stays available. This adds a per-user macOS
-    login item; turn it off any time.
+    local inference endpoint stays available. This adds a per-user login item
+    (a macOS LaunchAgent / a Linux systemd user service); turn it off any time.
   </p>
   {#if launchAgent && !launchAgent.available}
     <p class="sub warn">
@@ -261,6 +295,22 @@
     {#if launchError}
       <p class="error">{launchError}</p>
     {/if}
+  {/if}
+  {#if proxdRefreshState?.refresh_available}
+    <div class="sub warn">
+      <span>
+        The running daemon (v{proxdRefreshState.running_version}) is older than
+        this app's bundled daemon (v{proxdRefreshState.resolved_version}).
+        Refreshing restarts the service into the new version — this ends any
+        in-progress sandbox sessions.
+      </span>
+      <button class="btn" disabled={refreshBusy} onclick={doProxdRefresh}>
+        {refreshBusy ? "Refreshing…" : "Refresh daemon"}
+      </button>
+    </div>
+  {/if}
+  {#if refreshError}
+    <p class="error">{refreshError}</p>
   {/if}
 </section>
 

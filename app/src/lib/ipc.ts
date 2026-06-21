@@ -25,6 +25,7 @@ import type { RecipeLaunchEvent } from "./bindings/RecipeLaunchEvent";
 import type { LaunchMountArg } from "./bindings/LaunchMountArg";
 import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
+import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
 import type { StageRequest } from "./bindings/StageRequest";
 import type { StageResult } from "./bindings/StageResult";
@@ -52,6 +53,7 @@ export type {
   LaunchMountArg,
   LocalEngineProbe,
   LaunchAgentStatus,
+  ProxdRefreshState,
   EndpointListenStatus,
   StageRequest,
   StageResult,
@@ -215,6 +217,25 @@ export function launchAgentStatus(): Promise<LaunchAgentStatus> {
  * default config.toml (endpoint on) exists. */
 export function launchAgentSet(enabled: boolean): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("launch_agent_set", { enabled });
+}
+
+/** Decision-4 (Linux): compare the running daemon's version (pass the connected
+ * session's daemon_version) to the proxd the app would deploy, to decide whether
+ * to offer a service refresh. On macOS this always reports no-refresh-needed
+ * (the daemon updates atomically with the app bundle). */
+export function proxdRefreshStatus(
+  runningVersion?: string | null,
+): Promise<ProxdRefreshState> {
+  return invoke<ProxdRefreshState>("proxd_refresh_status", {
+    runningVersion: runningVersion ?? null,
+  });
+}
+
+/** Decision-4 (Linux): refresh the user-service proxd to the app's bundled copy
+ * (rewrite the unit + restart). Refuses for an externally-managed proxd. A
+ * restart drops live sessions, so this is operator-initiated. No-op on macOS. */
+export function proxdRefresh(): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("proxd_refresh");
 }
 
 /** Launch-default state of the loopback inference listener, read from
