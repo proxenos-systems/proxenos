@@ -127,9 +127,10 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.9.0** (v1.0/phase-9 —
-the LM Studio backend, a second local engine; macOS brokered flagship live-proven
-2026-06-20, the Linux run the next phase's gate). The `0.8.x` line: phase-8 closed at `0.8.0`, the
+Registered audit kinds total **43**; workspace version **0.10.1** (v1.0/phase-10 —
+the Linux app + AppImage; phase-10 adopts a per-milestone version scheme, so the patch
+digit revs per milestone commit — M10.1, the Linux youki→LM Studio brokered flagship,
+live-recorded 2026-06-21). The `0.8.x` line: phase-8 closed at `0.8.0`, the
 v1.0/8r review-remediation + multi-seat-seam-hardening cleanup at `0.8.1` (see
 [`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md)),
 and CI/CD housekeeping (cargo-nextest parallelism + the `serial-sandboxes` group,
@@ -192,8 +193,12 @@ qualify the track:
   surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly what
   `0.y.z` signals. **Within `0.x`, the minor digit tracks the v1.0 phase number:** bump to
   `0.N.0` when **v1.0/phase-N closes**; patches (`0.N.x`) are fixes / docs / housekeeping
-  during that phase's development. The version is a progress ledger — `0.5.0` means
-  v1.0/phase-5 is done. `1.0.0` is the
+  during that phase's development. **Starting v1.0/phase-10 the patch digit tracks the
+  MILESTONE within the phase** (`0.<phase>.<milestone>`): each milestone commit revs the
+  patch (phase-10 runs `0.10.1`→`0.10.4` across its four milestone commits) and the phase
+  "closes" at its final-milestone version, not `0.N.0`. (Phases 1–9 closed at `0.N.0` with
+  patch-only housekeeping during development; that history stands.) The version is a
+  progress ledger — `0.5.0` means v1.0/phase-5 is done. `1.0.0` is the
   **first stable public release** — the v1.0 product feature-complete and the API
   committed stable (the acceptance gate in `docs/prds/v1.0/README.md`). After `1.0.0`,
   strict SemVer: breaking → major, compatible feature → minor, fix → patch. Applies to

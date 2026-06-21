@@ -109,6 +109,29 @@ async fn live_recipe_launch_claude_code_broker_flagship() -> Result<()> {
     drive_live_claude_code_broker_flagship("native_linux", test_name).await
 }
 
+/// The v1.0/phase-10 milestone 10.1 FLAGSHIP live validation (Linux half) —
+/// the **inherited phase-9 hard gate**, discharged here: the SAME in-sandbox
+/// brokered loop as the oMLX flagship, but routed to a local **LM Studio**
+/// backend through the rootless youki sandbox → daemon → LM Studio
+/// `/v1/messages`. This is the "UI + backends e2e on Linux" goal LM Studio was
+/// added to enable — Claude Code reaches a dual-flavor local peer on Linux with
+/// no translation, launched from the daemon-seeded `claude-code` recipe
+/// UNEDITED, with the alias default and the structural `sandbox:<id>`
+/// attribution asserted via `route.decided`. The drive is backend-neutral
+/// (`common::drive_live_claude_code_broker_lmstudio`); the macOS twin is in
+/// `recipes_live_e2e_macos.rs`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_claude_code_broker_lmstudio";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_lmstudio("native_linux", test_name).await
+}
+
 /// The v1.0/7.4 hosted-bound brokered variant (Linux half): the same
 /// in-sandbox brokered path with an `allow_hosted` alias routing to the
 /// real Anthropic backend (bind-time credential; `claude-haiku-4-5`-pinned).
