@@ -1,0 +1,228 @@
+# Linux packaging — the AppImage vehicle + the systemd-user-service lifecycle
+
+> Subsystem deep-dive for v1.0/phase-10 (the Linux bring-up of the control-plane
+> app). Companion to [`app.md`](app.md) (the app's architecture) and the locked
+> decisions in [`../prds/v1.0/phase-10-design-notes.md`](../prds/v1.0/phase-10-design-notes.md).
+> Normative one-liners live in [`invariants.md`](invariants.md); this file is the
+> narrative.
+
+## Why AppImage, and only AppImage
+
+Proxenos is a **control plane for a daemon that creates rootless sandboxes**, and
+that single fact decides the packaging:
+
+- **Flatpak is structurally infeasible and is a recorded non-goal.** `proxd`
+  creates youki containers (unprivileged user namespaces); a Flatpak runs under
+  bubblewrap, where nested rootless userns is restricted — worse on the
+  immutable/AppArmor configs in play. So `proxd`-with-youki cannot run inside a
+  Flatpak. That would relegate Flatpak to GUI-only-plus-a-separately-installed
+  host daemon — a two-step install whose sandbox buys little (the app reaches a
+  host daemon that creates host sandboxes). Not worth the complexity.
+- **AppImage is the honest fit:** unsandboxed and self-contained. It bundles
+  `proxd` and the webkit2gtk-4.1 runtime, so the app installs/manages the daemon
+  on the host and youki works normally. One download, runs.
+- **Snap / AUR / `deb`-as-distribution / Windows** are out of scope. `deb` is
+  built as a *convenience only* (it declares a webkit dependency rather than
+  bundling it), never a distribution target.
+
+## Immutable-distro fit (the design driver)
+
+The target hosts are immutable (Bazzite / ublue-ucore and similar). Two
+properties make the AppImage + user-service shape the right one, with **nothing
+touching the base**:
+
+- A self-contained AppImage needs no system package install — same-or-newer
+  glibc is the only requirement, met by building on the **Ubuntu 22.04 glibc
+  floor** (the Tauri-2 floor).
+- The daemon lifecycle is a **systemd *user* service** under
+  `~/.config/systemd/user/` (writable), not a system service or an
+  `rpm-ostree` layer. Rootless youki already works on these kernels (the
+  daemon CI's rootless-userns path).
+
+## The bring-up shape: a `desktop` cargo feature, not a bare cfg flip
+
+Every functional module of the app was `#[cfg(target_os = "macos")]` with a
+"Linux fast-follow flips the cfg gates" note. The naive flip — `macos` →
+`any(macos, linux)` — would break the existing `linux` CI job, which runs
+`cargo {clippy,nextest,doc} --workspace` on the gnu host **with no
+webkit2gtk**: the moment `tauri` becomes a Linux target-dependency that job must
+link the gtk/webkit tree.
+
+The mechanic (v1.0/10.2) is a **`desktop` cargo feature** (OFF by default):
+
+- The Tauri runtime + daemon-IPC-client deps are `optional = true` in
+  `[dependencies]`, gated by `desktop = ["dep:tauri", ...]`. The cheap
+  `--workspace` build (feature off) compiles only the cross-platform `types`
+  DTO half — no protoc/z3/webkit2gtk — exactly as before.
+- `build.rs` calls `tauri_build::build()` iff `CARGO_FEATURE_DESKTOP` is set
+  (build scripts read features via env, not cfg); `tauri-build` is the codegen
+  crate (no gtk pull) so it stays an unconditional build-dep.
+- The functional modules gate on `cfg(feature = "desktop")`. The one
+  platform-specific module is the daemon-lifecycle helper — `launchd` (macOS) /
+  `systemd` (Linux) — both under `desktop`, aliased to `daemon_lifecycle` so the
+  Tauri handler list and the frontend's `ipc.ts` name a single path regardless
+  of OS.
+
+**macOS is not regressed:** it still compiles the full Tauri half, now via
+`--features desktop` (the DMG build script + explicit `-p proxenos-app
+--features desktop` clippy/test/doc steps in the `macos` CI job) rather than the
+implicit macOS-target pull.
+
+## The Linux daemon lifecycle (`systemd.rs`)
+
+`systemd.rs` mirrors `launchd.rs` exactly — same `launch_agent_status` /
+`launch_agent_set` Tauri commands, the same `LaunchAgentStatus` DTO (no binding
+churn) — over a systemd **user** service:
+
+- Writes `~/.config/systemd/user/proxd.service` (`Type=simple`,
+  `Restart=on-failure`, `WantedBy=default.target`), then `systemctl --user
+  daemon-reload` + `enable --now` / `disable --now` / `is-active` for
+  install / remove / status.
+- The unit runs a **bare `proxd`**; its launch settings (above all
+  `--http-listen`, on for the loopback inference endpoint) come from
+  `<state_dir>/config.toml`, so enabling also writes a default config (endpoint
+  on) when none exists. An existing file is left untouched.
+
+### Installed-then-bundled `proxd` resolution (decisions 2/3)
+
+`resolve_proxd()` resolves the binary the service runs, in precedence order:
+
+1. `PROXENOS_PROXD` (explicit operator/dev override),
+2. a `proxd` on `PATH`,
+3. a known location (`/usr/local/bin/proxd`, `/usr/bin/proxd`),
+4. the AppImage-bundled copy (`$APPDIR/usr/bin/proxd`, or a `usr/bin` sibling of
+   the running exe — a `cargo run` dev build returns `None`, the Linux form of
+   launchd.rs's "Contents/MacOS only" guard).
+
+Every external source is marked **non-bundled**, so the app defers to it. This
+single rule is the **split-out seam** ([`../future/0028`](../future/0028-standalone-proxd-distribution.md)):
+a future standalone `proxd` distribution is picked up with no app change, because
+the app is only a *client* of `proxd` (socket discovery, no in-process link).
+
+## The updater + the Linux daemon-refresh (decision 4)
+
+AppImage being the only vehicle collapses the updater story: `tauri-plugin-updater`
+is retained as-is — the GitHub-releases `latest.json` endpoint + the pinned
+minisign pubkey from phase-8, with Linux (`linux-x86_64`) artifacts added.
+Tauri swaps the AppImage from its `.tar.gz` artifact. One signed path, one
+vehicle; no Flatpak read-only-`/app` fork.
+
+The **"daemon-updates-with-the-app" invariant is macOS-specific** (the daemon
+lived in the bundle and updated atomically). The honest Linux realization:
+
+- On macOS the bundle swap is atomic; `proxd_refresh_status` always reports
+  no-refresh-needed.
+- On Linux the GUI updates via the AppImage (carrying a fresh bundled `proxd`),
+  but the *running* user-service `proxd` is a separate copy. So on connect the
+  app compares the running version (the session's `daemon_version`) to the
+  resolved one (`proxd --version`) and **offers** to refresh — `proxd_refresh`
+  rewrites the unit + `systemctl --user restart`. A restart drops live
+  sessions, so it is operator-initiated (an offer, never automatic), and it
+  **no-ops for an externally-managed `proxd`** (decision 3 — the app never
+  overrides an operator-provided binary).
+
+## Rendering on a modern host: the EGL repack (v1.0/10.4)
+
+The bundle `tauri build` produces is **not directly shippable**. tauri/linuxdeploy
+pull the *build host's* (Ubuntu 22.04) `libwayland-*` and `libepoxy` in as
+transitive GTK/WebKit deps. On a host with a much newer Mesa — exactly the target
+audience, since Fedora Atomic / Bazzite ship bleeding-edge Mesa (26+) — those
+stale glue libs can't talk to the host driver, and the webkit **web process**
+aborts at startup:
+
+```
+Could not create default EGL display: EGL_BAD_PARAMETER. Aborting...
+```
+
+The webview never paints. The crash is backend-independent (X11 *and* Wayland)
+and independent of `WEBKIT_DISABLE_DMABUF_RENDERER` / compositing-mode /
+software-GL — it is the stale-userland-vs-new-host-Mesa skew, **not** a UI to
+redesign and not a Proxenos logic bug. The libEGL/libGL/libgbm/libdrm *vendor*
+libraries are (correctly) already excluded, so the host driver is in use; the
+offenders are the GL/compositor **glue** (`libwayland-*`, `libepoxy`) that must
+match the host too.
+
+The fix is the standard AppImage posture for driver/display-server libraries —
+exclude them so the host's modern copies load — applied as a **hard,
+non-optional post-build step** in `build-app-appimage-linux.sh`:
+
+1. `--appimage-extract` the freshly built AppImage,
+2. delete `usr/lib/libwayland-*.so*` + `usr/lib/libepoxy.so*` from the AppDir,
+3. repack with the **same `appimagetool`** tauri downloaded (extracted from
+   `~/.cache/tauri/linuxdeploy-plugin-appimage.AppImage` — the same type-2 runtime),
+4. assert `--appimage-version` still reports a `type2-runtime` commit.
+
+Hard, not optional, *because* the worst case — newest Mesa against the oldest-
+glibc build userland — **is** the primary audience (immutable Atomic desktops).
+Since the libs are *removed* (not re-bundled), the Ubuntu-build-vs-Fedora-host
+path difference never bites: the host loader resolves them from `/usr/lib64`
+(OSTree read-only `/usr`) unchanged.
+
+### FUSE2 and the type-2 runtime (Atomic)
+
+Fedora Atomic dropped the FUSE2 (`libfuse.so.2`) packages in the F44 cycle, so a
+*type-1* AppImage fails to launch (`libfuse.so.2` not found) before any of its
+code runs. Proxenos's AppImage uses the **static type-2 runtime**
+(`AppImage/type2-runtime`), which carries no `libfuse2` dependency — confirmed by
+`--appimage-version` (a `type2-runtime` commit) and `ldd` (no `libfuse`). The
+exclusion repack uses the same runtime, so the guarantee survives it, and the
+build **asserts** it. Atomic users run the AppImage straight from `$HOME` — no
+`rpm-ostree` FUSE2 layer.
+
+### The Critic pane (dogfooding)
+
+The build sets `VITE_PROXENOS_CRITIC=1`, which unhides the dev-only Critic pane
+through the frontend's existing build-time escape hatch (`App.svelte` /
+`ui.svelte.ts` both gate on it — **no source change**). A **temporary dogfooding
+enablement**; `VITE_PROXENOS_CRITIC=0` ships without it, and it should be dropped
+before a public release. The Rust `run_critic`/`stage_*` commands degrade
+gracefully when the in-repo `offload` tool / a `claude` binary are absent.
+
+### A note on the Flatpak-first current
+
+Atomic desktops are culturally Flatpak-first (Fedora recommends Flatpak and does
+not officially endorse AppImage; the same sentiment recurs in the webkitgtk
+threads). Worth knowing, but it does **not** reopen the decision: the
+daemon-can't-live-in-bubblewrap constraint is unchanged, so AppImage stays the
+right vehicle for *this* app even on a Flatpak-first distro.
+
+## Build + CI
+
+- **`scripts/build-app-appimage-linux.sh`** (the macOS-DMG-script mirror): build
+  `proxd` release, stage the triple-suffixed `externalBin` sidecar
+  (`binaries/proxd-x86_64-unknown-linux-gnu`, gitignored), `bun tauri build
+  --features desktop --bundles appimage deb`. `externalBin` + the Linux
+  `targets` are injected via `--config` (never the committed `tauri.conf.json`),
+  matching the macOS discipline. It then runs the **EGL repack** (above —
+  exclude `libwayland-*`/`libepoxy`, repack, assert type-2) and sets
+  `VITE_PROXENOS_CRITIC=1` (the dogfooding Critic pane).
+  `CREATE_UPDATER_ARTIFACTS=1` emits the signed `.AppImage.tar.gz` + `.sig`
+  (needs `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]`), tarred + signed **after** the
+  repack so the signature matches the shipped bytes.
+- **CI `linux-app-build` job** (ubuntu-22.04, the glibc floor): installs
+  webkit2gtk-4.1 + the link deps, runs the desktop clippy/test/doc gates, and
+  builds + uploads the AppImage. It uses the documented **empty base-image
+  hatch** (`PROXENOS_PREBUILT_BASE_IMAGE` → an empty file) so `proxd` links
+  without podman/musl — the job proves the desktop compile + the bundle
+  structure, not the sandbox runtime (the real base image is a devbox/release
+  concern, mirroring the `macos` job's guest-image hatch). The cheap `linux`
+  `--workspace` job and the `app` (frontend/ts-rs) job are untouched.
+- **`release.yml`** gains a Linux AppImage build + a `latest.json` merge step,
+  authored alongside the pending-secrets macOS path.
+
+## Where it runs vs. where it builds (immutable host)
+
+On an immutable Fedora-Atomic-class host the AppImage **runs** with nothing
+installed (self-contained). The **build** needs the GTK/webkit toolchain, which
+the immutable base doesn't carry — so the build happens in a toolbox/distrobox
+container (ubuntu:22.04) or in CI. This split is intrinsic to immutable distros
+and is the documented workflow.
+
+## What stays out (phase-10 non-goals)
+
+Flatpak / any sandboxed packaging (infeasible for the daemon); Snap/AUR;
+`deb`-as-distribution; Windows; splitting `proxd` into its own distribution *now*
+(the seam is built, the split is [`../future/0028`](../future/0028-standalone-proxd-distribution.md));
+the `future/0021` hosted-CI PTY substrate fix (the terminal pane is
+devbox-proven); any daemon/transport/routing/credential/endpoint/audit-kind
+change — phase-10 is a client-and-packaging phase, audit kinds stay 43.

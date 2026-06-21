@@ -350,6 +350,9 @@ can't is a separate-kernel micro-VM escalation tier.
   IronClaw-class runtimes are hosted today, ahead of strategos.
 - [`app.md`](app.md) — the control-plane app (v1.0/phase-8), where the
   four oMLX tenets are implemented and the launcher-hub division lives.
+- [`linux-packaging.md`](linux-packaging.md) — the Linux bring-up of the app
+  (v1.0/phase-10): the AppImage vehicle (Flatpak a structural non-goal), the
+  systemd-user-service lifecycle, and the installed-then-bundled `proxd` seam.
 - ADR [0002](../decisions/0002-no-local-tcp-boundary.md) — the UDS-only
   boundary; ClawJacked originates in IronClaw's product lineage.
 - ADR [0007](../decisions/0007-sandbox-session-authority-hardening.md) —

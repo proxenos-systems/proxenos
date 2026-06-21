@@ -33,9 +33,9 @@ Proxenos, and the daemon stands between it and everything it needs:
   latency, and cost.
 - **It records every consequential action** in a hash-chained, tamper-evident audit log.
 
-On macOS, a desktop control-plane app makes a node turnkey: install it and the daemon
-comes up as a login item, with panes for onboarding, status, pools, routing,
-credentials, recipes, and an attached terminal.
+On macOS and Linux, a desktop control-plane app makes a node turnkey: install it and the
+daemon comes up as a per-user login item, with panes for onboarding, status, pools,
+routing, credentials, recipes, and an attached terminal.
 
 That is the whole of v1.0 — a single-machine **harness broker / control plane**. It is
 deliberately *not* an agent framework, an inference engine, or a cloud service: it is the
@@ -136,12 +136,15 @@ remaining gate.
 
 ## Getting started
 
-**On macOS**, the control-plane app is the turnkey experience — but there's no published
-build yet (no tagged release or Homebrew Cask; those land at the public-release gate).
-Until then, build it from source with
-[`scripts/build-app-dmg-macos.sh`](scripts/build-app-dmg-macos.sh), then complete the short
-onboarding (optionally enroll a hosted-provider key and/or point it at a local oMLX server)
-and launch a harness. See [`docs/architecture/app.md`](docs/architecture/app.md) and
+**On macOS and Linux**, the control-plane app is the turnkey experience — but there's no
+published build yet (no tagged release, Homebrew Cask, or AppImage download; those land at
+the public-release gate). Until then, build it from source — the
+[DMG](scripts/build-app-dmg-macos.sh) on macOS, the
+[AppImage](scripts/build-app-appimage-linux.sh) on Linux (in a toolbox/distrobox on an
+immutable host) — then complete the short onboarding (optionally enroll a hosted-provider
+key and/or point it at a local engine — LM Studio on Linux, oMLX/LM Studio on macOS) and
+launch a harness. See [`docs/architecture/app.md`](docs/architecture/app.md),
+[`docs/architecture/linux-packaging.md`](docs/architecture/linux-packaging.md), and
 [`app/README.md`](app/README.md).
 
 **From source**, build the workspace (see below) and run `proxd`. For a source build the
@@ -196,20 +199,27 @@ doctests, and a clean `cargo doc`. Run it with [`scripts/gate.sh`](scripts/gate.
 ## The control-plane app
 
 v1.0 ships a desktop **control-plane app** ([`app/`](app/) — the `proxenos-app` Tauri
-core + a Svelte 5 frontend), macOS-only in v1.0 (the Linux build is a fast-follow; the
-Tauri core is already cross-platform behind cfg gates). It is an ordinary daemon IPC
-client carrying no authority of its own. The daemon (`proxd`) ships inside the app bundle
-and runs as a per-user launchd login item, so installing the app brings up the node.
-Distribution is, by design, a signed + notarized **DMG** with in-app updates
-(`tauri-plugin-updater`) — wired up in `release.yml` but not yet published; until the
-public-release gate, build the DMG locally with the script below.
+core + a Svelte 5 frontend) on **macOS and Linux** (the Tauri half is behind an
+OFF-by-default `desktop` cargo feature; v1.0/phase-10 brought up Linux). It is an ordinary
+daemon IPC client carrying no authority of its own. The daemon (`proxd`) ships inside the
+app artifact and the app manages it as a per-user login item — a launchd LaunchAgent on
+macOS, a `systemctl --user` service on Linux — so installing the app brings up the node.
+Distribution is, by design, a signed + notarized **DMG** (macOS) and a self-contained
+**AppImage** (Linux — the sole Linux vehicle; Flatpak is a structural non-goal because its
+bubblewrap sandbox can't host `proxd`'s rootless youki containers), both with in-app
+updates (`tauri-plugin-updater`) over one signed endpoint — wired up in `release.yml` but
+not yet published; until the public-release gate, build locally with the scripts below.
 
 - Dev loop + frontend conventions: [`app/README.md`](app/README.md).
-- Architecture: [`docs/architecture/app.md`](docs/architecture/app.md).
-- Build a DMG: [`scripts/build-app-dmg-macos.sh`](scripts/build-app-dmg-macos.sh)
+- Architecture: [`docs/architecture/app.md`](docs/architecture/app.md); Linux packaging:
+  [`docs/architecture/linux-packaging.md`](docs/architecture/linux-packaging.md).
+- Build a DMG (macOS): [`scripts/build-app-dmg-macos.sh`](scripts/build-app-dmg-macos.sh)
   (ad-hoc by default; `SIGN_IDENTITY=… NOTARIZE=1` for a release build). See
   [`docs/build/updater.md`](docs/build/updater.md) and
   [`docs/build/clean-machine-acceptance.md`](docs/build/clean-machine-acceptance.md).
+- Build an AppImage (Linux): [`scripts/build-app-appimage-linux.sh`](scripts/build-app-appimage-linux.sh)
+  — on an immutable host, build it in a toolbox/distrobox (or CI) on the Ubuntu-22.04
+  glibc floor; the resulting AppImage runs self-contained on same-or-newer-glibc distros.
 
 ## Roadmap
 
@@ -218,8 +228,8 @@ The v1.0 core is done; the near-term work broadens reach without changing the sh
 - **More local inference backends** — LM Studio shipped as the second local engine
   (v1.0/phase-9, the first to run on Linux); Lemonade/vLLM/Ollama next, so any
   machine's accelerator is a first-class pool.
-- **The desktop app on Linux** — the Tauri core already builds cross-platform; this is
-  packaging and validation.
+- **The desktop app on Linux** — shipped (v1.0/phase-10): a self-contained AppImage with
+  a systemd-user-service daemon lifecycle and the signed updater retained.
 - **Thinking-model controls** — first-class handling of reasoning/non-reasoning modes
   through the endpoint and routing.
 - **A networked mesh (v2)** — route inference across a fleet of your own machines, with

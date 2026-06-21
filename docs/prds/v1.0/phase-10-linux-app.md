@@ -92,6 +92,45 @@ The inherited flagship is the integration truth (devbox, env-gated, recorded). T
   phase-9 hard gate (the first local engine to serve Claude Code on Linux),
   discharged. `test result: ok. 1 passed`, 43.04s.
 
+- **M10.4 — AppImage EGL fix + the build (toward acceptance #5).** The
+  `tauri build` AppImage did not render on a modern host: the bundled (Ubuntu
+  22.04) `libwayland-*`/`libepoxy` collided with the host Mesa 26.1 and the webkit
+  web process aborted `Could not create default EGL display: EGL_BAD_PARAMETER`
+  (blank/non-native webview — backend-independent, NOT a UI to change). Root cause
+  confirmed by excluding those libs so the host's modern copies load (host EGL
+  verified healthy: `eglinfo` GBM/Wayland/X11 on radeonsi, Mesa 26.1.3; display
+  scale 1, so no XWayland blur). `build-app-appimage-linux.sh` now repacks the
+  AppImage as a hard post-build step (extract → exclude `libwayland-*`/`libepoxy` →
+  repack with the tauri-downloaded `appimagetool` → assert type-2). Verified on the
+  x86_64 Fedora-Atomic devbox: the repacked AppImage launches and renders the
+  **unchanged phase-8 webview** in a native KDE window (server-side decorations,
+  the Proxenos bundle icon) — operator-confirmed. Artifact: 188 MB, `proxd` 123 MB
+  (real base image embedded), `--appimage-version` → `type2-runtime` (no
+  `libfuse2`; the FUSE2-less Atomic hosts run it). The dev Critic pane is enabled
+  (`VITE_PROXENOS_CRITIC=1`, temporary dogfooding).
+
+- **M10.4 — app e2e on Linux (acceptance #5): MET.** Operator-run on the x86_64
+  Fedora-Atomic devbox **2026-06-21** from the repacked AppImage: daemon started
+  via the **Settings → "Start daemon at login"** toggle (M10.3 systemd user
+  service — `proxd.service` active, the embedded base image unpacked to
+  `~/.local/share/proxenos/base-image/`, recipes + route-aliases seeded);
+  **LM Studio onboarded** (`backend.registered` + 4 `pool.discovered`:
+  `gpt-oss-120b/20b`, `qwen3.6-27b/35b-a3b`); pools render; the **`route.decided`
+  feed live** (10 decisions brokered to LM Studio `qwen3.6-27b`, preset
+  `prefer_local`, via the host-loopback endpoint — incl. the dogfood Critic pane);
+  and the **terminal pane PTY-attached to a live Claude Code sandbox** (Claude
+  Code v2.1.185 launched in a rootless youki sandbox via tag-91 attach — the
+  devbox-gated PTY piece, demonstrated in the app), with the **egress policy
+  correctly denying** the unauthorized `api.anthropic.com`.
+  - **Gap found (pre-existing, out of phase-10 scope):** a terminal-pane-launched
+    interactive `claude` does not inherit the inference-wired broker env
+    (`BROKER_BASE_URL`/`ANTHROPIC_BASE_URL` is injected into the sandbox's
+    main-process OCI spec — `oci_spec.rs`, gated on `inference_wired` — but not the
+    PTY exec), so it falls back to `api.anthropic.com` instead of the broker. The
+    brokered `claude -p` path itself is the M10.1 recorded flagship (via `exec_in`);
+    phase-10 changed nothing on this path (audit kinds 43, no daemon change). Filed
+    as `future/0030`, fix targeted **`0.10.5`**.
+
 ## Risks and open questions
 
 - **The first Linux Tauri build** — the top-uncertainty item now that Flatpak is gone: webkit2gtk-4.1 availability/version on the build base, the cfg-flip surfacing macОS assumptions in "platform-neutral" code, the glibc floor for AppImage portability across distros (incl. immutable). M2 is xhigh for exactly this.
