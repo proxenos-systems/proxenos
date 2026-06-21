@@ -3,11 +3,14 @@
 > **Status:** As-built (closed 2026-06-20, `0.9.0`). Shipped `BackendKind::LmStudio`
 > (Local, dual-flavor) + `LmStudioAdapter` (native `/api/v1/models` probe), the
 > dual-flavor dispatch + routing coverage, the `local_engine_*` onboarding
-> generalization, and the **macOS** brokered live flagship. The field-level
-> decisions 2 & 3 were re-grounded against a live `/api/v1` instance — see the
-> design-notes "Amendments / as-built corrections (2026-06-20)". **Linux live**
-> (youki→LM Studio) is the next phase's hard acceptance gate (the Linux GUI/LM
-> Studio bringup), per the macOS-live-proven / Linux-structurally-ready close.
+> generalization, and the macOS brokered flagship. Field-level decisions 2 & 3 were
+> re-grounded against a live `/api/v1` instance — see the design-notes "Amendments
+> / as-built corrections". **Live-proof:** the macOS in-sandbox brokered flagship
+> (`live_macos_recipe_launch_claude_code_broker_lmstudio`) PASSED live — recorded
+> 2026-06-20: claude-code → broker → daemon → LM Studio, brokered keyless reply,
+> `route.decided` `sandbox:<id>`→`proxenos/default`→the LM Studio pool (acceptance
+> #5 met by a recorded run, not an assertion). The **Linux** youki→LM Studio run is
+> the next phase's hard acceptance gate (the Linux GUI/LM Studio bringup).
 > Original status: Draft, ready for the executor to turn into an implementation plan.
 > **Priority:** The pre-mesh backend-generalization feature — a second *local* engine (LM Studio) alongside oMLX, which (a) generalizes the backend layer past the single-engine assumption and (b) gives Linux a local backend Claude Code can reach, the concrete prerequisite for running the UI + backends e2e on Linux. Close bumps the workspace minor (**`0.9.0`** — confirm the naming/version per the design-notes header).
 > **Read first:** [`phase-9-lmstudio-design-notes.md`](phase-9-lmstudio-design-notes.md) — its nine decisions are locked; this PRD assumes them. The executor builds the detailed step plan from this pair (the established division: PRD → agent plan → agent execution).
@@ -30,12 +33,12 @@ Add LM Studio as a second local inference engine. LM Studio is a flavor-peer to 
 6. Optional credential (keyless default; `Bearer`/`x-api-key` when the operator enables LM Studio auth) via the existing bind-time resolver — no new credential code.
 7. App onboarding **detects** a running LM Studio (default `:1234`) and offers registration; the backend/pool panes render LM Studio pools (kind label + residency) with no new panes; engine ops deep-link/CLI-point out (the oMLX tenets, per-engine).
 8. The **live flagship on both platforms**: in-sandbox Claude Code → daemon → LM Studio (Linux *and* macOS), `route.decided` attribution asserted, the alias default proven; plus an OpenAI-flavor harness round-trip to exercise the `/v1/chat/completions` path.
-9. `docs/architecture/landscape.md` entry (dual-flavor local-engine consolidation); the `docs/future/0022` generic-calibrator note; the design-notes amendments + as-built pass; **`0.9.0`**.
+9. `docs/architecture/landscape.md` entry (dual-flavor local-engine consolidation); the `docs/future/0027` generic-calibrator note; the design-notes amendments + as-built pass; **`0.9.0`**.
 
 ## Non-goals
 
 - **Cross-flavor translation** — unneeded (LM Studio is dual-flavor); the phase-7 v1.x deferral stands.
-- **A generic synthetic throughput calibrator** — recorded as `future/0022`; `trigger_bench` stays `Unsupported` for LM Studio here.
+- **A generic synthetic throughput calibrator** — recorded as `future/0027`; `trigger_bench` stays `Unsupported` for LM Studio here.
 - **`loaded_context_length` precision, embedding routing, the `lms`-CLI control surface, model loading/unloading from the app** — engine management is out (decision 8); `max_context_length`-as-fact and the JIT/failover behavior (decision 3) are the v1 story.
 - **Ollama / llama.cpp / `Lemonade` / `Vllm`** — same shape, future engines; this milestone establishes the pattern (decision 7), it does not implement them.
 - **Any change to the sandbox transport, the egress posture, the credential model, routing scoring, or audit kinds** — all reused unchanged (kinds stay **43**).
@@ -67,7 +70,7 @@ Register an LM Studio backend through the daemon; reconcile → pools appear wit
 LM Studio headless (`lms server start`) on **Linux** and **macOS**; a small model loaded (or JIT enabled). Drive the founding loop: `recipe_launch` the seeded `claude-code` → in-guest `claude -p` round-trip **through the daemon to LM Studio** → assert a `route.decided` with `sandbox:<id>` attribution selecting the LM Studio pool, the alias default working with no recipe edit, the keyless path (or auth, if cheap). Plus an OpenAI-flavor harness (or a direct `/v1/chat/completions` client) to exercise that path. Gate the live drives behind an env var (the `PROXENOS_LIVE_*` idiom; LM Studio reachability is the skip condition). **Stop-and-ask** if the live API shape diverges from the captured fixtures (re-ground, don't paper over) or if anything would touch a normative posture.
 
 ### Milestone 9.4 — UI detection + docs + close (Session B)
-App onboarding: detect a running LM Studio at the configured/default endpoint and offer registration (the oMLX detect-and-offer flow); confirm the backend/pool panes render LM Studio pools correctly (no new panes); engine-management intents deep-link/CLI-point out. `landscape.md` entry; the `future/0022` generic-calibrator doc + its index row; the design-notes amendments dated; the README/as-built pass recording LM Studio as the second local backend and the Linux-flagship generalization; **`0.9.0`** + ledger.
+App onboarding: detect a running LM Studio at the configured/default endpoint and offer registration (the oMLX detect-and-offer flow); confirm the backend/pool panes render LM Studio pools correctly (no new panes); engine-management intents deep-link/CLI-point out. `landscape.md` entry; the `future/0027` generic-calibrator doc + its index row; the design-notes amendments dated; the README/as-built pass recording LM Studio as the second local backend and the Linux-flagship generalization; **`0.9.0`** + ledger.
 
 ## Normative invariants (what reviewers must protect)
 
@@ -90,7 +93,7 @@ Fixtures captured against a live LM Studio instance are the unit-test backbone (
 4. Dual-flavor dispatch works (wiremock: rewrite asserted, keyless + Bearer, failover); the broker channel and egress show no diff.
 5. **The live flagship passes on both Linux and macOS**: in-sandbox Claude Code → daemon → LM Studio, attribution + pool selection asserted via `route.decided`, alias default unedited; the OpenAI-flavor path exercised.
 6. App detects a running LM Studio and offers registration; panes render LM Studio pools; engine ops point out.
-7. `landscape.md`, `future/0022`, the design-notes amendments, the as-built pass; **`0.9.0`**.
+7. `landscape.md`, `future/0027`, the design-notes amendments, the as-built pass; **`0.9.0`**.
 8. Standard gate green; audit kinds at **43**; no new external dep beyond what `reqwest`/the existing stack already provides.
 
 ## Risks and open questions
@@ -102,4 +105,4 @@ Fixtures captured against a live LM Studio instance are the unit-test backbone (
 
 ## What this phase does NOT cover
 
-Cross-flavor translation; a generic calibrator (`future/0022`); embedding/`loaded_context_length` precision; other local engines (Ollama/llama.cpp/`Lemonade`/`Vllm`); any sandbox-transport, egress, credential-model, routing-score, or audit-kind change; the mesh work.
+Cross-flavor translation; a generic calibrator (`future/0027`); embedding/`loaded_context_length` precision; other local engines (Ollama/llama.cpp/`Lemonade`/`Vllm`); any sandbox-transport, egress, credential-model, routing-score, or audit-kind change; the mesh work.

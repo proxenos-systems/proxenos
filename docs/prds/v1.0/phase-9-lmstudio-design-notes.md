@@ -56,7 +56,7 @@ LM Studio defaults to **no auth**; when the operator enables "Require Authentica
 
 ## Decision 6 — Calibration: typed `Unsupported` now; a generic synthetic calibrator later
 
-LM Studio has no oMLX-style `/admin/api/bench` endpoint, so `LmStudioAdapter::trigger_bench` returns the typed **`Unsupported`** (the hosted-adapter precedent) — `PreferFastest` stays data-free for LM Studio pools, which is acceptable (same as hosted today). But LM Studio's native API **returns per-request `tokens_per_second`/TTFT stats**, which makes a *generic* synthetic calibrator tractable and worth recording as a follow-up: a fixed-prompt probe against `/v1/chat/completions` reading the returned tok/s would retrofit **LM Studio and every OpenAI-compatible backend** (and could even measure hosted pools) — a reusable capability, not LM-Studio-specific. **Future-doc** (`docs/future/0022-generic-synthetic-throughput-calibration.md`): the gap, the shape (operator-triggered, the existing `calibrate` carve-out — the probe still never benches), and that it supersedes per-engine bench endpoints as the portable path. Out of scope here to keep the milestone tight.
+LM Studio has no oMLX-style `/admin/api/bench` endpoint, so `LmStudioAdapter::trigger_bench` returns the typed **`Unsupported`** (the hosted-adapter precedent) — `PreferFastest` stays data-free for LM Studio pools, which is acceptable (same as hosted today). But LM Studio's native API **returns per-request `tokens_per_second`/TTFT stats**, which makes a *generic* synthetic calibrator tractable and worth recording as a follow-up: a fixed-prompt probe against `/v1/chat/completions` reading the returned tok/s would retrofit **LM Studio and every OpenAI-compatible backend** (and could even measure hosted pools) — a reusable capability, not LM-Studio-specific. **Future-doc** (`docs/future/0027-generic-synthetic-throughput-calibration.md`): the gap, the shape (operator-triggered, the existing `calibrate` carve-out — the probe still never benches), and that it supersedes per-engine bench endpoints as the portable path. Out of scope here to keep the milestone tight.
 
 ## Decision 7 — The generalization seam (what is now generic vs per-backend)
 
@@ -109,8 +109,22 @@ unread** in v1 — `context_window` reports `max_context_length`; the smaller lo
 allocation is a dispatch-time reality, not a routing fact.
 
 Naming/version note resolved: shipped at **`0.9.0`** (the phase-as-minor
-convention extended one past the eight planned v1.0 phases). Live-proof scope:
-**macOS-live-proven in-phase** (oMLX + LM Studio coexisting); the **Linux
-youki→LM Studio live flagship is the next phase's hard acceptance gate**, not a
-"both platforms" claim here. Generic-calibrator follow-up filed at
-`docs/future/0027` (NOT 0022 — that number was already taken).
+convention extended one past the eight planned v1.0 phases). Live-proof scope —
+**stated honestly (the phase-8 youki lesson):** what ran live in-phase is the
+**component checks** (`/api/v1/models` shape + a `/v1/messages` POST returning a
+real `msg_*` body) and the **host-path dogfood** (the dogfood daemon → LM Studio
+dispatch: a real `/v1/messages` round-trip through Proxenos's endpoint with the
+model rewrite + keyless path, drafting this phase's own commit). The
+**in-sandbox brokered flagship** (`live_macos_recipe_launch_claude_code_broker_lmstudio`:
+recipe_launch → broker channel → daemon → LM Studio with `route.decided`
+attribution) **PASSED live on macOS — recorded 2026-06-20** (against a fresh
+same-day AVF guest image, harness-signed proxd; 1 passed in 27.25s). Transcript:
+the LM Studio pool was probe-discovered (`qwen/qwen3.6-35b-a3b`),
+`npm install -g @anthropic-ai/claude-code` ran in-guest through the egress proxy,
+the in-guest env carried the broker pump address (`:52002`) + `proxenos/default`,
+the brokered keyless `claude -p` replied `proxenos`, and `route.decided` recorded
+`sandbox:42303de2-… → alias proxenos/default → the LM Studio pool`. So acceptance
+#5 is met on macOS by a recorded run, not an assertion (the phase-8 youki lesson:
+component-verified ≠ full-loop-recorded). The **Linux** youki→LM Studio run
+remains the next phase's hard acceptance gate. Generic-calibrator follow-up filed
+at `docs/future/0027` (NOT 0022 — that number was already taken).

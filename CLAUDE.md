@@ -111,21 +111,11 @@ under `docs/architecture/`, close detail in commit bodies):
   Linux; base-image SHA recaptured. Open follow-up: reattach `future/0019`.
 
 - **9 — LM Studio backend** (`0.9.0`): `proxenos-backends` gains `LmStudioAdapter`
-  + `BackendKind::LmStudio` (Local, **dual-flavor** — OpenAI + native Anthropic
-  `/v1/messages`), the second *local* engine alongside oMLX and the first that
-  runs on Linux. The probe hits LM Studio's native `/api/v1/models` via the
-  shared `origin()` helper (residency from `loaded_instances` presence; native
-  object `quantization.name`; `type=llm` + `capabilities.vision`; `key` as model
-  id); `trigger_bench` stays `Unsupported`. Inference dispatch, transport,
-  credentials, routing, audit, and the panes are reused unchanged (the per-engine
-  surface is the four specifics — probe/residency/flavor/calibration, decision 7);
-  the seeded `claude-code` recipe reaches it with no edit. Onboarding generalized
-  to a `local_engine_*` detect-and-offer pair (oMLX + LM Studio cards).
-  **macOS-live-proven, Linux-structurally-ready**: the macOS brokered flagship
-  (oMLX + LM Studio coexisting) is the in-phase live gate; the Linux
-  youki→LM Studio live flagship is the **next phase's hard acceptance gate** (the
-  Linux GUI/LM Studio bringup), not "both platforms." No new audit kinds (stays
-  43), no new dep. Deep-dive: `backends.md`.
+  + `BackendKind::LmStudio` (Local, dual-flavor — OpenAI + native Anthropic
+  `/v1/messages`); the second local engine, the first to run on Linux. No new
+  audit kinds (stays 43), no new dep. macOS brokered flagship live-proven
+  (recorded 2026-06-20); the Linux youki→LM Studio run is the next phase's hard
+  gate. Deep-dive: `backends.md`.
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phase-9 (LM Studio) is the first post-feature-complete extension of the v1.0
@@ -138,8 +128,8 @@ the soft-public-availability gate — its own checklist in
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
 Registered audit kinds total **43**; workspace version **0.9.0** (v1.0/phase-9 —
-the LM Studio backend, a second local engine; macOS-live-proven,
-Linux-structurally-ready). The `0.8.x` line: phase-8 closed at `0.8.0`, the
+the LM Studio backend, a second local engine; macOS brokered flagship live-proven
+2026-06-20, the Linux run the next phase's gate). The `0.8.x` line: phase-8 closed at `0.8.0`, the
 v1.0/8r review-remediation + multi-seat-seam-hardening cleanup at `0.8.1` (see
 [`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md)),
 and CI/CD housekeeping (cargo-nextest parallelism + the `serial-sandboxes` group,
