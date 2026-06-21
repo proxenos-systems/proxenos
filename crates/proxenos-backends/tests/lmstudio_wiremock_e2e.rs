@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The v1.0/phase-9 end-to-end probe test: the *real* [`LmStudioAdapter`] probing
+//! a `wiremock` server that serves the committed 2026-06-20 `/api/v1/models`
+//! capture, driven through [`reconcile_pools`] against a real `SqlitePoolRegistry`.
+//! This exercises the full path — HTTP request, response decode, field mapping,
+//! and registry write — over the wire, for the LM Studio backend specifically.
+//!
+//! There is no live LM Studio in CI, so the server is mocked; the fixture is a
+//! real capture (see `tests/fixtures/lmstudio-2026-06-20/README.md`). Unlike
+//! oMLX, LM Studio has no `/health` or `/openapi.json` — the single
+//! `/api/v1/models` GET is both liveness and discovery.
+
+mod common;
+
+use common::{cred_harness, json_200, lmstudio_backend_config, open_registry};
+use proxenos_backends::{BackendAdapter, LmStudioAdapter, reconcile_pools};
+use proxenos_pools::{Modality, PoolRegistry, Reachability, Residency};
+use std::sync::Arc;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const WARM: &str = include_str!("fixtures/lmstudio-2026-06-20/models.warm.json");
+
+/// One adapter slice holding the real `LmStudioAdapter`.
+fn lmstudio_adapters() -> Vec<Box<dyn BackendAdapter>> {
+    vec![Box::new(LmStudioAdapter::new().expect("client init"))]
+}
+
+#[tokio::test]
+async fn full_probe_maps_the_native_api_fields() {
+    let server = MockServer::start().await;
+    // The native REST API is the ONLY endpoint — no /health, no /openapi.json.
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .mount(&server)
+        .await;
+
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
+    let id = reg
+        .register_backend(
+            lmstudio_backend_config("local", &format!("{}/v1", server.uri())),
+            actor,
+        )
+        .await
+        .unwrap();
+    let registry: Arc<dyn PoolRegistry> = Arc::new(reg);
+
+    let report = reconcile_pools(&registry, &lmstudio_adapters(), &ch.resolver)
+        .await
+        .unwrap();
+    assert_eq!(report.backends_probed, 1);
+    assert_eq!(report.backends_reachable, 1);
+    // 3 generative llm pools; the embedding entry is filtered out.
+    assert_eq!(report.pools_upserted, 3);
+    assert_eq!(report.pools_removed, 0);
+
+    let b = registry.get_backend(&id).await.unwrap().unwrap();
+    assert_eq!(b.reachability, Reachability::Reachable);
+    // LM Studio reports no server version / admission ceiling.
+    assert_eq!(b.backend_version, None);
+    assert_eq!(b.memory_ceiling_bytes, None);
+    assert!(b.last_probed_at.is_some());
+
+    let pools = registry.list_pools(true).await.unwrap();
+    assert_eq!(pools.len(), 3, "3 generative pools; embedding skipped");
+    assert!(pools.iter().all(|p| p.backend_instance == id));
+    assert!(pools.iter().all(
+        |p| p.cost_vector.input_usd_per_mtok == 0.0 && p.cost_vector.output_usd_per_mtok == 0.0
+    ));
+    assert!(pools.iter().all(|p| p.effective_throughput.is_none()));
+    assert!(pools.iter().all(|p| p.last_probed_at.is_some()));
+    // The embedding model never becomes a pool.
+    assert!(
+        pools
+            .iter()
+            .all(|p| p.model_variant_id != "text-embedding-nomic-embed-text-v1.5"),
+        "the embedding is non-generative and must not become a pool"
+    );
+
+    let by_id = |needle: &str| {
+        pools
+            .iter()
+            .find(|p| p.model_variant_id == needle)
+            .unwrap_or_else(|| panic!("pool {needle} present"))
+            .clone()
+    };
+
+    // The loaded model maps to Evictable (never Resident — no pin signal), with
+    // the object quantization name, the native context, and vision from the
+    // capability flag. The model_variant_id is the bare `key`.
+    let loaded = by_id("qwen/qwen3.6-35b-a3b");
+    assert_eq!(loaded.residency, Residency::Evictable);
+    assert_eq!(loaded.model_facts.quantization.as_deref(), Some("4bit"));
+    assert_eq!(loaded.model_facts.context_window, Some(262_144));
+    assert_eq!(loaded.model_facts.size_bytes, Some(20_429_364_306));
+    assert_eq!(
+        loaded.model_facts.modality,
+        vec![Modality::Text, Modality::Vision]
+    );
+
+    // The not-loaded models are PagedOut.
+    assert_eq!(
+        pools
+            .iter()
+            .filter(|p| p.residency == Residency::PagedOut)
+            .count(),
+        2
+    );
+    // Resident is never reported for LM Studio.
+    assert!(pools.iter().all(|p| p.residency != Residency::Resident));
+}
+
+#[tokio::test]
+async fn down_backend_is_reachable_false_not_an_error() {
+    // No mock mounted → the GET fails to connect → a clean reachable:false, and
+    // (down-backend no-churn) no pools are touched. This is the connection-failure
+    // branch distinct from the answered-but-faulted branch below.
+    let server = MockServer::start().await;
+    let uri = server.uri();
+    drop(server); // stop the server so the port refuses connections.
+
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
+    reg.register_backend(
+        lmstudio_backend_config("local", &format!("{uri}/v1")),
+        actor,
+    )
+    .await
+    .unwrap();
+    let registry: Arc<dyn PoolRegistry> = Arc::new(reg);
+
+    let report = reconcile_pools(&registry, &lmstudio_adapters(), &ch.resolver)
+        .await
+        .unwrap();
+    assert_eq!(report.backends_probed, 1);
+    assert_eq!(report.backends_reachable, 0);
+    assert_eq!(report.pools_upserted, 0);
+}
+
+#[tokio::test]
+async fn answered_but_unparseable_marks_unreachable_and_keeps_pools() {
+    // First pass: a healthy probe writes 3 pools. Second pass: the backend
+    // answers /api/v1/models with garbage — the destructive-empty rule makes this
+    // an Err (Unreachable), NOT a reachable-with-no-pools that would remove every
+    // pool. The pools survive.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+
+    let (_tmp, _store, _audit, reg, actor) = open_registry().await;
+    let ch = cred_harness().await;
+    let id = reg
+        .register_backend(
+            lmstudio_backend_config("local", &format!("{}/v1", server.uri())),
+            actor,
+        )
+        .await
+        .unwrap();
+    let registry: Arc<dyn PoolRegistry> = Arc::new(reg);
+    let adapters = lmstudio_adapters();
+
+    let r1 = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
+    assert_eq!(r1.pools_upserted, 3);
+
+    let r2 = reconcile_pools(&registry, &adapters, &ch.resolver)
+        .await
+        .unwrap();
+    assert_eq!(r2.backends_reachable, 0, "garbled body ⇒ unreachable");
+    assert_eq!(
+        r2.pools_removed, 0,
+        "the destructive-empty rule keeps pools"
+    );
+
+    let b = registry.get_backend(&id).await.unwrap().unwrap();
+    assert_eq!(b.reachability, Reachability::Unreachable);
+    assert_eq!(
+        registry.list_pools(true).await.unwrap().len(),
+        3,
+        "pools survive a transient garbled probe"
+    );
+}

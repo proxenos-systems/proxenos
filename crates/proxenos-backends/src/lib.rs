@@ -21,11 +21,13 @@
 #![deny(missing_docs)]
 
 pub mod anthropic;
+pub mod lmstudio;
 pub mod mlx;
 pub mod openai_compatible;
 pub mod reconcile;
 
 pub use anthropic::AnthropicAdapter;
+pub use lmstudio::LmStudioAdapter;
 pub use mlx::MlxAdapter;
 pub use openai_compatible::OpenAiCompatibleAdapter;
 pub use reconcile::{ReconcileReport, reconcile_pools};
@@ -194,4 +196,46 @@ pub enum AdapterError {
         /// The backend kind that does not support the operation.
         kind: BackendKind,
     },
+}
+
+/// The backend server origin (`scheme://host[:port]`) derived from a registered
+/// `/v1` endpoint URL. A residency-aware local adapter (oMLX, LM Studio) serves
+/// its discovery / liveness paths at the server *root* (`/health`,
+/// `/openapi.json`, `/api/v1/models`) while inference rides `/v1/…` under it, so
+/// the adapter builds absolute paths from the origin rather than joining onto the
+/// `/v1` base (where a missing trailing slash would silently drop the `/v1`
+/// segment). Shared by [`mlx`] and [`lmstudio`] — the second user is the rule's
+/// trigger for the helper, not a violation.
+pub(crate) fn origin(endpoint_url: &str) -> Result<String, AdapterError> {
+    let parsed = url::Url::parse(endpoint_url).map_err(|e| AdapterError::InvalidEndpoint {
+        url: endpoint_url.to_string(),
+        detail: e.to_string(),
+    })?;
+    let origin = parsed.origin();
+    if !origin.is_tuple() {
+        return Err(AdapterError::InvalidEndpoint {
+            url: endpoint_url.to_string(),
+            detail: "endpoint has no usable scheme/host origin".to_string(),
+        });
+    }
+    Ok(origin.ascii_serialization())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_drops_the_v1_path() {
+        let o = origin("http://127.0.0.1:8000/v1").expect("origin");
+        assert_eq!(o, "http://127.0.0.1:8000");
+    }
+
+    #[test]
+    fn origin_rejects_non_http_scheme() {
+        assert!(matches!(
+            origin("file:///etc/passwd"),
+            Err(AdapterError::InvalidEndpoint { .. })
+        ));
+    }
 }

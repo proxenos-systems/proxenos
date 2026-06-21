@@ -14,10 +14,10 @@
 mod common;
 
 use common::*;
-use proxenos_pools::{CapabilityClass, Modality, Residency, SovereigntyClass};
+use proxenos_pools::{BackendKind, CapabilityClass, Modality, Residency, SovereigntyClass};
 use proxenos_routing::{
     AliasTarget, ApiFlavor, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot,
-    ResolvedKind, RouteAlias, RouteOutcome, RouteRequest, RouterState, decide,
+    ResolvedKind, RouteAlias, RouteOutcome, RouteRequest, RouterState, decide, flavor_admits_kind,
 };
 use proxenos_types::PoolId;
 
@@ -535,6 +535,73 @@ fn flavor_filter_admits_only_matching_backends() {
         !contains(&out, pid(3)),
         "OpenAI-compatible backend filtered out"
     );
+}
+
+/// The load-bearing guard for v1.0/phase-9: `flavor_admits_kind` is a `matches!`
+/// allow-list, NOT a compile-checked exhaustive match — adding `BackendKind::
+/// LmStudio` does not error if it is omitted from an arm, and the omission would
+/// *silently* sever Claude Code from every LM Studio backend. This DIRECT,
+/// standalone assertion (not an incidental consequence of a routing row) makes
+/// dropping either arm a red build instead of a three-months-later mystery.
+/// LM Studio, like oMLX, speaks BOTH wire flavors natively.
+#[test]
+fn flavor_admits_lm_studio_on_both_flavors() {
+    assert!(
+        flavor_admits_kind(ApiFlavor::Anthropic, BackendKind::LmStudio),
+        "LM Studio must serve the Anthropic /v1/messages flavor"
+    );
+    assert!(
+        flavor_admits_kind(ApiFlavor::OpenAiCompatible, BackendKind::LmStudio),
+        "LM Studio must serve the OpenAI /v1/chat/completions flavor"
+    );
+}
+
+/// An LM Studio pool (Local, dual-flavor) survives the flavor hard-filter under
+/// BOTH flavors — the routing-side proof of the `flavor_admits_kind` wiring.
+#[test]
+fn lm_studio_pool_admitted_under_both_flavors() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::lm_studio(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "lmstudio-mid").build())
+        .class("lmstudio-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    for flavor in [ApiFlavor::OpenAiCompatible, ApiFlavor::Anthropic] {
+        let mut req = request("proxenos/mid");
+        req.api_flavor = Some(flavor);
+        let out = route(&snap, &req, PolicyPreset::PreferLocal);
+        assert!(
+            contains(&out, pid(1)),
+            "LM Studio pool admitted under {flavor:?}"
+        );
+    }
+}
+
+/// An LM Studio pool routes with the hosted gate CLOSED (`allow_hosted = false`)
+/// — it is `SovereigntyClass::Local`, never gated by `FilterStage::HostedGate`.
+/// This is the out-of-box path: the seeded `claude-code` recipe (anthropic flavor,
+/// `proxenos/default` → `AliasTarget::Any`) reaches a local LM Studio backend with
+/// no recipe edit and no opt-in to "hosted".
+#[test]
+fn lm_studio_routes_without_allow_hosted() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::lm_studio(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "lmstudio-any").build())
+        .alias(proxenos_routing::default_any_alias())
+        .build();
+
+    for preset in PRESETS {
+        let mut req = request("proxenos/default");
+        req.api_flavor = Some(ApiFlavor::Anthropic);
+        assert!(!req.allow_hosted, "the gate is closed by default");
+        let out = route(&snap, &req, preset);
+        assert_eq!(
+            chain_ids(&out),
+            vec![pid(1)],
+            "LM Studio (Local) routes through the Any default with the gate closed, preset {preset:?}"
+        );
+    }
 }
 
 /// With only a wrong-flavor pool target-eligible, the result is NoEligible and

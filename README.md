@@ -28,8 +28,9 @@ Proxenos, and the daemon stands between it and everything it needs:
   brokered that way (their terms restrict it), so the common alternative is to mount your
   own credential into the sandbox — a deliberate, interactive choice, not ambient access.
 - **It exposes every backend through one OpenAI-compatible endpoint** and routes each
-  request by policy across local pools (oMLX on Apple Silicon) and hosted providers
-  (Anthropic, OpenRouter) — balancing capability, latency, and cost.
+  request by policy across local pools (oMLX on Apple Silicon, LM Studio on any
+  platform) and hosted providers (Anthropic, OpenRouter) — balancing capability,
+  latency, and cost.
 - **It records every consequential action** in a hash-chained, tamper-evident audit log.
 
 On macOS, a desktop control-plane app makes a node turnkey: install it and the daemon
@@ -63,7 +64,7 @@ flowchart TB
         keychain[("OS keychain")]
     end
 
-    local["Local models<br/>(oMLX)"]
+    local["Local models<br/>(oMLX / LM Studio)"]
     hosted["Hosted providers<br/>(Anthropic, OpenRouter)"]
     net["Allowed internet hosts"]
 
@@ -214,8 +215,9 @@ public-release gate, build the DMG locally with the script below.
 
 The v1.0 core is done; the near-term work broadens reach without changing the shape:
 
-- **More local inference backends** — beyond oMLX, so any machine's accelerator is a
-  first-class pool.
+- **More local inference backends** — LM Studio shipped as the second local engine
+  (v1.0/phase-9, the first to run on Linux); Lemonade/vLLM/Ollama next, so any
+  machine's accelerator is a first-class pool.
 - **The desktop app on Linux** — the Tauri core already builds cross-platform; this is
   packaging and validation.
 - **Thinking-model controls** — first-class handling of reasoning/non-reasoning modes
@@ -240,7 +242,7 @@ proxenos/
 │   ├── proxenos-sandbox/           # containers, VMs, egress, channels (foundation)
 │   │
 │   ├── proxenos-pools/             # pool registry                     (v1.0)
-│   ├── proxenos-backends/          # backend adapters: oMLX + hosted   (v1.0)
+│   ├── proxenos-backends/          # backend adapters: oMLX + LM Studio + hosted (v1.0)
 │   ├── proxenos-recipes/           # harness recipes                   (v1.0)
 │   ├── proxenos-routing/           # routing engine + aliases          (v1.0)
 │   ├── proxenos-endpoint/          # brokered inference endpoint       (v1.0)

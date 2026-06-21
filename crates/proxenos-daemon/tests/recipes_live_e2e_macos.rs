@@ -109,6 +109,26 @@ async fn live_macos_recipe_launch_claude_code_broker_flagship() -> Result<()> {
     drive_live_claude_code_broker_flagship("native_macos_vm", test_name).await
 }
 
+/// The v1.0/phase-9 FLAGSHIP live validation (macOS half): the SAME in-sandbox
+/// brokered loop as the oMLX flagship, but routed to a local **LM Studio**
+/// backend — proving LM Studio is a dual-flavor local peer Claude Code reaches
+/// with no translation, and that oMLX + LM Studio coexist in one fleet on macOS.
+/// The Linux youki→LM Studio live flagship is the next phase's hard gate
+/// (decision 9); in-phase Linux coverage is structural + wiremock + routing. The
+/// drive is backend-neutral (`common::drive_live_claude_code_broker_lmstudio`).
+/// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_LMSTUDIO_TESTS` +
+/// `PROXENOS_LIVE_LMSTUDIO_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_macos_recipe_launch_claude_code_broker_lmstudio";
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_lmstudio("native_macos_vm", test_name).await
+}
+
 /// The v1.0/7.4 hosted-bound brokered variant (the PRD's "when a key is
 /// present" arm): the same in-sandbox brokered path with an `allow_hosted`
 /// alias routing to the real Anthropic backend (bind-time credential;

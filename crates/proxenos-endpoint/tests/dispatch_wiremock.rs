@@ -163,6 +163,105 @@ async fn openai_success_rewrites_model_and_strips_client_key() {
     stop(shutdown, handle).await;
 }
 
+/// v1.0/phase-9: the full endpoint→LM Studio path on the Anthropic flavor. Proves
+/// `flavor_admits_kind(Anthropic, LmStudio)` drives real dispatch end-to-end: an
+/// LM Studio (Local, dual-flavor) backend is selected and reached at
+/// `/v1/messages`, the model is rewritten, the body passes through verbatim, and
+/// the keyless LM Studio default sends NO auth header.
+#[tokio::test]
+async fn lm_studio_dispatches_anthropic_flavor_keyless() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "msg_1", "type": "message", "content": [{"type": "text", "text": "hi"}]
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::LmStudio,
+        "qwen/qwen3.6-35b-a3b",
+        (0.0, 0.0),
+    )
+    .await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header("x-api-key", "sk-ant-CLIENT-DUMMY")
+        .json(&serde_json::json!({
+            "model": "qwen/qwen3.6-35b-a3b",
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["type"], "message");
+
+    let reqs = mock.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    let got: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_eq!(got["model"], "qwen/qwen3.6-35b-a3b");
+    assert!(
+        reqs[0].headers.get("x-api-key").is_none(),
+        "keyless LM Studio ⇒ the client's key dies at ingress, no auth header forwarded"
+    );
+
+    stop(shutdown, handle).await;
+}
+
+/// v1.0/phase-9: the same, on the OpenAI flavor — `flavor_admits_kind(OpenAi…,
+/// LmStudio)` drives dispatch to `/v1/chat/completions`.
+#[tokio::test]
+async fn lm_studio_dispatches_openai_flavor_keyless() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl_1", "object": "chat.completion",
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}]
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::LmStudio,
+        "qwen/qwen3.6-35b-a3b",
+        (0.0, 0.0),
+    )
+    .await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .header("authorization", "Bearer sk-CLIENT-DUMMY")
+        .json(&serde_json::json!({"model": "qwen/qwen3.6-35b-a3b", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["object"], "chat.completion");
+
+    let reqs = mock.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    let got: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_eq!(got["model"], "qwen/qwen3.6-35b-a3b");
+    assert!(
+        reqs[0].headers.get("authorization").is_none(),
+        "keyless LM Studio ⇒ the client's Authorization dies at ingress"
+    );
+
+    stop(shutdown, handle).await;
+}
+
 #[tokio::test]
 async fn failover_walks_to_the_next_candidate_before_first_byte() {
     let mock = MockServer::start().await;

@@ -19,7 +19,8 @@ use clap::{CommandFactory, FromArgMatches};
 use cli::BackendChoice;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_backends::{
-    AnthropicAdapter, BackendAdapter, MlxAdapter, OpenAiCompatibleAdapter, reconcile_pools,
+    AnthropicAdapter, BackendAdapter, LmStudioAdapter, MlxAdapter, OpenAiCompatibleAdapter,
+    reconcile_pools,
 };
 use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
@@ -592,11 +593,12 @@ async fn main() -> anyhow::Result<()> {
     // The backend adapters, built once and shared (the same `Arc`) between the
     // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched) and the
     // periodic reconcile task below. Dispatch is by kind, so a slice suffices:
-    // oMLX (local) + the v1.0/phase-5 hosted adapters (Anthropic + the
-    // OpenAI-compatible catch-all, e.g. OpenRouter).
+    // the local engines (oMLX, LM Studio) + the v1.0/phase-5 hosted adapters
+    // (Anthropic + the OpenAI-compatible catch-all, e.g. OpenRouter).
     let backend_adapters: Arc<[Box<dyn BackendAdapter>]> = {
         let v: Vec<Box<dyn BackendAdapter>> = vec![
             Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
+            Box::new(LmStudioAdapter::new().context("init LM Studio backend adapter")?),
             Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
             Box::new(
                 OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,
