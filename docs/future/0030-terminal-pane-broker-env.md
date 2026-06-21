@@ -42,3 +42,38 @@ path that M10.1 proved working, and keep it gated on `inference_wired` so a
 non-brokered sandbox is unaffected. **Acceptance:** a `claude` launched from the
 terminal pane against the `claude-code` recipe brokers to a local pool (a
 sandbox-consumer `route.decided`, no `api.anthropic.com` egress).
+
+## Deepened diagnosis (0.10.5 session — the direction above is WRONG)
+
+Five live devbox experiments (the saved `recipes_live_e2e::diag_pty_*` drivers,
+patch at `~/proxenos-item1-diagnostics.patch`) overturned the original diagnosis:
+
+1. **The PTY exec already inherits `ANTHROPIC_BASE_URL`.** A PTY-attached
+   `echo $ANTHROPIC_BASE_URL` prints `http://127.0.0.1:52002`, identical to the
+   pipe exec — `derive_env` puts the recipe spec env on PID 1 and BOTH
+   `handle_exec_request` and `handle_tty_exec_request` inherit it (no
+   `env_clear`). The "thread broker env into the attach" fix is a **no-op**.
+
+2. **Real cause #1 — startup preflight.** Interactive `claude` v2.1.185 makes a
+   hardcoded startup connectivity/region preflight to `api.anthropic.com` +
+   `platform.claude.com` that IGNORES `ANTHROPIC_BASE_URL`. The broker recipe
+   denies Anthropic egress → "Unable to connect to Anthropic services /
+   ERR_BAD_REQUEST" → exit 1, before any inference. `claude -p` (M10.1) skips it.
+   NOT suppressed by `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`. The `claude`
+   binary is a Bun-compiled single-file exe (no greppable gate).
+
+3. **Real cause #2 — interactive auth gate.** Allowing the two preflight hosts in
+   the recipe egress policy makes the preflight pass and the TUI START — but on a
+   prompt, interactive claude replies **"Not logged in · Run /login"** and never
+   brokers (`route.decided = 0`). It does NOT accept `ANTHROPIC_API_KEY` (even a
+   valid `sk-ant-` format) for interactive inference the way `claude -p` does; it
+   wants a `/login` session.
+
+**Status: BLOCKED on a product decision** (`0.10.5` Item 1). Allowing preflight
+egress is necessary but insufficient; the keyless-broker design fundamentally
+conflicts with interactive claude's auth model. Candidate resolutions: (a) the
+documented `claude-code-subscription` mount (interactive auth via OAuth) + verify
+it still brokers to local; (b) document interactive-terminal-pane-claude-vs-local
+as a v2.1.185 limitation (only `claude -p` brokers); (c) reverse-engineer claude's
+undocumented key-approval config (brittle, version-specific — not recommended).
+Do NOT mark resolved until the decision lands.
