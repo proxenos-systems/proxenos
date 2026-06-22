@@ -2,12 +2,22 @@
 
 **Severity:** Functional limitation (an interactive `claude` launched from the
 app's terminal pane can't reach the local broker — it falls back to
-`api.anthropic.com`). Fix targeted at **`0.10.5`**.
+`api.anthropic.com`).
 
-**Status:** diagnosed at v1.0/phase-10 (the app e2e capstone). Pre-existing —
-phase-7 broker + phase-8 terminal-pane integration; **phase-10 changed nothing on
-this path** (audit kinds 43, no daemon change). To fix in a dedicated `0.10.5`
-session.
+**Status:** **RESOLVED at v1.0/0.10.5 (Item 1).** The real cause (below) is not
+env-threading but interactive `claude`'s hardcoded `api.anthropic.com` /
+`platform.claude.com` startup preflight + its `ANTHROPIC_API_KEY` auth gate
+(both ignore `ANTHROPIC_BASE_URL`). The fix ships as a dedicated
+**interactive-broker recipe variant** (`claude_code_interactive_broker_variant`
+/ `recipe register --interactive`, commit `ee4cbce`): a `proxenos://broker`
+recipe — inference still routes to a LOCAL pool — that additionally carries
+egress to those two hosts and an `sk-ant-api` credential for claude's own auth
+gate. This is the ONE scoped exception to "a brokered recipe takes no credential"
+(the key authenticates claude's preflight, not the inference hop, which stays
+keyless-to-local — see `endpoint.md` / `invariants.md`). Runbook + caveats:
+`docs/architecture/harness-recipes.md` ("claude-code-interactive-broker"). The
+direction was originally diagnosed at v1.0/phase-10 (the app e2e capstone);
+phase-10 itself changed nothing on this path (audit kinds 43, no daemon change).
 
 ## Observation
 
@@ -69,11 +79,19 @@ patch at `~/proxenos-item1-diagnostics.patch`) overturned the original diagnosis
    valid `sk-ant-` format) for interactive inference the way `claude -p` does; it
    wants a `/login` session.
 
-**Status: BLOCKED on a product decision** (`0.10.5` Item 1). Allowing preflight
-egress is necessary but insufficient; the keyless-broker design fundamentally
-conflicts with interactive claude's auth model. Candidate resolutions: (a) the
-documented `claude-code-subscription` mount (interactive auth via OAuth) + verify
-it still brokers to local; (b) document interactive-terminal-pane-claude-vs-local
-as a v2.1.185 limitation (only `claude -p` brokers); (c) reverse-engineer claude's
-undocumented key-approval config (brittle, version-specific — not recommended).
-Do NOT mark resolved until the decision lands.
+**Resolution (`0.10.5` Item 1, commit `ee4cbce`).** Allowing preflight egress is
+necessary but insufficient — the third gate is claude's `ANTHROPIC_API_KEY` auth
+validation (against the hardcoded `api.anthropic.com`) plus its one-time
+`customApiKeyResponses.approved` key approval. Verified live on the devbox
+(2026-06-21): preflight egress + a REAL approved `sk-ant-api` key →
+interactive `claude` authenticates AND brokers its main inference to a LOCAL pool
+(`route.decided` to a local LM Studio pool). The chosen resolution is a dedicated
+**interactive-broker recipe variant** that encodes the two preflight egress hosts
++ the credential on an otherwise-brokered recipe (NOT the subscription-mount path,
+which routes to Anthropic, not local; NOT a documented give-up). Caveats: the
+sandbox now has `api.anthropic.com`/`platform.claude.com` egress
+(auth/telemetry — CONNECT-passthrough, the proxy never sees the key); some
+auxiliary haiku calls route "unresolved" (only the main inference brokers); a
+$0-balance key still authenticates the gate. Builder unit test + an env-gated
+devbox-only live PTY e2e (`live_recipe_launch_claude_code_interactive_broker`)
+ship with the fix; the runbook is in `harness-recipes.md`.
