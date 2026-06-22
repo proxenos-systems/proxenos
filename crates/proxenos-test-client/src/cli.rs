@@ -529,6 +529,17 @@ pub enum RecipeCommand {
         /// stores only this id — never key material.
         #[arg(long)]
         credential: Option<String>,
+        /// Register an INTERACTIVE-broker recipe (v1.0/0.10.5,
+        /// `docs/future/0030`): brokered inference to a LOCAL pool, but with
+        /// the two startup-preflight egress hosts (`api.anthropic.com`,
+        /// `platform.claude.com`) and an `ANTHROPIC_API_KEY` credential the
+        /// interactive `claude` TUI needs at startup (it ignores
+        /// `ANTHROPIC_BASE_URL` for its preflight + auth gate; `claude -p`
+        /// does not). REQUIRES `--credential`; REJECTS `--base-url`
+        /// (interactive is broker-only). See the claude-code-interactive-broker
+        /// runbook in `harness-recipes.md`.
+        #[arg(long, default_value_t = false)]
+        interactive: bool,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },

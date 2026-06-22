@@ -2091,6 +2091,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             base_url,
             model,
             credential,
+            interactive,
         } => {
             recipe_register(
                 conn,
@@ -2098,6 +2099,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 base_url.as_deref(),
                 model.as_deref(),
                 credential.as_deref(),
+                *interactive,
             )
             .await
         }
@@ -2120,6 +2122,7 @@ async fn recipe_register(
     base_url: Option<&str>,
     model: Option<&str>,
     credential: Option<&str>,
+    interactive: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // The built-in Claude Code descriptor as an operator variant (base-url
@@ -2132,8 +2135,25 @@ async fn recipe_register(
                 .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
         })
         .transpose()?;
-    let recipe = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
-        .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
+    let recipe = if interactive {
+        // The interactive-broker variant (future/0030): broker-only (reject
+        // --base-url) and credential-required (claude's own startup auth gate
+        // needs the key — see claude_code_interactive_broker_variant).
+        if base_url.is_some() {
+            return Err(anyhow!(
+                "--interactive is broker-only; do not pass --base-url \
+                 (interactive claude brokers inference to a local pool)"
+            ));
+        }
+        let credential_id = credential_id.ok_or_else(|| {
+            anyhow!("--interactive requires --credential (an enrolled sk-ant-api key id)")
+        })?;
+        proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
+            .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?
+    } else {
+        proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
+            .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?
+    };
     let recipe = proxenos_recipes::codec::recipe_to_proto(&recipe);
     let frame = proto::ClientFrame {
         request_id: 80,

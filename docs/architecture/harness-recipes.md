@@ -225,6 +225,7 @@ alias resolves to, whether an `allow_hosted` alias opens the gate):
 | `claude-code` | **seeded** (above) — the brokered default | none in-guest (the keyless placeholder dies at the endpoint's ingress; hosted pools authenticate via the backend's bind-time credential, daemon-side) |
 | ~~`claude-code-local`~~ | **RETIRED** (v1.0/0.10.5) — no longer a recipe; direct-to-local-plain-HTTP is non-functional in-sandbox (`future/0016`). Use brokered `claude-code` for local models | — |
 | `claude-code-api` | **documented + operator-registered** (`claude_code_variant` / `recipe register --base-url`); NOT seeded — a direct-to-HTTPS-backend recipe | brokered API key via a launch-issued handle |
+| `claude-code-interactive-broker` | **documented + operator-registered** (`claude_code_interactive_broker_variant` / `recipe register --interactive`); NOT seeded — a **brokered** recipe (local inference) carrying an API key for the interactive TUI's own startup gate (`future/0030`) | `sk-ant-api` key via a launch-issued handle — for claude's hardcoded preflight/auth gate, NOT the inference hop (still keyless-to-local) |
 | `claude-code-subscription` | **runbook mount pattern only** (below); no recipe artifact ships | Claude Code's own OAuth, untouched |
 
 A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
@@ -286,6 +287,64 @@ in-guest exact-value key → `claude -p` round-trip → sandbox-attributed
 `handle.used` — the first fully-working in-sandbox harness round-trip
 (first validated live on AVF, 2026-06-11 UTC: the in-guest reply arrived
 through the CONNECT egress with the brokered key).
+
+### `claude-code-interactive-broker` (the operator runbook)
+
+`claude -p` (the M10.1 flagship) brokers cleanly from the seeded keyless
+`claude-code` recipe. **Interactive `claude`** (the TUI, e.g. launched from the
+app's terminal pane) does NOT: Claude Code v2.1.185 makes a hardcoded startup
+connectivity/region preflight to `api.anthropic.com` + `platform.claude.com`
+that **ignores `ANTHROPIC_BASE_URL`**, and its interactive auth gate validates
+`ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` — so the
+keyless brokered recipe fails closed ("Unable to connect to Anthropic services"
+→ exit 1, or, with the preflight hosts allowed but no key, "Not logged in · Run
+/login"). The full diagnosis is `docs/future/0030`.
+
+The fix is a **brokered** recipe that additionally satisfies claude's own
+startup gate — built by `claude_code_interactive_broker_variant` /
+`recipe register --interactive`. Inference still routes to a **local pool**
+(broker URL + the `proxenos/default` alias, over the per-sandbox channel); the
+key is for claude's preflight + auth gate ONLY, never the inference hop (which
+stays keyless — the endpoint strips client auth at ingress, unchanged). Three
+things are required, all encoded by the builder except the one-time approval:
+
+1. **A real `sk-ant-api` key** (`sk-ant-oat*` subscription tokens are refused —
+   see the subscription section). Enroll it; note the printed id.
+2. **Egress to `api.anthropic.com` + `platform.claude.com`** (the builder adds
+   both, HTTPS:443, on top of the npm+github base).
+3. **A one-time in-TUI key approval.** Claude Code gates an env-supplied key
+   behind `customApiKeyResponses.approved` in `~/.claude.json` (the
+   last-20-chars-of-key identifier): a human clicks "use this API key?" once in
+   the TUI, or the file is pre-seeded into the recipe's `HOME` mount.
+
+```console
+# 1. Enroll the sk-ant-api key (prompts on stdin). Note the printed id.
+proxenos-test-client credential enroll --provider anthropic --kind api_key \
+    --label anthropic-interactive --manage-cap <credential_manage cap>
+
+# 2. Register the interactive-broker recipe (broker-only — NO --base-url;
+#    --credential REQUIRED). Inference still brokers to a local pool.
+proxenos-test-client recipe register --name claude-code-interactive \
+    --interactive --credential <credential id>
+
+# 3. Launch and attach interactively (the app terminal pane, or a PTY attach);
+#    approve the key once on first prompt.
+proxenos-test-client recipe launch <recipe id> --project <dir> --work <dir>
+```
+
+**Caveats:**
+
+- The sandbox now has egress to `api.anthropic.com` + `platform.claude.com`
+  (auth + telemetry). This is CONNECT-passthrough — the egress proxy never sees
+  the key or the inference traffic.
+- Some of claude's **auxiliary** calls (e.g. hardcoded-haiku title generation)
+  do not carry `model=proxenos/default`, so they route **"unresolved"** at the
+  broker and do not broker — only the **main inference** routes to the local
+  pool. (Verified live 2026-06-21: the TUI's main reply came from a local LM
+  Studio pool with a sandbox-consumer `route.decided`.)
+- A **$0-balance key still authenticates** the gate (validation ≠ billing), so
+  this is cost-safe for the gate itself; the auxiliary "unresolved" calls that
+  reach real Anthropic are the only metered surface.
 
 ### `claude-code-subscription` (the mount-pattern runbook)
 

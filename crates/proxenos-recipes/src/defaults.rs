@@ -284,6 +284,77 @@ pub fn claude_code_variant(
     Ok(r)
 }
 
+/// The **interactive-broker** Claude Code variant (v1.0/0.10.5,
+/// `docs/future/0030`): a `proxenos://broker` recipe — inference still brokers
+/// to a LOCAL pool via the per-sandbox channel and the `proxenos/default`
+/// alias — that additionally carries an `sk-ant-api` credential and the two
+/// egress hosts interactive `claude` needs at startup.
+///
+/// This is the ONE recipe that attaches a credential to a brokered endpoint,
+/// the narrow exception [`claude_code_variant`] deliberately refuses. The
+/// reason is in the harness, not the broker: interactive `claude` (the TUI run
+/// from the app's terminal pane) makes a hardcoded startup connectivity/region
+/// preflight to `api.anthropic.com` + `platform.claude.com` that IGNORES
+/// `ANTHROPIC_BASE_URL`, and its interactive auth gate validates
+/// `ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` (it will
+/// not broker for a non-approved key; `claude -p` skips both and needs none of
+/// this). So an interactive brokered session needs (1) egress to those two
+/// hosts and (2) a real key — NOT to authenticate the inference hop (that
+/// stays keyless: the daemon strips client auth at ingress and the request
+/// still routes to a local pool) but to satisfy claude's OWN preflight + auth
+/// gate. The "endpoint strips client auth at ingress" invariant is therefore
+/// unchanged (see `docs/architecture/{endpoint,invariants}.md` and
+/// `docs/future/0030`).
+///
+/// `credential_id` is REQUIRED: without an approved key interactive claude
+/// stops at "Not logged in" and never reaches inference, so a keyless
+/// interactive recipe would be dead on arrival.
+///
+/// Operator caveats (runbook in `harness-recipes.md`): the sandbox now has
+/// egress to `api.anthropic.com`/`platform.claude.com` (auth + telemetry —
+/// CONNECT-passthrough, the proxy never sees the key); some of claude's
+/// auxiliary calls (hardcoded-haiku title generation) route "unresolved" at
+/// the broker (they don't carry `model=proxenos/default`), so only the main
+/// inference brokers; a one-time in-TUI key approval
+/// (`customApiKeyResponses.approved`) is required; a $0-balance key still
+/// authenticates the gate.
+pub fn claude_code_interactive_broker_variant(
+    name: &str,
+    model_override: Option<&str>,
+    credential_id: CredentialId,
+) -> Result<HarnessRecipe, RecipeError> {
+    let mut r = claude_code_broker_recipe();
+    r.name = name.into();
+    // The brokered base's npm+github policy, plus the two hosts interactive
+    // claude's hardcoded startup preflight + auth gate require (HTTPS — v1.0
+    // egress is CONNECT-passthrough only). Inference still rides the
+    // per-sandbox channel, not egress, and still routes to a local pool.
+    let mut dests = harness_egress_destinations();
+    for host in ["api.anthropic.com", "platform.claude.com"] {
+        dests.push(AllowedDestination::new(
+            DnsHostPattern::parse(host)?,
+            vec![443],
+            vec![Protocol::Https],
+        )?);
+    }
+    r.network_policy = NetworkPolicy::new(dests, false, false, None)?;
+    if let Some(model) = model_override {
+        r.endpoint_config.model_override = Some(model.into());
+    }
+    // Attach the API key at the flavor's key var. Unlike a brokered
+    // `claude_code_variant` (which refuses a credential — the inference hop
+    // strips client auth), this key is for claude's OWN startup gate; the
+    // recipe row stores only the id, the handle is minted at launch.
+    let key_var = endpoint_vars(r.endpoint_config.api_flavor).1;
+    r.credential_handles.push(CredentialHandleRef {
+        credential_id,
+        operation: CredentialOperation::EnvInject(key_var.into()),
+        env_name: key_var.into(),
+    });
+    r.validate()?;
+    Ok(r)
+}
+
 /// `(host, port)` from an `http(s)://host[:port]` base URL, the port
 /// defaulting from the scheme. No path component (the base-url suffix
 /// convention: a host root, the SDK appends its own path).
@@ -416,6 +487,60 @@ mod tests {
             ),
             Err(RecipeError::InvalidDescriptor(_))
         ));
+    }
+
+    /// The interactive-broker variant (v1.0/0.10.5, `future/0030`): stays
+    /// brokered (broker URL + the `proxenos/default` alias → local inference)
+    /// BUT adds the two startup-preflight egress hosts and the
+    /// `ANTHROPIC_API_KEY` credential slot — the narrow exception to the
+    /// brokered-recipe-takes-no-credential rule.
+    #[test]
+    fn claude_code_interactive_broker_variant_brokers_with_preflight_and_key() {
+        let cred = CredentialId(Uuid::from_u128(9));
+        let r = claude_code_interactive_broker_variant("claude-code-interactive", None, cred)
+            .expect("the interactive broker variant must build");
+        assert_eq!(r.name, "claude-code-interactive");
+        // Still brokered: local inference via the per-sandbox channel + alias.
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert_eq!(
+            r.endpoint_config.model_override.as_deref(),
+            Some("proxenos/default"),
+            "inference stays brokered to a local pool via the Any alias"
+        );
+        // The two hardcoded startup-preflight hosts are allowed (HTTPS:443) on
+        // top of the npm+github base.
+        for host in ["api.anthropic.com", "platform.claude.com"] {
+            assert!(
+                r.network_policy
+                    .allowed_destinations
+                    .iter()
+                    .any(|d| d.host_pattern.matches(host) && d.ports == vec![443]),
+                "{host}:443 preflight egress must be present"
+            );
+        }
+        assert!(
+            r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("registry.npmjs.org")),
+            "npm setup egress is kept"
+        );
+        // The API key fills the flavor's key slot (for claude's own auth gate).
+        assert_eq!(
+            r.credential_handles,
+            vec![CredentialHandleRef {
+                credential_id: cred,
+                operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
+                env_name: "ANTHROPIC_API_KEY".into(),
+            }]
+        );
+        // A model pin rides through.
+        let pinned =
+            claude_code_interactive_broker_variant("ci", Some("proxenos/large"), cred).unwrap();
+        assert_eq!(
+            pinned.endpoint_config.model_override.as_deref(),
+            Some("proxenos/large")
+        );
     }
 
     /// Explicit ports ride through; a non-http(s) scheme is a typed error.

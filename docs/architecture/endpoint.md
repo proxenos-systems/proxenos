@@ -204,6 +204,16 @@ The seeded recipe arc completes:
 - A broker-targeted `claude_code_variant` derives **no** egress destination
   and **refuses a credential** (the endpoint strips client auth at ingress; a
   launch-issued key would be pointless exposure in the guest env).
+- **The one scoped exception** (v1.0/0.10.5, `claude_code_interactive_broker_variant`
+  / `recipe register --interactive`, `docs/future/0030`): an interactive-broker
+  recipe DOES attach an `sk-ant-api` credential to a `proxenos://broker`
+  endpoint plus `api.anthropic.com`/`platform.claude.com` egress. This does
+  **not** contradict the strips-client-auth rule — the key authenticates
+  *interactive* `claude`'s OWN hardcoded startup preflight + auth gate (which
+  ignore `ANTHROPIC_BASE_URL`), not the inference hop. The inference request is
+  still keyless at ingress and still routes to a local pool via
+  `proxenos/default`; the credential never reaches the broker dispatch path.
+  `claude_code_variant`'s refusal stands for every other brokered recipe.
 
 ### `proxenos/default` and `AliasTarget::Any`
 

@@ -146,3 +146,24 @@ async fn live_recipe_launch_claude_code_broker_hosted() -> Result<()> {
     }
     drive_live_claude_code_broker_hosted("native_linux", test_name).await
 }
+
+/// The v1.0/0.10.5 Item 1 live VERIFICATION (`docs/future/0030`, Linux half):
+/// **interactive** `claude` (the TUI / terminal-pane path) brokered to a local
+/// LM Studio pool via the interactive-broker recipe
+/// (`claude_code_interactive_broker_variant` / `recipe register --interactive`).
+/// The drive is backend-neutral (`common::drive_live_claude_code_interactive_broker`);
+/// no macOS twin — the interactive terminal-pane path was verified on the Linux
+/// devbox (2026-06-21) and the macOS app terminal surface is unverified for this
+/// path. Heavily gated (devbox-only, never CI): `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_PTY_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY` (a REAL key) +
+/// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_claude_code_interactive_broker() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_claude_code_interactive_broker";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_interactive_broker("native_linux", test_name).await
+}

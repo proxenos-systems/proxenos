@@ -887,6 +887,20 @@ See also `docs/architecture/sandboxing.md`,
   plaintext. (Pinned by the `launch.rs` four-corner precedence tests + the kernel
   `launch_with_credential_handle_issues_and_injects` test; the in-guest exact-value
   assertion rides the 5.5 flagship live run.)
+- **The interactive-broker variant is the ONE scoped exception to "a brokered recipe takes
+  no credential"** (v1.0/0.10.5, `claude_code_interactive_broker_variant` /
+  `recipe register --interactive`, `docs/future/0030`). `claude_code_variant` still refuses a
+  credential on any `proxenos://broker` recipe; the interactive builder is a *separate*
+  builder that attaches an `sk-ant-api` key (`EnvInject ANTHROPIC_API_KEY`) plus
+  `api.anthropic.com` + `platform.claude.com` egress to a brokered base. This does NOT weaken
+  the endpoint's "strips client auth at ingress" rule: the key authenticates *interactive*
+  `claude`'s OWN hardcoded startup preflight + auth gate (both ignore `ANTHROPIC_BASE_URL`),
+  not the inference hop — which is still keyless at ingress and still routes to a local pool
+  via `proxenos/default`. `HarnessRecipe::validate()` already permits a credential on a
+  brokered base (it only protects `*_BASE_URL`/`*_MODEL`), so no validate change was needed;
+  the broker-no-credential policy lives only in `claude_code_variant`, deliberately bypassed
+  here. (Pinned by the `defaults.rs` builder unit test +
+  `live_recipe_launch_claude_code_interactive_broker`, the env-gated PTY live drive.)
 - **`RecipeManage` has an explicit reflexive `Attenuable` arm** (the `_ => false` trap;
   unit-tested in `proxenos-capabilities`), and `map_recipe_error_to_wire` /
   `map_recipe_launch_error_to_wire` are explicit matches whose catch-alls warn and map to
