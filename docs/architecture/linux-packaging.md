@@ -142,6 +142,23 @@ lived in the bundle and updated atomically). The honest Linux realization:
   externally-managed `proxd`** (decision 3 — the app never overrides an
   operator-provided binary, and never copies over it).
 
+### The dev dogfood daemon (`tools/selfhost`, Linux)
+
+`tools/selfhost/selfhost` (the dev-only dogfood lifecycle that powers the offload
+tools — `/draft-commit` etc.) gained a Linux path beside the macOS one. It is
+NOT the packaged app's login-service: it runs a **distinct** systemd `--user`
+unit, `proxenos-dogfood.service` (vs the app's `proxd.service`), from a stamped
+copy under `~/.proxenos/selfhost/bin/` (the macOS keychain-stable signing step is
+a no-op on Linux), and keeps the same `update → smoke → swap → restart → verify →
+auto-rollback` + LKG/`promote`/`rollback` shape over `systemctl --user`. The
+units are distinct, but the dogfood daemon and the app login-item still share the
+per-user IPC socket (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) and `:8645` — run one
+or the other. `cargo-nextest` is unaffected: its test daemons isolate
+`XDG_RUNTIME_DIR` to a tempdir and use `--backend memory` (no socket, no `:8645`,
+no keychain), and the dogfood `smoke` does the same so it can never hijack the
+running daemon's socket (`Listener::bind` removes-and-rebinds on `AddrInUse`).
+Full enumeration: `tools/selfhost/README.md` → "Test isolation".
+
 ## Rendering on a modern host: the EGL repack (v1.0/10.4)
 
 The bundle `tauri build` produces is **not directly shippable**. tauri/linuxdeploy

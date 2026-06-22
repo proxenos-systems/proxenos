@@ -7,7 +7,9 @@ the latest dev code with one command, keep a **Last-Known-Good** build, and
 `/draft-critic`, `/local-summarize`), which POST to proxd's HTTP endpoint at
 `http://127.0.0.1:8645` and route to a local oMLX at `:8000`.
 
-> macOS-only by design (the dev machine). No Linux/systemd support until needed.
+> macOS (launchd) and Linux (systemd `--user`). The lifecycle, smoke/LKG/rollback
+> logic, and offload wiring are identical; only the service manager and the
+> binary-signing step differ per platform (see below).
 
 ## Why it's separate from the build tree
 
@@ -18,35 +20,39 @@ running process** (the likely cause of the offload listener silently dying mid-r
 
 So this daemon is a **fully separate artifact**:
 
-- **Binary** lives in `~/.proxenos/selfhost/bin/` as a signed **copy** — `cargo build`,
+- **Binary** lives in `~/.proxenos/selfhost/bin/` as a **copy** — `cargo build`,
   `cargo clean`, and the test harness never touch it.
 - **State** lives in `~/.proxenos/selfhost/state/` (its own `config.toml`, `store.db`,
-  audit log, and IPC socket) — survives binary updates.
-- **Signed with a stable identity** (`Developer ID Application: …`, not ad-hoc),
-  so the macOS keychain recognizes proxd across updates — one "Always Allow"
-  becomes permanent.
+  audit log, and discovery file) — survives binary updates.
+- **macOS: signed with a stable identity** (`Developer ID Application: …`, not
+  ad-hoc), so the keychain recognizes proxd across updates — one "Always Allow"
+  becomes permanent. **Linux has no per-binary signing step** (the Secret Service
+  keys by service name, not binary identity), so the copy is run as-is.
 
-The dev/test harness still ad-hoc-signs `target/debug/proxd` (a *different*
-binary) and runs `--backend memory` with the host listener off, so there is **no**
-collision on `:8645`, the IPC socket, or the keychain (`proxenos` vs
-`proxenos-test` service names).
+The dev/test harness still uses a *different* binary (`target/debug/proxd`,
+ad-hoc-signed on macOS) and runs `--backend memory` with the host listener off,
+so there is **no** collision on `:8645`, the IPC socket, or the keychain
+(`proxenos` vs `proxenos-test`). See **Test isolation** below for the full
+enumeration.
 
-> **Do not** run this alongside the phase-8 *installed app*'s bundled proxd
-> login-item — they'd collide on `:8645`, the socket, and the keychain. For active
-> dev, this self-host daemon is the alternative to that. Run one or the other.
+> **Do not** run this alongside the *installed app*'s bundled proxd login-item —
+> they'd collide on `:8645`, the per-user IPC socket, and (macOS) the keychain.
+> On Linux the units are distinct names (`proxenos-dogfood.service` vs the app's
+> `proxd.service`), but they still share the socket + `:8645`. Run one or the
+> other.
 
 ## Layout
 
 ```
 ~/.proxenos/selfhost/
   bin/
-    proxd-<gitsha>[-dirty]   # signed, stamped copies (one per build)
-    current -> proxd-<sha>   # the symlink the LaunchAgent runs
+    proxd-<gitsha>[-dirty]   # stamped copies (one per build; macOS-signed)
+    current -> proxd-<sha>   # the symlink the service runs
     lkg     -> proxd-<sha>   # last promoted-good
-  state/                     # persistent: config.toml, store.db, audit, socket
+  state/                     # persistent: config.toml, store.db, audit, discovery
     config.toml              # http_listen = "127.0.0.1:8645"
-  logs/
-    proxd.out.log
+  logs/                      # macOS only (launchd StandardOut/ErrorPath)
+    proxd.out.log            # Linux logs to the journal: journalctl --user -u proxenos-dogfood
     proxd.err.log
 ```
 
@@ -54,9 +60,32 @@ collision on `:8645`, the IPC socket, or the keychain (`proxenos` vs
 > there (e.g. the phase-8 `updater.key`). `uninstall --purge` deletes only this
 > subtree.
 
-A LaunchAgent (`systems.proxenos.dogfood`) runs `current` at login with
-`KeepAlive`. `update`/`rollback` just repoint the symlink and `kickstart -k` the
-agent — the plist never changes.
+The service runs `current` at login and is restarted by repointing the symlink —
+the service definition itself never changes:
+
+- **macOS:** a LaunchAgent (`systems.proxenos.dogfood`) with `KeepAlive`;
+  `update`/`rollback` `kickstart -k` it.
+- **Linux:** a systemd `--user` unit (`proxenos-dogfood.service`,
+  `Restart=on-failure`); `update`/`rollback` `systemctl --user restart` it.
+  Note a `--user` service runs only while you're logged in unless you enable
+  lingering (`loginctl enable-linger $USER`) — fine for a dev dogfood box.
+
+## Test isolation (no cargo-nextest collision)
+
+The dogfood daemon runs from the *real* per-user environment, so it shares some
+namespaces with anything else that runs `proxd`. Each potential collision and how
+it's avoided:
+
+| Surface | Dogfood daemon | cargo-nextest test daemons | Verdict |
+|---|---|---|---|
+| **State dir** | `~/.proxenos/selfhost/state` | a per-test `TempDir` | distinct → no collision |
+| **IPC + discovery socket** (`$XDG_RUNTIME_DIR/proxenos-<uid>.sock`) | the real `$XDG_RUNTIME_DIR` | sets `XDG_RUNTIME_DIR` to the tempdir | nextest never touches the real socket; the **smoke** also pins `XDG_RUNTIME_DIR`/`TMPDIR` to its throwaway dir so it can't hijack the running socket (`Listener::bind` removes-and-rebinds on `AddrInUse`) |
+| **Offload `:8645`** | binds it | `--backend memory`, no `--http-listen` → binds nothing | no collision; the smoke uses a throwaway port (`:8646`) |
+| **Keychain** (`proxenos` vs `proxenos-test`) | prod `proxenos`, but enrolls **no** keys (oMLX is keyless) | `--backend memory` (no keychain) / gated live tests use `proxenos-test` | no collision |
+| **systemd scopes** (`user.slice:proxenos:<id>`) | launches **no** sandboxes (routes inference only) → creates none | `native_linux` tests create per-UUID scopes | no name collision; the dogfood adds no scope pressure |
+
+The one collision the tool cannot dissolve is the **installed app's login-item
+proxd** (shares the real socket + `:8645`) — run one or the other (see above).
 
 ## Commands
 
@@ -66,9 +95,9 @@ tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -
 tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
 tools/selfhost/selfhost promote      # mark the running build as lkg
 tools/selfhost/selfhost status       # sha's, daemon up?, :8645 + :8000, app, aliases
-tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (auto-connects)
-tools/selfhost/selfhost app-stop     # stop the app
-tools/selfhost/selfhost start|stop   # load / unload the daemon LaunchAgent
+tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (auto-connects; macOS only)
+tools/selfhost/selfhost app-stop     # stop the app (macOS only)
+tools/selfhost/selfhost start|stop   # load / unload the daemon service
 tools/selfhost/selfhost logs [-f]    # tail proxd stderr
 tools/selfhost/selfhost uninstall [--purge]
 ```
@@ -89,6 +118,12 @@ lands on the last promoted-good. `status` warns whenever you're on an unpromoted
 build or oMLX is down.
 
 ## Control-plane app (UI)
+
+> **macOS only.** `app`/`app-stop` build a macOS `.app` bundle. On Linux the
+> control-plane app builds via the `proxenos-build` distrobox (the webkit2gtk
+> toolchain — see [`docs/architecture/linux-packaging.md`](../../docs/architecture/linux-packaging.md));
+> point **Settings → State directory** at `~/.proxenos/selfhost/state` so a
+> hand-launched app connects to this daemon.
 
 `selfhost app` builds the Tauri control-plane app and launches it **wired to this
 daemon**, so it connects automatically — no manual Settings step. It:
@@ -122,14 +157,16 @@ localStorage).
 
 ## Prerequisites
 
-- A **stable signing identity** in the keychain. Defaults to `Developer ID
-  Application: Dustin Douglas (9ZFZ9363G2)`; override with `PROXD_SIGN_ID` (or set
-  it to `-` for ad-hoc, accepting per-rebuild keychain re-prompts).
+- **macOS:** a **stable signing identity** in the keychain (default `Developer ID
+  Application: Dustin Douglas (9ZFZ9363G2)`; override with `PROXD_SIGN_ID`, or `-`
+  for ad-hoc, accepting per-rebuild keychain re-prompts). The first boot triggers
+  **one** "Always Allow" prompt; thereafter the stable signature is recognized
+  silently. **Linux:** a running systemd `--user` manager (the default on a
+  logged-in desktop session); `loginctl enable-linger $USER` if you want it up
+  before login. No signing.
 - **oMLX running on `:8000`** for inference to actually route. `install` registers
   the oMLX backend once (persists in `state/store.db`); the daemon and endpoint
   serve `/v1/models` and `/healthz` even while oMLX is down.
-- The first boot triggers **one** keychain "Always Allow" prompt (the daemon's
-  keyring backend); thereafter the stable signature is recognized silently.
 
 ## Aliases
 
@@ -149,7 +186,7 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | Var | Default | Meaning |
 |---|---|---|
 | `SELFHOST_HOME` | `~/.proxenos/selfhost` | Root for `bin/`, `state/`, `logs/` |
-| `PROXD_SIGN_ID` | the stable Developer ID | Code-signing identity (`-` = ad-hoc) |
+| `PROXD_SIGN_ID` | the stable Developer ID | Code-signing identity, **macOS only** (`-` = ad-hoc; ignored on Linux) |
 | `SELFHOST_PROFILE` | `release` | `release` or `debug` (debug compiles faster) |
 | `SELFHOST_HTTP_LISTEN` | `127.0.0.1:8645` | Host endpoint address (written to `config.toml`) |
 | `SELFHOST_OMLX_ENDPOINT` | `http://127.0.0.1:8000/v1` | oMLX backend to register / probe |
