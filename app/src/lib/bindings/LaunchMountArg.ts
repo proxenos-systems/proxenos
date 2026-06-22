@@ -7,7 +7,7 @@
  */
 export type LaunchMountArg = { 
 /**
- * `"project"` | `"work"`.
+ * `"workspace"` | `"harness"`.
  */
 role: string, 
 /**

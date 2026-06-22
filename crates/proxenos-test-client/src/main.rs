@@ -2258,12 +2258,12 @@ async fn recipe_launch(
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     let mut mounts = vec![proto::RecipeLaunchMount {
-        role: recipesproto::MountRoleProto::MountRoleProject as i32,
+        role: recipesproto::MountRoleProto::MountRoleWorkspace as i32,
         host_path: project.to_string(),
     }];
     if let Some(w) = work {
         mounts.push(proto::RecipeLaunchMount {
-            role: recipesproto::MountRoleProto::MountRoleWork as i32,
+            role: recipesproto::MountRoleProto::MountRoleHarness as i32,
             host_path: w.to_string(),
         });
     }
@@ -2499,8 +2499,8 @@ fn recipe_api_flavor_str(v: i32) -> &'static str {
 
 fn recipe_mount_role_str(v: i32) -> &'static str {
     match recipesproto::MountRoleProto::try_from(v) {
-        Ok(recipesproto::MountRoleProto::MountRoleProject) => "project",
-        Ok(recipesproto::MountRoleProto::MountRoleWork) => "work",
+        Ok(recipesproto::MountRoleProto::MountRoleWorkspace) => "workspace",
+        Ok(recipesproto::MountRoleProto::MountRoleHarness) => "harness",
         _ => "unspecified",
     }
 }

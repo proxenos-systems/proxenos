@@ -1124,11 +1124,11 @@ pub async fn recipe_launch_or_skip(
             recipe_id: recipe_id.into(),
             mounts: vec![
                 proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleProject as i32,
+                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
                     host_path: project.display().to_string(),
                 },
                 proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleWork as i32,
+                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
                     host_path: work.display().to_string(),
                 },
             ],

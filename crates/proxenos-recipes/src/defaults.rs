@@ -127,12 +127,12 @@ pub fn claude_code_recipe() -> HarnessRecipe {
         },
         mount_spec: vec![
             RecipeMount {
-                role: MountRole::Project,
+                role: MountRole::Workspace,
                 guest_path: PathBuf::from("/workspace"),
                 read_write: true,
             },
             RecipeMount {
-                role: MountRole::Work,
+                role: MountRole::Harness,
                 guest_path: PathBuf::from("/harness"),
                 read_write: true,
             },

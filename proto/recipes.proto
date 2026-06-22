@@ -57,8 +57,11 @@ message RecipeMountProto {
 
 enum MountRoleProto {
   MOUNT_ROLE_UNSPECIFIED = 0;      // rejected on decode
-  MOUNT_ROLE_PROJECT = 1;          // the project/workspace dir (a launch argument)
-  MOUNT_ROLE_WORK = 2;             // the harness's writable home/work area
+  // Wire numbers are PERMANENT (stored recipe blobs). The variant names were
+  // renamed PROJECT/WORK -> WORKSPACE/HARNESS at v1.0/0.10.5 (a label change);
+  // = 1 / = 2 are unchanged, so old blobs decode identically.
+  MOUNT_ROLE_WORKSPACE = 1;        // the workspace the harness works on (a launch argument)
+  MOUNT_ROLE_HARNESS = 2;          // the harness's own writable home (config, caches, tools)
 }
 
 // Inference-endpoint config injected as env at launch (per api_flavor; see

@@ -388,7 +388,7 @@ pub struct CredentialUsageEvent {
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct RecipeMountView {
-    /// `"project"` | `"work"` (the canonical `mount_role_str` set).
+    /// `"workspace"` | `"harness"` (the canonical `mount_role_str` set).
     pub role: String,
     /// Absolute path inside the sandbox.
     pub guest_path: String,
@@ -556,7 +556,7 @@ pub struct RecipeLaunchEvent {
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct LaunchMountArg {
-    /// `"project"` | `"work"`.
+    /// `"workspace"` | `"harness"`.
     pub role: String,
     /// Absolute host path to bind.
     pub host_path: String,

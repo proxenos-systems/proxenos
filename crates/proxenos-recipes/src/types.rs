@@ -32,13 +32,14 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MountRole {
-    /// The project/workspace directory the harness operates on — a launch
-    /// argument, never stored in the recipe.
-    Project,
-    /// The harness's own writable area — its home, caches, and installed
-    /// tools (conventionally mounted at `/harness`). A host bind like
-    /// every mount: contents persist on the host after the sandbox ends.
-    Work,
+    /// The workspace the harness operates on — the project/scratch code,
+    /// conventionally mounted at `/workspace`. A launch argument, never
+    /// stored in the recipe.
+    Workspace,
+    /// The harness's own writable home — its config, caches, and installed
+    /// tools, conventionally mounted at `/harness`. A host bind like every
+    /// mount: contents persist on the host after the sandbox ends.
+    Harness,
 }
 
 /// One mount-structure entry: target path + writability + which launch
@@ -322,20 +323,23 @@ fn validate_argv(
 // Discriminant strings (append-only; CLI vocabulary + audit payloads)
 // =============================================================================
 
-/// Stable string for a [`MountRole`]. **Append-only** — the strings appear
-/// in CLI vocabulary and audit payloads.
+/// Stable label for a [`MountRole`] at the app/CLI boundary, derived from
+/// the wire enum number — never persisted or audited (recipe blobs store the
+/// proto number; the `recipe.*` audit kinds carry no role string). Renamed
+/// `project`/`work` → `workspace`/`harness` at v1.0/0.10.5: a purpose-naming
+/// label change, wire- and audit-safe.
 pub fn mount_role_str(r: MountRole) -> &'static str {
     match r {
-        MountRole::Project => "project",
-        MountRole::Work => "work",
+        MountRole::Workspace => "workspace",
+        MountRole::Harness => "harness",
     }
 }
 
 /// Reverse of [`mount_role_str`].
 pub fn mount_role_from_str(s: &str) -> Result<MountRole, RecipeError> {
     match s {
-        "project" => Ok(MountRole::Project),
-        "work" => Ok(MountRole::Work),
+        "workspace" => Ok(MountRole::Workspace),
+        "harness" => Ok(MountRole::Harness),
         _ => Err(RecipeError::InvalidEncoding("unknown mount role")),
     }
 }
@@ -380,7 +384,7 @@ mod tests {
 
     #[test]
     fn discriminant_strings_roundtrip() {
-        for r in [MountRole::Project, MountRole::Work] {
+        for r in [MountRole::Workspace, MountRole::Harness] {
             assert_eq!(mount_role_from_str(mount_role_str(r)).unwrap(), r);
         }
         for f in [ApiFlavor::Anthropic, ApiFlavor::OpenAiCompatible] {

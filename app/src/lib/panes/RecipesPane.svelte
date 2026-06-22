@@ -165,15 +165,15 @@
         pids_max: 1024,
         wall_time_ms: 4 * 3600_000,
       },
-      // /harness is the one convention for the work-role default (the
-      // seeded recipes' Work mount since v1.0/8.6): /workspace is the
+      // /harness is the one convention for the harness-role default (the
+      // seeded recipes' Harness mount since v1.0/8.6): /workspace is the
       // project the harness works ON; /harness is the harness's own
       // home (config, caches, installed tools). Both are pre-baked AVF
       // guest mountpoints (a hard requirement — the rootdisk is RO;
       // /scratch is the third baked path for recipes that want one).
       mount_spec: [
-        { role: "project", guest_path: "/workspace", read_write: true },
-        { role: "work", guest_path: "/harness", read_write: true },
+        { role: "workspace", guest_path: "/workspace", read_write: true },
+        { role: "harness", guest_path: "/harness", read_write: true },
       ],
       allowed_destinations: [
         { pattern: "registry.npmjs.org", ports: [], protocols: ["https"] },
@@ -530,9 +530,9 @@
     <p class="hint">
       Pick a host folder for each mount the recipe declares. The
       sandbox sees them at the recipe's guest paths; nothing else on
-      this machine is visible to it. <span class="mono">project</span>
+      this machine is visible to it. <span class="mono">workspace</span>
       is the folder the harness works on;
-      <span class="mono">work</span> holds the harness's own home —
+      <span class="mono">harness</span> holds the harness's own home —
       config, caches, installed tools — and persists between launches.
     </p>
     <div class="fields">
@@ -667,8 +667,8 @@
     {#each editing.mount_spec as m, i (i)}
       <div class="row-line">
         <select bind:value={m.role}>
-          <option value="project">project</option>
-          <option value="work">work</option>
+          <option value="workspace">workspace</option>
+          <option value="harness">harness</option>
         </select>
         <input class="mono grow" bind:value={m.guest_path} />
         <label class="check">
@@ -686,7 +686,7 @@
       class="btn small"
       onclick={() =>
         editing?.mount_spec.push({
-          role: "work",
+          role: "harness",
           guest_path: "/harness",
           read_write: true,
         })}
