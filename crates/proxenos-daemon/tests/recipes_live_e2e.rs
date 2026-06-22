@@ -13,9 +13,9 @@
 //!
 //! The no-internet variant's `node --version` setup doubles as the in-sandbox
 //! proof of the 4.4 Node base-image payload. The opt-in real-internet test
-//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code-local` recipe,
-//! running its real `npm install -g @anthropic-ai/claude-code` through the
-//! egress proxy and then `claude --version` in-sandbox.
+//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED brokered `claude-code`
+//! recipe, running its real `npm install -g @anthropic-ai/claude-code` through
+//! the egress proxy and then `claude --version` in-sandbox.
 //!
 //! Prerequisites (else self-skip, keeping `cargo test --workspace` green):
 //! cgroup v2 + unprivileged user namespaces (the rootless youki path) and a

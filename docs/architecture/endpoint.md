@@ -191,13 +191,16 @@ string itself never reaches the guest.
 
 The seeded recipe arc completes:
 
-- **`claude-code`** (seeded, the recommended default): broker sentinel,
+- **`claude-code`** (seeded, the only seeded default): broker sentinel,
   anthropic flavor, `model_override: "proxenos/default"`, setup+git egress
   only (the channel is not egress, so no inference destination exists in the
   policy).
-- **`claude-code-local`** (seeded) / **`claude-code-api`** (operator
-  runbook): the direct-to-backend escape hatches — the local one remains
-  subject to 0016's direct-path posture.
+- **`claude-code-api`** (operator-registered via `claude_code_variant`, NOT
+  seeded): a direct-to-HTTPS-backend escape hatch with a launch-issued key.
+  There is no `claude-code-local` recipe as of v1.0/0.10.5 — a direct recipe to
+  a host-local *plain-HTTP* backend is non-functional in-sandbox (0016's
+  direct-path posture), so it is no longer shipped; the brokered `claude-code`
+  is the path to a local model.
 - A broker-targeted `claude_code_variant` derives **no** egress destination
   and **refuses a credential** (the endpoint strips client auth at ingress; a
   launch-issued key would be pointless exposure in the guest env).

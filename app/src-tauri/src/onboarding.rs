@@ -26,9 +26,10 @@ use proxenos_proto::ipc as proto;
 use proxenos_types::CredentialId;
 use zeroize::Zeroizing;
 
-/// oMLX's own `serve` default. The seeded recipes point here too
-/// (`proxenos-recipes` `DEFAULT_OMLX_BASE_URL`), so a detected-and-
-/// registered oMLX matches the seed out of the box.
+/// oMLX's own `serve` default — where a detected-and-registered oMLX backend
+/// listens (a pool/backend endpoint, NOT a recipe URL). The seeded brokered
+/// `claude-code` recipe routes to whatever backend the daemon discovers here,
+/// so it works against a detected oMLX with no per-recipe endpoint.
 const DEFAULT_OMLX_ENDPOINT: &str = "http://127.0.0.1:8000";
 
 /// LM Studio's own server default (`lms server start` / the app's local

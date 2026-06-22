@@ -392,8 +392,8 @@
   {#if recipes.length === 0}
     <p class="muted">
       No recipes. The daemon seeds <span class="mono">claude-code</span>
-      (brokered) and <span class="mono">claude-code-local</span> on a
-      fresh state dir; removed seeds stay removed.
+      (brokered — routes to your local models automatically) on a fresh
+      state dir; removed seeds stay removed.
     </p>
   {:else}
     <table class="data recipes">
@@ -616,9 +616,11 @@
     <h4>Inference endpoint</h4>
     <p class="hint tight">
       Where the harness's API calls go. <span class="mono"
-      >proxenos://broker</span> routes through this daemon — pools,
-      aliases, and routing policy apply. A direct URL bypasses the
-      broker.
+      >proxenos://broker</span> (the default) routes through this daemon to
+      your local models — any backend, any port, no endpoint needed; pools,
+      aliases, and routing policy apply. A direct URL bypasses the broker
+      (advanced; an in-sandbox harness can't reach a host-local plain-HTTP
+      backend — see the docs).
     </p>
     <div class="grid3">
       <label>
@@ -630,7 +632,6 @@
         />
         <datalist id="base-urls">
           <option value="proxenos://broker"></option>
-          <option value="http://127.0.0.1:8000"></option>
         </datalist>
       </label>
       <label>

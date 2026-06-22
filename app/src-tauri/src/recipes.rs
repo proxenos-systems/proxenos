@@ -599,7 +599,7 @@ mod tests {
     /// byte-identically.
     #[test]
     fn seeded_claude_code_recipe_round_trips_through_the_dto() {
-        let seed = proxenos_recipes::defaults::claude_code_recipe();
+        let seed = proxenos_recipes::defaults::claude_code_broker_recipe();
         let view = recipe_view(&seed).expect("seed projects to a view");
         let back = view_to_recipe(&view).expect("view maps back to domain");
         assert_eq!(back, seed);
@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn malformed_view_fails_before_any_mutation() {
-        let seed = proxenos_recipes::defaults::claude_code_recipe();
+        let seed = proxenos_recipes::defaults::claude_code_broker_recipe();
         let mut view = recipe_view(&seed).unwrap();
         view.endpoint_config.api_flavor = "haiku".into();
         let err = view_to_recipe(&view).unwrap_err();
@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn empty_destinations_are_rejected_client_side() {
-        let seed = proxenos_recipes::defaults::claude_code_recipe();
+        let seed = proxenos_recipes::defaults::claude_code_broker_recipe();
         let mut view = recipe_view(&seed).unwrap();
         view.allowed_destinations.clear();
         let err = view_to_recipe(&view).unwrap_err();

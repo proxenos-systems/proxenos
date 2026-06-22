@@ -10,7 +10,13 @@
 > harness to a host-local plain-HTTP backend, i.e. `claude-code-local` —
 > **remains refused, and that is posture, not gap**: the CONNECT-only invariant
 > stands, and the brokered channel is the designed way in. The direct-path
-> resolution options below stay recorded for v1.x.
+> resolution options below stay recorded for v1.x. **As of v1.0/0.10.5 there is
+> no `claude-code-local` recipe at all** (neither seeded nor a builder): shipping
+> a recipe that is non-functional in-sandbox only lured operators away from the
+> working brokered default. A direct-to-backend recipe is now an explicit
+> operator choice (`claude_code_variant` / `recipe register --base-url`, which
+> works for HTTPS backends); this DIRECT-to-host-local-plain-HTTP path's status
+> is unchanged — still refused, still posture, not gap.
 > **Severity:** (historical) functional limitation of the v1.0 flagship path,
 > fully diagnosed and bounded; the flagship now ships brokered.
 > **First flagged:** 2026-06-09, during the v1.0/4.7 live Claude Code validation.

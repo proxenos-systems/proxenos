@@ -565,21 +565,25 @@ async fn main() -> anyhow::Result<()> {
     // insert is conflict-idempotent), so neither aborts startup.
     // Each seed GENERATION gets its own sentinel, so an operator who removed
     // a recipe from an earlier generation never gets it back, while a later
-    // generation's seed still lands exactly once on existing state dirs:
-    // `default-recipes.seeded` gates the phase-4 set (claude-code-local);
-    // `default-recipes-v2.seeded` gates the phase-7 brokered claude-code.
-    for (sentinel_name, recipes, content) in [
-        (
-            "default-recipes.seeded",
-            vec![proxenos_recipes::claude_code_recipe()],
-            "claude-code-local\n",
-        ),
-        (
-            "default-recipes-v2.seeded",
-            vec![proxenos_recipes::claude_code_broker_recipe()],
-            "claude-code\n",
-        ),
-    ] {
+    // generation's seed still lands exactly once on existing state dirs.
+    // `default-recipes-v2.seeded` gates the brokered `claude-code` (the
+    // recommended default — `proxenos://broker`, routes to any discovered
+    // backend regardless of port).
+    //
+    // The phase-4 `default-recipes.seeded` generation (`claude-code-local`,
+    // direct keyless oMLX) is RETIRED at v1.0/0.10.5: that recipe is
+    // structurally non-functional from inside a sandbox (`docs/future/0016`:
+    // loopback bypass + the CONNECT-only egress refuses plain-HTTP), so
+    // seeding it only misled operators. Existing installs keep their already-
+    // seeded row (operator-removal-survival; we never un-seed); fresh installs
+    // get only the brokered default. A direct-to-backend recipe is an explicit
+    // operator choice (`claude_code_variant` / `recipe register --base-url`),
+    // never a shipped recipe.
+    for (sentinel_name, recipes, content) in [(
+        "default-recipes-v2.seeded",
+        vec![proxenos_recipes::claude_code_broker_recipe()],
+        "claude-code\n",
+    )] {
         let sentinel = state_dir.join(sentinel_name);
         if sentinel.exists() {
             continue;

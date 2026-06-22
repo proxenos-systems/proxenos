@@ -508,8 +508,13 @@ pub enum RecipeCommand {
     /// flavor's API-key slot with a launch-issued handle). The daemon assigns
     /// a fresh server-side id and prints the descriptor.
     Register {
-        /// Name to register the recipe under (must be unique among enabled).
-        #[arg(long, default_value = "claude-code-local")]
+        /// Name to register the recipe under (REQUIRED; must be unique among
+        /// enabled). No default — the daemon seeds the brokered `claude-code`,
+        /// so a bare `register` needs an explicit name. With no `--base-url`
+        /// this registers a BROKERED recipe (the same shape as the seeded
+        /// `claude-code`); `--base-url <https-url>` registers a direct-to-
+        /// backend recipe (the `claude-code-api` shape).
+        #[arg(long)]
         name: String,
         /// Endpoint base-url override (`http(s)://host[:port]`, a host root
         /// — no `/v1` suffix). Also allow-lists `host:port` in the recipe's

@@ -403,7 +403,7 @@ mod tests {
     /// fail loudly here, not resolve to a dead URL at launch).
     #[test]
     fn base_url_accepts_the_broker_sentinel_exactly() {
-        let mut r = crate::claude_code_recipe();
+        let mut r = crate::claude_code_broker_recipe();
         r.endpoint_config.base_url = BROKER_BASE_URL.into();
         r.validate().expect("the sentinel must validate");
         // Trimmed whitespace is tolerated (the existing URL path trims too).

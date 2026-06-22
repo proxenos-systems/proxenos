@@ -1073,8 +1073,13 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
 /// `extra_env`) stays the seeded shape, so the resolution under test is the
 /// shipping one.
 pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
-    let mut r = proxenos_recipes::claude_code_recipe();
-    r.name = name.into();
+    // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
+    // mount): a no-internet node-version launch never does inference, and the
+    // placeholder loopback endpoint is never contacted — it just mirrors the
+    // shipping recipe's mounts/env/policy shape.
+    let mut r =
+        proxenos_recipes::claude_code_variant(name, Some("http://127.0.0.1:8000"), None, None)
+            .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
     proxenos_recipes::codec::recipe_to_proto(&r)
 }
@@ -1262,7 +1267,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     eprintln!("{test_name}: in-guest node {node_version}");
 
     // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
-    let seed = proxenos_recipes::claude_code_recipe();
+    let seed = proxenos_recipes::claude_code_broker_recipe();
     let npm_prefix = seed
         .extra_env
         .iter()
@@ -1398,7 +1403,10 @@ pub async fn drive_live_seeded_claude_code_install(
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    // The daemon seeded `claude-code-local` at first boot; launch THAT one.
+    // The daemon seeded the brokered `claude-code` at first boot; launch THAT
+    // one. (This is an install / `claude --version` smoke test — no inference —
+    // so the brokered recipe exercises the same setup path; the direct
+    // `claude-code-local` is no longer seeded as of v1.0/0.10.5.)
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -1416,9 +1424,9 @@ pub async fn drive_live_seeded_claude_code_install(
     let recipe_id = list
         .recipes
         .iter()
-        .find(|r| r.name == "claude-code-local")
+        .find(|r| r.name == "claude-code")
         .map(|r| r.id.clone())
-        .ok_or_else(|| anyhow!("the seeded claude-code-local recipe is missing"))?;
+        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
 
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
