@@ -569,8 +569,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   regress macOS (`macos`→add-Linux, never off-macOS; macOS keeps the half via
   `--features desktop`). Kinds stay 43.
 - `proxd` resolution is installed-then-bundled (external wins + works identically
-  + is never force-refreshed — the `future/0028` split seam); the updater stays
-  signed + single (Linux artifacts on the same minisign endpoint).
+  + is never force-refreshed — the `future/0028` split seam); a BUNDLED `proxd` is
+  copied to a stable XDG path (`<state_dir>/bin/proxd`) and the unit ExecStart's
+  that copy, never the `$APPDIR` FUSE mount (external runs in place, never copied);
+  the updater stays signed + single (Linux artifacts on the same minisign endpoint).
 - The shipped AppImage is REPACKED to exclude bundled `libwayland-*`/`libepoxy` (a
   HARD build step — against a newer host Mesa the webkit web process aborts
   `EGL_BAD_PARAMETER`/blank webview, so the host's modern copies must load); the

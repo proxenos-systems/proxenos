@@ -99,6 +99,26 @@ single rule is the **split-out seam** ([`../future/0028`](../future/0028-standal
 a future standalone `proxd` distribution is picked up with no app change, because
 the app is only a *client* of `proxd` (socket discovery, no in-process link).
 
+### The stable bundled-`proxd` copy (the `$APPDIR` FUSE-mount fix)
+
+macOS bundles `proxd` at `Contents/MacOS/proxd` — a path that persists after the
+app exits, so the LaunchAgent can `ProgramArguments` it directly. The AppImage
+equivalent (`$APPDIR/usr/bin/proxd`) is on a **FUSE mount that exists only while
+the GUI runs**, so a unit `ExecStart`-ing it would point at a dead path the
+moment the app closes — the "runs at login" service could never start headless.
+
+So `deploy_unit` **copies a *bundled* `proxd` to a stable location** —
+`<state_dir>/bin/proxd` (`<XDG_DATA_HOME>/proxenos/bin/proxd`) — and `ExecStart`s
+that copy. The copy is staged via a temp file + atomic `rename` (so a refresh can
+replace a `proxd` that is currently running — the live process keeps the old
+inode; a direct copy onto a busy binary would `ETXTBSY`) and marked `0o755`. This
+also makes the service robust to an **AppImage manager (e.g. Gear Lever)** moving
+or replacing the `.AppImage`: the running daemon is the stable copy, independent
+of where the AppImage currently lives. An **external** `proxd` is operator-managed
+and already stable, so it is `ExecStart`'d in place and **never copied or
+overwritten** (`future/0028` defer-to-external). `launch_agent_status.proxd_path`
+reports the path the unit actually runs (the stable copy for a bundled proxd).
+
 ## The updater + the Linux daemon-refresh (decision 4)
 
 AppImage being the only vehicle collapses the updater story: `tauri-plugin-updater`
@@ -116,10 +136,11 @@ lived in the bundle and updated atomically). The honest Linux realization:
   but the *running* user-service `proxd` is a separate copy. So on connect the
   app compares the running version (the session's `daemon_version`) to the
   resolved one (`proxd --version`) and **offers** to refresh — `proxd_refresh`
-  rewrites the unit + `systemctl --user restart`. A restart drops live
-  sessions, so it is operator-initiated (an offer, never automatic), and it
-  **no-ops for an externally-managed `proxd`** (decision 3 — the app never
-  overrides an operator-provided binary).
+  **re-copies** the bundled `proxd` to the stable path, rewrites the unit, +
+  `systemctl --user restart`. A restart drops live sessions, so it is
+  operator-initiated (an offer, never automatic), and it **no-ops for an
+  externally-managed `proxd`** (decision 3 — the app never overrides an
+  operator-provided binary, and never copies over it).
 
 ## Rendering on a modern host: the EGL repack (v1.0/10.4)
 

@@ -20,6 +20,18 @@
 //! distribution is picked up with no app change. The app is a pure client of
 //! `proxd`; bundling is a convenience, not a dependency.
 //!
+//! **The bundled `proxd` is COPIED to a stable location before the unit runs
+//! it.** Unlike macOS's `Contents/MacOS/proxd` (a stable bundle path), the
+//! AppImage-bundled `proxd` lives on the `$APPDIR` FUSE mount, which exists
+//! ONLY while the GUI runs — a unit `ExecStart`-ing it would point at a dead
+//! path the moment the app exits, so the "runs at login" service could never
+//! start headless. `deploy_unit` therefore copies a *bundled* `proxd` to
+//! `<state_dir>/bin/proxd` (`<XDG_DATA_HOME>/proxenos/bin/proxd`) and
+//! `ExecStart`s that copy — which also makes the service robust to an AppImage
+//! manager (e.g. Gear Lever) moving or replacing the `.AppImage`. An *external*
+//! `proxd` is operator-managed and already stable, so it is run in place and
+//! never copied/overwritten (`future/0028` defer-to-external).
+//!
 //! Like launchd.rs, the unit runs a BARE `proxd`; its launch settings (above
 //! all `--http-listen`, on for the loopback inference endpoint) come from
 //! `<state_dir>/config.toml`, so enabling the service also writes a default
@@ -27,10 +39,11 @@
 //!
 //! **Daemon refresh (decision 4):** macOS updates `proxd` atomically inside the
 //! app bundle; on Linux the GUI updates via the AppImage (carrying a fresh
-//! bundled `proxd`) while the *running* user-service `proxd` is a separate copy.
-//! So on connect the app compares the running version to the resolved one and
-//! OFFERS to refresh (rewrite the unit + restart) — `proxd_refresh_status` /
-//! `proxd_refresh`. An externally-managed `proxd` is never force-refreshed.
+//! bundled `proxd`) while the *running* user-service `proxd` is the separate
+//! stable copy. So on connect the app compares the running version to the
+//! resolved one and OFFERS to refresh (re-copy the bundled `proxd` + rewrite
+//! the unit + restart) — `proxd_refresh_status` / `proxd_refresh`. An
+//! externally-managed `proxd` is never force-refreshed.
 
 use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
@@ -115,6 +128,52 @@ fn bundled_proxd_path() -> Option<PathBuf> {
     }
     let proxd = dir.join("proxd");
     proxd.exists().then_some(proxd)
+}
+
+/// The stable on-disk `proxd` location the user service `ExecStart`s for a
+/// BUNDLED proxd: `<state_dir>/bin/proxd` (`<XDG_DATA_HOME>/proxenos/bin/proxd`)
+/// — NOT the `$APPDIR` FUSE mount, which is gone once the app exits.
+fn stable_proxd_path() -> Result<PathBuf, AppError> {
+    let state_dir = proxenos_store::default_state_dir()
+        .map_err(|e| AppError::local("io", format!("resolve default state dir: {e}")))?;
+    Ok(state_dir.join("bin/proxd"))
+}
+
+/// The path the unit `ExecStart`s: the stable copy for a *bundled* proxd, the
+/// external binary in place otherwise. (The copy itself happens in
+/// `deploy_unit`; this is the pure path choice, split out for testing like
+/// `resolve_proxd_with`.)
+fn exec_path_for(source: &Path, is_bundled: bool, stable: &Path) -> PathBuf {
+    if is_bundled {
+        stable.to_path_buf()
+    } else {
+        source.to_path_buf()
+    }
+}
+
+/// The pure copy (testable without the real state dir): create `dest`'s parent,
+/// copy via a temp file, mark it executable, then atomically rename into place.
+/// The rename (not a copy onto `dest`) is what lets a refresh replace a `proxd`
+/// that is currently running — the live process keeps the old inode, the name
+/// points at the new one (a direct copy onto a busy binary would `ETXTBSY`).
+fn deploy_proxd_copy_to(src: &Path, dest: &Path) -> Result<PathBuf, AppError> {
+    let dir = dest
+        .parent()
+        .ok_or_else(|| AppError::local("io", "stable proxd path has no parent"))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| AppError::local("io", format!("create proxd bin dir: {e}")))?;
+    let tmp = dest.with_extension("tmp");
+    std::fs::copy(src, &tmp)
+        .map_err(|e| AppError::local("io", format!("copy proxd to {}: {e}", tmp.display())))?;
+    let mut perms = std::fs::metadata(&tmp)
+        .map_err(|e| AppError::local("io", format!("stat staged proxd: {e}")))?
+        .permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+    std::fs::set_permissions(&tmp, perms)
+        .map_err(|e| AppError::local("io", format!("chmod staged proxd: {e}")))?;
+    std::fs::rename(&tmp, dest)
+        .map_err(|e| AppError::local("io", format!("install proxd at {}: {e}", dest.display())))?;
+    Ok(dest.to_path_buf())
 }
 
 /// The version a `proxd` binary reports (`proxd --version` → `proxd X.Y.Z`),
@@ -206,13 +265,23 @@ fn ensure_default_config() -> Result<(), AppError> {
 
 /// Write + (re-)enable the unit pointing at the given `proxd`. Shared by
 /// `enable()` and `proxd_refresh()`; `restart` controls whether a running
-/// service is bounced (refresh) vs. started if needed (enable --now).
-fn deploy_unit(proxd: &Path, restart: bool) -> Result<(), AppError> {
+/// service is bounced (refresh) vs. started if needed (enable --now). A
+/// *bundled* `proxd` is copied to the stable path first (the `$APPDIR` FUSE
+/// mount it resolves to is gone once the app exits); an *external* one is run
+/// in place and never copied.
+fn deploy_unit(proxd_source: &Path, is_bundled: bool, restart: bool) -> Result<(), AppError> {
     ensure_default_config()?;
+    let stable = stable_proxd_path()?;
+    let exec_path = exec_path_for(proxd_source, is_bundled, &stable);
+    // Only a bundled proxd is copied; an external one is run in place (and never
+    // overwritten — future/0028 defer-to-external).
+    if is_bundled {
+        deploy_proxd_copy_to(proxd_source, &exec_path)?;
+    }
     let unit = unit_path()?;
     std::fs::create_dir_all(unit_dir()?)
         .map_err(|e| AppError::local("io", format!("create systemd user dir: {e}")))?;
-    std::fs::write(&unit, unit_contents(proxd))
+    std::fs::write(&unit, unit_contents(&exec_path))
         .map_err(|e| AppError::local("io", format!("write unit: {e}")))?;
     systemctl(&["daemon-reload"])
         .map_err(|e| AppError::local("io", format!("systemctl --user daemon-reload: {e}")))?;
@@ -228,13 +297,13 @@ fn deploy_unit(proxd: &Path, restart: bool) -> Result<(), AppError> {
 }
 
 fn enable() -> Result<(), AppError> {
-    let (proxd, _is_bundled) = resolve_proxd().ok_or_else(|| {
+    let (proxd, is_bundled) = resolve_proxd().ok_or_else(|| {
         AppError::local(
             "unavailable",
             "no proxd found to manage (install proxd, set PROXENOS_PROXD, or run the packaged app)",
         )
     })?;
-    deploy_unit(&proxd, false)
+    deploy_unit(&proxd, is_bundled, false)
 }
 
 fn disable() -> Result<(), AppError> {
@@ -256,11 +325,23 @@ fn disable() -> Result<(), AppError> {
 #[tauri::command]
 pub fn launch_agent_status() -> Result<LaunchAgentStatus, AppError> {
     let proxd = resolve_proxd();
+    // Report the path the unit ExecStart's — the stable copy for a bundled
+    // proxd (where it runs from), the external binary in place otherwise — not
+    // the transient `$APPDIR` source.
+    let proxd_path = proxd.as_ref().map(|(src, is_bundled)| {
+        if *is_bundled {
+            stable_proxd_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| src.display().to_string())
+        } else {
+            src.display().to_string()
+        }
+    });
     Ok(LaunchAgentStatus {
         available: proxd.is_some(),
         registered: unit_path()?.exists(),
         running: is_active(),
-        proxd_path: proxd.map(|(p, _)| p.display().to_string()),
+        proxd_path,
     })
 }
 
@@ -313,7 +394,7 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
             "proxd is externally managed; refresh skipped (the app defers to it)",
         ));
     }
-    deploy_unit(&proxd, true)?;
+    deploy_unit(&proxd, is_bundled, true)?;
     launch_agent_status()
 }
 
@@ -368,6 +449,38 @@ mod tests {
         assert!(bundled);
         // nothing at all → None.
         assert!(resolve_proxd_with(None, None, &[], None).is_none());
+    }
+
+    #[test]
+    fn execstart_uses_stable_copy_for_bundled_inplace_for_external() {
+        let bundled = Path::new("/some/AppDir/usr/bin/proxd");
+        let external = Path::new("/usr/local/bin/proxd");
+        let stable = Path::new("/home/u/.local/share/proxenos/bin/proxd");
+        // A bundled proxd ($APPDIR FUSE mount) is ExecStart'd from the stable
+        // copy, never the source; an external one runs in place.
+        assert_eq!(exec_path_for(bundled, true, stable), stable);
+        assert_eq!(exec_path_for(external, false, stable), external);
+    }
+
+    #[test]
+    fn deploy_proxd_copy_copies_and_marks_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src-proxd");
+        std::fs::write(&src, b"#!/bin/sh\necho hi\n").unwrap();
+        // Non-executable source + a not-yet-existing nested dest dir.
+        let dest = dir.path().join("bin/proxd");
+        let got = deploy_proxd_copy_to(&src, &dest).unwrap();
+        assert_eq!(got, dest);
+        assert!(dest.exists());
+        let mode = std::fs::metadata(&dest).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "the copied proxd must be executable");
+        // A re-copy (the refresh path) overwrites an existing dest in place.
+        std::fs::write(&src, b"#!/bin/sh\necho hi2\n").unwrap();
+        deploy_proxd_copy_to(&src, &dest).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"#!/bin/sh\necho hi2\n");
+        // No leftover temp file beside the dest.
+        assert!(!dest.with_extension("tmp").exists());
     }
 
     #[test]
