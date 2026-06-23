@@ -149,3 +149,19 @@ async fn resident_target_is_not_loaded() {
         "a resident target is NOT load-managed (no needless load call)"
     );
 }
+
+#[tokio::test]
+async fn evictable_target_is_loaded_before_dispatch() {
+    // v1.0/0.10.7: the gate widened from PagedOut-only to PagedOut|Evictable.
+    // LM Studio reports a loaded model as Evictable (never Resident) and the
+    // snapshot is reconcile-stale, so a model JIT-evicted since the last probe
+    // reads Evictable — it MUST still be offered to the adapter's (idempotent,
+    // memoized) ensure_loaded, or the request hits a cold model.
+    let (status, loaded) = dispatch_with_residency(Residency::Evictable).await;
+    assert_eq!(status, 200, "dispatch still succeeds");
+    assert_eq!(
+        loaded,
+        vec!["backend-model".to_string()],
+        "an Evictable target's backend is asked to ensure-load it before forwarding"
+    );
+}

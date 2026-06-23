@@ -242,16 +242,20 @@ async fn forward_chain(
             None => None,
         };
 
-        // Load-on-demand (v1.0/0.10.5 Item 3): a target whose ADVISORY residency
-        // is PagedOut is (probably) not in memory. Ask the backend's adapter to
-        // load it before we forward, so a paged-out local model serves instead of
-        // erroring. The probe NEVER does this — only this demand path. No-op for
-        // backends without a load API; idempotent for those that have one. The
-        // load is advisory: on error we log and forward anyway (a still-unloaded
-        // target then fails on its own, through the normal before-first-byte
-        // path). `routable = enabled AND reachable` is untouched — residency
-        // stays advisory; this is an inference-path action, not a routing gate.
-        if pool.residency == Residency::PagedOut {
+        // Load-on-demand (v1.0/0.10.5 Item 3, gate widened v1.0/0.10.7): a target
+        // whose ADVISORY residency is PagedOut OR Evictable may not actually be in
+        // memory — LM Studio reports a loaded model as Evictable (never Resident),
+        // and the snapshot is reconcile-stale, so a model JIT-evicted since the
+        // last probe reads Evictable. Ask the backend's adapter to load it before
+        // we forward. The adapter's own live check is the source of truth (and it
+        // memoizes a confirmed load, so this is not a per-request round-trip); the
+        // default impl is a no-op (oMLX/Anthropic/OpenAI untouched). The probe
+        // NEVER does this — only this demand path. The load is advisory: on error
+        // we log and forward anyway (a still-unloaded target then fails on its
+        // own, through the normal before-first-byte path). `routable = enabled AND
+        // reachable` is untouched — residency stays advisory; this is an
+        // inference-path action, not a routing gate.
+        if matches!(pool.residency, Residency::PagedOut | Residency::Evictable) {
             if let Some(adapter) = state.adapters.iter().find(|a| a.kind() == backend.kind) {
                 if let Err(e) = adapter
                     .ensure_loaded(

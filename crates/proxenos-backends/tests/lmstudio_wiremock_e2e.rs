@@ -143,6 +143,39 @@ async fn ensure_loaded_noops_when_already_loaded() {
 }
 
 #[tokio::test]
+async fn ensure_loaded_memoizes_a_confirmed_load() {
+    // The memo (v1.0/0.10.7): once ensure_loaded confirms a model loaded, repeat
+    // calls within LOAD_MEMO_TTL must NOT re-GET the model list. Dispatch widened
+    // the load gate to Evictable (a loaded LM Studio model reports Evictable), so
+    // without the memo every dispatch would probe; with it, only the first does.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/models"))
+        .respond_with(json_200(WARM))
+        .mount(&server)
+        .await;
+    let adapter = LmStudioAdapter::new().unwrap();
+    let url = format!("{}/v1", server.uri());
+    for _ in 0..3 {
+        adapter
+            .ensure_loaded(&url, None, "qwen/qwen3.6-35b-a3b")
+            .await
+            .unwrap();
+    }
+    let gets = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/api/v1/models")
+        .count();
+    assert_eq!(
+        gets, 1,
+        "after a confirmed load, repeat ensure_loaded within the memo TTL must skip the live GET"
+    );
+}
+
+#[tokio::test]
 async fn ensure_loaded_loads_a_paged_out_model() {
     // The model is reported NOT loaded (gemma-4-e2b has zero instances in WARM) →
     // ensure_loaded issues `POST /api/v1/models/load` with `{"model": "<key>"}`.

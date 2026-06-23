@@ -32,16 +32,42 @@ use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
 use async_trait::async_trait;
 use proxenos_credentials::Secret;
 use proxenos_pools::{Acceleration, BackendKind, CostVector, Modality, ModelFacts, Residency};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The per-probe HTTP timeout — mirrors the oMLX adapter: generous enough for a
 /// cold model-list snapshot, short enough that a hung backend never stalls the
 /// reconcile interval.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Whole-request budget for the on-demand `POST /api/v1/models/load`. A cold
+/// large model loads in tens of seconds — far longer than the 10s probe budget —
+/// so the load POST gets its own generous timeout; reusing the probe client
+/// timed the load out and forwarded to a still-unloaded target (v1.0/0.10.7).
+const LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long a confirmed-loaded model is trusted before `ensure_loaded` re-checks
+/// it live. Long enough to coalesce a request burst (dispatch widened the load
+/// gate to `Evictable`, so without a memo every request would GET the model
+/// list), short enough that a genuine eviction is re-detected promptly — and well
+/// under the reconcile interval that refreshes the advisory snapshot (v1.0/0.10.7).
+const LOAD_MEMO_TTL: Duration = Duration::from_secs(10);
+
 /// Adapter for an LM Studio backend.
 pub struct LmStudioAdapter {
+    /// Probe + model-list client (short [`PROBE_TIMEOUT`]).
     http: reqwest::Client,
+    /// `/api/v1/models/load` client (long [`LOAD_TIMEOUT`]) — a cold load can take
+    /// far longer than a probe (v1.0/0.10.7).
+    load_http: reqwest::Client,
+    /// Per-model load coordination (v1.0/0.10.7). Each model's `tokio` mutex
+    /// serializes `ensure_loaded` for that model so a burst of concurrent
+    /// first-requests coalesces onto ONE load (LM Studio's `/load` is NOT
+    /// idempotent — a blind second POST spawns a duplicate `…:2` instance); the
+    /// guarded `Option<Instant>` memoizes the last confirmed-loaded time so
+    /// repeated dispatches skip the live re-check within [`LOAD_MEMO_TTL`].
+    load_slots: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Instant>>>>>,
 }
 
 impl LmStudioAdapter {
@@ -53,7 +79,15 @@ impl LmStudioAdapter {
             .timeout(PROBE_TIMEOUT)
             .build()
             .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
-        Ok(Self { http })
+        let load_http = reqwest::Client::builder()
+            .timeout(LOAD_TIMEOUT)
+            .build()
+            .map_err(|e| AdapterError::ClientInit(e.to_string()))?;
+        Ok(Self {
+            http,
+            load_http,
+            load_slots: Mutex::new(HashMap::new()),
+        })
     }
 
     /// `GET {origin}/api/v1/models` — liveness AND discovery in one call.
@@ -138,11 +172,36 @@ impl BackendAdapter for LmStudioAdapter {
         model_variant_id: &str,
     ) -> Result<(), AdapterError> {
         let origin = crate::origin(endpoint_url)?;
-        // Check-then-load. LM Studio's `POST /api/v1/models/load` is NOT
-        // idempotent: a POST against an already-loaded model spawns a SECOND
-        // instance (`…:2`), wasting memory. So confirm it isn't already loaded
-        // first, keyed on the same `loaded_instances` signal the probe reads. A
-        // down backend (`None`) is left to the inference path's own
+
+        // Per-model coordination (v1.0/0.10.7): take (or create) this model's slot
+        // and hold its async lock across the whole check-then-load, so concurrent
+        // callers for the SAME model coalesce onto one load — LM Studio's `/load`
+        // is NOT idempotent (a second POST against an already-loading/loaded model
+        // spawns a duplicate `…:2` instance, wasting memory). Different models get
+        // different slots and never block each other. The brief std lock only
+        // touches the map and is dropped before the await.
+        let slot = {
+            let mut slots = self.load_slots.lock().unwrap_or_else(|e| e.into_inner());
+            slots
+                .entry(model_variant_id.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(None)))
+                .clone()
+        };
+        let mut memo = slot.lock().await;
+
+        // Memo fast-path: skip the live re-check if this model was confirmed
+        // loaded within LOAD_MEMO_TTL. Dispatch widened the load gate to
+        // `Evictable` (a loaded LM Studio model reports Evictable, never Resident),
+        // so without this memo every request would GET the model list; with it,
+        // only the first request per window pays the round-trip.
+        if let Some(loaded_at) = *memo {
+            if loaded_at.elapsed() < LOAD_MEMO_TTL {
+                return Ok(());
+            }
+        }
+
+        // Check-then-load, keyed on the same `loaded_instances` signal the probe
+        // reads. A down backend (`None`) is left to the inference path's own
         // before-first-byte failover — `ensure_loaded` only acts when it can see
         // the model is reachable-but-unloaded.
         match self.fetch_models(&origin).await? {
@@ -153,14 +212,16 @@ impl BackendAdapter for LmStudioAdapter {
                     .iter()
                     .any(|m| m.key == model_variant_id && !m.loaded_instances.is_empty())
                 {
+                    *memo = Some(Instant::now());
                     return Ok(());
                 }
             }
         }
         const ENDPOINT: &str = "/api/v1/models/load";
         let url = format!("{origin}{ENDPOINT}");
+        // The long-timeout client: a cold load blocks the POST for tens of seconds.
         let resp = self
-            .http
+            .load_http
             .post(&url)
             .json(&LoadRequest {
                 model: model_variant_id,
@@ -176,6 +237,7 @@ impl BackendAdapter for LmStudioAdapter {
                 endpoint: ENDPOINT.to_string(),
                 detail: format!("load returned non-success: {e}"),
             })?;
+        *memo = Some(Instant::now());
         Ok(())
     }
 }
