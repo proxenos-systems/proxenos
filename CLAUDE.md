@@ -140,16 +140,21 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.10.5** (a post-close
-**Linux-app-polish patch batch** on top of the phase-10 close at `0.10.4`; no
-daemon/transport/routing/credential/endpoint change, no new audit kinds). The
-batch: the interactive-broker recipe variant + runbook (`future/0030` — interactive
-`claude` from the terminal pane brokers to a local pool), generic on-demand load
-management, the native KDE/GNOME XDG portal file picker (`future/0029`), the recipe
-mount-role rename project/work → workspace/harness, dropping `claude-code-local` as
-a canonical recipe, the stable bundled-`proxd` copy so the Linux login service
-survives the GUI exiting (the `$APPDIR` FUSE-mount fix), and Linux support for the
-`tools/selfhost` dogfood daemon. Phase-10 itself closed at `0.10.4` (v1.0/phase-10 —
+Registered audit kinds total **43**; workspace version **0.10.6** (a post-close
+patch batch making the `tools/selfhost` dogfood daemon **sandbox-capable** on
+Linux: an opt-in `SELFHOST_BASE_IMAGE` real-image build so the persistent dogfood
+daemon can launch agents in sandboxes — not just route inference — plus a flexible
+kind-agnostic `SELFHOST_BACKENDS` registration list and the finished test-client
+`recipe launch` flag rename `--project/--work` → `--workspace/--harness`; no
+daemon/transport/routing/credential/endpoint change, no new audit kinds). It sits
+on `0.10.5` (a post-close **Linux-app-polish patch batch** on top of the phase-10
+close at `0.10.4`): the interactive-broker recipe variant + runbook (`future/0030`
+— interactive `claude` from the terminal pane brokers to a local pool), generic
+on-demand load management, the native KDE/GNOME XDG portal file picker
+(`future/0029`), the recipe mount-role rename project/work → workspace/harness,
+dropping `claude-code-local` as a canonical recipe, the stable bundled-`proxd` copy
+so the Linux login service survives the GUI exiting (the `$APPDIR` FUSE-mount fix),
+and Linux support for the `tools/selfhost` dogfood daemon. Phase-10 itself closed at `0.10.4` (v1.0/phase-10 —
 the Linux app + AppImage; the patch digit revs per milestone commit, M10.1→M10.4 =
 `0.10.1`→`0.10.4`: the Linux youki→LM Studio brokered flagship (recorded 2026-06-21), the
 `desktop`-feature Tauri Linux build + self-contained AppImage, the `systemd.rs`
@@ -251,7 +256,12 @@ qualify the track:
   patch batch** — `future/0030` interactive-broker recipe, the stable-`proxd`-copy
   login-service fix, Linux `tools/selfhost`, + the on-demand load-mgmt / XDG portal
   picker / recipe-mount rename / `claude-code-local` drop; a plain patch, the phase
-  stays closed at `0.10.4`), and so on.
+  stays closed at `0.10.4`) → `0.10.6` (a **post-close patch batch** — the
+  `tools/selfhost` dogfood daemon made **sandbox-capable** on Linux via the opt-in
+  `SELFHOST_BASE_IMAGE` real-image build + the kind-agnostic `SELFHOST_BACKENDS`
+  list, and the finished test-client `recipe launch` `--project/--work` →
+  `--workspace/--harness` rename; a plain patch, the phase stays closed at
+  `0.10.4`), and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
