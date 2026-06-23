@@ -298,7 +298,7 @@ build() {
     [ "$PROFILE" = "release" ] && profile_flag="--release"
 
     # The shared empty placeholder for whichever platform image isn't pinned.
-    empty="$(mktemp -t selfhost-empty-img)"
+    empty="$(mktemp "${TMPDIR:-/tmp}/selfhost-empty-img.XXXXXX")"
     base_img="${SELFHOST_BASE_IMAGE:-$empty}"
     macos_img="${SELFHOST_MACOS_GUEST_IMAGE:-$empty}"
 
