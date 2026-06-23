@@ -81,10 +81,16 @@ links here rather than carrying the detail inline.
   (the make-or-break selection — without it the assignment cannot be dual-licensed),
   then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
   `arm: true` + branch protection); no external PRs are accepted until armed.
-  (2) **Entity / IP assignment** — at PBC formation, assign the founder's copyright
-  plus all HA-CAA-assigned contributions to the PBC (the CLA's "successors and
-  assigns" makes existing signatures survive); update `NOTICE` / copyright-holder
-  references. (3) **Commercial-license finalization** — counsel/sales finalize
+  (2) **Entity / IP assignment — HIGH PRIORITY (copyright headers gated on this)**:
+  the PBC is **formed** (**Proxenos Systems PBC**) but post-incorporation — the
+  **Technology Assignment Agreement (TAA)** that assigns the founder's copyright
+  (plus all HA-CAA-assigned contributions; the CLA's "successors and assigns" keeps
+  existing signatures valid) to the PBC is **not yet executed**. Until it is, source
+  headers deliberately stay `Copyright <year> Dustin Douglas` (the v1.0.0 closeout
+  left them as-is — clean title is the prerequisite). On execution: flip every
+  `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems PBC**
+  and update `NOTICE` / copyright-holder references — a manual sweep, since the CI
+  `license` job checks the SPDX tag, not the holder name. (3) **Commercial-license finalization** — counsel/sales finalize
   `COMMERCIAL-LICENSE.md` terms + `<COMMERCIAL_CONTACT>`; nothing sells until the
   CLA is in force. (4) **SECURITY.md activation** — fill `<SECURITY_CONTACT>`;
   enable GitHub private vulnerability reporting. (5) **Trademark + domains** — file
