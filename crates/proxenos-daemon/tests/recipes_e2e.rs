@@ -329,17 +329,18 @@ async fn seeded_claude_code_recipe_is_present_and_removal_survives_restart() -> 
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    // The daemon seeds the Claude Code default recipe on first boot.
+    // The daemon seeds the brokered claude-code default recipe on first boot.
     let seeded = list_recipes(&mut d, &cap, true).await?;
     let claude = seeded
         .recipes
         .iter()
-        .find(|r| r.name == "claude-code-local")
-        .ok_or_else(|| anyhow!("the daemon should seed the claude-code-local default recipe"))?;
+        .find(|r| r.name == "claude-code")
+        .ok_or_else(|| anyhow!("the daemon should seed the brokered claude-code default recipe"))?;
     anyhow::ensure!(claude.enabled, "the seeded recipe should be enabled");
     let claude_id = claude.id.clone();
 
-    // tag-60 resolves its policy (a non-empty allow-list: npm + github + oMLX).
+    // tag-60 resolves its policy (a non-empty allow-list: npm + github — the
+    // brokered seed's inference rides the per-sandbox channel, not egress).
     let policy = {
         let id = d.req_id();
         let body = round_trip(

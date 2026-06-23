@@ -114,8 +114,12 @@ if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
     TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
 fi
 TAURI_CFG="${TAURI_CFG}}"
+# `--features desktop`: v1.0/10.2 moved the Tauri runtime half from a
+# `cfg(target_os = "macos")` gate onto the `desktop` cargo feature (so the
+# Linux build compiles the same half). macOS must now request it explicitly —
+# without it the app compiles to the types-only stub.
 ( cd "${REPO_ROOT}/app" && bun install \
-    && bun tauri build --bundles app --config "${TAURI_CFG}" )
+    && bun tauri build --features desktop --bundles app --config "${TAURI_CFG}" )
 
 APP="$(find "${REPO_ROOT}/target" -type d -name 'Proxenos.app' -path '*bundle/macos*' 2>/dev/null | head -1)"
 if [[ -z "${APP}" || ! -d "${APP}" ]]; then

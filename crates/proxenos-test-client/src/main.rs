@@ -2091,6 +2091,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             base_url,
             model,
             credential,
+            interactive,
         } => {
             recipe_register(
                 conn,
@@ -2098,6 +2099,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 base_url.as_deref(),
                 model.as_deref(),
                 credential.as_deref(),
+                *interactive,
             )
             .await
         }
@@ -2107,10 +2109,19 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
         cli::RecipeCommand::Policy { recipe_id } => recipe_policy(conn, recipe_id).await,
         cli::RecipeCommand::Launch {
             recipe_id,
-            project,
-            work,
+            workspace,
+            harness,
             submit_async,
-        } => recipe_launch(conn, recipe_id, project, work.as_deref(), *submit_async).await,
+        } => {
+            recipe_launch(
+                conn,
+                recipe_id,
+                workspace,
+                harness.as_deref(),
+                *submit_async,
+            )
+            .await
+        }
     }
 }
 
@@ -2120,6 +2131,7 @@ async fn recipe_register(
     base_url: Option<&str>,
     model: Option<&str>,
     credential: Option<&str>,
+    interactive: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // The built-in Claude Code descriptor as an operator variant (base-url
@@ -2132,8 +2144,38 @@ async fn recipe_register(
                 .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
         })
         .transpose()?;
-    let recipe = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
-        .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
+    let recipe = if interactive {
+        // The interactive-broker variant (future/0030): broker-only (reject
+        // --base-url) and credential-required (claude's own startup auth gate
+        // needs the key — see claude_code_interactive_broker_variant).
+        if base_url.is_some() {
+            return Err(anyhow!(
+                "--interactive is broker-only; do not pass --base-url \
+                 (interactive claude brokers inference to a local pool)"
+            ));
+        }
+        let credential_id = credential_id.ok_or_else(|| {
+            anyhow!("--interactive requires --credential (an enrolled sk-ant-api key id)")
+        })?;
+        // Surface the air-gap caveat at the point the variant is chosen (PR #41
+        // review): unlike the keyless `claude -p` flagship, the interactive-broker
+        // pane is NOT sealed — it opens egress to api.anthropic.com +
+        // platform.claude.com and injects a real ANTHROPIC_API_KEY for
+        // interactive claude's hardcoded startup preflight/auth gate. Only the
+        // MAIN inference brokers to a local pool. (future/0030)
+        eprintln!(
+            "warning: the interactive-broker recipe is NOT air-gapped — it opens egress to \
+             api.anthropic.com + platform.claude.com and uses a real ANTHROPIC_API_KEY for \
+             interactive claude's startup preflight/auth. Only the main inference brokers to a \
+             local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for \
+             a fully-sealed flagship."
+        );
+        proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
+            .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?
+    } else {
+        proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
+            .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?
+    };
     let recipe = proxenos_recipes::codec::recipe_to_proto(&recipe);
     let frame = proto::ClientFrame {
         request_id: 80,
@@ -2252,18 +2294,18 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
 async fn recipe_launch(
     conn: &mut Connection,
     recipe_id: &str,
-    project: &str,
-    work: Option<&str>,
+    workspace: &str,
+    harness: Option<&str>,
     submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     let mut mounts = vec![proto::RecipeLaunchMount {
-        role: recipesproto::MountRoleProto::MountRoleProject as i32,
-        host_path: project.to_string(),
+        role: recipesproto::MountRoleProto::MountRoleWorkspace as i32,
+        host_path: workspace.to_string(),
     }];
-    if let Some(w) = work {
+    if let Some(w) = harness {
         mounts.push(proto::RecipeLaunchMount {
-            role: recipesproto::MountRoleProto::MountRoleWork as i32,
+            role: recipesproto::MountRoleProto::MountRoleHarness as i32,
             host_path: w.to_string(),
         });
     }
@@ -2499,8 +2541,8 @@ fn recipe_api_flavor_str(v: i32) -> &'static str {
 
 fn recipe_mount_role_str(v: i32) -> &'static str {
     match recipesproto::MountRoleProto::try_from(v) {
-        Ok(recipesproto::MountRoleProto::MountRoleProject) => "project",
-        Ok(recipesproto::MountRoleProto::MountRoleWork) => "work",
+        Ok(recipesproto::MountRoleProto::MountRoleWorkspace) => "workspace",
+        Ok(recipesproto::MountRoleProto::MountRoleHarness) => "harness",
         _ => "unspecified",
     }
 }

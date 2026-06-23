@@ -117,19 +117,52 @@ under `docs/architecture/`, close detail in commit bodies):
   (recorded 2026-06-20); the Linux youki→LM Studio run is the next phase's hard
   gate. Deep-dive: `backends.md`.
 
+- **10 — Linux app + AppImage** (`0.10.1`–`0.10.4`): the Tauri control-plane app
+  brought to Linux behind an OFF-by-default `desktop` cargo feature (the macOS
+  Tauri half moved off the target gate, not off macOS) + a new `systemd.rs`
+  user-service lifecycle (installed-then-bundled `proxd`, the decision-4
+  version-refresh offer); packaged as a self-contained **AppImage** (GUI +
+  bundled `proxd` + webkit2gtk-4.1 — the sole vehicle; Flatpak a structural
+  non-goal); the signed updater retained with Linux artifacts; a CI
+  `linux-app-build` job on the ubuntu-22.04 glibc floor. Discharged phase-9's
+  deferred hard gate — the Linux youki→LM Studio brokered flagship, live-recorded
+  2026-06-21. Per-milestone version revs (`0.<phase>.<milestone>`). No
+  daemon/transport/routing/credential/endpoint change; audit kinds stay 43; no
+  new daemon dep. Deep-dive: `linux-packaging.md`.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
-**phase-9 (LM Studio) is the first post-feature-complete extension of the v1.0
-phase track, shipped at `0.9.0`** — additive, still pre-1.0, the v1.0
-public-release acceptance gate unchanged. The
+**phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
+extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
+still pre-1.0, the v1.0 public-release acceptance gate unchanged. The
 remaining work to a tagged public release (CI signing secrets, the
 go-public / ADR-0009 licensing items, the launchctl→SMAppService revisit) is
 the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.9.0** (v1.0/phase-9 —
-the LM Studio backend, a second local engine; macOS brokered flagship live-proven
-2026-06-20, the Linux run the next phase's gate). The `0.8.x` line: phase-8 closed at `0.8.0`, the
+Registered audit kinds total **43**; workspace version **0.10.7** (a post-close
+**PR #41 review-remediation patch batch**: LM Studio load-on-demand hardening
+(a longer load-timeout client, the dispatch gate widened to `Evictable`, per-model
+load coalescing + a confirmed-load memo), an upgrade-only guard on the Linux
+daemon-refresh offer (was a string `!=` that could silently downgrade), the
+interactive-broker air-gap warning at `recipe register`, a release Critic-pane-off
+pin, CI `cargo nextest` on the app jobs, and a selfhost `--endpoint=` idempotency
+fix; no new audit kinds, no proto/wire change). It sits on `0.10.6` (a post-close
+patch batch making the `tools/selfhost` dogfood daemon **sandbox-capable** on Linux
+via an opt-in `SELFHOST_BASE_IMAGE` real-image build + a kind-agnostic
+`SELFHOST_BACKENDS` list + the `recipe launch` `--project/--work` →
+`--workspace/--harness` rename), and on `0.10.5` (a post-close **Linux-app-polish patch batch** on top of the phase-10
+close at `0.10.4`): the interactive-broker recipe variant + runbook (`future/0030`
+— interactive `claude` from the terminal pane brokers to a local pool), generic
+on-demand load management, the native KDE/GNOME XDG portal file picker
+(`future/0029`), the recipe mount-role rename project/work → workspace/harness,
+dropping `claude-code-local` as a canonical recipe, the stable bundled-`proxd` copy
+so the Linux login service survives the GUI exiting (the `$APPDIR` FUSE-mount fix),
+and Linux support for the `tools/selfhost` dogfood daemon. Phase-10 itself closed at `0.10.4` (v1.0/phase-10 —
+the Linux app + AppImage; the patch digit revs per milestone commit, M10.1→M10.4 =
+`0.10.1`→`0.10.4`: the Linux youki→LM Studio brokered flagship (recorded 2026-06-21), the
+`desktop`-feature Tauri Linux build + self-contained AppImage, the `systemd.rs`
+user-service lifecycle, and the AppImage/updater + close). The `0.8.x` line: phase-8 closed at `0.8.0`, the
 v1.0/8r review-remediation + multi-seat-seam-hardening cleanup at `0.8.1` (see
 [`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md)),
 and CI/CD housekeeping (cargo-nextest parallelism + the `serial-sandboxes` group,
@@ -176,7 +209,7 @@ qualify the track:
 | Qualifier | Track | Phases |
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
-| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio (post-feature-complete) |
+| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app (9–10 post-feature-complete) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -192,8 +225,12 @@ qualify the track:
   surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly what
   `0.y.z` signals. **Within `0.x`, the minor digit tracks the v1.0 phase number:** bump to
   `0.N.0` when **v1.0/phase-N closes**; patches (`0.N.x`) are fixes / docs / housekeeping
-  during that phase's development. The version is a progress ledger — `0.5.0` means
-  v1.0/phase-5 is done. `1.0.0` is the
+  during that phase's development. **Starting v1.0/phase-10 the patch digit tracks the
+  MILESTONE within the phase** (`0.<phase>.<milestone>`): each milestone commit revs the
+  patch (phase-10 runs `0.10.1`→`0.10.4` across its four milestone commits) and the phase
+  "closes" at its final-milestone version, not `0.N.0`. (Phases 1–9 closed at `0.N.0` with
+  patch-only housekeeping during development; that history stands.) The version is a
+  progress ledger — `0.5.0` means v1.0/phase-5 is done. `1.0.0` is the
   **first stable public release** — the v1.0 product feature-complete and the API
   committed stable (the acceptance gate in `docs/prds/v1.0/README.md`). After `1.0.0`,
   strict SemVer: breaking → major, compatible feature → minor, fix → patch. Applies to
@@ -216,7 +253,23 @@ qualify the track:
   close**, milestone 7.5 — the unified inference endpoint + the brokered flagship)
   → `0.8.0` (**v1.0/phase-8 close** — the control-plane app + distribution;
   v1.0 feature-complete) → `0.9.0` (**v1.0/phase-9 close** — the LM Studio
-  backend, the first post-feature-complete phase-track extension), and so on.
+  backend, the first post-feature-complete phase-track extension) → `0.10.1`–`0.10.4`
+  (**v1.0/phase-10** — the Linux app + AppImage; the first phase to rev the patch
+  digit per milestone (`0.<phase>.<milestone>`), closing at its final-milestone
+  version `0.10.4` rather than `0.N.0`) → `0.10.5` (a **post-close Linux-app-polish
+  patch batch** — `future/0030` interactive-broker recipe, the stable-`proxd`-copy
+  login-service fix, Linux `tools/selfhost`, + the on-demand load-mgmt / XDG portal
+  picker / recipe-mount rename / `claude-code-local` drop; a plain patch, the phase
+  stays closed at `0.10.4`) → `0.10.6` (a **post-close patch batch** — the
+  `tools/selfhost` dogfood daemon made **sandbox-capable** on Linux via the opt-in
+  `SELFHOST_BASE_IMAGE` real-image build + the kind-agnostic `SELFHOST_BACKENDS`
+  list, and the finished test-client `recipe launch` `--project/--work` →
+  `--workspace/--harness` rename; a plain patch, the phase stays closed at
+  `0.10.4`) → `0.10.7` (a **post-close PR #41 review-remediation patch batch** —
+  LM Studio load-on-demand hardening, the upgrade-only daemon-refresh guard, the
+  interactive-broker air-gap warning, the release Critic-off pin, CI nextest on
+  the app jobs, and the selfhost `--endpoint=` idempotency fix; a plain patch, the
+  phase stays closed at `0.10.4`), and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
@@ -367,6 +420,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `sk-ant-oat*` (leading-whitespace-trimmed prefix) naming the runbook; `sk-ant-api*`
   keys MUST pass. Subscription auth is the `claude-code-subscription` config-dir MOUNT
   pattern, **interactive-only / never strategos-driven** (v1.0/5.5, normative).
+- The interactive-broker recipe is the ONE scoped exception to "a brokered recipe takes
+  no credential" (v1.0/0.10.5, `claude_code_interactive_broker_variant` / `recipe register
+  --interactive`, `future/0030`): a real `sk-ant-api` handle is attached for interactive
+  `claude`'s hardcoded preflight/auth gate, NOT the inference hop (which still strips
+  client auth at ingress); `claude_code_variant` still refuses a credential on a normal
+  brokered recipe. Full text in invariants.md.
 - Credential bytes never reach the OCI spec env / kernel cmdline: `split_env` routes
   `EnvValue::Credential` entries to `pending_credentials`, resolved post-handshake
   via the `CredentialEnv` control frame and zeroized (`split_env` unit tests
@@ -538,6 +597,33 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Full text: `invariants.md` "Control-plane app + distribution"; deep-dive
   `docs/architecture/app.md`.
 
+### Linux packaging — AppImage + systemd user service (v1.0/phase-10)
+- `proxd` never runs inside a sandbox-packaged app: AppImage is unsandboxed (it
+  bundles `proxd` + webkit2gtk-4.1); Flatpak is a non-goal (bubblewrap can't host
+  rootless youki). `deb` is a build convenience only; no Snap/AUR/Windows.
+- The cfg-flip is an OFF-by-default `desktop` cargo feature (the webkit2gtk-less
+  `linux` `--workspace` gate stays types-only); it adds no authority and does not
+  regress macOS (`macos`→add-Linux, never off-macOS; macOS keeps the half via
+  `--features desktop`). Kinds stay 43.
+- `proxd` resolution is installed-then-bundled (external wins + works identically
+  + is never force-refreshed — the `future/0028` split seam); a BUNDLED `proxd` is
+  copied to a stable XDG path (`<state_dir>/bin/proxd`) and the unit ExecStart's
+  that copy, never the `$APPDIR` FUSE mount (external runs in place, never copied);
+  the updater stays signed + single (Linux artifacts on the same minisign endpoint).
+- The shipped AppImage is REPACKED to exclude bundled `libwayland-*`/`libepoxy` (a
+  HARD build step — against a newer host Mesa the webkit web process aborts
+  `EGL_BAD_PARAMETER`/blank webview, so the host's modern copies must load); the
+  repack re-asserts the type-2 runtime (no libfuse2 → FUSE2-less Atomic hosts) and
+  updater artifacts are signed AFTER it. Current builds set `VITE_PROXENOS_CRITIC=1`
+  (dev Critic pane; temporary dogfooding, `=0` ships without it).
+- The "daemon-updates-with-the-app" invariant is macOS-specific; the Linux
+  realization is a version-check-and-refresh OFFER (`systemctl --user` user
+  service, no-op for an externally-managed `proxd`).
+- The inherited brokered flagship is real/recorded/devbox; the terminal-pane PTY
+  path is devbox-proven, not hosted-CI (`future/0021`).
+- Full text: `invariants.md` "Linux packaging — AppImage + systemd user
+  service"; deep-dive `docs/architecture/linux-packaging.md`.
+
 ### Build, image & versioning
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
@@ -657,7 +743,7 @@ or change an invariant, write it **in full there** and add/update **one line** h
   principles and their seven refinements (worker pools/provider boundary, inference
   backends, fleet product v1, harness-neutral platform, capability keystone,
   sandboxed harnesses, paging-policy/residency pool model).
-- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint,app}.md` —
+- `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint,app,linux-packaging}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and

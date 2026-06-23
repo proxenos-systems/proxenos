@@ -1,4 +1,5 @@
-# Release: signed + notarized macOS DMG (v1.0/8.6).
+# Release: signed + notarized macOS DMG + self-contained Linux AppImage
+# (v1.0/8.6; the Linux AppImage + the both-platforms latest.json land at v1.0/10.4).
 #
 # Separate from ci.yml (which stays fast on every push/PR). This runs
 # only on a version tag (`v*`) or manual dispatch, and produces the
@@ -21,7 +22,10 @@
 #   APPLE_ID                       Apple ID email for notarytool
 #   APPLE_APP_SPECIFIC_PASSWORD    app-specific password (appleid.apple.com)
 #   APPLE_TEAM_ID                  the 10-char team id
-#   (commit 4 adds TAURI_SIGNING_PRIVATE_KEY[_PASSWORD] for the updater manifest)
+#   TAURI_SIGNING_PRIVATE_KEY      minisign private key (contents) for the updater
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password
+#       (signs the .app.tar.gz + .AppImage.tar.gz → the both-platforms latest.json;
+#        the pinned pubkey + endpoint are in tauri.conf.json — see docs/build/updater.md)
 #
 # NOTE: authored ahead of those secrets existing and not yet run (the
 # account is the founder's, and the org is out of Actions minutes for
@@ -80,7 +84,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version-file: app/.bun-version
+          bun-version-file: .bun-version
       - name: Install protoc + z3
         run: brew install protobuf z3
       - uses: actions/download-artifact@v4
@@ -126,4 +130,127 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: target/dmg/Proxenos.dmg
-        # commit 4 adds the updater manifest (latest.json + its .sig) here.
+      - name: Build + sign the macOS updater artifact (.app.tar.gz)
+        # The notarized .app (left at target/release/bundle/macos by the DMG
+        # build), tarred + minisign-signed for tauri-plugin-updater (the updater
+        # signature is separate from codesign). Authored-pending like the rest of
+        # this workflow (needs TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]).
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APP="$(find target -type d -name 'Proxenos.app' -path '*bundle/macos*' | head -1)"
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/Proxenos.app.tar.gz" \
+            -C "$(dirname "$APP")" Proxenos.app
+          printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/updater.key"
+          ( cd app && bun tauri signer sign -f "$RUNNER_TEMP/updater.key" \
+              "$RUNNER_TEMP/Proxenos.app.tar.gz" )
+          rm -f "$RUNNER_TEMP/updater.key"
+      - name: Upload the macOS updater artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Proxenos-macos-updater
+          path: |
+            ${{ runner.temp }}/Proxenos.app.tar.gz
+            ${{ runner.temp }}/Proxenos.app.tar.gz.sig
+          if-no-files-found: error
+
+  appimage-linux:
+    name: Build + sign AppImage (Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free up runner disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # build.rs cross-compiles the entrypoint to musl for the REAL base
+          # image (a release AppImage's bundled proxd must create sandboxes —
+          # no empty-file hatch here, unlike ci.yml).
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install webkit2gtk-4.1 + build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev patchelf protobuf-compiler libseccomp-dev libdbus-1-dev \
+            libz3-dev pkg-config zstd
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build + sign the AppImage (real embedded base image)
+        # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
+        # Linux half of latest.json); tauri auto-signs via the env key. No
+        # PROXENOS_PREBUILT_BASE_IMAGE: build.rs builds the real base image via
+        # Docker (preinstalled) so the bundled proxd can create sandboxes.
+        env:
+          CREATE_UPDATER_ARTIFACTS: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          # Ship WITHOUT the dev-only Critic pane: the build script defaults
+          # VITE_PROXENOS_CRITIC to 1 (dogfooding), so a real release must pin it
+          # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
+          VITE_PROXENOS_CRITIC: "0"
+        run: scripts/build-app-appimage-linux.sh
+      - name: Upload the AppImage + updater artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Proxenos-appimage
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.tar.gz
+            target/release/bundle/appimage/*.AppImage.tar.gz.sig
+          if-no-files-found: error
+      - name: Attach the AppImage to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/appimage/*.AppImage.tar.gz
+
+  updater-manifest:
+    name: Assemble + attach latest.json
+    needs: [release, appimage-linux]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: Proxenos-macos-updater
+          path: dist/macos
+      - uses: actions/download-artifact@v4
+        with:
+          name: Proxenos-appimage
+          path: dist/linux
+      - name: Build latest.json (both platforms, one signed endpoint)
+        # The single signed latest.json tauri-plugin-updater fetches; the pinned
+        # pubkey + endpoint live in app/src-tauri/tauri.conf.json (unchanged).
+        run: |
+          set -euo pipefail
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          BASE="https://github.com/proxenos-systems/proxenos/releases/download/v${VERSION}"
+          LINUX_TGZ="$(basename "$(ls dist/linux/*.AppImage.tar.gz)")"
+          jq -n \
+            --arg v "$VERSION" \
+            --arg ms "$(cat dist/macos/Proxenos.app.tar.gz.sig)" \
+            --arg mu "$BASE/Proxenos.app.tar.gz" \
+            --arg ls "$(cat dist/linux/*.AppImage.tar.gz.sig)" \
+            --arg lu "$BASE/$LINUX_TGZ" \
+            '{version:$v, notes:("See the GitHub Release notes for v"+$v+"."),
+              platforms:{ "darwin-aarch64":{signature:$ms,url:$mu},
+                          "linux-x86_64":{signature:$ls,url:$lu} }}' \
+            > latest.json
+          cat latest.json
+      - name: Attach latest.json to the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: latest.json

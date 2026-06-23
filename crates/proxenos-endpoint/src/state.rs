@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use proxenos_audit::AuditLog;
+use proxenos_backends::BackendAdapter;
 use proxenos_credentials::CredentialResolver;
 use proxenos_pools::PoolRegistry;
 use proxenos_routing::{PolicyPreset, RouteAliasRegistry, RouterState};
@@ -34,6 +35,10 @@ pub struct EndpointState {
     pub default_preset: PolicyPreset,
     /// The HTTP client used to forward requests to backends.
     pub http: reqwest::Client,
+    /// The backend adapters (by kind), shared with the kernel/reconcile. Used by
+    /// dispatch to `ensure_loaded` a `PagedOut` target before forwarding
+    /// (v1.0/0.10.5 Item 3); a no-op for backends without a load API.
+    pub adapters: Arc<[Box<dyn BackendAdapter>]>,
 }
 
 impl EndpointState {
@@ -48,6 +53,7 @@ impl EndpointState {
         audit: Arc<dyn AuditLog>,
         default_preset: PolicyPreset,
         http: reqwest::Client,
+        adapters: Arc<[Box<dyn BackendAdapter>]>,
     ) -> Self {
         Self {
             pool_registry,
@@ -57,6 +63,7 @@ impl EndpointState {
             audit,
             default_preset,
             http,
+            adapters,
         }
     }
 }

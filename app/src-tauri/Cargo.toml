@@ -26,17 +26,27 @@ path = "src/main.rs"
 serde.workspace = true
 ts-rs.workspace = true
 
-# macOS-gated half: the Tauri runtime + the daemon IPC client. The v1.0
-# app is macOS-only (phase-8 PRD); gating here keeps `cargo build
-# --workspace` on Linux from pulling the webkit2gtk/gtk system-dep tree.
-# The Linux fast-follow flips these gates.
-[target.'cfg(target_os = "macos")'.dependencies]
-tauri.workspace = true
+# Desktop (Tauri) half: the runtime + the daemon IPC client. Declared as
+# OPTIONAL deps enabled by the `desktop` feature (OFF by default), so the
+# webkit2gtk-less `cargo {clippy,nextest,doc} --workspace` Linux CI gate (and
+# `cargo test -p proxenos-app --lib` codegen drift check) compile only the
+# cross-platform DTO half with no protoc/z3/webkit2gtk on the host. The macOS
+# per-push job, the Linux Tauri build job, and the bundle scripts pass
+# `--features desktop` explicitly (they run on hosts carrying the system deps).
+# v1.0/10.2 — the Linux fast-follow: this was a `cfg(target_os = "macos")`
+# target table; the `desktop` feature replaces the target gate so Linux builds
+# the SAME functional half (the platform split is now launchd-vs-systemd in
+# source, see src/lib.rs). macOS is not regressed: it still compiles the half,
+# now via `--features desktop` rather than the implicit macOS-target pull.
+tauri = { workspace = true, optional = true }
 # First-party folder-picker plugin (v1.0/8.5, plan-approved): the launch
 # dialog's host-path arguments come from a native picker, never a typed
 # path. Permission grant is the explicit `dialog:default` line in
-# capabilities/default.json.
-tauri-plugin-dialog = "2"
+# capabilities/default.json. Declared PER-TARGET below (the `[target.…]`
+# tables): Linux selects rfd's `xdg-portal` backend so the picker is the
+# host-native KDE/GNOME portal dialog, not the GTK chooser (v1.0/0.10.5 Item 5,
+# future/0029); macOS keeps the default (its native dialog — the GTK/portal
+# backends are Linux-only in rfd).
 # v1.0/8.6: in-app software updates. tauri-plugin-updater downloads +
 # verifies a signed update (in the Rust core, not the WebView — the CSP
 # stays no-remote-content) against a pinned public key; tauri-plugin-process
@@ -45,49 +55,99 @@ tauri-plugin-dialog = "2"
 # The production endpoint + pinned pubkey config (plugins.updater in
 # tauri.conf.json) + the signed manifest are the founder's keygen-bound
 # release step — see docs/build/updater.md.
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-process = { version = "2", optional = true }
 # `process` + `io-util`: the dev-only critic pane (critic.rs) spawns
 # `offload stage --json` and drains its stdout/stderr while writing stdin
 # (tokio::process::Command + AsyncRead/Write). `process` pulls io-util
 # transitively; it is listed explicitly for clarity.
-tokio = { workspace = true, features = ["macros", "net", "sync", "time", "process", "io-util"] }
+tokio = { workspace = true, features = ["macros", "net", "sync", "time", "process", "io-util"], optional = true }
 # v1.0/8.6: tauri::generate_context! expands to code referencing
 # serde_json once plugins.updater is configured (the embedded updater
 # config). Standard for a Tauri app; workspace dep.
-serde_json.workspace = true
-# v1.0/8.6: the launch-at-login helper (launchd.rs) reads the current
-# uid for the `gui/<uid>` launchctl domain — rustix::process::getuid is
-# the safe (no-unsafe) way to get it. Already a workspace dep.
-rustix.workspace = true
-prost.workspace = true
+serde_json = { workspace = true, optional = true }
+# v1.0/8.6: the launch-at-login helper (launchd.rs / systemd.rs) reads the
+# current uid for the launchctl `gui/<uid>` domain — rustix::process::getuid
+# is the safe (no-unsafe) way to get it. Already a workspace dep.
+rustix = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
 # Onboarding's pre-registration oMLX probe (v1.0/8.6): a plain GET to
 # the candidate engine's /v1/models before offering to register it
 # (tenet 4 — detect, then offer). Already a workspace dep (the daemon's
 # backend adapters use it); the app pulls only the client half. The
 # daemon remains the ONLY component that talks to a backend on the
 # routing path — this is a one-shot reachability check, not an adapter.
-reqwest.workspace = true
-proxenos-capabilities.workspace = true
-proxenos-credentials.workspace = true
-proxenos-ipc.workspace = true
-proxenos-pools.workspace = true
-proxenos-proto.workspace = true
-proxenos-recipes.workspace = true
-proxenos-routing.workspace = true
-proxenos-sandbox.workspace = true
-proxenos-store.workspace = true
-proxenos-types.workspace = true
+reqwest = { workspace = true, optional = true }
+proxenos-capabilities = { workspace = true, optional = true }
+proxenos-credentials = { workspace = true, optional = true }
+proxenos-ipc = { workspace = true, optional = true }
+proxenos-pools = { workspace = true, optional = true }
+proxenos-proto = { workspace = true, optional = true }
+proxenos-recipes = { workspace = true, optional = true }
+proxenos-routing = { workspace = true, optional = true }
+proxenos-sandbox = { workspace = true, optional = true }
+proxenos-store = { workspace = true, optional = true }
+proxenos-types = { workspace = true, optional = true }
 # v1.0/8r (Finding A): read the launch-default `http_listen` from
 # `<state_dir>/config.toml` for the Settings endpoint disclosure/off-switch.
 # Already a workspace dep (the daemon parses the same file with it); the
 # off-switch writes via a line-scoped edit, so no format-preserving editor.
-toml.workspace = true
-uuid.workspace = true
-zeroize.workspace = true
+toml = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
 
-[target.'cfg(target_os = "macos")'.build-dependencies]
+# The folder-picker plugin, per-target (v1.0/0.10.5 Item 5). Same optional dep,
+# same `dep:tauri-plugin-dialog` gate in `desktop`; only the rfd backend differs.
+# Linux: `xdg-portal` (the host-native KDE/GNOME portal dialog via
+# xdg-desktop-portal-{kde,gtk}), NOT the default `gtk3` chooser (future/0029).
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri-plugin-dialog = { version = "2", optional = true, default-features = false, features = [
+    "xdg-portal",
+] }
+
+# macOS (+ any non-Linux): the crate default — rfd uses the OS-native dialog;
+# its `gtk3`/`xdg-portal` backends are Linux-only and inert here.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri-plugin-dialog = { version = "2", optional = true }
+
+[features]
+default = []
+# The Tauri desktop runtime + daemon IPC client half. Turning this on pulls
+# every optional dep above (and makes src/lib.rs compile the functional
+# modules + `run()`). OFF by default so the cheap, system-dep-free
+# `--workspace` build stays types-only.
+desktop = [
+    "dep:tauri",
+    "dep:tauri-plugin-dialog",
+    "dep:tauri-plugin-updater",
+    "dep:tauri-plugin-process",
+    "dep:tokio",
+    "dep:serde_json",
+    "dep:rustix",
+    "dep:prost",
+    "dep:reqwest",
+    "dep:proxenos-capabilities",
+    "dep:proxenos-credentials",
+    "dep:proxenos-ipc",
+    "dep:proxenos-pools",
+    "dep:proxenos-proto",
+    "dep:proxenos-recipes",
+    "dep:proxenos-routing",
+    "dep:proxenos-sandbox",
+    "dep:proxenos-store",
+    "dep:proxenos-types",
+    "dep:toml",
+    "dep:uuid",
+    "dep:zeroize",
+]
+
+# tauri-build is needed only when the desktop half is built; build.rs invokes
+# it iff CARGO_FEATURE_DESKTOP is set (build scripts read crate features via
+# env, not cfg). It is the codegen crate (no webkit2gtk/gtk system-lib pull),
+# so leaving it unconditional does not burden the webkit2gtk-less `--workspace`
+# gate — only ~the codegen crate compiles, and build.rs no-ops there.
+[build-dependencies]
 tauri-build.workspace = true
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[dev-dependencies]
 tempfile.workspace = true

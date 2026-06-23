@@ -189,6 +189,23 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace
+      # v1.0/10.2: the Tauri runtime half moved from a `cfg(target_os =
+      # "macos")` gate onto the `desktop` cargo feature, so the `--workspace`
+      # build above (feature off) no longer compiles it. Restore the per-push
+      # macOS coverage of the GUI core — incl. the macOS-only launchd.rs — with
+      # an explicit feature build. No frontend dist is needed (generate_context!
+      # tolerates its absence at check/test time); the bundle is release.yml's
+      # job. The macOS guest-image hatch set earlier covers proxenos-sandbox.
+      - name: clippy (proxenos-app, desktop)
+        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: test (proxenos-app, desktop)
+        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
+        # doctests, so nextest drops no coverage. nextest is installed above.
+        run: cargo nextest run -p proxenos-app --features desktop
+      - name: doc (proxenos-app, desktop)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p proxenos-app --features desktop
 
   app:
     needs: preflight
@@ -224,6 +241,80 @@ jobs:
         run: bun run check
       - name: Production build
         run: bun run build
+
+  linux-app-build:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    # The first-ever Linux Tauri build (v1.0/10.2): compile the `--features
+    # desktop` half and produce the AppImage. Distinct from the cheap `app` job
+    # (frontend + ts-rs only) and the `linux` --workspace gate (webkit2gtk-free)
+    # — this is the one job carrying the GTK/webkit toolchain. ubuntu-22.04 is
+    # the Tauri-2 glibc floor (decision 5) so the AppImage runs on
+    # same-or-newer-glibc distros, incl. immutable ones (Bazzite/ucore).
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free up runner disk
+        # The desktop build pulls the GTK/webkit tree + the AppImage tooling on
+        # top of the workspace; reclaim the big preinstalled SDKs like the linux
+        # job does.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install webkit2gtk-4.1 + build deps
+        # webkit2gtk-4.1 is the Tauri-2 Linux runtime (bundled into the
+        # AppImage); the rest are proxenos's link-time deps (proxenos-app pulls
+        # the daemon-side crates). On 22.04 webkit2gtk-4.1 is in-archive.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            librsvg2-dev patchelf protobuf-compiler libseccomp-dev libdbus-1-dev \
+            libz3-dev pkg-config
+      - name: Provide empty prebuilt base image
+        # proxenos-app pulls proxenos-sandbox, whose build.rs embeds the Linux
+        # base image. CI only needs proxd to LINK (this job proves the desktop
+        # compile + the AppImage bundle structure, not the sandbox runtime), so
+        # point the documented prebuilt hatch at an empty file — build.rs copies
+        # it and include_bytes! yields &[], skipping the podman rootfs + musl
+        # entrypoint build. Mirrors the macos job's guest-image hatch; the real
+        # base image is a devbox/release concern.
+        run: |
+          img="$RUNNER_TEMP/empty-base-image.tar.zst"
+          touch "$img"
+          echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
+      - name: clippy (proxenos-app, desktop)
+        run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: test (proxenos-app, desktop)
+        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
+        # doctests, so nextest drops no coverage.
+        run: cargo nextest run -p proxenos-app --features desktop
+      - name: doc (proxenos-app, desktop)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p proxenos-app --features desktop
+      - name: Build the AppImage
+        # appimagetool is run extract-and-run so it needs no FUSE on the runner.
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: scripts/build-app-appimage-linux.sh
+      - name: Upload the AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: proxenos-appimage
+          path: target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
 
   license:
     needs: preflight

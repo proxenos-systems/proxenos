@@ -143,6 +143,20 @@ impl Harness {
         model: &str,
         cost: (f64, f64),
     ) -> BackendInstanceId {
+        self.register_backend_with_residency(url, kind, model, cost, Residency::Resident)
+            .await
+    }
+
+    /// Like [`Self::register_backend`], but with an explicit advisory residency —
+    /// the load-on-demand seam test (v1.0/0.10.5 Item 3) needs a `PagedOut` pool.
+    pub async fn register_backend_with_residency(
+        &self,
+        url: &str,
+        kind: BackendKind,
+        model: &str,
+        cost: (f64, f64),
+        residency: Residency,
+    ) -> BackendInstanceId {
         let cfg = BackendConfig {
             node: NodeId::local(),
             kind,
@@ -187,7 +201,7 @@ impl Harness {
                     output_usd_per_mtok: cost.1,
                     free_tier_quota_tok: None,
                 },
-                residency: Residency::Resident,
+                residency,
                 effective_throughput: None,
             })
             .await
@@ -215,8 +229,19 @@ impl Harness {
 
     /// Build an `EndpointState` over the harness registries + resolver, with the
     /// given default preset and a fresh dispatch HTTP client (short connect
-    /// timeout so a dead backend fails over fast).
+    /// timeout so a dead backend fails over fast). No backend adapters — dispatch
+    /// `ensure_loaded` is a no-op (the default for most tests).
     pub fn state(&self, default_preset: PolicyPreset) -> EndpointState {
+        self.state_with_adapters(default_preset, Arc::from(Vec::new()))
+    }
+
+    /// Like [`Self::state`], but with the given backend adapters wired in — used
+    /// by the load-on-demand seam test (v1.0/0.10.5 Item 3).
+    pub fn state_with_adapters(
+        &self,
+        default_preset: PolicyPreset,
+        adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]>,
+    ) -> EndpointState {
         let http = reqwest::Client::builder()
             .connect_timeout(std::time::Duration::from_secs(2))
             .build()
@@ -229,6 +254,7 @@ impl Harness {
             self.audit.clone(),
             default_preset,
             http,
+            adapters,
         )
     }
 }

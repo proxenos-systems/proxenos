@@ -6,7 +6,7 @@
  */
 export type RecipeMountView = { 
 /**
- * `"project"` | `"work"` (the canonical `mount_role_str` set).
+ * `"workspace"` | `"harness"` (the canonical `mount_role_str` set).
  */
 role: string, 
 /**

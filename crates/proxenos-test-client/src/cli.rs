@@ -508,8 +508,13 @@ pub enum RecipeCommand {
     /// flavor's API-key slot with a launch-issued handle). The daemon assigns
     /// a fresh server-side id and prints the descriptor.
     Register {
-        /// Name to register the recipe under (must be unique among enabled).
-        #[arg(long, default_value = "claude-code-local")]
+        /// Name to register the recipe under (REQUIRED; must be unique among
+        /// enabled). No default — the daemon seeds the brokered `claude-code`,
+        /// so a bare `register` needs an explicit name. With no `--base-url`
+        /// this registers a BROKERED recipe (the same shape as the seeded
+        /// `claude-code`); `--base-url <https-url>` registers a direct-to-
+        /// backend recipe (the `claude-code-api` shape).
+        #[arg(long)]
         name: String,
         /// Endpoint base-url override (`http(s)://host[:port]`, a host root
         /// — no `/v1` suffix). Also allow-lists `host:port` in the recipe's
@@ -524,6 +529,17 @@ pub enum RecipeCommand {
         /// stores only this id — never key material.
         #[arg(long)]
         credential: Option<String>,
+        /// Register an INTERACTIVE-broker recipe (v1.0/0.10.5,
+        /// `docs/future/0030`): brokered inference to a LOCAL pool, but with
+        /// the two startup-preflight egress hosts (`api.anthropic.com`,
+        /// `platform.claude.com`) and an `ANTHROPIC_API_KEY` credential the
+        /// interactive `claude` TUI needs at startup (it ignores
+        /// `ANTHROPIC_BASE_URL` for its preflight + auth gate; `claude -p`
+        /// does not). REQUIRES `--credential`; REJECTS `--base-url`
+        /// (interactive is broker-only). See the claude-code-interactive-broker
+        /// runbook in `harness-recipes.md`.
+        #[arg(long, default_value_t = false)]
+        interactive: bool,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },
@@ -537,18 +553,19 @@ pub enum RecipeCommand {
     Get { recipe_id: String },
     /// Show the `NetworkPolicy` a recipe would launch with (tag-60).
     Policy { recipe_id: String },
-    /// Launch a sandbox from a recipe. `--project` supplies the project mount's
-    /// host path; `--work` supplies the work mount's host path (required iff the
-    /// recipe declares a `work` mount — the seeded Claude Code recipe does).
+    /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
+    /// mount's host path; `--harness` supplies the harness mount's host path
+    /// (required iff the recipe declares a `harness` mount — the seeded Claude
+    /// Code recipe does).
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
-        /// Host path bound at the recipe's `project` mount role.
+        /// Host path bound at the recipe's `workspace` mount role.
         #[arg(long)]
-        project: String,
-        /// Host path bound at the recipe's `work` mount role, if it has one.
+        workspace: String,
+        /// Host path bound at the recipe's `harness` mount role, if it has one.
         #[arg(long)]
-        work: Option<String>,
+        harness: Option<String>,
         /// Submit as an async job (tag 92, v1.0/8.2): print the job id
         /// immediately and poll with `job status <id>` — note jobs are
         /// session-scoped, so the poll must reuse THIS process's session;

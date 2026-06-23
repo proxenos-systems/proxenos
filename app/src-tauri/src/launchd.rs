@@ -21,7 +21,7 @@
 //! serve the endpoint. An existing file is left untouched (the operator
 //! owns it).
 
-use crate::types::{AppError, LaunchAgentStatus};
+use crate::types::{AppError, LaunchAgentStatus, ProxdRefreshState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -198,6 +198,30 @@ pub fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
     } else {
         disable()?;
     }
+    launch_agent_status()
+}
+
+/// Decision-4 (macOS): the daemon updates atomically with the app bundle —
+/// `proxd` lives in `Contents/MacOS` and is replaced wholesale on app update —
+/// so there is no separate service-refresh step. These commands exist for
+/// handler-list + `ipc.ts` symmetry with the Linux systemd lifecycle and always
+/// report no-refresh-needed (running == resolved). The Linux realization
+/// (`systemd.rs`) does the real version-check-and-redeploy.
+#[tauri::command]
+pub fn proxd_refresh_status(
+    running_version: Option<String>,
+) -> Result<ProxdRefreshState, AppError> {
+    Ok(ProxdRefreshState {
+        resolved_version: running_version.clone(),
+        running_version,
+        external: false,
+        refresh_available: false,
+    })
+}
+
+/// No-op on macOS (atomic bundle update); reports the current launch status.
+#[tauri::command]
+pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
     launch_agent_status()
 }
 

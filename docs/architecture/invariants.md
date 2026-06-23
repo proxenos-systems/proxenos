@@ -887,6 +887,20 @@ See also `docs/architecture/sandboxing.md`,
   plaintext. (Pinned by the `launch.rs` four-corner precedence tests + the kernel
   `launch_with_credential_handle_issues_and_injects` test; the in-guest exact-value
   assertion rides the 5.5 flagship live run.)
+- **The interactive-broker variant is the ONE scoped exception to "a brokered recipe takes
+  no credential"** (v1.0/0.10.5, `claude_code_interactive_broker_variant` /
+  `recipe register --interactive`, `docs/future/0030`). `claude_code_variant` still refuses a
+  credential on any `proxenos://broker` recipe; the interactive builder is a *separate*
+  builder that attaches an `sk-ant-api` key (`EnvInject ANTHROPIC_API_KEY`) plus
+  `api.anthropic.com` + `platform.claude.com` egress to a brokered base. This does NOT weaken
+  the endpoint's "strips client auth at ingress" rule: the key authenticates *interactive*
+  `claude`'s OWN hardcoded startup preflight + auth gate (both ignore `ANTHROPIC_BASE_URL`),
+  not the inference hop — which is still keyless at ingress and still routes to a local pool
+  via `proxenos/default`. `HarnessRecipe::validate()` already permits a credential on a
+  brokered base (it only protects `*_BASE_URL`/`*_MODEL`), so no validate change was needed;
+  the broker-no-credential policy lives only in `claude_code_variant`, deliberately bypassed
+  here. (Pinned by the `defaults.rs` builder unit test +
+  `live_recipe_launch_claude_code_interactive_broker`, the env-gated PTY live drive.)
 - **`RecipeManage` has an explicit reflexive `Attenuable` arm** (the `_ => false` trap;
   unit-tested in `proxenos-capabilities`), and `map_recipe_error_to_wire` /
   `map_recipe_launch_error_to_wire` are explicit matches whose catch-alls warn and map to
@@ -1233,6 +1247,79 @@ Capabilities above; this section covers the app + the distribution build.)
   generic"` self-check (`is_release_signed`) — Apple-anchored ⇒ quiet,
   ad-hoc/unsigned ⇒ advisory. No RPC, no audit kind; resolves the Phase-3.8
   unconditional-advisory follow-up.
+
+---
+
+## Linux packaging — AppImage + systemd user service (v1.0/phase-10)
+
+See also the deep-dive `docs/architecture/linux-packaging.md` and the locked
+decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
+
+- **`proxd` never runs inside a sandbox-packaged app.** AppImage is unsandboxed
+  by design (it bundles `proxd` + the webkit2gtk-4.1 runtime and runs on the
+  host). **Flatpak is a recorded non-goal**: its bubblewrap sandbox cannot host
+  `proxd`'s rootless youki containers (nested unprivileged userns is
+  restricted, worse on immutable/AppArmor hosts). Snap/AUR/`deb`-as-distribution
+  /Windows are out of scope; `deb` is a build convenience only.
+- **The cfg-flip adds no authority and does not regress macOS.** The Tauri half
+  moved from a `cfg(target_os = "macos")` gate onto an OFF-by-default `desktop`
+  cargo feature (so the webkit2gtk-less `linux` `--workspace` gate stays
+  types-only). The app remains a pure IPC client (Principle 17); the move is
+  `macos` → add Linux, NEVER off macOS — macOS still compiles + ships the half
+  (via `--features desktop` in the DMG build + the `macos` CI guard steps). No
+  new commands change daemon behaviour; **audit kinds stay 43**.
+- **`proxd` resolution is installed-then-bundled.** `resolve_proxd()` resolves
+  `PROXENOS_PROXD` → `PATH` → a known location → the bundled copy; an external
+  `proxd` wins, is marked non-bundled, and works identically — bundling is a
+  convenience, not a dependency. This is the standalone-`proxd` split-out seam
+  (`docs/future/0028`); an externally-managed `proxd` is never force-refreshed.
+- **A bundled `proxd` is copied to a stable path; the unit never `ExecStart`s the
+  `$APPDIR` FUSE mount.** That mount exists only while the GUI runs, so
+  `deploy_unit` copies a *bundled* `proxd` to `<state_dir>/bin/proxd`
+  (`<XDG_DATA_HOME>/proxenos/bin/proxd`) via temp-file + atomic `rename` (refresh
+  can replace a running binary — old inode stays live; a direct overwrite would
+  `ETXTBSY`) + `0o755`, and `ExecStart`s the copy (so the service survives the app
+  exiting and an AppImage manager moving/replacing the `.AppImage` — Gear Lever).
+  `proxd_refresh` re-copies before restart. An **external** `proxd` is run in
+  place and never copied/overwritten (`future/0028` defer-to-external). macOS
+  needs no copy (`Contents/MacOS/proxd` is already stable).
+- **The shipped AppImage excludes host-coupled GL/Wayland libs (the EGL repack).**
+  tauri/linuxdeploy bundle the build host's `libwayland-*`/`libepoxy` as transitive
+  GTK/WebKit deps; against a newer host Mesa the webkit web process aborts with
+  `EGL_BAD_PARAMETER` and the webview never paints (backend-independent — X11 and
+  Wayland — and unaffected by `WEBKIT_DISABLE_DMABUF_RENDERER`/compositing/sw-GL).
+  `build-app-appimage-linux.sh` repacks the AppImage as a **HARD, non-optional**
+  post-build step — extract → delete `usr/lib/libwayland-*.so*` + `libepoxy.so*` →
+  repack with the tauri-downloaded `appimagetool` — so the host's modern copies
+  load (the standard AppImage posture for driver/display-server libs; the
+  libEGL/libGL/libgbm/libdrm *vendor* libs are already excluded, only the glue is
+  the problem). The repack also **asserts the type-2 runtime** (`--appimage-version`
+  reports a `type2-runtime` commit → no `libfuse2` dependency → runs on the
+  FUSE2-less Atomic hosts that are the target audience). Updater artifacts are
+  tarred + minisign-signed **after** the repack, so the signature matches the
+  shipped bytes. Full narrative: `docs/architecture/linux-packaging.md`.
+- **The updater path stays signed and single.** The AppImage self-updates via
+  the same minisign-verified GitHub-releases endpoint + pinned pubkey as macOS,
+  with Linux (`linux-x86_64`) artifacts added; no unsigned path is introduced,
+  no Flatpak fork.
+- **The "daemon-updates-with-the-app" invariant is macOS-specific.** macOS swaps
+  `proxd` atomically inside the bundle. The Linux realization is a
+  version-check-and-**refresh** on connect (`proxd_refresh_status` /
+  `proxd_refresh`): an OFFER (a restart drops live sessions, so never automatic)
+  that rewrites the user unit + restarts, and **no-ops for an externally-managed
+  `proxd`**. Recorded as the Linux realization, not an atomic swap.
+- **The lifecycle is a systemd *user* service.** `~/.config/systemd/user/
+  proxd.service` via `systemctl --user` — no root, no system service, no
+  immutable-base change (the AppImage + user-service shape is the immutable-distro
+  fit). It mirrors `launchd.rs` and reuses `LaunchAgentStatus` (no binding churn).
+- **The inherited brokered flagship is real, recorded, and on the devbox.** The
+  Linux youki→LM Studio brokered flagship (phase-9's deferred hard gate) is an
+  env-gated live test that self-skips in CI; the acceptance evidence is a
+  recorded devbox run (the phase-9 lesson — not authored-and-gated-but-unrun).
+- **The terminal pane's PTY path is devbox-proven, not hosted-CI** (the phase-8
+  devpts+landlock substrate works on the devbox kernel but not hosted rootless
+  runners — `docs/future/0021`); the capstone's terminal-pane proof is
+  devbox-gated, with no claim that hosted-CI PTY works.
 
 ---
 

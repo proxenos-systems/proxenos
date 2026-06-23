@@ -191,16 +191,29 @@ string itself never reaches the guest.
 
 The seeded recipe arc completes:
 
-- **`claude-code`** (seeded, the recommended default): broker sentinel,
+- **`claude-code`** (seeded, the only seeded default): broker sentinel,
   anthropic flavor, `model_override: "proxenos/default"`, setup+git egress
   only (the channel is not egress, so no inference destination exists in the
   policy).
-- **`claude-code-local`** (seeded) / **`claude-code-api`** (operator
-  runbook): the direct-to-backend escape hatches — the local one remains
-  subject to 0016's direct-path posture.
+- **`claude-code-api`** (operator-registered via `claude_code_variant`, NOT
+  seeded): a direct-to-HTTPS-backend escape hatch with a launch-issued key.
+  There is no `claude-code-local` recipe as of v1.0/0.10.5 — a direct recipe to
+  a host-local *plain-HTTP* backend is non-functional in-sandbox (0016's
+  direct-path posture), so it is no longer shipped; the brokered `claude-code`
+  is the path to a local model.
 - A broker-targeted `claude_code_variant` derives **no** egress destination
   and **refuses a credential** (the endpoint strips client auth at ingress; a
   launch-issued key would be pointless exposure in the guest env).
+- **The one scoped exception** (v1.0/0.10.5, `claude_code_interactive_broker_variant`
+  / `recipe register --interactive`, `docs/future/0030`): an interactive-broker
+  recipe DOES attach an `sk-ant-api` credential to a `proxenos://broker`
+  endpoint plus `api.anthropic.com`/`platform.claude.com` egress. This does
+  **not** contradict the strips-client-auth rule — the key authenticates
+  *interactive* `claude`'s OWN hardcoded startup preflight + auth gate (which
+  ignore `ANTHROPIC_BASE_URL`), not the inference hop. The inference request is
+  still keyless at ingress and still routes to a local pool via
+  `proxenos/default`; the credential never reaches the broker dispatch path.
+  `claude_code_variant`'s refusal stands for every other brokered recipe.
 
 ### `proxenos/default` and `AliasTarget::Any`
 

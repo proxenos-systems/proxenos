@@ -42,20 +42,24 @@ impl SqliteRecipeRegistry {
         }
     }
 
-    /// Insert the v1.0 default recipes ([`claude_code_recipe`]) if absent,
-    /// returning the number inserted (v1.0/phase-4 milestone 4.6).
+    /// Insert the v1.0 default recipe ([`claude_code_broker_recipe`] — the
+    /// brokered `claude-code`) if absent, returning the number inserted
+    /// (v1.0/phase-4 milestone 4.6; narrowed to the brokered default at
+    /// v1.0/0.10.5, when the direct `claude-code-local` seed was retired —
+    /// `docs/future/0016`).
     ///
     /// **Silent** — no `recipe.registered` audit (the capability-template-seed
     /// precedent: a startup system action, not an operator request, and there
     /// is no acting session to attribute). Self-idempotent: a name conflict
     /// (the recipe already exists) is treated as already-seeded, not an error.
-    /// The **daemon** gates this on a state-dir sentinel so that an operator
+    /// The **daemon** gates seeding on a state-dir sentinel so that an operator
     /// who deletes a default recipe does NOT get it back on the next restart;
     /// this method only guarantees it never duplicates within a single seed.
     ///
-    /// [`claude_code_recipe`]: crate::claude_code_recipe
+    /// [`claude_code_broker_recipe`]: crate::claude_code_broker_recipe
     pub async fn seed_default_recipes(&self) -> Result<u32, RecipeError> {
-        self.seed_recipes(&[crate::claude_code_recipe()]).await
+        self.seed_recipes(&[crate::claude_code_broker_recipe()])
+            .await
     }
 
     /// Silently insert the given recipes, skipping any whose name already

@@ -389,7 +389,7 @@ fn recipe(name: &str) -> HarnessRecipe {
             wasm_epoch_deadline_ms: None,
         },
         mount_spec: vec![RecipeMount {
-            role: MountRole::Project,
+            role: MountRole::Workspace,
             guest_path: PathBuf::from("/workspace"),
             read_write: true,
         }],
@@ -411,7 +411,7 @@ fn recipe(name: &str) -> HarnessRecipe {
 
 fn params() -> LaunchParams {
     LaunchParams {
-        host_paths: vec![(MountRole::Project, PathBuf::from("/home/op/proj"))],
+        host_paths: vec![(MountRole::Workspace, PathBuf::from("/home/op/proj"))],
     }
 }
 

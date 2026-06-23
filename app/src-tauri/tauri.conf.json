@@ -30,6 +30,11 @@
     "createUpdaterArtifacts": false,
     "macOS": {
       "minimumSystemVersion": "14.0"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
     }
   },
   "plugins": {

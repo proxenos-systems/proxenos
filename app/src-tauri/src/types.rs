@@ -388,7 +388,7 @@ pub struct CredentialUsageEvent {
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct RecipeMountView {
-    /// `"project"` | `"work"` (the canonical `mount_role_str` set).
+    /// `"workspace"` | `"harness"` (the canonical `mount_role_str` set).
     pub role: String,
     /// Absolute path inside the sandbox.
     pub guest_path: String,
@@ -556,7 +556,7 @@ pub struct RecipeLaunchEvent {
 #[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct LaunchMountArg {
-    /// `"project"` | `"work"`.
+    /// `"workspace"` | `"harness"`.
     pub role: String,
     /// Absolute host path to bind.
     pub host_path: String,
@@ -618,6 +618,32 @@ pub struct LaunchAgentStatus {
     pub running: bool,
     /// The resolved bundled `proxd` path; `None` when not bundled.
     pub proxd_path: Option<String>,
+}
+
+/// The Linux daemon-refresh state for the Settings pane (v1.0/10.3, decision 4).
+/// The macOS daemon updates atomically inside the app bundle; on Linux the GUI
+/// updates via the AppImage (carrying a fresh bundled `proxd`) while the running
+/// user-service `proxd` is a separate copy, so the app OFFERS to refresh the
+/// service when the running version diverges from the resolved (bundled) one. An
+/// externally-managed `proxd` is never force-refreshed (`external` true ⇒
+/// `refresh_available` false; decision 3). On macOS this is always
+/// no-refresh-needed (the bundle swap is atomic).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct ProxdRefreshState {
+    /// The version reported by the currently-running daemon (the IPC session's
+    /// `daemon_version`), or `None` when not connected.
+    pub running_version: Option<String>,
+    /// The version of the `proxd` the app would (re)deploy — the resolved
+    /// binary's `--version` — or `None` when none resolved.
+    pub resolved_version: Option<String>,
+    /// Whether the resolved `proxd` is externally provided (on `PATH` / a known
+    /// install location / `PROXENOS_PROXD`) rather than the AppImage-bundled
+    /// copy. When true the app defers to it and never offers a refresh.
+    pub external: bool,
+    /// Whether a refresh is offered: the service runs the app's bundled `proxd`
+    /// and the running version differs from the resolved one.
+    pub refresh_available: bool,
 }
 
 /// Launch-default state of the loopback inference listener, for the Settings

@@ -287,12 +287,12 @@ mod tests {
             },
             mount_spec: vec![
                 RecipeMount {
-                    role: MountRole::Project,
+                    role: MountRole::Workspace,
                     guest_path: PathBuf::from("/workspace"),
                     read_write: true,
                 },
                 RecipeMount {
-                    role: MountRole::Work,
+                    role: MountRole::Harness,
                     guest_path: PathBuf::from("/harness"),
                     read_write: false,
                 },
@@ -316,8 +316,8 @@ mod tests {
     fn params() -> LaunchParams {
         LaunchParams {
             host_paths: vec![
-                (MountRole::Project, PathBuf::from("/home/op/proj")),
-                (MountRole::Work, PathBuf::from("/home/op/work")),
+                (MountRole::Workspace, PathBuf::from("/home/op/proj")),
+                (MountRole::Harness, PathBuf::from("/home/op/work")),
             ],
         }
     }
@@ -439,7 +439,7 @@ mod tests {
 
         // Missing role.
         let missing = LaunchParams {
-            host_paths: vec![(MountRole::Project, PathBuf::from("/p"))],
+            host_paths: vec![(MountRole::Workspace, PathBuf::from("/p"))],
         };
         assert!(matches!(
             resolve_launch(&r, &missing).unwrap_err(),
@@ -449,9 +449,9 @@ mod tests {
         // Duplicate role.
         let dup = LaunchParams {
             host_paths: vec![
-                (MountRole::Project, PathBuf::from("/p")),
-                (MountRole::Project, PathBuf::from("/q")),
-                (MountRole::Work, PathBuf::from("/w")),
+                (MountRole::Workspace, PathBuf::from("/p")),
+                (MountRole::Workspace, PathBuf::from("/q")),
+                (MountRole::Harness, PathBuf::from("/w")),
             ],
         };
         assert!(matches!(
@@ -462,8 +462,8 @@ mod tests {
         // Relative host path.
         let relative = LaunchParams {
             host_paths: vec![
-                (MountRole::Project, PathBuf::from("proj")),
-                (MountRole::Work, PathBuf::from("/w")),
+                (MountRole::Workspace, PathBuf::from("proj")),
+                (MountRole::Harness, PathBuf::from("/w")),
             ],
         };
         assert!(matches!(
@@ -473,7 +473,9 @@ mod tests {
 
         // A role the recipe doesn't mount.
         let mut no_work = r.clone();
-        no_work.mount_spec.retain(|m| m.role == MountRole::Project);
+        no_work
+            .mount_spec
+            .retain(|m| m.role == MountRole::Workspace);
         assert!(matches!(
             resolve_launch(&no_work, &params()).unwrap_err(),
             RecipeError::InvalidLaunchParams(_)

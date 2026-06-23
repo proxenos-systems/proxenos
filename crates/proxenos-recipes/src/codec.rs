@@ -162,8 +162,8 @@ fn proto_to_mount(p: proto::RecipeMountProto) -> Result<RecipeMount, RecipeError
 pub fn mount_role_to_proto(r: MountRole) -> proto::MountRoleProto {
     use proto::MountRoleProto as P;
     match r {
-        MountRole::Project => P::MountRoleProject,
-        MountRole::Work => P::MountRoleWork,
+        MountRole::Workspace => P::MountRoleWorkspace,
+        MountRole::Harness => P::MountRoleHarness,
     }
 }
 
@@ -175,8 +175,8 @@ pub fn mount_role_to_proto(r: MountRole) -> proto::MountRoleProto {
 pub fn proto_to_mount_role(i: i32) -> Result<MountRole, RecipeError> {
     use proto::MountRoleProto as P;
     match P::try_from(i) {
-        Ok(P::MountRoleProject) => Ok(MountRole::Project),
-        Ok(P::MountRoleWork) => Ok(MountRole::Work),
+        Ok(P::MountRoleWorkspace) => Ok(MountRole::Workspace),
+        Ok(P::MountRoleHarness) => Ok(MountRole::Harness),
         _ => Err(RecipeError::InvalidEncoding(
             "mount role UNSPECIFIED or unknown",
         )),
@@ -330,12 +330,12 @@ mod tests {
             limits: limits(),
             mount_spec: vec![
                 RecipeMount {
-                    role: MountRole::Project,
+                    role: MountRole::Workspace,
                     guest_path: PathBuf::from("/workspace"),
                     read_write: true,
                 },
                 RecipeMount {
-                    role: MountRole::Work,
+                    role: MountRole::Harness,
                     guest_path: PathBuf::from("/harness"),
                     read_write: true,
                 },

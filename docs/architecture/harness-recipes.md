@@ -154,13 +154,13 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
-## The seeded defaults (`claude-code` + `claude-code-local`)
+## The seeded default (`claude-code`)
 
-v1.0 ships TWO default recipes (`proxenos-recipes/src/defaults.rs`) — the
+v1.0 SEEDS one default recipe (`proxenos-recipes/src/defaults.rs`) — the
 machinery stays harness-agnostic; more harnesses are operator-registered
 config, not code:
 
-- **`claude-code`** (v1.0/phase-7; stable id `...0002`) — **the recommended
+- **`claude-code`** (v1.0/phase-7; stable id `...0002`) — **the seeded
   default**: `endpoint_config.base_url = proxenos://broker` (translated at
   launch to the in-guest pump address — see
   [`endpoint.md`](endpoint.md)), `model_override: "proxenos/default"` (the
@@ -169,11 +169,18 @@ config, not code:
   setup+git-only egress policy (brokered inference rides the per-sandbox
   channel, not egress, so no inference destination exists in the policy).
   This is the recorded-flagship recipe.
-- **`claude-code-local`** (the phase-4 seed; stable id `...0001`) — direct
-  keyless oMLX (`http://127.0.0.1:8000`, Anthropic flavor, no
-  `model_override`), the broker-bypass escape hatch; its in-sandbox use stays
-  subject to `future/0016`'s **direct-path posture** (resolved for the
-  brokered path).
+There is **no `claude-code-local` recipe** as of v1.0/0.10.5. The shared shape
+the brokered seed defines (`claude_code_broker_recipe`) is also what
+`claude_code_variant` clones for a **direct-to-backend** recipe (the
+`claude-code-api` shape — `recipe register --base-url <url>`). A direct recipe
+to a host-local *plain-HTTP* backend (the old `claude-code-local` / oMLX `:8000`
+case) is structurally non-functional from inside a sandbox (`future/0016`'s
+**direct-path posture** — proxy-aware clients dial the guest's own loopback, and
+the CONNECT-only egress refuses plain-HTTP), so it is no longer shipped or
+seeded as a recipe; the brokered `claude-code` is the way to a local model
+(it routes to whatever the daemon discovers, at any port). Any already-seeded
+`...0001` row on an existing install is left untouched (operator-removal-
+survival; the daemon never un-seeds).
 
 Shared operator-tunable defaults: an UNPINNED
 `npm install -g @anthropic-ai/claude-code` setup (`docs/future/0015` pre-bakes
@@ -195,12 +202,15 @@ ids, no migration; a long-lived dev DB keeps old rows, CLI-removable.)
 
 **Seeding is idempotent, operator-removable, AND generation-gated**: the
 daemon gates each silent seed *generation* (no audit — a startup system
-action, the capability-template precedent) on its own state-dir sentinel
-(`default-recipes.seeded` for the phase-4 set,
-`default-recipes-v2.seeded` for the phase-7 brokered seed), so a default the
-operator deletes does NOT come back on restart — while a later generation's
-seed still lands exactly once on existing state dirs. The route-alias seeds
-follow the same pattern (`default-route-aliases{,-v2}.seeded`).
+action, the capability-template precedent) on its own state-dir sentinel, so a
+default the operator deletes does NOT come back on restart — while a later
+generation's seed still lands exactly once on existing state dirs. At
+v1.0/0.10.5 the live seed set is the single `default-recipes-v2.seeded`
+generation (the brokered `claude-code`); the phase-4 `default-recipes.seeded`
+generation (`claude-code-local`) was RETIRED (`future/0016`), but its sentinel
+is left untouched on existing state dirs so an already-seeded `...0001` row
+survives. The route-alias seeds follow the same pattern
+(`default-route-aliases{,-v2}.seeded`).
 
 ## The recipe arc (v1.0/phase-5 → completed at phase-7)
 
@@ -213,8 +223,9 @@ alias resolves to, whether an `allow_hosted` alias opens the gate):
 | Recipe | Status | Auth |
 |---|---|---|
 | `claude-code` | **seeded** (above) — the brokered default | none in-guest (the keyless placeholder dies at the endpoint's ingress; hosted pools authenticate via the backend's bind-time credential, daemon-side) |
-| `claude-code-local` | **seeded** (above) — direct-local escape hatch | none (keyless local oMLX) |
-| `claude-code-api` | **documented + operator-registered** (below); NOT seeded — direct-hosted escape hatch | brokered API key via a launch-issued handle |
+| ~~`claude-code-local`~~ | **RETIRED** (v1.0/0.10.5) — no longer a recipe; direct-to-local-plain-HTTP is non-functional in-sandbox (`future/0016`). Use brokered `claude-code` for local models | — |
+| `claude-code-api` | **documented + operator-registered** (`claude_code_variant` / `recipe register --base-url`); NOT seeded — a direct-to-HTTPS-backend recipe | brokered API key via a launch-issued handle |
+| `claude-code-interactive-broker` | **documented + operator-registered** (`claude_code_interactive_broker_variant` / `recipe register --interactive`); NOT seeded — a **brokered** recipe (local inference) carrying an API key for the interactive TUI's own startup gate (`future/0030`) | `sk-ant-api` key via a launch-issued handle — for claude's hardcoded preflight/auth gate, NOT the inference hop (still keyless-to-local) |
 | `claude-code-subscription` | **runbook mount pattern only** (below); no recipe artifact ships | Claude Code's own OAuth, untouched |
 
 A broker-targeted `claude_code_variant` (e.g. an OpenAI-flavor brokered
@@ -261,7 +272,7 @@ proxenos-test-client recipe register --name claude-code-api \
     --credential <credential id>
 
 # 3. Launch; the harness finds $ANTHROPIC_API_KEY injected.
-proxenos-test-client recipe launch <recipe id> --project <dir> --work <dir>
+proxenos-test-client recipe launch <recipe id> --workspace <dir> --harness <dir>
 ```
 
 At launch, `recipe_launch` mints the session-bound handle and the
@@ -276,6 +287,64 @@ in-guest exact-value key → `claude -p` round-trip → sandbox-attributed
 `handle.used` — the first fully-working in-sandbox harness round-trip
 (first validated live on AVF, 2026-06-11 UTC: the in-guest reply arrived
 through the CONNECT egress with the brokered key).
+
+### `claude-code-interactive-broker` (the operator runbook)
+
+`claude -p` (the M10.1 flagship) brokers cleanly from the seeded keyless
+`claude-code` recipe. **Interactive `claude`** (the TUI, e.g. launched from the
+app's terminal pane) does NOT: Claude Code v2.1.185 makes a hardcoded startup
+connectivity/region preflight to `api.anthropic.com` + `platform.claude.com`
+that **ignores `ANTHROPIC_BASE_URL`**, and its interactive auth gate validates
+`ANTHROPIC_API_KEY` against that same hardcoded `api.anthropic.com` — so the
+keyless brokered recipe fails closed ("Unable to connect to Anthropic services"
+→ exit 1, or, with the preflight hosts allowed but no key, "Not logged in · Run
+/login"). The full diagnosis is `docs/future/0030`.
+
+The fix is a **brokered** recipe that additionally satisfies claude's own
+startup gate — built by `claude_code_interactive_broker_variant` /
+`recipe register --interactive`. Inference still routes to a **local pool**
+(broker URL + the `proxenos/default` alias, over the per-sandbox channel); the
+key is for claude's preflight + auth gate ONLY, never the inference hop (which
+stays keyless — the endpoint strips client auth at ingress, unchanged). Three
+things are required, all encoded by the builder except the one-time approval:
+
+1. **A real `sk-ant-api` key** (`sk-ant-oat*` subscription tokens are refused —
+   see the subscription section). Enroll it; note the printed id.
+2. **Egress to `api.anthropic.com` + `platform.claude.com`** (the builder adds
+   both, HTTPS:443, on top of the npm+github base).
+3. **A one-time in-TUI key approval.** Claude Code gates an env-supplied key
+   behind `customApiKeyResponses.approved` in `~/.claude.json` (the
+   last-20-chars-of-key identifier): a human clicks "use this API key?" once in
+   the TUI, or the file is pre-seeded into the recipe's `HOME` mount.
+
+```console
+# 1. Enroll the sk-ant-api key (prompts on stdin). Note the printed id.
+proxenos-test-client credential enroll --provider anthropic --kind api_key \
+    --label anthropic-interactive --manage-cap <credential_manage cap>
+
+# 2. Register the interactive-broker recipe (broker-only — NO --base-url;
+#    --credential REQUIRED). Inference still brokers to a local pool.
+proxenos-test-client recipe register --name claude-code-interactive \
+    --interactive --credential <credential id>
+
+# 3. Launch and attach interactively (the app terminal pane, or a PTY attach);
+#    approve the key once on first prompt.
+proxenos-test-client recipe launch <recipe id> --workspace <dir> --harness <dir>
+```
+
+**Caveats:**
+
+- The sandbox now has egress to `api.anthropic.com` + `platform.claude.com`
+  (auth + telemetry). This is CONNECT-passthrough — the egress proxy never sees
+  the key or the inference traffic.
+- Some of claude's **auxiliary** calls (e.g. hardcoded-haiku title generation)
+  do not carry `model=proxenos/default`, so they route **"unresolved"** at the
+  broker and do not broker — only the **main inference** routes to the local
+  pool. (Verified live 2026-06-21: the TUI's main reply came from a local LM
+  Studio pool with a sandbox-consumer `route.decided`.)
+- A **$0-balance key still authenticates** the gate (validation ≠ billing), so
+  this is cost-safe for the gate itself; the auxiliary "unresolved" calls that
+  reach real Anthropic are the only metered surface.
 
 ### `claude-code-subscription` (the mount-pattern runbook)
 
@@ -337,7 +406,16 @@ Three `recipe.*` kinds (registered audit total: **40** since v1.0/5.2 added
 All three are append-only (parity with `sandbox.*` / `network.*` /
 `backend.*` / `pool.*`).
 
-## Running `claude-code-local` against a local oMLX (the operator runbook)
+## Running a direct recipe against a local oMLX (the operator runbook)
+
+> **There is no `claude-code-local` recipe as of v1.0/0.10.5** (`future/0016` —
+> a direct-to-host-local-plain-HTTP recipe is non-functional from inside a
+> sandbox). For a working local round-trip with zero caveats, just use the
+> seeded brokered `claude-code` — it routes to your local backend through the
+> per-sandbox inference channel, at any port. This runbook documents the DIRECT
+> path (`recipe register --base-url <url>` → `claude_code_variant`) for
+> host-level use and as the escape hatch; the in-sandbox direct path stays
+> refused (posture, not gap — below).
 
 The launch machinery is validated by the live e2e suites
 (`recipes_live_e2e{,_macos}.rs`: a no-internet variant whose `node --version`
@@ -374,7 +452,7 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
    policy's oMLX destination for another host/port).
 2. Register a variant of the seeded recipe with `model_override` set to a
    served model (check `/v1/models/status`).
-3. `proxenos-test-client recipe launch <id> --project <dir> [--work <dir>]`,
+3. `proxenos-test-client recipe launch <id> --workspace <dir> [--harness <dir>]`,
    then exec the returned entrypoint (`claude`) via the returned exec
    capability — e.g. `claude -p 'hello' --output-format text` for a
    non-interactive probe. NOTE: launch-returned capabilities are

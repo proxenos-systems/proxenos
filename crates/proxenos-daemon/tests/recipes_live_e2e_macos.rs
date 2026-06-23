@@ -13,9 +13,9 @@
 //!
 //! The no-internet variant's `node --version` setup doubles as the in-VM
 //! proof of the 4.4 Node guest payload. The opt-in real-internet test
-//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED `claude-code-local` recipe,
-//! running its real `npm install -g @anthropic-ai/claude-code` through the
-//! egress proxy and then `claude --version` in-guest.
+//! (`PROXENOS_LIVE_INTERNET_TESTS`) launches the SEEDED brokered `claude-code`
+//! recipe, running its real `npm install -g @anthropic-ai/claude-code` through
+//! the egress proxy and then `claude --version` in-guest.
 //!
 //! Prerequisites (else self-skip, keeping `cargo test --workspace` green):
 //! Apple Silicon; a `proxd` with a non-empty embedded guest image; the
@@ -192,20 +192,22 @@ async fn live_macos_recipe_launch_claude_code_against_omlx() -> Result<()> {
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    // The seeded descriptor with the operator's served model: the ONE knob
-    // the runbook says a real deployment must set. The base URL is also
-    // overridable (`PROXENOS_LIVE_OMLX_BASE_URL`) because an IN-SANDBOX
-    // harness cannot use the seeded loopback default directly — proxy-aware
-    // HTTP clients bypass the egress relay for loopback targets and dial
-    // the GUEST's 127.0.0.1 (live-proven: claude attempted no egress at
-    // all). The runbook's fix is a hostname that resolves to 127.0.0.1 on
-    // the HOST, where the daemon-side proxy dials — e.g.
-    // `http://127-0-0-1.nip.io:8000`. `claude_code_variant` derives the
-    // matching policy destination from the override.
-    let base = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL").ok();
+    // A DIRECT oMLX variant with the operator's served model: the ONE knob a
+    // real deployment must set. The base URL defaults to oMLX's loopback
+    // default and is overridable (`PROXENOS_LIVE_OMLX_BASE_URL`) because an
+    // IN-SANDBOX harness cannot use the loopback default directly — proxy-aware
+    // HTTP clients bypass the egress relay for loopback targets and dial the
+    // GUEST's 127.0.0.1 (live-proven: claude attempted no egress at all). The
+    // runbook's fix is a hostname that resolves to 127.0.0.1 on the HOST, where
+    // the daemon-side proxy dials — e.g. `http://127-0-0-1.nip.io:8000`.
+    // `claude_code_variant` derives the matching policy destination from the
+    // explicit URL. (An explicit base is REQUIRED — a `None` base now means the
+    // broker, not a direct backend; this is the future/0016 DIRECT-path probe.)
+    let base = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8000".to_string());
     let recipe = proxenos_recipes::claude_code_variant(
         "claude-code-omlx-live",
-        base.as_deref(),
+        Some(&base),
         Some(&model),
         None,
     )

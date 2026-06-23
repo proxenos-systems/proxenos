@@ -5,11 +5,14 @@ description: Manage the persistent self-hosted Proxenos dogfood daemon that powe
 
 # selfhost — self-hosted Proxenos dogfood daemon lifecycle
 
-A persistent `proxd` running as a macOS LaunchAgent, kept **fully separate** from
-the dev/test build tree (own signed binary in `~/.proxenos/selfhost/bin/`, own state in
-`~/.proxenos/selfhost/state/`), so `cargo build` and the AVF/sandbox test harness never
-churn it. It serves the host inference endpoint on `:8645` that the offload tools
-POST to, routing to a local oMLX on `:8000`.
+A persistent `proxd` running as a per-user service — a **macOS LaunchAgent** or a
+**Linux systemd `--user` unit** (`proxenos-dogfood.service`) — kept **fully
+separate** from the dev/test build tree (own binary copy in
+`~/.proxenos/selfhost/bin/`, own state in `~/.proxenos/selfhost/state/`), so
+`cargo build` and the sandbox test harness never churn it. It serves the host
+inference endpoint on `:8645` that the offload tools POST to, routing to a local
+oMLX on `:8000`. The lifecycle verbs are identical on both OSes; only the service
+manager and the macOS binary-signing step differ.
 
 Run the lifecycle tool and show its output verbatim:
 
@@ -18,10 +21,13 @@ tools/selfhost/selfhost status      # current/lkg sha, daemon up?, :8645 + :8000
 tools/selfhost/selfhost update       # build dev tree -> sign -> smoke -> swap -> restart -> verify
 tools/selfhost/selfhost rollback     # current -> lkg, restart (instant recovery)
 tools/selfhost/selfhost promote      # mark the running build as last-known-good
-tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (auto-connects to this daemon)
+tools/selfhost/selfhost app          # build + launch the Tauri control-plane app (macOS only; on Linux use the proxenos-build distrobox)
 tools/selfhost/selfhost install      # first-time setup (update also self-bootstraps)
 tools/selfhost/selfhost app-stop|start|stop|logs|uninstall
 ```
+
+On Linux the service is a systemd `--user` unit, so `logs` tails the journal
+(`journalctl --user -u proxenos-dogfood`) rather than a file.
 
 ## When to use which verb
 
@@ -43,12 +49,19 @@ tools/selfhost/selfhost app-stop|start|stop|logs|uninstall
 
 - This is a developer convenience over an ordinary daemon — it adds **no** new
   daemon authority. Don't reach for it for anything but lifecycle management.
-- Never run it alongside the phase-8 **installed app**'s proxd login-item — they
-  collide on `:8645`, the IPC socket, and the keychain. Run one or the other.
-- `update` builds with the empty-guest-image hatch (routing-only; no sandboxes),
-  so it's just a Rust compile — but it still recompiles the workspace; expect a
-  build. It does **not** touch `target/`-based dev work beyond a normal `cargo
-  build` (the running daemon is a separate signed copy).
+- Never run it alongside the **installed app**'s proxd login-item — they share
+  the per-user IPC socket + `:8645` (and, on macOS, the keychain); on Linux the
+  units are distinct names but still share the socket + port. Run one or the
+  other. (cargo-nextest is unaffected — it isolates `XDG_RUNTIME_DIR` + uses the
+  memory backend; see the test-isolation table in `tools/selfhost/README.md`.)
+- `update`/`install` build with the empty-guest-image hatch by DEFAULT (routing-only;
+  no sandboxes), so it's just a Rust compile — but still recompiles the workspace;
+  expect a build. Set **`SELFHOST_BASE_IMAGE`** (a real base image, staged OUTSIDE
+  `target/`) to build a **sandbox-capable** daemon that can launch agents;
+  **`SELFHOST_BACKENDS`** (newline-separated `backend register` arg-strings, one per
+  line, kind-agnostic) registers backends beyond the default local oMLX. It does
+  **not** touch `target/`-based dev work beyond a normal `cargo build` (the running
+  daemon is a separate signed copy).
 - After `update`, `status` will warn `current != lkg` until you `promote`. That's
   expected, not an error.
 - If `status` shows `:8645` down right after `update`, the auto-rollback already

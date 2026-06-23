@@ -1073,8 +1073,13 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
 /// `extra_env`) stays the seeded shape, so the resolution under test is the
 /// shipping one.
 pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
-    let mut r = proxenos_recipes::claude_code_recipe();
-    r.name = name.into();
+    // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
+    // mount): a no-internet node-version launch never does inference, and the
+    // placeholder loopback endpoint is never contacted — it just mirrors the
+    // shipping recipe's mounts/env/policy shape.
+    let mut r =
+        proxenos_recipes::claude_code_variant(name, Some("http://127.0.0.1:8000"), None, None)
+            .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
     proxenos_recipes::codec::recipe_to_proto(&r)
 }
@@ -1124,11 +1129,11 @@ pub async fn recipe_launch_or_skip(
             recipe_id: recipe_id.into(),
             mounts: vec![
                 proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleProject as i32,
+                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
                     host_path: project.display().to_string(),
                 },
                 proto::RecipeLaunchMount {
-                    role: recipes_proto::MountRoleProto::MountRoleWork as i32,
+                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
                     host_path: work.display().to_string(),
                 },
             ],
@@ -1262,7 +1267,7 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     eprintln!("{test_name}: in-guest node {node_version}");
 
     // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
-    let seed = proxenos_recipes::claude_code_recipe();
+    let seed = proxenos_recipes::claude_code_broker_recipe();
     let npm_prefix = seed
         .extra_env
         .iter()
@@ -1398,7 +1403,10 @@ pub async fn drive_live_seeded_claude_code_install(
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    // The daemon seeded `claude-code-local` at first boot; launch THAT one.
+    // The daemon seeded the brokered `claude-code` at first boot; launch THAT
+    // one. (This is an install / `claude --version` smoke test — no inference —
+    // so the brokered recipe exercises the same setup path; the direct
+    // `claude-code-local` is no longer seeded as of v1.0/0.10.5.)
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -1416,9 +1424,9 @@ pub async fn drive_live_seeded_claude_code_install(
     let recipe_id = list
         .recipes
         .iter()
-        .find(|r| r.name == "claude-code-local")
+        .find(|r| r.name == "claude-code")
         .map(|r| r.id.clone())
-        .ok_or_else(|| anyhow!("the seeded claude-code-local recipe is missing"))?;
+        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
 
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
@@ -2782,6 +2790,382 @@ pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Resu
     eprintln!(
         "{test_name}: PASS — interactive PTY live on {expected_kind} \
          (echo, winsize, resize, 0x03, exit 7, SIGHUP-on-disconnect, audit + chain)"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/0.10.5 Item 1 (future/0030) — the interactive-broker live drive
+// =============================================================================
+
+/// Read `network_connections` for `sandbox_id` (host, port, protocol, decision,
+/// reason) — the egress proxy's record of exactly what the guest reached and the
+/// allow/deny outcome. Diagnostic output for the interactive-broker drive.
+async fn network_connection_targets(
+    pool: &Pool<Sqlite>,
+    sandbox_id: &str,
+) -> Result<Vec<(String, i64, String, String, Option<String>)>> {
+    let rows = sqlx::query(
+        "SELECT destination_host, destination_port, protocol, decision, reason \
+         FROM network_connections WHERE sandbox_id = ? ORDER BY started_at",
+    )
+    .bind(sandbox_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<String, _>("destination_host"),
+                r.get::<i64, _>("destination_port"),
+                r.get::<String, _>("protocol"),
+                r.get::<String, _>("decision"),
+                r.get::<Option<String>, _>("reason"),
+            )
+        })
+        .collect())
+}
+
+/// Drain attach output for `dur`, appending to `transcript`; returns `Some(exit)`
+/// if the guest exec exited within the window.
+async fn drain_attach(
+    conn: &mut Connection,
+    transcript: &mut Vec<u8>,
+    dur: Duration,
+) -> Option<(i32, i32)> {
+    let deadline = Instant::now() + dur;
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(remaining, conn.recv::<proto::AttachServerFrame>()).await {
+            Ok(Ok(Some(frame))) => match frame.body {
+                Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                    transcript.extend_from_slice(&chunk)
+                }
+                Some(proto::attach_server_frame::Body::Exit(e)) => {
+                    return Some((e.exit_code, e.signal));
+                }
+                _ => {}
+            },
+            Ok(Ok(None)) | Ok(Err(_)) | Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Mask any `sk-ant-…` token in a string before printing (key-safety: claude can
+/// echo a key suffix in an approve-key dialog). Keeps the `sk-ant-` prefix, drops
+/// the rest of the token (alnum / `-` / `_`).
+fn redact_sk_ant(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find("sk-ant") {
+        out.push_str(&rest[..pos]);
+        out.push_str("sk-ant-REDACTED");
+        let after = &rest[pos + 6..];
+        let end = after
+            .find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The v1.0/0.10.5 Item 1 live VERIFICATION (`docs/future/0030`): interactive
+/// `claude` (the TUI / terminal-pane path) brokered to a LOCAL pool via the
+/// **interactive-broker** recipe ([`proxenos_recipes::claude_code_interactive_broker_variant`]
+/// / `recipe register --interactive`).
+///
+/// This is the product realization of the diagnostics that overturned the PRD's
+/// original "thread broker env into the attach" direction: the PTY exec already
+/// inherits the broker env; the real blockers were interactive claude's
+/// hardcoded `api.anthropic.com`/`platform.claude.com` startup preflight + its
+/// `ANTHROPIC_API_KEY` auth gate, both of which ignore `ANTHROPIC_BASE_URL`. The
+/// interactive-broker recipe satisfies both (the two preflight egress hosts + a
+/// launch-issued `sk-ant-api` handle) WITHOUT touching the inference hop, which
+/// still routes to a local pool.
+///
+/// The drive: register an LM Studio backend → enroll the real key → build the
+/// interactive recipe with its handle → launch → assert the in-guest env carries
+/// the BROKER pump address + the alias AND the real key (sha256 — proving the
+/// credential handle injected on a brokered recipe, the Item-1 exception) →
+/// seed claude's `~/.claude.json` (onboarding + the `customApiKeyResponses.approved`
+/// gate, the last-20-char key identifier — never printed) → PTY-attach `claude`,
+/// clear startup, submit a prompt → assert a sandbox-attributed `route.decided`
+/// selected the LOCAL pool via the `proxenos/default` alias (the main inference
+/// brokered locally; auxiliary "unresolved" calls to Anthropic are expected and
+/// not asserted on).
+///
+/// Heavily gated (this drives a real interactive TUI and spends a fraction of a
+/// cent validating the key): `PROXENOS_LIVE_INTERNET_TESTS` (npm setup +
+/// preflight) + `PROXENOS_LIVE_PTY_TESTS` (the opt-in PTY drive) +
+/// `PROXENOS_LIVE_ANTHROPIC_API_KEY` (a REAL `sk-ant-api` key — fake keys 401 at
+/// claude's auth gate) + `PROXENOS_LIVE_LMSTUDIO_TESTS` +
+/// `PROXENOS_LIVE_LMSTUDIO_MODEL`. Devbox-only by construction; never CI. Note
+/// TUI automation is timing-fragile and claude-version-sensitive — when it fails,
+/// the transcript tail + `network_connections` rows ride the error.
+pub async fn drive_live_claude_code_interactive_broker(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if let Some(reason) = live_pty_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let api_key = match live_anthropic_api_key() {
+        Ok(k) => k,
+        Err(reason) => {
+            eprintln!("skipping {test_name}: {reason}");
+            return Ok(());
+        }
+    };
+    if std::env::var("PROXENOS_LIVE_LMSTUDIO_TESTS").is_err() {
+        eprintln!("skipping {test_name}: PROXENOS_LIVE_LMSTUDIO_TESTS not set");
+        return Ok(());
+    }
+    let Ok(model) = std::env::var("PROXENOS_LIVE_LMSTUDIO_MODEL") else {
+        eprintln!("skipping {test_name}: PROXENOS_LIVE_LMSTUDIO_MODEL not set");
+        return Ok(());
+    };
+    let base_url = std::env::var("PROXENOS_LIVE_LMSTUDIO_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:1234/v1".to_string());
+    let key_hash = sha256_hex(api_key.as_bytes());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // ---- the local inference substrate -------------------------------------
+    register_local_backend(
+        &mut d,
+        &pool_cap,
+        proxenos_pools::BackendKind::LmStudio,
+        &base_url,
+    )
+    .await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!("{test_name}: LM Studio pool {pool_id} for {model} discovered");
+
+    // ---- the interactive-broker recipe (the Item-1 builder) ----------------
+    let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
+    let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
+    let recipe = proxenos_recipes::claude_code_interactive_broker_variant(
+        "claude-code-interactive",
+        None,
+        proxenos_recipes::CredentialId(cred_uuid),
+    )
+    .context("build the interactive-broker variant")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        proxenos_recipes::codec::recipe_to_proto(&recipe),
+    )
+    .await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+
+    // ---- the Item-1 exception, asserted in-guest ---------------------------
+    // The base var carries the BROKER pump (still brokered → local), the alias
+    // is the model, AND the credential handle injected the REAL key (sha256
+    // compare, never echoed) — a credential on a brokered recipe, the one
+    // scoped exception to `claude_code_variant`'s broker-no-credential rule.
+    let env_script = format!(
+        "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+         && test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\""
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!(
+        "{test_name}: in-guest env = broker pump + proxenos/default + the real key (sha256) ✓"
+    );
+
+    // ---- seed claude's config: onboarding + the API-key approval gate -------
+    // Claude Code gates an env-supplied key behind `customApiKeyResponses.approved`
+    // (the last-20-char key identifier); pre-seed it so the automated run clears
+    // the "use this API key?" approval a human would otherwise click. The suffix
+    // is key material → NEVER printed.
+    let approved = if api_key.len() >= 20 {
+        api_key[api_key.len() - 20..].to_string()
+    } else {
+        api_key.clone()
+    };
+    let cfg_json = format!(
+        "{{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"hasTrustDialogAccepted\":true,\
+         \"bypassPermissionsModeAccepted\":true,\
+         \"customApiKeyResponses\":{{\"approved\":[\"{approved}\"],\"rejected\":[]}},\
+         \"projects\":{{}}}}"
+    );
+    let seed = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            &format!(
+                "mkdir -p /harness && printf '%s' '{cfg_json}' > /harness/.claude.json && echo seeded"
+            ),
+            15_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        seed.has_exit_code && seed.exit_code == 0,
+        "seed of /harness/.claude.json failed (exit {}): {}",
+        seed.exit_code,
+        String::from_utf8_lossy(&seed.stderr)
+    );
+
+    // ---- PTY-attach interactive `claude` (the terminal-pane path) ----------
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    };
+    let (mut aconn, mut arid) = open_attach_session(&socket_path).await?;
+    let acap = issue_capability_on(
+        &mut aconn,
+        &mut arid,
+        &encode_grant(&exec_grant),
+        "pty-interactive",
+    )
+    .await?;
+    // No attach env overlay: the key is already on PID 1 (the credential handle),
+    // and the PTY exec inherits it — the whole point of the recipe.
+    attach_until_ready(
+        &mut aconn,
+        &mut arid,
+        &sandbox_id,
+        &acap,
+        &["claude"],
+        40,
+        120,
+    )
+    .await?;
+    eprintln!("{test_name}: attached interactive `claude`; letting startup settle (~15s)");
+
+    let mut transcript: Vec<u8> = Vec::new();
+    let exit_early = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(15)).await;
+    let after_startup = String::from_utf8_lossy(&transcript).into_owned();
+    let preflight_failed = after_startup.contains("Unable to connect to Anthropic")
+        || after_startup.contains("Failed to connect to api.anthropic.com");
+    anyhow::ensure!(
+        !preflight_failed && exit_early.is_none(),
+        "interactive claude failed at startup (preflight_failed={preflight_failed}, exit={exit_early:?}) \
+         — the preflight egress or the key approval did not clear"
+    );
+
+    // Dismiss any residual prompt, submit a one-word prompt, drive inference.
+    for _ in 0..2 {
+        attach_stdin(&mut aconn, b"\r").await?;
+        let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
+    }
+    attach_stdin(&mut aconn, b"Reply with exactly the single word: proxenos").await?;
+    let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
+    attach_stdin(&mut aconn, b"\r").await?;
+    let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(90)).await;
+    // Byte-slice first (char-boundary-safe via lossy), then redact any key suffix.
+    let tail_bytes = &transcript[transcript.len().saturating_sub(1600)..];
+    let tail = redact_sk_ant(&String::from_utf8_lossy(tail_bytes));
+    eprintln!(
+        "{test_name}: ---- transcript tail (last 1600 bytes, redacted) ----\n{tail}\n---- end ----"
+    );
+    attach_stdin(&mut aconn, &[0x03]).await.ok();
+    drop(aconn);
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- audit: the main inference provably brokered to the LOCAL pool ------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    let targets = network_connection_targets(store.pool(), &sandbox_id).await?;
+    eprintln!(
+        "{test_name}: ---- network_connections ({} rows) ----",
+        targets.len()
+    );
+    for (host, port, proto_s, decision, reason) in &targets {
+        eprintln!("  {decision:>7}  {host}:{port} ({proto_s})  reason={reason:?}");
+    }
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let decided: Vec<audit_proto::RouteDecidedPayload> = audit
+        .query(AuditQuery::default())
+        .await?
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .collect();
+    let hit = decided
+        .iter()
+        .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided selected the local pool {pool_id} — \
+                 interactive claude did not broker its main inference to local; got: {decided:?}"
+            )
+        })?;
+    anyhow::ensure!(
+        hit.target == "proxenos/default" && hit.resolution == "alias",
+        "the request should have routed via the seeded Any alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: PASS — interactive claude on {expected_kind} brokered main inference \
+         to local pool {pool_id} via proxenos/default ✓"
     );
     Ok(())
 }

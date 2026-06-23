@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Build the Proxenos control-plane app into a Linux AppImage (v1.0/phase-10).
+#
+# The Linux counterpart of build-app-dmg-macos.sh: bundles the daemon (`proxd`)
+# as a Tauri externalBin sidecar and produces a self-contained AppImage (GUI +
+# proxd + the webkit2gtk-4.1 runtime). AppImage is the sole Linux vehicle —
+# Flatpak is a structural non-goal because its bubblewrap sandbox cannot host
+# proxd's rootless youki containers (see docs/prds/v1.0/phase-10-design-notes.md).
+#
+# After `tauri build` the AppImage is REPACKED to exclude the build host's
+# libwayland-*/libepoxy (transitive GTK/WebKit deps): on a host with a newer
+# Mesa (Fedora/Atomic, Mesa 26+) the bundled copies make the webkit web process
+# abort with EGL_BAD_PARAMETER and the webview never paints, so the host's modern
+# copies must load instead. The repack also re-asserts the type-2 runtime (no
+# libfuse2 dep — runs on FUSE2-less Atomic hosts). A HARD step, not optional:
+# the target audience (Atomic, bleeding-edge Mesa) is the worst case. See
+# docs/architecture/linux-packaging.md.
+#
+# Build on the OLDEST supported glibc (Ubuntu 22.04, the Tauri-2 floor) for
+# portability across distros, incl. immutable ones (Bazzite/ucore) that ship a
+# same-or-newer glibc. externalBin is injected via --config (not the committed
+# tauri.conf.json) so `cargo build`/CI compile proxenos-app without the
+# gitignored, build-only sidecar present (mirrors the macOS script). `deb` is a
+# build convenience only, NOT a distribution target.
+#
+# Env:
+#   UPDATER_ENDPOINT             override the committed updater endpoint (a local
+#                                test manifest; sets dangerousInsecureTransportProtocol)
+#   CREATE_UPDATER_ARTIFACTS=1   emit the signed .AppImage.tar.gz + .sig for the
+#                                updater (needs TAURI_SIGNING_PRIVATE_KEY[_PASSWORD])
+#   PROXENOS_PREBUILT_BASE_IMAGE passed through to proxd's build.rs (skip the
+#                                podman rootfs rebuild; must be an ABSOLUTE path)
+#
+# Output: the .AppImage under <target>/release/bundle/appimage/.
+
+set -euo pipefail
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+    echo "build-app-appimage-linux.sh: skipping (not on Linux)" >&2
+    exit 0
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TRIPLE="$(rustc -vV | sed -n 's/host: //p')"
+TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
+
+echo "build-app-appimage-linux.sh: triple=${TRIPLE} target_dir=${TARGET_DIR}"
+
+# 1. Build proxd (release). build.rs embeds the Linux base image, or copies
+#    PROXENOS_PREBUILT_BASE_IMAGE when set (skipping the podman rootfs rebuild).
+echo "==> building proxd (release)"
+cargo build --release -p proxenos-daemon
+
+# 2. Stage proxd as the Tauri externalBin sidecar (triple-suffixed). Tauri
+#    strips the suffix and places `proxd` beside proxenos-app in the AppImage's
+#    usr/bin/ — where systemd.rs::bundled_proxd_path() looks for it.
+echo "==> staging proxd sidecar"
+mkdir -p "${REPO_ROOT}/app/src-tauri/binaries"
+cp "${TARGET_DIR}/release/proxd" \
+   "${REPO_ROOT}/app/src-tauri/binaries/proxd-${TRIPLE}"
+
+# 3. Build the AppImage (+ deb convenience). `tauri build` runs
+#    beforeBuildCommand (bun run build → vite) itself. `--features desktop`
+#    compiles the Tauri runtime half (the feature replaced the macOS target
+#    gate in v1.0/10.2; without it the app is the types-only stub).
+#
+#    VITE_PROXENOS_CRITIC=1 unhides the dev-only Critic pane in this packaged
+#    build via the frontend's build-time escape hatch (App.svelte / ui.svelte.ts
+#    already gate on it — no source change). Temporary dogfooding enablement
+#    (v1.0/10.4); set VITE_PROXENOS_CRITIC=0 to ship without it / drop before a
+#    public release. The Rust command degrades gracefully when offload is absent.
+echo "==> building the AppImage bundle"
+export VITE_PROXENOS_CRITIC="${VITE_PROXENOS_CRITIC:-1}"
+BUNDLE='"externalBin":["binaries/proxd"],"targets":["appimage","deb"]'
+TAURI_CFG="{\"bundle\":{${BUNDLE}}"
+if [[ -n "${UPDATER_ENDPOINT:-}" ]]; then
+    echo "    updater endpoint override: ${UPDATER_ENDPOINT}"
+    # dangerousInsecureTransportProtocol allows a non-https (local) endpoint —
+    # release builds otherwise hard-error on http. Test-only.
+    TAURI_CFG="${TAURI_CFG},\"plugins\":{\"updater\":{\"endpoints\":[\"${UPDATER_ENDPOINT}\"],\"dangerousInsecureTransportProtocol\":true}}"
+fi
+TAURI_CFG="${TAURI_CFG}}"
+
+( cd "${REPO_ROOT}/app" && bun install \
+    && bun tauri build --features desktop --bundles appimage deb --config "${TAURI_CFG}" )
+
+APPIMAGE="$(find "${TARGET_DIR}" -type f -name '*.AppImage' -path '*bundle/appimage*' 2>/dev/null | head -1)"
+if [[ -z "${APPIMAGE}" || ! -f "${APPIMAGE}" ]]; then
+    echo "build-app-appimage-linux.sh: could not locate the .AppImage under ${TARGET_DIR}" >&2
+    exit 1
+fi
+
+# 4. EGL fix (v1.0/10.4) — the load-bearing repack. tauri/linuxdeploy pull the
+#    build host's (Ubuntu 22.04) libwayland-*/libepoxy as transitive GTK/WebKit
+#    deps; on a host with a much newer Mesa the webkit web process aborts with
+#    "Could not create default EGL display: EGL_BAD_PARAMETER" and the webview
+#    never paints. Strip those host-coupled libs so the host's modern copies load
+#    (the standard AppImage posture for driver/display-server libs), then repack.
+#    The repack also re-embeds the type-2 runtime (no libfuse2 dep). See
+#    docs/architecture/linux-packaging.md.
+echo "==> EGL fix: excluding host-coupled libs (libwayland-*/libepoxy) + repacking"
+WORK="$(mktemp -d)"
+trap 'rm -rf "${WORK}"' EXIT
+( cd "${WORK}" && "${APPIMAGE}" --appimage-extract >/dev/null )
+APPDIR="${WORK}/squashfs-root"
+rm -f "${APPDIR}"/usr/lib/libwayland-*.so* "${APPDIR}"/usr/lib/libepoxy.so*
+if compgen -G "${APPDIR}/usr/lib/libwayland-*.so*" >/dev/null \
+   || compgen -G "${APPDIR}/usr/lib/libepoxy.so*" >/dev/null; then
+    echo "build-app-appimage-linux.sh: host-coupled libs still present after exclusion" >&2
+    exit 1
+fi
+
+# appimagetool: reuse the one tauri already downloaded (the same type-2 runtime
+# it built the original with). It ships inside linuxdeploy-plugin-appimage.AppImage;
+# extract it (--appimage-extract needs no FUSE, unlike a normal run).
+PLUGIN="${HOME}/.cache/tauri/linuxdeploy-plugin-appimage.AppImage"
+if [[ ! -f "${PLUGIN}" ]]; then
+    echo "build-app-appimage-linux.sh: appimagetool source not found at ${PLUGIN}" >&2
+    exit 1
+fi
+( cd "${WORK}" && mkdir -p tool && cd tool && "${PLUGIN}" --appimage-extract >/dev/null )
+APPIMAGETOOL="${WORK}/tool/squashfs-root/usr/bin/appimagetool"
+
+rm -f "${APPIMAGE}"
+ARCH=x86_64 NO_STRIP=1 "${APPIMAGETOOL}" --no-appstream "${APPDIR}" "${APPIMAGE}"
+
+# Assert the type-2 runtime survived the repack (the FUSE2-less guarantee).
+if ! "${APPIMAGE}" --appimage-version 2>&1 | grep -q 'type2-runtime'; then
+    echo "build-app-appimage-linux.sh: repacked AppImage is not a type-2 runtime" >&2
+    exit 1
+fi
+
+# 5. Updater artifacts (release path). Tar + minisign-sign the REPACKED AppImage,
+#    mirroring the macOS .app.tar.gz step in release.yml. Signing AFTER the repack
+#    keeps the signature matching the shipped bytes — tauri's own
+#    createUpdaterArtifacts would have signed the pre-repack AppImage.
+if [[ "${CREATE_UPDATER_ARTIFACTS:-0}" == "1" ]]; then
+    echo "==> signing the updater artifact (.AppImage.tar.gz)"
+    : "${TAURI_SIGNING_PRIVATE_KEY:?CREATE_UPDATER_ARTIFACTS=1 requires TAURI_SIGNING_PRIVATE_KEY}"
+    TARBALL="${APPIMAGE}.tar.gz"
+    tar -czf "${TARBALL}" -C "$(dirname "${APPIMAGE}")" "$(basename "${APPIMAGE}")"
+    KEYFILE="$(mktemp)"
+    printf '%s' "${TAURI_SIGNING_PRIVATE_KEY}" > "${KEYFILE}"
+    ( cd "${REPO_ROOT}/app" && bun tauri signer sign -f "${KEYFILE}" "${TARBALL}" )
+    rm -f "${KEYFILE}"
+fi
+
+echo "build-app-appimage-linux.sh: done -> ${APPIMAGE}"

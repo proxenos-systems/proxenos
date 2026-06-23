@@ -10,19 +10,23 @@
 # http://127.0.0.1:8645 (PROXENOS_ENDPOINT), routed to a local oMLX at :8000.
 #
 # It is a FULLY SEPARATE artifact from the dev/test build tree: its binary
-# lives in ~/.proxenos/selfhost/bin (a signed COPY, never target/), and its state
-# lives in ~/.proxenos/selfhost/state. So `cargo build`, `cargo clean`, and the
-# AVF/sandbox live-test harness (which `codesign --force`s target/debug/proxd on
-# every run) never touch the running daemon.
+# lives in ~/.proxenos/selfhost/bin (a COPY, never target/ — signed on macOS),
+# and its state lives in ~/.proxenos/selfhost/state. So `cargo build`,
+# `cargo clean`, and the sandbox live-test harness never touch the running daemon.
 #
-# Lifecycle: a stamped, signed `proxd-<gitsha>` per build; two symlinks —
-# `current` (what the LaunchAgent runs) and `lkg` (last promoted-good). update
-# swaps `current` to a new build; rollback swaps it back to `lkg`; promote
-# marks the running build good.
+# Lifecycle: a stamped `proxd-<gitsha>` per build; two symlinks — `current` (what
+# the service runs) and `lkg` (last promoted-good). update swaps `current` to a
+# new build; rollback swaps it back to `lkg`; promote marks the running build good.
 #
-# macOS-only by design (the dev machine). Do NOT run alongside the phase-8
-# installed app's bundled proxd login-item — they collide on :8645, the IPC
-# socket, and the keychain. For active dev, this is the alternative to that.
+# macOS (launchd LaunchAgent) and Linux (systemd --user service). On Linux the
+# unit is `proxenos-dogfood.service` — DISTINCT from the installed app's
+# `proxd.service` login-item — so they never share a unit. But they DO still
+# share the real per-user IPC socket ($XDG_RUNTIME_DIR/proxenos-<uid>.sock) and
+# :8645, so do NOT run the dogfood daemon alongside the installed app's
+# login-item proxd: run one or the other. (cargo-nextest is unaffected — its
+# test daemons isolate XDG_RUNTIME_DIR to a tempdir and use --backend memory, so
+# they bind neither the real socket nor :8645; see the test-isolation notes in
+# tools/selfhost/README.md.)
 #
 # Usage: tools/selfhost/selfhost <command> [args]
 #   install            first-time setup: dirs, config, signed binary, LaunchAgent,
@@ -40,6 +44,10 @@
 #
 # Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
 #   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+#   Sandbox-capable build: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE point
+#   at REAL prebuilt images (unset = the fast routing-only hatch). Backends:
+#   SELFHOST_BACKENDS = newline-separated `backend register` arg-strings, one
+#   backend per line, kind-agnostic (unset = the default local oMLX).
 
 set -euo pipefail
 
@@ -56,10 +64,21 @@ LOG_DIR="$SELFHOST_HOME/logs"
 CURRENT="$BIN_DIR/current"
 LKG="$BIN_DIR/lkg"
 
+OS="$(uname -s)"
+
+# macOS launchd LaunchAgent.
 LABEL="systems.proxenos.dogfood"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 DOMAIN="gui/$(id -u)"
 SERVICE="$DOMAIN/$LABEL"
+
+# Linux systemd --user unit — a DISTINCT name from the installed app's
+# `proxd.service`, so the dogfood daemon and the app login-item never share a
+# unit (they would still share the per-user socket + :8645 — run one or the
+# other; see the header).
+UNIT="proxenos-dogfood.service"
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+UNIT_PATH="$UNIT_DIR/$UNIT"
 
 # --- Config (overridable) ---------------------------------------------------
 HTTP_LISTEN="${SELFHOST_HTTP_LISTEN:-127.0.0.1:8645}"
@@ -94,8 +113,11 @@ ok()   { printf '\033[0;32m[selfhost]\033[0m %s\n' "$*"; }
 warn() { printf '\033[0;33m[selfhost] WARNING:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[0;31m[selfhost] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 
-require_macos() {
-    [ "$(uname -s)" = "Darwin" ] || die "selfhost is macOS-only (got $(uname -s))"
+require_os() {
+    case "$OS" in
+        Darwin | Linux) : ;;
+        *) die "selfhost supports macOS and Linux (got $OS)" ;;
+    esac
 }
 
 # --- Git stamp --------------------------------------------------------------
@@ -121,22 +143,54 @@ wait_http_200() {
     return 1
 }
 
-# --- launchctl helpers ------------------------------------------------------
-agent_loaded() { launchctl print "$SERVICE" >/dev/null 2>&1; }
+# --- service helpers (launchd on macOS, systemd --user on Linux) ------------
+# Each dispatches on $OS; the macOS arms are byte-for-byte the original launchctl
+# calls. The Linux arms drive `systemctl --user` against $UNIT.
 
-bootstrap_agent() {
-    write_plist
-    launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
-    launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed"
+svc_loaded() {
+    if [ "$OS" = Darwin ]; then
+        launchctl print "$SERVICE" >/dev/null 2>&1
+    else
+        systemctl --user is-active --quiet "$UNIT"
+    fi
 }
 
-# kickstart only restarts an already-bootstrapped agent, so fall back to a full
-# bootstrap when it isn't loaded yet (e.g. the first run after install).
-restart_agent() {
-    if agent_loaded; then
-        launchctl kickstart -k "$SERVICE" || die "launchctl kickstart failed"
+# Load + start the service (idempotent), writing the definition first.
+svc_up() {
+    if [ "$OS" = Darwin ]; then
+        write_plist
+        launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
+        launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchctl bootstrap failed"
     else
-        bootstrap_agent
+        write_unit
+        systemctl --user enable --now "$UNIT" || die "systemctl --user enable --now failed"
+    fi
+}
+
+# Restart the running service. On macOS kickstart only restarts an
+# already-bootstrapped agent, so fall back to a full bootstrap when it isn't
+# loaded yet (first run after install). On Linux a unit rewrite + restart is
+# unconditional (write_unit re-runs daemon-reload).
+svc_restart() {
+    if [ "$OS" = Darwin ]; then
+        if svc_loaded; then
+            launchctl kickstart -k "$SERVICE" || die "launchctl kickstart failed"
+        else
+            svc_up
+        fi
+    else
+        write_unit
+        systemctl --user restart "$UNIT" || die "systemctl --user restart failed"
+    fi
+}
+
+# Stop + unload the service (best-effort: a not-loaded service is not a failure).
+svc_down() {
+    if [ "$OS" = Darwin ]; then
+        launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 \
+            || launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
+    else
+        systemctl --user disable --now "$UNIT" >/dev/null 2>&1 || true
     fi
 }
 
@@ -185,31 +239,102 @@ write_plist() {
 PLIST
 }
 
+# The Linux systemd --user unit. ExecStart runs the `current` symlink (stable in
+# BIN_DIR — unlike the app's $APPDIR FUSE mount, the selfhost binaries persist),
+# `--state-dir` at the selfhost state. systemd captures stdout/stderr to the
+# journal (`journalctl --user -u $UNIT`), so no StandardOutPath equivalent.
+write_unit() {
+    mkdir -p "$UNIT_DIR"
+    cat >"$UNIT_PATH" <<UNIT
+[Unit]
+Description=Proxenos self-hosted dogfood daemon (selfhost)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart="$CURRENT" --state-dir "$STATE_DIR"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload
+}
+
 # --- Build / sign / smoke ---------------------------------------------------
+
+# Validate a pinned prebuilt image before it's fed to build.rs. It must exist +
+# be non-empty, and must NOT live under target/: build.rs `copy_prebuilt` copies
+# the source onto OUT_DIR/<artifact>, so a same-tree source aliases the dest and
+# is truncated to 0 bytes (the documented footgun — stage a copy elsewhere).
+validate_pinned_image() {
+    local img="$1" resolved
+    [ -s "$img" ] || die "pinned image '$img' is missing or empty"
+    resolved="$(cd "$(dirname "$img")" 2>/dev/null && pwd)/$(basename "$img")" \
+        || die "pinned image '$img': directory does not resolve"
+    case "$resolved" in
+        "$REPO_ROOT/target/"*)
+            die "pinned image '$img' is under target/ — stage a copy OUTSIDE the tree (build.rs truncates a same-tree source to 0 bytes)" ;;
+    esac
+}
+
+# Build proxd + proxenos-test-client on the host. Sandbox capability is opt-in
+# per platform: point SELFHOST_BASE_IMAGE (Linux) / SELFHOST_MACOS_GUEST_IMAGE
+# (macOS/AVF) at a REAL prebuilt image and proxd embeds that rootfs (it can then
+# launch agents in sandboxes). Leave them unset for the fast routing-only hatch
+# (an empty placeholder → no rootfs to unpack → `sandbox create` fails) — the
+# default, exactly as macOS CI builds. Linux-first; macOS deferred (leave its
+# knob unset). NOTE: sandbox capability is provable only by a real agent launch,
+# not by the memory-backend `smoke`.
 build() {
-    info "building proxd + proxenos-test-client ($PROFILE, empty-image hatch)..."
-    local empty profile_flag=""
-    empty="$(mktemp -t selfhost-empty-img)"
+    local profile_flag="" empty base_img macos_img mode
+
+    # Validate pinned images up front (before the temp placeholder exists, so a
+    # validation abort leaks nothing).
+    [ -n "${SELFHOST_BASE_IMAGE:-}" ]        && validate_pinned_image "$SELFHOST_BASE_IMAGE"
+    [ -n "${SELFHOST_MACOS_GUEST_IMAGE:-}" ] && validate_pinned_image "$SELFHOST_MACOS_GUEST_IMAGE"
+
     [ "$PROFILE" = "release" ] && profile_flag="--release"
+
+    # The shared empty placeholder for whichever platform image isn't pinned.
+    empty="$(mktemp "${TMPDIR:-/tmp}/selfhost-empty-img.XXXXXX")"
+    base_img="${SELFHOST_BASE_IMAGE:-$empty}"
+    macos_img="${SELFHOST_MACOS_GUEST_IMAGE:-$empty}"
+
+    if [ "$base_img" != "$empty" ] || [ "$macos_img" != "$empty" ]; then
+        mode="sandbox-capable"
+    else
+        mode="routing-only, empty-image hatch"
+    fi
+    info "building proxd + proxenos-test-client ($PROFILE, $mode)..."
+    [ "$base_img"  != "$empty" ] && info "  Linux base image:  $base_img"
+    [ "$macos_img" != "$empty" ] && info "  macOS guest image: $macos_img"
+
     (
         cd "$REPO_ROOT"
-        PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$empty" \
-        PROXENOS_PREBUILT_BASE_IMAGE="$empty" \
+        PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$macos_img" \
+        PROXENOS_PREBUILT_BASE_IMAGE="$base_img" \
             cargo build $profile_flag -p proxenos-daemon -p proxenos-test-client
     ) || { rm -f "$empty"; die "cargo build failed"; }
     rm -f "$empty"
     [ -x "$BUILT" ] || die "expected binary not found at $BUILT"
 }
 
-# One immutable signed artifact per build, named by sha and kept outside target/
-# so cargo and the test harness never churn it. Echoes the stamped path.
-stamp_and_sign() {
+# One immutable artifact per build, named by sha and kept outside target/ so
+# cargo and the test harness never churn it. On macOS it is codesigned with a
+# STABLE identity (so the keychain recognizes proxd across updates); Linux has no
+# such per-binary signing step (the Secret Service keys by service name, not
+# binary identity). Echoes the stamped path.
+stamp() {
     local stamp stamped
     stamp="$(git_stamp)"
     stamped="$BIN_DIR/proxd-$stamp"
     cp "$BUILT" "$stamped"
-    "$REPO_ROOT/scripts/codesign-proxd-macos.sh" "$stamped" >/dev/null \
-        || die "codesign failed for $stamped"
+    if [ "$OS" = Darwin ]; then
+        "$REPO_ROOT/scripts/codesign-proxd-macos.sh" "$stamped" >/dev/null \
+            || die "codesign failed for $stamped"
+    fi
     printf '%s' "$stamped"
 }
 
@@ -220,7 +345,13 @@ smoke() {
     local bin="$1" tmp pid rc=1
     tmp="$(mktemp -d)"
     info "smoke-testing $(basename "$bin") on 127.0.0.1:$SMOKE_PORT (isolated)..."
-    "$bin" --backend memory --state-dir "$tmp" \
+    # Isolate the IPC socket too, not just the state dir: proxd's socket path is
+    # $XDG_RUNTIME_DIR/proxenos-<uid>.sock (then $TMPDIR), and Listener::bind
+    # removes-and-rebinds on AddrInUse — so without pinning these to the throwaway
+    # dir the smoke daemon would HIJACK the running daemon's socket. (Mirrors how
+    # cargo-nextest isolates its test daemons.) The smoke also uses --backend
+    # memory + a throwaway HTTP port, so it touches no keychain and no :8645.
+    XDG_RUNTIME_DIR="$tmp" TMPDIR="$tmp" "$bin" --backend memory --state-dir "$tmp" \
         --http-listen "127.0.0.1:$SMOKE_PORT" --log-level warn \
         >"$tmp/smoke.log" 2>&1 &
     pid=$!
@@ -236,8 +367,47 @@ smoke() {
 }
 
 # --- Backend registration (idempotent) --------------------------------------
+
+# Register ONE backend from a verbatim `backend register` argument string.
+# selfhost is deliberately KIND-AGNOSTIC — it never parses --kind — so new
+# engine kinds (lemonade, vllm, ...) work with no change here the moment their
+# daemon adapters land. Idempotency keys on the --endpoint URL, which is unique
+# per backend and is printed by `backend list`.
+register_one_backend() {
+    local args="$1" endpoint=""
+    # Accept BOTH `--endpoint URL` and `--endpoint=URL` (clap takes either), so the
+    # idempotency key is found in both forms — otherwise the `=` form re-registers
+    # every run (PR #41 review).
+    if [[ "$args" =~ --endpoint[[:space:]=]+([^[:space:]]+) ]]; then
+        endpoint="${BASH_REMATCH[1]}"
+    fi
+    if [ -n "$endpoint" ] \
+        && "$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null | grep -qF "$endpoint"; then
+        info "backend at $endpoint already registered"
+        return 0
+    fi
+    info "registering backend (${endpoint:-?})..."
+    # shellcheck disable=SC2086  # intentional word-split of operator register flags
+    "$TEST_CLIENT" --state-dir "$STATE_DIR" backend register $args \
+        || warn "backend register failed for: $args — register it by hand (see tools/offload/README.md)"
+}
+
+# On install, register the daemon's backend(s). With SELFHOST_BACKENDS set, each
+# non-empty line is a full `backend register` argument string (one backend per
+# line) — fully flexible + kind-agnostic. Unset → the default keyless local oMLX
+# at $OMLX_ENDPOINT that powers the offload tooling (the pre-0.10.6 behavior).
 register_backend() {
     [ -x "$TEST_CLIENT" ] || { warn "test-client not built; skipping backend registration"; return 0; }
+    if [ -n "${SELFHOST_BACKENDS:-}" ]; then
+        local line
+        while IFS= read -r line; do
+            [ -z "${line//[[:space:]]/}" ] && continue   # skip blank lines
+            register_one_backend "$line"
+        done <<EOF_BACKENDS
+$SELFHOST_BACKENDS
+EOF_BACKENDS
+        return 0
+    fi
     if "$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null | grep -qi "mlx"; then
         info "oMLX backend already registered"
         return 0
@@ -247,6 +417,19 @@ register_backend() {
         --kind mlx --paging-policy demand-paged --endpoint "$OMLX_ENDPOINT" \
         --concurrency-budget 4 --concurrency-profile concurrent-ok \
         || warn "backend register failed — register it by hand (see tools/offload/README.md)"
+}
+
+# Warn (non-fatal) if the auto-seeded `claude-code` recipe is absent. The daemon
+# seeds it on first start; a sandbox-capable daemon needs it for the brokered
+# Claude Code launch. selfhost does NOT register recipes or enroll credentials —
+# the interactive-broker variant + its sk-ant-api key stay manual runtime steps.
+assert_seeded_recipe() {
+    [ -x "$TEST_CLIENT" ] || return 0
+    if "$TEST_CLIENT" --state-dir "$STATE_DIR" recipe list 2>/dev/null | grep -q '"claude-code"'; then
+        info "seeded claude-code recipe present"
+    else
+        warn "seeded claude-code recipe not found — the daemon seeds it on first start; check 'recipe list'"
+    fi
 }
 
 # --- Control-plane app (Tauri) ----------------------------------------------
@@ -325,29 +508,30 @@ prune() {
 
 # --- Commands ---------------------------------------------------------------
 cmd_install() {
-    require_macos
+    require_os
     info "installing self-hosted Proxenos daemon under $SELFHOST_HOME"
     ensure_dirs
     ensure_config
     build
     local stamped
-    stamped="$(stamp_and_sign)"
+    stamped="$(stamp)"
     smoke "$stamped" || die "install aborted: fresh build failed smoke test"
     ln -sfn "$stamped" "$CURRENT"
     ln -sfn "$stamped" "$LKG"
     info "current = lkg = $(link_sha "$CURRENT")"
-    bootstrap_agent
-    info "waiting for daemon on $HTTP_LISTEN (if macOS shows a keychain prompt, click 'Always Allow') ..."
+    svc_up
+    info "waiting for daemon on $HTTP_LISTEN (macOS may prompt for keychain access — click 'Always Allow') ..."
     wait_http_200 "http://$HTTP_LISTEN/healthz" 30 \
-        || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log (a pending keychain prompt can block boot — approve it, then re-run 'selfhost install')"
+        || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log ($([ "$OS" = Darwin ] && echo 'a pending keychain prompt can block boot — approve it' || echo "inspect 'journalctl --user -u $UNIT'"), then re-run 'selfhost install')"
     register_backend
+    assert_seeded_recipe
     ok "installed and running."
     echo
     cmd_status
 }
 
 cmd_update() {
-    require_macos
+    require_os
     # Fresh machine: first `update` == install.
     if [ ! -e "$CURRENT" ]; then cmd_install; return; fi
     ensure_dirs
@@ -355,17 +539,21 @@ cmd_update() {
     local old new prev stamped
     old="$(link_sha "$CURRENT")"
     build
-    stamped="$(stamp_and_sign)"
+    stamped="$(stamp)"
     smoke "$stamped" || die "update aborted: new build failed smoke test (current daemon untouched)"
     prev="$(readlink "$CURRENT" 2>/dev/null || true)"
     new="$(basename "$stamped" | sed 's/^proxd-//')"
     ln -sfn "$stamped" "$CURRENT"
     info "swapped current -> $new; restarting daemon..."
-    restart_agent
+    svc_restart
     if ! wait_http_200 "http://$HTTP_LISTEN/healthz" 15; then
         warn "new build failed health check; auto-rolling back to $(basename "${prev:-?}" | sed 's/^proxd-//')"
-        tail -n 20 "$LOG_DIR/proxd.err.log" 2>/dev/null | sed 's/^/    /' >&2 || true
-        if [ -n "$prev" ]; then ln -sfn "$prev" "$CURRENT"; restart_agent; fi
+        if [ "$OS" = Darwin ]; then
+            tail -n 20 "$LOG_DIR/proxd.err.log" 2>/dev/null | sed 's/^/    /' >&2 || true
+        else
+            journalctl --user -u "$UNIT" -n 20 --no-pager 2>/dev/null | sed 's/^/    /' >&2 || true
+        fi
+        if [ -n "$prev" ]; then ln -sfn "$prev" "$CURRENT"; svc_restart; fi
         die "update failed and was rolled back."
     fi
     prune
@@ -378,18 +566,19 @@ cmd_update() {
     fi
     [ "$(link_sha "$CURRENT")" != "$(link_sha "$LKG")" ] \
         && warn "running an UNPROMOTED build ($new); 'selfhost promote' once you trust it, or 'selfhost rollback'."
+    assert_seeded_recipe
     echo
     cmd_status
 }
 
 cmd_rollback() {
-    require_macos
+    require_os
     [ -e "$LKG" ] || die "no last-known-good set (nothing to roll back to)"
     local target
     target="$(readlink "$LKG")"
     ln -sfn "$target" "$CURRENT"
     info "rolling current back to lkg ($(link_sha "$LKG")); restarting..."
-    restart_agent
+    svc_restart
     wait_http_200 "http://$HTTP_LISTEN/healthz" 15 || warn "daemon not healthy after rollback; check logs"
     ok "rolled back to $(link_sha "$CURRENT")"
     echo
@@ -405,7 +594,12 @@ cmd_promote() {
 }
 
 cmd_app() {
-    require_macos
+    # The `app` command builds a macOS .app bundle; on Linux the control-plane
+    # app builds via the proxenos-build distrobox (webkit2gtk toolchain) — see
+    # docs/architecture/linux-packaging.md. Point Settings -> State directory at
+    # $STATE_DIR so a hand-launched app connects to THIS daemon.
+    [ "$OS" = Darwin ] \
+        || die "'app' is macOS-only; on Linux build/run the app via the proxenos-build distrobox and set Settings -> State directory to $STATE_DIR"
     [ -e "$CURRENT" ] || die "daemon not installed; run: selfhost install"
     launch_app
     info "the app auto-connects to this daemon via PROXENOS_STATE_DIR=$STATE_DIR."
@@ -425,7 +619,11 @@ cmd_status() {
     local cur lkg dcode dstate ocode astate
     cur="$(link_sha "$CURRENT")"
     lkg="$(link_sha "$LKG")"
-    if agent_loaded; then dstate="loaded"; else dstate="not loaded"; fi
+    if [ "$OS" = Darwin ]; then
+        if svc_loaded; then dstate="loaded"; else dstate="not loaded"; fi
+    else
+        if svc_loaded; then dstate="active"; else dstate="inactive"; fi
+    fi
     dcode="$(http_code "http://$HTTP_LISTEN/healthz")"
     ocode="$(http_code "$OMLX_BASE/v1/models")"
     if app_running; then
@@ -437,7 +635,11 @@ cmd_status() {
     echo   "Proxenos self-hosted daemon ($SELFHOST_HOME)"
     printf '  current build : %s\n' "$cur"
     printf '  lkg build     : %s\n' "$lkg"
-    printf '  LaunchAgent   : %s (%s)\n' "$dstate" "$LABEL"
+    if [ "$OS" = Darwin ]; then
+        printf '  LaunchAgent   : %s (%s)\n' "$dstate" "$LABEL"
+    else
+        printf '  systemd unit  : %s (%s)\n' "$dstate" "$UNIT"
+    fi
     printf '  endpoint      : http://%s  ->  %s\n' "$HTTP_LISTEN" \
         "$([ "$dcode" = 200 ] && echo 'up (200)' || echo "DOWN ($dcode)")"
     printf '  oMLX backend  : %s  ->  %s\n' "$OMLX_BASE" \
@@ -456,35 +658,47 @@ cmd_status() {
 }
 
 cmd_start() {
-    require_macos
+    require_os
     [ -e "$CURRENT" ] || die "not installed yet; run: selfhost install"
-    if agent_loaded; then info "already running"; else bootstrap_agent; ok "started"; fi
+    if svc_loaded; then info "already running"; else svc_up; ok "started"; fi
 }
 
 cmd_stop() {
-    require_macos
-    launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 \
-        || launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
+    require_os
+    svc_down
     ok "stopped"
 }
 
 cmd_logs() {
-    local log="$LOG_DIR/proxd.err.log"
-    [ -f "$log" ] || die "no log yet at $log"
     if [ "${1:-}" = "-f" ] || [ "${1:-}" = "--follow" ]; then
-        tail -f "$log"
-    else
+        if [ "$OS" = Darwin ]; then
+            local log="$LOG_DIR/proxd.err.log"
+            [ -f "$log" ] || die "no log yet at $log"
+            tail -f "$log"
+        else
+            journalctl --user -u "$UNIT" -n 50 -f --no-pager
+        fi
+    elif [ "$OS" = Darwin ]; then
+        local log="$LOG_DIR/proxd.err.log"
+        [ -f "$log" ] || die "no log yet at $log"
         tail -n 50 "$log"
+    else
+        journalctl --user -u "$UNIT" -n 50 --no-pager
     fi
 }
 
 cmd_uninstall() {
-    require_macos
+    require_os
     app_stop_quiet
-    launchctl bootout "$DOMAIN" "$PLIST" >/dev/null 2>&1 || true
-    launchctl bootout "$SERVICE" >/dev/null 2>&1 || true
-    rm -f "$PLIST"
-    ok "removed LaunchAgent ($LABEL)"
+    svc_down
+    if [ "$OS" = Darwin ]; then
+        rm -f "$PLIST"
+        ok "removed LaunchAgent ($LABEL)"
+    else
+        rm -f "$UNIT_PATH"
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        ok "removed systemd unit ($UNIT)"
+    fi
     if [ "${1:-}" = "--purge" ]; then
         rm -rf "$SELFHOST_HOME"
         ok "purged $SELFHOST_HOME"
@@ -514,6 +728,9 @@ Usage: tools/selfhost/selfhost <command> [args]
 
 Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+  Sandbox-capable: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE = real prebuilt
+  images (unset = routing-only). SELFHOST_BACKENDS = newline-separated
+  `backend register` arg-strings, one backend per line (unset = local oMLX).
 USAGE
 }
 

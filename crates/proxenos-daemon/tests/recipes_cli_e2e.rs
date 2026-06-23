@@ -67,7 +67,7 @@ async fn recipe_management_through_cli() -> Result<()> {
     let d = LiveDaemon::spawn().await?;
     let state_dir = d.state_dir.path().to_path_buf();
 
-    // --- the daemon seeded the Claude Code default; the CLI lists it.
+    // --- the daemon seeded the brokered claude-code default; the CLI lists it.
     let seeded = cli_ok(&run_cli(
         &state_dir,
         &["recipe", "list", "--include-disabled"],
@@ -76,13 +76,15 @@ async fn recipe_management_through_cli() -> Result<()> {
         .as_array()
         .expect("recipe list is a JSON array")
         .iter()
-        .find(|r| r["name"] == "claude-code-local")
-        .expect("the daemon should seed the claude-code-local default recipe");
+        .find(|r| r["name"] == "claude-code")
+        .expect("the daemon should seed the brokered claude-code default recipe");
     assert_eq!(claude["enabled"], Value::Bool(true));
     assert_eq!(claude["lifetime"], "session");
-    // The endpoint defaults are surfaced (operator-tunable).
+    // The endpoint defaults are surfaced (operator-tunable): the brokered seed
+    // targets the daemon endpoint with the `proxenos/default` alias model.
+    assert_eq!(claude["endpoint"]["base_url"], "proxenos://broker");
     assert_eq!(claude["endpoint"]["api_flavor"], "anthropic");
-    assert_eq!(claude["endpoint"]["model_override"], Value::Null);
+    assert_eq!(claude["endpoint"]["model_override"], "proxenos/default");
 
     // --- register the built-in default under a fresh name; the daemon assigns
     //     a server-side id and the output is the realized descriptor.
