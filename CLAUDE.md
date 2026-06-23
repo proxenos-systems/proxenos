@@ -140,14 +140,18 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.10.6** (a post-close
-patch batch making the `tools/selfhost` dogfood daemon **sandbox-capable** on
-Linux: an opt-in `SELFHOST_BASE_IMAGE` real-image build so the persistent dogfood
-daemon can launch agents in sandboxes — not just route inference — plus a flexible
-kind-agnostic `SELFHOST_BACKENDS` registration list and the finished test-client
-`recipe launch` flag rename `--project/--work` → `--workspace/--harness`; no
-daemon/transport/routing/credential/endpoint change, no new audit kinds). It sits
-on `0.10.5` (a post-close **Linux-app-polish patch batch** on top of the phase-10
+Registered audit kinds total **43**; workspace version **0.10.7** (a post-close
+**PR #41 review-remediation patch batch**: LM Studio load-on-demand hardening
+(a longer load-timeout client, the dispatch gate widened to `Evictable`, per-model
+load coalescing + a confirmed-load memo), an upgrade-only guard on the Linux
+daemon-refresh offer (was a string `!=` that could silently downgrade), the
+interactive-broker air-gap warning at `recipe register`, a release Critic-pane-off
+pin, CI `cargo nextest` on the app jobs, and a selfhost `--endpoint=` idempotency
+fix; no new audit kinds, no proto/wire change). It sits on `0.10.6` (a post-close
+patch batch making the `tools/selfhost` dogfood daemon **sandbox-capable** on Linux
+via an opt-in `SELFHOST_BASE_IMAGE` real-image build + a kind-agnostic
+`SELFHOST_BACKENDS` list + the `recipe launch` `--project/--work` →
+`--workspace/--harness` rename), and on `0.10.5` (a post-close **Linux-app-polish patch batch** on top of the phase-10
 close at `0.10.4`): the interactive-broker recipe variant + runbook (`future/0030`
 — interactive `claude` from the terminal pane brokers to a local pool), generic
 on-demand load management, the native KDE/GNOME XDG portal file picker
@@ -261,7 +265,11 @@ qualify the track:
   `SELFHOST_BASE_IMAGE` real-image build + the kind-agnostic `SELFHOST_BACKENDS`
   list, and the finished test-client `recipe launch` `--project/--work` →
   `--workspace/--harness` rename; a plain patch, the phase stays closed at
-  `0.10.4`), and so on.
+  `0.10.4`) → `0.10.7` (a **post-close PR #41 review-remediation patch batch** —
+  LM Studio load-on-demand hardening, the upgrade-only daemon-refresh guard, the
+  interactive-broker air-gap warning, the release Critic-off pin, CI nextest on
+  the app jobs, and the selfhost `--endpoint=` idempotency fix; a plain patch, the
+  phase stays closed at `0.10.4`), and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
@@ -412,6 +420,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `sk-ant-oat*` (leading-whitespace-trimmed prefix) naming the runbook; `sk-ant-api*`
   keys MUST pass. Subscription auth is the `claude-code-subscription` config-dir MOUNT
   pattern, **interactive-only / never strategos-driven** (v1.0/5.5, normative).
+- The interactive-broker recipe is the ONE scoped exception to "a brokered recipe takes
+  no credential" (v1.0/0.10.5, `claude_code_interactive_broker_variant` / `recipe register
+  --interactive`, `future/0030`): a real `sk-ant-api` handle is attached for interactive
+  `claude`'s hardcoded preflight/auth gate, NOT the inference hop (which still strips
+  client auth at ingress); `claude_code_variant` still refuses a credential on a normal
+  brokered recipe. Full text in invariants.md.
 - Credential bytes never reach the OCI spec env / kernel cmdline: `split_env` routes
   `EnvValue::Credential` entries to `pending_credentials`, resolved post-handshake
   via the `CredentialEnv` control frame and zeroized (`split_env` unit tests
