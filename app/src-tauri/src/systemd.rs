@@ -356,9 +356,34 @@ pub fn launch_agent_set(enabled: bool) -> Result<LaunchAgentStatus, AppError> {
     launch_agent_status()
 }
 
+/// Parse a `MAJOR.MINOR.PATCH` version (the workspace's `proxd --version` form)
+/// into a comparable tuple. `None` on anything that doesn't parse — the caller
+/// treats an unparseable version as "don't offer a refresh" (conservative).
+fn parse_version(v: &str) -> Option<(u64, u64, u64)> {
+    let mut it = v.trim().split('.');
+    let major = it.next()?.parse().ok()?;
+    let minor = it.next()?.parse().ok()?;
+    let patch = it.next()?.parse().ok()?;
+    Some((major, minor, patch))
+}
+
+/// Is `candidate` strictly newer than `baseline`? Gates the refresh offer to
+/// UPGRADES only. An unparseable version on either side → false (never offer).
+fn version_is_newer(candidate: &str, baseline: &str) -> bool {
+    match (parse_version(candidate), parse_version(baseline)) {
+        (Some(c), Some(b)) => c > b,
+        _ => false,
+    }
+}
+
 /// Decision-4: compare the running daemon's version (passed from the connected
-/// session) to the version the app would (re)deploy, and report whether a
-/// refresh is offered. Never offered for an externally-managed `proxd`.
+/// session) to the version the app would (re)deploy, and report whether a refresh
+/// is offered. Offered ONLY when the app's bundled `proxd` is STRICTLY NEWER than
+/// the running one — never for an externally-managed `proxd`, and never as a
+/// DOWNGRADE (PR #41 review: the old plain `!=` would offer to revert a *newer*
+/// running daemon — e.g. an external/dogfood proxd ahead of the app's bundle — to
+/// the older bundled copy, dropping live sessions, and the banner's "older than"
+/// copy was backwards in that case).
 #[tauri::command]
 pub fn proxd_refresh_status(
     running_version: Option<String>,
@@ -368,9 +393,10 @@ pub fn proxd_refresh_status(
         None => (None, false),
     };
     let refresh_available = !external
-        && running_version.is_some()
-        && resolved_version.is_some()
-        && running_version != resolved_version;
+        && match (running_version.as_deref(), resolved_version.as_deref()) {
+            (Some(running), Some(resolved)) => version_is_newer(resolved, running),
+            _ => false,
+        };
     Ok(ProxdRefreshState {
         running_version,
         resolved_version,
@@ -494,5 +520,30 @@ mod tests {
         std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
         std::fs::set_permissions(&stub, perms).unwrap();
         assert_eq!(proxd_version(&stub).as_deref(), Some("1.2.3"));
+    }
+
+    #[test]
+    fn refresh_offer_is_upgrade_only() {
+        // PR #41 review: the refresh offer must fire ONLY when the bundled proxd
+        // is strictly newer than the running one — never a downgrade, never on a
+        // mere string difference.
+        assert!(
+            version_is_newer("0.10.7", "0.10.6"),
+            "a newer bundled proxd → offer"
+        );
+        assert!(
+            !version_is_newer("0.10.5", "0.10.6"),
+            "an OLDER bundled proxd must NOT offer (the downgrade bug)"
+        );
+        assert!(
+            !version_is_newer("0.10.6", "0.10.6"),
+            "an equal version must NOT offer"
+        );
+        assert!(version_is_newer("0.11.0", "0.10.9"), "minor bump → offer");
+        assert!(version_is_newer("1.0.0", "0.99.99"), "major bump → offer");
+        assert!(
+            !version_is_newer("bogus", "0.10.6") && !version_is_newer("0.10.7", ""),
+            "an unparseable version on either side must NOT offer"
+        );
     }
 }
