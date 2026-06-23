@@ -199,7 +199,9 @@ jobs:
       - name: clippy (proxenos-app, desktop)
         run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
       - name: test (proxenos-app, desktop)
-        run: cargo test -p proxenos-app --features desktop
+        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
+        # doctests, so nextest drops no coverage. nextest is installed above.
+        run: cargo nextest run -p proxenos-app --features desktop
       - name: doc (proxenos-app, desktop)
         env:
           RUSTDOCFLAGS: -D warnings
@@ -290,8 +292,14 @@ jobs:
           echo "PROXENOS_PREBUILT_BASE_IMAGE=$img" >> "$GITHUB_ENV"
       - name: clippy (proxenos-app, desktop)
         run: cargo clippy -p proxenos-app --features desktop --all-targets -- -D warnings
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
       - name: test (proxenos-app, desktop)
-        run: cargo test -p proxenos-app --features desktop
+        # cargo-nextest is the gate's test runner (CLAUDE.md); proxenos-app has no
+        # doctests, so nextest drops no coverage.
+        run: cargo nextest run -p proxenos-app --features desktop
       - name: doc (proxenos-app, desktop)
         env:
           RUSTDOCFLAGS: -D warnings

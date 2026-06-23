@@ -194,6 +194,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # Ship WITHOUT the dev-only Critic pane: the build script defaults
+          # VITE_PROXENOS_CRITIC to 1 (dogfooding), so a real release must pin it
+          # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
+          VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@v4

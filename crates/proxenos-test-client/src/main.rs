@@ -2157,6 +2157,19 @@ async fn recipe_register(
         let credential_id = credential_id.ok_or_else(|| {
             anyhow!("--interactive requires --credential (an enrolled sk-ant-api key id)")
         })?;
+        // Surface the air-gap caveat at the point the variant is chosen (PR #41
+        // review): unlike the keyless `claude -p` flagship, the interactive-broker
+        // pane is NOT sealed — it opens egress to api.anthropic.com +
+        // platform.claude.com and injects a real ANTHROPIC_API_KEY for
+        // interactive claude's hardcoded startup preflight/auth gate. Only the
+        // MAIN inference brokers to a local pool. (future/0030)
+        eprintln!(
+            "warning: the interactive-broker recipe is NOT air-gapped — it opens egress to \
+             api.anthropic.com + platform.claude.com and uses a real ANTHROPIC_API_KEY for \
+             interactive claude's startup preflight/auth. Only the main inference brokers to a \
+             local pool; the terminal pane is not sealed. Use the keyless `claude -p` recipe for \
+             a fully-sealed flagship."
+        );
         proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
             .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?
     } else {

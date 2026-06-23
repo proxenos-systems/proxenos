@@ -375,7 +375,10 @@ smoke() {
 # per backend and is printed by `backend list`.
 register_one_backend() {
     local args="$1" endpoint=""
-    if [[ "$args" =~ --endpoint[[:space:]]+([^[:space:]]+) ]]; then
+    # Accept BOTH `--endpoint URL` and `--endpoint=URL` (clap takes either), so the
+    # idempotency key is found in both forms — otherwise the `=` form re-registers
+    # every run (PR #41 review).
+    if [[ "$args" =~ --endpoint[[:space:]=]+([^[:space:]]+) ]]; then
         endpoint="${BASH_REMATCH[1]}"
     fi
     if [ -n "$endpoint" ] \
