@@ -118,6 +118,12 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Parity with the AppImage job + fail-safe: pin the dev-only Critic
+          # pane off so an ambient VITE_PROXENOS_CRITIC=1 (e.g. a dogfood shell)
+          # can't leak it into a signed, notarized DMG. (The macOS build script,
+          # unlike the Linux one, doesn't default it on — this keeps the two
+          # release paths symmetric.)
+          VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-dmg-macos.sh
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@v4
