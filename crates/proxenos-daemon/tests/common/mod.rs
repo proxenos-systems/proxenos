@@ -1267,19 +1267,32 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     eprintln!("{test_name}: in-guest node {node_version}");
 
     // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
-    let seed = proxenos_recipes::claude_code_broker_recipe();
-    let npm_prefix = seed
+    // Assert against the SAME recipe the test launches: the DIRECT (non-broker)
+    // variant from `no_internet_launch_recipe_proto`, whose literal endpoint is
+    // injected verbatim — there is no `proxenos://broker` sentinel to translate.
+    // (Reading expectations from the broker seed was a latent bug after the
+    // 0.10.5 claude-code-local drop: it expected the rewritten in-guest pump
+    // address, never the direct endpoint the launch actually injects. Keep this
+    // base_url in sync with `no_internet_launch_recipe_proto`.)
+    let expected_recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-live",
+        Some("http://127.0.0.1:8000"),
+        None,
+        None,
+    )
+    .expect("the no-internet launch recipe must build");
+    let npm_prefix = expected_recipe
         .extra_env
         .iter()
         .find(|e| e.name == "npm_config_prefix")
         .map(|e| e.value.clone())
-        .expect("the seeded recipe declares npm_config_prefix");
+        .expect("the launch recipe declares npm_config_prefix");
     let script = format!(
         "cat /workspace/marker.txt && \
          echo rw-probe > /harness/probe.txt && \
          test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
          test \"$npm_config_prefix\" = \"{npm_prefix}\"",
-        base = seed.endpoint_config.base_url,
+        base = expected_recipe.endpoint_config.base_url,
     );
     let report = sandbox_exec_when_ready(
         &mut d,
