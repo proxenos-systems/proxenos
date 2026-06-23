@@ -39,6 +39,11 @@ edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
 repository = "https://github.com/proxenos-systems/proxenos"
+# Guardrail: no workspace crate is published to crates.io (the core ships as
+# the app bundle / AppImage; the commercial service is a separate repo). Each
+# member opts in with `publish.workspace = true`; this hardens the 1.0.0 cut
+# against an accidental `cargo publish`.
+publish = false
 
 [workspace.dependencies]
 anyhow = "1"
