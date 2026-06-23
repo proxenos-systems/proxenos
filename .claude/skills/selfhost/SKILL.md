@@ -54,10 +54,14 @@ On Linux the service is a systemd `--user` unit, so `logs` tails the journal
   units are distinct names but still share the socket + port. Run one or the
   other. (cargo-nextest is unaffected — it isolates `XDG_RUNTIME_DIR` + uses the
   memory backend; see the test-isolation table in `tools/selfhost/README.md`.)
-- `update` builds with the empty-guest-image hatch (routing-only; no sandboxes),
-  so it's just a Rust compile — but it still recompiles the workspace; expect a
-  build. It does **not** touch `target/`-based dev work beyond a normal `cargo
-  build` (the running daemon is a separate signed copy).
+- `update`/`install` build with the empty-guest-image hatch by DEFAULT (routing-only;
+  no sandboxes), so it's just a Rust compile — but still recompiles the workspace;
+  expect a build. Set **`SELFHOST_BASE_IMAGE`** (a real base image, staged OUTSIDE
+  `target/`) to build a **sandbox-capable** daemon that can launch agents;
+  **`SELFHOST_BACKENDS`** (newline-separated `backend register` arg-strings, one per
+  line, kind-agnostic) registers backends beyond the default local oMLX. It does
+  **not** touch `target/`-based dev work beyond a normal `cargo build` (the running
+  daemon is a separate signed copy).
 - After `update`, `status` will warn `current != lkg` until you `promote`. That's
   expected, not an error.
 - If `status` shows `:8645` down right after `update`, the auto-rollback already

@@ -159,6 +159,20 @@ no keychain), and the dogfood `smoke` does the same so it can never hijack the
 running daemon's socket (`Listener::bind` removes-and-rebinds on `AddrInUse`).
 Full enumeration: `tools/selfhost/README.md` → "Test isolation".
 
+**Sandbox-capable mode (0.10.6).** By default the dogfood `build()` uses the
+empty-guest-image hatch (routing-only — the offload tools need only inference),
+exactly as the CI `linux-app-build` job does. Setting `SELFHOST_BASE_IMAGE` to a
+real base image (staged outside `target/` — build.rs's `copy_prebuilt` truncates a
+same-tree source to 0 bytes) instead builds a **sandbox-capable** `proxd` that
+launches agents in rootless youki sandboxes — the same youki path the daemon CI
+exercises — so the app/daemon can be dogfooded "for real" against this persistent
+daemon, with selfhost's current/LKG/promote/rollback loop. The macOS analog is
+`SELFHOST_MACOS_GUEST_IMAGE` (left unset = macOS stays routing-only — Linux-first).
+Backends come from `SELFHOST_BACKENDS` (a kind-agnostic list of `backend register`
+arg-strings, forward-compatible with the Lemonade/vLLM adapters). No daemon change:
+this is a build-time image swap + registration wiring in the dev tool; the
+distinct-unit / shared-socket caveat above is unchanged.
+
 ## Rendering on a modern host: the EGL repack (v1.0/10.4)
 
 The bundle `tauri build` produces is **not directly shippable**. tauri/linuxdeploy

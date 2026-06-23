@@ -44,6 +44,10 @@
 #
 # Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
 #   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+#   Sandbox-capable build: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE point
+#   at REAL prebuilt images (unset = the fast routing-only hatch). Backends:
+#   SELFHOST_BACKENDS = newline-separated `backend register` arg-strings, one
+#   backend per line, kind-agnostic (unset = the default local oMLX).
 
 set -euo pipefail
 
@@ -259,15 +263,58 @@ UNIT
 }
 
 # --- Build / sign / smoke ---------------------------------------------------
+
+# Validate a pinned prebuilt image before it's fed to build.rs. It must exist +
+# be non-empty, and must NOT live under target/: build.rs `copy_prebuilt` copies
+# the source onto OUT_DIR/<artifact>, so a same-tree source aliases the dest and
+# is truncated to 0 bytes (the documented footgun — stage a copy elsewhere).
+validate_pinned_image() {
+    local img="$1" resolved
+    [ -s "$img" ] || die "pinned image '$img' is missing or empty"
+    resolved="$(cd "$(dirname "$img")" 2>/dev/null && pwd)/$(basename "$img")" \
+        || die "pinned image '$img': directory does not resolve"
+    case "$resolved" in
+        "$REPO_ROOT/target/"*)
+            die "pinned image '$img' is under target/ — stage a copy OUTSIDE the tree (build.rs truncates a same-tree source to 0 bytes)" ;;
+    esac
+}
+
+# Build proxd + proxenos-test-client on the host. Sandbox capability is opt-in
+# per platform: point SELFHOST_BASE_IMAGE (Linux) / SELFHOST_MACOS_GUEST_IMAGE
+# (macOS/AVF) at a REAL prebuilt image and proxd embeds that rootfs (it can then
+# launch agents in sandboxes). Leave them unset for the fast routing-only hatch
+# (an empty placeholder → no rootfs to unpack → `sandbox create` fails) — the
+# default, exactly as macOS CI builds. Linux-first; macOS deferred (leave its
+# knob unset). NOTE: sandbox capability is provable only by a real agent launch,
+# not by the memory-backend `smoke`.
 build() {
-    info "building proxd + proxenos-test-client ($PROFILE, empty-image hatch)..."
-    local empty profile_flag=""
-    empty="$(mktemp -t selfhost-empty-img)"
+    local profile_flag="" empty base_img macos_img mode
+
+    # Validate pinned images up front (before the temp placeholder exists, so a
+    # validation abort leaks nothing).
+    [ -n "${SELFHOST_BASE_IMAGE:-}" ]        && validate_pinned_image "$SELFHOST_BASE_IMAGE"
+    [ -n "${SELFHOST_MACOS_GUEST_IMAGE:-}" ] && validate_pinned_image "$SELFHOST_MACOS_GUEST_IMAGE"
+
     [ "$PROFILE" = "release" ] && profile_flag="--release"
+
+    # The shared empty placeholder for whichever platform image isn't pinned.
+    empty="$(mktemp -t selfhost-empty-img)"
+    base_img="${SELFHOST_BASE_IMAGE:-$empty}"
+    macos_img="${SELFHOST_MACOS_GUEST_IMAGE:-$empty}"
+
+    if [ "$base_img" != "$empty" ] || [ "$macos_img" != "$empty" ]; then
+        mode="sandbox-capable"
+    else
+        mode="routing-only, empty-image hatch"
+    fi
+    info "building proxd + proxenos-test-client ($PROFILE, $mode)..."
+    [ "$base_img"  != "$empty" ] && info "  Linux base image:  $base_img"
+    [ "$macos_img" != "$empty" ] && info "  macOS guest image: $macos_img"
+
     (
         cd "$REPO_ROOT"
-        PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$empty" \
-        PROXENOS_PREBUILT_BASE_IMAGE="$empty" \
+        PROXENOS_PREBUILT_MACOS_GUEST_IMAGE="$macos_img" \
+        PROXENOS_PREBUILT_BASE_IMAGE="$base_img" \
             cargo build $profile_flag -p proxenos-daemon -p proxenos-test-client
     ) || { rm -f "$empty"; die "cargo build failed"; }
     rm -f "$empty"
@@ -320,8 +367,44 @@ smoke() {
 }
 
 # --- Backend registration (idempotent) --------------------------------------
+
+# Register ONE backend from a verbatim `backend register` argument string.
+# selfhost is deliberately KIND-AGNOSTIC — it never parses --kind — so new
+# engine kinds (lemonade, vllm, ...) work with no change here the moment their
+# daemon adapters land. Idempotency keys on the --endpoint URL, which is unique
+# per backend and is printed by `backend list`.
+register_one_backend() {
+    local args="$1" endpoint=""
+    if [[ "$args" =~ --endpoint[[:space:]]+([^[:space:]]+) ]]; then
+        endpoint="${BASH_REMATCH[1]}"
+    fi
+    if [ -n "$endpoint" ] \
+        && "$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null | grep -qF "$endpoint"; then
+        info "backend at $endpoint already registered"
+        return 0
+    fi
+    info "registering backend (${endpoint:-?})..."
+    # shellcheck disable=SC2086  # intentional word-split of operator register flags
+    "$TEST_CLIENT" --state-dir "$STATE_DIR" backend register $args \
+        || warn "backend register failed for: $args — register it by hand (see tools/offload/README.md)"
+}
+
+# On install, register the daemon's backend(s). With SELFHOST_BACKENDS set, each
+# non-empty line is a full `backend register` argument string (one backend per
+# line) — fully flexible + kind-agnostic. Unset → the default keyless local oMLX
+# at $OMLX_ENDPOINT that powers the offload tooling (the pre-0.10.6 behavior).
 register_backend() {
     [ -x "$TEST_CLIENT" ] || { warn "test-client not built; skipping backend registration"; return 0; }
+    if [ -n "${SELFHOST_BACKENDS:-}" ]; then
+        local line
+        while IFS= read -r line; do
+            [ -z "${line//[[:space:]]/}" ] && continue   # skip blank lines
+            register_one_backend "$line"
+        done <<EOF_BACKENDS
+$SELFHOST_BACKENDS
+EOF_BACKENDS
+        return 0
+    fi
     if "$TEST_CLIENT" --state-dir "$STATE_DIR" backend list 2>/dev/null | grep -qi "mlx"; then
         info "oMLX backend already registered"
         return 0
@@ -331,6 +414,19 @@ register_backend() {
         --kind mlx --paging-policy demand-paged --endpoint "$OMLX_ENDPOINT" \
         --concurrency-budget 4 --concurrency-profile concurrent-ok \
         || warn "backend register failed — register it by hand (see tools/offload/README.md)"
+}
+
+# Warn (non-fatal) if the auto-seeded `claude-code` recipe is absent. The daemon
+# seeds it on first start; a sandbox-capable daemon needs it for the brokered
+# Claude Code launch. selfhost does NOT register recipes or enroll credentials —
+# the interactive-broker variant + its sk-ant-api key stay manual runtime steps.
+assert_seeded_recipe() {
+    [ -x "$TEST_CLIENT" ] || return 0
+    if "$TEST_CLIENT" --state-dir "$STATE_DIR" recipe list 2>/dev/null | grep -q '"claude-code"'; then
+        info "seeded claude-code recipe present"
+    else
+        warn "seeded claude-code recipe not found — the daemon seeds it on first start; check 'recipe list'"
+    fi
 }
 
 # --- Control-plane app (Tauri) ----------------------------------------------
@@ -425,6 +521,7 @@ cmd_install() {
     wait_http_200 "http://$HTTP_LISTEN/healthz" 30 \
         || die "daemon did not become healthy; check: $LOG_DIR/proxd.err.log ($([ "$OS" = Darwin ] && echo 'a pending keychain prompt can block boot — approve it' || echo "inspect 'journalctl --user -u $UNIT'"), then re-run 'selfhost install')"
     register_backend
+    assert_seeded_recipe
     ok "installed and running."
     echo
     cmd_status
@@ -466,6 +563,7 @@ cmd_update() {
     fi
     [ "$(link_sha "$CURRENT")" != "$(link_sha "$LKG")" ] \
         && warn "running an UNPROMOTED build ($new); 'selfhost promote' once you trust it, or 'selfhost rollback'."
+    assert_seeded_recipe
     echo
     cmd_status
 }
@@ -627,6 +725,9 @@ Usage: tools/selfhost/selfhost <command> [args]
 
 Env overrides: SELFHOST_HOME, PROXD_SIGN_ID, SELFHOST_PROFILE (release|debug),
   SELFHOST_HTTP_LISTEN, SELFHOST_OMLX_ENDPOINT, SELFHOST_SMOKE_PORT, SELFHOST_KEEP.
+  Sandbox-capable: SELFHOST_BASE_IMAGE / SELFHOST_MACOS_GUEST_IMAGE = real prebuilt
+  images (unset = routing-only). SELFHOST_BACKENDS = newline-separated
+  `backend register` arg-strings, one backend per line (unset = local oMLX).
 USAGE
 }
 

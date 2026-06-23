@@ -102,9 +102,10 @@ tools/selfhost/selfhost logs [-f]    # tail proxd stderr
 tools/selfhost/selfhost uninstall [--purge]
 ```
 
-**`update`** builds the current tree with the empty-guest-image hatch (the daemon
-only routes inference here — it never launches sandboxes — so the slow guest build
-is skipped, exactly as macOS CI does), copies + signs a stamped `proxd-<sha>`,
+**`update`** builds the current tree (with the empty-guest-image hatch by default —
+inference-routing-only, so the slow guest build is skipped, exactly as macOS CI does;
+set `SELFHOST_BASE_IMAGE` for a **sandbox-capable** daemon, see below), copies + signs
+a stamped `proxd-<sha>`,
 **smoke-tests it in isolation** (a throwaway port + temp state + memory backend:
 boot, `GET /v1/models`, expect 200 — no inference cost, no collision with the
 running daemon), then repoints `current` and restarts. It **verifies** the live
@@ -116,6 +117,61 @@ unproven build) until you `promote`.
 `promote` moves `lkg` up to the running build once you trust it. `rollback` always
 lands on the last promoted-good. `status` warns whenever you're on an unpromoted
 build or oMLX is down.
+
+## Sandbox-capable mode (launching agents)
+
+By default the dogfood daemon is **routing-only**: `build()` uses the empty-guest-image
+hatch (both `PROXENOS_PREBUILT_*_IMAGE` → an empty placeholder), so `proxd` embeds no
+rootfs and `sandbox create` fails. That's right for the offload tooling — which only
+needs inference routing — and it keeps the build a fast plain Rust compile.
+
+To dogfood the **real product** — launching agents in sandboxes — build `proxd` with a
+real base image:
+
+```
+SELFHOST_BASE_IMAGE=/abs/path/to/proxenos-base-image.tar.zst \
+  tools/selfhost/selfhost install        # (or update)
+```
+
+- **`SELFHOST_BASE_IMAGE`** (Linux) and **`SELFHOST_MACOS_GUEST_IMAGE`** (macOS/AVF) are
+  independent — pin only the one for your host. Linux-first; on macOS leave the guest
+  knob unset and the daemon stays routing-only there ("Linux now, macOS later").
+- **Footgun:** the image must live **outside** the repo `target/` tree. build.rs's
+  `copy_prebuilt` copies the source onto `OUT_DIR/<artifact>`, so a same-tree source
+  aliases the destination and is **truncated to 0 bytes** → an empty (broken) embedded
+  image. selfhost refuses a `target/`-tree path; stage a copy elsewhere and verify it
+  with `zstd -t`.
+- **Tradeoffs:** the stamped `proxd` grows from ~28 MB to ~123 MB (it now carries the
+  embedded rootfs), so `SELFHOST_KEEP=5` keeps ~0.6 GB of stamped copies; lower `KEEP`
+  if that's tight. The build is a fast **copy** of the staged image (no podman rebuild).
+- **Verification:** the isolated `smoke` only boots the daemon and checks `/v1/models`,
+  so it can **not** see sandbox capability — that's provable only by an actual agent
+  launch (`recipe launch …`). Don't run the live sandbox test suite while the daemon is
+  actively launching agents (rootless user-manager contention).
+
+## Backends (`SELFHOST_BACKENDS`)
+
+`install` registers the daemon's backend(s). By default it registers a keyless local
+**oMLX** at `SELFHOST_OMLX_ENDPOINT` (the offload tooling's pool). To register a
+different or multiple backends, set **`SELFHOST_BACKENDS`** to a newline-separated list
+where each line is a full `proxenos-test-client backend register` argument string (one
+backend per line). selfhost is **kind-agnostic** — it never parses `--kind` — so future
+engines (Lemonade, vLLM, …) work with no selfhost change once their daemon adapters
+land. Registration is idempotent (keyed on the `--endpoint` URL).
+
+```
+# LM Studio (local) + LAN oMLX, on one install:
+SELFHOST_BACKENDS='--kind lmstudio --paging-policy demand-paged --endpoint http://127.0.0.1:1234/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok
+--kind mlx --paging-policy demand-paged --endpoint http://192.168.1.34:8000/v1 --concurrency-budget 4 --concurrency-profile concurrent-ok' \
+  tools/selfhost/selfhost install
+```
+
+For full flag coverage (model filters, sovereignty, hosted credentials, …) register by
+hand with `proxenos-test-client backend register` — selfhost's list is just a convenience
+wrapper over the same command. After install/update selfhost also **asserts** the
+auto-seeded `claude-code` recipe is present (a warning if not); it does **not** register
+recipes or enroll credentials — the interactive-broker variant + its `sk-ant-api` key
+stay manual runtime steps.
 
 ## Control-plane app (UI)
 
@@ -192,3 +248,6 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | `SELFHOST_OMLX_ENDPOINT` | `http://127.0.0.1:8000/v1` | oMLX backend to register / probe |
 | `SELFHOST_SMOKE_PORT` | `8646` | Throwaway port for the isolated smoke boot |
 | `SELFHOST_KEEP` | `5` | Stamped binaries to keep (plus current/lkg) |
+| `SELFHOST_BASE_IMAGE` | _(unset)_ | Real Linux base image → a **sandbox-capable** proxd (unset = routing-only). Must live outside `target/`. |
+| `SELFHOST_MACOS_GUEST_IMAGE` | _(unset)_ | Real macOS/AVF guest image → sandbox-capable on macOS (unset = routing-only). |
+| `SELFHOST_BACKENDS` | _(unset)_ | Newline-separated `backend register` arg-strings, one backend/line, kind-agnostic (unset = local oMLX). |
