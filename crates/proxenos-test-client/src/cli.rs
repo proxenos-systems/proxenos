@@ -553,18 +553,19 @@ pub enum RecipeCommand {
     Get { recipe_id: String },
     /// Show the `NetworkPolicy` a recipe would launch with (tag-60).
     Policy { recipe_id: String },
-    /// Launch a sandbox from a recipe. `--project` supplies the project mount's
-    /// host path; `--work` supplies the work mount's host path (required iff the
-    /// recipe declares a `work` mount — the seeded Claude Code recipe does).
+    /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
+    /// mount's host path; `--harness` supplies the harness mount's host path
+    /// (required iff the recipe declares a `harness` mount — the seeded Claude
+    /// Code recipe does).
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
-        /// Host path bound at the recipe's `project` mount role.
+        /// Host path bound at the recipe's `workspace` mount role.
         #[arg(long)]
-        project: String,
-        /// Host path bound at the recipe's `work` mount role, if it has one.
+        workspace: String,
+        /// Host path bound at the recipe's `harness` mount role, if it has one.
         #[arg(long)]
-        work: Option<String>,
+        harness: Option<String>,
         /// Submit as an async job (tag 92, v1.0/8.2): print the job id
         /// immediately and poll with `job status <id>` — note jobs are
         /// session-scoped, so the poll must reuse THIS process's session;

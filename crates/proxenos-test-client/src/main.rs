@@ -2109,10 +2109,19 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
         cli::RecipeCommand::Policy { recipe_id } => recipe_policy(conn, recipe_id).await,
         cli::RecipeCommand::Launch {
             recipe_id,
-            project,
-            work,
+            workspace,
+            harness,
             submit_async,
-        } => recipe_launch(conn, recipe_id, project, work.as_deref(), *submit_async).await,
+        } => {
+            recipe_launch(
+                conn,
+                recipe_id,
+                workspace,
+                harness.as_deref(),
+                *submit_async,
+            )
+            .await
+        }
     }
 }
 
@@ -2272,16 +2281,16 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
 async fn recipe_launch(
     conn: &mut Connection,
     recipe_id: &str,
-    project: &str,
-    work: Option<&str>,
+    workspace: &str,
+    harness: Option<&str>,
     submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     let mut mounts = vec![proto::RecipeLaunchMount {
         role: recipesproto::MountRoleProto::MountRoleWorkspace as i32,
-        host_path: project.to_string(),
+        host_path: workspace.to_string(),
     }];
-    if let Some(w) = work {
+    if let Some(w) = harness {
         mounts.push(proto::RecipeLaunchMount {
             role: recipesproto::MountRoleProto::MountRoleHarness as i32,
             host_path: w.to_string(),

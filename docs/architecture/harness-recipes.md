@@ -272,7 +272,7 @@ proxenos-test-client recipe register --name claude-code-api \
     --credential <credential id>
 
 # 3. Launch; the harness finds $ANTHROPIC_API_KEY injected.
-proxenos-test-client recipe launch <recipe id> --project <dir> --work <dir>
+proxenos-test-client recipe launch <recipe id> --workspace <dir> --harness <dir>
 ```
 
 At launch, `recipe_launch` mints the session-bound handle and the
@@ -329,7 +329,7 @@ proxenos-test-client recipe register --name claude-code-interactive \
 
 # 3. Launch and attach interactively (the app terminal pane, or a PTY attach);
 #    approve the key once on first prompt.
-proxenos-test-client recipe launch <recipe id> --project <dir> --work <dir>
+proxenos-test-client recipe launch <recipe id> --workspace <dir> --harness <dir>
 ```
 
 **Caveats:**
@@ -452,7 +452,7 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
    policy's oMLX destination for another host/port).
 2. Register a variant of the seeded recipe with `model_override` set to a
    served model (check `/v1/models/status`).
-3. `proxenos-test-client recipe launch <id> --project <dir> [--work <dir>]`,
+3. `proxenos-test-client recipe launch <id> --workspace <dir> [--harness <dir>]`,
    then exec the returned entrypoint (`claude`) via the returned exec
    capability — e.g. `claude -p 'hello' --output-format text` for a
    non-interactive probe. NOTE: launch-returned capabilities are
