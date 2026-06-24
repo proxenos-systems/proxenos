@@ -140,14 +140,17 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.10.7** (a post-close
-**PR #41 review-remediation patch batch**: LM Studio load-on-demand hardening
-(a longer load-timeout client, the dispatch gate widened to `Evictable`, per-model
-load coalescing + a confirmed-load memo), an upgrade-only guard on the Linux
-daemon-refresh offer (was a string `!=` that could silently downgrade), the
-interactive-broker air-gap warning at `recipe register`, a release Critic-pane-off
-pin, CI `cargo nextest` on the app jobs, and a selfhost `--endpoint=` idempotency
-fix; no new audit kinds, no proto/wire change). It sits on `0.10.6` (a post-close
+Registered audit kinds total **43**; workspace version **0.10.8** (a **pre-1.0
+release-readiness batch**, post-phase-10: the live recipe-launch test fix, a
+workspace-wide `publish = false` guardrail, a macOS-DMG Critic-off parity pin,
+`future/`-index currency, and — the load-bearing decision — **deferring the formal
+`1.0.0` SemVer cut to the first public release** (we stay `0.x` until then; see
+`docs/prds/v1.0/pre-1.0-release-readiness.md`); no new audit kinds, no proto/wire
+change). It sits on `0.10.7` (a post-close **PR #41 review-remediation patch
+batch**: LM Studio load-on-demand hardening, the upgrade-only Linux daemon-refresh
+guard, the interactive-broker air-gap warning, a release Critic-pane-off pin, CI
+`cargo nextest` on the app jobs, and a selfhost `--endpoint=` idempotency fix),
+`0.10.6` (a post-close
 patch batch making the `tools/selfhost` dogfood daemon **sandbox-capable** on Linux
 via an opt-in `SELFHOST_BASE_IMAGE` real-image build + a kind-agnostic
 `SELFHOST_BACKENDS` list + the `recipe launch` `--project/--work` →
@@ -231,10 +234,15 @@ qualify the track:
   "closes" at its final-milestone version, not `0.N.0`. (Phases 1–9 closed at `0.N.0` with
   patch-only housekeeping during development; that history stands.) The version is a
   progress ledger — `0.5.0` means v1.0/phase-5 is done. `1.0.0` is the
-  **first stable public release** — the v1.0 product feature-complete and the API
-  committed stable (the acceptance gate in `docs/prds/v1.0/README.md`). After `1.0.0`,
-  strict SemVer: breaking → major, compatible feature → minor, fix → patch. Applies to
-  every crate using `version.workspace = true`.
+  **first stable public release** — NOT mere feature-completeness (reached at
+  `0.8.0`). The product is feature-complete and the surface de-facto stable, but we
+  deliberately **stay `0.x` and defer the `1.0.0` cut to the first public release**
+  (the first external party we make an API-stability promise to) — cutting earlier
+  freezes the surface for no consumer and spends the freedom to change it (decision +
+  trigger in `docs/prds/v1.0/pre-1.0-release-readiness.md`). The acceptance gate is in
+  `docs/prds/v1.0/README.md`. After `1.0.0`, strict SemVer: breaking → major,
+  compatible feature → minor, fix → patch. Applies to every crate using
+  `version.workspace = true`.
 - **Roadmap generations align with SemVer releases by design,** so the two read
   together: **v1.0** ships as **`1.0.0`**; **v1.1** (Lemonade) / **v1.2** (vLLM) are
   backwards-compatible additions → **`1.1.0`** / **`1.2.0`** (minor); **v2.0** (mesh) is
@@ -269,7 +277,11 @@ qualify the track:
   LM Studio load-on-demand hardening, the upgrade-only daemon-refresh guard, the
   interactive-broker air-gap warning, the release Critic-off pin, CI nextest on
   the app jobs, and the selfhost `--endpoint=` idempotency fix; a plain patch, the
-  phase stays closed at `0.10.4`), and so on.
+  phase stays closed at `0.10.4`) → `0.10.8` (the **pre-1.0 release-readiness
+  batch** — the live recipe-launch test fix, the workspace-wide `publish = false`
+  guardrail, the macOS-DMG Critic-off parity pin, `future/`-index currency, and the
+  decision to **defer the `1.0.0` cut to the first public release** (stay `0.x`); a
+  plain patch), and so on.
 - **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
   the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
   stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
