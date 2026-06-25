@@ -153,6 +153,83 @@ async fn recipe_management_through_cli() -> Result<()> {
     let api_id = api["id"].as_str().expect("id").to_string();
     cli_ok(&run_cli(&state_dir, &["recipe", "remove", &api_id]));
 
+    // --- v1.0/phase-11: register the built-in `pi` and `opencode` harnesses
+    //     via `--harness`. Both are brokered (proxenos://broker), keyless, and
+    //     OpenAI-compatible (vs claude-code's Anthropic flavor); the daemon
+    //     assigns a server id and the output is the realized descriptor.
+    for harness in ["pi", "opencode"] {
+        let name = format!("{harness}-cli-test");
+        let reg = cli_ok(&run_cli(
+            &state_dir,
+            &["recipe", "register", "--harness", harness, "--name", &name],
+        ));
+        assert_eq!(reg["name"], name);
+        assert_eq!(
+            reg["entrypoint"][0], harness,
+            "entrypoint is the harness bin"
+        );
+        assert_eq!(reg["endpoint"]["base_url"], "proxenos://broker");
+        assert_eq!(reg["endpoint"]["api_flavor"], "openai_compatible");
+        assert_eq!(reg["endpoint"]["model_override"], "proxenos/default");
+        assert!(
+            reg["credential_handles"]
+                .as_array()
+                .is_none_or(|a| a.is_empty()),
+            "brokered {harness} is keyless: {reg}"
+        );
+        // Its egress permits npm but carries no inference destination (the
+        // brokered channel is not egress).
+        let dests = reg["network_policy"]["allowed_destinations"]
+            .as_array()
+            .expect("descriptor carries the policy");
+        assert!(
+            dests.iter().any(|d| d["host"] == "registry.npmjs.org"),
+            "{harness} keeps npm setup egress: {reg}"
+        );
+        let id = reg["id"].as_str().expect("id").to_string();
+        cli_ok(&run_cli(&state_dir, &["recipe", "remove", &id]));
+    }
+    // `--harness pi`/`opencode` are broker-only: `--base-url` is rejected (those
+    // recipes do not take Claude Code's direct-to-backend / credential knobs).
+    let rejected = cli_err(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--harness",
+            "pi",
+            "--name",
+            "pi-bad",
+            "--base-url",
+            "https://x.example",
+        ],
+    ));
+    assert!(
+        rejected.contains("broker-only"),
+        "pi rejects --base-url: {rejected}"
+    );
+    // The seeded `pi` default is listed alongside the seeded `claude-code`
+    // (OpenCode is NOT seeded — it is operator-registered only, above).
+    let listed = cli_ok(&run_cli(&state_dir, &["recipe", "list"]));
+    let names: Vec<&str> = listed
+        .as_array()
+        .expect("recipe list is an array")
+        .iter()
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"pi"),
+        "the seeded pi default is listed: {names:?}"
+    );
+    assert!(
+        names.contains(&"claude-code"),
+        "claude-code stays seeded: {names:?}"
+    );
+    assert!(
+        !names.contains(&"opencode"),
+        "opencode is NOT seeded (operator-registered only): {names:?}"
+    );
+
     // --- a duplicate enabled name conflicts (bad_request).
     let dup = cli_err(&run_cli(
         &state_dir,
