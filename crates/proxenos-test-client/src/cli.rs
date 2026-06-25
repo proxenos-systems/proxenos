@@ -516,9 +516,17 @@ pub enum RecipeCommand {
         /// backend recipe (the `claude-code-api` shape).
         #[arg(long)]
         name: String,
+        /// Which built-in harness to register (default: `claude-code`). `pi` and
+        /// `opencode` are the v1.0/phase-11 brokered, keyless, OpenAI-compatible
+        /// recipes — they REJECT `--base-url` / `--credential` / `--interactive`
+        /// (those are claude-code-only); `--model` overrides the brokered alias.
+        /// `opencode` is registerable but NOT a seeded default (best-effort local
+        /// tool-calling — see the harness-recipes runbook).
+        #[arg(long, value_enum, default_value = "claude-code")]
+        harness: HarnessArg,
         /// Endpoint base-url override (`http(s)://host[:port]`, a host root
         /// — no `/v1` suffix). Also allow-lists `host:port` in the recipe's
-        /// egress policy.
+        /// egress policy. claude-code only.
         #[arg(long)]
         base_url: Option<String>,
         /// Model the harness should request (`endpoint_config.model_override`).
@@ -574,6 +582,22 @@ pub enum RecipeCommand {
         #[arg(long = "async")]
         submit_async: bool,
     },
+}
+
+/// Which built-in harness `recipe register` builds the descriptor for. Clap
+/// renders these kebab-case (`claude-code` / `pi` / `opencode`); the `main.rs`
+/// `recipe_register` mapper picks the matching builder.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum HarnessArg {
+    /// Claude Code (the default) — supports `--base-url` / `--credential` /
+    /// `--interactive` operator variants.
+    ClaudeCode,
+    /// Pi — brokered, keyless, OpenAI-compatible (a seeded default; this
+    /// registers an operator copy under a fresh `--name`).
+    Pi,
+    /// OpenCode — brokered, keyless, OpenAI-compatible. Registerable but NOT a
+    /// seeded default (best-effort local tool-calling).
+    Opencode,
 }
 
 /// Backend engine / provider identity. Clap renders these kebab-case; the

@@ -510,6 +510,86 @@ hardware._
    mount with `pi` on PATH for the entrypoint exec (this reuses the claude-code
    recipe's HOME/npm env block, live-proven for claude-code).
 
+### OpenCode (`opencode`) — built, registerable, NOT seeded (best-effort)
+
+`opencode_broker_recipe()` (stable id `4f43c0de-0000-4000-8000-000000000001`) is
+the same brokered OpenAI-compatible shape, with OpenCode's config written from
+the injected env:
+
+```sh
+set -e
+mkdir -p "$HOME/.config/opencode"
+cat > "$HOME/.config/opencode/opencode.json" <<EOF
+{"provider":{"proxenos":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"$OPENAI_BASE_URL","apiKey":"{env:OPENAI_API_KEY}"},"models":{"$OPENAI_MODEL":{}}}}}
+EOF
+npm install -g opencode-ai@1.17.11
+```
+
+- `opencode-ai` pinned `@1.17.11`. **Not `--ignore-scripts`** — unlike Pi,
+  OpenCode's install pulls a platform-native prebuilt binary via optional-
+  dependency packages + a `postinstall` that stages it into `bin/`; skipping
+  scripts would leave the `opencode` binary unstaged. The install fetches from
+  `registry.npmjs.org` only (no GitHub release-asset download on the npm path).
+- `{env:OPENAI_API_KEY}` is OpenCode's own env-ref syntax (no `$`, so it survives
+  the heredoc verbatim); the base URL is the only field the env-injection writes.
+
+**Seed decision — NOT seeded, gated on operator validation.** OpenCode is built
+on the **Vercel AI SDK** (`@ai-sdk/openai-compatible`), whose tool-calling
+against **self-hosted / local models** is unreliable — a structural defect in the
+streaming/tool-call layer, not just model quality. Many open issues show the raw
+`/v1/chat/completions` endpoint working via `curl` while OpenCode hangs or drops
+the tool call (LM Studio / Ollama emitting `tool_calls: []` and stalling; tool
+calls shown in chat but never executed; mis-serialized / hallucinated tool
+names). Pi's author names this layer verbatim as why he avoided the AI SDK. The
+only real fix (a prompt-based fallback PR) is unmerged, disables streaming, and
+is itself fragile in the multi-turn case. So OpenCode ships **best-effort** and
+stays operator-registered — seeding a harness whose agent loop may not work would
+repeat the `claude-code-local` mistake (a seeded recipe that misleads operators).
+The stable id is reserved so seeding is a one-line addition (a
+`default-recipes-opencode.seeded` generation) **once** an operator validates its
+tool-calling live.
+
+**Operator-registration runbook:**
+
+```console
+# OpenCode is NOT seeded — register it from the built-in descriptor.
+proxenos-test-client recipe register --harness opencode --name opencode
+# (then launch + exec as for Pi)
+proxenos-test-client recipe launch <opencode id> --workspace <dir> --harness <dir>
+opencode run -m proxenos/proxenos/default \
+  "List the files here, read README.md, then write NOTES.md with a one-line summary."
+```
+
+**The tool-calling validation gate** (operator-run; this is the milestone that
+decides validated-vs-best-effort). A single-turn "it answered" smoke test passes
+even on broken setups — the e2e must drive a **real multi-turn tool loop** on the
+exact `{model, engine, OpenCode version}` triple being shipped and assert:
+
+1. A tool is actually **invoked and executed** (read/write/bash runs and OpenCode
+   shows the result), not merely described.
+2. **No hang** — bound with a timeout; specifically exercise a turn where the
+   model returns *no* tool call (the `tool_calls: []` path that hangs LM Studio).
+3. **Tool-name fidelity** — the emitted tool name resolves to a real tool (no
+   casing / hallucinated-name "tool unavailable").
+4. **Streaming on** (the default) — several failures are streaming-only and
+   vanish in non-streaming mode, so a non-streaming pass is a false green.
+5. **Multi-turn continuity** — 2–3 sequential tool calls feeding results back.
+6. **Effective context window** — confirm the engine's effective `num_ctx` ≥16k
+   (some engines silently default to 4k) so tool defs + history don't truncate.
+
+**Outcome (operator-recorded):** _pending — to be recorded on GPU hardware._
+- **Validated** → OpenCode becomes seedable (add the
+  `default-recipes-opencode.seeded` generation; cut the version).
+- **Best-effort** (tool-calling mis-serializes and proxd's normalization can't
+  absorb it) → record a `future/` limitation note, keep OpenCode
+  operator-registered + unseeded. Pi stands as the validated local harness.
+
+Treat any swap of `{model, engine, OpenCode version}` as invalidating the result.
+Other operator open questions: the `models`-map key form (does OpenCode forward
+the bare model id the broker's alias router expects?); the native-binary variant
+on the guest base (Debian-trixie/glibc → the glibc `opencode-linux-{x64,arm64}`
+optional dep must resolve; an Apple-silicon AVF guest needs `-arm64`).
+
 ## Guest images
 
 Both guest images carry **Node.js LTS** (v1.0/4.4): a digest-pinned

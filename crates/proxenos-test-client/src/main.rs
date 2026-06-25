@@ -2088,6 +2088,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
     match cmd {
         cli::RecipeCommand::Register {
             name,
+            harness,
             base_url,
             model,
             credential,
@@ -2096,6 +2097,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             recipe_register(
                 conn,
                 name,
+                *harness,
                 base_url.as_deref(),
                 model.as_deref(),
                 credential.as_deref(),
@@ -2128,15 +2130,15 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
 async fn recipe_register(
     conn: &mut Connection,
     name: &str,
+    harness: cli::HarnessArg,
     base_url: Option<&str>,
     model: Option<&str>,
     credential: Option<&str>,
     interactive: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // The built-in Claude Code descriptor as an operator variant (base-url
-    // override + derived egress destination, model pin, credential slot).
-    // The daemon ignores the descriptor's id and assigns a server-side one.
+    // Build the descriptor client-side from the selected built-in harness; the
+    // daemon ignores the descriptor's id and assigns a server-side one.
     let credential_id = credential
         .map(|c| {
             c.parse::<uuid::Uuid>()
@@ -2144,6 +2146,43 @@ async fn recipe_register(
                 .map_err(|e| anyhow!("--credential must be a credential UUID: {e}"))
         })
         .transpose()?;
+    // Pi / OpenCode (v1.0/phase-11): brokered, keyless, OpenAI-compatible — they
+    // take none of Claude Code's variant knobs. `--model` overrides the brokered
+    // alias; everything else is rejected loudly. OpenCode is registerable here
+    // but is NOT a seeded default (best-effort local tool-calling).
+    if let cli::HarnessArg::Pi | cli::HarnessArg::Opencode = harness {
+        if base_url.is_some() {
+            return Err(anyhow!(
+                "--harness {} is broker-only; do not pass --base-url",
+                if matches!(harness, cli::HarnessArg::Pi) {
+                    "pi"
+                } else {
+                    "opencode"
+                }
+            ));
+        }
+        if credential.is_some() {
+            return Err(anyhow!(
+                "--harness pi/opencode is keyless (brokered inference strips client \
+                 auth at ingress); do not pass --credential"
+            ));
+        }
+        if interactive {
+            return Err(anyhow!("--interactive is claude-code only"));
+        }
+        let mut r = match harness {
+            cli::HarnessArg::Pi => proxenos_recipes::pi_broker_recipe(),
+            cli::HarnessArg::Opencode => proxenos_recipes::opencode_broker_recipe(),
+            cli::HarnessArg::ClaudeCode => unreachable!("guarded by the outer match"),
+        };
+        r.name = name.to_string();
+        if let Some(m) = model {
+            r.endpoint_config.model_override = Some(m.to_string());
+        }
+        r.validate()
+            .map_err(|e| anyhow!("the built-in harness recipe is invalid: {e}"))?;
+        return register_built_recipe(conn, &capability_id, &r).await;
+    }
     let recipe = if interactive {
         // The interactive-broker variant (future/0030): broker-only (reject
         // --base-url) and credential-required (claude's own startup auth gate
@@ -2176,12 +2215,23 @@ async fn recipe_register(
         proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
             .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?
     };
-    let recipe = proxenos_recipes::codec::recipe_to_proto(&recipe);
+    register_built_recipe(conn, &capability_id, &recipe).await
+}
+
+/// Encode a built-in recipe descriptor, register it (the daemon ignores the
+/// descriptor's id and assigns a server-side one), and return the realized
+/// descriptor via a follow-up get (the register response carries only the id).
+async fn register_built_recipe(
+    conn: &mut Connection,
+    capability_id: &str,
+    recipe: &proxenos_recipes::HarnessRecipe,
+) -> anyhow::Result<Value> {
+    let recipe = proxenos_recipes::codec::recipe_to_proto(recipe);
     let frame = proto::ClientFrame {
         request_id: 80,
         body: Some(proto::client_frame::Body::RegisterRecipe(
             proto::RegisterRecipeRequest {
-                capability_id,
+                capability_id: capability_id.to_string(),
                 recipe: Some(recipe),
             },
         )),
@@ -2193,8 +2243,6 @@ async fn recipe_register(
         Some(proto::server_frame::Body::Error(e)) => return Err(server_error(&e)),
         other => return Err(anyhow!("unexpected response to RegisterRecipe: {other:?}")),
     };
-    // Follow up with a get so the output shows the realized descriptor under
-    // its server-assigned id (the register response carries only the id).
     match recipe_get(conn, &recipe_id).await? {
         Value::Null => Ok(json!({ "recipe_id": recipe_id })),
         descriptor => Ok(descriptor),

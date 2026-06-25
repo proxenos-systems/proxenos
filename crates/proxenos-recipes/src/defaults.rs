@@ -574,6 +574,62 @@ pub fn pi_broker_recipe() -> HarnessRecipe {
     openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
 }
 
+/// The stable id of the **brokered** `opencode` recipe (v1.0/phase-11). NOT
+/// seeded by default — OpenCode is built on the Vercel AI SDK, whose
+/// self-hosted-model tool-calling is unreliable (the load-bearing risk —
+/// `docs/architecture/harness-recipes.md`), so it ships **best-effort** and
+/// stays operator-registered until that tool-calling is validated live. The
+/// stable id is reserved so seeding is a one-line addition once it validates.
+const OPENCODE_BROKER_RECIPE_ID: u128 = 0x4F43_C0DE_0000_4000_8000_0000_0000_0001;
+
+/// The pinned npm package for OpenCode. Unlike Pi, the install is NOT pure JS —
+/// it pulls a platform-native prebuilt binary via optional-dependency packages
+/// and a `postinstall` that stages it into `bin/`, so it must NOT run with
+/// `--ignore-scripts`. The install fetches from `registry.npmjs.org` only (no
+/// GitHub release-asset download on the npm path).
+const OPENCODE_NPM_PACKAGE: &str = "opencode-ai@1.17.11";
+
+/// The brokered **`opencode`** recipe (v1.0/phase-11) — OpenCode
+/// (`opencode-ai`, the SST/Anomaly harness) against `proxenos://broker`.
+/// OpenCode reads its endpoint from `~/.config/opencode/opencode.json` (a
+/// custom `provider` block with `options.baseURL` via `@ai-sdk/openai-compatible`)
+/// and ignores `OPENAI_BASE_URL`, so the setup writes that config from the
+/// injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (OpenCode's own
+/// `{env:OPENAI_API_KEY}` ref supplies the keyless slot) BEFORE installing
+/// OpenCode. NOT `--ignore-scripts` (the postinstall stages the native binary).
+///
+/// **Built but NOT seeded** — OpenCode is built on the Vercel AI SDK, whose
+/// self-hosted-model tool-calling is unreliable (many open issues; the Pi
+/// author names this layer verbatim), so it ships best-effort and stays
+/// operator-registered (`recipe register --harness opencode`) until its
+/// multi-turn tool-calling is validated live against the operator's model. The
+/// seed decision is gated on that validation — `docs/architecture/harness-recipes.md`.
+///
+/// Non-interactive operator use: `opencode run -m proxenos/proxenos/default
+/// '<prompt>'` (the entrypoint stays the interactive `opencode`).
+pub fn opencode_broker_recipe() -> HarnessRecipe {
+    // `npm: "@ai-sdk/openai-compatible"` is OpenCode's OpenAI-compatible custom
+    // provider; `options.baseURL` is the only base-URL source (env is ignored).
+    // `{env:OPENAI_API_KEY}` is OpenCode's own env-ref (no `$` — survives the
+    // heredoc verbatim). The provider key `proxenos` + the model map key
+    // `$OPENAI_MODEL` (= `proxenos/default`) are referenced as
+    // `-m proxenos/proxenos/default`.
+    let setup = config_write_then_install(
+        "$HOME/.config/opencode",
+        "$HOME/.config/opencode/opencode.json",
+        "{\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
+         \"options\":{\"baseURL\":\"$OPENAI_BASE_URL\",\"apiKey\":\"{env:OPENAI_API_KEY}\"},\
+         \"models\":{\"$OPENAI_MODEL\":{}}}}}",
+        &format!("npm install -g {OPENCODE_NPM_PACKAGE}"),
+    );
+    openai_broker_recipe(
+        OPENCODE_BROKER_RECIPE_ID,
+        "opencode",
+        setup,
+        vec!["opencode".into()],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,6 +965,89 @@ mod tests {
         assert!(
             resolved.spec.mounts.contains(&Mount::InferenceSocket),
             "a broker-targeted recipe gets the per-sandbox inference channel"
+        );
+    }
+
+    /// (v1.0/phase-11) The `opencode` recipe: the same OpenAI-compatible brokered
+    /// shape as `pi` (it shares `openai_broker_recipe`) — brokered, keyless, the
+    /// alias model, no inference destination, valid, stable id, round-trippable.
+    /// Built but NOT seeded (the daemon seed list omits it — its tool-calling is
+    /// operator-validated first); this just pins the descriptor.
+    #[test]
+    fn opencode_broker_recipe_is_valid_and_brokered() {
+        let r = opencode_broker_recipe();
+        r.validate().expect("the opencode recipe must validate");
+        assert_eq!(r.name, "opencode");
+        assert_eq!(r.entrypoint, vec!["opencode".to_string()]);
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert_eq!(r.endpoint_config.api_flavor, ApiFlavor::OpenAiCompatible);
+        assert_eq!(
+            r.endpoint_config.model_override.as_deref(),
+            Some("proxenos/default")
+        );
+        assert!(
+            r.credential_handles.is_empty(),
+            "brokered inference is keyless in-guest"
+        );
+        assert!(
+            !r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("127.0.0.1")),
+            "no inference egress destination — brokered inference is not egress"
+        );
+        assert!(
+            r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("registry.npmjs.org")),
+            "setup egress (npm) is kept — OpenCode installs a native binary from the npm registry"
+        );
+        assert_eq!(
+            r.id,
+            RecipeId(Uuid::from_u128(OPENCODE_BROKER_RECIPE_ID)),
+            "the opencode recipe carries its stable id"
+        );
+        let bytes = encode_recipe(&r).expect("encode");
+        assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// (v1.0/phase-11) OpenCode reads its endpoint from
+    /// `~/.config/opencode/opencode.json`, NOT `OPENAI_BASE_URL` — so the setup
+    /// writes that config from the injected env via a heredoc, then installs.
+    /// Crucially OpenCode's install is NOT `--ignore-scripts` (the postinstall
+    /// stages its native binary), and OpenCode's own `{env:OPENAI_API_KEY}` ref
+    /// is written verbatim (it has no `$`, so the heredoc leaves it intact).
+    #[test]
+    fn opencode_setup_command_writes_config_from_env() {
+        let r = opencode_broker_recipe();
+        let setup = r.setup_command.expect("opencode has a setup command");
+        assert_eq!(setup[0], "sh");
+        assert_eq!(setup[1], "-c");
+        let script = &setup[2];
+        assert!(
+            script.contains("$HOME/.config/opencode/opencode.json"),
+            "writes opencode.json at the documented path: {script}"
+        );
+        assert!(
+            script.contains("\"baseURL\":\"$OPENAI_BASE_URL\""),
+            "baseURL must expand from the injected env: {script}"
+        );
+        assert!(
+            script.contains("\"@ai-sdk/openai-compatible\""),
+            "OpenCode's OpenAI-compatible custom provider: {script}"
+        );
+        assert!(
+            script.contains("{env:OPENAI_API_KEY}"),
+            "OpenCode's own env-ref is written verbatim (survives the heredoc): {script}"
+        );
+        assert!(
+            script.contains(OPENCODE_NPM_PACKAGE),
+            "the pinned OpenCode package is installed: {script}"
+        );
+        assert!(
+            !script.contains("--ignore-scripts"),
+            "OpenCode's postinstall stages its native binary — must NOT ignore scripts: {script}"
         );
     }
 }
