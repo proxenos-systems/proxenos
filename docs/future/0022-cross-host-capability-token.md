@@ -86,4 +86,5 @@ moment non-root / remote principals can hold `CapabilityIssue`).
 - `docs/architecture/capabilities.md` (the "Signed cross-host tokens" note),
   `docs/foundation/phase-2-capability-system.md:778` (the original checkpoint),
   `docs/decisions/0005-defer-mesh-to-v2.md`, `docs/future/0006`,
-  `docs/future/0021`.
+  `docs/future/0021`, `docs/future/0033` (the v2 mesh data plane that consumes
+  this capability token).

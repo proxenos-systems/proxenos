@@ -4,7 +4,7 @@
 > **Severity:** Deferred capability — the v2/v3 era. Nothing in v1.0 blocks on it; the near-term path for orchestrator runtimes is a plain recipe (§"The near-term path").
 > **First flagged:** 2026-06-10, post-phase-4 architecture review (the "does 4.6 make sense?" question), extended by the resident-orchestrator scenario.
 > **Owner:** founder
-> **Related:** `docs/foundation/phase-4-summary.md` (the 4.6 deferral), `crates/proxenos-sandbox/src/spec.rs` (`SandboxKindRequest::Wasm`, `wasm_fuel`, `wasm_epoch_deadline_ms`), `proto/ipc.proto` (tags 46–49 reserved), [`0014`](./0014-pool-observability-and-orchestrated-multiplexing.md) §2, [`0015`](./0015-recipe-base-image-layering.md) §2, [`0016`](./0016-in-sandbox-plain-http-inference.md), the future `strategos` repo.
+> **Related:** `docs/foundation/phase-4-summary.md` (the 4.6 deferral), `crates/proxenos-sandbox/src/spec.rs` (`SandboxKindRequest::Wasm`, `wasm_fuel`, `wasm_epoch_deadline_ms`), `proto/ipc.proto` (tags 46–49 reserved), [`0014`](./0014-pool-observability-and-orchestrated-multiplexing.md) §2, [`0015`](./0015-recipe-base-image-layering.md) §2, [`0016`](./0016-in-sandbox-plain-http-inference.md), [`0033`](./0033-federation-routing-capability-performance.md) (the federation-aware `RouteScorer` policy installs at this seam), the future `strategos` repo.
 
 Foundation 4.6 sketched Wasmtime as a third sandbox backend and was deferred ("no v1.0 consumer" — still true). The post-phase-4 review concluded the *positioning* was half-right, and the resident-orchestrator scenario then named the consumer that makes the corrected positioning matter. This doc records both, plus the boundary that keeps phase-6 unaffected.
 
