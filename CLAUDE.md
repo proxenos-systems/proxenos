@@ -657,9 +657,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   Harmony **HA-CAA** now, may relax to HA-CLA; bot-gated). A DCO alone is insufficient.
 - CLA **outbound-license = "any terms"** (Harmony §2.3), never OSI/FSF-only — ownership
   alone doesn't permit proprietary relicensing; load-bearing for the dual-license.
-- Proprietary mesh/RoT service is a **separate repo**, talks to the core only over the
-  IPC boundary, never links/vendors core source; no proprietary code in this repo.
-- The core **never depends on the service** (arrow is service→core, over the wire).
+- Mesh/RoT coordinator is **in-repo** (ADR 0010): base coordinator AGPL in the
+  workspace; the multi-user/enterprise tier in `ee/` (commercial `LicenseRef`,
+  source-available, excluded from the default build, entitlement-gated). `ee/` does
+  not exist yet — built in a later mesh phase.
+- License boundary is a **one-way edge**: `ee/` may depend on AGPL crates, **no AGPL
+  crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
+  AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
 
 ## Workflow conventions
@@ -762,11 +766,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
   the architectural-validation ledger; `strong-isolation-{linux-microvm,windows}.md` —
   pre-ADR sketches for the Linux micro-VM tier and the phased Windows-native port.
 - `docs/architecture/licensing-and-contribution.md` — open-core/AGPL boundary, the
-  ownership + mere-aggregation shields, dual-license + CLA (HA-CAA, §2.3 "any terms"),
-  and the cross-repo no-contamination rules (full rules in `invariants.md`).
-- `docs/decisions/0001–0009-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+  copyright-ownership shield, dual-license + CLA (HA-CAA, §2.3 "any terms"), and the
+  in-repo `ee/` license boundary (ADR 0010; full rules in `invariants.md`).
+- `docs/decisions/0001–0010-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
-  hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA).
+  hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA;
+  coordinator open/closed — the zero-knowledge licensing line).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`.
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte

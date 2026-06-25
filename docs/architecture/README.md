@@ -20,7 +20,7 @@ normative specs).
 | [endpoint.md]        | Unified inference endpoint: dispatch, flavor/alias routing, bind-time credential attach, the per-sandbox inference channel | v1.0/7 |
 | [app.md]             | Control-plane app + distribution: the Tauri client, the launch surfaces, PTY/jobs, signing/notarization/updater/launchd | v1.0/8 |
 | [invariants.md]      | Consolidated normative "do-not-break" rules (all subsystems) | — |
-| [licensing-and-contribution.md] | Open-core/AGPL boundary, ownership + aggregation shields, dual-license, CLA, cross-repo rules | — |
+| [licensing-and-contribution.md] | Open-core/AGPL boundary, copyright-ownership shield, dual-license, CLA, the in-repo `ee/` boundary (ADR 0010) | — |
 
 `invariants.md` is the complete normative-invariants reference; `CLAUDE.md`
 carries a one-line checklist that points into it. See its "How to maintain this

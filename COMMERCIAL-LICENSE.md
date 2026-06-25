@@ -18,6 +18,18 @@ includes support and indemnity). This is possible because the project controls
 the copyright in all contributions via the CLA — see
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+## SPDX identifier
+
+This commercial license is named **`LicenseRef-Proxenos-Commercial`**. It is the
+SPDX identifier carried by the in-repo commercial tier — the multi-user /
+enterprise `ee/` directory (built in a later mesh phase; see
+[ADR 0010](docs/decisions/0010-coordinator-open-closed.md)). When that directory
+exists, every authored file under it will begin with
+`// SPDX-License-Identifier: LicenseRef-Proxenos-Commercial` (not the AGPL header
+the rest of the workspace carries), `ee/` will be excluded from the default
+workspace build, and the `deny.toml` license gate will accept this `LicenseRef`
+for `ee/` paths. The AGPL core is unaffected — it remains `AGPL-3.0-only`.
+
 **Contact:** `<COMMERCIAL_CONTACT>`
 
 <!-- COUNSEL/SALES: pre-public stub. Finalize terms, contact, and any

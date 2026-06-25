@@ -1,6 +1,7 @@
 # ADR 0009 — AGPL open-core licensing + strict contributor assignment (CLA)
 
 > **Status:** Accepted
+> **Amended by:** [ADR 0010](0010-coordinator-open-closed.md) (decision point 2)
 > **Date:** 2026-06-03
 > **Related:** [ADR 0005](0005-defer-mesh-to-v2.md) (the mesh is the future proprietary surface), [architecture/licensing-and-contribution.md](../architecture/licensing-and-contribution.md), [architecture/invariants.md](../architecture/invariants.md) ("Licensing & contribution"), [architecture/landscape.md](../architecture/landscape.md), and the root `LICENSE`, `CONTRIBUTING.md`, `CLA-individual.md` / `CLA-entity.md`, `COMMERCIAL-LICENSE.md`, `NOTICE`, `deny.toml`.
 
@@ -17,7 +18,7 @@ The open-core model only holds if the project controls the copyright in every co
 ## Decision
 
 1. **The core (this repository) is licensed `AGPL-3.0-only`.** The full FSF text is in `LICENSE`; the SPDX `license` field carries it in Cargo metadata (`license.workspace = true`, never `license-file`); every authored `.rs` gets an SPDX header.
-2. **The proprietary mesh/RoT service is a separate repository** that communicates with the core only over the IPC boundary (separate process, general interface). It stays closed by two independent shields — the project's copyright ownership (copyleft binds licensees, not the owner) and mere aggregation — encoded as cross-repo invariants.
+2. **The proprietary mesh/RoT service is a separate repository** that communicates with the core only over the IPC boundary (separate process, general interface). It stays closed by two independent shields — the project's copyright ownership (copyleft binds licensees, not the owner) and mere aggregation — encoded as cross-repo invariants. **(Amended by [ADR 0010](0010-coordinator-open-closed.md): the control plane is now in-repo — an AGPL base coordinator in this workspace plus a source-available, commercial-licensed `ee/` layer split at the zero-knowledge boundary; the separate-repository + mere-aggregation structure is retired, and only the copyright-ownership shield is retained.)**
 3. **Contributions require a strict CLA: the Harmony Contributor Assignment Agreement (HA-CAA)** — contributors assign copyright (with a license-back so they keep full use of their own work). We start at assignment because it is the *reversible* direction: relaxing later to the lighter HA-CLA never un-assigns prior contributions, whereas the reverse would require re-papering every prior contributor. The protective invariant is CLA *coverage*, not the flavor.
 4. **The Harmony §2.3 "Outbound License" option is "any terms," never OSI/FSF-approved-only.** This is distinct from — and load-bearing beyond — the assignment: §2.3 is the project's promise to contributors about *outbound* licensing of the aggregate, and the OSI-only variant would bar the commercial dual-license and the proprietary service *despite full ownership*. The selection is carried forward identically if the CLA relaxes to HA-CLA.
 5. **A commercial dual-license** is offered to AGPL-averse embedders/operators (`COMMERCIAL-LICENSE.md`).

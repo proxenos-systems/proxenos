@@ -301,7 +301,7 @@ release (see [`docs/future/0017-wasm-component-host.md`](docs/future/0017-wasm-c
 - Per-subsystem deep-dives under [`docs/architecture/`](docs/architecture/) —
   identity, capabilities, credentials, sandboxing, network policy, pool registry,
   backends, harness recipes, routing, endpoint, app.
-- [`docs/decisions/`](docs/decisions/) — Architectural Decision Records (ADR-0001…0009).
+- [`docs/decisions/`](docs/decisions/) — Architectural Decision Records (ADR-0001…0010).
 - [`docs/prds/v1.0/README.md`](docs/prds/v1.0/README.md) — the v1.0 product phase plan.
 - [`docs/naming.md`](docs/naming.md) — the Proxenos naming story and spelling rules.
 - [`docs/history/founding-readme.md`](docs/history/founding-readme.md) — the original
@@ -315,9 +315,12 @@ modify, and self-host it freely, including commercially; AGPL's network-use clau
 that if you run a modified version as a network service, you must offer that service's
 users the corresponding source of your version.
 
-**Open core.** This repository is the open core. The proprietary mesh / root-of-trust
-control plane is a separate offering that communicates with the core only over its IPC
-boundary — it is not part of this repository.
+**Open core.** This repository is the open core. The mesh / root-of-trust control
+plane lives here too, split at the zero-knowledge boundary: its base coordinator
+(cert distribution, discovery, relay) is AGPL like the rest of the core, while its
+multi-user / enterprise layer is a source-available, commercially-licensed `ee/`
+tier (built in a later mesh phase) — see
+[ADR 0010](./docs/decisions/0010-coordinator-open-closed.md).
 
 **Commercial license.** Organizations that cannot meet AGPL's terms (e.g. embedding the
 core in a proprietary product, or running a closed modified service) can obtain a

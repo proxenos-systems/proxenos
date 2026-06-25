@@ -1403,18 +1403,33 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   proprietary-service use despite full ownership. The "any terms" selection MUST
   persist across any CLA flavor change (HA-CAA → HA-CLA).
 
-- **The proprietary mesh/RoT service lives in a SEPARATE repository.** It is never
-  added to this workspace, never links the core as a library, and never
-  vendors/copies core source. It communicates with the core ONLY over the existing
-  IPC / control-channel boundary (separate process, general interface = mere
-  aggregation). Adding proprietary (non-AGPL) code to THIS repo is a structural
-  violation. (Separation, plus the project's copyright ownership, is what keeps the
-  service closed — see the deep-dive.)
+- **The mesh/RoT coordinator is IN-REPO, split at the zero-knowledge boundary
+  (ADR 0010).** The base coordinator (cert distribution, discovery/signaling,
+  relay) is `AGPL-3.0-only` in the main workspace; the multi-user/enterprise layer
+  is the commercial tier, source-available under an **`ee/` directory** that carries
+  a commercial `LicenseRef` SPDX header (not AGPL), is **excluded from the default
+  workspace build**, and activates only against a valid entitlement JWT. The
+  separate-repository + mere-aggregation structure of ADR 0009 decision point 2 is
+  RETIRED; the surviving shield is the project's copyright ownership (the HA-CAA),
+  which is what makes the in-repo dual-license sound. (`ee/` does not exist yet — it
+  is built in a later mesh phase; these are the rules it lands under.)
 
-- **The core never depends on the service.** No `crates/*` may take a build- or
-  run-time dependency on the proprietary service; the dependency arrow is service →
-  core, over the wire only. The core must build, test, and run with the service
-  entirely absent.
+- **The license boundary is a one-way dependency edge.** `ee/` MAY depend on AGPL
+  crates; **no AGPL crate (no `crates/*`, no app member) may depend on `ee/`**. The
+  open core must build, test, and run with `ee/` entirely absent.
+
+- **The zero-knowledge boundary is a hard floor on what stays open.** Cert
+  distribution, discovery/signaling, and relay are AGPL in the main workspace and
+  NEVER move into `ee/`, regardless of how sellable a feature is — no code whose
+  openness the zero-knowledge claim depends on may be placed in the commercial tier
+  (ADR 0010, decision point 3). Product-tiering happens only ABOVE that floor.
+
+- **When `ee/` is first created, the gates extend to the boundary (forward item,
+  the coordinator phase).** `deny.toml` must accept the commercial `LicenseRef` for
+  `ee/` paths while the AGPL tree keeps requiring the `AGPL-3.0-only` SPDX header;
+  the dependency-license gate (`cargo deny check licenses`) must stay green for both
+  trees; and the one-way dependency edge above must be enforced. Until `ee/` exists,
+  no `deny.toml`/SPDX change is made — this is captured in prose now.
 
 - **Dependencies must be AGPL-outbound-compatible.** Every dependency must be
   redistributable under an AGPL-3.0-only outbound (permissive, or GPL/AGPL-

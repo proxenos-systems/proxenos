@@ -39,11 +39,13 @@ material. The docs tree was reorganized in v1-prelim-docs-update
 ## Licensing & governance
 
 - [`docs/architecture/licensing-and-contribution.md`](architecture/licensing-and-contribution.md)
-  — open-core / AGPL-3.0-only boundary, the ownership + mere-aggregation
-  shields, the commercial dual-license, the CLA (HA-CAA), and the
-  cross-repo no-contamination rules.
+  — open-core / AGPL-3.0-only boundary, the copyright-ownership shield, the
+  commercial dual-license, the CLA (HA-CAA), and the in-repo `ee/` license
+  boundary (ADR 0010).
 - [`docs/decisions/0009-agpl-open-core-and-cla.md`](decisions/0009-agpl-open-core-and-cla.md)
   — the relicensing decision (FSL → AGPL open core) and its alternatives.
+- [`docs/decisions/0010-coordinator-open-closed.md`](decisions/0010-coordinator-open-closed.md)
+  — the coordinator open/closed line (the zero-knowledge boundary; amends 0009 point 2).
 - Root: [`LICENSE`](../LICENSE) (AGPL-3.0-only),
   [`COMMERCIAL-LICENSE.md`](../COMMERCIAL-LICENSE.md),
   [`CONTRIBUTING.md`](../CONTRIBUTING.md),

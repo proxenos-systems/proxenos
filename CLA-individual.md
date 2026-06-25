@@ -32,7 +32,7 @@ file exists to make the chosen options unambiguous and reviewable.
    it chooses, including proprietary and commercial licenses** — it is **not**
    restricted to OSI/FSF-approved licenses. Assignment alone does not permit
    proprietary relicensing; this §2.3 selection is what enables the commercial
-   dual-license and the separate proprietary control-plane.
+   dual-license and the commercial `ee/` coordinator tier (in-repo; ADR 0010).
    <!-- COUNSEL: select the Harmony §2.3 "any" outbound option, NOT the "FSF/OSI-approved" option. -->
 4. **Patent license (Harmony patent clause).** You grant the Project a patent
    license over your Contribution. <!-- COUNSEL: confirm the Harmony patent clause. -->
