@@ -154,13 +154,18 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
-## The seeded default (`claude-code`)
+## The seeded defaults (`claude-code`, `pi`)
 
-v1.0 SEEDS one default recipe (`proxenos-recipes/src/defaults.rs`) — the
-machinery stays harness-agnostic; more harnesses are operator-registered
-config, not code:
+v1.0 seeds **two** brokered defaults (`proxenos-recipes/src/defaults.rs`) — the
+machinery stays harness-agnostic, and seeding well-supported harnesses is
+curation (each seed is idempotent + operator-removable, so a default costs an
+operator nothing). v1.0/phase-11 overrides phase-4's single-seeded-default
+*stance* (a posture, not a constraint) while keeping its empirical lesson: a
+seeded recipe must work out-of-box, so a harness whose support is unproven stays
+operator-registered, **not** seeded (the `claude-code-local` lesson — below, and
+§"Additional brokered harnesses").
 
-- **`claude-code`** (v1.0/phase-7; stable id `...0002`) — **the seeded
+- **`claude-code`** (v1.0/phase-7; stable id `...0002`) — **the flagship seeded
   default**: `endpoint_config.base_url = proxenos://broker` (translated at
   launch to the in-guest pump address — see
   [`endpoint.md`](endpoint.md)), `model_override: "proxenos/default"` (the
@@ -169,6 +174,13 @@ config, not code:
   setup+git-only egress policy (brokered inference rides the per-sandbox
   channel, not egress, so no inference destination exists in the policy).
   This is the recorded-flagship recipe.
+- **`pi`** (v1.0/phase-11; stable id `5049c0de-…`) — the same brokered shape in
+  the **OpenAI-compatible** flavor (Pi, `@earendil-works/pi-coding-agent`), the
+  lower-risk additional harness. Its own seed generation
+  (`default-recipes-pi.seeded`), so it lands once on existing installs too. Full
+  shape + runbook in §"Additional brokered harnesses". (**OpenCode** is the same
+  shape but is **not** seeded until its local tool-calling is operator-validated
+  — the Vercel-AI-SDK weak spot.)
 There is **no `claude-code-local` recipe** as of v1.0/0.10.5. The shared shape
 the brokered seed defines (`claude_code_broker_recipe`) is also what
 `claude_code_variant` clones for a **direct-to-backend** recipe (the
@@ -375,6 +387,128 @@ strategos/automation-driven.** A flat-rate subscription token driving
 automated agent loops is precisely the pattern the upstream enforcement
 targets; Proxenos will not route automation through it. Automation uses
 `claude-code-api` (metered, brokered) or local inference.
+
+## Additional brokered harnesses — Pi and OpenCode (v1.0/phase-11)
+
+Phase-11 adds two more agentic harnesses as **brokered, local-model-only**
+recipes on the phase-4 machinery — **Pi** and **OpenCode**. Both speak the
+OpenAI chat-completions protocol (`ApiFlavor::OpenAiCompatible`, which the
+phase-7 endpoint serves at `POST /v1/chat/completions`) over `proxenos://broker`,
+and both have first-class non-interactive modes, so the standard provision/exec
+path covers them — neither needs the
+[`future/0030`](../future/0030-terminal-pane-broker-env.md) interactive-broker
+carve-out (that exists only for Claude Code's hardcoded TUI preflight). They are
+clones of a shared brokered shape (`openai_broker_recipe`): keyless
+(`credential_handles: []` — the endpoint strips client auth at ingress),
+`model_override: "proxenos/default"` (the Any alias), the workspace/harness
+mounts, `harness_egress_policy` (setup + git only — **no inference destination**,
+the structural proof that cloud inference is denied; brokered inference rides the
+per-sandbox channel), and the HOME/TMPDIR/npm env on the writable harness mount.
+
+### Endpoint-redirect: the one new piece of work (config-file from env)
+
+Claude Code takes its endpoint from `ANTHROPIC_BASE_URL` (env), which the recipe
+already injects. Pi and OpenCode are **config-file-driven** and **ignore
+`OPENAI_BASE_URL`** for their base URL — established empirically (primary
+sources):
+
+- **Pi** reads its endpoint from `~/.pi/agent/models.json`; there is no
+  `--base-url` flag and the maintainer explicitly **declined** an
+  `OPENAI_BASE_URL` env override (`earendil-works/pi#8`, closed via the
+  config-file solution). Env vars supply only the API key.
+- **OpenCode** resolves its base URL from `opencode.json`
+  (`provider.<id>.options.baseURL`) only — its `provider.ts` reads no
+  `OPENAI_BASE_URL`; env supplies only the key (via `{env:OPENAI_API_KEY}`).
+
+So each recipe's `setup_command` **writes the config file at launch from the
+injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL`**, via an unquoted `sh -c` heredoc
+(`config_write_then_install`). Reading the value the env-injection already
+computes means the file and the env can never diverge, and the broker sentinel's
+launch-time translation (`proxenos://broker` → `http://<guest-addr>/v1`, the
+`/v1`-suffix convention) is the single source of the address — never a literal in
+the recipe row.
+
+**Provisioning decision (recorded): setup_command-writes-config-from-env, NO
+recipe-schema change.** Both harnesses force a config file, which the phase-11
+PRD names as the trigger to *consider* a `config_files` descriptor field — but
+that resolves to "not yet":
+
+- The existing `setup_command` (a literal argv run with the injected endpoint
+  env present and write access to `HOME=/harness`) is already sufficient: a
+  short `sh -c` heredoc writing one JSON file is mechanically identical to what
+  the seeded `claude-code` already does for its npm install. **Zero new
+  normative surface** — no migration, no proto tag, no codec round-trip, no
+  validation rule, no audit kind.
+- A `config_files: Vec<{guest_path, template}>` field is a one-way-harder door:
+  a new struct + an append-only proto tag (permanent), codec + proptest
+  coverage, path/template validation, and a templating decision — frozen into
+  the wire contract for N=2 cases a shell wrapper already covers. That spends the
+  freedom to change the surface for no consumer.
+- The trigger to generalize is crisp and the migration is additive: a **third**
+  config-file-driven harness, or the first config a `setup_command` genuinely
+  can't express (a binary file, a non-shell-expressible value). At that point
+  `config_files` is a clean additive field and these two recipes migrate their
+  heredoc body into a `template` with no behavior change.
+
+### Pi (`pi`) — seeded
+
+`pi_broker_recipe()` (stable id `5049c0de-0000-4000-8000-000000000001`), seeded
+as a default (`default-recipes-pi.seeded`, its own generation). The setup writes
+Pi's config from the injected env, then installs Pi:
+
+```sh
+set -e
+mkdir -p "$HOME/.pi/agent"
+cat > "$HOME/.pi/agent/models.json" <<EOF
+{"providers":{"proxenos":{"baseUrl":"$OPENAI_BASE_URL","api":"openai-completions","apiKey":"$OPENAI_API_KEY","models":[{"id":"$OPENAI_MODEL"}]}}}
+EOF
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent@0.80.2
+```
+
+- `@earendil-works/pi-coding-agent` is the canonical package (the
+  `@mariozechner/*` scope is **deprecated**); pinned `@0.80.2` for
+  reproducibility (`future/0015` pre-bakes it eventually). `--ignore-scripts` is
+  safe — no npm lifecycle scripts, the one binary dep is prebuilt WASM.
+- `api: "openai-completions"` is Pi's OpenAI chat-completions provider type;
+  provider key `proxenos`, declared model id `$OPENAI_MODEL` (= `proxenos/default`).
+- Pi drives provider SDKs **directly** (not the Vercel AI SDK), which is why it
+  is the lower-risk local harness and is seeded.
+
+**Operator live-e2e runbook** (operator-run on GPU hardware — CI has no served
+model; the phase-10 operator-recorded precedent). Launch + drive Pi's
+non-interactive `-p` mode through `proxenos://broker` to a local backend:
+
+```console
+# Pi is seeded — find its id from the recipe list.
+proxenos-test-client recipe list | jq -r '.[] | select(.name=="pi") | .id'
+
+# Launch (the returned caps are session-bound — drive launch + exec from ONE
+# session, the e2e-harness shape).
+proxenos-test-client recipe launch <pi id> --workspace <dir> --harness <dir>
+
+# Exec the entrypoint in non-interactive mode (the operator drives the e2e):
+pi --provider proxenos --model proxenos/default -p \
+  "List the files here, read README.md, and summarize it in two sentences."
+```
+
+The e2e must show: (1) a real inference round-trip through `proxenos://broker` to
+a local pool (a sandbox-consumer `route.decided`); (2) a tool actually invoked +
+executed (read/edit/bash), not merely described; (3) **cloud egress denied** —
+the policy carries no inference destination, so any reach for a cloud endpoint is
+refused; (4) `recipe.launched` audited. On success Pi is the validated local
+harness. **Operator-recorded result:** _pending — to be recorded on GPU
+hardware._
+
+**Open questions the operator confirms live** (web research can't settle):
+
+1. `pi --list-models` shows `proxenos/default` resolving under provider
+   `proxenos`, and `--provider proxenos --model proxenos/default` dispatches to
+   it (the slash-in-model-id resolution was inferred, not seen literally).
+2. The declared model id reaches the broker verbatim (it expects
+   `proxenos/default` for the alias rewrite).
+3. Pi's `~/.pi` writes + the global-install `pi` bin land on the writable harness
+   mount with `pi` on PATH for the entrypoint exec (this reuses the claude-code
+   recipe's HOME/npm env block, live-proven for claude-code).
 
 ## Guest images
 

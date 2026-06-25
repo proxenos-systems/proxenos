@@ -393,3 +393,68 @@ async fn seeded_claude_code_recipe_is_present_and_removal_survives_restart() -> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn seeded_pi_recipe_is_present_and_brokered() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // v1.0/phase-11: the daemon seeds the brokered `pi` harness as a SECOND
+    // default (its own `default-recipes-pi.seeded` generation) — the
+    // OpenAI-compatible brokered shape, alongside (not replacing) claude-code.
+    let seeded = list_recipes(&mut d, &cap, true).await?;
+    let pi = seeded
+        .recipes
+        .iter()
+        .find(|r| r.name == "pi")
+        .ok_or_else(|| anyhow!("the daemon should seed the brokered `pi` default recipe"))?;
+    anyhow::ensure!(pi.enabled, "the seeded pi recipe should be enabled");
+    anyhow::ensure!(
+        pi.entrypoint == ["pi".to_string()],
+        "pi's entrypoint is the pi binary"
+    );
+    let endpoint = pi
+        .endpoint_config
+        .as_ref()
+        .ok_or_else(|| anyhow!("pi carries an endpoint config"))?;
+    anyhow::ensure!(
+        endpoint.base_url == "proxenos://broker",
+        "pi is brokered, not direct: {}",
+        endpoint.base_url
+    );
+    anyhow::ensure!(
+        endpoint.api_flavor == recipes_proto::ApiFlavorProto::ApiFlavorOpenaiCompatible as i32,
+        "pi speaks the OpenAI-compatible flavor"
+    );
+    anyhow::ensure!(
+        endpoint.model_override == "proxenos/default",
+        "pi targets the Any alias out of box: {}",
+        endpoint.model_override
+    );
+    anyhow::ensure!(
+        pi.credential_handles.is_empty(),
+        "brokered pi is keyless in-guest (the endpoint strips client auth)"
+    );
+    // The setup writes Pi's config from the injected endpoint env, then installs
+    // (the exact shell shape is pinned by the `pi_setup_command_writes_config_from_env`
+    // unit test; here just confirm a setup command is present at all).
+    let argv = pi
+        .setup_command
+        .as_ref()
+        .map(|s| s.argv.as_slice())
+        .unwrap_or_default();
+    anyhow::ensure!(
+        argv.iter().any(|a| a.contains("models.json"))
+            && argv.first().map(String::as_str) == Some("sh"),
+        "pi's setup is an `sh -c` that writes ~/.pi/agent/models.json"
+    );
+    // claude-code is STILL seeded — pi is additive, not a replacement.
+    anyhow::ensure!(
+        seeded.recipes.iter().any(|r| r.name == "claude-code"),
+        "claude-code stays seeded alongside pi (two defaults now)"
+    );
+    Ok(())
+}
