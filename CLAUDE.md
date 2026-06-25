@@ -666,6 +666,28 @@ or change an invariant, write it **in full there** and add/update **one line** h
   AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
 
+### Mesh coordinator & device identity (ADRs 0010–0012, forthcoming v2)
+
+- Addressing (ADR 0012): a mesh `IP→device` binding is authoritative ONLY via a
+  phone-rooted-chain signature; the coordinator may *propose* a candidate address and
+  *publish* a `name→address` map, but never *signs, holds, or alters* the binding
+  (resolves `0011`'s `mesh_ip` as bind/N).
+- Pluggable allocator (ADR 0012): `mesh_ip` is phone-signed; the *allocator* is a
+  separate, pluggable concern (prosumer: phone; org: coordinator proposes, chain
+  signs). Phone-allocation must not be hard-coded as the only path.
+- Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
+  `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
+  the coordinator/`ee/` layer and changes without re-issue.
+- Self-host / no-plaintext (ADR 0012): the coordinator control channel is
+  mesh-trust-root-authenticated with no plaintext mode; backends are localhost-only and
+  reached *through* the encrypted mesh; no supported config exposes a plaintext port.
+- Signature algorithm (ADR 0011): device/root signing is P-256/ECDSA, hardware-resident
+  in each platform's secure element, exactly one algorithm per cert `format_version` (no
+  runtime agility); software signing uses RFC 6979; `format_version` is the sole
+  algorithm-migration hook (PQC = a future version, likely a P-256+PQC hybrid).
+  WireGuard keys remain X25519. (v1.0.0 ships NO device cert — the v1 trust artifact is
+  the capability lattice.)
+
 ## Workflow conventions
 
 - For any new milestone or non-trivial change, **propose a plan first**

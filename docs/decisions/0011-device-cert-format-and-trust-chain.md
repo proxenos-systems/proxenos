@@ -1,0 +1,186 @@
+# ADR 0011 — Device certificate format and trust chain
+
+> **Status:** Accepted
+> **Date:** 2026-06-24
+> **Related:** [ADR 0010](0010-coordinator-open-closed.md) (the cert format +
+> validation are AGPL/zero-knowledge-critical; issuing multi-level chains is the
+> commercial `ee/` tier), [ADR 0012](0012-zero-knowledge-boundary.md) (resolves
+> this ADR's `mesh_ip` addressing decision as bind/N and defines the boundary the
+> cert chain enforces), [ADR 0005](0005-defer-mesh-to-v2.md) (mesh is v2), the mesh
+> architecture threads (the three-plane E2EE sketch — the phone-rooted CA; the
+> Fable 5 review — the four reserved fields + device-identity-≠-keys),
+> `future/0022` (cross-host capability token — the runtime grant that rides on the
+> cert's identity).
+
+## Context
+
+The device certificate is the mesh's identity artifact: the phone's mesh root key
+signs a cert binding a device's keys to the mesh, and every authenticated mesh
+action (the WireGuard handshake, cross-host capability grants) chains back to it.
+The coordinator distributes certs but cannot forge them — the phone is the only CA
+— so under ADR 0010 the cert format and its validation are **AGPL, in the open
+base**: their auditability is what makes the unforgeable-trust / zero-knowledge
+claim *checkable* rather than asserted.
+
+Two properties make the format a one-way door:
+
+1. **Re-issuing certs to fielded devices is a brutal, brand-damaging migration**
+   (every device must re-pair). The format must therefore be **versioned from
+   birth** and **reserve forward fields it does not yet use**, so that v2/v3
+   capabilities (gateways, multi-user, post-quantum keys) do not force a re-pair.
+2. **v1.0.0 ships no device cert** (verified — the v1 trust artifact is the
+   capability lattice). So "cert-format v1" is **born in the mesh epic (product
+   v2)**, not retrofitted into the shipped product. The Fable 5 review's "reserve
+   these fields in v1" is realized as "reserve them in the *first* cert-format
+   version," which this ADR defines. There is no pre-existing cert to migrate; the
+   obligation is to get version 1 right because version 2 is the expensive one.
+
+This ADR fixes the identity model, trust-chain semantics, the forward-reserved
+fields, and the versioning discipline — the parts costly to change once certs are
+fielded — while deferring the choices that remain genuinely open (where the org
+chain roots).
+
+## Decision
+
+1. **Device identity ≠ device keys.** The principal is a **stable, opaque device
+   ID (a UUID)**, minted at first pairing and never reused; it is what the data
+   model, the audit log, and ACLs reference. Cryptographic keys — the X25519
+   (WireGuard) key, the **P-256/ECDSA signing key** (hardware-resident in each
+   platform's secure element — phone Secure Enclave, Android StrongBox, or a TPM
+   on a self-hosted root), and any future post-quantum key — are **rotatable
+   attributes** the cert binds to that identity, not the identity itself. Key rotation re-issues a cert for the *same* device ID; it is not a new
+   device. (The cheap-now / six-month-migration-if-wrong decision from the
+   architecture review.)
+
+2. **Trust chain: phone-rooted, depth-1 for prosumers, chain-depth ≥ 2 reserved.**
+   The prosumer/self-host model is **mesh-root (phone) → device**, a single
+   signature. The format reserves a **chain-depth field and the issuer-chain
+   structure for depth ≥ 2** (`org → user → device`) so the multi-user/enterprise
+   hierarchy can be added without a format break. Per ADR 0010, **validating** any
+   valid chain (depth 1 or N) is AGPL/open; **issuing** the intermediate org/user
+   certs (depth ≥ 2) is the commercial `ee/` tier. A prosumer validator accepts and
+   verifies a multi-level chain it encounters — it simply has no commercial path to
+   *mint* one.
+
+3. **Four forward-reserved fields, present in cert-format v1, unpopulated/at
+   defaults in the prosumer MVP:**
+   - **`mesh_ip`** — the device's mesh-internal address, **phone-signed into the
+     cert (bind / N)**, specified **IPv6-first, generously ranged (a large ULA
+     space), and version-tagged** so addressing-scheme evolution is a field-value
+     change rather than a format break and there is no address exhaustion at scale.
+     The *allocator* is a separate, pluggable concern — prosumer: the phone
+     allocates and signs; org tier: the coordinator *proposes* a non-colliding IP
+     and the appropriate chain cert *signs it in* — but the binding is authoritative
+     only via the phone-rooted-chain signature. See ADR 0012 for the addressing
+     invariant and the reasoning behind bind/N.
+   - **`allowed_routes`** — CIDR(s) a device may route for, for the
+     gateway / subnet-router role.
+   - **`role`** — role claims (plain node, relay, gateway, and headroom for
+     org-tier roles), so version-gated behavior keys off a *signed* field rather
+     than out-of-band config.
+   - **`chain_depth` / issuer-chain structure** — per decision 2.
+
+4. **Format basis: a compact, versioned, P-256/ECDSA-signed structure modeled on
+   the Nebula certificate field set — not X.509 — with exactly one signature
+   algorithm per format version.** Encode in the project's existing protobuf (or
+   CBOR/COSE), carry an explicit **`format_version`**, and sign with the phone's
+   (or self-hosted root's) **P-256 key**. P-256 is chosen because it is the
+   **universal secure-element curve**: phone Secure Enclave, Android StrongBox,
+   TPM 2.0, HSMs, and smartcards all implement non-extractable P-256/ECDSA, while
+   **none reliably implement Ed25519** (iOS Secure Enclave: none; Android
+   StrongBox: explicitly not implemented — only the weaker TEE tier; TPM:
+   sparse/optional) — so P-256 is the only curve that keeps the root key
+   hardware-resident across *every* root scenario (phone, Mac, Linux-with-TPM).
+   Software signing (a root with no secure element) uses **RFC 6979 deterministic
+   ECDSA**, which removes the nonce-reuse risk that is ECDSA's only material
+   weakness; hardware-resident signing relies on the secure element's TRNG. Borrow
+   the *field model* (identity, keys, validity, IP, groups→roles, issuer chain)
+   from Nebula/SPIFFE rather than inventing semantics; reject X.509/ASN.1 as the
+   wrong weight and a parser-footgun surface. **No runtime signature-algorithm
+   agility** — exactly one algorithm per `format_version`, following the WireGuard
+   "cryptographic versioning, not agility" principle (runtime negotiation is what
+   gave TLS its downgrade attacks). The validator does explicit version
+   negotiation; an unknown forward-optional field is ignorable by an older
+   validator **only where doing so cannot change a trust decision** — fields that
+   would change a trust decision gate on `format_version`, never silent-ignore.
+   **`format_version` is the single algorithm-migration hook**: when a
+   post-quantum signature is standardized and supported by the secure elements,
+   that is a new format version — likely a **P-256 + PQC hybrid** so the cert is
+   safe if either algorithm holds — rolled out via the version negotiation already
+   specified, never two live algorithms in one version.
+
+5. **The cert format and validation live in the AGPL base; issuance of multi-level
+   chains is `ee/`.** (Restating the ADR 0010 line for this artifact so it is not
+   re-litigated.)
+
+## Consequences
+
+- **The reserved fields foreclose nothing and cost little now.** v1 certs carry
+  the fields at defaults (`mesh_ip` excepted — it is populated and signed from the
+  start under bind/N); v2 features (gateways, org hierarchy, PQ keys) populate the
+  rest with no re-pair. This is the entire point of fixing the format before
+  fielding certs.
+- **Addressing is resolved, not deferred.** `mesh_ip` is phone-signed into the cert
+  (bind/N) with a pluggable allocator; the coordinator may propose and name an
+  address but never signs or alters the binding. The full reasoning and the
+  boundary it enforces live in ADR 0012; this ADR carries only the field spec.
+- **One semantic decision remains genuinely open — flagged so it is not lost:**
+  **where the depth-≥2 chain roots.** The prosumer root is the phone. The
+  `org → user → device` chain needs a root: an **admin's phone** (preserves the
+  phone-rooted differentiator at the org tier) versus an **org CA / managed key**
+  (breaks phone-rooting for orgs). The `role`/issuer-chain fields are specified to
+  support *either*, so the multi-user-tier design is not foreclosed — but the
+  phone-rooted thesis argues for admin-phone-rooting, and the commercial-tier ADR
+  must close it.
+- **Versioning is the migration insurance.** `format_version` present from v1 +
+  validator negotiation makes the v2 capability rollout additive, not a re-pair
+  event.
+- **The signing algorithm keeps the root hardware-resident everywhere, and PQC is
+  a version bump not a re-pair.** P-256/ECDSA is enclave/StrongBox/TPM-resident on
+  phone, Mac, and self-hosted roots — the property that matters most for a root CA
+  under a mobile app/OS-compromise threat model. The WireGuard key is a *separate*
+  X25519 key (`boringtun` holds it in app memory regardless of secure-element
+  support — not a residency candidate, and WireGuard mandates Curve25519). The
+  post-quantum future arrives as a `format_version` (likely P-256 + PQC hybrid) via
+  the negotiation already specified, never a second live algorithm.
+- **Auditability holds.** Cert format + validation being AGPL (0010) means the
+  trust chain is verifiable end to end; a closed format would have made the
+  unforgeable-trust claim uncheckable.
+- **Downstream:** the coordinator phase implements cert distribution against this
+  format; `future/0022`'s capability-token envelope references the **device ID**
+  (decision 1) as its subject; the multi-user-tier ADR closes the org-rooting
+  question above.
+
+## Alternatives considered
+
+- **Invent a bespoke cert format.** Rejected — reinventing trust-cert semantics is
+  a footgun; the Nebula/SPIFFE field models already encode the hard-won shape
+  (identity, validity, groups/roles, issuer chains).
+- **X.509 / SPIFFE-X509-SVID as the encoding.** Standard tooling, and the
+  trust-domain model fits `org → user → device`. Rejected as the *encoding* because
+  X.509/ASN.1 is heavyweight and parser-risk-dense for a mesh device cert — the
+  field model is borrowed, the ASN.1 bytes are not. A compact P-256/ECDSA-signed
+  proto/CBOR structure gets the same semantics at far lower weight and versions
+  more cleanly.
+- **Ed25519 signing, or runtime signature agility.** Ed25519 is the better curve
+  *in software* (deterministic nonces, simpler, Curve25519 family), and agility
+  feels future-proof. Rejected: **no secure element reliably implements Ed25519**
+  (iOS SE none; Android StrongBox not implemented; TPM sparse), so an Ed25519 root
+  cannot be hardware-resident — the property that matters most for a root CA —
+  while P-256 can be, everywhere; **RFC 6979** already gives software P-256
+  Ed25519's nonce safety; and runtime sig-alg agility adds downgrade surface (the
+  TLS lesson) for no benefit, since `format_version` provides clean future
+  migration without two live algorithms. A hard NIST-curve-aversion *policy* is the
+  only remaining Ed25519 case, and it is addressable later via the same
+  `format_version` hook — not a reason to carry the surface now.
+- **Identity = the public key (no separate device ID).** Simplest, but it makes key
+  rotation indistinguishable from device replacement and breaks every ACL/audit
+  reference on rotation — the exact migration decision 1 avoids. Rejected.
+- **No reserved fields; add them when needed.** Rejected — this *is* the one-way
+  door: adding a trust-affecting field after certs are fielded forces a re-pair of
+  the entire mesh.
+- **`mesh_ip` assigned by the coordinator (T), or fixed IPv4.** Rejected — see ADR
+  0012: coordinator-assigned addressing puts the coordinator in the addressing path
+  for a marginal security delta, and fixed IPv4 risks exhaustion and makes
+  addressing evolution a format break. Bind/N + IPv6-first + version-tagged is the
+  chosen form.

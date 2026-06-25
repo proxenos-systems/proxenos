@@ -1,0 +1,163 @@
+# ADR 0012 — The zero-knowledge boundary
+
+> **Status:** Accepted
+> **Date:** 2026-06-24
+> **Resolves:** [ADR 0011](0011-device-cert-format-and-trust-chain.md) deferred
+> `mesh_ip` bind-vs-assign decision → **bind (N)**, via the addressing invariant
+> below.
+> **Amends:** [ADR 0011](0011-device-cert-format-and-trust-chain.md) decision 3
+> (`mesh_ip` is now specified IPv6-first, generously ranged, version-tagged) — see
+> Consequences.
+> **Related:** [ADR 0010](0010-coordinator-open-closed.md) (the open/closed line is
+> drawn *at* this boundary; the AGPL base coordinator being auditable is what makes
+> this enumeration *verifiable*), the mesh architecture threads (the zero-knowledge
+> coordinator design + the Fable 5 review's untrusted-signed-state-cache),
+> `future/0022` (cross-host capability token).
+
+## Context
+
+The "zero-knowledge coordinator" is the load-bearing differentiator: compromise the
+coordinator and you get denial-of-service and metadata, **never** plaintext or
+forged trust. For that claim to be *enforceable rather than asserted*, the boundary
+must be written down **by construction, before any coordinator code** — an explicit
+enumeration of what the coordinator must never see or do, against which all
+coordinator code is checked. This is the third of the three gating documents (after
+`0010` open/closed and `0011` cert format), and the one both now lean on: `0010`
+point 3 made "the zero-knowledge floor" the rule for what stays open, and `0011`
+deferred its `mesh_ip` decision *to this doc* because the bind-vs-assign choice is
+adjudicated by the boundary, not decided inside the cert format in isolation.
+
+This ADR (a) enumerates the boundary, (b) resolves the one place two prior
+directions conflicted — the `mesh_ip` bind-vs-assign — and (c) records the
+operational invariants that keep the boundary from being eroded by scale, business
+features, or a hurried self-host.
+
+## Decision
+
+### 1. The hard boundary — what the coordinator MUST NEVER do or see
+
+- **Never sees plaintext inference data.** Prompts, completions, and all
+  application traffic are WireGuard-encrypted end to end; the coordinator handles
+  only opaque-encrypted bytes, and only when relaying.
+- **Never holds the mesh root key.** The phone is the only CA; the coordinator
+  cannot forge a cert.
+- **Never holds any device private key.** It sees only public keys, inside signed
+  certs.
+- **Never can decrypt relay traffic.** DERP-style relay forwards opaque encrypted
+  UDP; the coordinator has no key for it.
+- **Never makes the addressing binding authoritative** — the **addressing
+  invariant**: a mesh IP→device binding is authoritative *only* via a signature
+  from the phone-rooted certificate chain. The coordinator never *signs, holds, or
+  alters* that binding. It *may* propose a candidate address (the org-tier hybrid,
+  decision 3) and *may* publish a name→address mapping (the naming authority); it
+  may never make the binding real — only the chain's signature does. (This resolves
+  `0011`'s deferred `mesh_ip` decision in favor of **bind / N**: the IP is
+  phone-signed into the cert.)
+- **Never makes trust decisions.** It distributes signed certs and signed state;
+  trust validation is client-side against the phone-rooted chain.
+
+### 2. What the coordinator MAY see and do (stated honestly)
+
+The boundary is about *data, key material, trust forgery, and authoritative
+addressing* — not about hiding all metadata, which a coordination service
+necessarily handles. The coordinator legitimately sees and does: device public keys
+and signed certs (cannot forge); the **name→IP map** (the naming authority);
+**signaling / NAT-traversal connection metadata** — who connects to whom, and when
+(the unavoidable metadata of coordination; the claim is no *data*, not no
+*metadata*); **opaque-encrypted relay bytes**; and it serves as the **untrusted
+signed-state cache** — the revocation list *and*, under N, the allocation table,
+both as signed certs it cannot forge. Choosing N makes this cache load-bearing for
+**two** recoveries (revocation *and* allocation), so its design must hold both, not
+revocation alone.
+
+### 3. The pluggable-allocator rule
+
+The mesh IP is phone-signed into the cert; the **allocator is a separate, pluggable
+concern**, not fixed by the format. Prosumer tier → the phone allocates and signs.
+Org tier → the coordinator *proposes* a non-colliding IP and the appropriate chain
+cert *signs it in* (the hybrid). This is exactly why the addressing invariant
+forbids the coordinator *signing* the binding but permits it *proposing*: proposing
+leaks nothing (the IP is metadata the coordinator already sees in the cert), while
+signing would be forgery. The rule preserves the org-scale path and avoids
+phone-as-IPAM collisions and onboarding friction, without surrendering the
+signed-into-the-cert integrity. **Do not hard-code phone-allocation as the only
+path** in the v2 implementation — that is the trap that would foreclose the org
+tier.
+
+### 4. The authorization-vs-policy split
+
+The cert binds **authorization** — what a device *may* do (`role`,
+`allowed_routes`, chain position) — which changes rarely and is signed. Mutable
+operational **policy** — what a device is allowed to do *right now*
+(enable/disable, scoping, limits) — lives in the coordinator / `ee/` layer and
+changes **without re-issue**. This keeps business reconfiguration off the re-issue
+path, so multi-user/observability/policy features never generate cert churn.
+
+### 5. Self-host security commitments (the secure config is the default)
+
+- **The coordinator control channel is authenticated by the mesh trust root and has
+  no plaintext mode.** Its transport security bootstraps from its own phone-rooted
+  cert; there is no "configure TLS yourself" step a hurried self-hoster skips by
+  running it in the clear.
+- **The data path is WireGuard, encrypted by definition** — safe to expose;
+  exposing mesh ports is never the unencrypted-port mistake.
+- **Backends stay localhost-only, reached *through* the encrypted mesh** (the
+  "through the mesh, not direct" principle). Cross-host access is daemon-to-daemon
+  over WireGuard proxying to a *localhost* backend, so the self-hoster never has a
+  reason to expose a plain-HTTP backend port. This *is* the unencrypted-port
+  mitigation: the raw cross-host HTTP path that would invite open plaintext ports
+  is the path the mesh deletes.
+- **The secure configuration is the path of least resistance** — coordinator
+  defaults to mesh-authenticated transport; the daemon defaults to localhost
+  backends + mesh federation; no supported configuration exposes a plaintext port.
+  The easy thing is the secure thing.
+
+## Consequences
+
+- **Resolves `0011`'s `mesh_ip` bind-vs-assign (→ bind / N) and tightens `0011`
+  decision 3:** `mesh_ip` is specified **IPv6-first, generously ranged (a large ULA
+  space), and version-tagged**, so future addressing evolution is a field-value
+  change rather than a format break, and there is no address exhaustion at scale.
+  (`0011` keeps its number; add an `Amended by: 0012` pointer at its decision 3.)
+- **`0010` exists to protect this boundary.** The ZK-critical base coordinator
+  being AGPL/auditable is precisely what makes this enumeration verifiable; a closed
+  coordinator would have made "zero-knowledge" an assertion, not a checkable
+  property.
+- **Enforce structurally where feasible, not by policy alone.** The strongest form
+  of each "never" is architectural — the coordinator simply never possesses a key
+  that could decrypt data or forge a cert, and the binding path simply has no
+  coordinator-signing branch — so the boundary holds even against coordinator
+  compromise, which is the threat model.
+- **The N-over-T security delta is marginal — recorded so it is not oversold.**
+  WireGuard authenticates by static key, so a malicious coordinator cannot
+  impersonate or intercept via address manipulation in *either* model; at most it
+  could misdirect a flow (a targeted DoS it can already achieve via discovery /
+  signaling / relay). N is chosen for the **clean invariant, autonomy, and the
+  one-sentence pitch** ("our coordinator can't even assign your addresses"), not a
+  large cryptographic win.
+- **Downstream:** the coordinator phase implements against this enumeration (it is
+  the contract); `architecture/invariants.md` gains the addressing invariant, the
+  pluggable-allocator rule, the authorization-vs-policy split, and the self-host
+  commitments as named invariants; the coordinator-as-signed-state-cache design
+  must hold revocation *and* allocation.
+
+## Alternatives considered
+
+- **Assert zero-knowledge without enumerating it.** Rejected — an un-enumerated
+  boundary is unenforceable; the claim becomes marketing rather than architecture,
+  and there is no contract to check coordinator code against. The entire point is
+  "by construction, before code."
+- **Coordinator-assigned addressing (T).** Rejected — it puts the coordinator in
+  the addressing path, trading a clean invariant for a mitigating-factors argument
+  ("it assigns, but key-auth makes that safe"). The adversarial pass found the
+  security delta marginal but the clean-invariant / autonomy / narrative cost real;
+  for a maximal-ZK product the clean invariant wins. The pluggable-allocator hybrid
+  (decision 3) recovers T's at-scale allocation benefit without surrendering the
+  signed binding.
+- **Pure-N with no allocator flexibility (the phone always allocates).** Rejected —
+  phone-as-IPAM collides at org scale and adds phone-availability friction to
+  onboarding; the pluggable-allocator rule preserves the org path while keeping the
+  binding phone-signed.
+- **Fixed IPv4 `mesh_ip`.** Rejected — a 32-bit address space risks exhaustion at
+  scale and makes addressing-scheme evolution a format break; IPv6-first with a
+  generous range and a version tag keeps evolution inside the reserved field.

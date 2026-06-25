@@ -1436,3 +1436,51 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   compatible copyleft). The `deny.toml` license allow-list is the enforcement; a
   dependency with an incompatible or unknown license fails the gate. `GPL-2.0-only`
   is incompatible with the v3 family and is deliberately absent from the allow-list.
+
+---
+
+## Mesh coordinator & device identity (ADRs 0010–0012, forthcoming v2)
+
+See also `docs/decisions/0011-device-cert-format-and-trust-chain.md`,
+`docs/decisions/0012-zero-knowledge-boundary.md`,
+`docs/decisions/0010-coordinator-open-closed.md`, and
+`docs/architecture/licensing-and-contribution.md`. These are the **by-construction**
+rules the v2 mesh coordinator and device-cert code must satisfy *before any of it is
+written* — no mesh/cert code or `ee/` exists yet, and **v1.0.0 ships no device
+certificate** (the v1 trust artifact is the local capability lattice). They draw the
+zero-knowledge boundary the Licensing & contribution open/closed line above falls on.
+
+- **Addressing — the binding is authoritative only via a phone-rooted-chain
+  signature (ADR 0012).** A mesh `IP→device` binding is real ONLY when signed by the
+  phone-rooted certificate chain; the coordinator MAY *propose* a candidate address
+  and *publish* a `name→address` map (the naming authority), but it NEVER *signs,
+  holds, or alters* the binding. This is the resolution of `0011`'s deferred `mesh_ip`
+  decision in favour of bind/N.
+- **Pluggable allocator — `mesh_ip` is phone-signed, the allocator is separate
+  (ADR 0012).** The IP is signed into the cert by the chain, but *who allocates* it is
+  a distinct, pluggable concern — prosumer: the phone allocates and signs; org: the
+  coordinator proposes a non-colliding IP and the appropriate chain cert signs it in.
+  Phone-allocation MUST NOT be hard-coded as the only path (that traps out the org
+  tier).
+- **Authorization vs policy — the cert binds authorization, the layer holds policy
+  (ADR 0012).** The signed cert binds *authorization* (`role`, `allowed_routes`, chain
+  position) — rare and re-issue-gated — while mutable operational *policy*
+  (enable/disable, scoping, limits) lives in the coordinator / `ee/` layer and changes
+  WITHOUT re-issue, so business reconfiguration never generates cert churn.
+- **Self-host has no plaintext mode (ADR 0012).** The coordinator control channel is
+  authenticated by the mesh trust root with NO plaintext fallback; backends stay
+  localhost-only and are reached *through* the encrypted mesh (cross-host access is
+  daemon-to-daemon over WireGuard to a localhost backend — never a direct cross-host
+  backend connection or an exposed plain-HTTP port), so no supported configuration
+  exposes a plaintext port and the secure configuration is the path of least
+  resistance.
+- **Cert/root signing is P-256/ECDSA, one algorithm per `format_version` (ADR 0011).**
+  Device and root signing keys are P-256/ECDSA, hardware-resident in each platform's
+  secure element (Secure Enclave / StrongBox / TPM), with EXACTLY one signature
+  algorithm per cert `format_version` and NO runtime algorithm agility (software-only
+  roots sign with RFC 6979 deterministic ECDSA); `format_version` is the sole
+  algorithm-migration hook — post-quantum arrives as a future version (likely a
+  P-256 + PQC hybrid), never two live algorithms in one version. The WireGuard key
+  stays a separate X25519 key, and Ed25519 was rejected as the cert/root algorithm
+  because no secure element reliably implements it (the `future/0022` cross-host
+  capability-token envelope's Ed25519 is a distinct runtime grant, unaffected).
