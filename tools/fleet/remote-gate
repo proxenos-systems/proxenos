@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Run the REAL Proxenos gate on a native-Linux devbox from a non-Linux host.
+#
+# On macOS the privileged sandbox tests cfg-out and FALSE-PASS, so a green local
+# gate is not green. This rsyncs the working tree (uncommitted changes included)
+# to a Linux box and runs scripts/gate.sh there, host-native, streaming output.
+#
+#   tools/fleet/remote-gate            # full gate on the configured Linux host
+#   tools/fleet/remote-gate fast       # inner-loop gate (fmt, clippy, nextest)
+#   tools/fleet/remote-gate <args...>  # passed straight to scripts/gate.sh
+#
+# Config: copy tools/fleet/fleet.env.example -> tools/fleet/fleet.env (gitignored)
+# and set FLEET_LINUX_HOST etc. See tools/fleet/README.md.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd "${here}/../.." && pwd -P)"
+
+env_file="${here}/fleet.env"
+if [[ ! -f "$env_file" ]]; then
+  echo "error: ${env_file} not found." >&2
+  echo "       cp tools/fleet/fleet.env.example tools/fleet/fleet.env  and edit it." >&2
+  exit 2
+fi
+# shellcheck disable=SC1090
+source "$env_file"
+
+: "${FLEET_LINUX_HOST:?set FLEET_LINUX_HOST in fleet.env}"
+: "${FLEET_LINUX_DIR:=fleet/proxenos}"                       # relative to remote $HOME
+: "${FLEET_REMOTE_TARGET:=\$HOME/.cache/proxenos-fleet-target}"  # remote-expanded
+: "${FLEET_TOOLCHAIN_ENV:=}"                                 # sourced on the remote
+
+# Prefer GNU rsync: macOS ships BSD openrsync, which mishandles --filter.
+rsync_bin="$(command -v rsync || true)"
+if [[ -z "$rsync_bin" ]]; then echo "error: rsync not found" >&2; exit 1; fi
+if "$rsync_bin" --version 2>/dev/null | grep -qi openrsync; then
+  for cand in /opt/homebrew/bin/rsync /usr/local/bin/rsync; do
+    [[ -x "$cand" ]] && { rsync_bin="$cand"; break; }
+  done
+  if "$rsync_bin" --version 2>/dev/null | grep -qi openrsync; then
+    echo "warning: BSD openrsync detected; 'brew install rsync' recommended (--filter may misbehave)." >&2
+  fi
+fi
+
+echo ">> sync  ${repo_root}  ->  ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+"$rsync_bin" -az --delete \
+  --filter=':- .gitignore' \
+  --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
+  "${repo_root}/" "${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+
+# Build the remote command. Single-quoted env values (e.g. $HOME) are expanded by
+# the REMOTE shell, not locally.
+toolchain=""
+[[ -n "$FLEET_TOOLCHAIN_ENV" ]] && toolchain="[ -f \"${FLEET_TOOLCHAIN_ENV}\" ] && . \"${FLEET_TOOLCHAIN_ENV}\";"
+
+echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}"
+# -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
+exec ssh -tt "$FLEET_LINUX_HOST" \
+  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} export CARGO_TARGET_DIR=\"${FLEET_REMOTE_TARGET}\"; exec scripts/gate.sh $*"

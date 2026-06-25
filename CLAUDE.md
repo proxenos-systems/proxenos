@@ -358,6 +358,11 @@ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 cargo-nextest is not installed. See the `testing` skill for the full story
 (serialization, the macOS VM-concurrency knob, and the live-test env gates).
 
+On a **non-Linux host the privileged sandbox tests cfg-out and false-pass** — a
+green local gate isn't a green Linux gate. To run the REAL gate on a native-Linux
+devbox (rsync the working tree + host-native `scripts/gate.sh` over SSH), see
+[`tools/fleet/README.md`](tools/fleet/README.md).
+
 CI in `.github/workflows/ci.yml` enforces this on `ubuntu-latest` and
 `macos-14`. WSL2 coverage is deferred to a later phase (no Phase 1
 work depends on it).
