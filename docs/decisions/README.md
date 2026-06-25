@@ -39,6 +39,7 @@ When the same change touches all three, write the ADR first (decision + rational
 | [0010](./0010-coordinator-open-closed.md) | Coordinator open/closed: the zero-knowledge boundary as the licensing line | Accepted |
 | [0011](./0011-device-cert-format-and-trust-chain.md) | Device certificate format and trust chain | Accepted |
 | [0012](./0012-zero-knowledge-boundary.md) | The zero-knowledge boundary | Accepted |
+| [0013](./0013-trust-posture-and-recovery-reservation.md) | Trust posture: hardware-rooted v2 launch, seed-escrow recovery reserved | Accepted |
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
 
