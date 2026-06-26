@@ -53,7 +53,12 @@ echo ">> sync  ${repo_root}  ->  ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
 toolchain=""
 [[ -n "$FLEET_TOOLCHAIN_ENV" ]] && toolchain="[ -f \"${FLEET_TOOLCHAIN_ENV}\" ] && . \"${FLEET_TOOLCHAIN_ENV}\";"
 
+# Quote each gate arg for the REMOTE shell (printf %q is bash-3.2-safe) so an
+# arg with whitespace or shell metacharacters can't word-split or inject there.
+remote_args=""
+for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
+
 echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}"
 # -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
 exec ssh -tt "$FLEET_LINUX_HOST" \
-  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} export CARGO_TARGET_DIR=\"${FLEET_REMOTE_TARGET}\"; exec scripts/gate.sh $*"
+  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} export CARGO_TARGET_DIR=\"${FLEET_REMOTE_TARGET}\"; exec scripts/gate.sh${remote_args}"
