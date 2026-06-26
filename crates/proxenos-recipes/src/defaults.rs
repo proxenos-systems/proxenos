@@ -56,14 +56,15 @@
 //!
 //! Seeding is **idempotent and operator-removable**: the daemon gates the seed
 //! on a per-generation state-dir sentinel (the silent insert is
-//! [`SqliteRecipeRegistry::seed_default_recipes`]), so a recipe the operator
-//! deletes does NOT come back on the next restart — the sentinel persists even
-//! though the row is gone. At v1.0/0.10.5 the seed set narrowed to the single
-//! brokered `claude-code`; the retired phase-4 `claude-code-local` generation
-//! (`...0001`) is no longer built, but its sentinel + any already-seeded row
-//! are left untouched on existing state dirs.
+//! [`SqliteRecipeRegistry::seed_recipes`]), so a recipe the operator deletes
+//! does NOT come back on the next restart — the sentinel persists even though
+//! the row is gone. At v1.0/0.10.5 the legacy seed set narrowed to the single
+//! brokered `claude-code` (the retired phase-4 `claude-code-local` generation,
+//! `...0001`, is no longer built — its sentinel + any already-seeded row are
+//! left untouched on existing state dirs); v1.0/phase-11 then added the brokered
+//! `pi` and `opencode` defaults, each its own generation.
 //!
-//! [`SqliteRecipeRegistry::seed_default_recipes`]: crate::SqliteRecipeRegistry::seed_default_recipes
+//! [`SqliteRecipeRegistry::seed_recipes`]: crate::SqliteRecipeRegistry::seed_recipes
 
 use crate::error::RecipeError;
 use crate::types::{
@@ -598,12 +599,13 @@ const OPENCODE_NPM_PACKAGE: &str = "opencode-ai@1.17.11";
 /// `{env:OPENAI_API_KEY}` ref supplies the keyless slot) BEFORE installing
 /// OpenCode. NOT `--ignore-scripts` (the postinstall stages the native binary).
 ///
-/// **Built but NOT seeded** — OpenCode is built on the Vercel AI SDK, whose
-/// self-hosted-model tool-calling is unreliable (many open issues; the Pi
-/// author names this layer verbatim), so it ships best-effort and stays
-/// operator-registered (`recipe register --harness opencode`) until its
-/// multi-turn tool-calling is validated live against the operator's model. The
-/// seed decision is gated on that validation — `docs/architecture/harness-recipes.md`.
+/// **Seeded at the phase-11 close.** OpenCode is built on the Vercel AI SDK,
+/// whose self-hosted-model tool-calling can be unreliable (many open issues;
+/// the Pi author names this layer verbatim), so its seeding was gated on
+/// operator validation of multi-turn tool-calling against a real local model.
+/// That gate passed — validated live in an AVF sandbox 2026-06-25 (a brokered
+/// tool-call round-trip to a local model) — so OpenCode now seeds alongside Pi
+/// (`docs/architecture/harness-recipes.md`).
 ///
 /// Non-interactive operator use: `opencode run -m proxenos/proxenos/default
 /// '<prompt>'` (the entrypoint stays the interactive `opencode`).
@@ -711,6 +713,46 @@ mod tests {
         );
         let bytes = encode_recipe(&r).expect("encode");
         assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// (v1.0/phase-11) The shared brokered-harness egress policy
+    /// (`harness_egress_policy` — `claude-code`, `pi`, AND `opencode` all use
+    /// it) is a CLOSED setup/git-only allow-list. Pin its exact contents and
+    /// assert NO cloud inference host is reachable, so a future edit can't
+    /// silently add an egress path to a cloud model: brokered inference rides the
+    /// per-sandbox channel (never egress) and the endpoint strips client auth at
+    /// ingress, so a cloud destination here would be a pointless, egress-shaped
+    /// hole. (The live e2e proves the deny end-to-end; this is the cheap guard.)
+    #[test]
+    fn harness_egress_policy_is_a_closed_setup_only_allowlist() {
+        let dests = harness_egress_policy().allowed_destinations;
+        // Exactly the three setup/git hosts on 443 — nothing else.
+        assert_eq!(
+            dests.len(),
+            3,
+            "the brokered-harness allow-list is npm + github (apex + subdomains) only"
+        );
+        for host in ["registry.npmjs.org", "github.com", "api.github.com"] {
+            assert!(
+                dests
+                    .iter()
+                    .any(|d| d.host_pattern.matches(host) && d.ports == vec![443]),
+                "{host}:443 must be allowed (setup/git egress)"
+            );
+        }
+        // The negative guard: no cloud inference endpoint is reachable, on any
+        // port — brokered inference is not egress.
+        for host in [
+            "api.anthropic.com",
+            "api.openai.com",
+            "openrouter.ai",
+            "generativelanguage.googleapis.com",
+        ] {
+            assert!(
+                !dests.iter().any(|d| d.host_pattern.matches(host)),
+                "{host} must NOT be in the brokered-harness egress allow-list"
+            );
+        }
     }
 
     /// A broker-targeted variant derives NO egress destination and refuses a
@@ -971,8 +1013,8 @@ mod tests {
     /// (v1.0/phase-11) The `opencode` recipe: the same OpenAI-compatible brokered
     /// shape as `pi` (it shares `openai_broker_recipe`) — brokered, keyless, the
     /// alias model, no inference destination, valid, stable id, round-trippable.
-    /// Built but NOT seeded (the daemon seed list omits it — its tool-calling is
-    /// operator-validated first); this just pins the descriptor.
+    /// Seeded at the phase-11 close (its local tool-calling was validated live
+    /// in an AVF sandbox 2026-06-25); this pins the descriptor.
     #[test]
     fn opencode_broker_recipe_is_valid_and_brokered() {
         let r = opencode_broker_recipe();
