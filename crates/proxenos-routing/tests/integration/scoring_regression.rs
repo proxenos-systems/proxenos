@@ -7,9 +7,7 @@
 //! purpose: re-tuning a weight edits one table and the literals here, not the
 //! contract. If a property and a literal ever disagree, the property wins.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use proxenos_pools::{CapabilityClass, SovereigntyClass};
 use proxenos_routing::{
     AliasTarget, DefaultScorer, PolicyPreset, RegistrySnapshot, RouteAlias, RouteOutcome,

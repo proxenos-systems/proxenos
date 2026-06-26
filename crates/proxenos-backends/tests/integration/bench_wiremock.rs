@@ -17,9 +17,7 @@
 //! test (`live_bench_against_real_omlx`) is `#[ignore]`d and gated on
 //! `PROXENOS_LIVE_OMLX_BENCH`, like the live-AVF / live-internet tests.
 
-mod common;
-
-use common::{backend_config, cred_harness, json_200, open_registry};
+use crate::common::{backend_config, cred_harness, json_200, open_registry};
 use proxenos_backends::{
     AdapterError, AnthropicAdapter, BackendAdapter, MlxAdapter, OpenAiCompatibleAdapter,
     reconcile_pools,

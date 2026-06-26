@@ -341,7 +341,7 @@ mod tests {
         // contain priced, free, and vision models so each enrichment branch is
         // exercised against live data.
         let list: ModelsList = serde_json::from_str(include_str!(
-            "../tests/fixtures/openrouter-2026-06-10/models.json"
+            "../tests/integration/fixtures/openrouter-2026-06-10/models.json"
         ))
         .expect("parse live OpenRouter catalog");
         let pools: Vec<_> = list.data.iter().map(map_model).collect();

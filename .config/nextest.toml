@@ -17,7 +17,10 @@
 # match. So on macOS the filter still matches nothing and the AVF tests run with
 # normal parallelism — bounded by the env-tunable in-process semaphore in
 # tests/integration/common/mod.rs (PROXENOS_TEST_VM_CONCURRENCY). The
-# proxenos-sandbox native_linux backend suite is still its own binary.
+# proxenos-sandbox native_linux backend suite is likewise now a MODULE in that
+# crate's single `integration` binary (its file moved under tests/integration/),
+# so it too is keyed by the `^native_linux::` test-name prefix below, not the
+# old `binary(native_linux)` filter.
 #
 # Plain `cargo test` (no nextest) stays correct independently: it runs binaries
 # one-at-a-time and each hazard test holds the in-process guard.
@@ -32,7 +35,7 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 
 [[profile.default.overrides]]
 filter = """
-    (package(proxenos-sandbox) & binary(native_linux)) |
+    (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
 """
 test-group = "serial-sandboxes"
@@ -50,7 +53,7 @@ path = "junit.xml"
 
 [[profile.ci.overrides]]
 filter = """
-    (package(proxenos-sandbox) & binary(native_linux)) |
+    (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
 """
 test-group = "serial-sandboxes"

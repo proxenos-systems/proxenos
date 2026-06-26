@@ -6,9 +6,7 @@
 //! the regression snapshot ([`scoring_regression`]); it must NOT break a
 //! property here. If a property and a number ever conflict, the property wins.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use proxenos_pools::{CapabilityClass, Residency, SovereigntyClass};
 use proxenos_routing::{
     AliasTarget, CandidateInput, DefaultScorer, PolicyPreset, RegistrySnapshot, RouteAlias,

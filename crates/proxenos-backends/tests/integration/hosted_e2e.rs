@@ -16,9 +16,7 @@
 //! (captured with a real key) drive the separate fixture parse + pagination
 //! stitch assertions.
 
-mod common;
-
-use common::{cred_harness, hosted_backend_config, json_200, open_registry};
+use crate::common::{cred_harness, hosted_backend_config, json_200, open_registry};
 use proxenos_backends::{
     AnthropicAdapter, BackendAdapter, OpenAiCompatibleAdapter, reconcile_pools,
 };

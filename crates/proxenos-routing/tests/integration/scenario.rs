@@ -11,9 +11,7 @@
 //! filter-dimension tests assert the *survivor set* is identical under every
 //! preset; the scoring-dependent dimensions assert the *ranking*.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use proxenos_pools::{BackendKind, CapabilityClass, Modality, Residency, SovereigntyClass};
 use proxenos_routing::{
     AliasTarget, ApiFlavor, DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot,

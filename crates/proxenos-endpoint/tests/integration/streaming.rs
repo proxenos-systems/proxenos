@@ -6,12 +6,10 @@
 //! mid-stream retry. The happy path uses wiremock; the half-close cases (a body
 //! that wiremock can't truncate or hold open) use raw-TCP backends.
 
-mod common;
-
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use common::{Harness, spawn_hold_open_backend, spawn_truncating_backend};
+use crate::common::{Harness, spawn_hold_open_backend, spawn_truncating_backend};
 use futures_util::StreamExt;
 use proxenos_endpoint::{Attribution, EndpointState, serve_connections};
 use proxenos_pools::{BackendInstanceId, BackendKind};

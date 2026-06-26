@@ -6,9 +6,7 @@
 //! asserted at the mock, failover, chain exhaustion, and the flavor/unresolved
 //! error paths, plus the `route.decided` requestor-context.
 
-mod common;
-
-use common::Harness;
+use crate::common::Harness;
 use prost::Message;
 use proxenos_audit::AuditQuery;
 use proxenos_endpoint::{Attribution, EndpointState, serve_connections};

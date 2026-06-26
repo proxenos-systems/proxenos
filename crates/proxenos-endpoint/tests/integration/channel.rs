@@ -10,9 +10,7 @@
 //! AVF vsock listener, the in-guest pump) are live-suite territory; this
 //! pins everything daemon-side of the byte stream.
 
-mod common;
-
-use common::Harness;
+use crate::common::Harness;
 use prost::Message;
 use proxenos_audit::AuditQuery;
 use proxenos_endpoint::{Attribution, ChannelListener, serve_connections};

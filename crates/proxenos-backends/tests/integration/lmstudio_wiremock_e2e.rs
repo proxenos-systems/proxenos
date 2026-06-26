@@ -12,9 +12,7 @@
 //! oMLX, LM Studio has no `/health` or `/openapi.json` — the single
 //! `/api/v1/models` GET is both liveness and discovery.
 
-mod common;
-
-use common::{cred_harness, json_200, lmstudio_backend_config, open_registry};
+use crate::common::{cred_harness, json_200, lmstudio_backend_config, open_registry};
 use proxenos_backends::{BackendAdapter, LmStudioAdapter, reconcile_pools};
 use proxenos_pools::{Modality, PoolRegistry, Reachability, Residency};
 use std::sync::Arc;
@@ -232,12 +230,15 @@ async fn probe_never_issues_a_load() {
 
 #[tokio::test]
 async fn down_backend_is_reachable_false_not_an_error() {
-    // No mock mounted → the GET fails to connect → a clean reachable:false, and
-    // (down-backend no-churn) no pools are touched. This is the connection-failure
-    // branch distinct from the answered-but-faulted branch below.
-    let server = MockServer::start().await;
-    let uri = server.uri();
-    drop(server); // stop the server so the port refuses connections.
+    // The GET fails to connect → a clean reachable:false, and (down-backend
+    // no-churn) no pools are touched. This is the connection-failure branch,
+    // distinct from the answered-but-faulted branch below. The unreachable
+    // endpoint is loopback port 1: nothing listens there (connection refused),
+    // and — unlike dropping a `MockServer` to free its ephemeral port — the OS
+    // never hands port 1 to a concurrently-starting wiremock server in this
+    // consolidated binary, so the probe is deterministically down regardless of
+    // test concurrency.
+    let uri = "http://127.0.0.1:1";
 
     let (_tmp, _store, _audit, reg, actor) = open_registry().await;
     let ch = cred_harness().await;

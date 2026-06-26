@@ -5,11 +5,9 @@
 //! health, embeddings) over the live serve path, plus the loopback-only guard on
 //! `serve_host_listener`. Live dispatch is covered in `dispatch_wiremock.rs`.
 
-mod common;
-
 use std::collections::BTreeSet;
 
-use common::Harness;
+use crate::common::Harness;
 use proxenos_endpoint::{Attribution, serve_connections, serve_host_listener};
 use proxenos_routing::{PolicyPreset, RouteAliasRegistry};
 use tokio_util::sync::CancellationToken;

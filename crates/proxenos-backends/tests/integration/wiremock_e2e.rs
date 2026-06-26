@@ -11,9 +11,7 @@
 //! There is no live oMLX in CI, so the server is mocked; the fixtures are real
 //! captures (see `tests/fixtures/omlx-0.4.2/README.md`).
 
-mod common;
-
-use common::{backend_config, count_kind, cred_harness, json_200, open_registry};
+use crate::common::{backend_config, count_kind, cred_harness, json_200, open_registry};
 use proxenos_backends::{BackendAdapter, MlxAdapter, reconcile_pools};
 use proxenos_pools::{Modality, PoolRegistry, Reachability, Residency};
 use std::sync::Arc;

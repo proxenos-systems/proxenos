@@ -8,12 +8,10 @@
 //! with the load capability"; the real LM Studio `ensure_loaded` (check-then-load
 //! + the never-fault-in probe rule) is unit-tested in `proxenos-backends`.
 
-mod common;
-
 use std::sync::{Arc, Mutex};
 
+use crate::common::Harness;
 use async_trait::async_trait;
-use common::Harness;
 use proxenos_backends::{AdapterError, BackendAdapter, ProbeResult};
 use proxenos_credentials::Secret;
 use proxenos_endpoint::{Attribution, EndpointState, serve_connections};

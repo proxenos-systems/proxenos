@@ -10,9 +10,9 @@
 //! isolation. The 2.5 wiremock test exercises the same reconcile with the real
 //! `MlxAdapter` over the wire; `hosted_e2e.rs` does the hosted adapters.
 
-mod common;
-
-use common::{backend_config, count_kind, cred_harness, hosted_backend_config, open_registry};
+use crate::common::{
+    backend_config, count_kind, cred_harness, hosted_backend_config, open_registry,
+};
 use proxenos_backends::{
     AdapterError, BackendAdapter, DiscoveredPool, ProbeResult, reconcile_pools,
 };

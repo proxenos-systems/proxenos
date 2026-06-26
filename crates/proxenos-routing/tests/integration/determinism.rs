@@ -6,9 +6,7 @@
 //! layer phase-7 dispatches through, so a stable, reproducible chain is the
 //! contract.
 
-mod common;
-
-use common::*;
+use crate::common::*;
 use proxenos_pools::CapabilityClass;
 use proxenos_routing::{
     DefaultScorer, PolicyPreset, RegistrySnapshot, RouteOutcome, RouterState, decide,
