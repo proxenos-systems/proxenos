@@ -28,12 +28,19 @@ use crate::common::*;
 use anyhow::Result;
 use proxenos_proto::ipc as proto;
 
-/// AVF requires Apple Silicon. The other prerequisites (a signed `proxd`, a
-/// non-empty embedded guest image) surface as the launch failing and
-/// self-skip at that point (`common::recipe_launch_or_skip`).
+/// Skip unless on Apple Silicon AND opted-in via `PROXENOS_LIVE_AVF_TESTS`: these
+/// boot real microVMs, so the default `nextest`/`gate.sh` run skips them for a fast
+/// inner loop, and `PROXENOS_LIVE_AVF_TESTS=1` runs them (at final validation, or
+/// when touching sandbox/AVF/recipe paths). CI self-skips regardless via the empty
+/// embedded guest image. The remaining prerequisites (a signed `proxd`, a non-empty
+/// embedded guest image) surface as the launch failing and self-skip at that point
+/// (`common::recipe_launch_or_skip`).
 fn macos_skip_reason() -> Option<&'static str> {
     if !cfg!(target_arch = "aarch64") {
         return Some("AVF requires Apple Silicon (aarch64)");
+    }
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        return Some("opt-in: set PROXENOS_LIVE_AVF_TESTS=1 to run the live AVF microVM suite");
     }
     None
 }

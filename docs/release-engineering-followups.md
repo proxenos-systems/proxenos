@@ -144,3 +144,13 @@ links here rather than carrying the detail inline.
   (Merge-queue setup is non-trivial: it also needs the `concurrency` group keyed
   so queue entries don't cancel each other — the current `${{ github.workflow }}`
   + `cancel-in-progress` would.)
+- **Self-hosted Apple-Silicon AVF CI runner (planned — M4 Mac Mini, ETA ~Aug 2026)**:
+  the macOS AVF VM tests can't run on hosted GitHub runners (no nested virtualization
+  / no `com.apple.security.virtualization` entitlement), so today they are **opt-in**
+  (`PROXENOS_LIVE_AVF_TESTS`) and enforced **locally** by the `.githooks/pre-push`
+  hook + the phase-close `scripts/gate.sh avf` step (see the `testing` skill). When
+  the self-hosted Apple-Silicon runner lands, give it a `macos-avf` CI lane that
+  codesigns the test binary with the entitlement, sets `PROXENOS_LIVE_AVF_TESTS=1`,
+  and runs `scripts/gate.sh avf` — the SAME entry point the hook uses, so no new test
+  infra. That promotes the local-only safety net into a real CI gate, and the
+  pre-push hook can then relax from block to warn.

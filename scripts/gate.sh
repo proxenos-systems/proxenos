@@ -19,8 +19,8 @@ cd "$(dirname "$0")/.."
 
 tier="${1:-full}"
 case "$tier" in
-  full|fast) ;;
-  *) echo "usage: gate.sh [full|fast]  (got: $tier)" >&2; exit 2 ;;
+  full|fast|avf) ;;
+  *) echo "usage: gate.sh [full|fast|avf]  (got: $tier)" >&2; exit 2 ;;
 esac
 
 failed=0
@@ -36,6 +36,22 @@ run() {
   fi
   rm -f "$log"
 }
+
+# The `avf` tier is the opt-in macOS AVF VM suite (PROXENOS_LIVE_AVF_TESTS) that the
+# default gate skips — the pre-push hook runs this when sandbox/AVF paths change, and
+# it is the targeted "did I break AVF?" check. (For a FULL final validation run
+# `PROXENOS_LIVE_AVF_TESTS=1 scripts/gate.sh` — the whole gate with AVF on.) AVF needs
+# Apple Silicon + a non-empty embedded guest image; on other hosts the tests self-skip.
+# The avf-vms nextest group bounds the host-wide concurrent-VM count.
+if [ "$tier" = avf ]; then
+  command -v cargo-nextest >/dev/null 2>&1 || { echo "gate.sh avf needs cargo-nextest" >&2; exit 2; }
+  export PROXENOS_LIVE_AVF_TESTS=1
+  scripts/warm-macos-test-binaries.sh default || true
+  run "avf (nextest)" cargo nextest run --workspace -E \
+    '(package(proxenos-sandbox) & test(native_macos_vm)) | (package(proxenos-daemon) & test(_live_e2e_macos))'
+  if [ "$failed" -ne 0 ]; then echo "GATE: FAILED (avf)"; exit 1; fi
+  echo "GATE: PASSED (avf)"; exit 0
+fi
 
 run "fmt"    cargo fmt --all -- --check
 run "clippy" cargo clippy --workspace --all-targets -- -D warnings

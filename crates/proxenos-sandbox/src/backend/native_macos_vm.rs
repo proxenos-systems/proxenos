@@ -426,6 +426,16 @@ impl NativeMacOsVmBackend {
         Ok((out, bytes))
     }
 
+    /// Round a millicore CPU request up to a whole vCPU count — VZ requires an
+    /// integer CPU count — clamped to at least 1, returning `(cpu_count,
+    /// effective_millicores)`. Pure arithmetic (no AVF), so the rounding is
+    /// unit-tested directly (`cpu_count_and_effective_rounds_up`) without booting
+    /// the Virtualization framework. 1500 millicores -> 2 cores -> 2000 effective.
+    fn cpu_count_and_effective(cpu_millicores: u32) -> (usize, u32) {
+        let count = (cpu_millicores / 1000 + u32::from(cpu_millicores % 1000 > 0)).max(1) as usize;
+        (count, count as u32 * 1000)
+    }
+
     /// Build a VM configuration from the spec + image paths + the
     /// per-create kernel-cmdline carry. Validates the config
     /// before returning. Used by `create()`; isolated so the unit
@@ -462,11 +472,9 @@ impl NativeMacOsVmBackend {
         // CPU rounding (Decision 7 / Required-AVF-surface "macOS
         // rounding"): millicores ÷ 1000, rounded up, clamped to at
         // least 1.
-        let cpu_div = spec.limits.cpu_millicores / 1000;
-        let cpu_rem = spec.limits.cpu_millicores % 1000;
-        let cpu_count = (cpu_div + u32::from(cpu_rem > 0)).max(1) as usize;
+        let (cpu_count, effective_cpu_millicores) =
+            Self::cpu_count_and_effective(spec.limits.cpu_millicores);
         config.set_cpu_count(cpu_count);
-        let effective_cpu_millicores = (cpu_count as u32) * 1000;
 
         config.set_memory_size(spec.limits.memory_bytes);
 
@@ -1982,10 +1990,20 @@ mod tests {
     /// a codesigned test binary (see
     /// `scripts/codesign-daemon-macos.sh` and apply the same
     /// recipe to the test binary) to exercise the validate-Ok
-    /// path. The CPU-rounding assertion below runs unconditionally
-    /// because the millicore math doesn't go through AVF.
+    /// path. The millicore-rounding arithmetic is covered separately and cheaply
+    /// by `cpu_count_and_effective_rounds_up`; THIS test is the AVF
+    /// config-assembly smoke test (it boots the Virtualization framework via
+    /// `validate()` — ~15s for the first VZ call in the binary), so it is opt-in
+    /// behind `PROXENOS_LIVE_AVF_TESTS` like the rest of the live AVF suite.
     #[test]
     fn build_vm_config_validates_with_minimal_inputs() {
+        if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+            eprintln!(
+                "skipping build_vm_config_validates_with_minimal_inputs: opt-in — set \
+                 PROXENOS_LIVE_AVF_TESTS=1 (exercises the AVF Virtualization framework)."
+            );
+            return;
+        }
         let dir = TempDir::new().unwrap();
         let kernel = dir.path().join("kernel");
         let initrd = dir.path().join("initrd");
@@ -2041,6 +2059,31 @@ mod tests {
                 );
             }
             Err(other) => panic!("build_vm_config failed with unexpected error: {other}"),
+        }
+    }
+
+    /// The cheap, always-run half of the AVF config build: the pure millicore ->
+    /// whole-vCPU round-up (no Virtualization framework). VZ takes an integer CPU
+    /// count, so a fractional request rounds UP, clamped to at least 1, and the
+    /// effective allocation is reported back in millicores.
+    #[test]
+    fn cpu_count_and_effective_rounds_up() {
+        // (request millicores, expected whole cores, expected effective millicores)
+        for (millicores, cores, effective) in [
+            (0, 1, 1000), // clamps to at least 1 core
+            (1, 1, 1000),
+            (999, 1, 1000),
+            (1000, 1, 1000),
+            (1001, 2, 2000),
+            (1500, 2, 2000),
+            (2000, 2, 2000),
+            (2001, 3, 3000),
+        ] {
+            assert_eq!(
+                NativeMacOsVmBackend::cpu_count_and_effective(millicores),
+                (cores, effective),
+                "millicores={millicores}"
+            );
         }
     }
 }

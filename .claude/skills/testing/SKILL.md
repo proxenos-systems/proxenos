@@ -28,11 +28,13 @@ below); they are env-gated and not part of either `gate.sh` tier.
   within one binary. **If you add a new test binary that creates a real Linux
   sandbox, add its `binary(...)` to BOTH override filters in
   `.config/nextest.toml`.**
-- macOS AVF binaries are deliberately NOT in the group — they fan out. Within a
-  binary, concurrency is bounded by `crates/proxenos-daemon/tests/common/mod.rs`
-  (`PROXENOS_TEST_VM_CONCURRENCY`, default 4 on macOS; pinned to 1 on Linux for
-  the dbus reason above). Raise it on a high-RAM Mac to parallelize the live
-  suite further.
+- macOS AVF VM tests are NOT in the serial-sandboxes group; they get their own
+  `avf-vms` group (`max-threads = 4`) that bounds the TOTAL concurrent microVMs
+  host-wide — they span two binaries (proxenos-sandbox + proxenos-daemon), so the
+  in-process `PROXENOS_TEST_VM_CONCURRENCY` semaphore (default 4 on macOS, 1 on
+  Linux) can't stop cross-binary oversubscription on its own (uncapped, a few
+  concurrent VMs crawl to ~117s each). The tests are opt-in (see below), so the
+  group is inert in the default gate.
 - Plain `cargo test --workspace` also works without nextest: it runs binaries
   one-at-a-time and each hazard binary has an in-process guard. Keep those
   guards — they are the non-nextest correctness path.
@@ -59,10 +61,19 @@ run under `cargo test --doc`. The gate runs it separately — keep it.
   cgroup v2. On Ubuntu CI:
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` first. A
   prebuilt rootfs can be supplied via `PROXENOS_PREBUILT_BASE_IMAGE`.
-- macOS AVF tests self-skip unless the embedded guest image is non-empty AND the
-  test binary is codesigned with the `com.apple.security.virtualization`
-  entitlement. To run for real: build with a valid
+- macOS AVF tests are **opt-in** behind `PROXENOS_LIVE_AVF_TESTS` (they boot real
+  microVMs — slow). The default `nextest`/`gate.sh` run skips them in milliseconds.
+  Run them with `scripts/gate.sh avf` (focused AVF suite) or
+  `PROXENOS_LIVE_AVF_TESTS=1 scripts/gate.sh` (full gate + AVF). A committed
+  **pre-push hook** (`.githooks/pre-push`) runs the AVF suite automatically when a
+  push touches the sandbox/AVF/recipe paths — activate once per clone with
+  `git config core.hooksPath .githooks` (bypass a run with `git push --no-verify`).
+  They additionally need the embedded guest image non-empty AND the test binary
+  codesigned with the `com.apple.security.virtualization` entitlement (else they
+  self-skip even with the env var): build with a valid
   `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`, ad-hoc-sign via
   `scripts/codesign-proxd-macos.sh` (the daemon e2e harness signs proxd
-  automatically; sign the standalone `native_macos_vm` binary yourself), then run
-  it. CI points the env var at an empty file so AVF tests self-skip.
+  automatically; sign the standalone `native_macos_vm` binary yourself). CI points
+  the env var at an empty file and doesn't set `PROXENOS_LIVE_AVF_TESTS`, so AVF
+  tests self-skip there. **A self-hosted Apple-Silicon runner (planned) is the only
+  way to give AVF a real CI lane** — see `docs/release-engineering-followups.md`.

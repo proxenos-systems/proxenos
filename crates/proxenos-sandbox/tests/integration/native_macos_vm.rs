@@ -233,6 +233,17 @@ fn minimal_spec() -> SandboxSpec {
 /// lacks the `com.apple.security.virtualization` entitlement.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_create_destroy_round_trip() {
+    // Opt-in: this boots a real AVF VM (slow, and contends with the daemon's live
+    // VM suite when both run). The default `nextest`/`gate.sh` run skips it for a
+    // fast inner loop; set PROXENOS_LIVE_AVF_TESTS=1 to run it (final validation, or
+    // when touching sandbox/AVF paths).
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        eprintln!(
+            "skipping vm_create_destroy_round_trip: opt-in — set \
+             PROXENOS_LIVE_AVF_TESTS=1 to run (boots a real AVF VM)."
+        );
+        return;
+    }
     let Some(harness) = build_harness().await else {
         eprintln!(
             "skipping vm_create_destroy_round_trip: embedded macOS guest image is \

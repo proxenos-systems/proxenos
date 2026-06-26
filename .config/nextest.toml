@@ -14,9 +14,10 @@
 # rather than the old per-binary filter. The Linux halves carry the bare module
 # names matched below; their macOS twins are separate `*_macos`-suffixed modules
 # (sandbox_live_e2e_macos, ...) which the `^name::` patterns deliberately do NOT
-# match. So on macOS the filter still matches nothing and the AVF tests run with
-# normal parallelism — bounded by the env-tunable in-process semaphore in
-# tests/integration/common/mod.rs (PROXENOS_TEST_VM_CONCURRENCY). The
+# match. The opt-in macOS AVF VM tests instead get the `avf-vms` group below,
+# which bounds the TOTAL concurrent microVMs host-wide — they span two binaries
+# (proxenos-sandbox + proxenos-daemon), so the in-process PROXENOS_TEST_VM_CONCURRENCY
+# semaphore alone can't prevent cross-binary oversubscription. The
 # proxenos-sandbox native_linux backend suite is likewise now a MODULE in that
 # crate's single `integration` binary (its file moved under tests/integration/),
 # so it too is keyed by the `^native_linux::` test-name prefix below, not the
@@ -27,6 +28,10 @@
 
 [test-groups]
 serial-sandboxes = { max-threads = 1 }
+# Opt-in macOS AVF VM tests (PROXENOS_LIVE_AVF_TESTS) boot real microVMs across two
+# binaries; this caps the host-wide concurrent-VM count so they don't oversubscribe
+# the hypervisor (uncapped, a handful of concurrent VMs crawl to ~117s each).
+avf-vms = { max-threads = 4 }
 
 [profile.default]
 # Kill a genuinely hung test after 3 * 120s; fast tests finish far under this,
@@ -39,6 +44,13 @@ filter = """
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
 """
 test-group = "serial-sandboxes"
+
+[[profile.default.overrides]]
+filter = """
+    (package(proxenos-sandbox) & test(native_macos_vm)) |
+    (package(proxenos-daemon)  & test(_live_e2e_macos))
+"""
+test-group = "avf-vms"
 
 # CI profile: same serialization, one retry for the timing-sensitive live tests,
 # and JUnit output. nextest profiles do NOT inherit overrides from `default`, so
@@ -57,3 +69,10 @@ filter = """
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
 """
 test-group = "serial-sandboxes"
+
+[[profile.ci.overrides]]
+filter = """
+    (package(proxenos-sandbox) & test(native_macos_vm)) |
+    (package(proxenos-daemon)  & test(_live_e2e_macos))
+"""
+test-group = "avf-vms"

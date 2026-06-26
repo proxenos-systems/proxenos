@@ -580,13 +580,24 @@ async fn live_wall_clock_terminates() -> Result<()> {
         return Ok(());
     };
 
-    // Past 3s wall-time + grace.
-    tokio::time::sleep(Duration::from_secs(7)).await;
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
-    assert!(
-        !summary.terminated_at.is_empty(),
-        "sandbox should be terminated after wall-clock; summary: {summary:?}"
-    );
+    // Poll for wall-clock termination rather than a fixed 7s sleep: return as soon
+    // as the supervisor terminates the sandbox (a few seconds past its 3s wall-time
+    // limit). A generous bound still FAILS with a clear message if termination
+    // never fires — a broken wall-clock arm must surface as a failure, never a hang
+    // or a silent pass.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let summary = loop {
+        let s = sandbox_get(&mut d, &sandbox_id).await?;
+        if !s.terminated_at.is_empty() {
+            break s;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sandbox not terminated within 20s of its 3s wall-clock limit \
+             (wall-clock termination appears broken); last summary: {s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
     assert_eq!(
         summary.termination_reason, "wall_clock_exceeded",
         "expected wall_clock_exceeded; got {:?}",

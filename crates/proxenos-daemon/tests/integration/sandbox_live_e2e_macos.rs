@@ -46,12 +46,18 @@ fn sh_cmd(script: &str) -> sbx::ExecCommandProto {
     }
 }
 
-/// AVF requires Apple Silicon. The other prerequisites (a signed `proxd`, a
-/// non-empty embedded guest image) surface as a `SandboxCreate` failure and
-/// self-skip at that point.
+/// Skip unless on Apple Silicon AND opted-in via `PROXENOS_LIVE_AVF_TESTS`: this
+/// suite boots real microVMs, so the default `nextest`/`gate.sh` run skips it for a
+/// fast inner loop, and `PROXENOS_LIVE_AVF_TESTS=1` runs it (at final validation, or
+/// when touching sandbox/AVF/recipe paths). CI self-skips regardless via the empty
+/// embedded guest image. The remaining prerequisites (a signed `proxd`, a non-empty
+/// embedded guest image) still surface as a `SandboxCreate` failure and self-skip.
 fn macos_skip_reason() -> Option<&'static str> {
     if !cfg!(target_arch = "aarch64") {
         return Some("AVF requires Apple Silicon (aarch64)");
+    }
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        return Some("opt-in: set PROXENOS_LIVE_AVF_TESTS=1 to run the live AVF microVM suite");
     }
     None
 }
@@ -446,13 +452,24 @@ async fn live_macos_wall_clock_terminates() -> Result<()> {
         return Ok(());
     };
 
-    // Past 3s wall-time + the supervisor's grace.
-    tokio::time::sleep(Duration::from_secs(7)).await;
-    let summary = sandbox_get(&mut d, &sandbox_id).await?;
-    assert!(
-        !summary.terminated_at.is_empty(),
-        "sandbox should be terminated after wall-clock; summary: {summary:?}"
-    );
+    // Poll for wall-clock termination rather than a fixed 7s sleep: return as soon
+    // as the supervisor terminates the sandbox (a few seconds past its 3s wall-time
+    // limit). A generous bound still FAILS with a clear message if termination
+    // never fires — a broken wall-clock arm must surface as a failure, never a hang
+    // or a silent pass.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let summary = loop {
+        let s = sandbox_get(&mut d, &sandbox_id).await?;
+        if !s.terminated_at.is_empty() {
+            break s;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sandbox not terminated within 20s of its 3s wall-clock limit \
+             (wall-clock termination appears broken); last summary: {s:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
     assert_eq!(
         summary.termination_reason, "wall_clock_exceeded",
         "expected wall_clock_exceeded; got {:?}",
