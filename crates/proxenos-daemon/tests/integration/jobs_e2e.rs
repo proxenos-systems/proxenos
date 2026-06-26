@@ -17,10 +17,8 @@
 //! live DB (the `pools_cli_e2e` pattern — pools are created only by
 //! the probe write surface, which the harness drives by hand).
 
-mod common;
-
+use crate::common::*;
 use anyhow::{Result, anyhow};
-use common::*;
 use prost::Message;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_pools::codec::backend_config_to_proto;

@@ -1,19 +1,26 @@
 # cargo-nextest configuration.
 #
-# The load-bearing piece is the `serial-sandboxes` test group. nextest runs test
-# BINARIES concurrently by default; the Linux real-container test binaries must
-# never create containers concurrently — concurrent rootless transient-scope
-# creation over the systemd-user dbus wedges ~1-in-6 runs (docs/future/0009).
-# The in-file process-global guards only serialize WITHIN one binary; this group
-# serializes ACROSS binaries.
+# The load-bearing piece is the `serial-sandboxes` test group. nextest runs
+# tests concurrently by default; the Linux real-container tests must never
+# create containers concurrently — concurrent rootless transient-scope creation
+# over the systemd-user dbus wedges ~1-in-6 runs (docs/future/0009). The in-file
+# process-global guards only serialize WITHIN one binary; this group serializes
+# ACROSS the whole run.
 #
-# These targets are all `#![cfg(target_os = "linux")]`, so on macOS the filter
-# matches nothing and the AVF binaries (sandbox_live_e2e_macos, ...) run with
-# normal parallelism — bounded per-binary by the env-tunable semaphore in
-# crates/proxenos-daemon/tests/common/mod.rs (PROXENOS_TEST_VM_CONCURRENCY).
+# The daemon live suites (sandbox_live_e2e, recipes_live_e2e, attach_live_e2e)
+# are now MODULES in the single `proxenos-daemon` `integration` binary (their
+# files moved under tests/integration/; see that binary's main.rs and
+# docs/future/0024), so the group is keyed by TEST NAME — the module path —
+# rather than the old per-binary filter. The Linux halves carry the bare module
+# names matched below; their macOS twins are separate `*_macos`-suffixed modules
+# (sandbox_live_e2e_macos, ...) which the `^name::` patterns deliberately do NOT
+# match. So on macOS the filter still matches nothing and the AVF tests run with
+# normal parallelism — bounded by the env-tunable in-process semaphore in
+# tests/integration/common/mod.rs (PROXENOS_TEST_VM_CONCURRENCY). The
+# proxenos-sandbox native_linux backend suite is still its own binary.
 #
 # Plain `cargo test` (no nextest) stays correct independently: it runs binaries
-# one-at-a-time and each hazard binary holds an in-process guard.
+# one-at-a-time and each hazard test holds the in-process guard.
 
 [test-groups]
 serial-sandboxes = { max-threads = 1 }
@@ -26,9 +33,7 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = """
     (package(proxenos-sandbox) & binary(native_linux)) |
-    (package(proxenos-daemon)  & binary(sandbox_live_e2e)) |
-    (package(proxenos-daemon)  & binary(recipes_live_e2e)) |
-    (package(proxenos-daemon)  & binary(attach_live_e2e))
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
 """
 test-group = "serial-sandboxes"
 
@@ -46,8 +51,6 @@ path = "junit.xml"
 [[profile.ci.overrides]]
 filter = """
     (package(proxenos-sandbox) & binary(native_linux)) |
-    (package(proxenos-daemon)  & binary(sandbox_live_e2e)) |
-    (package(proxenos-daemon)  & binary(recipes_live_e2e)) |
-    (package(proxenos-daemon)  & binary(attach_live_e2e))
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
 """
 test-group = "serial-sandboxes"

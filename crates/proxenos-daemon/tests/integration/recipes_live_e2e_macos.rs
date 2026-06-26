@@ -20,14 +20,12 @@
 //! Prerequisites (else self-skip, keeping `cargo test --workspace` green):
 //! Apple Silicon; a `proxd` with a non-empty embedded guest image; the
 //! ad-hoc signing the harness applies before spawn. To run for real:
-//!   cargo test -p proxenos-daemon --test recipes_live_e2e_macos -- --nocapture
+//!   cargo test -p proxenos-daemon --test integration recipes_live_e2e_macos -- --nocapture
 
 #![cfg(target_os = "macos")]
 
-mod common;
-
+use crate::common::*;
 use anyhow::Result;
-use common::*;
 use proxenos_proto::ipc as proto;
 
 /// AVF requires Apple Silicon. The other prerequisites (a signed `proxd`, a

@@ -16,10 +16,8 @@
 //! (the device-tier 4.7 e2e); the launch RPC's gate + resolution are covered by
 //! `recipes_e2e.rs` and the kernel `recipe_launch` integration tests.
 
-mod common;
-
+use crate::common::*;
 use anyhow::Result;
-use common::*;
 use serde_json::Value;
 use std::path::Path;
 use std::process::Output;

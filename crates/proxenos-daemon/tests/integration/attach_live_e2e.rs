@@ -21,14 +21,12 @@
 //! stand up the in-guest PTY — a gap not reproducible on the devbox
 //! (`docs/future/0021`); leaving the var unset keeps `ubuntu-latest`
 //! green. To run for real:
-//!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test attach_live_e2e -- --nocapture
+//!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test integration attach_live_e2e -- --nocapture
 
 #![cfg(target_os = "linux")]
 
-mod common;
-
+use crate::common::*;
 use anyhow::Result;
-use common::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_linux_pty_attach_interactive_session() -> Result<()> {

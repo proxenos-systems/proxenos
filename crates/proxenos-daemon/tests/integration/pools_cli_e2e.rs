@@ -19,10 +19,8 @@
 //! (lock contention), the test records the deferral and still covers backend +
 //! class-override + the authorized-but-empty pool list.
 
-mod common;
-
+use crate::common::*;
 use anyhow::Result;
-use common::*;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_pools::{
     Acceleration, BackendInstanceId, CostVector, Modality, ModelFacts, PoolId, PoolRegistry,

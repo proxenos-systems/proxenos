@@ -25,7 +25,7 @@
 > `docs/architecture/network-policy.md`,
 > `docs/architecture/harness-recipes.md`,
 > `prds/v1.0/phase-7-*` (the brokered endpoint),
-> `crates/proxenos-daemon/tests/recipes_live_e2e_macos.rs`
+> `crates/proxenos-daemon/tests/integration/recipes_live_e2e_macos.rs`
 > (`live_macos_recipe_launch_claude_code_against_omlx`, the opt-in DIRECT-path
 > probe — still auto-promoting if the direct limitation ever lifts;
 > `live_macos_recipe_launch_claude_code_broker_flagship`, the brokered proof).

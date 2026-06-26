@@ -44,7 +44,7 @@ wedge-free. The wedge probability rises with concurrency, so no bounded count
 Both live test files serialize container creation through a process-wide
 `tokio::sync::Mutex` acquired at the top of each test
 (`serial_guard()` in `crates/proxenos-sandbox/tests/native_linux.rs` and
-`crates/proxenos-daemon/tests/sandbox_live_e2e.rs`). Container creation never
+`crates/proxenos-daemon/tests/integration/sandbox_live_e2e.rs`). Container creation never
 overlaps, so `cargo test` (at any `--test-threads`, including the
 `cargo test --workspace` default) is reliable. Cost: the native_linux integration
 suite runs sequentially (~38s) instead of ~7-13s, which is acceptable for an

@@ -19,10 +19,8 @@
 //! descriptors are built directly on the wire — `limits` / `network_policy`
 //! reuse the sandbox / capabilities proto shapes the harness already produces.
 
-mod common;
-
+use crate::common::*;
 use anyhow::{Result, anyhow};
-use common::*;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_proto::ipc as proto;
 use proxenos_proto::recipes as recipes_proto;

@@ -15,14 +15,12 @@
 //! on it — see `common::live_pty_skip_reason`); Apple Silicon; a
 //! `proxd` with a non-empty embedded guest image; the ad-hoc signing
 //! the harness applies before spawn. To run for real:
-//!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test attach_live_e2e_macos -- --nocapture
+//!   PROXENOS_LIVE_PTY_TESTS=1 cargo test -p proxenos-daemon --test integration attach_live_e2e_macos -- --nocapture
 
 #![cfg(target_os = "macos")]
 
-mod common;
-
+use crate::common::*;
 use anyhow::Result;
-use common::*;
 
 /// AVF requires Apple Silicon. The other prerequisites (a signed
 /// `proxd`, a non-empty embedded guest image) surface as the create

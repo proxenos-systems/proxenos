@@ -17,10 +17,8 @@
 //! `proxenos-routing`'s codec unit tests (a backend-less daemon has no routable
 //! pools to score); the live-chain e2e arrives with phase-7's traffic.
 
-mod common;
-
+use crate::common::*;
 use anyhow::{Result, anyhow};
-use common::*;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;

@@ -20,14 +20,12 @@
 //! Prerequisites (else self-skip, keeping `cargo test --workspace` green):
 //! cgroup v2 + unprivileged user namespaces (the rootless youki path) and a
 //! `proxd` with a non-empty embedded base image. To run for real:
-//!   cargo test -p proxenos-daemon --test recipes_live_e2e -- --nocapture
+//!   cargo test -p proxenos-daemon --test integration recipes_live_e2e -- --nocapture
 
 #![cfg(target_os = "linux")]
 
-mod common;
-
+use crate::common::*;
 use anyhow::Result;
-use common::*;
 use proxenos_sandbox::backend::kernel_features::KernelFeatures;
 
 /// Cheap kernel-feature pre-check (mirrors `sandbox_live_e2e.rs`). The

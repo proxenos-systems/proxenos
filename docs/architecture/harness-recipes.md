@@ -716,7 +716,7 @@ Operator steps (host-level inference, the validated v1.0 flagship path):
 - `crates/proxenos-kernel/src/recipe_launch.rs` — pre-issuance + the launch
   flow; `src/sandbox_create.rs` — the shared create core.
 - `crates/proxenos-kernel/src/dispatch.rs` — tags 80–84 + tag-60 handlers.
-- `crates/proxenos-daemon/tests/recipes_e2e.rs` (IPC),
+- `crates/proxenos-daemon/tests/integration/recipes_e2e.rs` (IPC),
   `recipes_cli_e2e.rs` (CLI), `recipes_live_e2e{,_macos}.rs` (live, incl.
   the 5.5 `claude-code-api` flagship drive in `common/mod.rs`).
 - `docs/prds/v1.0/phase-4-harness-recipes.md` + `phase-4-design-notes.md` —

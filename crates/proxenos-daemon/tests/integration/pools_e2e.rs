@@ -11,10 +11,8 @@
 //! `backend.registered` audit kind fires. Reuses the live `common` harness for
 //! the daemon spawn + IPC plumbing.
 
-mod common;
-
+use crate::common::*;
 use anyhow::{Result, anyhow};
-use common::*;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_pools::codec::backend_config_to_proto;
 use proxenos_pools::{

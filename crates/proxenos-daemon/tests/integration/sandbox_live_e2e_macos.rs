@@ -15,14 +15,12 @@
 //! `SandboxCreate` fails and the test self-skips with a clear message.
 //!
 //! To run it for real on this Apple-Silicon Mac:
-//!   cargo test -p proxenos-daemon --test sandbox_live_e2e_macos -- --nocapture
+//!   cargo test -p proxenos-daemon --test integration sandbox_live_e2e_macos -- --nocapture
 
 #![cfg(target_os = "macos")]
 
-mod common;
-
+use crate::common::*;
 use anyhow::{Context, Result, anyhow};
-use common::*;
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
@@ -967,7 +965,7 @@ async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
 /// AND the AVF manual gate (Apple Silicon + a signed `proxd` + a non-empty guest
 /// image). Run here:
 ///   PROXENOS_LIVE_INTERNET_TESTS=1 cargo test -p proxenos-daemon \
-///     --test sandbox_live_e2e_macos real_internet -- --nocapture
+///     --test integration real_internet -- --nocapture
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_macos_real_internet_git_clone_allows() -> Result<()> {
     let _serial = serial_guard().await;

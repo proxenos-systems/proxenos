@@ -34,10 +34,8 @@
 
 #![cfg(target_os = "linux")]
 
-mod common;
-
+use crate::common::*;
 use anyhow::{Context, Result, anyhow};
-use common::*;
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery};
 use proxenos_capabilities::{CapabilityGrant, CredentialOperation, encode_grant};
@@ -1192,7 +1190,7 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
 /// self-skips unless `PROXENOS_LIVE_INTERNET_TESTS` is set (CI / offline devboxes
 /// stay green). Run on the x86_64 devbox:
 ///   PROXENOS_LIVE_INTERNET_TESTS=1 cargo test -p proxenos-daemon \
-///     --test sandbox_live_e2e live_real_internet -- --nocapture
+///     --test integration live_real_internet -- --nocapture
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_real_internet_git_clone_allows() -> Result<()> {
     let _serial = serial_guard().await;
