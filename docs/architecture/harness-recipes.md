@@ -154,16 +154,17 @@ ids, the entrypoint, and the prost-encoded setup `ExecutionReportProto`.
 operator surface (the `pool`/`backend` subcommand precedent; each invocation
 auto-discovers the session's `recipe_manage` capability).
 
-## The seeded defaults (`claude-code`, `pi`)
+## The seeded defaults (`claude-code`, `pi`, `opencode`)
 
-v1.0 seeds **two** brokered defaults (`proxenos-recipes/src/defaults.rs`) — the
+v1.0 seeds **three** brokered defaults (`proxenos-recipes/src/defaults.rs`) — the
 machinery stays harness-agnostic, and seeding well-supported harnesses is
 curation (each seed is idempotent + operator-removable, so a default costs an
 operator nothing). v1.0/phase-11 overrides phase-4's single-seeded-default
 *stance* (a posture, not a constraint) while keeping its empirical lesson: a
 seeded recipe must work out-of-box, so a harness whose support is unproven stays
-operator-registered, **not** seeded (the `claude-code-local` lesson — below, and
-§"Additional brokered harnesses").
+operator-registered until validated (the `claude-code-local` lesson — below, and
+§"Additional brokered harnesses"). OpenCode was held back exactly this way until
+its local tool-calling validated live (AVF, 2026-06-25).
 
 - **`claude-code`** (v1.0/phase-7; stable id `...0002`) — **the flagship seeded
   default**: `endpoint_config.base_url = proxenos://broker` (translated at
@@ -177,10 +178,14 @@ operator-registered, **not** seeded (the `claude-code-local` lesson — below, a
 - **`pi`** (v1.0/phase-11; stable id `5049c0de-…`) — the same brokered shape in
   the **OpenAI-compatible** flavor (Pi, `@earendil-works/pi-coding-agent`), the
   lower-risk additional harness. Its own seed generation
-  (`default-recipes-pi.seeded`), so it lands once on existing installs too. Full
-  shape + runbook in §"Additional brokered harnesses". (**OpenCode** is the same
-  shape but is **not** seeded until its local tool-calling is operator-validated
-  — the Vercel-AI-SDK weak spot.)
+  (`default-recipes-pi.seeded`), so it lands once on existing installs too.
+- **`opencode`** (v1.0/phase-11; stable id `4f43c0de-…`) — the same brokered
+  OpenAI-compatible shape (OpenCode, `opencode-ai`), its own generation
+  (`default-recipes-opencode.seeded`). Seeded once its Vercel-AI-SDK local
+  tool-calling validated live (AVF, 2026-06-25); tool-calling quality is
+  model-dependent (the `proxenos/default` Any alias routes to the operator's best
+  model, which mitigates this). Full shape + runbooks in §"Additional brokered
+  harnesses".
 There is **no `claude-code-local` recipe** as of v1.0/0.10.5. The shared shape
 the brokered seed defines (`claude_code_broker_recipe`) is also what
 `claude_code_variant` clones for a **direct-to-backend** recipe (the
@@ -496,8 +501,17 @@ a local pool (a sandbox-consumer `route.decided`); (2) a tool actually invoked +
 executed (read/edit/bash), not merely described; (3) **cloud egress denied** —
 the policy carries no inference destination, so any reach for a cloud endpoint is
 refused; (4) `recipe.launched` audited. On success Pi is the validated local
-harness. **Operator-recorded result:** _pending — to be recorded on GPU
-hardware._
+harness. **Recorded:** validated live in an AVF sandbox **2026-06-25** — the
+`live_macos_recipe_launch_pi_broker_flagship` drive (`recipes_live_e2e_macos.rs`)
+proved the in-guest config-from-env heredoc (the written `models.json` carries
+the translated `127.0.0.1:52002` pump address), the brokered tool-call (Pi read a
+planted magic word), the sandbox-attributed `route.decided` to a local oMLX pool,
+AND **egress containment end-to-end**: a CONNECT to a non-allowlisted cloud host
+(`api.openai.com`) through the in-guest proxy is DENIED at the policy gate
+(`network.connection_denied/destination_not_in_policy`) — so cloud inference is
+structurally impossible, not just absent from the policy. The youki Linux twin
+(`live_recipe_launch_pi_broker_flagship`, `recipes_live_e2e.rs`) is the deferred
+device milestone.
 
 **Open questions the operator confirms live** (web research can't settle):
 
@@ -510,7 +524,7 @@ hardware._
    mount with `pi` on PATH for the entrypoint exec (this reuses the claude-code
    recipe's HOME/npm env block, live-proven for claude-code).
 
-### OpenCode (`opencode`) — built, registerable, NOT seeded (best-effort)
+### OpenCode (`opencode`) — seeded (validated 2026-06-25)
 
 `opencode_broker_recipe()` (stable id `4f43c0de-0000-4000-8000-000000000001`) is
 the same brokered OpenAI-compatible shape, with OpenCode's config written from
@@ -533,37 +547,42 @@ npm install -g opencode-ai@1.17.11
 - `{env:OPENAI_API_KEY}` is OpenCode's own env-ref syntax (no `$`, so it survives
   the heredoc verbatim); the base URL is the only field the env-injection writes.
 
-**Seed decision — NOT seeded, gated on operator validation.** OpenCode is built
-on the **Vercel AI SDK** (`@ai-sdk/openai-compatible`), whose tool-calling
-against **self-hosted / local models** is unreliable — a structural defect in the
-streaming/tool-call layer, not just model quality. Many open issues show the raw
-`/v1/chat/completions` endpoint working via `curl` while OpenCode hangs or drops
-the tool call (LM Studio / Ollama emitting `tool_calls: []` and stalling; tool
-calls shown in chat but never executed; mis-serialized / hallucinated tool
-names). Pi's author names this layer verbatim as why he avoided the AI SDK. The
-only real fix (a prompt-based fallback PR) is unmerged, disables streaming, and
-is itself fragile in the multi-turn case. So OpenCode ships **best-effort** and
-stays operator-registered — seeding a harness whose agent loop may not work would
-repeat the `claude-code-local` mistake (a seeded recipe that misleads operators).
-The stable id is reserved so seeding is a one-line addition (a
-`default-recipes-opencode.seeded` generation) **once** an operator validates its
-tool-calling live.
+**Seed decision — SEEDED, after live validation.** OpenCode is built on the
+**Vercel AI SDK** (`@ai-sdk/openai-compatible`), whose tool-calling against
+**self-hosted / local models** is widely reported unreliable — a structural risk
+in the streaming/tool-call layer (open issues show the raw `/v1/chat/completions`
+endpoint working via `curl` while OpenCode hangs or drops the tool call; Pi's
+author names this layer verbatim as why he avoided the AI SDK). So OpenCode was
+held back from seeding (the `claude-code-local` lesson: a seeded recipe must work
+out-of-box) **until the gate below passed**. It did: validated live **2026-06-25**
+both host-level and **in an AVF sandbox** — multi-turn tool-calling through the
+broker to a local model worked cleanly (the
+`live_macos_recipe_launch_opencode_broker_flagship` drive read a planted magic
+word via a tool, no hang), disproving the structural-failure prediction on
+capable models. So OpenCode is now seeded alongside Pi
+(`default-recipes-opencode.seeded`). **Caveat:** tool-calling quality is
+model-dependent — the research's failure cases were weaker models; the
+`proxenos/default` Any alias mitigates this by routing to the operator's *best*
+available model (the most tool-capable). The youki Linux twin
+(`live_recipe_launch_opencode_broker_flagship`) is the deferred device milestone.
 
 **Operator-registration runbook:**
 
 ```console
-# OpenCode is NOT seeded — register it from the built-in descriptor.
-proxenos-test-client recipe register --harness opencode --name opencode
-# (then launch + exec as for Pi)
+# OpenCode is seeded — find its id (or register a copy under a fresh name with
+# `recipe register --harness opencode --name opencode-x`).
+proxenos-test-client recipe list | jq -r '.[] | select(.name=="opencode") | .id'
+# (then launch + exec as for Pi; non-interactive `run`)
 proxenos-test-client recipe launch <opencode id> --workspace <dir> --harness <dir>
 opencode run -m proxenos/proxenos/default \
   "List the files here, read README.md, then write NOTES.md with a one-line summary."
 ```
 
-**The tool-calling validation gate** (operator-run; this is the milestone that
-decides validated-vs-best-effort). A single-turn "it answered" smoke test passes
-even on broken setups — the e2e must drive a **real multi-turn tool loop** on the
-exact `{model, engine, OpenCode version}` triple being shipped and assert:
+**The tool-calling validation gate** (the milestone that decided seeding —
+**PASSED 2026-06-25**, host-level and in an AVF sandbox). A single-turn "it
+answered" smoke test passes even on broken setups — the e2e drove a **real
+multi-turn tool loop** on the shipped `{model, engine, OpenCode version}` triple
+and asserted:
 
 1. A tool is actually **invoked and executed** (read/write/bash runs and OpenCode
    shows the result), not merely described.
@@ -577,12 +596,15 @@ exact `{model, engine, OpenCode version}` triple being shipped and assert:
 6. **Effective context window** — confirm the engine's effective `num_ctx` ≥16k
    (some engines silently default to 4k) so tool defs + history don't truncate.
 
-**Outcome (operator-recorded):** _pending — to be recorded on GPU hardware._
-- **Validated** → OpenCode becomes seedable (add the
-  `default-recipes-opencode.seeded` generation; cut the version).
-- **Best-effort** (tool-calling mis-serializes and proxd's normalization can't
-  absorb it) → record a `future/` limitation note, keep OpenCode
-  operator-registered + unseeded. Pi stands as the validated local harness.
+**Outcome (recorded):** **VALIDATED 2026-06-25** — host-level (a
+read→read-back→compute→write multi-turn loop, no hang) AND in an AVF sandbox (the
+`live_macos_recipe_launch_opencode_broker_flagship` drive: the in-guest
+config-from-env heredoc + the ~129 MB native-binary `npm install` through the
+egress + a brokered tool-call reading a planted magic word + a sandbox-attributed
+`route.decided` + the same `api.openai.com`-DENIED egress-containment assertion as
+Pi). OpenCode is therefore seeded as a default. The
+`--ignore-scripts`-off path is why the install pulls ~129 MB; the glibc
+`opencode-linux-arm64` optional dep resolved in the Debian-trixie guest.
 
 Treat any swap of `{model, engine, OpenCode version}` as invalidating the result.
 Other operator open questions: the `models`-map key form (does OpenCode forward

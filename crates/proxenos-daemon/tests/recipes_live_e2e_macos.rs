@@ -145,6 +145,41 @@ async fn live_macos_recipe_launch_claude_code_broker_hosted() -> Result<()> {
     drive_live_claude_code_broker_hosted("native_macos_vm", test_name).await
 }
 
+/// The v1.0/phase-11 **Pi** brokered in-sandbox flagship (AVF half): launch the
+/// daemon-SEEDED `pi` recipe; the setup heredoc writes `~/.pi/agent/models.json`
+/// from `$OPENAI_BASE_URL` + installs Pi, then `pi -p` reads a planted magic
+/// word via a tool and replies through the broker to local oMLX. Proves the
+/// phase-11 novel mechanism (config-from-env heredoc in-guest) + the OpenAI
+/// brokered round-trip. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_OMLX_TESTS` + `PROXENOS_LIVE_OMLX_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_recipe_launch_pi_broker_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_macos_recipe_launch_pi_broker_flagship";
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_pi_broker_flagship("native_macos_vm", test_name).await
+}
+
+/// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship (AVF half):
+/// register + launch the `opencode` recipe (NOT seeded); the setup heredoc
+/// writes `~/.config/opencode/opencode.json` from `$OPENAI_BASE_URL` + installs
+/// the `opencode-ai` native binary, then `opencode run` reads a planted magic
+/// word via a tool and replies through the broker — the in-sandbox AI-SDK
+/// tool-calling gate. Gated identically to the Pi flagship.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_macos_recipe_launch_opencode_broker_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_macos_recipe_launch_opencode_broker_flagship";
+    if let Some(reason) = macos_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_opencode_broker_flagship("native_macos_vm", test_name).await
+}
+
 /// The 4.7 "Claude Code against a live oMLX" validation (the phase's
 /// empirical risk, goal-with-fallback): launch a variant of the seeded
 /// recipe with `model_override` set to a model the operator's oMLX serves,

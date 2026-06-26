@@ -395,7 +395,7 @@ async fn seeded_claude_code_recipe_is_present_and_removal_survives_restart() -> 
 }
 
 #[tokio::test]
-async fn seeded_pi_recipe_is_present_and_brokered() -> Result<()> {
+async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
     let _serial = serial_guard().await;
     let mut d = LiveDaemon::spawn().await?;
     let _open = open_session(&mut d).await?;
@@ -451,10 +451,29 @@ async fn seeded_pi_recipe_is_present_and_brokered() -> Result<()> {
             && argv.first().map(String::as_str) == Some("sh"),
         "pi's setup is an `sh -c` that writes ~/.pi/agent/models.json"
     );
-    // claude-code is STILL seeded — pi is additive, not a replacement.
+    // OpenCode is ALSO seeded at phase-11 (its own `default-recipes-opencode.seeded`
+    // generation), once its tool-calling validated live — the same brokered
+    // OpenAI-compatible keyless shape.
+    let opencode = seeded
+        .recipes
+        .iter()
+        .find(|r| r.name == "opencode")
+        .ok_or_else(|| anyhow!("the daemon should seed the brokered `opencode` default recipe"))?;
+    let oc_ep = opencode
+        .endpoint_config
+        .as_ref()
+        .ok_or_else(|| anyhow!("opencode carries an endpoint config"))?;
+    anyhow::ensure!(
+        oc_ep.base_url == "proxenos://broker"
+            && oc_ep.api_flavor == recipes_proto::ApiFlavorProto::ApiFlavorOpenaiCompatible as i32
+            && opencode.entrypoint == ["opencode".to_string()]
+            && opencode.credential_handles.is_empty(),
+        "opencode is brokered, OpenAI-compatible, and keyless"
+    );
+    // claude-code is STILL seeded — pi + opencode are additive (three defaults now).
     anyhow::ensure!(
         seeded.recipes.iter().any(|r| r.name == "claude-code"),
-        "claude-code stays seeded alongside pi (two defaults now)"
+        "claude-code stays seeded alongside pi + opencode (three defaults now)"
     );
     Ok(())
 }

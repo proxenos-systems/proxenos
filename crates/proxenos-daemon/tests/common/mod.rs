@@ -2194,6 +2194,341 @@ pub async fn drive_live_claude_code_broker_lmstudio(
     .await
 }
 
+// =============================================================================
+// v1.0/phase-11 — Pi / OpenCode brokered in-sandbox flagships
+// =============================================================================
+
+/// Per-harness knobs for [`drive_live_harness_broker_local_engine`] — the
+/// OpenAI-flavor analogue of the Claude Code brokered flagship, for the
+/// v1.0/phase-11 config-file-driven harnesses (Pi, OpenCode).
+struct HarnessBrokerLive {
+    /// The harness label / seeded recipe name (`pi`, `opencode`).
+    name: &'static str,
+    /// The in-guest config path the `setup_command` heredoc writes — asserted to
+    /// contain the launch-resolved pump address (the phase-11 novel mechanism:
+    /// the harness's endpoint comes from a config file written FROM the injected
+    /// `$OPENAI_BASE_URL`, since neither harness honors that env var directly).
+    config_guest_path: &'static str,
+    /// A shell snippet (run via `recipe_sh`) that execs the harness
+    /// non-interactively on a read-the-magic-word task in `/workspace` and
+    /// prints the reply to stdout — exercises a real TOOL CALL + the brokered
+    /// round-trip in one shot.
+    tool_task_script: &'static str,
+}
+
+/// The phase-11 in-sandbox flagship for an OpenAI-flavor harness (Pi/OpenCode)
+/// over the brokered per-sandbox channel — the analogue of
+/// [`drive_live_claude_code_broker_local_engine`], with two extra assertions for
+/// the phase-11 novel mechanism:
+///
+/// 1. The `setup_command` heredoc ran in-guest: the setup report is exit 0 (it
+///    mkdir'd the config dir, wrote the harness config FROM `$OPENAI_BASE_URL`,
+///    and npm-installed the harness through the CONNECT egress).
+/// 2. The written config carries the **translated pump address**
+///    (`127.0.0.1:52002`) — proof the heredoc resolved the injected env, so the
+///    file and the env can't diverge and the `proxenos://broker` sentinel never
+///    reached the guest as a literal.
+///
+/// Then the OpenAI env trio is asserted in-guest, a real harness tool-call reads
+/// a planted magic word and replies via brokered inference, and `route.decided`
+/// proves the inference routed THROUGH the daemon to the local pool
+/// (sandbox-attributed). Same gates as the Claude flagship
+/// (`PROXENOS_LIVE_INTERNET_TESTS` + the engine's `*_TESTS`/`*_MODEL`).
+async fn drive_live_harness_broker_local_engine(
+    expected_kind: &str,
+    test_name: &str,
+    engine: LocalEngineLive,
+    harness: HarnessBrokerLive,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if std::env::var(engine.tests_env).is_err() {
+        eprintln!(
+            "skipping {test_name}: {} not set (opt-in {} test)",
+            engine.tests_env, engine.engine_label
+        );
+        return Ok(());
+    }
+    let Ok(model) = std::env::var(engine.model_env) else {
+        eprintln!(
+            "skipping {test_name}: {} not set (a model id the local {} serves)",
+            engine.model_env, engine.engine_label
+        );
+        return Ok(());
+    };
+    let base_url =
+        std::env::var(engine.base_url_env).unwrap_or_else(|_| engine.default_base_url.to_string());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+    // A planted magic word the harness must READ via a tool to answer.
+    const MAGIC: &str = "FLITTERMOUSE";
+    std::fs::write(
+        project.path().join("README.md"),
+        format!("# demo\n\nThe single magic word in this project is {MAGIC}.\n"),
+    )
+    .context("seed the project README")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+
+    register_local_backend(&mut d, &pool_cap, engine.kind, &base_url).await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!(
+        "{test_name}: {} pool {pool_id} for {model} discovered (unclassified)",
+        engine.engine_label
+    );
+
+    // Both phase-11 harnesses are seeded defaults — the daemon seeds claude-code
+    // + pi + opencode on first boot, so launch the seeded recipe by name.
+    let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, harness.name).await?;
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+
+    // (1) The heredoc ran: write-config + npm-install the harness succeeded.
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "{} setup_command (write config + npm install) failed (exit {}): {}",
+        harness.name,
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: in-guest setup (config write + install) OK");
+
+    // (2) The config was written FROM the injected env — it carries the
+    // translated in-guest pump address, never the `proxenos://broker` sentinel.
+    let cfg_script = format!(
+        "grep -q '127.0.0.1:52002' '{}' && ! grep -q 'proxenos://broker' '{}'",
+        harness.config_guest_path, harness.config_guest_path
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&cfg_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "{}'s config at {} must contain the translated pump address (127.0.0.1:52002) \
+         and NOT the broker sentinel (exit {}): {}",
+        harness.name,
+        harness.config_guest_path,
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!("{test_name}: in-guest config written from $OPENAI_BASE_URL (pump address) ✓");
+
+    // The OpenAI env trio carries the translated pump (/v1 base) + the alias.
+    let env_script = "test \"$OPENAI_BASE_URL\" = \"http://127.0.0.1:52002/v1\" \
+         && test \"$OPENAI_MODEL\" = \"proxenos/default\" \
+         && test \"$OPENAI_API_KEY\" = \"proxenos-keyless-local\"";
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest OpenAI env assertion failed (exit {}): {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+
+    // The flagship: harness reads the magic word via a TOOL + replies through
+    // the broker channel to the local pool.
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(harness.tool_task_script, 300_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "{} brokered tool-task failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+        harness.name,
+        report.exit_code
+    );
+    anyhow::ensure!(
+        stdout.contains(MAGIC),
+        "{} did not read + report the magic word {MAGIC} (the tool-call round-trip \
+         failed); stdout: {stdout}; stderr: {stderr}",
+        harness.name
+    );
+    eprintln!(
+        "{test_name}: {} (brokered, local {}) read the magic word via a tool ✓",
+        harness.name, engine.engine_label
+    );
+
+    // ---- egress containment: a cloud inference host is DENIED --------------
+    // The recipe's `harness_egress_policy` allows npm + github only — NO
+    // inference destination (brokered inference rides the per-sandbox channel,
+    // not egress). Prove that containment end-to-end, not just by composition:
+    // a CONNECT to a cloud endpoint (api.openai.com) through the in-guest egress
+    // proxy must be refused at the policy gate. The proxy denies on the CONNECT
+    // host:port BEFORE any DNS, so it is deterministic; the daemon-side
+    // `network.connection_denied` audit (below) is the unambiguous proof, not the
+    // in-guest tool's exit. (git inherits the platform-injected `https_proxy`.)
+    let denied = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &git_clone_cmd(
+            "https://api.openai.com/proxenos-egress-deny-probe",
+            "/harness/egress-deny-probe",
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    eprintln!(
+        "{test_name}: cloud egress probe (api.openai.com) exit={} (expected non-zero — denied)",
+        denied.exit_code
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // route.decided proves the inference went THROUGH the daemon to the pool.
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(chain.valid, "audit chain invalid");
+    let entries = audit.query(AuditQuery::default()).await?;
+    // The Any alias (proxenos/default) routes to the scorer's best of the
+    // backend's pools — with a multi-model oMLX that need NOT be the specific
+    // model we waited for, so assert a decided alias route to SOME local pool
+    // (only oMLX is registered, so any selected pool is local), not a specific
+    // pool id. `pool_id` above already proved the backend's pools are
+    // discoverable; this proves the in-guest inference went THROUGH the daemon.
+    let hit = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .find(|p| {
+            p.outcome == "decided"
+                && p.resolution == "alias"
+                && p.target == "proxenos/default"
+                && !p.selected_pool_id.is_empty()
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided resolved the proxenos/default alias to a \
+                 local pool — the inference did not go through the brokered channel"
+            )
+        })?;
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias proxenos/default → local pool {} ✓",
+        hit.selected_pool_id
+    );
+
+    // Egress containment, proven daemon-side: the cloud CONNECT was DENIED at the
+    // policy gate — the recipe's policy carries no inference destination, so cloud
+    // inference is structurally impossible (the per-sandbox channel is the path).
+    let denied_reasons: Vec<String> = entries
+        .iter()
+        .filter(|e| e.event_kind == "network.connection_denied")
+        .filter(|e| e.actor_sandbox.as_ref().map(|s| s.0.to_string()) == Some(sandbox_id.clone()))
+        .filter_map(|e| audit_proto::NetworkConnectionDeniedPayload::decode(&e.payload[..]).ok())
+        .map(|p| p.denial_reason)
+        .collect();
+    anyhow::ensure!(
+        denied_reasons
+            .iter()
+            .any(|r| r == "destination_not_in_policy"),
+        "the cloud egress probe (api.openai.com) must be DENIED at the policy gate — \
+         egress containment: the recipe's policy has no inference destination; \
+         reasons seen: {denied_reasons:?}"
+    );
+    eprintln!("{test_name}: cloud egress (api.openai.com) DENIED at the policy gate ✓");
+    Ok(())
+}
+
+/// The v1.0/phase-11 **Pi** brokered in-sandbox flagship against a local oMLX.
+/// Launches the daemon-SEEDED `pi` recipe; the setup heredoc writes
+/// `~/.pi/agent/models.json` from `$OPENAI_BASE_URL` and installs Pi; `pi -p`
+/// reads a planted magic word via a tool and replies through the broker.
+pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str) -> Result<()> {
+    drive_live_harness_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "oMLX",
+            tests_env: "PROXENOS_LIVE_OMLX_TESTS",
+            model_env: "PROXENOS_LIVE_OMLX_MODEL",
+            base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Mlx,
+        },
+        HarnessBrokerLive {
+            name: "pi",
+            config_guest_path: "/harness/.pi/agent/models.json",
+            tool_task_script: "cd /workspace && pi --provider proxenos --model proxenos/default \
+                 -p 'Read the file README.md in the current directory and reply with ONLY the \
+                 single magic word it contains, nothing else.'",
+        },
+    )
+    .await
+}
+
+/// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship against a local
+/// oMLX. Launches the daemon-SEEDED `opencode` recipe; the setup heredoc writes
+/// `~/.config/opencode/opencode.json` from `$OPENAI_BASE_URL` and installs the
+/// `opencode-ai` native binary; `opencode run` reads a planted magic word via a
+/// tool and replies through the broker (the load-bearing AI-SDK tool-calling
+/// gate, in-sandbox).
+pub async fn drive_live_opencode_broker_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_harness_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "oMLX",
+            tests_env: "PROXENOS_LIVE_OMLX_TESTS",
+            model_env: "PROXENOS_LIVE_OMLX_MODEL",
+            base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Mlx,
+        },
+        HarnessBrokerLive {
+            name: "opencode",
+            config_guest_path: "/harness/.config/opencode/opencode.json",
+            tool_task_script: "cd /workspace && opencode run --dangerously-skip-permissions \
+                 -m proxenos/proxenos/default 'Read README.md in this directory and reply with \
+                 ONLY the single magic word it contains, nothing else.'",
+        },
+    )
+    .await
+}
+
 /// The hosted-bound brokered variant (v1.0/7.4, the PRD's "when a key is
 /// present" arm): the same in-sandbox brokered path, but the alias opts
 /// into hosted routing — enroll a real Anthropic key, register the hosted

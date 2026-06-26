@@ -208,8 +208,8 @@ async fn recipe_management_through_cli() -> Result<()> {
         rejected.contains("broker-only"),
         "pi rejects --base-url: {rejected}"
     );
-    // The seeded `pi` default is listed alongside the seeded `claude-code`
-    // (OpenCode is NOT seeded — it is operator-registered only, above).
+    // The phase-11 seeded defaults `pi` + `opencode` are listed alongside
+    // `claude-code` (OpenCode seeded once its tool-calling validated live).
     let listed = cli_ok(&run_cli(&state_dir, &["recipe", "list"]));
     let names: Vec<&str> = listed
         .as_array()
@@ -222,12 +222,12 @@ async fn recipe_management_through_cli() -> Result<()> {
         "the seeded pi default is listed: {names:?}"
     );
     assert!(
-        names.contains(&"claude-code"),
-        "claude-code stays seeded: {names:?}"
+        names.contains(&"opencode"),
+        "the seeded opencode default is listed (seeded at phase-11 once validated): {names:?}"
     );
     assert!(
-        !names.contains(&"opencode"),
-        "opencode is NOT seeded (operator-registered only): {names:?}"
+        names.contains(&"claude-code"),
+        "claude-code stays seeded: {names:?}"
     );
 
     // --- a duplicate enabled name conflicts (bad_request).

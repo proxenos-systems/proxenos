@@ -132,6 +132,39 @@ async fn live_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
     drive_live_claude_code_broker_lmstudio("native_linux", test_name).await
 }
 
+/// The v1.0/phase-11 **Pi** brokered in-sandbox flagship (youki half) — the
+/// Linux twin of the AVF-recorded Pi flagship. The shared drive is
+/// backend-neutral (`common::drive_live_pi_broker_flagship`); the macOS twin
+/// (recorded 2026-06-25) is in `recipes_live_e2e_macos.rs`. This Linux run is
+/// the youki-devbox milestone (the phase-10 platform-milestone precedent).
+/// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_OMLX_TESTS` +
+/// `PROXENOS_LIVE_OMLX_MODEL`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_pi_broker_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_pi_broker_flagship";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_pi_broker_flagship("native_linux", test_name).await
+}
+
+/// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship (youki half) —
+/// the Linux twin of the AVF-recorded OpenCode flagship (the in-sandbox AI-SDK
+/// tool-calling gate). Shared drive `common::drive_live_opencode_broker_flagship`.
+/// Same gates as the Pi twin; the youki-devbox milestone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_opencode_broker_flagship() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_opencode_broker_flagship";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_opencode_broker_flagship("native_linux", test_name).await
+}
+
 /// The v1.0/7.4 hosted-bound brokered variant (Linux half): the same
 /// in-sandbox brokered path with an `allow_hosted` alias routing to the
 /// real Anthropic backend (bind-time credential; `claude-haiku-4-5`-pinned).
