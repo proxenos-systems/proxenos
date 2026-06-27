@@ -2,6 +2,7 @@
 
 > **Status:** Proposed (draft) — pending owner ratification (NOT Accepted)
 > **Date:** 2026-06-26
+> **Evidence:** [`0013-evidence/`](0013-evidence/) (environment report + findings memo), copied from the [`proxenos-systems/hcs-uvm-spike`](https://github.com/proxenos-systems/hcs-uvm-spike) repo (the runnable harness + raw per-stage result JSON).
 > **Graduates:** [strong-isolation-windows.md](../architecture/strong-isolation-windows.md) (its decision 1; this ADR records the empirical validation).
 > **Related:** ADR [0007](0007-sandbox-session-authority-hardening.md) (the per-sandbox control-channel-only listener, mirrored on Windows), the milestone scaffold ([strong-isolation-windows-milestone-scaffold.md](../architecture/strong-isolation-windows-milestone-scaffold.md)), the deferrals ([future/0032](../future/0032-windows-native-phase2-deferrals.md)), and the spike findings memo in the `hcs-uvm-spike` scratch repo.
 
