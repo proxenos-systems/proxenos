@@ -232,8 +232,9 @@ Phase-1 items — **closed by the spike (2026-06-26):**
 
 - ✓ `hv_sock` transport details + HvSocket GUID addressing on the host side —
   validated: the VSOCK-template service GUID, `VmId` = the compute-system GUID,
-  guest plain `AF_VSOCK`, no on-wire nonce (host attributes by
-  `(VmId, ServiceId)`).
+  guest plain `AF_VSOCK`, the transport needs no nonce of its own (host
+  attributes by `(VmId, ServiceId)`; the `SandboxControlHello` control-frame
+  nonce is unchanged).
 - ✓ Whether HCS cleanly boots an arbitrary custom Linux guest — **it does**
   (a from-source kernel + our document; no LCOW-shaped friction; WHP not needed).
 

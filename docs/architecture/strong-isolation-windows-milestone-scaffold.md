@@ -49,10 +49,12 @@ compute-system GUID** we pass to `HcsCreateComputeSystem` (empirically confirmed
 and `ServiceId` is the Hyper-V VSOCK template `"<port>-facb-11e6-bd58-64006a7986d3"`
 (`Data1 = port`; port 52000 ⇒ `0000cb20-facb-11e6-bd58-64006a7986d3`); guest side
 is an ordinary Linux `AF_VSOCK` bind to `VMADDR_CID_ANY:<port>`, bridged by the
-`hv_sock` transport. There is **no on-wire nonce required by the transport** —
-the host attributes by `(VmId, ServiceId)`, the exact analogue of the macOS
-per-VM vsock listener attributing by CID, consistent with the data-plane-port
-discipline in `invariants.md`.
+`hv_sock` transport. The HvSocket transport requires no nonce for *delivery* — it routes by
+`(VmId, ServiceId)`, and the hypervisor stamps the unforgeable source `VmId` —
+but the control *protocol* keeps the `SandboxControlHello` nonce handshake
+unchanged (ADR-0007 D1; as stated above, it carries over).
+Attribute-purely-by-listener applies to the egress/inference data-plane ports
+(the macOS `52001`/`52002` analogue), not the control channel.
 
 The one refinement to the thesis the spike forced: the frozen trait method
 `attribute_connection_vsock(cid: u32)` **cannot carry a 128-bit VM GUID**. The
@@ -195,6 +197,12 @@ impl HvSocketListener {
 A small typed builder produces the compute-system document so the field names
 above cannot drift; `ServiceId` is computed from the port via the VSOCK template
 helper (`service_guid_for_port(52000) == 0000cb20-facb-11e6-bd58-64006a7986d3`).
+The same builder scopes each service GUID's
+`BindSecurityDescriptor`/`ConnectSecurityDescriptor` to `LocalSystem` + the
+per-VM worker virtual account (`S-1-5-83-0`) + the proxd service account —
+**not** the spike harness's `D:P(A;;FA;;;WD)` (World) — the socket-side
+complement of the kernel/initrd file-ACL discipline and the access-control half
+of ADR-0007 D1 (see the bounded scaffold list).
 
 **Owner-ratification flag — do not slip:** `proxenos-hcs` becomes a **fourth
 `unsafe`-allowed crate** alongside `proxenos-ipc`, `proxenos-sandbox`, and
@@ -339,6 +347,7 @@ post-ADR milestone work.
 | Registry compose | third per-target arm: `#[cfg(target_os="windows")] use … NativeWindowsVmBackend as NativeBackend;` + `HOST_NATIVE_KIND` + `SandboxKind::NativeWindowsVm` in `ensure_native` | `crates/proxenos-sandbox/src/registry_impl.rs` | [POST-ADR] |
 | Sandbox kind | additive `SandboxKind::NativeWindowsVm` variant (the type is already `#[non_exhaustive]`, doc already anticipates "a Windows-specific container variant") + codec `kind_str` arm | `crates/proxenos-sandbox/src/sandbox.rs` | [POST-ADR] |
 | VMM binding | `proxenos-hcs` crate: `ComputeSystem` (5 HCS calls) + `HvSocketListener`/`OwnedHvSocket` + the SchemaVersion-2.1 document builder; all `unsafe` confined | `crates/proxenos-hcs/` (new) | [POST-ADR] |
+| HvSocket service ACLs | **Scope the HvSocket service security descriptors** — in the `proxenos-hcs` compute-system-document builder, the per-UVM service GUID's `BindSecurityDescriptor`/`ConnectSecurityDescriptor` are scoped to `LocalSystem` + the per-VM worker virtual account (`S-1-5-83-0`) + the proxd service account, **not** the spike harness's `D:P(A;;FA;;;WD)` (World). This is the socket-side complement of the kernel/initrd file-ACL item and the access-control half of ADR-0007 D1; the retained control-channel nonce is the defense-in-depth behind it. | `crates/proxenos-hcs/` (document builder) | [POST-ADR] |
 | IPC seam | unconditional module gates; named-pipe `Listener` (`GetNamedPipeClientProcessId` attribution); `Connection::from_owned_hvsocket`; `PeerInfo.vm_id: Option<Guid>` | `crates/proxenos-ipc/src/lib.rs` (+ new per-target internals) | [POST-ADR] |
 | Guest image | `windows_guest_image.rs` mirroring the macOS module (embedded `.tar.zst`, `embedded_hash`, `unpack_if_needed`, `guest_image_paths → WindowsGuestPaths{kernel,initrd}`), same SHA-256 `.hash` discipline | `crates/proxenos-sandbox/src/windows_guest_image.rs` | [POST-ADR] |
 | Guest pipeline | `hv_sock` kernel-config delta + Hyper-V-bootable initramfs build | `assets/windows-guest/` (new) | [POST-ADR] |

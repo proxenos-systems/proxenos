@@ -71,6 +71,12 @@ kernel uses it as initramfs; gzip cpio accepted).
   the host attributes by `(VmId, ServiceId)`, exactly as the macOS per-VM vsock
   listener attributes by CID (mirrors the invariants' data-plane-port discipline).
 
+  > **[Annotation — superseded by the ADR.]** This over-generalized: the *addressing*
+  > finding stands, but the macOS **control** channel uses CID **plus** a
+  > `SandboxControlHello` nonce — only the egress/inference data-plane ports are
+  > nonce-free. Per owner decision, the control-channel nonce is **retained** on
+  > Windows; see the graduation ADR's Consequences. (Recorded text left intact.)
+
 **Guest-kernel config delta (reproducible set, vs the WSL2 reference):**
 `CONFIG_HYPERV=y`, `CONFIG_HYPERVISOR_GUEST=y`, `CONFIG_PARAVIRT=y`,
 `CONFIG_VSOCKETS=y`, **`CONFIG_HYPERV_VSOCKETS=y`** (the `hv_sock` transport —
