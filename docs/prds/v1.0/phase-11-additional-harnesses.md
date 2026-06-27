@@ -1,13 +1,19 @@
 # PRD: v1.0/phase-11 — Additional harnesses (Pi and OpenCode, brokered, local-only)
 
-> **Status:** **Draft.** Empirical basis: the as-built recipe machinery
+> **Status:** As-built (closed 2026-06-25, `0.11.0`). Shipped the brokered `pi`
+> and `opencode` harnesses (`ApiFlavor::OpenAiCompatible` over `proxenos://broker`,
+> keyless) on the as-built v1.0/phase-4 recipe machinery
 > ([`phase-4-harness-recipes.md`](phase-4-harness-recipes.md) +
 > [`docs/architecture/harness-recipes.md`](../../architecture/harness-recipes.md)),
-> which this phase extends rather than rebuilds. The harness-specific risk
-> (OpenCode local tool-calling) is carried into acceptance as a goal-with-fallback,
-> the phase-4 Claude-Code-risk pattern.
+> both seeded; config-from-env heredoc provisioning (no recipe-schema change); the
+> `--harness <claude-code|pi|opencode>` flag on `recipe register`. **Live-proof:**
+> both validated in-sandbox in an AVF VM 2026-06-25 — the config-from-env heredoc +
+> a brokered tool-call round-trip; OpenCode's local tool-calling (the Vercel-AI-SDK
+> risk carried into acceptance as a goal-with-fallback, the v1.0/phase-4
+> Claude-Code-risk pattern) was disproven on capable local models, so it seeds
+> alongside Pi. The youki **Linux** twin is the deferred device milestone.
 > **Priority:** v1.x leaf. Pure **harness integration** on top of shipped machinery —
-> it touches none of the mesh one-way doors (ADRs 0010–0013) and none of the routing
+> it touches none of the mesh one-way doors (ADRs 0010, 0011, 0012, 0014) and none of the routing
 > trunk, so it **parallelizes the v2 coordinator work** rather than competing with it.
 > It broadens the harness population (ADR 0006) to two harnesses that are materially
 > lower-friction against local models than Claude Code was.

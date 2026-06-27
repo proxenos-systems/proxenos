@@ -12,11 +12,11 @@
 > `future/0022` (cross-host capability token — the runtime grant that rides on the
 > cert's identity).
 >
-> **See also:** [ADR 0013](0013-trust-posture-and-recovery-reservation.md) — builds on
+> **See also:** [ADR 0014](0014-trust-posture-and-recovery-reservation.md) — builds on
 > this decision's reserved chain-depth ≥ 2 (decision 2) and software-root case (decision
 > 4): v2 launches hardware-rooted (the depth-1 prosumer default specified here), and the
 > reserved depth ≥ 2 is the hook for the deferred seed-escrow recovery mode
-> (`future/0032`). This decision is **not** changed.
+> (`future/0035`). This decision is **not** changed.
 
 ## Context
 

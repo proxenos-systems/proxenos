@@ -1,12 +1,12 @@
-# future/0032 — Seed-escrow recovery (the deferred two-tier mechanism)
+# future/0035 — Seed-escrow recovery (the deferred two-tier mechanism)
 
 > **Status:** Deferred — design-complete, build on demonstrated demand.
-> **Gated by:** [ADR 0013](../decisions/0013-trust-posture-and-recovery-reservation.md)
+> **Gated by:** [ADR 0014](../decisions/0014-trust-posture-and-recovery-reservation.md)
 > (decides hardware-rooted v2 launch, reserves the structure this mechanism uses,
 > binds the posture-fork framing, and defers this mechanism here).
 > **Date:** 2026-06-24
 > **Build trigger:** demonstrated demand for phone-loss recovery (GitHub Discussions /
-> GPU-tester cohort), **not speculative**. See ADR 0013 decision 4.
+> GPU-tester cohort), **not speculative**. See ADR 0014 decision 4.
 > **Related:** [ADR 0011](../decisions/0011-device-cert-format-and-trust-chain.md)
 > (this is the software-root case 0011 decision 4 specifies, and applies decision 1's
 > identity-≠-keys to the issuer; it consumes 0011's reserved chain-depth ≥ 2),
@@ -14,22 +14,22 @@
 > uses the reserved cache counter/epoch field; coordinator-as-recovery-factor is
 > rejected to keep the boundary).
 
-> **Renumber on adoption** to the next free `future/` number in the tree (0032 chosen
-> as one past the highest currently known, 0031 — verify before committing).
+> **Renumbered to 0035** at the v1.0/phase-11 merge (one past the then-highest, 0034);
+> originally drafted as 0032, which main's Windows-native deferrals took first.
 
 ## Why this exists and why it is deferred
 
 The enclave key is non-extractable; a seed cannot derive it. Recovery therefore needs
 a **separate, seed-derived root of authority** above the hardware operational signer.
-ADR 0013 establishes that this escrow **widens the attack surface** (a mnemonic is
+ADR 0014 establishes that this escrow **widens the attack surface** (a mnemonic is
 remotely stealable; an enclave key is not) and is therefore a **recoverability-for-
 security trade**, not a security upgrade — so v2 ships hardware-only and this mechanism
 is an **opt-in mode built on demand.** The design is captured here in full so the work
-is not lost and so the format reservations in ADR 0013 are correct; nothing here ships
+is not lost and so the format reservations in ADR 0014 are correct; nothing here ships
 until the build trigger fires.
 
-This document holds the **mechanism**; ADR 0013 holds the **decisions** (launch
-posture, reservations, the posture-fork framing). Where they overlap, ADR 0013 governs.
+This document holds the **mechanism**; ADR 0014 holds the **decisions** (launch
+posture, reservations, the posture-fork framing). Where they overlap, ADR 0014 governs.
 
 ## The mechanism
 
@@ -57,12 +57,12 @@ posture, reservations, the posture-fork framing). Where they overlap, ADR 0013 g
   the revocation-counter floor.** Anchoring + validity compose to give both recoveries
   (§4).
 - (In v2 hardware-only, neither rule is active — there is no RR; devices pin the
-  enclave root and re-pair on loss, per ADR 0013 decision 1. These rules turn on with
+  enclave root and re-pair on loss, per ADR 0014 decision 1. These rules turn on with
   this mode.)
 
 ### 3. Recovery-root derivation — CANDIDATE, freezes at first production derivation
 
-Per ADR 0013 decision 4, this is **not frozen now**; it freezes when the first
+Per ADR 0014 decision 4, this is **not frozen now**; it freezes when the first
 production seed derives, and **the build is the last opportunity to revise it.** Ratify
 the exact constants before any production key derives, and ship conformance test vectors
 + the bias analysis with the implementation.
@@ -90,7 +90,7 @@ Candidate construction (seed → P-256 scalar):
 
 ### 4. Counter continuity and the loss/compromise split
 
-The **monotonic counter** lives in ADR 0012's signed-state cache (in the field ADR 0013
+The **monotonic counter** lives in ADR 0012's signed-state cache (in the field ADR 0014
 decision 2 reserves at v2). On recovery RR re-certifies OC at **epoch N+1**; the counter
 **resumes above its last value**; the coordinator **rejects re-certification at epoch ≤
 last seen** (rollback protection). RR is the continuity that closes the self-brick.
@@ -111,7 +111,7 @@ Redistribution **forks on why recovery happens** (the fork created by non-extrac
 permanently lost, not stolen"); anything short routes to revoke-and-re-issue. This makes
 the model a **superset of uniform-revoke** — only a **confidently-wrong** user is exposed.
 **The gate's exact wording is load-bearing security UX, security-reviewed, must resist
-reflexive click-through** (same status as ADR 0013 decision 3's posture-fork framing). If
+reflexive click-through** (same status as ADR 0014 decision 3's posture-fork framing). If
 it fails to filter, the residual is a confidently-misclassified compromise leaving OC_old
 live — **bounded and recoverable** (RR was never on the phone, so revoke-and-re-issue
 fully evicts; the WireGuard data path is separate X25519 keys, so no retroactive
@@ -119,7 +119,7 @@ plaintext — exposure is a trusted rogue peer for the detection window), but re
 
 ### 5. Onboarding for this mode
 
-- **Posture fork first** — per ADR 0013 decision 3 (required, informed, no silent default,
+- **Posture fork first** — per ADR 0014 decision 3 (required, informed, no silent default,
   security-critically framed; recoverable = lower-security/higher-recoverability holding a
   master-key-grade phrase).
 - **Verified-restore lever (mandatory in this mode).** Onboarding **must round-trip the
@@ -142,7 +142,7 @@ never-transmitted + never-stored-unencrypted.
 A v2 hardware-only user adopting this mode provisions an RR (seed generated, verified-
 restored), re-issues their current OC **under** the new RR, and redistributes — a **per-
 user** operation (the user's own devices), **never a fleet re-pair.** This is what makes
-ADR 0013's deferral cheap.
+ADR 0014's deferral cheap.
 
 ## Recorded limitation (carried into the build)
 
@@ -154,16 +154,16 @@ is distinct from — and worse than — the loss-path availability dependency (a
 publish): withholding affects the **security** timeline of an **active compromise.**
 Mitigation is the monotonic floor plus a **delivery design** (e.g. freshness / heartbeat on
 the signed state) that **this build must solve.** It is the open problem this mechanism
-inherits, and the reason the structure (ADR 0013) ships before the mechanism: it is flow,
+inherits, and the reason the structure (ADR 0014) ships before the mechanism: it is flow,
 not format.
 
 ## Build checklist (when demand fires)
 
 1. Ratify and freeze the §3 derivation constants; ship conformance test vectors + bias
    analysis/citations.
-2. Implement the §4 counter resume logic against the cache field ADR 0013 reserved.
+2. Implement the §4 counter resume logic against the cache field ADR 0014 reserved.
 3. Implement the §2 anchoring + validity rules in the validator.
-4. Design + security-review the §4 destruction-assertion gate and the ADR 0013 decision 3
+4. Design + security-review the §4 destruction-assertion gate and the ADR 0014 decision 3
    posture fork (resist click-through).
 5. Implement §5 verified-restore and §7 the opt-in upgrade.
 6. **Solve withholding delivery** (the recorded limitation) before shipping the

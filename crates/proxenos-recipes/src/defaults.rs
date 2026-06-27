@@ -4,28 +4,29 @@
 //! The v1.0 default recipes the daemon seeds at first start (v1.0/phase-4
 //! milestone 4.6; the brokered seed added at v1.0/7.4).
 //!
-//! v1.0 seeds two brokered defaults (v1.0/phase-11 overrides phase-4's
+//! v1.0 seeds three brokered defaults (v1.0/phase-11 overrides v1.0/phase-4's
 //! single-seeded-default *stance* — a posture, not a constraint: seeding
 //! well-supported harnesses is curation, and each seed is idempotent +
 //! operator-removable, so dropping one costs an operator nothing; the recipe
 //! machinery stays harness-agnostic):
 //!
 //! - **`claude-code`** ([`claude_code_broker_recipe`], v1.0/phase-7) — the
-//!   seeded default: brokered inference via `proxenos://broker` with the
+//!   original seeded default: brokered inference via `proxenos://broker` with the
 //!   `proxenos/default` (`AliasTarget::Any`) alias as the model, so it works
 //!   out-of-box against whatever the operator serves — classified or not,
 //!   and at any port (the broker routes; the recipe needs no endpoint).
 //! - **`pi`** ([`pi_broker_recipe`], v1.0/phase-11) — the same brokered shape
 //!   in the OpenAI-compatible flavor (Pi, `@earendil-works/pi-coding-agent`).
 //!   The lower-risk additional harness (Pi drives provider SDKs directly, not
-//!   the Vercel AI SDK), seeded once validated. `opencode_broker_recipe` (also
-//!   phase-11) is the same shape but is NOT seeded until its local tool-calling
-//!   is operator-validated (the AI-SDK weak spot —
-//!   `docs/architecture/harness-recipes.md`).
+//!   the Vercel AI SDK).
+//! - **`opencode`** ([`opencode_broker_recipe`], v1.0/phase-11) — the same
+//!   OpenAI-compatible brokered shape; seeded at the v1.0/phase-11 close once its
+//!   local tool-calling was operator-validated live in an AVF sandbox (2026-06-25,
+//!   the Vercel-AI-SDK risk disproven — `docs/architecture/harness-recipes.md`).
 //!
 //! Pi and OpenCode read their endpoint from a config file, NOT `OPENAI_BASE_URL`
 //! — so each recipe's `setup_command` WRITES that config at launch from the
-//! injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (the phase-11 provisioning
+//! injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (the v1.0/phase-11 provisioning
 //! decision; no recipe-schema change — see `config_write_then_install`).
 //!
 //! The shared Claude Code shape (npm-install setup, the workspace/harness
@@ -46,7 +47,7 @@
 //! installs to migrate; `/work` sat confusingly beside `/workspace`, and the
 //! mount is the harness's own home, which the name now states).
 //!
-//! The operator-registered siblings (the phase-5 recipe arc, design-notes
+//! The operator-registered siblings (the v1.0/phase-5 recipe arc, design-notes
 //! decision 3) stay documented but unseeded: `claude-code-api` (a direct
 //! hosted endpoint with a brokered API key via a launch-issued credential
 //! handle — its `CredentialHandleRef` names a per-deployment credential UUID
@@ -59,7 +60,7 @@
 //! [`SqliteRecipeRegistry::seed_recipes`]), so a recipe the operator deletes
 //! does NOT come back on the next restart — the sentinel persists even though
 //! the row is gone. At v1.0/0.10.5 the legacy seed set narrowed to the single
-//! brokered `claude-code` (the retired phase-4 `claude-code-local` generation,
+//! brokered `claude-code` (the retired v1.0/phase-4 `claude-code-local` generation,
 //! `...0001`, is no longer built — its sentinel + any already-seeded row are
 //! left untouched on existing state dirs); v1.0/phase-11 then added the brokered
 //! `pi` and `opencode` defaults, each its own generation.
@@ -81,7 +82,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// The stable id of the seeded **brokered** `claude-code` recipe
-/// (v1.0/phase-7) — `...0002`. (`...0001` was the retired phase-4
+/// (v1.0/phase-7) — `...0002`. (`...0001` was the retired v1.0/phase-4
 /// `claude-code-local` recipe, no longer built or seeded as of v1.0/0.10.5 —
 /// `docs/future/0016`; existing installs keep any already-seeded `...0001`
 /// row, but nothing here references it.)
@@ -229,7 +230,7 @@ fn harness_egress_policy() -> NetworkPolicy {
 }
 
 /// An operator variant cloned from the seeded `claude-code` recipe — the
-/// documented `claude-code-api` shape (phase-5 design-notes decision 3) and
+/// documented `claude-code-api` shape (v1.0/phase-5 design-notes decision 3) and
 /// the live-test oMLX probe are both this: override the endpoint base URL
 /// (deriving the matching egress destination so the policy and the
 /// endpoint never drift), optionally pin the model, optionally fill the
@@ -400,7 +401,7 @@ fn split_base_url(base: &str) -> Result<(String, u16), RecipeError> {
 // =============================================================================
 //
 // Two more agentic harnesses as brokered, local-model-only recipes on the
-// phase-4 machinery. Both speak the OpenAI chat-completions protocol
+// v1.0/phase-4 machinery. Both speak the OpenAI chat-completions protocol
 // (`ApiFlavor::OpenAiCompatible`) over `proxenos://broker` and have first-class
 // non-interactive modes, so the standard provision/exec path covers them — no
 // `future/0030` interactive carve-out (that exists only for Claude Code's
@@ -414,7 +415,7 @@ fn split_base_url(base: &str) -> Result<(String, u16), RecipeError> {
 // override, `earendil-works/pi#8`; OpenCode: `provider.ts` resolves the URL from
 // `options.baseURL` only). So each recipe's `setup_command` WRITES that config
 // at launch from the injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL`, keeping the
-// file and the env identical by construction. The phase-11 provisioning
+// file and the env identical by construction. The v1.0/phase-11 provisioning
 // decision is setup_command-writes-config-from-env with NO recipe-schema change
 // (a `config_files` descriptor field is the generalization to reach for at the
 // THIRD config-file-driven harness — see `docs/architecture/harness-recipes.md`).
@@ -518,7 +519,7 @@ fn openai_broker_recipe(
 /// diverge. `config_json` MUST therefore contain no `$`-prefixed token other
 /// than the `$OPENAI_*` vars meant to expand (`"` and `{}` are literal in a
 /// heredoc; OpenCode's own `{env:VAR}` refs survive verbatim). `set -e` makes a
-/// failed config write or install fail the launch loudly (the phase-4
+/// failed config write or install fail the launch loudly (the v1.0/phase-4
 /// failure-semantics: a failed setup leaves the created sandbox + a returned
 /// error, never a silently-misconfigured harness).
 ///
@@ -599,7 +600,7 @@ const OPENCODE_NPM_PACKAGE: &str = "opencode-ai@1.17.11";
 /// `{env:OPENAI_API_KEY}` ref supplies the keyless slot) BEFORE installing
 /// OpenCode. NOT `--ignore-scripts` (the postinstall stages the native binary).
 ///
-/// **Seeded at the phase-11 close.** OpenCode is built on the Vercel AI SDK,
+/// **Seeded at the v1.0/phase-11 close.** OpenCode is built on the Vercel AI SDK,
 /// whose self-hosted-model tool-calling can be unreliable (many open issues;
 /// the Pi author names this layer verbatim), so its seeding was gated on
 /// operator validation of multi-turn tool-calling against a real local model.
@@ -1013,7 +1014,7 @@ mod tests {
     /// (v1.0/phase-11) The `opencode` recipe: the same OpenAI-compatible brokered
     /// shape as `pi` (it shares `openai_broker_recipe`) — brokered, keyless, the
     /// alias model, no inference destination, valid, stable id, round-trippable.
-    /// Seeded at the phase-11 close (its local tool-calling was validated live
+    /// Seeded at the v1.0/phase-11 close (its local tool-calling was validated live
     /// in an AVF sandbox 2026-06-25); this pins the descriptor.
     #[test]
     fn opencode_broker_recipe_is_valid_and_brokered() {

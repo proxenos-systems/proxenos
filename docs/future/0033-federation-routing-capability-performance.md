@@ -4,12 +4,12 @@
 
 **Status:** **Designed-on-paper and pressure-tested here; not built.** Mesh is v2.0
 (ADR-0005); the trust/identity/boundary layer it rides on is settled (ADRs
-0010–0013). The implementation lands as a v2 routing-phase PRD built against this
+0010, 0011, 0012, 0014). The implementation lands as a v2 routing-phase PRD built against this
 note. This is the federation *data plane* — the half the "every daemon offers every
 endpoint" thesis actually lives in, and the thinnest part of the design before this
 note.
 
-**Related:** ADRs [0010](../decisions/0010-coordinator-open-closed.md)–[0013](../decisions/0013-trust-posture-and-recovery-reservation.md)
+**Related:** ADRs [0010](../decisions/0010-coordinator-open-closed.md), [0011](../decisions/0011-device-cert-format-and-trust-chain.md), [0012](../decisions/0012-zero-knowledge-boundary.md), [0014](../decisions/0014-trust-posture-and-recovery-reservation.md)
 (trust/identity/boundary), [`future/0022`](0022-cross-host-capability-token.md) (the
 cross-host capability token — the capability primitive this consumes),
 [`future/0023`](0023-endpoint-snapshot-cache-and-dispatch-split.md) (the snapshot
@@ -55,11 +55,11 @@ federation design adds the *policy and lifecycle* around it:
   hardware); the org tier MUST be least-privilege (the attenuation the local
   capability lattice already encodes — `future/0022` wraps the attenuated grant, so
   the cross-host token inherits it). The blanket-vs-least-privilege choice must be
-  visible and explicit — the same posture-labeling discipline ADR 0013 applied to
+  visible and explicit — the same posture-labeling discipline ADR 0014 applied to
   recovery (don't let the convenient option masquerade as the safe one).
 - **Token lifetime is the revocation dial, and it trades against session
   continuity.** The unsolved withholding-delivery problem (a coordinator that never
-  delivers a revocation, inherited by `future/0032`) applies here: a serving node
+  delivers a revocation, inherited by `future/0035`) applies here: a serving node
   learns of a peer's revocation via the coordinator's revocation list, which the
   coordinator could withhold. The mitigation is short token validity + re-issuance —
   revocation becomes "stop re-issuing," bounding the withholding window to the token

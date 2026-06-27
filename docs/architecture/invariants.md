@@ -1439,11 +1439,11 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
 
 ---
 
-## Mesh coordinator & device identity (ADRs 0010–0013, forthcoming v2)
+## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, forthcoming v2)
 
 See also `docs/decisions/0011-device-cert-format-and-trust-chain.md`,
 `docs/decisions/0012-zero-knowledge-boundary.md`,
-`docs/decisions/0013-trust-posture-and-recovery-reservation.md`,
+`docs/decisions/0014-trust-posture-and-recovery-reservation.md`,
 `docs/decisions/0010-coordinator-open-closed.md`, and
 `docs/architecture/licensing-and-contribution.md`. These are the **by-construction**
 rules the v2 mesh coordinator and device-cert code must satisfy *before any of it is
@@ -1485,14 +1485,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   stays a separate X25519 key, and Ed25519 was rejected as the cert/root algorithm
   because no secure element reliably implements it (the `future/0022` cross-host
   capability-token envelope's Ed25519 is a distinct runtime grant, unaffected).
-- **v2 trust is hardware-rooted (ADR 0013 decision 1).** The enclave operational key is
+- **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.
-- **Phone loss is re-pair — a first-class stated outcome (ADR 0013 decision 1).** The lost
+- **Phone loss is re-pair — a first-class stated outcome (ADR 0014 decision 1).** The lost
   phone was the root CA; the user re-roots on a new phone (fresh enclave key) and re-pairs
   devices. This is the honest cost of hardware-bound keys, designed and presented as a
   stated outcome — NOT a failure mode.
-- **Seed-escrow recovery is reserved and deferred (ADR 0013 decisions 2, 4).** Depth ≥ 2
+- **Seed-escrow recovery is reserved and deferred (ADR 0014 decisions 2, 4).** Depth ≥ 2
   (ADR 0011) plus a reserved cache counter/epoch field hold the structure so adding
   recovery later is a per-user opt-in, never a fleet re-pair or format break; the
-  mechanism itself is `future/0032`, designed-complete and built on demonstrated demand.
+  mechanism itself is `future/0035`, designed-complete and built on demonstrated demand.

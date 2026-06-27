@@ -1,4 +1,4 @@
-# ADR 0013 — Trust posture: hardware-rooted v2 launch, seed-escrow recovery reserved
+# ADR 0014 — Trust posture: hardware-rooted v2 launch, seed-escrow recovery reserved
 
 > **Status:** Accepted
 > **Date:** 2026-06-24
@@ -11,7 +11,7 @@
 > recovery is additive, not a migration — a forward requirement, not a decision
 > change), [ADR 0010](0010-coordinator-open-closed.md) (recovery, when built, is
 > AGPL/zero-knowledge-critical), [ADR 0005](0005-defer-mesh-to-v2.md) (mesh is v2),
-> `future/0032` (**the seed-escrow recovery mechanism — designed there, deferred,
+> `future/0035` (**the seed-escrow recovery mechanism — designed there, deferred,
 > built on demand; this ADR is its gating decision**), the mesh architecture threads
 > (the phone-rooted CA; the Fable 5 review's untrusted signed-state cache).
 
@@ -42,7 +42,7 @@ Neither is wrong; a single mandatory posture mis-serves one of them.
 
 Therefore: **v2 ships hardware-rooted only.** Seed-escrow recovery is **structurally
 reserved** (so adding it later is not a one-way door), its **mechanism is fully
-designed but deferred** (`future/0032`), and it is **built on demonstrated demand**,
+designed but deferred** (`future/0035`), and it is **built on demonstrated demand**,
 not speculatively — for a two-month-old product with no users, the demand for recovery
 is better signal than choice-data from users offered a fork they may misread. The
 one-way doors decided **now**, before any cert is fielded, are: the launch posture,
@@ -83,18 +83,18 @@ opt-in, never a fleet-wide re-pair or a format break:**
   built (coordinator phase, holding revocation + allocation per ADR 0012), it
   **reserves a field for a future monotonic recovery counter/epoch**, so resume-on-
   recovery is an additive value later, not a schema migration. The resume *logic*
-  itself defers to `future/0032`.
+  itself defers to `future/0035`.
 - **The hardware-only → seed-escrow upgrade is a per-user opt-in.** A v2 hardware-only
   user who later wants recovery does a **per-user upgrade** (re-issue their operational
   key under a freshly-provisioned recovery root — the same machinery as compromise
-  recovery in `future/0032`), affecting **only their devices**, never the fleet. This
+  recovery in `future/0035`), affecting **only their devices**, never the fleet. This
   is what makes the deferral cheap and is recorded so it is not mistaken for a one-way
   door.
 
 ### 3. The recovery posture, when introduced, is a required security-critically-framed fork (forward-binding)
 
 This pins the framing **now** so the deferred mode is not mis-built or re-litigated.
-When seed-escrow recovery is introduced (`future/0032`), posture selection becomes a
+When seed-escrow recovery is introduced (`future/0035`), posture selection becomes a
 **required onboarding fork**, governed by these rules:
 
 - **Required and informed — no silent default, no "set up later."** The user makes an
@@ -115,17 +115,17 @@ When seed-escrow recovery is introduced (`future/0032`), posture selection becom
   surface-widening choice under the belief they are hardening. The fork's wording,
   framing, and friction therefore **require explicit security review** and must
   **resist the reflex to pick whichever sounds safer.** Same status as the
-  destruction-assertion gate in `future/0032`.
+  destruction-assertion gate in `future/0035`.
 
 v2, having only hardware-rooted trust, **presents no such fork.** This decision binds
 the fork's design for when the mode ships.
 
-### 4. The seed-escrow mechanism is deferred to `future/0032`, frozen-on-build, demand-validated
+### 4. The seed-escrow mechanism is deferred to `future/0035`, frozen-on-build, demand-validated
 
 The full recovery mechanism — the two-tier model, the HKDF recovery-root derivation,
 the anchoring/validity rules, the loss/compromise split and its revoke-when-unsure
 destruction-assertion gate, the verified-restore lever, the threat-relocation, the
-counter resume logic and its withholding limitation — is **designed in `future/0032`
+counter resume logic and its withholding limitation — is **designed in `future/0035`
 but not built in v2.**
 
 - **Demand-validated build trigger.** It is built when **demonstrated demand**
@@ -134,7 +134,7 @@ but not built in v2.**
   hardware-only first makes that demand the experiment — strictly more informative than
   choice-data from a fork users may misread.
 - **Derivation freezes on build, not now.** The recovery-root derivation in
-  `future/0032` is a **candidate** construction; its irreversibility clock starts only
+  `future/0035` is a **candidate** construction; its irreversibility clock starts only
   when the **first production seed derives** under it, and **building the mode is the
   last opportunity to revise it.** This is deliberate — it avoids freezing a one-way-
   door construction without implementation feedback.
@@ -155,7 +155,7 @@ but not built in v2.**
   4), so the one-way-door construction is ratified **with** implementation feedback.
 - **One forward-compat obligation, everything else defers.** v2 must only **reserve the
   cache counter/epoch schema field** (decision 2); all other recovery work is
-  `future/0032`.
+  `future/0035`.
 - **Monetization signal, free.** The posture axis (sovereignty vs convenience-that-
   survives-loss) is the **same axis** as the free-core-vs-Mesh-subscription split, and
   recovery leans on the coordinator cache (convenience infrastructure) — a candidate for
@@ -168,7 +168,7 @@ but not built in v2.**
 - **Downstream.** The **coordinator phase** reserves the cache counter/epoch schema
   field (decision 2). The **onboarding phase** designs the hardware-only flow,
   including the **first-class "re-pair on loss" outcome** (decision 1). The
-  **seed-escrow mechanism** is `future/0032`, built on demand (decision 4).
+  **seed-escrow mechanism** is `future/0035`, built on demand (decision 4).
 - **Pre-commit gates retired.** This re-scope **removes** the "ratify frozen-forever
   derivation constants before commit" gate (deferred to build) and **collapses** the
   0011/0012 pointer edits from decision-amendments to additive see-also lines (this
@@ -178,10 +178,10 @@ but not built in v2.**
 hardware-rooted — the enclave operational key is the root (depth-1); there is no escrow
 secret*; *phone loss is re-pair, a first-class stated outcome*; *seed-escrow recovery is
 reserved (depth ≥ 2 + a reserved cache counter/epoch field) and deferred to
-`future/0032`, built on demand*. **(Deferred, ship with the mode):** the recovery-mode
+`future/0035`, built on demand*. **(Deferred, ship with the mode):** the recovery-mode
 invariants (recovery-root is the root of authority; the seed is the catastrophic
 secret; anchoring + validity; counter resume; coordinator-is-not-a-recovery-factor)
-ship with `future/0032`.
+ship with `future/0035`.
 
 ## Alternatives considered
 
