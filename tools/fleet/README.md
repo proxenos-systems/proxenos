@@ -22,15 +22,24 @@ delete `tools/fleet/` and nothing else breaks.
    `ForwardAgent no`). Off-network, the Mac's WireGuard→Unifi tunnel + Technitium
    DNS make `bazzite.idealsolenoid.com` resolve and route unchanged.
 
-3. **Remote toolchain.** On the atomic-Fedora devbox, get `cargo`/`rustc`/`protoc`/
-   `libz3`/`libseccomp`/`cargo-nextest` on a host shell **without rpm-ostree
-   layering**:
-   - **Homebrew-on-host** (recommended for the privileged-test path — no container
-     nesting): `brew install rust protobuf z3 cargo-nextest`, then put
-     `eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"` in the file named by
-     `FLEET_TOOLCHAIN_ENV`.
-   - **Debian-Trixie distrobox** (CI-exact libc): install the toolchain inside and
-     `distrobox-export` the binaries; leave `FLEET_TOOLCHAIN_ENV` empty.
+3. **Remote toolchain.** On the atomic-Fedora devbox, get the toolchain + build deps
+   on the host shell **without rpm-ostree layering** — Homebrew-on-host (recommended;
+   the privileged-test path runs host-native, no container nesting):
+   ```sh
+   brew install rust cargo-nextest protobuf z3 libseccomp dbus
+   ```
+   Then write the file named by `FLEET_TOOLCHAIN_ENV` (e.g. `~/.fleet-toolchain-env`).
+   remote-gate sources it over a NON-interactive ssh, which doesn't load the login
+   profile — so put everything the build needs here (note `dbus` is **keg-only**, so
+   its `dbus-1.pc` is under `opt/dbus`, not the main pkgconfig dir):
+   ```sh
+   . "$HOME/.cargo/env"
+   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+   export PKG_CONFIG_PATH="/home/linuxbrew/.linuxbrew/lib/pkgconfig:/home/linuxbrew/.linuxbrew/opt/dbus/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+   export LD_LIBRARY_PATH="/home/linuxbrew/.linuxbrew/lib:/home/linuxbrew/.linuxbrew/opt/dbus/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+   ```
+   (A Debian-Trixie distrobox with `distrobox-export`ed binaries is the CI-exact-libc
+   alternative; leave `FLEET_TOOLCHAIN_ENV` empty then.)
 
 4. **GNU rsync on the Mac.** `brew install rsync` — macOS ships BSD `openrsync`,
    which mishandles the `--filter=':- .gitignore'` rule. `remote-gate` auto-prefers
@@ -49,10 +58,16 @@ tools/fleet/remote-sh --no-sync  # just connect
 
 - **Dirty tree, not commits.** rsync sends exactly what's on disk (honoring
   `.gitignore`), so you can gate uncommitted work. Incremental syncs are sub-second.
-- **No target-dir aliasing.** The tree lands in `FLEET_LINUX_DIR` (its own dir, not
-  a native checkout) and builds into `FLEET_REMOTE_TARGET` (outside the synced tree,
-  so `--delete` never wipes the cache and a Bazzite-native session's `./target`
-  stays independent). Reusing the same target across runs keeps rebuilds warm.
+- **No target-dir aliasing, no override.** The tree lands in `FLEET_LINUX_DIR` (its
+  own dir, distinct from any native checkout), so its **in-tree `target/`** is already
+  isolated. remote-gate sets **no `CARGO_TARGET_DIR` override** — one would redirect
+  fixture builds (the musl `seccomp-probe`) away from the in-tree path the tests look
+  for, silently skipping the landlock/seccomp/memory enforcement tests. rsync excludes
+  `target/`, so `--delete` never wipes it and rebuilds stay warm.
+- **Privileged container tests need a rootfs.** The youki create/exec/landlock/seccomp
+  tests self-skip without a base image. Set `FLEET_BASE_IMAGE` (passed through as
+  `PROXENOS_PREBUILT_BASE_IMAGE`) to a **current** one on the devbox — stale → false
+  results; rebuild (`assets/base-image/build.sh`, needs podman) when unsure.
 - **Where each gate class runs:** the full gate runs on the **host shell**
   (rootless, no sudo — cgroup-v2 + unprivileged userns are on by default on
   Fedora/Atomic), because rootless youki doesn't nest cleanly inside a default

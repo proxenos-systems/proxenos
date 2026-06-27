@@ -26,9 +26,9 @@ fi
 source "$env_file"
 
 : "${FLEET_LINUX_HOST:?set FLEET_LINUX_HOST in fleet.env}"
-: "${FLEET_LINUX_DIR:=fleet/proxenos}"                       # relative to remote $HOME
-: "${FLEET_REMOTE_TARGET:=\$HOME/.cache/proxenos-fleet-target}"  # remote-expanded
-: "${FLEET_TOOLCHAIN_ENV:=}"                                 # sourced on the remote
+: "${FLEET_LINUX_DIR:=fleet/proxenos}"   # remote sync dir, relative to remote $HOME
+: "${FLEET_TOOLCHAIN_ENV:=}"             # file sourced on the remote (toolchain on PATH)
+: "${FLEET_BASE_IMAGE:=}"                # optional prebuilt rootfs path for the youki container tests
 
 # Prefer GNU rsync: macOS ships BSD openrsync, which mishandles --filter.
 rsync_bin="$(command -v rsync || true)"
@@ -41,6 +41,9 @@ if "$rsync_bin" --version 2>/dev/null | grep -qi openrsync; then
     echo "warning: BSD openrsync detected; 'brew install rsync' recommended (--filter may misbehave)." >&2
   fi
 fi
+
+# rsync won't create missing PARENT dirs of the destination; ensure it exists.
+ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""
 
 echo ">> sync  ${repo_root}  ->  ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
 "$rsync_bin" -az --delete \
@@ -58,7 +61,14 @@ toolchain=""
 remote_args=""
 for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
 
+# Optional prebuilt rootfs so the privileged youki container tests run (else skip).
+base_img=""
+[[ -n "$FLEET_BASE_IMAGE" ]] && base_img="export PROXENOS_PREBUILT_BASE_IMAGE=\"${FLEET_BASE_IMAGE}\";"
+
 echo ">> gate  scripts/gate.sh ${*:-(full)}  @  ${FLEET_LINUX_HOST}"
 # -tt: force a PTY so gate.sh streams live and Ctrl-C propagates to the remote.
+# No CARGO_TARGET_DIR override: the synced FLEET_LINUX_DIR already isolates this build
+# from any native checkout, and overriding it makes tests that look for fixture
+# build-artifacts at their in-tree target/ (the musl seccomp-probe) silently skip.
 exec ssh -tt "$FLEET_LINUX_HOST" \
-  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} export CARGO_TARGET_DIR=\"${FLEET_REMOTE_TARGET}\"; exec scripts/gate.sh${remote_args}"
+  "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} ${base_img} exec scripts/gate.sh${remote_args}"

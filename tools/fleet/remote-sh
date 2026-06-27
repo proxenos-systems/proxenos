@@ -26,6 +26,7 @@ if [[ "${1:-}" != "--no-sync" ]]; then
   rsync_bin="$(command -v rsync || true)"
   if [[ -z "$rsync_bin" ]]; then echo "error: rsync not found" >&2; exit 1; fi
   [[ -x /opt/homebrew/bin/rsync ]] && "$rsync_bin" --version 2>/dev/null | grep -qi openrsync && rsync_bin=/opt/homebrew/bin/rsync
+  ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""   # rsync won't create missing parents
   echo ">> sync ${repo_root} -> ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
   "$rsync_bin" -az --delete --filter=':- .gitignore' \
     --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
