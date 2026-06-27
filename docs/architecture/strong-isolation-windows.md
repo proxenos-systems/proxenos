@@ -5,6 +5,16 @@
 > author's to confirm/correct.
 > **Date:** 2026-06-03
 > **Graduates to:** an ADR + a Windows milestone, when greenlit. Post-v1.0.
+> **Spike outcome (2026-06-26):** the Phase-1 crux — *does HCS boot an arbitrary
+> custom Linux UVM with `hv_sock` and round-trip a control frame over an HvSocket
+> service GUID* — was **validated GO** by the `hcs-uvm-spike` research spike (both
+> a Microsoft kernel and a kernel compiled from source booted under a
+> hand-authored HCS document; the frame round-tripped). The ⚠ items it resolved
+> are marked **✓ (spike)** inline; every residual ⚠ is Phase 2. Graduating via
+> **ADR [0013](../decisions/0013-windows-native-hcs-uvm-backend.md) (draft)**; the
+> bounded new code is in
+> [strong-isolation-windows-milestone-scaffold.md](strong-isolation-windows-milestone-scaffold.md);
+> Phase-2 deferrals in [`future/0032`](../future/0032-windows-native-phase2-deferrals.md).
 > **Related:** [landscape.md](landscape.md),
 > [strong-isolation-linux-microvm.md](strong-isolation-linux-microvm.md),
 > [sandboxing.md](sandboxing.md), ADR
@@ -35,7 +45,9 @@ proxd runs as a **native Windows service** and manages a **Hyper-V Linux
 utility VM per sandbox**, booting the existing guest over an **HvSocket
 (`AF_HYPERV`) control channel**. Architecturally this is the macOS AVF
 backend with Hyper-V swapped in for Virtualization.framework — the two
-backends are near-twins, differing mainly in the VMM binding.
+backends are near-twins, differing mainly in the VMM binding. **The spike
+validated this end to end** (see the status note); the detail below stands as
+written, with the spike-closed ⚠ marked.
 
 ### What's reused (most of it)
 
@@ -45,8 +57,8 @@ backends are near-twins, differing mainly in the VMM binding.
 | `proxenos-agent-entrypoint` (PID 1) | unchanged |
 | In-guest hardening (seccomp allow-list, Landlock, cgroups) | unchanged — **this is why Phase 1 keeps seccomp** |
 | Control-frame protocol (`SandboxControlFrame`, handshake, nonce) | unchanged |
-| Guest `AF_VSOCK` path | carries over — Linux vsock has a Hyper-V `hv_sock` transport ⚠ (guest kernel needs `CONFIG_HYPERV`/`hv_sock`; host-side addressing is HvSocket service GUIDs, not vsock CIDs) |
-| `SandboxRegistry` + `attribute_connection_vsock(cid)` | the trait method already exists (macOS-only today); Windows populates it from the per-UVM identifier |
+| Guest `AF_VSOCK` path | carries over — Linux vsock has a Hyper-V `hv_sock` transport. **✓ (spike):** guest kernel needs `CONFIG_HYPERV_VSOCKETS=y` (a from-source kernel with it built in booted fine); host-side addressing is the **VSOCK-template service GUID** `<port>-facb-11e6-bd58-64006a7986d3` (Data1 = the vsock port), with the **VmId = the compute-system GUID** — not a vsock CID |
+| `SandboxRegistry` + `attribute_connection_vsock(cid)` | the trait method already exists (macOS-only today); Windows populates a backend-local `GUID → SandboxId` map (the 128-bit VM GUID does not fit the trait's `u32` cid, so the trait method returns `None` on Windows — no trait change, see ADR 0013) |
 | Credential broker, hash-chained audit, capability engine | unchanged |
 
 ### The bounded new code
@@ -60,18 +72,29 @@ backends are near-twins, differing mainly in the VMM binding.
    did *not* build on for macOS. So HCS is the choice that preserves the AVF
    mirror and spares hand-writing a VMM. The HCS C API is reached over
    `unsafe` FFI in the backend/binding crate, exactly as arcbox-vz's `unsafe`
-   is kept external/vendored on macOS. **One thing to validate ⚠:** that HCS
-   cleanly boots an *arbitrary custom* Linux guest (our Debian image + custom
-   `hv_sock` channel) rather than only its LCOW-shaped guest contract — if its
-   guest assumptions add friction, WHP is the fallback.
+   is kept external/vendored on macOS. **✓ (spike):** the one thing flagged to
+   validate — that HCS cleanly boots an *arbitrary custom* Linux guest rather
+   than only its LCOW-shaped guest contract — is **confirmed**; a kernel we
+   compiled from source (`CONFIG_HYPERV_VSOCKETS=y`) booted under our own
+   `LinuxKernelDirect` document with no LCOW friction, so WHP was **not** needed.
 2. An **HvSocket host listener** = the per-sandbox control-channel-only
    listener. ADR 0007's "a sandbox's only daemon byte-path is a per-sandbox
    control-channel-only listener, never a host-wide one" maps **identically**
    to a per-UVM HvSocket service ID — the macOS per-VM vsock listener with a
-   different transport.
+   different transport. (The transport needs no on-wire nonce of its own; the
+   host attributes by `(VmId, ServiceId)`, the analogue of the macOS per-VM
+   listener attributing by CID. The existing `SandboxControlHello` nonce check
+   still runs at the control-frame layer.)
 3. proxd packaged as a **Windows service** (lifecycle, state dir, startup).
+   **✓ (spike):** HCS create requires an **elevated** token (ran via UAC), which
+   matches proxd-as-a-service; the per-VM worker virtual account
+   (`NT VIRTUAL MACHINE\Virtual Machines`, `S-1-5-83-0`) needs read+execute on
+   the kernel + initrd. The per-user-vs-session-0 service shape stays an open
+   milestone decision (scaffold doc).
 4. A guest-kernel build-config delta (`hv_sock`) + a Hyper-V-bootable image
-   packaging step in the base-image pipeline.
+   packaging step in the base-image pipeline. **✓ (spike):** the delta is
+   `CONFIG_HYPERV(_VSOCKETS)=y` + `CONFIG_SERIAL_8250(_CONSOLE)=y` — distinct
+   from the macOS/Linux guests' `CONFIG_VIRTIO_VSOCKETS`.
 
 ### Topology: one UVM per sandbox
 
@@ -86,7 +109,9 @@ density demands; for the clean first cut, per-sandbox.
 Behind `SandboxRegistry`, so **no new IPC `oneof` tags** (sandbox RPCs
 40–45 unchanged; the WASM reservation 46–49 untouched); control frames
 reused; guest image SHA-256-validated. Vsock attribution reuses the
-existing trait surface.
+existing trait surface. **✓ (spike):** confirmed additive — the spike added
+no tags, no audit kinds (stays 43), and every Windows code path is
+`cfg(target_os = "windows")`-gated.
 
 ### Bonus
 
@@ -102,7 +127,8 @@ Native isolation earns its keep **only if** Proxenos must sandbox
 *Windows-native* workloads — Windows-only tooling that cannot run in a Linux
 guest. Today's harnesses (Claude Code, Codex, …) have Linux builds and are
 fully served by Phase 1, so Phase 2's trigger is a product question, not a
-platform one.
+platform one. (All of Phase 2 is tracked as deferred in
+[`future/0032`](../future/0032-windows-native-phase2-deferrals.md).)
 
 ### The native tier spectrum
 
@@ -161,11 +187,14 @@ default.
 
 ### Control channel
 
-HvSocket for the Hyper-V-isolated tier (as Phase 1). For the shared-kernel
-silo, ⚠ lean is a **per-silo named pipe projected into the silo's
-virtualized object namespace** — the analog of bind-mounting the per-sandbox
-UDS into a Linux container, preserving "only *this* silo's endpoint is
-reachable, never a host-wide one." ALPC is the alternative; author's call.
+HvSocket for the Hyper-V-isolated tier (as Phase 1 — **✓ validated by the
+spike**). For the shared-kernel silo, ⚠ lean is a **per-silo named pipe
+projected into the silo's virtualized object namespace** — the analog of
+bind-mounting the per-sandbox UDS into a Linux container, preserving "only
+*this* silo's endpoint is reachable, never a host-wide one." The spike
+validated only the *API-shape intent* for named-pipe peer attribution
+(`GetNamedPipeClientProcessId` / `ImpersonateNamedPipeClient`), not a build;
+ALPC is the alternative; author's call (`future/0032`).
 
 ## Build native vs ride MXC
 
@@ -180,24 +209,36 @@ updated to point here.)
 
 ## Open decisions (for ratification)
 
-1. **Phase-1 VMM — resolved: HCS-UVM** (the Virtualization.framework-altitude
-   managed API; preserves the AVF mirror; avoids hand-writing a VMM).
-   Residual: validate HCS boots our arbitrary custom Linux guest; WHP is the
-   fallback if not.
+1. **Phase-1 VMM — resolved + validated: HCS-UVM** (the
+   Virtualization.framework-altitude managed API; preserves the AVF mirror;
+   avoids hand-writing a VMM). The residual "validate HCS boots our arbitrary
+   custom Linux guest" is **closed ✓ (spike 2026-06-26)** — it did, with a
+   from-source kernel and our own compute-system document; WHP was not needed.
+   Graduating via ADR 0013 (draft); the HvSocket service-GUID allocation scheme
+   (and whether to mirror the macOS 52000/52001/52002 data-plane split) is the
+   one residual normative choice, surfaced there for ratification.
 2. **Phase-2 trigger:** what concrete Windows-native workload, if any,
-   justifies the native spectrum?
+   justifies the native spectrum? (`future/0032`.)
 3. **Silo control channel** (Phase 2): named pipe into the silo namespace
-   vs ALPC.
+   vs ALPC. (`future/0032`.)
 4. **Credential custody** (Phase 2): plain broker vs VBS/VSM trustlet
-   (feasibility-gated).
+   (feasibility-gated). (`future/0032`.)
 5. **Identity** (Phase 2): bind to a Windows token / Entra, or keep
-   Proxenos sessions only.
+   Proxenos sessions only. (`future/0032`.)
 
 ## Where the author's Hyper-V expertise governs (the ⚠ list)
 
-- `hv_sock` transport details + HvSocket GUID addressing on the host side.
-- Whether HCS cleanly boots an arbitrary custom Linux guest (our Debian
-  image + `hv_sock`), or whether its LCOW-shaped assumptions push us to WHP.
+Phase-1 items — **closed by the spike (2026-06-26):**
+
+- ✓ `hv_sock` transport details + HvSocket GUID addressing on the host side —
+  validated: the VSOCK-template service GUID, `VmId` = the compute-system GUID,
+  guest plain `AF_VSOCK`, no on-wire nonce (host attributes by
+  `(VmId, ServiceId)`).
+- ✓ Whether HCS cleanly boots an arbitrary custom Linux guest — **it does**
+  (a from-source kernel + our document; no LCOW-shaped friction; WHP not needed).
+
+Phase-2 items — still open (tracked in `future/0032`):
+
 - How much `ProcessSystemCallDisablePolicy` + the mitigation stack actually
   buys inside a silo (calibrates the VM-default call).
 - Silo↔host channel: named pipe vs ALPC.
