@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Consolidated integration-test binary for `proxenos-daemon`.
+//!
+//! Every `proxd` daemon-tier e2e suite is a MODULE here rather than its own
+//! top-level `tests/*.rs` file, so the workspace links ONE ~165 MB test binary
+//! instead of sixteen. Each of those binaries statically links the whole daemon
+//! (tokio, sqlx + bundled SQLite, rustls/ring, hyper/axum, libcontainer, prost,
+//! arcbox-vz, …), so collapsing them is a three-way win: ~15× less e2e link
+//! work, ~2.5 GB → ~170 MB of test binaries on disk, and — the reason this
+//! exists — ONE cold macOS first-exec `syspolicyd` assessment at `nextest list`
+//! time instead of sixteen, which is what used to thrash the gate
+//! (`docs/future/0024`, "Deferred: Option B").
+//!
+//! nextest still forks one process per test, so per-test isolation is unchanged;
+//! the 3.5k-line `common` harness is now compiled ONCE here instead of once per
+//! consuming binary. Platform-gated suites keep their own file-level
+//! `#![cfg(target_os = ...)]`, so on each host only the matching modules
+//! contribute tests (the rest compile to empty). The Linux live suites are
+//! serialized across the run by the `serial-sandboxes` nextest group, now keyed
+//! by TEST NAME (the module path) rather than the old per-binary filter — see
+//! `.config/nextest.toml`.
+
+mod common;
+
+// Hermetic suites (memory-backend `proxd`, no live container/VM).
+mod capabilities_e2e;
+mod credentials_e2e;
+mod e2e;
+mod jobs_e2e;
+mod pools_cli_e2e;
+mod pools_e2e;
+mod recipes_cli_e2e;
+mod recipes_e2e;
+mod routing_e2e;
+mod sandbox_e2e;
+
+// Live suites — each gated by its own inner `#![cfg(target_os = ...)]`, so the
+// non-matching platform's module compiles to empty. The Linux halves are the
+// `serial-sandboxes` group members (by test-name pattern); the macOS halves run
+// under the in-process `PROXENOS_TEST_VM_CONCURRENCY` semaphore in `common`.
+mod attach_live_e2e;
+mod attach_live_e2e_macos;
+mod recipes_live_e2e;
+mod recipes_live_e2e_macos;
+mod sandbox_live_e2e;
+mod sandbox_live_e2e_macos;

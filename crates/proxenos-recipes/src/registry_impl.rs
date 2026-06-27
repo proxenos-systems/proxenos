@@ -42,33 +42,22 @@ impl SqliteRecipeRegistry {
         }
     }
 
-    /// Insert the v1.0 default recipe ([`claude_code_broker_recipe`] — the
-    /// brokered `claude-code`) if absent, returning the number inserted
-    /// (v1.0/phase-4 milestone 4.6; narrowed to the brokered default at
-    /// v1.0/0.10.5, when the direct `claude-code-local` seed was retired —
-    /// `docs/future/0016`).
+    /// Silently insert the given recipes, skipping any whose name already
+    /// exists (conflict-idempotent) — the daemon's seeding primitive
+    /// (v1.0/7.4). The daemon is the sole caller and the authoritative source
+    /// of *what* gets seeded: it makes one call here per seed *generation*, each
+    /// behind its own state-dir sentinel (the `claude-code`, `pi`, and
+    /// `opencode` brokered defaults — `proxenos-daemon/src/main.rs`).
     ///
     /// **Silent** — no `recipe.registered` audit (the capability-template-seed
     /// precedent: a startup system action, not an operator request, and there
-    /// is no acting session to attribute). Self-idempotent: a name conflict
-    /// (the recipe already exists) is treated as already-seeded, not an error.
-    /// The **daemon** gates seeding on a state-dir sentinel so that an operator
-    /// who deletes a default recipe does NOT get it back on the next restart;
-    /// this method only guarantees it never duplicates within a single seed.
+    /// is no acting session to attribute).
     ///
-    /// [`claude_code_broker_recipe`]: crate::claude_code_broker_recipe
-    pub async fn seed_default_recipes(&self) -> Result<u32, RecipeError> {
-        self.seed_recipes(&[crate::claude_code_broker_recipe()])
-            .await
-    }
-
-    /// Silently insert the given recipes, skipping any whose name already
-    /// exists (conflict-idempotent). The generalized seeding primitive
-    /// (v1.0/7.4): the daemon gates each seed *generation* behind its own
-    /// state-dir sentinel, so an operator-removed recipe from one
-    /// generation stays removed while a later generation's seed still
-    /// lands once. Same posture as [`Self::seed_default_recipes`] (which
-    /// delegates here): silent, no audit, never duplicates within a seed.
+    /// The per-generation sentinel makes seeding idempotent AND
+    /// operator-removable: an operator who deletes a default recipe does NOT get
+    /// it back on the next restart (the sentinel persists even though the row is
+    /// gone), while a later generation's seed still lands exactly once. This
+    /// method only guarantees it never duplicates within a single seed.
     pub async fn seed_recipes(&self, recipes: &[crate::HarnessRecipe]) -> Result<u32, RecipeError> {
         let mut inserted = 0;
         for recipe in recipes {

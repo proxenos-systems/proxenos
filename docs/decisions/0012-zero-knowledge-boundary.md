@@ -13,6 +13,11 @@
 > this enumeration *verifiable*), the mesh architecture threads (the zero-knowledge
 > coordinator design + the Fable 5 review's untrusted-signed-state-cache),
 > `future/0022` (cross-host capability token).
+>
+> **See also:** [ADR 0014](0014-trust-posture-and-recovery-reservation.md) — the v2
+> coordinator cache reserves schema room for a future recovery counter/epoch
+> (`future/0035`'s resume-on-recovery), so adding it later is additive, not a migration.
+> This decision is **not** changed.
 
 ## Context
 
@@ -139,7 +144,10 @@ path, so multi-user/observability/policy features never generate cert churn.
   the contract); `architecture/invariants.md` gains the addressing invariant, the
   pluggable-allocator rule, the authorization-vs-policy split, and the self-host
   commitments as named invariants; the coordinator-as-signed-state-cache design
-  must hold revocation *and* allocation.
+  must hold revocation *and* allocation — and, per ADR 0014 decision 2, **reserve a
+  schema field for a future recovery counter/epoch** so `future/0035`'s
+  resume-on-recovery is an additive value rather than a schema migration. The resume
+  logic itself defers to `future/0035`.
 
 ## Alternatives considered
 

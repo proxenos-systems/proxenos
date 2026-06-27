@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! v1.0/phase-4 milestone 4.6 end-to-end test: drive the `proxenos-test-client`
+//! `recipe` subcommands as a real subprocess against a live `proxd`.
+//!
+//! Where `recipes_e2e.rs` exercises the RPCs at the IPC frame level, this suite
+//! exercises the operator-facing CLI on top of them: argument parsing, the
+//! per-invocation `recipe_manage` cap auto-discovery, and the JSON rendering. It
+//! also confirms the daemon **seeds the Claude Code default recipe** (the CLI
+//! `recipe list` sees it). The CLI binary is located as a sibling of `proxd`;
+//! under a narrow `-p proxenos-daemon` run it may be unbuilt, so the test
+//! self-skips (CI runs `--workspace`, where it is present).
+//!
+//! `recipe launch` is NOT exercised here — it needs a real sandbox backend
+//! (the device-tier 4.7 e2e); the launch RPC's gate + resolution are covered by
+//! `recipes_e2e.rs` and the kernel `recipe_launch` integration tests.
+
+use crate::common::*;
+use anyhow::Result;
+use serde_json::Value;
+use std::path::Path;
+use std::process::Output;
+
+/// Run the CLI against the live daemon's state dir (it discovers the socket from
+/// `<state_dir>/socket-path`), returning the raw process output.
+fn run_cli(state_dir: &Path, args: &[&str]) -> Output {
+    let bin = locate_test_client_bin().expect("test-client bin located by the caller");
+    std::process::Command::new(&bin)
+        .arg("--state-dir")
+        .arg(state_dir)
+        .args(args)
+        .output()
+        .expect("spawn proxenos-test-client")
+}
+
+fn cli_ok(out: &Output) -> Value {
+    assert!(
+        out.status.success(),
+        "expected success; stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("parse CLI stdout as JSON")
+}
+
+fn cli_err(out: &Output) -> String {
+    assert!(
+        !out.status.success(),
+        "expected failure; stdout={}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[tokio::test]
+async fn recipe_management_through_cli() -> Result<()> {
+    let _serial = serial_guard().await;
+    if locate_test_client_bin().is_none() {
+        eprintln!(
+            "skipping recipe_management_through_cli: proxenos-test-client binary not found \
+             (run via `cargo test --workspace`)"
+        );
+        return Ok(());
+    }
+    let d = LiveDaemon::spawn().await?;
+    let state_dir = d.state_dir.path().to_path_buf();
+
+    // --- the daemon seeded the brokered claude-code default; the CLI lists it.
+    let seeded = cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "list", "--include-disabled"],
+    ));
+    let claude = seeded
+        .as_array()
+        .expect("recipe list is a JSON array")
+        .iter()
+        .find(|r| r["name"] == "claude-code")
+        .expect("the daemon should seed the brokered claude-code default recipe");
+    assert_eq!(claude["enabled"], Value::Bool(true));
+    assert_eq!(claude["lifetime"], "session");
+    // The endpoint defaults are surfaced (operator-tunable): the brokered seed
+    // targets the daemon endpoint with the `proxenos/default` alias model.
+    assert_eq!(claude["endpoint"]["base_url"], "proxenos://broker");
+    assert_eq!(claude["endpoint"]["api_flavor"], "anthropic");
+    assert_eq!(claude["endpoint"]["model_override"], "proxenos/default");
+
+    // --- register the built-in default under a fresh name; the daemon assigns
+    //     a server-side id and the output is the realized descriptor.
+    let reg = cli_ok(&run_cli(
+        &state_dir,
+        &["recipe", "register", "--name", "cli-test"],
+    ));
+    let recipe_id = reg["id"]
+        .as_str()
+        .expect("register prints the id")
+        .to_string();
+    assert_eq!(reg["name"], "cli-test");
+    assert_eq!(reg["entrypoint"][0], "claude");
+
+    // --- get round-trips under the server id.
+    let got = cli_ok(&run_cli(&state_dir, &["recipe", "get", &recipe_id]));
+    assert_eq!(got["id"], recipe_id);
+    assert_eq!(got["name"], "cli-test");
+
+    // --- policy (tag-60) resolves the recipe's egress allow-list.
+    let policy = cli_ok(&run_cli(&state_dir, &["recipe", "policy", &recipe_id]));
+    let dests = policy["allowed_destinations"]
+        .as_array()
+        .expect("policy carries allowed_destinations");
+    assert!(
+        dests.iter().any(|d| d["host"] == "registry.npmjs.org"),
+        "the seeded policy must permit the npm registry: {policy}"
+    );
+
+    // --- register the api variant (the documented claude-code-api shape):
+    //     base-url override + derived egress destination + the credential
+    //     slot. The credential id is an arbitrary UUID — register stores the
+    //     REF; existence is checked at launch, not here.
+    let cred_id = "00000000-0000-4000-8000-00000000c0de";
+    let api = cli_ok(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-api",
+            "--base-url",
+            "https://api.anthropic.com",
+            "--model",
+            "claude-haiku-4-5",
+            "--credential",
+            cred_id,
+        ],
+    ));
+    assert_eq!(api["endpoint"]["base_url"], "https://api.anthropic.com");
+    assert_eq!(api["endpoint"]["model_override"], "claude-haiku-4-5");
+    assert_eq!(api["credential_handles"][0]["credential_id"], cred_id);
+    assert_eq!(
+        api["credential_handles"][0]["env_name"],
+        "ANTHROPIC_API_KEY"
+    );
+    let api_dests = api["network_policy"]["allowed_destinations"]
+        .as_array()
+        .expect("descriptor carries the policy");
+    assert!(
+        api_dests
+            .iter()
+            .any(|d| d["host"] == "api.anthropic.com" && d["ports"][0] == 443),
+        "the derived api.anthropic.com:443 destination must be present: {api}"
+    );
+    let api_id = api["id"].as_str().expect("id").to_string();
+    cli_ok(&run_cli(&state_dir, &["recipe", "remove", &api_id]));
+
+    // --- v1.0/phase-11: register the built-in `pi` and `opencode` harnesses
+    //     via `--harness`. Both are brokered (proxenos://broker), keyless, and
+    //     OpenAI-compatible (vs claude-code's Anthropic flavor); the daemon
+    //     assigns a server id and the output is the realized descriptor.
+    for harness in ["pi", "opencode"] {
+        let name = format!("{harness}-cli-test");
+        let reg = cli_ok(&run_cli(
+            &state_dir,
+            &["recipe", "register", "--harness", harness, "--name", &name],
+        ));
+        assert_eq!(reg["name"], name);
+        assert_eq!(
+            reg["entrypoint"][0], harness,
+            "entrypoint is the harness bin"
+        );
+        assert_eq!(reg["endpoint"]["base_url"], "proxenos://broker");
+        assert_eq!(reg["endpoint"]["api_flavor"], "openai_compatible");
+        assert_eq!(reg["endpoint"]["model_override"], "proxenos/default");
+        assert!(
+            reg["credential_handles"]
+                .as_array()
+                .is_none_or(|a| a.is_empty()),
+            "brokered {harness} is keyless: {reg}"
+        );
+        // Its egress permits npm but carries no inference destination (the
+        // brokered channel is not egress).
+        let dests = reg["network_policy"]["allowed_destinations"]
+            .as_array()
+            .expect("descriptor carries the policy");
+        assert!(
+            dests.iter().any(|d| d["host"] == "registry.npmjs.org"),
+            "{harness} keeps npm setup egress: {reg}"
+        );
+        let id = reg["id"].as_str().expect("id").to_string();
+        cli_ok(&run_cli(&state_dir, &["recipe", "remove", &id]));
+    }
+    // `--harness pi`/`opencode` are broker-only: `--base-url` is rejected (those
+    // recipes do not take Claude Code's direct-to-backend / credential knobs).
+    let rejected = cli_err(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--harness",
+            "pi",
+            "--name",
+            "pi-bad",
+            "--base-url",
+            "https://x.example",
+        ],
+    ));
+    assert!(
+        rejected.contains("broker-only"),
+        "pi rejects --base-url: {rejected}"
+    );
+    // The phase-11 seeded defaults `pi` + `opencode` are listed alongside
+    // `claude-code` (OpenCode seeded once its tool-calling validated live).
+    let listed = cli_ok(&run_cli(&state_dir, &["recipe", "list"]));
+    let names: Vec<&str> = listed
+        .as_array()
+        .expect("recipe list is an array")
+        .iter()
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"pi"),
+        "the seeded pi default is listed: {names:?}"
+    );
+    assert!(
+        names.contains(&"opencode"),
+        "the seeded opencode default is listed (seeded at phase-11 once validated): {names:?}"
+    );
+    assert!(
+        names.contains(&"claude-code"),
+        "claude-code stays seeded: {names:?}"
+    );
+
+    // --- a duplicate enabled name conflicts (bad_request).
+    let dup = cli_err(&run_cli(
+        &state_dir,
+        &["recipe", "register", "--name", "cli-test"],
+    ));
+    assert!(
+        dup.contains("bad_request"),
+        "duplicate enabled name should be bad_request: {dup}"
+    );
+
+    // --- remove, then get -> not_found.
+    cli_ok(&run_cli(&state_dir, &["recipe", "remove", &recipe_id]));
+    let gone = cli_err(&run_cli(&state_dir, &["recipe", "get", &recipe_id]));
+    assert!(
+        gone.contains("not_found"),
+        "get after remove should be not_found: {gone}"
+    );
+
+    Ok(())
+}

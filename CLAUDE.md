@@ -130,6 +130,23 @@ under `docs/architecture/`, close detail in commit bodies):
   daemon/transport/routing/credential/endpoint change; audit kinds stay 43; no
   new daemon dep. Deep-dive: `linux-packaging.md`.
 
+- **11 — Pi + OpenCode harnesses** (`0.11.0`): two more agentic harnesses as
+  brokered, local-model-only recipes on the phase-4 machinery —
+  `pi_broker_recipe` + `opencode_broker_recipe` (`proxenos-recipes/defaults.rs`),
+  `ApiFlavor::OpenAiCompatible` over `proxenos://broker`, keyless. The one new
+  mechanism: both ignore `OPENAI_BASE_URL`, so the `setup_command` WRITES the
+  harness config (Pi `~/.pi/agent/models.json`, OpenCode
+  `~/.config/opencode/opencode.json`) from the injected `$OPENAI_BASE_URL` via an
+  `sh -c` heredoc — NO recipe-schema change (the `config_files` field stays a
+  reversible future option; trigger = a 3rd config-file harness). BOTH seeded
+  (own generations `default-recipes-{pi,opencode}.seeded`); OpenCode's seed was
+  gated on its local tool-calling, **validated live in an AVF sandbox 2026-06-25**
+  (the Vercel-AI-SDK risk disproven on capable local models) alongside the Pi
+  flagship; the youki Linux twin is the deferred device milestone. A
+  `--harness <claude-code|pi|opencode>` flag on `recipe register`. No new
+  capability tags, audit kinds stay 43, no proto/migration change. Deep-dive:
+  `harness-recipes.md`.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -140,13 +157,19 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.10.8** (a **pre-1.0
-release-readiness batch**, post-phase-10: the live recipe-launch test fix, a
-workspace-wide `publish = false` guardrail, a macOS-DMG Critic-off parity pin,
-`future/`-index currency, and — the load-bearing decision — **deferring the formal
-`1.0.0` SemVer cut to the first public release** (we stay `0.x` until then; see
-`docs/prds/v1.0/pre-1.0-release-readiness.md`); no new audit kinds, no proto/wire
-change). It sits on `0.10.7` (a post-close **PR #41 review-remediation patch
+Registered audit kinds total **43**; workspace version **0.11.0** (the
+**v1.0/phase-11 close** — the Pi + OpenCode brokered local-only harnesses; both
+seeded, both **AVF-validated in-sandbox 2026-06-25** (the config-from-env heredoc
++ a brokered tool-call; OpenCode's local tool-calling gate passed, the
+Vercel-AI-SDK risk disproven on capable models); the youki Linux twin is the
+deferred device milestone; no new audit kinds, no proto/migration change). It
+sits on `0.10.8` (a **pre-1.0 release-readiness batch**, post-phase-10: the live
+recipe-launch test fix, a workspace-wide `publish = false` guardrail, a
+macOS-DMG Critic-off parity pin, `future/`-index currency, and — the
+load-bearing decision — **deferring the formal `1.0.0` SemVer cut to the first
+public release** (we stay `0.x` until then; see
+`docs/prds/v1.0/pre-1.0-release-readiness.md`)), `0.10.7` (a post-close **PR #41
+review-remediation patch
 batch**: LM Studio load-on-demand hardening, the upgrade-only Linux daemon-refresh
 guard, the interactive-broker air-gap warning, a release Critic-pane-off pin, CI
 `cargo nextest` on the app jobs, and a selfhost `--endpoint=` idempotency fix),
@@ -212,7 +235,7 @@ qualify the track:
 | Qualifier | Track | Phases |
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
-| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app (9–10 post-feature-complete) |
+| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses (9–11 post-feature-complete) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original

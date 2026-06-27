@@ -579,11 +579,31 @@ async fn main() -> anyhow::Result<()> {
     // get only the brokered default. A direct-to-backend recipe is an explicit
     // operator choice (`claude_code_variant` / `recipe register --base-url`),
     // never a shipped recipe.
-    for (sentinel_name, recipes, content) in [(
-        "default-recipes-v2.seeded",
-        vec![proxenos_recipes::claude_code_broker_recipe()],
-        "claude-code\n",
-    )] {
+    //
+    // v1.0/phase-11 adds the brokered `pi` and `opencode` harnesses as seeded
+    // defaults, EACH behind its own generation sentinel so it lands exactly once
+    // on existing installs too (and an operator who removes one keeps it gone).
+    // OpenCode was gated on operator validation of its local tool-calling (the
+    // Vercel-AI-SDK weak spot) — VALIDATED live in an AVF sandbox 2026-06-25
+    // (multi-turn tool-calling through the broker to a local model), so it is now
+    // seeded alongside Pi (`docs/architecture/harness-recipes.md`).
+    for (sentinel_name, recipes, content) in [
+        (
+            "default-recipes-v2.seeded",
+            vec![proxenos_recipes::claude_code_broker_recipe()],
+            "claude-code\n",
+        ),
+        (
+            "default-recipes-pi.seeded",
+            vec![proxenos_recipes::pi_broker_recipe()],
+            "pi\n",
+        ),
+        (
+            "default-recipes-opencode.seeded",
+            vec![proxenos_recipes::opencode_broker_recipe()],
+            "opencode\n",
+        ),
+    ] {
         let sentinel = state_dir.join(sentinel_name);
         if sentinel.exists() {
             continue;

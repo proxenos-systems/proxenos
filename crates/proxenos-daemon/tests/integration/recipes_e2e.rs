@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! v1.0/phase-4 milestone 4.5 end-to-end test: drive the harness-recipe
+//! management RPCs (tags 80-84) + the tag-60 `get_network_policy_for_recipe`
+//! closure through the IPC wire protocol against a real `proxd`.
+//!
+//! Asserts the management surface (register assigns a server-side id; get/list
+//! round-trip; the enabled-name conflict; remove frees the row; list's
+//! include_disabled filter), the tag-60 resolution (a recipe's stored policy is
+//! returned verbatim), the `RecipeManage` gate (every recipe RPC denies a
+//! wrong-grant cap), and that the `recipe.registered` / `recipe.removed` audit
+//! kinds fire. The full LAUNCH path (real create) is the device-tier 4.7 e2e;
+//! the launch RPC here is covered for its gate only (the create needs a real
+//! sandbox backend), with the resolution + pre-issuance proven by the kernel's
+//! `recipe_launch` integration tests over a fake registry.
+//!
+//! Reuses the live `common` harness for the daemon spawn + IPC plumbing; recipe
+//! descriptors are built directly on the wire — `limits` / `network_policy`
+//! reuse the sandbox / capabilities proto shapes the harness already produces.
+
+use crate::common::*;
+use anyhow::{Result, anyhow};
+use proxenos_audit::{AuditLog, AuditQuery};
+use proxenos_proto::ipc as proto;
+use proxenos_proto::recipes as recipes_proto;
+
+/// A valid `HarnessRecipeProto` on the wire. `limits` / `network_policy` reuse
+/// the sandbox / capabilities proto shapes (the cross-package extern_path
+/// reuse), so the harness's `minimal_limits()` / `https_policy()` slot in
+/// directly. The `id` is a placeholder: the handler structurally decodes it but
+/// the registry reassigns a server-side id (clients never assert identity).
+fn valid_recipe_proto(name: &str, enabled: bool) -> recipes_proto::HarnessRecipeProto {
+    let (_policy, policy_proto) = https_policy("example.com", 443);
+    recipes_proto::HarnessRecipeProto {
+        id: "00000000-0000-4000-8000-0000000000ff".into(),
+        name: name.into(),
+        recipe_version: "1.0.0".into(),
+        setup_command: None,
+        entrypoint: vec!["claude".into()],
+        // UNSPECIFIED (0) decodes as NATIVE per the sandbox.proto convention.
+        kind_requested: 0,
+        limits: Some(minimal_limits()),
+        mount_spec: vec![],
+        network_policy: Some(policy_proto),
+        credential_handles: vec![],
+        endpoint_config: Some(recipes_proto::EndpointConfigProto {
+            base_url: "https://example.com".into(),
+            api_flavor: recipes_proto::ApiFlavorProto::ApiFlavorAnthropic as i32,
+            model_override: String::new(),
+        }),
+        lifetime: recipes_proto::LifetimeProto::LifetimeSession as i32,
+        extra_env: vec![],
+        enabled,
+    }
+}
+
+async fn register_recipe(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe: recipes_proto::HarnessRecipeProto,
+) -> Result<proto::server_frame::Body> {
+    let id = d.req_id();
+    round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::RegisterRecipe(proto::RegisterRecipeRequest {
+            capability_id: cap.into(),
+            recipe: Some(recipe),
+        }),
+    )
+    .await
+}
+
+async fn get_recipe(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+) -> Result<proto::server_frame::Body> {
+    let id = d.req_id();
+    round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::GetRecipe(proto::GetRecipeRequest {
+            capability_id: cap.into(),
+            recipe_id: recipe_id.into(),
+        }),
+    )
+    .await
+}
+
+async fn list_recipes(
+    d: &mut LiveDaemon,
+    cap: &str,
+    include_disabled: bool,
+) -> Result<proto::ListRecipesResponse> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
+            capability_id: cap.into(),
+            include_disabled,
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::ListRecipes(r) => Some(r),
+        _ => None,
+    })
+}
+
+/// All six recipe RPC frames carrying `cap` — for the gate-denial sweep. The
+/// non-capability fields are dummies: the gate runs first, before any decode.
+fn all_recipe_frames(cap: &str) -> Vec<(&'static str, proto::client_frame::Body)> {
+    use proto::client_frame::Body;
+    let uuid = "00000000-0000-4000-8000-0000000000bb";
+    vec![
+        (
+            "register_recipe",
+            Body::RegisterRecipe(proto::RegisterRecipeRequest {
+                capability_id: cap.into(),
+                recipe: Some(valid_recipe_proto("gated", true)),
+            }),
+        ),
+        (
+            "remove_recipe",
+            Body::RemoveRecipe(proto::RemoveRecipeRequest {
+                capability_id: cap.into(),
+                recipe_id: uuid.into(),
+            }),
+        ),
+        (
+            "list_recipes",
+            Body::ListRecipes(proto::ListRecipesRequest {
+                capability_id: cap.into(),
+                include_disabled: true,
+            }),
+        ),
+        (
+            "get_recipe",
+            Body::GetRecipe(proto::GetRecipeRequest {
+                capability_id: cap.into(),
+                recipe_id: uuid.into(),
+            }),
+        ),
+        (
+            "launch_recipe",
+            Body::LaunchRecipe(proto::LaunchRecipeRequest {
+                capability_id: cap.into(),
+                recipe_id: uuid.into(),
+                mounts: vec![],
+            }),
+        ),
+        (
+            "get_network_policy_for_recipe",
+            Body::GetNetworkPolicyForRecipe(proto::GetNetworkPolicyForRecipeRequest {
+                recipe_id: uuid.into(),
+                capability_id: cap.into(),
+            }),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn recipe_management_through_ipc() -> Result<()> {
+    // Bound concurrent daemon spawns (shared `serial_guard`); the macOS
+    // shared-proxd codesign is independently flock-guarded in `ensure_proxd_signed`.
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // Register a recipe; the handler ignores the placeholder id and assigns one.
+    let placeholder = "00000000-0000-4000-8000-0000000000ff";
+    let alpha_id = match register_recipe(&mut d, &cap, valid_recipe_proto("alpha", true)).await? {
+        proto::server_frame::Body::RegisterRecipe(r) => r.recipe_id,
+        other => return Err(anyhow!("register_recipe: {other:?}")),
+    };
+    anyhow::ensure!(
+        alpha_id != placeholder && !alpha_id.is_empty(),
+        "the server should assign a fresh recipe id, got `{alpha_id}`"
+    );
+
+    // get_recipe round-trips the stored descriptor under the server id.
+    let got = expect_ok(get_recipe(&mut d, &cap, &alpha_id).await?, |b| match b {
+        proto::server_frame::Body::GetRecipe(r) => r.recipe,
+        _ => None,
+    })?;
+    anyhow::ensure!(
+        got.name == "alpha" && got.id == alpha_id,
+        "get_recipe: {got:?}"
+    );
+
+    // Tag-60: the recipe's stored policy comes back verbatim.
+    let (_, expected_policy) = https_policy("example.com", 443);
+    let policy = {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::GetNetworkPolicyForRecipe(
+                proto::GetNetworkPolicyForRecipeRequest {
+                    recipe_id: alpha_id.clone(),
+                    capability_id: cap.clone(),
+                },
+            ),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
+            _ => None,
+        })?
+    };
+    anyhow::ensure!(
+        policy == expected_policy,
+        "tag-60 should return the recipe's stored policy verbatim"
+    );
+
+    // A second enabled recipe with the same name conflicts (unique among enabled).
+    match register_recipe(&mut d, &cap, valid_recipe_proto("alpha", true)).await? {
+        proto::server_frame::Body::Error(e) => {
+            anyhow::ensure!(
+                e.code == "bad_request",
+                "conflict: {} {}",
+                e.code,
+                e.message
+            );
+        }
+        other => return Err(anyhow!("duplicate enabled name should error: {other:?}")),
+    }
+
+    // A DISABLED recipe registers (it does not participate in the unique index).
+    let beta_id = match register_recipe(&mut d, &cap, valid_recipe_proto("beta", false)).await? {
+        proto::server_frame::Body::RegisterRecipe(r) => r.recipe_id,
+        other => return Err(anyhow!("register disabled: {other:?}")),
+    };
+
+    // list filters on enabled: alpha only without include_disabled; both with.
+    let enabled_only = list_recipes(&mut d, &cap, false).await?;
+    anyhow::ensure!(
+        enabled_only.recipes.iter().any(|r| r.id == alpha_id)
+            && !enabled_only.recipes.iter().any(|r| r.id == beta_id),
+        "include_disabled=false should show alpha, hide beta"
+    );
+    let all = list_recipes(&mut d, &cap, true).await?;
+    anyhow::ensure!(
+        all.recipes.iter().any(|r| r.id == alpha_id) && all.recipes.iter().any(|r| r.id == beta_id),
+        "include_disabled=true should show both"
+    );
+
+    // remove_recipe(alpha) -> ok; get_recipe(alpha) -> not_found.
+    {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::RemoveRecipe(proto::RemoveRecipeRequest {
+                capability_id: cap.clone(),
+                recipe_id: alpha_id.clone(),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::RemoveRecipe(_) => Some(()),
+            _ => None,
+        })?;
+    }
+    match get_recipe(&mut d, &cap, &alpha_id).await? {
+        proto::server_frame::Body::Error(e) => anyhow::ensure!(e.code == "not_found"),
+        other => {
+            return Err(anyhow!(
+                "get_recipe(removed) should be not_found: {other:?}"
+            ));
+        }
+    }
+
+    // The recipe.registered + recipe.removed audit kinds fired (session-attributed).
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    for kind in ["recipe.registered", "recipe.removed"] {
+        let events = audit
+            .query(AuditQuery {
+                event_kind: Some(kind.into()),
+                ..Default::default()
+            })
+            .await?;
+        anyhow::ensure!(!events.is_empty(), "{kind} should have fired");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn recipe_rpcs_require_recipe_manage() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+
+    // Every recipe RPC (register/remove/list/get/launch + tag-60) gates on
+    // RecipeManage: a valid-but-wrong-grant capability (sandbox_lifecycle) is
+    // permission_denied on each. The gate runs before any decode/registry work,
+    // so the other request fields are irrelevant — this catches a future edit
+    // that drops a gate from any handler.
+    let wrong = find_cap(&caps, "sandbox_lifecycle")?;
+    for (name, body) in all_recipe_frames(&wrong) {
+        let id = d.req_id();
+        match round_trip(&mut d.conn, id, body).await? {
+            proto::server_frame::Body::Error(e) => anyhow::ensure!(
+                e.code == "permission_denied",
+                "{name}: expected permission_denied, got {} {}",
+                e.code,
+                e.message
+            ),
+            other => return Err(anyhow!("{name}: expected error, got {other:?}")),
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn seeded_claude_code_recipe_is_present_and_removal_survives_restart() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // The daemon seeds the brokered claude-code default recipe on first boot.
+    let seeded = list_recipes(&mut d, &cap, true).await?;
+    let claude = seeded
+        .recipes
+        .iter()
+        .find(|r| r.name == "claude-code")
+        .ok_or_else(|| anyhow!("the daemon should seed the brokered claude-code default recipe"))?;
+    anyhow::ensure!(claude.enabled, "the seeded recipe should be enabled");
+    let claude_id = claude.id.clone();
+
+    // tag-60 resolves its policy (a non-empty allow-list: npm + github — the
+    // brokered seed's inference rides the per-sandbox channel, not egress).
+    let policy = {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::GetNetworkPolicyForRecipe(
+                proto::GetNetworkPolicyForRecipeRequest {
+                    recipe_id: claude_id.clone(),
+                    capability_id: cap.clone(),
+                },
+            ),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
+            _ => None,
+        })?
+    };
+    anyhow::ensure!(
+        !policy.allowed_destinations.is_empty(),
+        "the seeded recipe's policy must permit at least the npm registry"
+    );
+
+    // Remove it, then RESTART the daemon: the state-dir sentinel must keep it
+    // gone — a removed default recipe is NOT re-seeded (operator-removable).
+    {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::RemoveRecipe(proto::RemoveRecipeRequest {
+                capability_id: cap.clone(),
+                recipe_id: claude_id.clone(),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::RemoveRecipe(_) => Some(()),
+            _ => None,
+        })?;
+    }
+    d.restart().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+    let after = list_recipes(&mut d, &cap, true).await?;
+    anyhow::ensure!(
+        !after.recipes.iter().any(|r| r.id == claude_id),
+        "a removed default recipe must NOT be re-seeded on restart (the sentinel respects removal)"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn().await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // v1.0/phase-11: the daemon seeds the brokered `pi` harness as a SECOND
+    // default (its own `default-recipes-pi.seeded` generation) — the
+    // OpenAI-compatible brokered shape, alongside (not replacing) claude-code.
+    let seeded = list_recipes(&mut d, &cap, true).await?;
+    let pi = seeded
+        .recipes
+        .iter()
+        .find(|r| r.name == "pi")
+        .ok_or_else(|| anyhow!("the daemon should seed the brokered `pi` default recipe"))?;
+    anyhow::ensure!(pi.enabled, "the seeded pi recipe should be enabled");
+    anyhow::ensure!(
+        pi.entrypoint == ["pi".to_string()],
+        "pi's entrypoint is the pi binary"
+    );
+    let endpoint = pi
+        .endpoint_config
+        .as_ref()
+        .ok_or_else(|| anyhow!("pi carries an endpoint config"))?;
+    anyhow::ensure!(
+        endpoint.base_url == "proxenos://broker",
+        "pi is brokered, not direct: {}",
+        endpoint.base_url
+    );
+    anyhow::ensure!(
+        endpoint.api_flavor == recipes_proto::ApiFlavorProto::ApiFlavorOpenaiCompatible as i32,
+        "pi speaks the OpenAI-compatible flavor"
+    );
+    anyhow::ensure!(
+        endpoint.model_override == "proxenos/default",
+        "pi targets the Any alias out of box: {}",
+        endpoint.model_override
+    );
+    anyhow::ensure!(
+        pi.credential_handles.is_empty(),
+        "brokered pi is keyless in-guest (the endpoint strips client auth)"
+    );
+    // The setup writes Pi's config from the injected endpoint env, then installs
+    // (the exact shell shape is pinned by the `pi_setup_command_writes_config_from_env`
+    // unit test; here just confirm a setup command is present at all).
+    let argv = pi
+        .setup_command
+        .as_ref()
+        .map(|s| s.argv.as_slice())
+        .unwrap_or_default();
+    anyhow::ensure!(
+        argv.iter().any(|a| a.contains("models.json"))
+            && argv.first().map(String::as_str) == Some("sh"),
+        "pi's setup is an `sh -c` that writes ~/.pi/agent/models.json"
+    );
+    // OpenCode is ALSO seeded at phase-11 (its own `default-recipes-opencode.seeded`
+    // generation), once its tool-calling validated live — the same brokered
+    // OpenAI-compatible keyless shape.
+    let opencode = seeded
+        .recipes
+        .iter()
+        .find(|r| r.name == "opencode")
+        .ok_or_else(|| anyhow!("the daemon should seed the brokered `opencode` default recipe"))?;
+    let oc_ep = opencode
+        .endpoint_config
+        .as_ref()
+        .ok_or_else(|| anyhow!("opencode carries an endpoint config"))?;
+    anyhow::ensure!(
+        oc_ep.base_url == "proxenos://broker"
+            && oc_ep.api_flavor == recipes_proto::ApiFlavorProto::ApiFlavorOpenaiCompatible as i32
+            && opencode.entrypoint == ["opencode".to_string()]
+            && opencode.credential_handles.is_empty(),
+        "opencode is brokered, OpenAI-compatible, and keyless"
+    );
+    // claude-code is STILL seeded — pi + opencode are additive (three defaults now).
+    anyhow::ensure!(
+        seeded.recipes.iter().any(|r| r.name == "claude-code"),
+        "claude-code stays seeded alongside pi + opencode (three defaults now)"
+    );
+    Ok(())
+}

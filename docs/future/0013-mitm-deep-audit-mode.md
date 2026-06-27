@@ -103,7 +103,7 @@ stays off the box.
 ## Pointers
 
 - Guardrail: `crates/proxenos-kernel/src/dispatch.rs` → `handle_sandbox_create` (DnsAllowList arm).
-- Guardrail test: `crates/proxenos-daemon/tests/sandbox_e2e.rs` → case (d).
+- Guardrail test: `crates/proxenos-daemon/tests/integration/sandbox_e2e.rs` → case (d).
 - Splice point: `crates/proxenos-sandbox/src/egress/proxy.rs` → `serve` (`copy_bidirectional`).
 - Policy type + lattice: `crates/proxenos-capabilities/src/policy.rs`; proto: `…/codec.rs`.
 - Reserved reason: `crates/proxenos-audit/src/lib.rs` → `NETWORK_DENIAL_REASONS`.

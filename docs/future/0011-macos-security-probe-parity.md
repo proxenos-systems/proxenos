@@ -81,11 +81,11 @@ prove nothing. The honest macOS analogue of the Linux landlock-escape test is th
 
 ## Cross-references
 
-- `crates/proxenos-daemon/tests/sandbox_live_e2e_macos.rs` — `live_macos_mount_enforcement`
+- `crates/proxenos-daemon/tests/integration/sandbox_live_e2e_macos.rs` — `live_macos_mount_enforcement`
   (RO rootdisk + RO virtio-fs bind, EROFS) + `live_macos_writable_scratch`.
 - `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` — `create()` mount
   translation + `build_vm_config` virtio-fs devices.
 - `crates/proxenos-agent-entrypoint/src/linux.rs` — `mount_shares_from_cmdline`
   (guest-side mount) + the landlock no-op note.
-- `crates/proxenos-daemon/tests/sandbox_live_e2e.rs` — the Linux probe-based
+- `crates/proxenos-daemon/tests/integration/sandbox_live_e2e.rs` — the Linux probe-based
   flagship tests (the seccomp/landlock/OOM coverage AVF does not mirror).

@@ -64,11 +64,11 @@ tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
 - `proxenos-sandbox/tests/native_linux.rs::egress_policy_registered_on_create_unregistered_on_destroy`
   now **runs and passes** (no longer self-skips): a `DnsAllowList` sandbox
   creates, and the policy registers at create / unregisters at destroy.
-- `proxenos-daemon/tests/sandbox_live_e2e.rs::live_dns_allow_list_egress_denies`
+- `proxenos-daemon/tests/integration/sandbox_live_e2e.rs::live_dns_allow_list_egress_denies`
   drives a real `curl` through `HTTPS_PROXY` and asserts, in the audit log,
   that an out-of-policy CONNECT is denied `destination_not_in_policy` (proving
   the hard-linked socket is connectable in-guest and the policy gate fires).
-- `proxenos-daemon/tests/sandbox_live_e2e.rs::live_dns_allow_list_egress_allows`
+- `proxenos-daemon/tests/integration/sandbox_live_e2e.rs::live_dns_allow_list_egress_allows`
   (v1.0/3.7) proves the allow path: with a real `NetworkPolicy` capability
   threaded through create (gated `requested ⊆ grant`), an in-policy CONNECT to
   a host-side echo server yields `network.connection_allowed` (authorized by
@@ -80,7 +80,7 @@ tracked in [`0012-youki-loopback-bring-up.md`](0012-youki-loopback-bring-up.md).
   per-connection re-check — and asserts both land in the queryable
   `network_connections` mirror. The v1.0/3.8 live allow/deny egress E2E (both
   backends) now also asserts that mirror reflects the real sandbox's egress.
-- `proxenos-daemon/tests/sandbox_live_e2e{,_macos}.rs::live_*real_internet_git_clone_{allows,denies}`
+- `proxenos-daemon/tests/integration/sandbox_live_e2e{,_macos}.rs::live_*real_internet_git_clone_{allows,denies}`
   (v1.0/3.8, opt-in `PROXENOS_LIVE_INTERNET_TESTS`) close the loop against the REAL
   internet: a `DnsAllowList` sandbox shallow-clones `github.com/octocat/Hello-World`
   over **verified HTTPS** (no `-k`) through the hard-linked socket (Linux) / vsock 52001

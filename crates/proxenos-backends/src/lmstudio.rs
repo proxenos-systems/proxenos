@@ -25,7 +25,7 @@
 //!
 //! The response structs are **allow-unknown** (no `deny_unknown_fields`): LM
 //! Studio adds fields over time. The 2026-06-20 capture
-//! (`tests/fixtures/lmstudio-2026-06-20/`) grounded the field shapes — see that
+//! (`tests/integration/fixtures/lmstudio-2026-06-20/`) grounded the field shapes — see that
 //! dir's README for the `/api/v0`→`/api/v1` shape change vs the design notes.
 
 use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
@@ -540,7 +540,8 @@ mod tests {
         // The committed live capture: one loaded llm + two not-loaded llms + one
         // embedding. So the generative set is 3 (all llm), spanning Evictable
         // (loaded) and PagedOut (not-loaded), with the embedding skipped.
-        let body = include_str!("../tests/fixtures/lmstudio-2026-06-20/models.warm.json");
+        let body =
+            include_str!("../tests/integration/fixtures/lmstudio-2026-06-20/models.warm.json");
         let resp: ModelsResponse = serde_json::from_str(body).expect("parse warm fixture");
         let pools: Vec<_> = resp.models.iter().filter_map(map_model).collect();
         assert_eq!(pools.len(), 3, "3 generative llm pools; embedding skipped");

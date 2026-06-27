@@ -12,7 +12,7 @@
 //! The response structs are **allow-unknown** (no `deny_unknown_fields`): a
 //! patch bump that adds a field or a new `model_type` value must not fail the
 //! probe. The mapping keys only on structural fields a patch release does not
-//! rename; the 0.4.2 fixture capture (`tests/fixtures/omlx-0.4.2/`) re-verified
+//! rename; the 0.4.2 fixture capture (`tests/integration/fixtures/omlx-0.4.2/`) re-verified
 //! them.
 
 use crate::{AdapterError, BackendAdapter, DiscoveredPool, ProbeResult};
@@ -627,7 +627,7 @@ mod tests {
         // unpinned), so this body spans all three generative residency states:
         // Resident (the pinned model), Evictable (the loaded-unpinned model), and
         // PagedOut (the rest).
-        let body = include_str!("../tests/fixtures/omlx-0.4.2/models-status.warm.json");
+        let body = include_str!("../tests/integration/fixtures/omlx-0.4.2/models-status.warm.json");
         let status: ModelsStatus = serde_json::from_str(body).expect("parse warm fixture");
         assert_eq!(status.final_ceiling, Some(115_448_725_504));
 

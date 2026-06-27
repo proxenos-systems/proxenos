@@ -340,11 +340,11 @@ mod tests {
         // page 1 advertises more, page 2 is the next model. The grounding-forced
         // revision is asserted against live data.
         let page1: ModelsPage = serde_json::from_str(include_str!(
-            "../tests/fixtures/anthropic-2026-06-10/models-page1.json"
+            "../tests/integration/fixtures/anthropic-2026-06-10/models-page1.json"
         ))
         .expect("parse live page1");
         let page2: ModelsPage = serde_json::from_str(include_str!(
-            "../tests/fixtures/anthropic-2026-06-10/models-page2.json"
+            "../tests/integration/fixtures/anthropic-2026-06-10/models-page2.json"
         ))
         .expect("parse live page2");
 

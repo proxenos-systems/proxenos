@@ -4,15 +4,30 @@
 //! The v1.0 default recipes the daemon seeds at first start (v1.0/phase-4
 //! milestone 4.6; the brokered seed added at v1.0/7.4).
 //!
-//! v1.0 SEEDS one default (design decision 1 still holds: the recipe
-//! machinery is harness-agnostic; additional harnesses are
-//! operator-registered config, not code):
+//! v1.0 seeds three brokered defaults (v1.0/phase-11 overrides v1.0/phase-4's
+//! single-seeded-default *stance* — a posture, not a constraint: seeding
+//! well-supported harnesses is curation, and each seed is idempotent +
+//! operator-removable, so dropping one costs an operator nothing; the recipe
+//! machinery stays harness-agnostic):
 //!
 //! - **`claude-code`** ([`claude_code_broker_recipe`], v1.0/phase-7) — the
-//!   seeded default: brokered inference via `proxenos://broker` with the
+//!   original seeded default: brokered inference via `proxenos://broker` with the
 //!   `proxenos/default` (`AliasTarget::Any`) alias as the model, so it works
 //!   out-of-box against whatever the operator serves — classified or not,
 //!   and at any port (the broker routes; the recipe needs no endpoint).
+//! - **`pi`** ([`pi_broker_recipe`], v1.0/phase-11) — the same brokered shape
+//!   in the OpenAI-compatible flavor (Pi, `@earendil-works/pi-coding-agent`).
+//!   The lower-risk additional harness (Pi drives provider SDKs directly, not
+//!   the Vercel AI SDK).
+//! - **`opencode`** ([`opencode_broker_recipe`], v1.0/phase-11) — the same
+//!   OpenAI-compatible brokered shape; seeded at the v1.0/phase-11 close once its
+//!   local tool-calling was operator-validated live in an AVF sandbox (2026-06-25,
+//!   the Vercel-AI-SDK risk disproven — `docs/architecture/harness-recipes.md`).
+//!
+//! Pi and OpenCode read their endpoint from a config file, NOT `OPENAI_BASE_URL`
+//! — so each recipe's `setup_command` WRITES that config at launch from the
+//! injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (the v1.0/phase-11 provisioning
+//! decision; no recipe-schema change — see `config_write_then_install`).
 //!
 //! The shared Claude Code shape (npm-install setup, the workspace/harness
 //! mounts, the HOME/TMPDIR/npm env, limits, Anthropic flavor) lives in
@@ -32,7 +47,7 @@
 //! installs to migrate; `/work` sat confusingly beside `/workspace`, and the
 //! mount is the harness's own home, which the name now states).
 //!
-//! The operator-registered siblings (the phase-5 recipe arc, design-notes
+//! The operator-registered siblings (the v1.0/phase-5 recipe arc, design-notes
 //! decision 3) stay documented but unseeded: `claude-code-api` (a direct
 //! hosted endpoint with a brokered API key via a launch-issued credential
 //! handle — its `CredentialHandleRef` names a per-deployment credential UUID
@@ -42,14 +57,15 @@
 //!
 //! Seeding is **idempotent and operator-removable**: the daemon gates the seed
 //! on a per-generation state-dir sentinel (the silent insert is
-//! [`SqliteRecipeRegistry::seed_default_recipes`]), so a recipe the operator
-//! deletes does NOT come back on the next restart — the sentinel persists even
-//! though the row is gone. At v1.0/0.10.5 the seed set narrowed to the single
-//! brokered `claude-code`; the retired phase-4 `claude-code-local` generation
-//! (`...0001`) is no longer built, but its sentinel + any already-seeded row
-//! are left untouched on existing state dirs.
+//! [`SqliteRecipeRegistry::seed_recipes`]), so a recipe the operator deletes
+//! does NOT come back on the next restart — the sentinel persists even though
+//! the row is gone. At v1.0/0.10.5 the legacy seed set narrowed to the single
+//! brokered `claude-code` (the retired v1.0/phase-4 `claude-code-local` generation,
+//! `...0001`, is no longer built — its sentinel + any already-seeded row are
+//! left untouched on existing state dirs); v1.0/phase-11 then added the brokered
+//! `pi` and `opencode` defaults, each its own generation.
 //!
-//! [`SqliteRecipeRegistry::seed_default_recipes`]: crate::SqliteRecipeRegistry::seed_default_recipes
+//! [`SqliteRecipeRegistry::seed_recipes`]: crate::SqliteRecipeRegistry::seed_recipes
 
 use crate::error::RecipeError;
 use crate::types::{
@@ -66,7 +82,7 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// The stable id of the seeded **brokered** `claude-code` recipe
-/// (v1.0/phase-7) — `...0002`. (`...0001` was the retired phase-4
+/// (v1.0/phase-7) — `...0002`. (`...0001` was the retired v1.0/phase-4
 /// `claude-code-local` recipe, no longer built or seeded as of v1.0/0.10.5 —
 /// `docs/future/0016`; existing installs keep any already-seeded `...0001`
 /// row, but nothing here references it.)
@@ -214,7 +230,7 @@ fn harness_egress_policy() -> NetworkPolicy {
 }
 
 /// An operator variant cloned from the seeded `claude-code` recipe — the
-/// documented `claude-code-api` shape (phase-5 design-notes decision 3) and
+/// documented `claude-code-api` shape (v1.0/phase-5 design-notes decision 3) and
 /// the live-test oMLX probe are both this: override the endpoint base URL
 /// (deriving the matching egress destination so the policy and the
 /// endpoint never drift), optionally pin the model, optionally fill the
@@ -380,6 +396,243 @@ fn split_base_url(base: &str) -> Result<(String, u16), RecipeError> {
     }
 }
 
+// =============================================================================
+// Additional brokered harnesses — Pi and OpenCode (v1.0/phase-11)
+// =============================================================================
+//
+// Two more agentic harnesses as brokered, local-model-only recipes on the
+// v1.0/phase-4 machinery. Both speak the OpenAI chat-completions protocol
+// (`ApiFlavor::OpenAiCompatible`) over `proxenos://broker` and have first-class
+// non-interactive modes, so the standard provision/exec path covers them — no
+// `future/0030` interactive carve-out (that exists only for Claude Code's
+// hardcoded TUI preflight).
+//
+// The ONE difference from Claude Code: Claude Code takes its endpoint from
+// `ANTHROPIC_BASE_URL` (env), which the recipe already injects; Pi and OpenCode
+// IGNORE `OPENAI_BASE_URL` for their base URL and read it from a config file
+// (Pi: `~/.pi/agent/models.json`; OpenCode: `~/.config/opencode/opencode.json`)
+// — established empirically (Pi: the maintainer DECLINED an `OPENAI_BASE_URL`
+// override, `earendil-works/pi#8`; OpenCode: `provider.ts` resolves the URL from
+// `options.baseURL` only). So each recipe's `setup_command` WRITES that config
+// at launch from the injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL`, keeping the
+// file and the env identical by construction. The v1.0/phase-11 provisioning
+// decision is setup_command-writes-config-from-env with NO recipe-schema change
+// (a `config_files` descriptor field is the generalization to reach for at the
+// THIRD config-file-driven harness — see `docs/architecture/harness-recipes.md`).
+
+/// The stable id of the seeded **brokered** `pi` recipe (v1.0/phase-11).
+const PI_BROKER_RECIPE_ID: u128 = 0x5049_C0DE_0000_4000_8000_0000_0000_0001;
+
+/// The pinned npm package for Pi. The `@mariozechner/*` scope is DEPRECATED in
+/// favor of `@earendil-works/*` (the repo moved to `github.com/earendil-works/pi`);
+/// pinned for reproducibility, an operator may bump it, and `docs/future/0015`
+/// pre-bakes the harness into an image layer (removing the install entirely).
+const PI_NPM_PACKAGE: &str = "@earendil-works/pi-coding-agent@0.80.2";
+
+/// The shared **brokered, OpenAI-compatible** recipe shape Pi and OpenCode
+/// clone — the [`claude_code_broker_recipe`] analogue for the OpenAI flavor:
+/// `proxenos://broker` + the `proxenos/default` (`AliasTarget::Any`) alias,
+/// keyless in-guest (the endpoint strips client auth at ingress), the
+/// workspace/harness mounts, [`harness_egress_policy`] (setup+git only — no
+/// inference destination, brokered inference rides the per-sandbox channel), and
+/// the HOME/TMPDIR/npm env that lands everything the harness writes on the
+/// writable harness mount (the RO-rootfs constraint). `setup_command` +
+/// `entrypoint` are the per-harness bits.
+fn openai_broker_recipe(
+    id: u128,
+    name: &str,
+    setup_command: Vec<String>,
+    entrypoint: Vec<String>,
+) -> HarnessRecipe {
+    HarnessRecipe {
+        id: RecipeId(Uuid::from_u128(id)),
+        name: name.into(),
+        recipe_version: "1".into(),
+        setup_command: Some(setup_command),
+        entrypoint,
+        kind_requested: SandboxKindRequest::Native,
+        limits: ResourceLimits {
+            memory_bytes: 4 << 30,
+            cpu_millicores: 2000,
+            pids_max: Some(512),
+            wall_time: Duration::from_secs(4 * 60 * 60),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mount_spec: vec![
+            RecipeMount {
+                role: MountRole::Workspace,
+                guest_path: PathBuf::from("/workspace"),
+                read_write: true,
+            },
+            RecipeMount {
+                role: MountRole::Harness,
+                guest_path: PathBuf::from("/harness"),
+                read_write: true,
+            },
+        ],
+        network_policy: harness_egress_policy(),
+        // Empty: brokered inference is keyless in-guest (the endpoint strips
+        // client auth at ingress). The injected `OPENAI_API_KEY` placeholder is
+        // inert — these harnesses just need the var/config slot populated.
+        credential_handles: vec![],
+        endpoint_config: EndpointConfig {
+            base_url: crate::types::BROKER_BASE_URL.into(),
+            api_flavor: ApiFlavor::OpenAiCompatible,
+            model_override: Some("proxenos/default".into()),
+        },
+        lifetime: Lifetime::Session,
+        // Identical to the Claude Code shape: the RO rootfs forces everything
+        // the harness writes onto the writable harness mount (HOME=/harness:
+        // npm cache + global prefix, the harness's own `~/.pi`/`~/.config`
+        // state), and TMPDIR keeps temp files off the RO `/tmp`. Spec env
+        // reaches every exec (children inherit the entrypoint's env), so this
+        // one declaration covers BOTH the setup_command (which reads
+        // `$OPENAI_BASE_URL` to write the config) and the entrypoint.
+        extra_env: vec![
+            RecipeEnvEntry {
+                name: "HOME".into(),
+                value: "/harness".into(),
+            },
+            RecipeEnvEntry {
+                name: "TMPDIR".into(),
+                value: "/harness".into(),
+            },
+            RecipeEnvEntry {
+                name: "npm_config_prefix".into(),
+                value: "/harness/.npm-global".into(),
+            },
+            RecipeEnvEntry {
+                name: "PATH".into(),
+                value: "/harness/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into(),
+            },
+        ],
+        enabled: true,
+    }
+}
+
+/// Build a `setup_command` for a config-file-driven harness: create
+/// `config_dir`, write `config_json` to `config_path` via a heredoc, then run
+/// `npm_install`. The heredoc delimiter is **unquoted**, so the launch-injected
+/// `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (and, where the JSON references it,
+/// `$OPENAI_API_KEY`) expand INTO the file — the config and the env can never
+/// diverge. `config_json` MUST therefore contain no `$`-prefixed token other
+/// than the `$OPENAI_*` vars meant to expand (`"` and `{}` are literal in a
+/// heredoc; OpenCode's own `{env:VAR}` refs survive verbatim). `set -e` makes a
+/// failed config write or install fail the launch loudly (the v1.0/phase-4
+/// failure-semantics: a failed setup leaves the created sandbox + a returned
+/// error, never a silently-misconfigured harness).
+///
+/// `config_dir` / `config_path` may reference `$HOME` (quoted in the script).
+/// The v1.0/phase-11 provisioning mechanism — `docs/architecture/harness-recipes.md`.
+fn config_write_then_install(
+    config_dir: &str,
+    config_path: &str,
+    config_json: &str,
+    npm_install: &str,
+) -> Vec<String> {
+    // One `sh -c` script. `cat <<EOF` (unquoted delimiter) is the expansion
+    // point; `mkdir -p` makes the parent on the RO rootfs's writable mount.
+    let script = format!(
+        "set -e\n\
+         mkdir -p \"{config_dir}\"\n\
+         cat > \"{config_path}\" <<EOF\n\
+         {config_json}\n\
+         EOF\n\
+         {npm_install}\n"
+    );
+    vec!["sh".into(), "-c".into(), script]
+}
+
+/// The brokered **`pi`** recipe (v1.0/phase-11) — Pi
+/// (`@earendil-works/pi-coding-agent`, pinned — see `PI_NPM_PACKAGE`) against
+/// `proxenos://broker`. Pi reads its endpoint from
+/// `~/.pi/agent/models.json` (there is NO `--base-url` flag and it ignores
+/// `OPENAI_BASE_URL`), so the setup writes that config from the injected
+/// `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (with `$OPENAI_API_KEY` baked — keyless,
+/// inert at the broker) BEFORE installing Pi. `--ignore-scripts` is safe (no npm
+/// lifecycle scripts; the one binary dep ships prebuilt WASM).
+///
+/// Non-interactive operator use (the entrypoint stays the interactive `pi`):
+/// `pi --provider proxenos --model proxenos/default -p '<prompt>'` — `-p`
+/// suppresses the trust prompt. Runbook + the live-e2e checklist are in
+/// `docs/architecture/harness-recipes.md`. Seeded as a default (the validated
+/// lower-risk harness — Pi drives provider SDKs directly, not the Vercel AI
+/// SDK). Validated by unit tests; the brokered round-trip is operator-recorded.
+pub fn pi_broker_recipe() -> HarnessRecipe {
+    // `api: openai-completions` is Pi's OpenAI chat-completions provider type;
+    // the provider key `proxenos` + the declared model id `$OPENAI_MODEL`
+    // (= `proxenos/default`, the broker's Any alias) are what `--provider
+    // proxenos --model proxenos/default` resolves against. `apiKey` carries the
+    // expanded keyless placeholder — Pi just needs the slot filled.
+    let setup = config_write_then_install(
+        "$HOME/.pi/agent",
+        "$HOME/.pi/agent/models.json",
+        "{\"providers\":{\"proxenos\":{\"baseUrl\":\"$OPENAI_BASE_URL\",\
+         \"api\":\"openai-completions\",\"apiKey\":\"$OPENAI_API_KEY\",\
+         \"models\":[{\"id\":\"$OPENAI_MODEL\"}]}}}",
+        &format!("npm install -g --ignore-scripts {PI_NPM_PACKAGE}"),
+    );
+    openai_broker_recipe(PI_BROKER_RECIPE_ID, "pi", setup, vec!["pi".into()])
+}
+
+/// The stable id of the **brokered** `opencode` recipe (v1.0/phase-11). NOT
+/// seeded by default — OpenCode is built on the Vercel AI SDK, whose
+/// self-hosted-model tool-calling is unreliable (the load-bearing risk —
+/// `docs/architecture/harness-recipes.md`), so it ships **best-effort** and
+/// stays operator-registered until that tool-calling is validated live. The
+/// stable id is reserved so seeding is a one-line addition once it validates.
+const OPENCODE_BROKER_RECIPE_ID: u128 = 0x4F43_C0DE_0000_4000_8000_0000_0000_0001;
+
+/// The pinned npm package for OpenCode. Unlike Pi, the install is NOT pure JS —
+/// it pulls a platform-native prebuilt binary via optional-dependency packages
+/// and a `postinstall` that stages it into `bin/`, so it must NOT run with
+/// `--ignore-scripts`. The install fetches from `registry.npmjs.org` only (no
+/// GitHub release-asset download on the npm path).
+const OPENCODE_NPM_PACKAGE: &str = "opencode-ai@1.17.11";
+
+/// The brokered **`opencode`** recipe (v1.0/phase-11) — OpenCode
+/// (`opencode-ai`, the SST/Anomaly harness) against `proxenos://broker`.
+/// OpenCode reads its endpoint from `~/.config/opencode/opencode.json` (a
+/// custom `provider` block with `options.baseURL` via `@ai-sdk/openai-compatible`)
+/// and ignores `OPENAI_BASE_URL`, so the setup writes that config from the
+/// injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` (OpenCode's own
+/// `{env:OPENAI_API_KEY}` ref supplies the keyless slot) BEFORE installing
+/// OpenCode. NOT `--ignore-scripts` (the postinstall stages the native binary).
+///
+/// **Seeded at the v1.0/phase-11 close.** OpenCode is built on the Vercel AI SDK,
+/// whose self-hosted-model tool-calling can be unreliable (many open issues;
+/// the Pi author names this layer verbatim), so its seeding was gated on
+/// operator validation of multi-turn tool-calling against a real local model.
+/// That gate passed — validated live in an AVF sandbox 2026-06-25 (a brokered
+/// tool-call round-trip to a local model) — so OpenCode now seeds alongside Pi
+/// (`docs/architecture/harness-recipes.md`).
+///
+/// Non-interactive operator use: `opencode run -m proxenos/proxenos/default
+/// '<prompt>'` (the entrypoint stays the interactive `opencode`).
+pub fn opencode_broker_recipe() -> HarnessRecipe {
+    // `npm: "@ai-sdk/openai-compatible"` is OpenCode's OpenAI-compatible custom
+    // provider; `options.baseURL` is the only base-URL source (env is ignored).
+    // `{env:OPENAI_API_KEY}` is OpenCode's own env-ref (no `$` — survives the
+    // heredoc verbatim). The provider key `proxenos` + the model map key
+    // `$OPENAI_MODEL` (= `proxenos/default`) are referenced as
+    // `-m proxenos/proxenos/default`.
+    let setup = config_write_then_install(
+        "$HOME/.config/opencode",
+        "$HOME/.config/opencode/opencode.json",
+        "{\"provider\":{\"proxenos\":{\"npm\":\"@ai-sdk/openai-compatible\",\
+         \"options\":{\"baseURL\":\"$OPENAI_BASE_URL\",\"apiKey\":\"{env:OPENAI_API_KEY}\"},\
+         \"models\":{\"$OPENAI_MODEL\":{}}}}}",
+        &format!("npm install -g {OPENCODE_NPM_PACKAGE}"),
+    );
+    openai_broker_recipe(
+        OPENCODE_BROKER_RECIPE_ID,
+        "opencode",
+        setup,
+        vec!["opencode".into()],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +714,46 @@ mod tests {
         );
         let bytes = encode_recipe(&r).expect("encode");
         assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// (v1.0/phase-11) The shared brokered-harness egress policy
+    /// (`harness_egress_policy` — `claude-code`, `pi`, AND `opencode` all use
+    /// it) is a CLOSED setup/git-only allow-list. Pin its exact contents and
+    /// assert NO cloud inference host is reachable, so a future edit can't
+    /// silently add an egress path to a cloud model: brokered inference rides the
+    /// per-sandbox channel (never egress) and the endpoint strips client auth at
+    /// ingress, so a cloud destination here would be a pointless, egress-shaped
+    /// hole. (The live e2e proves the deny end-to-end; this is the cheap guard.)
+    #[test]
+    fn harness_egress_policy_is_a_closed_setup_only_allowlist() {
+        let dests = harness_egress_policy().allowed_destinations;
+        // Exactly the three setup/git hosts on 443 — nothing else.
+        assert_eq!(
+            dests.len(),
+            3,
+            "the brokered-harness allow-list is npm + github (apex + subdomains) only"
+        );
+        for host in ["registry.npmjs.org", "github.com", "api.github.com"] {
+            assert!(
+                dests
+                    .iter()
+                    .any(|d| d.host_pattern.matches(host) && d.ports == vec![443]),
+                "{host}:443 must be allowed (setup/git egress)"
+            );
+        }
+        // The negative guard: no cloud inference endpoint is reachable, on any
+        // port — brokered inference is not egress.
+        for host in [
+            "api.anthropic.com",
+            "api.openai.com",
+            "openrouter.ai",
+            "generativelanguage.googleapis.com",
+        ] {
+            assert!(
+                !dests.iter().any(|d| d.host_pattern.matches(host)),
+                "{host} must NOT be in the brokered-harness egress allow-list"
+            );
+        }
     }
 
     /// A broker-targeted variant derives NO egress destination and refuses a
@@ -559,5 +852,245 @@ mod tests {
             claude_code_variant("v", Some("ftp://example.com"), None, None),
             Err(RecipeError::InvalidDescriptor(_))
         ));
+    }
+
+    /// (v1.0/phase-11) The brokered `pi` seed: the OpenAI-compatible brokered
+    /// shape — sentinel base URL, `OpenAiCompatible` flavor, the alias model
+    /// default, setup+git-only egress (no inference destination — the channel is
+    /// not egress), keyless, valid, stable id, and round-trippable.
+    #[test]
+    fn pi_broker_recipe_is_valid_and_brokered() {
+        let r = pi_broker_recipe();
+        r.validate().expect("the pi seed must validate");
+        assert_eq!(r.name, "pi");
+        assert_eq!(r.entrypoint, vec!["pi".to_string()]);
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert_eq!(
+            r.endpoint_config.api_flavor,
+            ApiFlavor::OpenAiCompatible,
+            "pi speaks the OpenAI chat-completions protocol"
+        );
+        assert_eq!(
+            r.endpoint_config.model_override.as_deref(),
+            Some("proxenos/default"),
+            "the Any alias is the out-of-box model default"
+        );
+        assert!(
+            r.credential_handles.is_empty(),
+            "brokered inference is keyless in-guest (the endpoint strips client auth)"
+        );
+        assert!(
+            !r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("127.0.0.1")),
+            "no inference egress destination — brokered inference is not egress"
+        );
+        assert!(
+            r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("registry.npmjs.org")),
+            "setup egress (npm) is kept"
+        );
+        assert_eq!(
+            r.id,
+            RecipeId(Uuid::from_u128(PI_BROKER_RECIPE_ID)),
+            "the pi seed carries its stable id"
+        );
+        // The workspace + harness mounts mirror the Claude Code shape.
+        assert!(
+            r.mount_spec
+                .iter()
+                .any(|m| m.role == MountRole::Workspace && m.read_write)
+        );
+        assert!(
+            r.mount_spec
+                .iter()
+                .any(|m| m.role == MountRole::Harness && m.read_write)
+        );
+        let bytes = encode_recipe(&r).expect("encode");
+        assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// (v1.0/phase-11) Pi reads its endpoint from `~/.pi/agent/models.json`, NOT
+    /// `OPENAI_BASE_URL` — so the `setup_command` writes that config from the
+    /// injected `$OPENAI_BASE_URL` / `$OPENAI_MODEL` via a heredoc BEFORE the npm
+    /// install. Pin the shell shape and the load-bearing tokens so a refactor
+    /// can't silently turn the config write into a literal (which would point
+    /// every launched Pi at the wrong endpoint).
+    #[test]
+    fn pi_setup_command_writes_config_from_env() {
+        let r = pi_broker_recipe();
+        let setup = r.setup_command.expect("pi has a setup command");
+        // A single `sh -c <script>` argv (not a bare npm argv).
+        assert_eq!(setup[0], "sh");
+        assert_eq!(setup[1], "-c");
+        let script = &setup[2];
+        // Writes Pi's config at the documented path.
+        assert!(
+            script.contains("$HOME/.pi/agent/models.json"),
+            "must write Pi's models.json: {script}"
+        );
+        // The base URL + model come from the injected env (heredoc expansion),
+        // never a baked literal — file and env can't diverge.
+        assert!(
+            script.contains("\"baseUrl\":\"$OPENAI_BASE_URL\""),
+            "baseUrl must expand from the injected env: {script}"
+        );
+        assert!(
+            script.contains("\"id\":\"$OPENAI_MODEL\""),
+            "the model id must expand from the injected env: {script}"
+        );
+        assert!(
+            script.contains("\"api\":\"openai-completions\""),
+            "Pi's OpenAI-compatible provider type: {script}"
+        );
+        // An unquoted heredoc is the expansion mechanism.
+        assert!(
+            script.contains("<<EOF") && script.contains("\nEOF\n"),
+            "config is written via an (unquoted) heredoc: {script}"
+        );
+        // The pinned package is installed after the config is written.
+        assert!(
+            script.contains(PI_NPM_PACKAGE) && script.contains("--ignore-scripts"),
+            "the pinned Pi package installs with --ignore-scripts: {script}"
+        );
+        let (cfg_idx, npm_idx) = (
+            script.find("models.json").unwrap(),
+            script.find("npm install").unwrap(),
+        );
+        assert!(cfg_idx < npm_idx, "config is written before the install");
+    }
+
+    /// (v1.0/phase-11) The real `pi_broker_recipe` resolves to the OpenAI env
+    /// trio with the broker sentinel translated to the in-guest pump's `/v1`
+    /// base, the keyless placeholder, and the per-sandbox inference channel
+    /// mounted (brokered). This is the end-to-end check that the SEEDED recipe —
+    /// not a fixture — produces a working brokered OpenAI launch.
+    #[test]
+    fn pi_recipe_resolves_to_brokered_openai_env() {
+        use crate::{KEYLESS_LOCAL_API_KEY, LaunchParams, resolve_launch};
+        use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
+        use proxenos_sandbox::{EnvValue, Mount};
+
+        let params = LaunchParams {
+            host_paths: vec![
+                (MountRole::Workspace, PathBuf::from("/h/proj")),
+                (MountRole::Harness, PathBuf::from("/h/harness")),
+            ],
+        };
+        let resolved = resolve_launch(&pi_broker_recipe(), &params).expect("pi resolves");
+        let env = |name: &str| {
+            resolved.spec.env.iter().find(|e| e.name == name).map(|e| {
+                let EnvValue::Literal(v) = &e.value else {
+                    panic!("recipe env is Literal")
+                };
+                v.clone()
+            })
+        };
+        assert_eq!(
+            env("OPENAI_BASE_URL").as_deref(),
+            Some(format!("http://{INFERENCE_GUEST_ADDR}/v1").as_str()),
+            "OpenAI flavor: the /v1 base, translated from the broker sentinel"
+        );
+        assert_eq!(
+            env("OPENAI_API_KEY").as_deref(),
+            Some(KEYLESS_LOCAL_API_KEY)
+        );
+        assert_eq!(env("OPENAI_MODEL").as_deref(), Some("proxenos/default"));
+        assert!(
+            !resolved.spec.env.iter().any(|e| matches!(
+                &e.value, EnvValue::Literal(v) if v.contains("proxenos://")
+            )),
+            "the sentinel string never reaches the guest env"
+        );
+        assert!(
+            resolved.spec.mounts.contains(&Mount::InferenceSocket),
+            "a broker-targeted recipe gets the per-sandbox inference channel"
+        );
+    }
+
+    /// (v1.0/phase-11) The `opencode` recipe: the same OpenAI-compatible brokered
+    /// shape as `pi` (it shares `openai_broker_recipe`) — brokered, keyless, the
+    /// alias model, no inference destination, valid, stable id, round-trippable.
+    /// Seeded at the v1.0/phase-11 close (its local tool-calling was validated live
+    /// in an AVF sandbox 2026-06-25); this pins the descriptor.
+    #[test]
+    fn opencode_broker_recipe_is_valid_and_brokered() {
+        let r = opencode_broker_recipe();
+        r.validate().expect("the opencode recipe must validate");
+        assert_eq!(r.name, "opencode");
+        assert_eq!(r.entrypoint, vec!["opencode".to_string()]);
+        assert_eq!(r.endpoint_config.base_url, crate::types::BROKER_BASE_URL);
+        assert_eq!(r.endpoint_config.api_flavor, ApiFlavor::OpenAiCompatible);
+        assert_eq!(
+            r.endpoint_config.model_override.as_deref(),
+            Some("proxenos/default")
+        );
+        assert!(
+            r.credential_handles.is_empty(),
+            "brokered inference is keyless in-guest"
+        );
+        assert!(
+            !r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("127.0.0.1")),
+            "no inference egress destination — brokered inference is not egress"
+        );
+        assert!(
+            r.network_policy
+                .allowed_destinations
+                .iter()
+                .any(|d| d.host_pattern.matches("registry.npmjs.org")),
+            "setup egress (npm) is kept — OpenCode installs a native binary from the npm registry"
+        );
+        assert_eq!(
+            r.id,
+            RecipeId(Uuid::from_u128(OPENCODE_BROKER_RECIPE_ID)),
+            "the opencode recipe carries its stable id"
+        );
+        let bytes = encode_recipe(&r).expect("encode");
+        assert_eq!(decode_recipe(&bytes).expect("decode"), r);
+    }
+
+    /// (v1.0/phase-11) OpenCode reads its endpoint from
+    /// `~/.config/opencode/opencode.json`, NOT `OPENAI_BASE_URL` — so the setup
+    /// writes that config from the injected env via a heredoc, then installs.
+    /// Crucially OpenCode's install is NOT `--ignore-scripts` (the postinstall
+    /// stages its native binary), and OpenCode's own `{env:OPENAI_API_KEY}` ref
+    /// is written verbatim (it has no `$`, so the heredoc leaves it intact).
+    #[test]
+    fn opencode_setup_command_writes_config_from_env() {
+        let r = opencode_broker_recipe();
+        let setup = r.setup_command.expect("opencode has a setup command");
+        assert_eq!(setup[0], "sh");
+        assert_eq!(setup[1], "-c");
+        let script = &setup[2];
+        assert!(
+            script.contains("$HOME/.config/opencode/opencode.json"),
+            "writes opencode.json at the documented path: {script}"
+        );
+        assert!(
+            script.contains("\"baseURL\":\"$OPENAI_BASE_URL\""),
+            "baseURL must expand from the injected env: {script}"
+        );
+        assert!(
+            script.contains("\"@ai-sdk/openai-compatible\""),
+            "OpenCode's OpenAI-compatible custom provider: {script}"
+        );
+        assert!(
+            script.contains("{env:OPENAI_API_KEY}"),
+            "OpenCode's own env-ref is written verbatim (survives the heredoc): {script}"
+        );
+        assert!(
+            script.contains(OPENCODE_NPM_PACKAGE),
+            "the pinned OpenCode package is installed: {script}"
+        );
+        assert!(
+            !script.contains("--ignore-scripts"),
+            "OpenCode's postinstall stages its native binary — must NOT ignore scripts: {script}"
+        );
     }
 }

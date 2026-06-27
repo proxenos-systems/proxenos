@@ -11,6 +11,11 @@ it has a real invalidation-correctness hazard (below) that warrants its own scop
 session, and it touches the `Requestor`-threading seam fenced by invariants 4.1 / 4.4
 (`invariants.md`).
 
+> **Related:** [`0033`](./0033-federation-routing-capability-performance.md) (the
+> v2 mesh / multi-client scale case Part A's defer is measured against),
+> [`0034`](./0034-ee-tier-and-scale-storage.md) (the scale-tier storage regime
+> that keeps this snapshot on SQLite + the in-memory generation cache).
+
 ## A. `build_snapshot` hot-path reads → generation-counter cache
 
 **Confirmed at 0.8.0:** `build_snapshot` (`crates/proxenos-endpoint/src/dispatch.rs`,

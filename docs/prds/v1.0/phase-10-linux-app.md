@@ -83,7 +83,7 @@ The inherited flagship is the integration truth (devbox, env-gated, recorded). T
   Recorded **2026-06-21** on the x86_64 Fedora-Atomic devbox against headless LM
   Studio (`qwen/qwen3.6-35b-a3b`, keyless, default `http://127.0.0.1:1234/v1`).
   The env-gated `live_recipe_launch_claude_code_broker_lmstudio`
-  (`crates/proxenos-daemon/tests/recipes_live_e2e.rs`) drove the daemon-seeded
+  (`crates/proxenos-daemon/tests/integration/recipes_live_e2e.rs`) drove the daemon-seeded
   `claude-code` recipe **UNEDITED** in a rootless youki sandbox → `npm install -g
   @anthropic-ai/claude-code` through the CONNECT egress → `claude -p` brokered to
   local LM Studio, which replied `proxenos`. Structural attribution asserted:

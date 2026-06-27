@@ -1,0 +1,3519 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Backend-neutral harness for the live daemon-tier e2e tests. Shared by
+//! both `sandbox_live_e2e.rs` (Linux libcontainer) and
+//! `sandbox_live_e2e_macos.rs` (macOS AVF) via `mod common;` + `use common::*`.
+//!
+//! Everything here drives a real `proxd` subprocess over its IPC and is
+//! identical regardless of which sandbox backend the daemon composes
+//! (`cfg`-selected: native-Linux libcontainer vs macOS AVF). The
+//! platform-specific bits — kernel/feature gating, the seccomp-probe
+//! fixture, `/proc` liveness checks — stay in each test file.
+//!
+//! `#![allow(dead_code)]`: not every consumer uses every helper (e.g. the
+//! macOS suite ports a subset), and an unused `pub` item in one test binary
+//! would otherwise trip `-D warnings`.
+#![allow(dead_code)]
+
+use anyhow::{Context, Result, anyhow};
+use prost::Message;
+use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
+use proxenos_capabilities::{
+    AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
+};
+use proxenos_ipc::Connection;
+use proxenos_proto::audit as audit_proto;
+use proxenos_proto::capabilities as cap_proto;
+use proxenos_proto::ipc as proto;
+use proxenos_proto::recipes as recipes_proto;
+use proxenos_proto::sandbox as sbx;
+use proxenos_store::Store;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{Pool, Row, Sqlite};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+use tempfile::TempDir;
+use tokio::process::{Child, Command};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+/// The env var name the credential is injected under, inside the sandbox.
+pub const SECRET_ENV: &str = "SECRET";
+
+// =============================================================================
+// Serialization
+// =============================================================================
+
+/// Bounds how many live `proxd` daemons run concurrently within one test binary.
+/// The ceiling is a semaphore, not a single mutex, because the constraint
+/// differs by platform:
+///
+/// - **Linux: 1.** The live-sandbox tests create real rootless containers, and
+///   concurrent transient-scope creation over the systemd-user dbus wedges
+///   ~1-in-6 runs; only fully-serial creation is wedge-free (`docs/future/0009`).
+///   A hard correctness lock. The memory-backend e2e binaries don't create
+///   sandboxes but share this guard and simply inherit the serial bound
+///   (harmless — they're fast).
+/// - **macOS: 4 by default** (override `PROXENOS_TEST_VM_CONCURRENCY`). AVF VMs
+///   are independent — each `proxd` has a process-local CID allocator and each VM
+///   owns its own vsock device — so the only ceiling is host RAM, and the macOS
+///   suite has no memory-stress tests. macOS is the primary dev env; raising this
+///   on a high-RAM Mac parallelizes further.
+///
+/// The shared-proxd codesign hazard is handled separately by `flock` in
+/// `ensure_proxd_signed`, NOT by this guard — so it stays correct even at
+/// `>1` permits. `tokio`'s `Semaphore` does NOT poison on panic, so a failing
+/// test still releases its permit. nextest additionally serializes the Linux
+/// sandbox binaries *across* binaries via the `serial-sandboxes` group
+/// (`.config/nextest.toml`); this semaphore is the within-binary bound and the
+/// correctness path for plain `cargo test`.
+static SERIAL: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(vm_test_concurrency()));
+
+fn vm_test_concurrency() -> usize {
+    if cfg!(target_os = "linux") {
+        1
+    } else {
+        std::env::var("PROXENOS_TEST_VM_CONCURRENCY")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(4)
+    }
+}
+
+pub async fn serial_guard() -> tokio::sync::SemaphorePermit<'static> {
+    SERIAL.acquire().await.expect("semaphore is never closed")
+}
+
+// =============================================================================
+// Live `proxd` harness
+// =============================================================================
+
+/// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
+/// daemon so a panicking test never leaks it.
+pub struct LiveDaemon {
+    child: Child,
+    pid: u32,
+    pub state_dir: TempDir,
+    pub conn: Connection,
+    next_req: u64,
+}
+
+impl LiveDaemon {
+    pub async fn spawn() -> Result<Self> {
+        // Pin the v1.0/phase-2 pool-probe loop far out (1 day). The pool
+        // e2e tests register a backend at a dead endpoint and drive its
+        // reachability by hand via a side registry; a background probe pass
+        // would race those manual writes. The immediate first tick still
+        // fires, but no backend is registered yet, so it is a no-op.
+        Self::spawn_with_probe_interval(86_400).await
+    }
+
+    /// Spawn with a custom pool-probe interval. The v1.0/7.4 broker
+    /// flagship needs the daemon's OWN probe loop to discover the live
+    /// oMLX's pools shortly after the test registers the backend (pools
+    /// are created only by the probe write surface), so it spawns with a
+    /// short interval instead of the default far-out pin.
+    pub async fn spawn_with_probe_interval(probe_interval_secs: u64) -> Result<Self> {
+        let state_dir = TempDir::new().context("create tempdir")?;
+        let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+        // macOS AVF `create()` needs the `com.apple.security.virtualization`
+        // entitlement; ad-hoc sign the proxd binary before spawn (idempotent).
+        // No-op on Linux.
+        #[cfg(target_os = "macos")]
+        ensure_proxd_signed(Path::new(daemon_bin))?;
+        let child = Command::new(daemon_bin)
+            .arg("--state-dir")
+            .arg(state_dir.path())
+            .arg("--log-level")
+            // Overridable for live-suite debugging: at `info` the AVF
+            // console drainer surfaces the guest's boot + entrypoint
+            // stderr ("guest console: ..."), which is the only window
+            // into an in-VM failure.
+            .arg(
+                std::env::var("PROXENOS_TEST_PROXD_LOG")
+                    .as_deref()
+                    .unwrap_or("warn"),
+            )
+            .arg("--backend")
+            .arg("memory")
+            .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
+            .env(
+                "PROXENOS_POOL_PROBE_INTERVAL",
+                probe_interval_secs.to_string(),
+            )
+            // Isolate the daemon's socket so concurrent test daemons (and any
+            // live dev daemon) never share one per-uid path and steal it from
+            // each other (AddrInUse -> unlink -> rebind -> deleted on exit;
+            // observed v1.0/8.4, docs/future/0020). `default_socket_path`
+            // resolves `${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/proxenos-${uid}.sock`
+            // — XDG_RUNTIME_DIR takes PRECEDENCE over TMPDIR, so BOTH must point
+            // at the per-test state dir or the isolation is silently bypassed on
+            // any host where XDG_RUNTIME_DIR is set (this devbox + the GitHub
+            // ubuntu-latest runner — the original incomplete fix isolated only
+            // TMPDIR and flaked hard under nextest's concurrent daemon spawns).
+            // DBUS_SESSION_BUS_ADDRESS is left untouched, so the rootless
+            // systemd-user bus stays reachable for container creates. The
+            // discovery file keeps client wiring transparent.
+            .env("TMPDIR", state_dir.path())
+            .env("XDG_RUNTIME_DIR", state_dir.path())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .context("spawn proxd")?;
+        let pid = child.id().context("daemon child has no pid")?;
+        let discovery = state_dir.path().join("socket-path");
+        let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
+        let conn = Connection::connect(&socket_path)
+            .await
+            .with_context(|| format!("connect to {}", socket_path.display()))?;
+        Ok(Self {
+            child,
+            pid,
+            state_dir,
+            conn,
+            next_req: 1,
+        })
+    }
+
+    pub fn req_id(&mut self) -> u64 {
+        let id = self.next_req;
+        self.next_req += 1;
+        id
+    }
+
+    /// Graceful shutdown: SIGTERM proxd, await exit, then re-open the store +
+    /// audit log read-only for assertions. Takes `&mut self` so the harness
+    /// (and its `state_dir` `TempDir`) stays alive while the caller asserts.
+    pub async fn shutdown_and_open_audit(&mut self) -> Result<(Store, SqliteAuditLog)> {
+        let status = std::process::Command::new("kill")
+            .args(["-TERM", &self.pid.to_string()])
+            .status()
+            .context("kill -TERM proxd")?;
+        anyhow::ensure!(status.success(), "kill -TERM failed");
+        let exit = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .context("proxd did not exit within 10s")?
+            .context("await proxd exit")?;
+        anyhow::ensure!(exit.success(), "proxd exited non-zero: {exit:?}");
+        let store = Store::open(self.state_dir.path())
+            .await
+            .context("re-open store")?;
+        let audit = SqliteAuditLog::open(store.pool().clone())
+            .await
+            .context("open audit log post-shutdown")?;
+        Ok((store, audit))
+    }
+
+    /// Hard restart: SIGKILL the current `proxd`, then spawn a fresh `proxd` on
+    /// the SAME state dir and reconnect. The fresh daemon runs
+    /// `reconcile_at_startup` BEFORE binding its IPC listener, so by the time
+    /// the reconnect succeeds any survivors have already been reconciled.
+    pub async fn restart(&mut self) -> Result<()> {
+        let status = std::process::Command::new("kill")
+            .args(["-KILL", &self.pid.to_string()])
+            .status()
+            .context("kill -KILL proxd")?;
+        anyhow::ensure!(status.success(), "kill -KILL failed");
+        let _ = self.child.wait().await; // reap the killed child
+
+        let discovery = self.state_dir.path().join("socket-path");
+        let _ = std::fs::remove_file(&discovery);
+
+        let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+        let child = Command::new(daemon_bin)
+            .arg("--state-dir")
+            .arg(self.state_dir.path())
+            .arg("--log-level")
+            .arg("warn")
+            .arg("--backend")
+            .arg("memory")
+            .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
+            // Pin the v1.0/phase-2 pool-probe loop far out (1 day). The pool
+            // e2e tests register a backend at a dead endpoint and drive its
+            // reachability by hand via a side registry; a background probe pass
+            // would race those manual writes. The immediate first tick still
+            // fires, but no backend is registered yet, so it is a no-op.
+            .env("PROXENOS_POOL_PROBE_INTERVAL", "86400")
+            // Socket isolation (TMPDIR + the higher-precedence XDG_RUNTIME_DIR)
+            // — see spawn_with_probe_interval.
+            .env("TMPDIR", self.state_dir.path())
+            .env("XDG_RUNTIME_DIR", self.state_dir.path())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .context("respawn proxd")?;
+        let pid = child.id().context("respawned proxd has no pid")?;
+        let socket_path = wait_for_discovery_file(&discovery, Duration::from_secs(30)).await?;
+        let conn = Connection::connect(&socket_path)
+            .await
+            .with_context(|| format!("reconnect to {}", socket_path.display()))?;
+        self.child = child;
+        self.pid = pid;
+        self.conn = conn;
+        self.next_req = 1;
+        Ok(())
+    }
+}
+
+impl Drop for LiveDaemon {
+    fn drop(&mut self) {
+        // Best-effort SIGKILL so a panicking test never leaks the daemon.
+        let _ = self.child.start_kill();
+    }
+}
+
+/// Locate the `proxenos-test-client` binary as a sibling of the `proxd` test
+/// binary in `target/<profile>/`. `cargo test --workspace` (the project gate)
+/// builds every workspace bin before any test runs, so it is present there;
+/// under a narrow `cargo test -p proxenos-daemon` it may be absent, in which
+/// case the CLI e2e self-skips (the AVF/youki-skip idiom). `Cargo` only sets
+/// `CARGO_BIN_EXE_*` for the package's own bins, so the test-client path can't
+/// be an `env!` — it is derived from `proxd`'s.
+pub fn locate_test_client_bin() -> Option<PathBuf> {
+    let proxd = PathBuf::from(env!("CARGO_BIN_EXE_proxd"));
+    let bin = proxd.parent()?.join("proxenos-test-client");
+    bin.exists().then_some(bin)
+}
+
+/// macOS: ad-hoc sign `proxd` with the virtualization entitlement so AVF
+/// `create()` can validate/start a VM. Idempotent (`--force`); the entitlements
+/// plist is located relative to the workspace root.
+///
+/// The sign is serialized ACROSS PROCESSES by an exclusive `flock`. Every
+/// daemon-spawning test binary ad-hoc-signs the SAME `target/debug/proxd`, and
+/// under cargo-nextest those binaries run in parallel; concurrent
+/// `codesign --force` invocations clobber each other's temp file (the symptom is
+/// `replacing existing signature` -> `No such file or directory`). The lock is
+/// held only for the ~tens-of-ms sign, so the tests themselves stay parallel.
+/// (Plain `cargo test` runs binaries one-at-a-time, so the lock is simply
+/// uncontended there.) flock releases when `lock` drops.
+#[cfg(target_os = "macos")]
+fn ensure_proxd_signed(proxd: &Path) -> Result<()> {
+    let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    while !root.join("Cargo.lock").exists() {
+        if !root.pop() {
+            return Err(anyhow!("workspace root not found"));
+        }
+    }
+    let entitlements = root.join("crates/proxenos-daemon/proxd.entitlements");
+
+    let lock_path = proxd.with_extension("codesign.lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("open codesign lock {}", lock_path.display()))?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)
+        .context("acquire codesign lock")?;
+
+    let status = std::process::Command::new("codesign")
+        .args([
+            "--sign",
+            "-",
+            "--force",
+            "--options",
+            "runtime",
+            "--entitlements",
+        ])
+        .arg(&entitlements)
+        .arg(proxd)
+        .status()
+        .context("run codesign on proxd")?;
+    anyhow::ensure!(status.success(), "codesign proxd failed");
+    Ok(())
+}
+
+// =============================================================================
+// IPC helpers
+// =============================================================================
+
+pub async fn wait_for_discovery_file(path: &Path, timeout: Duration) -> Result<PathBuf> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if path.exists() {
+            let raw = std::fs::read_to_string(path)?;
+            return Ok(PathBuf::from(raw.trim()));
+        }
+        if Instant::now() >= deadline {
+            return Err(anyhow!("discovery file did not appear in {timeout:?}"));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+pub async fn round_trip(
+    conn: &mut Connection,
+    request_id: u64,
+    body: proto::client_frame::Body,
+) -> Result<proto::server_frame::Body> {
+    conn.send(&proto::ClientFrame {
+        request_id,
+        body: Some(body),
+    })
+    .await?;
+    let frame: proto::ServerFrame = conn
+        .recv()
+        .await?
+        .ok_or_else(|| anyhow!("daemon closed connection"))?;
+    anyhow::ensure!(
+        frame.request_id == request_id,
+        "request_id mismatch: expected {request_id}, got {}",
+        frame.request_id
+    );
+    frame.body.ok_or_else(|| anyhow!("empty response body"))
+}
+
+pub fn expect_ok<T>(
+    body: proto::server_frame::Body,
+    f: impl FnOnce(proto::server_frame::Body) -> Option<T>,
+) -> Result<T> {
+    if let proto::server_frame::Body::Error(e) = &body {
+        return Err(anyhow!("expected ok, got error {}: {}", e.code, e.message));
+    }
+    let dbg = format!("{body:?}");
+    f(body).ok_or_else(|| anyhow!("unexpected response body: {dbg}"))
+}
+
+pub async fn open_session(d: &mut LiveDaemon) -> Result<proto::OpenSessionResponse> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::OpenSession(proto::OpenSessionRequest {
+            client_name: "sandbox-live-e2e".into(),
+            client_version: env!("CARGO_PKG_VERSION").into(),
+            client_host: "test".into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::OpenSession(r) => Some(r),
+        _ => None,
+    })
+}
+
+pub async fn list_capabilities(
+    d: &mut LiveDaemon,
+    scope: &str,
+) -> Result<proto::ListCapabilitiesResponse> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::ListCapabilities(proto::ListCapabilitiesRequest {
+            scope: scope.into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::ListCapabilities(r) => Some(r),
+        _ => None,
+    })
+}
+
+pub fn find_cap(resp: &proto::ListCapabilitiesResponse, grant_kind: &str) -> Result<String> {
+    resp.capabilities
+        .iter()
+        .find(|c| c.grant_kind == grant_kind)
+        .map(|c| c.id.clone())
+        .ok_or_else(|| anyhow!("session caps missing {grant_kind}: {resp:?}"))
+}
+
+pub async fn issue_capability(
+    d: &mut LiveDaemon,
+    grant_payload: &[u8],
+    label: &str,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::IssueCapability(proto::IssueCapabilityRequest {
+            grant_payload: grant_payload.to_vec(),
+            binding: "session".into(),
+            expires_at: String::new(),
+            label: label.into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::IssueCapability(r) => Some(r.capability_id),
+        _ => None,
+    })
+}
+
+pub async fn enroll_credential(
+    d: &mut LiveDaemon,
+    secret: &[u8],
+    manage_capability_id: &str,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::EnrollCredential(proto::EnrollCredentialRequest {
+            provider: "test".into(),
+            kind: "api_key".into(),
+            label: "live-e2e secret".into(),
+            scopes: vec![],
+            secret: secret.to_vec(),
+            expires_at: String::new(),
+            manage_capability_id: manage_capability_id.into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::EnrollCredential(r) => Some(r.credential_id),
+        _ => None,
+    })
+}
+
+pub async fn issue_handle(
+    d: &mut LiveDaemon,
+    credential_id: &str,
+    allowed_operations: Vec<String>,
+    use_capability_id: &str,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::IssueHandle(proto::IssueHandleRequest {
+            credential_id: credential_id.into(),
+            granted_to_task: String::new(),
+            allowed_operations,
+            ttl_seconds: 300,
+            use_count_limit: 0,
+            use_capability_id: use_capability_id.into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::IssueHandle(r) => Some(r.handle_id),
+        _ => None,
+    })
+}
+
+// =============================================================================
+// Network-policy egress test helpers (v1.0/3.7)
+// =============================================================================
+
+/// A single-destination HTTPS [`NetworkPolicy`] for `host:port`, returned
+/// both as the Rust type (for the capability grant the gate checks and the
+/// egress proxy re-checks) and as its proto form (for the sandbox spec's
+/// `policy` field). One source of truth so the issued capability and the
+/// spec policy can never drift.
+pub fn https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
+    let policy = NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                vec![port],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let proto = proxenos_capabilities::network_policy_to_proto(&policy);
+    (policy, proto)
+}
+
+/// Issue a session-bound `NetworkPolicy` capability granting `policy`,
+/// returning its id for `sandbox_create`'s `network_policy_capability_id`.
+pub async fn issue_network_policy(
+    d: &mut LiveDaemon,
+    policy: NetworkPolicy,
+    label: &str,
+) -> Result<String> {
+    issue_capability(
+        d,
+        &encode_grant(&CapabilityGrant::NetworkPolicy(policy)),
+        label,
+    )
+    .await
+}
+
+/// A localhost TCP echo server bound on an ephemeral port. Each accepted
+/// connection echoes bytes until the peer half-closes. The daemon's egress
+/// proxy `connect`s here host-side (the sandbox's empty netns / NIC-less
+/// guest cannot reach it directly), so it is a reachable, deterministic
+/// in-policy destination on both backends. Used by the allow-path E2E.
+pub async fn spawn_echo_server() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let (mut r, mut w) = stream.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
+// =============================================================================
+// Real-internet egress test helpers (v1.0/3.8 — the deferred manual gate)
+//
+// These drive a REAL `git clone` over verified HTTPS through the egress proxy
+// (no `-k`), so they need outbound internet AND a host that can reach
+// github.com. They are opt-in behind `PROXENOS_LIVE_INTERNET_TESTS` so CI,
+// offline devboxes, and the default `cargo test` stay green; the live egress
+// allow/deny paths themselves are already covered deterministically by the
+// echo-server tests, so this pair adds the real-TLS / real-DNS proof on top.
+// =============================================================================
+
+/// A tiny, stable, no-auth public repo (a single `README`); shallow-cloned by
+/// the allow-path real-internet E2E. Swap to the project's own repo once it is
+/// public.
+pub const HELLO_WORLD_REPO: &str = "https://github.com/octocat/Hello-World.git";
+
+/// A real, resolvable host that is NOT in the allow policy; the deny-path E2E
+/// attempts to clone it and asserts the proxy 403s the CONNECT (so no real
+/// gitlab traffic ever leaves the host).
+pub const GITLAB_OUT_OF_POLICY_REPO: &str = "https://gitlab.com/gitlab-org/gitlab-test.git";
+
+/// `Some(reason)` unless `PROXENOS_LIVE_INTERNET_TESTS` is set non-empty.
+/// Layered on top of each suite's per-OS kernel/arch skip so the real-internet
+/// tests only run when explicitly opted in.
+pub fn real_internet_skip_reason() -> Option<&'static str> {
+    match std::env::var_os("PROXENOS_LIVE_INTERNET_TESTS") {
+        Some(v) if !v.is_empty() => None,
+        _ => Some("PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)"),
+    }
+}
+
+/// `Some(reason)` unless `PROXENOS_LIVE_PTY_TESTS` is set non-empty — the opt-in
+/// gate for the live interactive-PTY attach drive ([`drive_live_pty_attach`]),
+/// mirroring [`real_internet_skip_reason`].
+///
+/// Unlike the other live drives, this one self-skips on a host where the sandbox
+/// *creates* fine but the in-container PTY substrate cannot stand up. The
+/// hosted `ubuntu-latest` rootless runner is exactly that host: the create
+/// succeeds (the unprivileged-userns container boots), but the in-guest PTY
+/// allocation fails on that kernel's rootless devpts/landlock substrate — the
+/// agent dies during PTY setup ("peer closed"). It is NOT reproducible on the
+/// kernel-7.0 / landlock-ABI-5 devbox, where the same drive PASSES even with no
+/// controlling terminal in the process tree, so it cannot be debugged or fixed
+/// blind. Left opt-in, hosted CI skips cleanly and the devbox (which exports the
+/// var) exercises the full attach. See `docs/future/0021` for the gap and the
+/// rootless-operationalization follow-up it belongs to.
+pub fn live_pty_skip_reason() -> Option<&'static str> {
+    match std::env::var_os("PROXENOS_LIVE_PTY_TESTS") {
+        Some(v) if !v.is_empty() => None,
+        _ => Some(
+            "PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; \
+             hosted rootless CI cannot stand up the in-container PTY \
+             substrate — see docs/future/0021)",
+        ),
+    }
+}
+
+/// An HTTPS [`NetworkPolicy`] allowing `github.com` — both the apex (what git's
+/// smart-HTTP refs/upload-pack hits for `https://github.com/...`) AND
+/// `*.github.com` (codeload and friends). `DnsHostPattern::parse("*.github.com")`
+/// is a `SubdomainGlob`, which does NOT match the bare apex, so the `Exact`
+/// entry is load-bearing for an apex clone. Returned as the Rust type (the
+/// capability grant the gate checks + the proxy's per-connection re-check) and
+/// proto (the spec's `policy` field) from one source of truth, like
+/// [`https_policy`].
+pub fn github_clone_policy() -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
+    let dest = |host: &str| {
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).unwrap(),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .unwrap()
+    };
+    let policy = NetworkPolicy::new(
+        vec![dest("github.com"), dest("*.github.com")],
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let proto = proxenos_capabilities::network_policy_to_proto(&policy);
+    (policy, proto)
+}
+
+/// A `git clone --depth 1 <url> <dest>` exec routed through the in-guest egress
+/// relay. Unlike the per-suite `curl_via_proxy` helper this sets BOTH
+/// `https_proxy` (git/libcurl's canonical lowercase form) and `HTTPS_PROXY`,
+/// and uses NO `-k` — the clone performs real TLS verification against the
+/// guest's CA bundle, so a non-zero exit on the allow path means the cert path
+/// is broken. 60s wall for a network clone.
+pub fn git_clone_cmd(url: &str, dest: &str) -> sbx::ExecCommandProto {
+    let proxy_env = |name: &str| sbx::EnvEntryProto {
+        name: name.into(),
+        value: Some(sbx::EnvValueProto {
+            value: Some(sbx::env_value_proto::Value::Literal(
+                "http://127.0.0.2:3128".into(),
+            )),
+        }),
+    };
+    sbx::ExecCommandProto {
+        argv: vec![
+            "/usr/bin/git".into(),
+            "clone".into(),
+            "--depth".into(),
+            "1".into(),
+            url.into(),
+            dest.into(),
+        ],
+        env: vec![proxy_env("https_proxy"), proxy_env("HTTPS_PROXY")],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: 60_000,
+    }
+}
+
+/// A `/bin/sh -c <script>` exec (10s wall, capture stderr) — used by the
+/// real-internet allow test to assert the cloned tree really materialized
+/// (`test -f <repo>/README`), not just that `git` exited 0.
+pub fn sh_check(script: &str) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: false,
+        capture_stderr: true,
+        wall_time_ms: 10_000,
+    }
+}
+
+pub async fn sandbox_create(
+    d: &mut LiveDaemon,
+    spec_payload: &[u8],
+    lifecycle_capability_id: &str,
+    network_policy_capability_id: &str,
+) -> Result<proto::SandboxCreateResponse> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SandboxCreate(proto::SandboxCreateRequest {
+            spec_payload: spec_payload.to_vec(),
+            owning_task: String::new(),
+            lifecycle_capability_id: lifecycle_capability_id.into(),
+            network_policy_capability_id: network_policy_capability_id.into(),
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::SandboxCreate(r) => Ok(r),
+        proto::server_frame::Body::Error(e) => {
+            Err(anyhow!("SandboxCreate error {}: {}", e.code, e.message))
+        }
+        other => Err(anyhow!("unexpected SandboxCreate response: {other:?}")),
+    }
+}
+
+/// Run a command in the sandbox. Returns the decoded report, or an error
+/// (e.g. `not_found` while the control-channel handshake is still pending).
+pub async fn sandbox_exec(
+    d: &mut LiveDaemon,
+    sandbox_id: &str,
+    command: &sbx::ExecCommandProto,
+    exec_capability_id: &str,
+) -> Result<sbx::ExecutionReportProto> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SandboxExec(proto::SandboxExecRequest {
+            sandbox_id: sandbox_id.into(),
+            command_payload: command.encode_to_vec(),
+            exec_capability_id: exec_capability_id.into(),
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::SandboxExec(r) => {
+            sbx::ExecutionReportProto::decode(&r.report_payload[..])
+                .context("decode ExecutionReportProto")
+        }
+        proto::server_frame::Body::Error(e) => {
+            Err(anyhow!("SandboxExec error {}: {}", e.code, e.message))
+        }
+        other => Err(anyhow!("unexpected SandboxExec response: {other:?}")),
+    }
+}
+
+/// Exec with a bounded retry: the entrypoint must complete its control-channel
+/// handshake before exec works (it returns `not_found` until then).
+pub async fn sandbox_exec_when_ready(
+    d: &mut LiveDaemon,
+    sandbox_id: &str,
+    command: &sbx::ExecCommandProto,
+    exec_capability_id: &str,
+) -> Result<sbx::ExecutionReportProto> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        match sandbox_exec(d, sandbox_id, command, exec_capability_id).await {
+            Ok(report) => return Ok(report),
+            Err(e) if e.to_string().contains("not_found") && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+pub async fn sandbox_get(d: &mut LiveDaemon, sandbox_id: &str) -> Result<proto::SandboxSummary> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SandboxGet(proto::SandboxGetRequest {
+            sandbox_id: sandbox_id.into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::SandboxGet(r) => r.sandbox,
+        _ => None,
+    })
+}
+
+pub async fn sandbox_destroy(
+    d: &mut LiveDaemon,
+    sandbox_id: &str,
+    lifecycle_capability_id: &str,
+) -> Result<()> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SandboxDestroy(proto::SandboxDestroyRequest {
+            sandbox_id: sandbox_id.into(),
+            reason: "live-e2e cleanup".into(),
+            lifecycle_capability_id: lifecycle_capability_id.into(),
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::SandboxDestroy(_) => Some(()),
+        _ => None,
+    })
+}
+
+// =============================================================================
+// Spec builders (kind_requested = Native is platform-dispatched to the
+// backend the daemon composes — libcontainer on Linux, AVF on macOS).
+// =============================================================================
+
+pub fn minimal_limits() -> sbx::ResourceLimitsProto {
+    sbx::ResourceLimitsProto {
+        memory_bytes: 256 * 1024 * 1024,
+        cpu_millicores: 1000,
+        pids_max: 64,
+        wall_time_ms: 60_000,
+        wasm_fuel: 0,
+        wasm_epoch_deadline_ms: 0,
+    }
+}
+
+pub fn bind_mount(host: &Path, guest: &str, readonly: bool) -> sbx::MountProto {
+    sbx::MountProto {
+        mount: Some(sbx::mount_proto::Mount::Bind(sbx::BindMountProto {
+            host: host.to_string_lossy().into_owned(),
+            guest: guest.into(),
+            readonly,
+        })),
+    }
+}
+
+pub fn daemon_socket_mount() -> sbx::MountProto {
+    sbx::MountProto {
+        mount: Some(sbx::mount_proto::Mount::DaemonSocket(
+            sbx::DaemonSocketMountProto {},
+        )),
+    }
+}
+
+pub fn tmpfs_mount(guest: &str, size_bytes: u64) -> sbx::MountProto {
+    sbx::MountProto {
+        mount: Some(sbx::mount_proto::Mount::Tmpfs(sbx::TmpfsMountProto {
+            guest: guest.into(),
+            size_bytes,
+        })),
+    }
+}
+
+/// A long-lived native sandbox spec: a read-only workspace bind mount, the
+/// daemon-socket mount (so the entrypoint can park and serve exec), and a
+/// credential env var resolved post-handshake.
+pub fn live_spec_with_credential(workspace: &Path, handle_id: &str) -> Vec<u8> {
+    sbx::SandboxSpecProto {
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        limits: Some(minimal_limits()),
+        mounts: vec![
+            daemon_socket_mount(),
+            bind_mount(workspace, "/workspace", true),
+        ],
+        env: vec![sbx::EnvEntryProto {
+            name: SECRET_ENV.into(),
+            value: Some(sbx::EnvValueProto {
+                value: Some(sbx::env_value_proto::Value::Credential(
+                    sbx::EnvCredentialProto {
+                        handle_id: handle_id.into(),
+                        operation: Some(cap_proto::CredentialOperationProto {
+                            op: Some(cap_proto::credential_operation_proto::Op::EnvInject(
+                                SECRET_ENV.into(),
+                            )),
+                        }),
+                    },
+                )),
+            }),
+        }],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: "live-e2e happy path".into(),
+        name_hint: "live-happy".into(),
+        policy: None,
+    }
+    .encode_to_vec()
+}
+
+/// SHA-256 of `bytes`, lowercase hex (matches `sha256sum`'s digest).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+/// OpenSession (owner) and return the session's `SandboxLifecycle` cap id.
+pub async fn open_owner_lifecycle(d: &mut LiveDaemon) -> Result<String> {
+    let open = open_session(d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(d, "session").await?;
+    find_cap(&caps, "sandbox_lifecycle")
+}
+
+/// Create a live native sandbox with the given mounts/env/limits and a
+/// `name_hint`, then mint a matching `SandboxExec` cap. Returns `None` if
+/// `SandboxCreate` self-skips (no embedded image / backend unavailable).
+pub async fn create_live(
+    d: &mut LiveDaemon,
+    lifecycle_cap: &str,
+    mounts: Vec<sbx::MountProto>,
+    env: Vec<sbx::EnvEntryProto>,
+    limits: sbx::ResourceLimitsProto,
+    name_hint: &str,
+) -> Result<Option<(String, String)>> {
+    let spec = sbx::SandboxSpecProto {
+        kind_requested: sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32,
+        limits: Some(limits),
+        mounts,
+        env,
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: format!("live-e2e {name_hint}"),
+        name_hint: name_hint.into(),
+        policy: None,
+    }
+    .encode_to_vec();
+    let created = match sandbox_create(d, &spec, lifecycle_cap, "").await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("skipping (SandboxCreate failed -- no image / backend unavailable): {e}");
+            return Ok(None);
+        }
+    };
+    let summary = sandbox_get(d, &created.sandbox_id).await?;
+    let exec_grant = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    };
+    let exec_cap = issue_capability(d, &encode_grant(&exec_grant), "live-exec").await?;
+    Ok(Some((created.sandbox_id, exec_cap)))
+}
+
+// =============================================================================
+// Side-channel DB helpers (for multi-user isolation)
+// =============================================================================
+
+/// Read the `network_connections` rows the daemon-side egress proxy wrote
+/// for `sandbox_id` (v1.0/3.8), as `(decision, reason, bytes_uploaded,
+/// closed)` tuples. Used by the live egress E2E to assert the queryable
+/// mirror reflects the real sandbox's egress; feed it `store.pool()` from
+/// `shutdown_and_open_audit` (or an `open_side_pool`).
+pub async fn network_connection_rows(
+    pool: &Pool<Sqlite>,
+    sandbox_id: &str,
+) -> Result<Vec<(String, Option<String>, i64, bool)>> {
+    let rows = sqlx::query(
+        "SELECT decision, reason, bytes_uploaded, ended_at \
+         FROM network_connections WHERE sandbox_id = ?",
+    )
+    .bind(sandbox_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<String, _>("decision"),
+                r.get::<Option<String>, _>("reason"),
+                r.get::<i64, _>("bytes_uploaded"),
+                r.get::<Option<String>, _>("ended_at").is_some(),
+            )
+        })
+        .collect())
+}
+
+/// Open a second sqlx pool on the daemon's live DB (WAL allows a concurrent
+/// reader/writer).
+pub async fn open_side_pool(state_dir: &Path) -> Result<Pool<Sqlite>> {
+    let opts = SqliteConnectOptions::new()
+        .filename(state_dir.join("state.db"))
+        .create_if_missing(false)
+        .foreign_keys(true);
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(opts)
+        .await
+        .context("open side-channel sqlx pool")
+}
+
+/// Seed an independent user B (+ auth_method + session) so a sandbox row can be
+/// reassigned to them (FKs must resolve). Returns user B's id.
+pub async fn seed_user_b(pool: &Pool<Sqlite>) -> Result<String> {
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+    let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+    let user_b = Uuid::new_v4().to_string();
+    let auth_b = Uuid::new_v4().to_string();
+    let session_b = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+         VALUES (?, ?, ?, 'active', ?, ?)",
+    )
+    .bind(&user_b)
+    .bind("user-b-live-iso")
+    .bind("User B (live iso)")
+    .bind(&now)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+         VALUES (?, ?, 'local_os', ?, ?)",
+    )
+    .bind(&auth_b)
+    .bind(&user_b)
+    .bind(r#"{"uid_or_sid":"99999998"}"#)
+    .bind(&now)
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+            client_host, sandbox_id, opened_at, expires_at, closed_at, close_reason) \
+         VALUES (?, ?, ?, 'b-live', '0', 'test', NULL, ?, ?, NULL, NULL)",
+    )
+    .bind(&session_b)
+    .bind(&user_b)
+    .bind(&auth_b)
+    .bind(&now)
+    .bind("2999-01-01T00:00:00Z")
+    .execute(pool)
+    .await?;
+    Ok(user_b)
+}
+
+/// Reassign a sandbox row's `owner_user` via the side-channel pool.
+pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &str) -> Result<()> {
+    sqlx::query("UPDATE sandboxes SET owner_user = ? WHERE id = ?")
+        .bind(owner_user)
+        .bind(sandbox_id)
+        .execute(pool)
+        .await
+        .context("reassign owner_user")?;
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-4 (4.7): live recipe-launch drivers
+// =============================================================================
+//
+// The full launch path — register → tag-84 launch (pre-issuance + create +
+// setup exec) → in-guest asserts via the RETURNED capabilities → tag-60 →
+// destroy → audit — is backend-neutral, so the whole drive lives here and the
+// per-OS suites (`recipes_live_e2e.rs` / `recipes_live_e2e_macos.rs`) are thin
+// wrappers contributing only their platform gate and expected backend kind.
+
+/// The seeded Claude Code descriptor reshaped into a NO-INTERNET
+/// launch-validation variant: renamed, with `setup_command` swapped to
+/// `node --version` — which doubles as the in-VM proof of the 4.4 Node guest
+/// payload. Everything else (mounts, policy, endpoint env, the npm-prefix
+/// `extra_env`) stays the seeded shape, so the resolution under test is the
+/// shipping one.
+pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
+    // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
+    // mount): a no-internet node-version launch never does inference, and the
+    // placeholder loopback endpoint is never contacted — it just mirrors the
+    // shipping recipe's mounts/env/policy shape.
+    let mut r =
+        proxenos_recipes::claude_code_variant(name, Some("http://127.0.0.1:8000"), None, None)
+            .expect("the no-internet launch recipe must build");
+    r.setup_command = Some(vec!["node".into(), "--version".into()]);
+    proxenos_recipes::codec::recipe_to_proto(&r)
+}
+
+/// Register a recipe through tag 80, returning the server-assigned id.
+pub async fn recipe_register(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe: recipes_proto::HarnessRecipeProto,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::RegisterRecipe(proto::RegisterRecipeRequest {
+            capability_id: cap.into(),
+            recipe: Some(recipe),
+        }),
+    )
+    .await?;
+    let resp = expect_ok(body, |b| match b {
+        proto::server_frame::Body::RegisterRecipe(r) => Some(r),
+        _ => None,
+    })?;
+    Ok(resp.recipe_id)
+}
+
+/// Launch through tag 84 with one host dir per mount role. Returns `Ok(None)`
+/// when the launch errors: the live backends' prerequisites (signed proxd +
+/// entitlement / non-empty embedded image on macOS; youki-able kernel + base
+/// image on Linux) surface as the create failing inside the launch, and the
+/// caller self-skips — the `sandbox_create` skip contract, launch-shaped.
+pub async fn recipe_launch_or_skip(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+    project: &Path,
+    work: &Path,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.into(),
+            recipe_id: recipe_id.into(),
+            mounts: vec![
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                    host_path: project.display().to_string(),
+                },
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
+                    host_path: work.display().to_string(),
+                },
+            ],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
+        // ONLY backend-trouble codes self-skip: missing live prerequisites
+        // (unsigned proxd / no virtualization entitlement / empty embedded
+        // image / no youki-able kernel) surface from the create as
+        // `internal` or `unavailable`. Anything else (`not_found`,
+        // `bad_request`, `permission_denied`) is a launch-path LOGIC error
+        // and must fail the test loudly — an earlier broader skip masked a
+        // real exec-before-handshake bug.
+        proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
+            eprintln!(
+                "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
+                 missing): {} {}",
+                e.code, e.message
+            );
+            Ok(None)
+        }
+        proto::server_frame::Body::Error(e) => Err(anyhow!(
+            "LaunchRecipe failed with a non-prerequisite error: {} {}",
+            e.code,
+            e.message
+        )),
+        other => Err(anyhow!("unexpected LaunchRecipe response: {other:?}")),
+    }
+}
+
+/// A `/bin/sh -c <script>` exec capturing BOTH streams (the recipe drives
+/// assert on stdout bytes), with a caller-chosen wall clock.
+pub fn recipe_sh(script: &str, wall_time_ms: u64) -> sbx::ExecCommandProto {
+    sbx::ExecCommandProto {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms,
+    }
+}
+
+/// The launch-provisions-sandbox drive (the 4.7 PRD integration test), shared
+/// verbatim by the Linux and macOS live suites: a registered no-internet
+/// variant of the seeded recipe launches into a REAL sandbox; the setup report
+/// proves Node in-guest; the returned exec capability proves the resolved
+/// mounts + injected env; tag-60 resolves the policy; the returned lifecycle
+/// capability destroys; the audit trail links recipe → sandbox → capabilities.
+pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> Result<()> {
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+    let marker = b"proxenos recipe project marker\n";
+    std::fs::write(project.path().join("marker.txt"), marker).context("write marker.txt")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    let recipe_proto = no_internet_launch_recipe_proto("claude-code-live");
+    let expected_policy = recipe_proto.network_policy.clone();
+    let recipe_id = recipe_register(&mut d, &cap, recipe_proto).await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+
+    // ---- response shape: the sandbox + the three pre-issued capabilities ----
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    anyhow::ensure!(!launched.sandbox_id.is_empty(), "sandbox_id empty");
+    let cap_ids = [
+        ("lifecycle", &launched.lifecycle_capability_id),
+        ("network-policy", &launched.network_policy_capability_id),
+        ("exec", &launched.exec_capability_id),
+    ];
+    for (label, id) in &cap_ids {
+        anyhow::ensure!(!id.is_empty(), "{label} capability id empty");
+    }
+    anyhow::ensure!(
+        cap_ids
+            .iter()
+            .map(|(_, id)| id)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == 3,
+        "the three issued capability ids must be distinct: {cap_ids:?}"
+    );
+    anyhow::ensure!(
+        launched.entrypoint == vec!["claude".to_string()],
+        "entrypoint: {:?}",
+        launched.entrypoint
+    );
+
+    // ---- the setup report IS the in-VM Node proof (4.4's guest payload) ----
+    anyhow::ensure!(
+        !launched.setup_report_payload.is_empty(),
+        "setup_report_payload empty though the recipe declares a setup_command"
+    );
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `node --version` failed (exit {}): {setup_stderr}",
+        setup.exit_code
+    );
+    let node_version = String::from_utf8_lossy(&setup.stdout).trim().to_string();
+    anyhow::ensure!(
+        node_version.starts_with('v'),
+        "unexpected `node --version` output: {node_version}"
+    );
+    eprintln!("{test_name}: in-guest node {node_version}");
+
+    // ---- in-guest: resolved mounts + injected env, via the RETURNED exec cap ----
+    // Assert against the SAME recipe the test launches: the DIRECT (non-broker)
+    // variant from `no_internet_launch_recipe_proto`, whose literal endpoint is
+    // injected verbatim — there is no `proxenos://broker` sentinel to translate.
+    // (Reading expectations from the broker seed was a latent bug after the
+    // 0.10.5 claude-code-local drop: it expected the rewritten in-guest pump
+    // address, never the direct endpoint the launch actually injects. Keep this
+    // base_url in sync with `no_internet_launch_recipe_proto`.)
+    let expected_recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-live",
+        Some("http://127.0.0.1:8000"),
+        None,
+        None,
+    )
+    .expect("the no-internet launch recipe must build");
+    let npm_prefix = expected_recipe
+        .extra_env
+        .iter()
+        .find(|e| e.name == "npm_config_prefix")
+        .map(|e| e.value.clone())
+        .expect("the launch recipe declares npm_config_prefix");
+    let script = format!(
+        "cat /workspace/marker.txt && \
+         echo rw-probe > /harness/probe.txt && \
+         test \"$ANTHROPIC_BASE_URL\" = \"{base}\" && \
+         test \"$npm_config_prefix\" = \"{npm_prefix}\"",
+        base = expected_recipe.endpoint_config.base_url,
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &launched.sandbox_id,
+        &recipe_sh(&script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest assertions failed (exit {}): {stderr}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        report.stdout == marker,
+        "stdout should be the project marker bytes (Project mount resolved)"
+    );
+
+    // ---- tag-60 returns the registered recipe's policy verbatim ----
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::GetNetworkPolicyForRecipe(
+            proto::GetNetworkPolicyForRecipeRequest {
+                recipe_id: recipe_id.clone(),
+                capability_id: cap.clone(),
+            },
+        ),
+    )
+    .await?;
+    let policy = expect_ok(body, |b| match b {
+        proto::server_frame::Body::GetNetworkPolicyForRecipe(r) => r.policy,
+        _ => None,
+    })?;
+    anyhow::ensure!(
+        Some(policy) == expected_policy,
+        "tag-60 should return the recipe's policy verbatim"
+    );
+
+    // ---- destroy via the returned lifecycle capability ----
+    sandbox_destroy(
+        &mut d,
+        &launched.sandbox_id,
+        &launched.lifecycle_capability_id,
+    )
+    .await?;
+
+    // ---- audit: the trail links recipe → sandbox → the issued capabilities ----
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let kinds: std::collections::HashSet<&str> =
+        entries.iter().map(|e| e.event_kind.as_str()).collect();
+    for k in [
+        "recipe.registered",
+        "recipe.launched",
+        "capability.issued",
+        "sandbox.created",
+        "sandbox.exec_started",
+        "sandbox.exec_completed",
+        "sandbox.destroyed",
+    ] {
+        anyhow::ensure!(
+            kinds.contains(k),
+            "missing audit kind {k}; present: {kinds:?}"
+        );
+    }
+    let launched_payload = entries
+        .iter()
+        .filter(|e| e.event_kind == "recipe.launched")
+        .filter_map(|e| audit_proto::RecipeLaunchedPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.sandbox_id == launched.sandbox_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no recipe.launched payload for sandbox {}",
+                launched.sandbox_id
+            )
+        })?;
+    anyhow::ensure!(
+        launched_payload.recipe_id == recipe_id
+            && launched_payload.lifecycle_capability_id == launched.lifecycle_capability_id
+            && launched_payload.network_policy_capability_id
+                == launched.network_policy_capability_id
+            && launched_payload.exec_capability_id == launched.exec_capability_id,
+        "recipe.launched must link recipe → sandbox → the issued capability ids"
+    );
+    store.close().await;
+    Ok(())
+}
+
+/// The opt-in REAL-INTERNET drive (`PROXENOS_LIVE_INTERNET_TESTS`, layered on
+/// the live-backend skips like the git-clone E2Es): launch the daemon-SEEDED
+/// `claude-code` recipe so its real `npm install -g @anthropic-ai/claude-code`
+/// setup runs in-guest through the egress proxy (registry.npmjs.org is in the
+/// recipe's policy; npm lands in the Work mount via the seeded
+/// `npm_config_prefix`), then the installed harness answers `claude --version`
+/// through the returned exec capability. Running Claude Code against a live
+/// oMLX is the manual validation beyond this (`docs/architecture/
+/// harness-recipes.md` runbook).
+pub async fn drive_live_seeded_claude_code_install(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    // The daemon seeded the brokered `claude-code` at first boot; launch THAT
+    // one. (This is an install / `claude --version` smoke test — no inference —
+    // so the brokered recipe exercises the same setup path; the direct
+    // `claude-code-local` is no longer seeded as of v1.0/0.10.5.)
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
+            capability_id: cap.clone(),
+            include_disabled: false,
+        }),
+    )
+    .await?;
+    let list = expect_ok(body, |b| match b {
+        proto::server_frame::Body::ListRecipes(r) => Some(r),
+        _ => None,
+    })?;
+    let recipe_id = list
+        .recipes
+        .iter()
+        .find(|r| r.name == "claude-code")
+        .map(|r| r.id.clone())
+        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+
+    // The setup report is the REAL `npm install -g` through the egress proxy.
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    let setup_stderr = String::from_utf8_lossy(&setup.stderr).into_owned();
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "seeded setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {setup_stderr}",
+        setup.exit_code
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    // The installed harness answers --version via the returned exec capability
+    // (PATH carries the seeded npm prefix's bin dir). Generous wall clock: a
+    // first `claude` invocation cold-starts node against the Work mount.
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &launched.sandbox_id,
+        &recipe_sh("claude --version", 60_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "`claude --version` failed (exit {}): {stderr}",
+        report.exit_code
+    );
+    let version = String::from_utf8_lossy(&report.stdout).trim().to_string();
+    anyhow::ensure!(!version.is_empty(), "`claude --version` printed nothing");
+    eprintln!("{test_name}: in-guest claude {version}");
+
+    sandbox_destroy(
+        &mut d,
+        &launched.sandbox_id,
+        &launched.lifecycle_capability_id,
+    )
+    .await?;
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-5 milestone 5.5 — the flagship claude-code-api live drive
+// =============================================================================
+
+/// The real Anthropic API key for the flagship live run, from
+/// `PROXENOS_LIVE_ANTHROPIC_API_KEY`; `Err(reason)` self-skips. Layered on
+/// the per-OS skip + [`real_internet_skip_reason`] — this run spends real
+/// (tiny: haiku, one-sentence prompt) money.
+pub fn live_anthropic_api_key() -> Result<String, &'static str> {
+    match std::env::var("PROXENOS_LIVE_ANTHROPIC_API_KEY") {
+        Ok(k) if !k.is_empty() => Ok(k),
+        _ => Err("PROXENOS_LIVE_ANTHROPIC_API_KEY not set (opt-in live Anthropic test)"),
+    }
+}
+
+/// The v1.0/phase-5 FLAGSHIP live validation (milestone 5.5): the first
+/// fully-working in-sandbox harness round-trip. Registers the documented
+/// `claude-code-api` recipe PROGRAMMATICALLY (design-notes decision 3: a
+/// UUID `CredentialHandleRef` cannot live in a seed row): enroll a real
+/// Anthropic key → [`proxenos_recipes::claude_code_variant`] (base-url
+/// `api.anthropic.com`, the derived egress destination, `claude-haiku-4-5`
+/// pinned, the credential slot) → launch (the real `npm install -g` through
+/// the CONNECT egress) → the 5.4 LIVE assertion (in-guest
+/// `$ANTHROPIC_API_KEY` equals the enrolled key EXACTLY, compared by sha256
+/// so the secret is never echoed — the supervisor resolved the
+/// launch-issued handle post-handshake) → a real `claude -p` against
+/// `api.anthropic.com` THROUGH the CONNECT egress with the brokered key
+/// (HTTPS rides the tunnel; the `docs/future/0016` plain-http limitation
+/// does not apply) → destroy → audit (chain; `recipe.launched`;
+/// `handle.issued`; `handle.used` attributed to the sandbox).
+pub async fn drive_live_claude_code_api_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let api_key = match live_anthropic_api_key() {
+        Ok(k) => k,
+        Err(reason) => {
+            eprintln!("skipping {test_name}: {reason}");
+            return Ok(());
+        }
+    };
+    let key_hash = sha256_hex(api_key.as_bytes());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // Enroll the real key (`sk-ant-api*` passes the broker's `sk-ant-oat*`
+    // subscription refusal by design) and register the api recipe with the
+    // handle REF — the recipe row carries the credential's UUID, never bytes.
+    let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
+    let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
+    let recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-api",
+        Some("https://api.anthropic.com"),
+        Some("claude-haiku-4-5"),
+        Some(proxenos_recipes::CredentialId(cred_uuid)),
+    )
+    .context("build the claude-code-api variant")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        proxenos_recipes::codec::recipe_to_proto(&recipe),
+    )
+    .await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+
+    // The setup report is the REAL `npm install -g` through the egress proxy.
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    // ---- the 5.4 live assertion: exact-value injected env ------------------
+    // The launch-issued handle resolved post-handshake into the spec env: the
+    // key var carries the enrolled key's EXACT bytes (sha256 compare, never
+    // echoed) and the endpoint-controlled vars are untouched by the handle.
+    let env_script = format!(
+        "test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\" \
+         && test \"$ANTHROPIC_BASE_URL\" = \"https://api.anthropic.com\" \
+         && test \"$ANTHROPIC_MODEL\" = \"claude-haiku-4-5\""
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest credential-env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!("{test_name}: in-guest $ANTHROPIC_API_KEY matches the enrolled key (sha256)");
+
+    // ---- the flagship round-trip --------------------------------------------
+    // A one-sentence prompt against the pinned haiku model. Claude swallows
+    // some failures into a silent zero-exit (4.7-proven), so the debug-log
+    // tail + the daemon-side egress decisions ride the failure message.
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             exit $rc",
+            180_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    let events = {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::ListRecentNetworkEvents(
+                proto::ListRecentNetworkEventsRequest {
+                    sandbox_id: sandbox_id.clone(),
+                    limit: 16,
+                    after_event_id: String::new(),
+                },
+            ),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::ListRecentNetworkEvents(r) => Some(r),
+            _ => None,
+        })?
+    };
+    let egress: Vec<String> = events
+        .events
+        .iter()
+        .map(|e| {
+            format!(
+                "{} {}:{} {}",
+                e.decision, e.destination_host, e.destination_port, e.reason
+            )
+        })
+        .collect();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "claude -p against api.anthropic.com failed (exit {}): stderr: {stderr}; \
+         stdout: {stdout}; egress: {egress:?}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        !stdout.trim().is_empty(),
+        "claude -p printed nothing; stderr: {stderr}; egress: {egress:?}"
+    );
+    // The inference hop itself went through the CONNECT egress, authorized by
+    // the recipe-derived destination.
+    anyhow::ensure!(
+        events.events.iter().any(|e| e.decision == "allowed"
+            && e.destination_host == "api.anthropic.com"
+            && e.destination_port == 443),
+        "expected an allowed CONNECT to api.anthropic.com:443; egress: {egress:?}"
+    );
+    eprintln!("{test_name}: claude replied: {}", stdout.trim());
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- audit ---------------------------------------------------------------
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let kinds: std::collections::HashSet<&str> =
+        entries.iter().map(|e| e.event_kind.as_str()).collect();
+    for k in ["recipe.launched", "handle.issued", "handle.used"] {
+        anyhow::ensure!(
+            kinds.contains(k),
+            "missing audit kind {k}; present: {kinds:?}"
+        );
+    }
+    // The supervisor's post-handshake resolution attributed the use to THIS
+    // sandbox — the 5.4 `handle.used` half of the live assertion.
+    let used = entries
+        .iter()
+        .filter(|e| e.event_kind == "handle.used")
+        .filter_map(|e| audit_proto::HandleUsedPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.calling_sandbox == sandbox_id);
+    anyhow::ensure!(
+        used.is_some(),
+        "expected a handle.used audit with calling_sandbox == {sandbox_id}"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/phase-7 milestone 7.4 — the flagship brokered-inference live drive
+// =============================================================================
+
+/// Register a local backend (tag 70) with the live-test defaults: demand-paged,
+/// `Local` sovereignty, keyless. The endpoint URL follows the stored
+/// `http://host:port/v1` convention (the adapter derives its probe origin from
+/// it). Used by both the oMLX and the v1.0/phase-9 LM Studio live drives — the
+/// genuine second caller that justifies the shared helper.
+pub async fn register_local_backend(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    kind: proxenos_pools::BackendKind,
+    endpoint_url: &str,
+) -> Result<String> {
+    use proxenos_pools::{
+        BackendConfig, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId, PagingPolicy,
+        SovereigntyClass, TrustClassIsolation,
+    };
+    let cfg = BackendConfig {
+        // The daemon stamps its own node identity; this field is ignored.
+        node: NodeId::local(),
+        kind,
+        paging_policy: PagingPolicy::DemandPaged,
+        endpoint_url: endpoint_url.to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
+    };
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::RegisterBackend(proto::RegisterBackendRequest {
+            capability_id: pool_cap.into(),
+            config: Some(proxenos_pools::codec::backend_config_to_proto(&cfg)),
+        }),
+    )
+    .await?;
+    let resp = expect_ok(body, |b| match b {
+        proto::server_frame::Body::RegisterBackend(r) => Some(r),
+        _ => None,
+    })?;
+    Ok(resp.backend_id)
+}
+
+/// Poll `list_pools` (tag 74) until a pool for exactly `model` exists,
+/// returning its pool id. The daemon's own probe loop populates the registry
+/// (pools are created only by the probe write surface), so this is bounded by
+/// the spawn-time probe interval plus the backend's status round-trip.
+pub async fn wait_for_pool(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    model: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let (pool_id, _) = wait_for_pool_matching(d, pool_cap, model, str::eq, timeout).await?;
+    Ok(pool_id)
+}
+
+/// Like [`wait_for_pool`] but matches on a model-id PREFIX, returning
+/// `(pool_id, model_variant_id)`. The hosted drive needs this: the live
+/// Anthropic catalog serves DATED ids (`claude-haiku-4-5-20251001`,
+/// live-found at the first hosted run), so the test discovers the concrete
+/// id rather than pinning one that drifts with the catalog.
+pub async fn wait_for_pool_with_prefix(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    prefix: &str,
+    timeout: Duration,
+) -> Result<(String, String)> {
+    wait_for_pool_matching(d, pool_cap, prefix, |id, p| id.starts_with(p), timeout).await
+}
+
+async fn wait_for_pool_matching(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    wanted: &str,
+    matches: fn(&str, &str) -> bool,
+    timeout: Duration,
+) -> Result<(String, String)> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::ListPools(proto::ListPoolsRequest {
+                capability_id: pool_cap.into(),
+                include_disabled: true,
+            }),
+        )
+        .await?;
+        let pools = expect_ok(body, |b| match b {
+            proto::server_frame::Body::ListPools(r) => Some(r),
+            _ => None,
+        })?;
+        if let Some(p) = pools
+            .pools
+            .iter()
+            .find(|p| matches(&p.model_variant_id, wanted))
+        {
+            return Ok((p.id.clone(), p.model_variant_id.clone()));
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "no pool matching {wanted:?} appeared within {timeout:?}; the daemon's probe loop \
+             should have discovered it from the live backend (pools present: {:?})",
+            pools
+                .pools
+                .iter()
+                .map(|p| p.model_variant_id.clone())
+                .collect::<Vec<_>>()
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Set a model's capability-class override (tag 79) — the phase-6 designed
+/// classification mechanism (`derive.rs`: real classification flows through
+/// the override table; the oMLX status API reports no parameter counts, so
+/// probed pools are unclassified until the operator labels them). The
+/// runbook's one-time per-model step.
+pub async fn set_class_override(
+    d: &mut LiveDaemon,
+    pool_cap: &str,
+    model: &str,
+    class: proxenos_proto::pools::CapabilityClassProto,
+) -> Result<()> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::SetClassOverride(proto::SetClassOverrideRequest {
+            capability_id: pool_cap.into(),
+            model_variant_id: model.into(),
+            clear: false,
+            class: class as i32,
+        }),
+    )
+    .await?;
+    expect_ok(body, |b| match b {
+        proto::server_frame::Body::SetClassOverride(r) => Some(r),
+        _ => None,
+    })?;
+    Ok(())
+}
+
+/// Find a recipe id by name via tag 82.
+pub async fn find_recipe_by_name(
+    d: &mut LiveDaemon,
+    recipe_cap: &str,
+    name: &str,
+) -> Result<String> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
+            capability_id: recipe_cap.into(),
+            include_disabled: false,
+        }),
+    )
+    .await?;
+    let list = expect_ok(body, |b| match b {
+        proto::server_frame::Body::ListRecipes(r) => Some(r),
+        _ => None,
+    })?;
+    list.recipes
+        .iter()
+        .find(|r| r.name == name)
+        .map(|r| r.id.clone())
+        .ok_or_else(|| anyhow!("recipe {name:?} not found"))
+}
+
+/// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, acceptance #8):
+/// **in-sandbox Claude Code → the daemon's brokered endpoint → local oMLX**
+/// — the project's founding goal, end to end:
+///
+/// 1. Register the operator's live oMLX as a backend; the daemon's own probe
+///    loop discovers its pools (spawned with a short probe interval). The
+///    pool stays UNCLASSIFIED — oMLX reports no parameter counts, and the
+///    zero-operator-action promise is the point: no `set_class_override`,
+///    no edits of any kind (the `proxenos/<class>` floors are the
+///    graduation path, not the starting requirement).
+/// 2. Launch the **daemon-seeded `claude-code` recipe UNEDITED** — broker
+///    sentinel base URL, `model_override: "proxenos/default"` (the seeded
+///    `AliasTarget::Any` alias: "my best available", no class floor — so
+///    the unclassified pool routes; the 4.7 friction retired with zero
+///    setup). The real `npm install -g` rides the CONNECT egress.
+/// 3. In-guest env assertion: `$ANTHROPIC_BASE_URL` is the TRANSLATED pump
+///    address (`http://127.0.0.1:52002`, no `/v1` — the suffix convention)
+///    and `$ANTHROPIC_MODEL` is the alias — the sentinel never reached the
+///    guest.
+/// 4. A real `claude -p` round-trip: harness → in-guest pump → channel →
+///    daemon endpoint → routed to the local oMLX pool (the keyless
+///    placeholder key dies at ingress; oMLX serves keyless).
+/// 5. Audit: `route.decided` with `requestor_context == sandbox:<id>`
+///    (structural attribution), `target == proxenos/default`,
+///    `resolution == alias`, and `selected_pool_id` == the discovered local
+///    pool — the response provably came THROUGH the daemon. Chain verifies.
+///
+/// Gates (layered on the per-OS skips): `PROXENOS_LIVE_INTERNET_TESTS`
+/// (npm), `PROXENOS_LIVE_OMLX_TESTS` (a live oMLX at the default
+/// `http://127.0.0.1:8000`, or `PROXENOS_LIVE_OMLX_BASE_URL`), and
+/// `PROXENOS_LIVE_OMLX_MODEL` (a model id it serves; prefer one already
+/// loaded).
+async fn drive_live_claude_code_broker_local_engine(
+    expected_kind: &str,
+    test_name: &str,
+    engine: LocalEngineLive,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if std::env::var(engine.tests_env).is_err() {
+        eprintln!(
+            "skipping {test_name}: {} not set (opt-in {} test)",
+            engine.tests_env, engine.engine_label
+        );
+        return Ok(());
+    }
+    let Ok(model) = std::env::var(engine.model_env) else {
+        eprintln!(
+            "skipping {test_name}: {} not set (a model id the local {} serves)",
+            engine.model_env, engine.engine_label
+        );
+        return Ok(());
+    };
+    // The stored endpoint convention is `http://host:port/v1`. Unlike the 4.7
+    // direct-egress test, loopback is FINE here: the DAEMON dials the backend
+    // (host-side), not the guest — no nip.io workaround needed.
+    let base_url =
+        std::env::var(engine.base_url_env).unwrap_or_else(|_| engine.default_base_url.to_string());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    // A short probe interval so the just-registered backend's pools appear
+    // promptly (the immediate first tick fires pre-registration, a no-op).
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+
+    // ---- the local inference substrate: backend → probed pool, NOTHING else
+    // (no classification — the zero-operator-action proof).
+    register_local_backend(&mut d, &pool_cap, engine.kind, &base_url).await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!(
+        "{test_name}: {} pool {pool_id} for {model} discovered (left unclassified)",
+        engine.engine_label
+    );
+
+    // ---- the daemon-SEEDED broker recipe, launched UNEDITED ----------------
+    let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, "claude-code").await?;
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    // ---- the broker translation, asserted in-guest -------------------------
+    // The sentinel never reaches the guest: the base var carries the pump's
+    // loopback address (anthropic flavor ⇒ host root, no /v1) and the model
+    // var carries the alias.
+    let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+         && test \"$ANTHROPIC_API_KEY\" = \"proxenos-keyless-local\"";
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!("{test_name}: in-guest env carries the translated pump address + the alias");
+
+    // ---- the flagship round-trip: claude → pump → channel → daemon → oMLX --
+    // Generous wall: local time-to-first-token + completion. The debug-log
+    // tail rides the failure message (claude swallows some failures into a
+    // silent zero-exit, 4.7-proven).
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             exit $rc",
+            300_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "claude -p through the broker failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        !stdout.trim().is_empty(),
+        "claude -p printed nothing; stderr: {stderr}"
+    );
+    eprintln!(
+        "{test_name}: claude (brokered, local {}) replied: {}",
+        engine.engine_label,
+        stdout.trim()
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- audit: the response provably came THROUGH the daemon ---------------
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let decided: Vec<audit_proto::RouteDecidedPayload> = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .collect();
+    anyhow::ensure!(
+        !decided.is_empty(),
+        "no route.decided with requestor_context sandbox:{sandbox_id} — the inference \
+         did not go through the brokered channel"
+    );
+    let hit = decided
+        .iter()
+        .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided selected the local {} pool {pool_id}; \
+                 got: {decided:?}",
+                engine.engine_label
+            )
+        })?;
+    anyhow::ensure!(
+        hit.target == "proxenos/default" && hit.resolution == "alias",
+        "the request should have routed via the seeded Any alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias proxenos/default → pool {pool_id} ✓"
+    );
+    Ok(())
+}
+
+/// Per-engine knobs for [`drive_live_claude_code_broker_local_engine`] — the only
+/// things that differ between the oMLX and the v1.0/phase-9 LM Studio brokered
+/// flagships (the seeded recipe, the broker channel, and the assertions are
+/// identical because LM Studio is a dual-flavor local peer).
+struct LocalEngineLive {
+    /// Human label for skip / success lines (`oMLX`, `LM Studio`).
+    engine_label: &'static str,
+    /// The opt-in gate env var.
+    tests_env: &'static str,
+    /// The model-id env var (a model the engine serves).
+    model_env: &'static str,
+    /// The base-URL override env var.
+    base_url_env: &'static str,
+    /// The `http://host:port/v1` default if the override is unset.
+    default_base_url: &'static str,
+    /// The backend kind to register.
+    kind: proxenos_pools::BackendKind,
+}
+
+/// The v1.0/7.4 brokered flagship against a local **oMLX** backend (the founding
+/// loop). Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_OMLX_TESTS` +
+/// `PROXENOS_LIVE_OMLX_MODEL` (`PROXENOS_LIVE_OMLX_BASE_URL` overrides the
+/// `http://127.0.0.1:8000/v1` default).
+pub async fn drive_live_claude_code_broker_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_claude_code_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "oMLX",
+            tests_env: "PROXENOS_LIVE_OMLX_TESTS",
+            model_env: "PROXENOS_LIVE_OMLX_MODEL",
+            base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Mlx,
+        },
+    )
+    .await
+}
+
+/// The v1.0/phase-9 brokered flagship against a local **LM Studio** backend —
+/// the same founding loop, proving LM Studio is a dual-flavor local peer Claude
+/// Code reaches with no translation (the macOS half of decision 9; the Linux
+/// half is the next phase's hard gate). The seeded `claude-code` recipe is
+/// launched UNEDITED: the Anthropic `/v1/messages` flavor passes through to LM
+/// Studio byte-for-byte. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`
+/// (`PROXENOS_LIVE_LMSTUDIO_BASE_URL` overrides the `http://127.0.0.1:1234/v1`
+/// default).
+pub async fn drive_live_claude_code_broker_lmstudio(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_claude_code_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "LM Studio",
+            tests_env: "PROXENOS_LIVE_LMSTUDIO_TESTS",
+            model_env: "PROXENOS_LIVE_LMSTUDIO_MODEL",
+            base_url_env: "PROXENOS_LIVE_LMSTUDIO_BASE_URL",
+            default_base_url: "http://127.0.0.1:1234/v1",
+            kind: proxenos_pools::BackendKind::LmStudio,
+        },
+    )
+    .await
+}
+
+// =============================================================================
+// v1.0/phase-11 — Pi / OpenCode brokered in-sandbox flagships
+// =============================================================================
+
+/// Per-harness knobs for [`drive_live_harness_broker_local_engine`] — the
+/// OpenAI-flavor analogue of the Claude Code brokered flagship, for the
+/// v1.0/phase-11 config-file-driven harnesses (Pi, OpenCode).
+struct HarnessBrokerLive {
+    /// The harness label / seeded recipe name (`pi`, `opencode`).
+    name: &'static str,
+    /// The in-guest config path the `setup_command` heredoc writes — asserted to
+    /// contain the launch-resolved pump address (the phase-11 novel mechanism:
+    /// the harness's endpoint comes from a config file written FROM the injected
+    /// `$OPENAI_BASE_URL`, since neither harness honors that env var directly).
+    config_guest_path: &'static str,
+    /// A shell snippet (run via `recipe_sh`) that execs the harness
+    /// non-interactively on a read-the-magic-word task in `/workspace` and
+    /// prints the reply to stdout — exercises a real TOOL CALL + the brokered
+    /// round-trip in one shot.
+    tool_task_script: &'static str,
+}
+
+/// The phase-11 in-sandbox flagship for an OpenAI-flavor harness (Pi/OpenCode)
+/// over the brokered per-sandbox channel — the analogue of
+/// [`drive_live_claude_code_broker_local_engine`], with two extra assertions for
+/// the phase-11 novel mechanism:
+///
+/// 1. The `setup_command` heredoc ran in-guest: the setup report is exit 0 (it
+///    mkdir'd the config dir, wrote the harness config FROM `$OPENAI_BASE_URL`,
+///    and npm-installed the harness through the CONNECT egress).
+/// 2. The written config carries the **translated pump address**
+///    (`127.0.0.1:52002`) — proof the heredoc resolved the injected env, so the
+///    file and the env can't diverge and the `proxenos://broker` sentinel never
+///    reached the guest as a literal.
+///
+/// Then the OpenAI env trio is asserted in-guest, a real harness tool-call reads
+/// a planted magic word and replies via brokered inference, and `route.decided`
+/// proves the inference routed THROUGH the daemon to the local pool
+/// (sandbox-attributed). Same gates as the Claude flagship
+/// (`PROXENOS_LIVE_INTERNET_TESTS` + the engine's `*_TESTS`/`*_MODEL`).
+async fn drive_live_harness_broker_local_engine(
+    expected_kind: &str,
+    test_name: &str,
+    engine: LocalEngineLive,
+    harness: HarnessBrokerLive,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if std::env::var(engine.tests_env).is_err() {
+        eprintln!(
+            "skipping {test_name}: {} not set (opt-in {} test)",
+            engine.tests_env, engine.engine_label
+        );
+        return Ok(());
+    }
+    let Ok(model) = std::env::var(engine.model_env) else {
+        eprintln!(
+            "skipping {test_name}: {} not set (a model id the local {} serves)",
+            engine.model_env, engine.engine_label
+        );
+        return Ok(());
+    };
+    let base_url =
+        std::env::var(engine.base_url_env).unwrap_or_else(|_| engine.default_base_url.to_string());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+    // A planted magic word the harness must READ via a tool to answer.
+    const MAGIC: &str = "FLITTERMOUSE";
+    std::fs::write(
+        project.path().join("README.md"),
+        format!("# demo\n\nThe single magic word in this project is {MAGIC}.\n"),
+    )
+    .context("seed the project README")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+
+    register_local_backend(&mut d, &pool_cap, engine.kind, &base_url).await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!(
+        "{test_name}: {} pool {pool_id} for {model} discovered (unclassified)",
+        engine.engine_label
+    );
+
+    // Both phase-11 harnesses are seeded defaults — the daemon seeds claude-code
+    // + pi + opencode on first boot, so launch the seeded recipe by name.
+    let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, harness.name).await?;
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+
+    // (1) The heredoc ran: write-config + npm-install the harness succeeded.
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "{} setup_command (write config + npm install) failed (exit {}): {}",
+        harness.name,
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: in-guest setup (config write + install) OK");
+
+    // (2) The config was written FROM the injected env — it carries the
+    // translated in-guest pump address, never the `proxenos://broker` sentinel.
+    let cfg_script = format!(
+        "grep -q '127.0.0.1:52002' '{}' && ! grep -q 'proxenos://broker' '{}'",
+        harness.config_guest_path, harness.config_guest_path
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&cfg_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "{}'s config at {} must contain the translated pump address (127.0.0.1:52002) \
+         and NOT the broker sentinel (exit {}): {}",
+        harness.name,
+        harness.config_guest_path,
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!("{test_name}: in-guest config written from $OPENAI_BASE_URL (pump address) ✓");
+
+    // The OpenAI env trio carries the translated pump (/v1 base) + the alias.
+    let env_script = "test \"$OPENAI_BASE_URL\" = \"http://127.0.0.1:52002/v1\" \
+         && test \"$OPENAI_MODEL\" = \"proxenos/default\" \
+         && test \"$OPENAI_API_KEY\" = \"proxenos-keyless-local\"";
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest OpenAI env assertion failed (exit {}): {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+
+    // The flagship: harness reads the magic word via a TOOL + replies through
+    // the broker channel to the local pool.
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(harness.tool_task_script, 300_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "{} brokered tool-task failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+        harness.name,
+        report.exit_code
+    );
+    anyhow::ensure!(
+        stdout.contains(MAGIC),
+        "{} did not read + report the magic word {MAGIC} (the tool-call round-trip \
+         failed); stdout: {stdout}; stderr: {stderr}",
+        harness.name
+    );
+    eprintln!(
+        "{test_name}: {} (brokered, local {}) read the magic word via a tool ✓",
+        harness.name, engine.engine_label
+    );
+
+    // ---- egress containment: a cloud inference host is DENIED --------------
+    // The recipe's `harness_egress_policy` allows npm + github only — NO
+    // inference destination (brokered inference rides the per-sandbox channel,
+    // not egress). Prove that containment end-to-end, not just by composition:
+    // a CONNECT to a cloud endpoint (api.openai.com) through the in-guest egress
+    // proxy must be refused at the policy gate. The proxy denies on the CONNECT
+    // host:port BEFORE any DNS, so it is deterministic; the daemon-side
+    // `network.connection_denied` audit (below) is the unambiguous proof, not the
+    // in-guest tool's exit. (git inherits the platform-injected `https_proxy`.)
+    let denied = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &git_clone_cmd(
+            "https://api.openai.com/proxenos-egress-deny-probe",
+            "/harness/egress-deny-probe",
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    eprintln!(
+        "{test_name}: cloud egress probe (api.openai.com) exit={} (expected non-zero — denied)",
+        denied.exit_code
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // route.decided proves the inference went THROUGH the daemon to the pool.
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(chain.valid, "audit chain invalid");
+    let entries = audit.query(AuditQuery::default()).await?;
+    // The Any alias (proxenos/default) routes to the scorer's best of the
+    // backend's pools — with a multi-model oMLX that need NOT be the specific
+    // model we waited for, so assert a decided alias route to SOME local pool
+    // (only oMLX is registered, so any selected pool is local), not a specific
+    // pool id. `pool_id` above already proved the backend's pools are
+    // discoverable; this proves the in-guest inference went THROUGH the daemon.
+    let hit = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .find(|p| {
+            p.outcome == "decided"
+                && p.resolution == "alias"
+                && p.target == "proxenos/default"
+                && !p.selected_pool_id.is_empty()
+        })
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided resolved the proxenos/default alias to a \
+                 local pool — the inference did not go through the brokered channel"
+            )
+        })?;
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias proxenos/default → local pool {} ✓",
+        hit.selected_pool_id
+    );
+
+    // Egress containment, proven daemon-side: the cloud CONNECT was DENIED at the
+    // policy gate — the recipe's policy carries no inference destination, so cloud
+    // inference is structurally impossible (the per-sandbox channel is the path).
+    let denied_reasons: Vec<String> = entries
+        .iter()
+        .filter(|e| e.event_kind == "network.connection_denied")
+        .filter(|e| e.actor_sandbox.as_ref().map(|s| s.0.to_string()) == Some(sandbox_id.clone()))
+        .filter_map(|e| audit_proto::NetworkConnectionDeniedPayload::decode(&e.payload[..]).ok())
+        .map(|p| p.denial_reason)
+        .collect();
+    anyhow::ensure!(
+        denied_reasons
+            .iter()
+            .any(|r| r == "destination_not_in_policy"),
+        "the cloud egress probe (api.openai.com) must be DENIED at the policy gate — \
+         egress containment: the recipe's policy has no inference destination; \
+         reasons seen: {denied_reasons:?}"
+    );
+    eprintln!("{test_name}: cloud egress (api.openai.com) DENIED at the policy gate ✓");
+    Ok(())
+}
+
+/// The v1.0/phase-11 **Pi** brokered in-sandbox flagship against a local oMLX.
+/// Launches the daemon-SEEDED `pi` recipe; the setup heredoc writes
+/// `~/.pi/agent/models.json` from `$OPENAI_BASE_URL` and installs Pi; `pi -p`
+/// reads a planted magic word via a tool and replies through the broker.
+pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str) -> Result<()> {
+    drive_live_harness_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "oMLX",
+            tests_env: "PROXENOS_LIVE_OMLX_TESTS",
+            model_env: "PROXENOS_LIVE_OMLX_MODEL",
+            base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Mlx,
+        },
+        HarnessBrokerLive {
+            name: "pi",
+            config_guest_path: "/harness/.pi/agent/models.json",
+            tool_task_script: "cd /workspace && pi --provider proxenos --model proxenos/default \
+                 -p 'Read the file README.md in the current directory and reply with ONLY the \
+                 single magic word it contains, nothing else.'",
+        },
+    )
+    .await
+}
+
+/// The v1.0/phase-11 **OpenCode** brokered in-sandbox flagship against a local
+/// oMLX. Launches the daemon-SEEDED `opencode` recipe; the setup heredoc writes
+/// `~/.config/opencode/opencode.json` from `$OPENAI_BASE_URL` and installs the
+/// `opencode-ai` native binary; `opencode run` reads a planted magic word via a
+/// tool and replies through the broker (the load-bearing AI-SDK tool-calling
+/// gate, in-sandbox).
+pub async fn drive_live_opencode_broker_flagship(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_harness_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "oMLX",
+            tests_env: "PROXENOS_LIVE_OMLX_TESTS",
+            model_env: "PROXENOS_LIVE_OMLX_MODEL",
+            base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Mlx,
+        },
+        HarnessBrokerLive {
+            name: "opencode",
+            config_guest_path: "/harness/.config/opencode/opencode.json",
+            tool_task_script: "cd /workspace && opencode run --dangerously-skip-permissions \
+                 -m proxenos/proxenos/default 'Read README.md in this directory and reply with \
+                 ONLY the single magic word it contains, nothing else.'",
+        },
+    )
+    .await
+}
+
+/// The hosted-bound brokered variant (v1.0/7.4, the PRD's "when a key is
+/// present" arm): the same in-sandbox brokered path, but the alias opts
+/// into hosted routing — enroll a real Anthropic key, register the hosted
+/// backend (bind-time credential), let the probe discover its pools, set an
+/// **`allow_hosted` alias** pinned to `claude-haiku-4-5` (aliases are the
+/// only hosted-widening surface; the seeded class aliases never opt in),
+/// register a broker variant whose `model_override` is that alias, and run
+/// `claude -p` — harness → pump → channel → daemon → `api.anthropic.com`,
+/// with the backend's bind-time key attached by the resolver (consumer
+/// `endpoint_dispatch`) and the guest's keyless placeholder dead at
+/// ingress. Asserted via `route.decided` (sandbox-attributed, alias
+/// resolution, the hosted pool) like the local flagship.
+///
+/// Gated on `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_ANTHROPIC_API_KEY`
+/// (haiku-pinned; a fraction of a cent per run).
+pub async fn drive_live_claude_code_broker_hosted(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let api_key = match live_anthropic_api_key() {
+        Ok(k) => k,
+        Err(reason) => {
+            eprintln!("skipping {test_name}: {reason}");
+            return Ok(());
+        }
+    };
+    const HOSTED_MODEL: &str = "claude-haiku-4-5";
+    // The alias NAME is harness-visible (it rides `$ANTHROPIC_MODEL`), and
+    // Claude Code derives request feature flags from the model name —
+    // live-found: an opaque alias name (`live/hosted-haiku`) made claude
+    // send the `effort` parameter, which the strict hosted API 400s for
+    // haiku. So the alias is named the bare family id (the realistic
+    // operator pattern), targeting the dated catalog id — which also
+    // exercises the documented alias ▸ exact-model shadowing order.
+    const HOSTED_ALIAS: &str = "claude-haiku-4-5";
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // ---- hosted substrate: key → backend (bind-time credential) → pools ----
+    let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
+    {
+        use proxenos_pools::{
+            BackendConfig, BackendKind, BackendManagement, BatchBehavior, ConcurrencyProfile,
+            NodeId, PagingPolicy, SovereigntyClass, TrustClassIsolation,
+        };
+        let cfg = BackendConfig {
+            node: NodeId::local(),
+            kind: BackendKind::Anthropic,
+            paging_policy: PagingPolicy::Hosted,
+            endpoint_url: "https://api.anthropic.com".to_string(),
+            memory_ceiling_bytes: None,
+            concurrency_budget: 4,
+            concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+            batch_behavior: BatchBehavior::Neutral,
+            sovereignty_default: SovereigntyClass::HostedTrusted,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            backend_management: BackendManagement::External,
+            credential: Some(proxenos_types::CredentialId(
+                Uuid::parse_str(&credential_id).context("credential_id is a UUID")?,
+            )),
+            // Keep the probe's pool set tiny + deterministic.
+            model_filter: vec![HOSTED_MODEL.to_string()],
+        };
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::RegisterBackend(proto::RegisterBackendRequest {
+                capability_id: pool_cap.clone(),
+                config: Some(proxenos_pools::codec::backend_config_to_proto(&cfg)),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::RegisterBackend(r) => Some(r),
+            _ => None,
+        })?;
+    }
+    // The live catalog serves DATED ids (e.g. `claude-haiku-4-5-20251001`,
+    // live-found at the first hosted run) — discover the concrete id behind
+    // the pinned prefix and alias THAT, rather than pinning an id that
+    // would drift with the catalog.
+    let (pool_id, hosted_model_id) =
+        wait_for_pool_with_prefix(&mut d, &pool_cap, HOSTED_MODEL, Duration::from_secs(45)).await?;
+
+    // ---- the allow_hosted alias: the ONLY hosted-widening surface ----------
+    {
+        let id = d.req_id();
+        let body = round_trip(
+            &mut d.conn,
+            id,
+            proto::client_frame::Body::SetRouteAlias(proto::SetRouteAliasRequest {
+                capability_id: pool_cap.clone(),
+                alias: Some(proxenos_proto::routing::RouteAliasProto {
+                    name: HOSTED_ALIAS.into(),
+                    target_kind: "model".into(),
+                    target_value: hosted_model_id.clone(),
+                    policy: 0,
+                    allow_hosted: true,
+                }),
+            }),
+        )
+        .await?;
+        expect_ok(body, |b| match b {
+            proto::server_frame::Body::SetRouteAlias(r) => Some(r),
+            _ => None,
+        })?;
+    }
+    eprintln!("{test_name}: hosted pool {pool_id} + allow_hosted alias {HOSTED_ALIAS} ready");
+
+    // ---- a broker variant pinned to the hosted alias ------------------------
+    let recipe = proxenos_recipes::claude_code_variant(
+        "claude-code-broker-hosted",
+        Some(proxenos_recipes::BROKER_BASE_URL),
+        Some(HOSTED_ALIAS),
+        None,
+    )
+    .context("build the brokered hosted variant")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        proxenos_recipes::codec::recipe_to_proto(&recipe),
+    )
+    .await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup npm install failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            "claude --debug -p 'Reply with exactly the single word: proxenos' \
+             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
+             cat /harness/claude-stderr.txt >&2; \
+             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+             exit $rc",
+            180_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "brokered hosted claude -p failed (exit {}): stderr: {stderr}; stdout: {stdout}",
+        report.exit_code
+    );
+    anyhow::ensure!(
+        !stdout.trim().is_empty(),
+        "claude -p printed nothing; stderr: {stderr}"
+    );
+    eprintln!(
+        "{test_name}: claude (brokered, hosted) replied: {}",
+        stdout.trim()
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(chain.valid, "audit chain invalid");
+    let entries = audit.query(AuditQuery::default()).await?;
+    let hit = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .find(|p| {
+            p.requestor_context == format!("sandbox:{sandbox_id}")
+                && p.outcome == "decided"
+                && p.selected_pool_id == pool_id
+        })
+        .ok_or_else(|| {
+            anyhow!("no sandbox-attributed route.decided selected the hosted pool {pool_id}")
+        })?;
+    anyhow::ensure!(
+        hit.target == HOSTED_ALIAS && hit.resolution == "alias",
+        "the request should have routed via the allow_hosted alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias {HOSTED_ALIAS} → hosted pool ✓"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/8.1: PTY attach live drive (shared by attach_live_e2e{,_macos}.rs)
+// =============================================================================
+
+/// Open a SECOND daemon connection with its own session, returning
+/// `(conn, next_request_id)`. An attach consumes its connection (the
+/// tag-91 mode switch never returns to RPC mode), so the live drive
+/// keeps `LiveDaemon::conn` for management ops and attaches on these.
+pub async fn open_attach_session(socket_path: &Path) -> Result<(Connection, u64)> {
+    let mut conn = Connection::connect(socket_path)
+        .await
+        .context("connect attach session")?;
+    conn.send(&proto::ClientFrame {
+        request_id: 1,
+        body: Some(proto::client_frame::Body::OpenSession(
+            proto::OpenSessionRequest {
+                client_name: "pty-attach-live".into(),
+                client_version: env!("CARGO_PKG_VERSION").into(),
+                client_host: "test".into(),
+            },
+        )),
+    })
+    .await?;
+    let resp: proto::ServerFrame = conn
+        .recv()
+        .await?
+        .ok_or_else(|| anyhow!("eof on attach-session OpenSession"))?;
+    match resp.body {
+        Some(proto::server_frame::Body::OpenSession(_)) => Ok((conn, 2)),
+        other => Err(anyhow!("attach-session OpenSession: {other:?}")),
+    }
+}
+
+/// `IssueCapability` over an attach-session connection (capabilities
+/// are session-bound, so the attach session mints its own).
+pub async fn issue_capability_on(
+    conn: &mut Connection,
+    rid: &mut u64,
+    grant_payload: &[u8],
+    label: &str,
+) -> Result<String> {
+    let id = *rid;
+    *rid += 1;
+    conn.send(&proto::ClientFrame {
+        request_id: id,
+        body: Some(proto::client_frame::Body::IssueCapability(
+            proto::IssueCapabilityRequest {
+                grant_payload: grant_payload.to_vec(),
+                binding: "session".into(),
+                expires_at: String::new(),
+                label: label.into(),
+            },
+        )),
+    })
+    .await?;
+    let resp: proto::ServerFrame = conn
+        .recv()
+        .await?
+        .ok_or_else(|| anyhow!("eof on IssueCapability"))?;
+    match resp.body {
+        Some(proto::server_frame::Body::IssueCapability(r)) => Ok(r.capability_id),
+        other => Err(anyhow!("IssueCapability: {other:?}")),
+    }
+}
+
+/// Send the tag-91 attach and retry through the control channel's
+/// startup window: post-create, `not_found` means "channel not ready
+/// yet", never "gone" (the recipe setup-exec precedent). Each refusal
+/// deliberately leaves the connection in RPC mode — the retry itself
+/// live-proves that property. Returns once the OK mode-switches the
+/// connection.
+pub async fn attach_until_ready(
+    conn: &mut Connection,
+    rid: &mut u64,
+    sandbox_id: &str,
+    exec_capability_id: &str,
+    argv: &[&str],
+    rows: u32,
+    cols: u32,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let id = *rid;
+        *rid += 1;
+        conn.send(&proto::ClientFrame {
+            request_id: id,
+            body: Some(proto::client_frame::Body::SandboxAttach(
+                proto::SandboxAttachRequest {
+                    sandbox_id: sandbox_id.into(),
+                    exec_capability_id: exec_capability_id.into(),
+                    argv: argv.iter().map(|s| s.to_string()).collect(),
+                    env: vec![],
+                    working_dir: String::new(),
+                    rows,
+                    cols,
+                    term: "xterm".into(),
+                },
+            )),
+        })
+        .await?;
+        let resp: proto::ServerFrame = conn
+            .recv()
+            .await?
+            .ok_or_else(|| anyhow!("eof on SandboxAttach"))?;
+        match resp.body {
+            Some(proto::server_frame::Body::SandboxAttach(_)) => return Ok(()),
+            Some(proto::server_frame::Body::Error(e))
+                if e.code == "not_found" && Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            other => return Err(anyhow!("SandboxAttach: {other:?}")),
+        }
+    }
+}
+
+/// Post-switch: write terminal input.
+pub async fn attach_stdin(conn: &mut Connection, bytes: &[u8]) -> Result<()> {
+    conn.send(&proto::AttachClientFrame {
+        body: Some(proto::attach_client_frame::Body::StdinChunk(bytes.to_vec())),
+    })
+    .await
+    .context("attach stdin")
+}
+
+/// Post-switch: propagate a resize.
+pub async fn attach_resize(conn: &mut Connection, rows: u32, cols: u32) -> Result<()> {
+    conn.send(&proto::AttachClientFrame {
+        body: Some(proto::attach_client_frame::Body::Resize(
+            proto::AttachResize { rows, cols },
+        )),
+    })
+    .await
+    .context("attach resize")
+}
+
+/// Accumulate PTY output until `needle` appears; an exit frame or the
+/// deadline first is an error (the accumulated transcript rides the
+/// message for diagnosis).
+pub async fn attach_read_until(
+    conn: &mut Connection,
+    needle: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let deadline = Instant::now() + timeout;
+    let mut acc: Vec<u8> = Vec::new();
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| {
+                anyhow!(
+                    "timed out waiting for {needle:?}; transcript: {:?}",
+                    String::from_utf8_lossy(&acc)
+                )
+            })?;
+        let frame = tokio::time::timeout(remaining, conn.recv::<proto::AttachServerFrame>())
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "timed out waiting for {needle:?}; transcript: {:?}",
+                    String::from_utf8_lossy(&acc)
+                )
+            })??
+            .ok_or_else(|| anyhow!("connection closed waiting for {needle:?}"))?;
+        match frame.body {
+            Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                acc.extend_from_slice(&chunk);
+                let text = String::from_utf8_lossy(&acc);
+                if text.contains(needle) {
+                    return Ok(text.into_owned());
+                }
+            }
+            Some(proto::attach_server_frame::Body::Exit(e)) => {
+                return Err(anyhow!(
+                    "exit before {needle:?}: {e:?}; transcript: {:?}",
+                    String::from_utf8_lossy(&acc)
+                ));
+            }
+            None => {}
+        }
+    }
+}
+
+/// Drain output until the exit frame arrives; returns it.
+pub async fn attach_read_exit(
+    conn: &mut Connection,
+    timeout: Duration,
+) -> Result<proto::AttachExit> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| anyhow!("timed out waiting for the exit frame"))?;
+        let frame = tokio::time::timeout(remaining, conn.recv::<proto::AttachServerFrame>())
+            .await
+            .map_err(|_| anyhow!("timed out waiting for the exit frame"))??
+            .ok_or_else(|| anyhow!("connection closed before the exit frame"))?;
+        if let Some(proto::attach_server_frame::Body::Exit(e)) = frame.body {
+            return Ok(e);
+        }
+    }
+}
+
+/// The 8.1 live drive (acceptance #1): a real interactive PTY session
+/// against a real guest on whichever backend the wrapper names —
+/// attach a shell, prove the echo round trip, the initial winsize, a
+/// live resize, the 0x03 interrupt (the byte IS the interface; the
+/// guest line discipline raises SIGINT), in-guest exit-code
+/// propagation, and SIGHUP-on-client-disconnect; then the audit story
+/// (exec_started{tty=true} ×2, the exit_code=7 and signal=1 outcomes,
+/// chain verify).
+pub async fn drive_live_pty_attach(expected_kind: &str, test_name: &str) -> Result<()> {
+    // Opt-in: the live interactive-PTY attach needs a host whose rootless
+    // in-container PTY substrate stands up (the devbox; not hosted CI). The
+    // sandbox-create skip below only catches "no image / backend unavailable" —
+    // on the hosted rootless runner the create succeeds but the PTY setup dies,
+    // so this drive needs its own gate (mirrors `real_internet_skip_reason`).
+    if let Some(reason) = live_pty_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let mut d = LiveDaemon::spawn().await?;
+    // (open_owner_lifecycle opens the session itself.)
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+
+    // Long-ish sandbox wall clock: the interactive script runs well
+    // under it, but a slow image boot must not eat the budget.
+    let mut limits = minimal_limits();
+    limits.wall_time_ms = 180_000;
+    let Some((sandbox_id, _exec_cap)) = create_live(
+        &mut d,
+        &lifecycle_cap,
+        vec![daemon_socket_mount()],
+        vec![],
+        limits,
+        "pty-attach",
+    )
+    .await?
+    else {
+        eprintln!("skipping {test_name}: sandbox create unavailable on this host");
+        return Ok(());
+    };
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+    anyhow::ensure!(
+        summary.kind == expected_kind,
+        "expected backend {expected_kind}, got {}",
+        summary.kind
+    );
+
+    // The attach rides its own connection + session (the mode switch
+    // consumes it); capabilities are session-bound, so it mints its
+    // own SandboxExec for the sandbox's name.
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    };
+
+    let (mut aconn, mut arid) = open_attach_session(&socket_path).await?;
+    let acap =
+        issue_capability_on(&mut aconn, &mut arid, &encode_grant(&exec_grant), "pty").await?;
+    attach_until_ready(
+        &mut aconn,
+        &mut arid,
+        &sandbox_id,
+        &acap,
+        &["/bin/sh"],
+        24,
+        80,
+    )
+    .await?;
+    eprintln!("{test_name}: attached /bin/sh; driving the interactive script");
+
+    // 1. Echo round trip. The $(...) keeps the assertable marker out
+    //    of the line-discipline's echo of our INPUT, so a match can
+    //    only come from the shell's output.
+    let marker = format!("pty-roundtrip-{}", Uuid::new_v4().simple());
+    let (head, tail) = marker.split_at(8);
+    attach_stdin(
+        &mut aconn,
+        format!("echo {head}$(echo {tail})\n").as_bytes(),
+    )
+    .await?;
+    attach_read_until(&mut aconn, &marker, Duration::from_secs(30)).await?;
+
+    // 2. The create-time winsize reached the PTY.
+    attach_stdin(&mut aconn, b"stty size\n").await?;
+    attach_read_until(&mut aconn, "24 80", Duration::from_secs(15)).await?;
+
+    // 3. A live resize lands as TIOCSWINSZ in-guest.
+    attach_resize(&mut aconn, 40, 100).await?;
+    attach_stdin(&mut aconn, b"stty size\n").await?;
+    attach_read_until(&mut aconn, "40 100", Duration::from_secs(15)).await?;
+
+    // 4. Ctrl-C is byte 0x03: it interrupts the foreground sleep and
+    //    the shell answers the next command — no signal plumbing.
+    attach_stdin(&mut aconn, b"sleep 300\n").await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    attach_stdin(&mut aconn, &[0x03]).await?;
+    let marker2 = format!("after-int-{}", Uuid::new_v4().simple());
+    let (h2, t2) = marker2.split_at(8);
+    attach_stdin(&mut aconn, format!("echo {h2}$(echo {t2})\n").as_bytes()).await?;
+    attach_read_until(&mut aconn, &marker2, Duration::from_secs(30)).await?;
+
+    // 5. The in-guest exit code rides the final frame; the daemon
+    //    closes the connection after it.
+    attach_stdin(&mut aconn, b"exit 7\n").await?;
+    let exit = attach_read_exit(&mut aconn, Duration::from_secs(30)).await?;
+    anyhow::ensure!(
+        (exit.exit_code, exit.signal) == (7, 0),
+        "unexpected exit: {exit:?}"
+    );
+    let eof: Option<proto::AttachServerFrame> = aconn.recv().await?;
+    anyhow::ensure!(eof.is_none(), "connection must close after the exit frame");
+    drop(aconn);
+    eprintln!("{test_name}: echo + winsize + resize + 0x03 + exit-code propagation OK");
+
+    // 6. Client-disconnect: attach `sleep 60` directly, vanish, and
+    //    let PtyClose -> master close -> SIGHUP kill it (the PTY-native
+    //    hangup; reattach is deferred in v1.0).
+    let (mut bconn, mut brid) = open_attach_session(&socket_path).await?;
+    let bcap =
+        issue_capability_on(&mut bconn, &mut brid, &encode_grant(&exec_grant), "pty-hup").await?;
+    attach_until_ready(
+        &mut bconn,
+        &mut brid,
+        &sandbox_id,
+        &bcap,
+        &["sleep", "60"],
+        24,
+        80,
+    )
+    .await?;
+    drop(bconn);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await?;
+
+    // 7. The audit story.
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let started = audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.exec_started".into()),
+            ..Default::default()
+        })
+        .await?;
+    let tty_started = started
+        .iter()
+        .filter_map(|e| audit_proto::SandboxExecStartedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.tty)
+        .count();
+    anyhow::ensure!(
+        tty_started == 2,
+        "expected 2 tty exec_started entries, got {tty_started}"
+    );
+    let failed = audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.exec_failed".into()),
+            ..Default::default()
+        })
+        .await?;
+    let details: Vec<String> = failed
+        .iter()
+        .filter_map(|e| audit_proto::SandboxExecFailedPayload::decode(&e.payload[..]).ok())
+        .map(|p| p.detail)
+        .collect();
+    anyhow::ensure!(
+        details.iter().any(|x| x == "exit_code=7"),
+        "missing the exit_code=7 outcome; got {details:?}"
+    );
+    anyhow::ensure!(
+        details.iter().any(|x| x == "signal=1"),
+        "missing the signal=1 (SIGHUP-on-disconnect) outcome; got {details:?}"
+    );
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    eprintln!(
+        "{test_name}: PASS — interactive PTY live on {expected_kind} \
+         (echo, winsize, resize, 0x03, exit 7, SIGHUP-on-disconnect, audit + chain)"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// v1.0/0.10.5 Item 1 (future/0030) — the interactive-broker live drive
+// =============================================================================
+
+/// Read `network_connections` for `sandbox_id` (host, port, protocol, decision,
+/// reason) — the egress proxy's record of exactly what the guest reached and the
+/// allow/deny outcome. Diagnostic output for the interactive-broker drive.
+async fn network_connection_targets(
+    pool: &Pool<Sqlite>,
+    sandbox_id: &str,
+) -> Result<Vec<(String, i64, String, String, Option<String>)>> {
+    let rows = sqlx::query(
+        "SELECT destination_host, destination_port, protocol, decision, reason \
+         FROM network_connections WHERE sandbox_id = ? ORDER BY started_at",
+    )
+    .bind(sandbox_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.get::<String, _>("destination_host"),
+                r.get::<i64, _>("destination_port"),
+                r.get::<String, _>("protocol"),
+                r.get::<String, _>("decision"),
+                r.get::<Option<String>, _>("reason"),
+            )
+        })
+        .collect())
+}
+
+/// Drain attach output for `dur`, appending to `transcript`; returns `Some(exit)`
+/// if the guest exec exited within the window.
+async fn drain_attach(
+    conn: &mut Connection,
+    transcript: &mut Vec<u8>,
+    dur: Duration,
+) -> Option<(i32, i32)> {
+    let deadline = Instant::now() + dur;
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match tokio::time::timeout(remaining, conn.recv::<proto::AttachServerFrame>()).await {
+            Ok(Ok(Some(frame))) => match frame.body {
+                Some(proto::attach_server_frame::Body::OutputChunk(chunk)) => {
+                    transcript.extend_from_slice(&chunk)
+                }
+                Some(proto::attach_server_frame::Body::Exit(e)) => {
+                    return Some((e.exit_code, e.signal));
+                }
+                _ => {}
+            },
+            Ok(Ok(None)) | Ok(Err(_)) | Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Mask any `sk-ant-…` token in a string before printing (key-safety: claude can
+/// echo a key suffix in an approve-key dialog). Keeps the `sk-ant-` prefix, drops
+/// the rest of the token (alnum / `-` / `_`).
+fn redact_sk_ant(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(pos) = rest.find("sk-ant") {
+        out.push_str(&rest[..pos]);
+        out.push_str("sk-ant-REDACTED");
+        let after = &rest[pos + 6..];
+        let end = after
+            .find(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(after.len());
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The v1.0/0.10.5 Item 1 live VERIFICATION (`docs/future/0030`): interactive
+/// `claude` (the TUI / terminal-pane path) brokered to a LOCAL pool via the
+/// **interactive-broker** recipe ([`proxenos_recipes::claude_code_interactive_broker_variant`]
+/// / `recipe register --interactive`).
+///
+/// This is the product realization of the diagnostics that overturned the PRD's
+/// original "thread broker env into the attach" direction: the PTY exec already
+/// inherits the broker env; the real blockers were interactive claude's
+/// hardcoded `api.anthropic.com`/`platform.claude.com` startup preflight + its
+/// `ANTHROPIC_API_KEY` auth gate, both of which ignore `ANTHROPIC_BASE_URL`. The
+/// interactive-broker recipe satisfies both (the two preflight egress hosts + a
+/// launch-issued `sk-ant-api` handle) WITHOUT touching the inference hop, which
+/// still routes to a local pool.
+///
+/// The drive: register an LM Studio backend → enroll the real key → build the
+/// interactive recipe with its handle → launch → assert the in-guest env carries
+/// the BROKER pump address + the alias AND the real key (sha256 — proving the
+/// credential handle injected on a brokered recipe, the Item-1 exception) →
+/// seed claude's `~/.claude.json` (onboarding + the `customApiKeyResponses.approved`
+/// gate, the last-20-char key identifier — never printed) → PTY-attach `claude`,
+/// clear startup, submit a prompt → assert a sandbox-attributed `route.decided`
+/// selected the LOCAL pool via the `proxenos/default` alias (the main inference
+/// brokered locally; auxiliary "unresolved" calls to Anthropic are expected and
+/// not asserted on).
+///
+/// Heavily gated (this drives a real interactive TUI and spends a fraction of a
+/// cent validating the key): `PROXENOS_LIVE_INTERNET_TESTS` (npm setup +
+/// preflight) + `PROXENOS_LIVE_PTY_TESTS` (the opt-in PTY drive) +
+/// `PROXENOS_LIVE_ANTHROPIC_API_KEY` (a REAL `sk-ant-api` key — fake keys 401 at
+/// claude's auth gate) + `PROXENOS_LIVE_LMSTUDIO_TESTS` +
+/// `PROXENOS_LIVE_LMSTUDIO_MODEL`. Devbox-only by construction; never CI. Note
+/// TUI automation is timing-fragile and claude-version-sensitive — when it fails,
+/// the transcript tail + `network_connections` rows ride the error.
+pub async fn drive_live_claude_code_interactive_broker(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if let Some(reason) = live_pty_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    let api_key = match live_anthropic_api_key() {
+        Ok(k) => k,
+        Err(reason) => {
+            eprintln!("skipping {test_name}: {reason}");
+            return Ok(());
+        }
+    };
+    if std::env::var("PROXENOS_LIVE_LMSTUDIO_TESTS").is_err() {
+        eprintln!("skipping {test_name}: PROXENOS_LIVE_LMSTUDIO_TESTS not set");
+        return Ok(());
+    }
+    let Ok(model) = std::env::var("PROXENOS_LIVE_LMSTUDIO_MODEL") else {
+        eprintln!("skipping {test_name}: PROXENOS_LIVE_LMSTUDIO_MODEL not set");
+        return Ok(());
+    };
+    let base_url = std::env::var("PROXENOS_LIVE_LMSTUDIO_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:1234/v1".to_string());
+    let key_hash = sha256_hex(api_key.as_bytes());
+
+    let project = TempDir::new().context("project tempdir")?;
+    let work = TempDir::new().context("work tempdir")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+    let manage_cap = find_cap(&caps, "credential_manage")?;
+
+    // ---- the local inference substrate -------------------------------------
+    register_local_backend(
+        &mut d,
+        &pool_cap,
+        proxenos_pools::BackendKind::LmStudio,
+        &base_url,
+    )
+    .await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!("{test_name}: LM Studio pool {pool_id} for {model} discovered");
+
+    // ---- the interactive-broker recipe (the Item-1 builder) ----------------
+    let credential_id = enroll_credential(&mut d, api_key.as_bytes(), &manage_cap).await?;
+    let cred_uuid = Uuid::parse_str(&credential_id).context("credential_id is a UUID")?;
+    let recipe = proxenos_recipes::claude_code_interactive_broker_variant(
+        "claude-code-interactive",
+        None,
+        proxenos_recipes::CredentialId(cred_uuid),
+    )
+    .context("build the interactive-broker variant")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        proxenos_recipes::codec::recipe_to_proto(&recipe),
+    )
+    .await?;
+
+    let Some(launched) = recipe_launch_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        project.path(),
+        work.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+    let summary = sandbox_get(&mut d, &sandbox_id).await?;
+
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+
+    // ---- the Item-1 exception, asserted in-guest ---------------------------
+    // The base var carries the BROKER pump (still brokered → local), the alias
+    // is the model, AND the credential handle injected the REAL key (sha256
+    // compare, never echoed) — a credential on a brokered recipe, the one
+    // scoped exception to `claude_code_variant`'s broker-no-credential rule.
+    let env_script = format!(
+        "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+         && test \"$(printf %s \"$ANTHROPIC_API_KEY\" | sha256sum | cut -d' ' -f1)\" = \"{key_hash}\""
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!(
+        "{test_name}: in-guest env = broker pump + proxenos/default + the real key (sha256) ✓"
+    );
+
+    // ---- seed claude's config: onboarding + the API-key approval gate -------
+    // Claude Code gates an env-supplied key behind `customApiKeyResponses.approved`
+    // (the last-20-char key identifier); pre-seed it so the automated run clears
+    // the "use this API key?" approval a human would otherwise click. The suffix
+    // is key material → NEVER printed.
+    let approved = if api_key.len() >= 20 {
+        api_key[api_key.len() - 20..].to_string()
+    } else {
+        api_key.clone()
+    };
+    let cfg_json = format!(
+        "{{\"hasCompletedOnboarding\":true,\"theme\":\"dark\",\"hasTrustDialogAccepted\":true,\
+         \"bypassPermissionsModeAccepted\":true,\
+         \"customApiKeyResponses\":{{\"approved\":[\"{approved}\"],\"rejected\":[]}},\
+         \"projects\":{{}}}}"
+    );
+    let seed = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(
+            &format!(
+                "mkdir -p /harness && printf '%s' '{cfg_json}' > /harness/.claude.json && echo seeded"
+            ),
+            15_000,
+        ),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        seed.has_exit_code && seed.exit_code == 0,
+        "seed of /harness/.claude.json failed (exit {}): {}",
+        seed.exit_code,
+        String::from_utf8_lossy(&seed.stderr)
+    );
+
+    // ---- PTY-attach interactive `claude` (the terminal-pane path) ----------
+    let socket_path = wait_for_discovery_file(
+        &d.state_dir.path().join("socket-path"),
+        Duration::from_secs(5),
+    )
+    .await?;
+    let exec_grant = CapabilityGrant::SandboxExec {
+        sandbox_patterns: vec![summary.name.clone()],
+    };
+    let (mut aconn, mut arid) = open_attach_session(&socket_path).await?;
+    let acap = issue_capability_on(
+        &mut aconn,
+        &mut arid,
+        &encode_grant(&exec_grant),
+        "pty-interactive",
+    )
+    .await?;
+    // No attach env overlay: the key is already on PID 1 (the credential handle),
+    // and the PTY exec inherits it — the whole point of the recipe.
+    attach_until_ready(
+        &mut aconn,
+        &mut arid,
+        &sandbox_id,
+        &acap,
+        &["claude"],
+        40,
+        120,
+    )
+    .await?;
+    eprintln!("{test_name}: attached interactive `claude`; letting startup settle (~15s)");
+
+    let mut transcript: Vec<u8> = Vec::new();
+    let exit_early = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(15)).await;
+    let after_startup = String::from_utf8_lossy(&transcript).into_owned();
+    let preflight_failed = after_startup.contains("Unable to connect to Anthropic")
+        || after_startup.contains("Failed to connect to api.anthropic.com");
+    anyhow::ensure!(
+        !preflight_failed && exit_early.is_none(),
+        "interactive claude failed at startup (preflight_failed={preflight_failed}, exit={exit_early:?}) \
+         — the preflight egress or the key approval did not clear"
+    );
+
+    // Dismiss any residual prompt, submit a one-word prompt, drive inference.
+    for _ in 0..2 {
+        attach_stdin(&mut aconn, b"\r").await?;
+        let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
+    }
+    attach_stdin(&mut aconn, b"Reply with exactly the single word: proxenos").await?;
+    let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(2)).await;
+    attach_stdin(&mut aconn, b"\r").await?;
+    let _ = drain_attach(&mut aconn, &mut transcript, Duration::from_secs(90)).await;
+    // Byte-slice first (char-boundary-safe via lossy), then redact any key suffix.
+    let tail_bytes = &transcript[transcript.len().saturating_sub(1600)..];
+    let tail = redact_sk_ant(&String::from_utf8_lossy(tail_bytes));
+    eprintln!(
+        "{test_name}: ---- transcript tail (last 1600 bytes, redacted) ----\n{tail}\n---- end ----"
+    );
+    attach_stdin(&mut aconn, &[0x03]).await.ok();
+    drop(aconn);
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- audit: the main inference provably brokered to the LOCAL pool ------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    let targets = network_connection_targets(store.pool(), &sandbox_id).await?;
+    eprintln!(
+        "{test_name}: ---- network_connections ({} rows) ----",
+        targets.len()
+    );
+    for (host, port, proto_s, decision, reason) in &targets {
+        eprintln!("  {decision:>7}  {host}:{port} ({proto_s})  reason={reason:?}");
+    }
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let decided: Vec<audit_proto::RouteDecidedPayload> = audit
+        .query(AuditQuery::default())
+        .await?
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .collect();
+    let hit = decided
+        .iter()
+        .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided selected the local pool {pool_id} — \
+                 interactive claude did not broker its main inference to local; got: {decided:?}"
+            )
+        })?;
+    anyhow::ensure!(
+        hit.target == "proxenos/default" && hit.resolution == "alias",
+        "the request should have routed via the seeded Any alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: PASS — interactive claude on {expected_kind} brokered main inference \
+         to local pool {pool_id} via proxenos/default ✓"
+    );
+    Ok(())
+}

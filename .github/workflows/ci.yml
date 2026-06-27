@@ -170,14 +170,14 @@ jobs:
         run: sudo spctl --master-disable || true
       - name: warm test binaries (macOS syspolicyd anti-thrash)
         # The first exec of each freshly-built test binary triggers a one-time
-        # macOS syspolicyd security assessment (~1s for our ~165 MB debug
-        # binaries, cached per code-hash). nextest enumerates by exec'ing every
-        # test binary at once (`--list`); ~40 cold 165 MB binaries thrash
-        # syspolicyd (300%+ CPU) and the list phase can wedge for minutes. This
-        # builds the ci-profile binaries and warms them at bounded concurrency
-        # so the assessment is paid without the thundering herd; the next step
-        # reuses the same build. No-op on non-macOS. See docs/future/0024 and the
-        # script header.
+        # macOS syspolicyd security assessment (size-dependent, up to ~1s for the
+        # 172 MB AVF harness; cached per code-hash). nextest enumerates by
+        # exec'ing every test binary at once (`--list`); dozens of cold binaries
+        # thrash syspolicyd (300%+ CPU) and the list phase can wedge for minutes.
+        # This builds the ci-profile binaries and warms them at bounded
+        # concurrency (90s per-binary watchdog) so the assessment is paid without
+        # the thundering herd; the next step reuses the same build. No-op on
+        # non-macOS. See docs/future/0024 and the script header.
         run: scripts/warm-macos-test-binaries.sh ci
       - name: test (nextest, serial-sandboxes enforced)
         run: cargo nextest run --workspace --profile ci

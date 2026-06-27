@@ -5,7 +5,7 @@ on the devbox and macOS — recorded when nextest CI first ran the Linux PTY twi
 
 ## What
 
-`live_linux_pty_attach_interactive_session` (`crates/proxenos-daemon/tests/attach_live_e2e.rs`)
+`live_linux_pty_attach_interactive_session` (`crates/proxenos-daemon/tests/integration/attach_live_e2e.rs`)
 — the v1.0/8.1 acceptance-#1 live PTY drive (`common::drive_live_pty_attach`) —
 **fails on the GitHub-hosted `ubuntu-latest` rootless runner** while passing on
 the x86_64 devbox. The sandbox *creates* fine (the unprivileged-userns container

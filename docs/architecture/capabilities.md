@@ -321,7 +321,7 @@ variant is `#[non_exhaustive]` so the change is forward-compatible.
   `proto/ipc.proto` (tags 20–24),
   `proto/audit_events.proto` (capability.* payloads).
 - **Tests**: `crates/proxenos-capabilities/tests/`,
-  `crates/proxenos-daemon/tests/capabilities_e2e.rs`,
+  `crates/proxenos-daemon/tests/integration/capabilities_e2e.rs`,
   `crates/proxenos-kernel/tests/handshake.rs`.
 - **PRDs**: `docs/foundation/phase-2-capability-system.md` (normative),
   `docs/architecture/amendments/01-worker-tiering-and-provider-boundary.md`

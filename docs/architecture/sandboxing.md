@@ -181,7 +181,7 @@ control-channel handshake, neither available unprivileged. It landed in mileston
 4.9 — the daemon-tier live e2e (`sandbox_live_e2e.rs` on Linux,
 `sandbox_live_e2e_macos.rs` on macOS AVF) drives the whole lifecycle against a
 real container/VM through a real `proxd`. 4.8's own e2e
-(`crates/proxenos-daemon/tests/sandbox_e2e.rs`) covers the dispatch →
+(`crates/proxenos-daemon/tests/integration/sandbox_e2e.rs`) covers the dispatch →
 capability → ownership → error layer hermetically, self-skipping the
 registry-dependent assertions on a host with no native backend.
 
