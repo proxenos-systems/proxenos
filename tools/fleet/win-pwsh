@@ -33,7 +33,7 @@ while [[ $# -gt 0 ]]; do
     --host) host="$2"; shift 2;;
     -c) mode="cmd";  arg="$2"; shift 2;;
     -f) mode="file"; arg="$2"; shift 2;;
-    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "${BASH_SOURCE[0]}"; exit 0;;
     *) echo "win-pwsh: unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -42,7 +42,7 @@ case "$mode" in
   cmd)  script="$arg";;
   file) [[ -f "$arg" ]] || { echo "win-pwsh: no such file: $arg" >&2; exit 2; }
         script="$(cat -- "$arg")";;
-  *)    script="$(cat)";;   # stdin
+  *)    script="$(cat)";;
 esac
 
 # Always quiet the CLIXML progress stream at the source; the caller still owns
