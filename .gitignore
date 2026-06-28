@@ -41,6 +41,10 @@ target
 # git bundles produced by local `git bundle` exports.
 *.bundle
 
+# Fleet harness: per-machine host/path config stays local; the generic
+# tools/fleet/ scripts + README + fleet.env.example are tracked.
+/tools/fleet/fleet.env
+
 # Control-plane app (v1.0/8.3): frontend deps + build output, and the
 # Tauri build-script's regenerated capability schemas.
 /app/node_modules/

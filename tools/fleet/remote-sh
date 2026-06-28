@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Open an interactive shell on the Linux devbox in the synced working tree —
+# for poking at a gate failure (journalctl --user, systemd-cgls, podman, cargo).
+#
+#   tools/fleet/remote-sh             # sync, then a shell in the synced tree
+#   tools/fleet/remote-sh --no-sync   # skip the rsync, just connect
+#
+# Reads the same tools/fleet/fleet.env as remote-gate.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd "${here}/../.." && pwd -P)"
+
+env_file="${here}/fleet.env"
+if [[ ! -f "$env_file" ]]; then
+  echo "error: ${env_file} not found (cp fleet.env.example fleet.env)." >&2
+  exit 2
+fi
+# shellcheck disable=SC1090
+source "$env_file"
+: "${FLEET_LINUX_HOST:?set FLEET_LINUX_HOST in fleet.env}"
+: "${FLEET_LINUX_DIR:=fleet/proxenos}"
+: "${FLEET_TOOLCHAIN_ENV:=}"
+
+if [[ "${1:-}" != "--no-sync" ]]; then
+  rsync_bin="$(command -v rsync || true)"
+  if [[ -z "$rsync_bin" ]]; then echo "error: rsync not found" >&2; exit 1; fi
+  [[ -x /opt/homebrew/bin/rsync ]] && "$rsync_bin" --version 2>/dev/null | grep -qi openrsync && rsync_bin=/opt/homebrew/bin/rsync
+  ssh "${FLEET_LINUX_HOST}" "mkdir -p \"${FLEET_LINUX_DIR}\""   # rsync won't create missing parents
+  echo ">> sync ${repo_root} -> ${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+  "$rsync_bin" -az --delete --filter=':- .gitignore' \
+    --exclude '.git/' --exclude 'target/' --exclude 'third_party/*/target/' \
+    "${repo_root}/" "${FLEET_LINUX_HOST}:${FLEET_LINUX_DIR}/"
+fi
+
+toolchain=""
+[[ -n "$FLEET_TOOLCHAIN_ENV" ]] && toolchain="[ -f \"${FLEET_TOOLCHAIN_ENV}\" ] && . \"${FLEET_TOOLCHAIN_ENV}\";"
+
+exec ssh -t "$FLEET_LINUX_HOST" "cd \"${FLEET_LINUX_DIR}\"; ${toolchain} exec \"\$SHELL\""
