@@ -77,6 +77,31 @@ tools/fleet/remote-sh --no-sync  # just connect
   serializes poorly. The nextest `serial-sandboxes` group already serializes the
   container tests *within* a run.
 
+## win-pwsh — run PowerShell on a Windows fleet box (Mjolnir)
+
+The Windows fleet box (Mjolnir — the native-Windows Claude Code host + Windows-Proxenos
+/ Lemonade dev host; **not** a Linux gate) is driven from the Mac the same way: over SSH.
+But PowerShell-over-SSH has sharp edges — `powershell -Command -` reading a piped script
+trips PSReadLine ("Specified method is not supported") on every line over a TTY-less
+session and truncates output; nested quoting is fragile; CLIXML progress noise pollutes
+stderr; and a big inline command hits the ~8 KB Windows command-line limit. `win-pwsh`
+hides all of that:
+
+```sh
+tools/fleet/win-pwsh -c 'hostname; whoami'      # inline command
+tools/fleet/win-pwsh -f setup.ps1               # run a local .ps1
+tools/fleet/win-pwsh < setup.ps1                # script on stdin
+tools/fleet/win-pwsh --host other-win -c '...'  # override the default host
+```
+
+It base64(UTF-16LE)-encodes the script into `powershell -EncodedCommand` (no stdin, no
+PSReadLine), **auto-falls-back to `scp` + `-File`** when the script is too long for the
+command line, silences the CLIXML stream, and passes the **remote exit code** straight
+through. Host = `$FLEET_WIN_HOST` (fleet.env), else the `mjolnir` ssh alias. For files,
+plain `scp` is already reliable: `scp x 'mjolnir:C:/Users/dustin/...'`. Background on the
+gotchas (the gh-token DPAPI trap, the memory directory-junction) is in the
+`project_mjolnir_setup` fleet-memory fact.
+
 ## Not yet built
 
 A `--git` reproducible mode (push the branch to a bare fleet remote on the box and
