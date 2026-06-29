@@ -12,25 +12,29 @@
 //!    Used by the OCI spec's one-shot path that the native-Linux
 //!    backend wires up in 4.4.
 //!
-//! Two transports / identity sources (one per backend):
+//! Two identity sources — the container path and the kernel-cmdline
+//! VM path (shared by both VM backends):
 //!
 //! - **Linux container path** (4.4): identity from env
 //!   (`PROXENOS_SANDBOX_ID` + `PROXENOS_SANDBOX_NONCE`), daemon
 //!   socket is a bind-mounted Unix socket at
 //!   `/run/proxenos/daemon.sock`. The native-Linux backend's
 //!   libcontainer spec passes these env vars and the bind mount.
-//! - **macOS AVF VM path** (4.5d): identity from `/proc/cmdline`
-//!   tokens (`proxenos.sandbox_id=` + `proxenos.nonce=`), daemon
-//!   socket is vsock CID=2 port=52000. Dispatched by the presence
-//!   of `proxenos.transport=vsock` in `/proc/cmdline`. The AVF
-//!   backend bakes these tokens into the kernel command line at
-//!   VM-create time.
+//! - **VM path** — identity from `/proc/cmdline` tokens
+//!   (`proxenos.sandbox_id=` + `proxenos.nonce=`), daemon socket is
+//!   `AF_VSOCK` CID=2 port=52000. Two backends share it, dispatched
+//!   by `proxenos.transport` in `/proc/cmdline`: **macOS AVF**
+//!   (`=vsock`, 4.5d) over virtio-vsock, and **Windows HCS**
+//!   (`=hvsock`, v1.0/phase-12) over Hyper-V `hv_sock` — which
+//!   presents the same `AF_VSOCK` ABI, so the dial and handshake are
+//!   identical and only the token string differs. Each backend bakes
+//!   these tokens into the kernel command line at VM-create time.
 //!
 //! No-args dispatch: if invoked with no argv (the kernel's
-//! `init=/sbin/proxenos-agent-entrypoint` path, which calls init
-//! with empty argv) AND `/proc/cmdline` carries
-//! `proxenos.transport=vsock`, default to `--daemon` mode. This
-//! is how the macOS AVF VM enters the daemon loop without the
+//! `init=`/`rdinit=/sbin/proxenos-init` path, which calls init
+//! with empty argv) AND `/proc/cmdline` carries a VM transport
+//! (`proxenos.transport=vsock` or `=hvsock`), default to `--daemon`
+//! mode. This is how a VM guest enters the daemon loop without the
 //! kernel needing to pass argv via the `--` separator.
 //!
 //! Milestone 4.4b: BEFORE either dispatch, the entrypoint applies
@@ -91,11 +95,11 @@ pub fn run() {
         Some("--daemon") => run_daemon(),
         Some(cmd) => run_argv(cmd, &args[2..]),
         None => {
-            // No argv: the kernel's `init=...` path lands here.
-            // If /proc/cmdline says we're in an AVF VM, default to
-            // --daemon. Otherwise treat as a usage error.
+            // No argv: the kernel's `init=`/`rdinit=` path lands here.
+            // If /proc/cmdline says we're on a VM path (AVF vsock / HCS
+            // hvsock), default to --daemon. Otherwise treat as a usage error.
             let cmdline = read_proc_cmdline();
-            if parse_cmdline(&cmdline).get("proxenos.transport").copied() == Some("vsock") {
+            if is_vm_transport(&parse_cmdline(&cmdline)) {
                 run_daemon();
             } else {
                 eprintln!(
@@ -316,8 +320,8 @@ fn rootfs_is_read_only() -> bool {
 fn mount_shares_from_cmdline() -> Result<(), String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
-    // Only the AVF VM path carries mount tokens.
-    if toks.get("proxenos.transport").copied() != Some("vsock") {
+    // Only the kernel-cmdline VM paths (AVF vsock / HCS hvsock) carry mount tokens.
+    if !is_vm_transport(&toks) {
         return Ok(());
     }
 
@@ -372,7 +376,7 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
 fn apply_env_from_cmdline() -> Result<(), String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
-    if toks.get("proxenos.transport").copied() != Some("vsock") {
+    if !is_vm_transport(&toks) {
         return Ok(());
     }
     let mut entries = prefixed_tokens(&toks, "proxenos.env.");
@@ -703,9 +707,9 @@ fn discover_identity() -> Result<Identity, String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
     match toks.get("proxenos.transport").copied() {
-        Some("vsock") => identity_from_cmdline(&toks),
+        Some(t) if VM_TRANSPORTS.contains(&t) => identity_from_cmdline(&toks),
         Some(other) => Err(format!(
-            "unsupported proxenos.transport={other:?}; only \"vsock\" or unset is accepted"
+            "unsupported proxenos.transport={other:?}; only \"vsock\", \"hvsock\", or unset is accepted"
         )),
         None => identity_from_env(),
     }
@@ -713,11 +717,13 @@ fn discover_identity() -> Result<Identity, String> {
 
 fn identity_from_cmdline(toks: &HashMap<&str, &str>) -> Result<Identity, String> {
     let sid = toks.get("proxenos.sandbox_id").copied().ok_or_else(|| {
-        "proxenos.sandbox_id missing from /proc/cmdline (required when proxenos.transport=vsock)"
+        "proxenos.sandbox_id missing from /proc/cmdline (required on the VM path: \
+         proxenos.transport=vsock|hvsock)"
             .to_string()
     })?;
     let nonce = toks.get("proxenos.nonce").copied().ok_or_else(|| {
-        "proxenos.nonce missing from /proc/cmdline (required when proxenos.transport=vsock)"
+        "proxenos.nonce missing from /proc/cmdline (required on the VM path: \
+         proxenos.transport=vsock|hvsock)"
             .to_string()
     })?;
     Ok(Identity {
@@ -765,6 +771,23 @@ fn parse_cmdline(s: &str) -> HashMap<&str, &str> {
             Some((k, v))
         })
         .collect()
+}
+
+/// `proxenos.transport` values that select the kernel-cmdline VM identity
+/// path: macOS AVF `vsock` and Windows HCS `hvsock`. Both dial `AF_VSOCK` to
+/// host CID 2 port 52000 — `hv_sock` presents the same `AF_VSOCK` ABI as the
+/// virtio transport — so identity discovery (`identity_from_cmdline`) and every
+/// cmdline-token gate (env / mounts / no-argv `--daemon` default) treat them
+/// identically; only the token string differs (the daemon's
+/// `NativeWindowsVmBackend` emits `hvsock`, the AVF backend emits `vsock`).
+const VM_TRANSPORTS: [&str; 2] = ["vsock", "hvsock"];
+
+/// Whether `/proc/cmdline` puts us on a kernel-cmdline VM path (vsock or
+/// hvsock) — i.e. identity, env, and mounts ride cmdline tokens rather than the
+/// Linux-container env/UDS path.
+fn is_vm_transport(toks: &HashMap<&str, &str>) -> bool {
+    toks.get("proxenos.transport")
+        .is_some_and(|t| VM_TRANSPORTS.contains(t))
 }
 
 // ============================================================
@@ -2085,6 +2108,48 @@ mod tests {
         );
         let err = identity_from_cmdline(&toks).unwrap_err();
         assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
+    }
+
+    #[test]
+    fn is_vm_transport_accepts_vsock_and_hvsock_only() {
+        // The kernel-cmdline VM paths (AVF vsock + HCS hvsock) gate identity,
+        // env, and mounts on cmdline tokens; the container path (UDS / no
+        // transport token) must not.
+        assert!(is_vm_transport(&parse_cmdline("proxenos.transport=vsock")));
+        assert!(is_vm_transport(&parse_cmdline("proxenos.transport=hvsock")));
+        assert!(!is_vm_transport(&parse_cmdline("proxenos.transport=uds")));
+        assert!(!is_vm_transport(&parse_cmdline("console=ttyS0")));
+        assert!(!is_vm_transport(&parse_cmdline("")));
+    }
+
+    #[test]
+    fn parse_cmdline_windows_hcs_shape() {
+        // Mirrors the cmdline the Windows HCS backend's `create()` emits (see
+        // crates/proxenos-sandbox/src/backend/native_windows_vm.rs): `console=ttyS0`,
+        // `rdinit=` (initramfs-only — no `root=`), `transport=hvsock`, and the
+        // namespaced `proxenos.env.<i>=` tokens.
+        let cmd = "console=ttyS0 \
+                   proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                   proxenos.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                   proxenos.transport=hvsock rdinit=/sbin/proxenos-init \
+                   proxenos.env.0=FOO=bar";
+        let m = parse_cmdline(cmd);
+        assert_eq!(m.get("proxenos.transport"), Some(&"hvsock"));
+        assert_eq!(m.get("console"), Some(&"ttyS0"));
+        assert_eq!(m.get("rdinit"), Some(&"/sbin/proxenos-init"));
+        assert!(is_vm_transport(&m));
+        // hvsock routes through the same transport-agnostic identity builder as
+        // vsock — the dial target is host CID 2:52000 either way.
+        let id = identity_from_cmdline(&m).expect("hvsock identity");
+        assert_eq!(id.sandbox_id[0], 0x11);
+        assert_eq!(id.sandbox_id[15], 0x55);
+        assert!(matches!(
+            id.transport,
+            Transport::Vsock {
+                cid: DAEMON_VSOCK_CID,
+                port: DAEMON_VSOCK_PORT
+            }
+        ));
     }
 
     // v1.0/3.4: the egress relay byte-pump. Hermetic — loopback
