@@ -10,16 +10,27 @@
 //! never sees the TLS bytes that follow — credentials brokered into
 //! `Authorization` headers stay end-to-end encrypted.
 
+// On Windows the egress *serving* path (`serve` + its private helpers) has no
+// caller yet: the UDS entry point (`handle_uds_connection`) is `cfg(unix)` and
+// the vsock entry point (`EgressProxy::serve_vsock_connection`) is `cfg(macos)`.
+// The transport-neutral `serve` stays compiled and ready for the M12.4 HvSocket
+// egress data-plane; until that caller lands, suppress the Windows-only
+// dead-code warnings (inert on macOS/Linux).
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use std::time::Instant;
 
 use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityError, CapabilityGrant, CheckContext, Protocol};
+#[cfg(unix)]
 use proxenos_ipc::read_peer_info;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::SandboxId;
 use time::OffsetDateTime;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpStream, UnixStream};
+use tokio::net::TcpStream;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use uuid::Uuid;
 
 use super::EgressProxy;
@@ -36,6 +47,11 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 /// transport-neutral [`serve`]. Errors are logged and the connection
 /// dropped; this never propagates — one bad connection must not take
 /// down the accept loop.
+///
+/// Unix-only: `UnixStream` + the `SO_PEERCRED` PID lookup (`read_peer_info`)
+/// have no Windows analogue. The Windows backend attributes by HvSocket `VmId`,
+/// not peer PID, and will hand its stream to [`serve`] directly (M12.4).
+#[cfg(unix)]
 pub(super) async fn handle_uds_connection(proxy: &EgressProxy, client: UnixStream) {
     // 1. Identify the originating sandbox from the peer's PID. A
     //    connection we cannot attribute is dropped silently (no policy

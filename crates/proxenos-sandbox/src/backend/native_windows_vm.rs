@@ -216,6 +216,12 @@ impl std::fmt::Debug for NativeWindowsVmBackend {
     }
 }
 
+// Skeleton: the lifecycle methods below are `todo!()` stubs whose params are not
+// yet read, and `todo!()` does not suppress `unused_variables`. One block-level
+// allow keeps the Windows skeleton warning-clean — preferred over `_`-prefixing,
+// which would churn back when the M12.3-real bodies land and start consuming the
+// params.
+#[allow(unused_variables)]
 impl NativeWindowsVmBackend {
     /// HvSocket control-service port (the macOS `CONTROL_VSOCK_PORT` analogue). The
     /// service GUID is `proxenos_hcs::service_guid_for_port(CONTROL_PORT)`. The

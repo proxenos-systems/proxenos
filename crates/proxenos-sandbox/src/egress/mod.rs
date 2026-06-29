@@ -32,14 +32,19 @@ mod proxy;
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+// `Path`/`JoinHandle` are used only by the Unix-only `bind_uds` accept loop.
+#[cfg(unix)]
 use std::path::Path;
 use std::sync::Arc;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityEngine, NetworkPolicy};
 use proxenos_types::{CapabilityId, SandboxId, SessionId};
+#[cfg(unix)]
 use tokio::net::UnixListener;
+#[cfg(unix)]
 use tokio::task::JoinHandle;
 
 use crate::attribution::Attribution;
@@ -56,6 +61,9 @@ use crate::attribution::Attribution;
 /// Lives here (the egress module is compiled on every target) because
 /// `oci_spec` is `cfg(target_os = "linux")` and unreachable from the
 /// macOS backend (`docs/prds/v1.0/phase-3-design-notes.md` §4).
+// Both consumers (`oci_spec` linux, `native_macos_vm` macos) are absent on
+// Windows; the M12.4 HvSocket egress data-plane will reference it then.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 
 /// Errors from binding or running the egress proxy.
@@ -87,6 +95,10 @@ pub enum EgressError {
 pub struct EgressProxy {
     capabilities: Arc<dyn CapabilityEngine>,
     audit: Arc<dyn AuditLog>,
+    // Read only by the Unix-only `handle_uds_connection` (peer-PID attribution);
+    // on Windows the HvSocket data-plane attributes by `VmId`, so this is unread
+    // until/unless the M12.4 egress path uses it. Inert on macOS/Linux.
+    #[cfg_attr(not(unix), allow(dead_code))]
     attribution: Arc<Attribution>,
     registry: PolicyRegistry,
     store: Arc<crate::store::SandboxStore>,
@@ -168,6 +180,11 @@ impl EgressProxy {
     /// and that connection dropped without disturbing the loop. The
     /// returned [`JoinHandle`] owns the accept loop — drop or `abort` it
     /// to stop accepting.
+    ///
+    /// Unix-only: the UDS transport (`UnixListener` + `0600` perms) has no
+    /// Windows analogue. The Windows backend (v1.0/phase-12) uses per-VM
+    /// HvSocket listeners, not a shared UDS, so it never calls this.
+    #[cfg(unix)]
     pub async fn bind_uds(self: &Arc<Self>, path: &Path) -> Result<JoinHandle<()>, EgressError> {
         let listener = match UnixListener::bind(path) {
             Ok(listener) => listener,

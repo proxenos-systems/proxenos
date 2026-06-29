@@ -89,6 +89,10 @@ pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
 /// Map a [`Signal`] to its POSIX number. Shared by both native backends — the
 /// in-guest entrypoint interprets the integer the same way regardless of host.
 /// Append-only: a new variant must be added here AND in [`signal_str`].
+// Dead on Windows until the M12.3-real `native_windows_vm` lifecycle bodies call
+// it (the skeleton's `todo!()` bodies don't yet); inert on macOS/Linux, where the
+// native backends use it.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn signal_to_int(s: Signal) -> i32 {
     match s {
         Signal::Term => 15,
@@ -103,6 +107,7 @@ fn signal_to_int(s: Signal) -> i32 {
 /// Discriminant string for the `sandbox.signal_sent` audit payload. Shared by
 /// both native backends. Append-only; matches the documented set in
 /// `proto/audit_events.proto:202`.
+#[cfg_attr(not(unix), allow(dead_code))] // dead on Windows until the M12.3-real bodies land
 fn signal_str(s: Signal) -> &'static str {
     match s {
         Signal::Term => "term",
@@ -135,6 +140,7 @@ fn exec_started_payload(
 }
 
 /// Build the `sandbox.exec_failed` audit payload. Shared by both native backends.
+#[cfg_attr(not(unix), allow(dead_code))] // dead on Windows until the M12.3-real bodies land
 fn exec_failed_payload(
     sandbox_id: SandboxId,
     argv_hash: &str,
@@ -150,6 +156,7 @@ fn exec_failed_payload(
 }
 
 /// Build the `sandbox.destroyed` audit payload. Shared by both native backends.
+#[cfg_attr(not(unix), allow(dead_code))] // dead on Windows until the M12.3-real bodies land
 fn destroyed_payload(
     sandbox_id: SandboxId,
     reason: &str,
