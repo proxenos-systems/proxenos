@@ -23,8 +23,10 @@
 //! Three divergences from the AVF twin are load-bearing (see the per-method
 //! comments): (1) HCS `create`/`start`/`shutdown` are synchronous-blocking, so
 //! every call runs under [`tokio::task::spawn_blocking`]; (2) the HvSocket host
-//! listener bind is start-independent, so `create()` binds the control listener
-//! **before** `ComputeSystem::start` (strictly closing the AVF post-start race);
+//! listener binds the compute-system `VmId`, so `create()` binds **after**
+//! `ComputeSystem::create` (the `VmId` must exist — binding earlier fails
+//! `WSAEADDRNOTAVAIL`) but **before** `ComputeSystem::start` (closing the AVF
+//! post-start race, where the vsock device exists only post-start);
 //! (3) the supervisor is wall-clock-only — the HCS binding exposes no
 //! spontaneous-exit signal yet (see [`super::windows_uvm_supervisor_task`]).
 //!
@@ -185,6 +187,17 @@ pub struct NativeWindowsVmBackendDeps {
     /// Path to the single-file initramfs paired with `guest_kernel`
     /// (`${state_dir}/windows-guest/initrd.img`).
     pub guest_initrd: PathBuf,
+    /// Host principals (SDDL SID strings) permitted to BIND the per-UVM control
+    /// HvSocket listener. Production default is LocalSystem + the per-VM worker
+    /// account (`[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]`); an elevated-admin
+    /// live test must append `"BA"` (Builtin Admins) or the bind is denied
+    /// `WSAEACCES` — the M12.2 smoke finding, first exercised on the live
+    /// `create()` path (the synthetic loopback tests bind no real HvSocket). The
+    /// connect descriptor reuses this set, which is harmless: production listens
+    /// host-side and the guest dials out, and the `SandboxControlHello` nonce is
+    /// the authenticator behind it (ADR 0013). M12.5 finalizes the production
+    /// default to a dedicated proxd service account.
+    pub control_service_principals: Vec<&'static str>,
     /// Daemon-side egress proxy. Wiring is deferred to M12.4 (the raw-stream
     /// plumbing); held for deps symmetry with the AVF twin.
     pub egress: Option<Arc<EgressProxy>>,
@@ -199,6 +212,16 @@ impl std::fmt::Debug for NativeWindowsVmBackendDeps {
             .field("state_dir", &self.state_dir)
             .finish_non_exhaustive()
     }
+}
+
+impl NativeWindowsVmBackendDeps {
+    /// The production default for [`Self::control_service_principals`]: LocalSystem
+    /// plus the per-VM worker virtual account (`S-1-5-83-0`), scoped — NEVER World
+    /// (ADR 0013). M12.5's registry/daemon wiring passes `.to_vec()` of this; an
+    /// elevated-admin live test appends `"BA"` so its `create()` HvSocket bind
+    /// succeeds (the M12.2 smoke finding).
+    pub const DEFAULT_CONTROL_SERVICE_PRINCIPALS: [&'static str; 2] =
+        [SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES];
 }
 
 /// Native-Windows sandbox backend (Host Compute Service Linux UVM).
@@ -222,6 +245,9 @@ pub struct NativeWindowsVmBackend {
     guest_kernel: PathBuf,
     /// Initramfs image path (`${state_dir}/windows-guest/initrd.img`).
     guest_initrd: PathBuf,
+    /// Host SDDL principals allowed to bind the control HvSocket listener (see
+    /// [`NativeWindowsVmBackendDeps::control_service_principals`]).
+    control_service_principals: Vec<&'static str>,
     /// Egress data-plane is deferred to M12.4; held inert.
     #[allow(dead_code)]
     egress: Option<Arc<EgressProxy>>,
@@ -276,6 +302,7 @@ impl NativeWindowsVmBackend {
             broker: deps.broker,
             guest_kernel: deps.guest_kernel,
             guest_initrd: deps.guest_initrd,
+            control_service_principals: deps.control_service_principals,
             egress: deps.egress,
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
@@ -416,9 +443,12 @@ impl NativeWindowsVmBackend {
         }
 
         // Build the SchemaVersion-2.1 compute-system document. The control service
-        // descriptors are scoped to LocalSystem + the per-VM worker virtual account
-        // — NEVER World (ADR 0013). The final proxd principal (Hyper-V Admins vs
-        // SYSTEM) is empirical at M12.5; parameterizing it is the M12.5 seam.
+        // descriptors are scoped to `self.control_service_principals` (default
+        // LocalSystem + the per-VM worker virtual account) — NEVER World (ADR 0013).
+        // The binding principal is parameterized (the M12.4 seam): an elevated-admin
+        // live test appends `"BA"` so its `create()` bind succeeds, while production
+        // keeps the scoped default; M12.5 finalizes it to a dedicated proxd service
+        // account.
         let (cpu_count, effective_cpu_millicores) =
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
         let memory_mib = (spec.limits.memory_bytes / (1024 * 1024)).max(1) as u32;
@@ -431,28 +461,15 @@ impl NativeWindowsVmBackend {
             )
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(format!(r"\\.\pipe\proxenos-com0-{vm_id}"))
-            .service(
-                &control_svc,
-                true,
-                &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES],
-            )
+            .service(&control_svc, true, &self.control_service_principals)
             .to_json();
 
-        // 1. Bind the HOST control listener BEFORE create/start. Unlike AVF (whose
-        //    socket device exists only post-start), the HvSocket host bind is
-        //    start-independent, so the host is listening before the guest can boot —
-        //    strictly closing the AVF post-start race window.
-        let listener = match HvSocketListener::bind(vm_id, control_svc) {
-            Ok(l) => l,
-            Err(e) => {
-                self.audit_create_failed(&spec, "hvsocket_bind", &e.to_string(), pass)
-                    .await;
-                return Err(SandboxError::Backend(format!("hvsocket bind: {e}")));
-            }
-        };
-
-        // 2. Create the compute system. HCS calls are synchronous-blocking, so they
-        //    run on the blocking pool.
+        // 1. Create the compute system. HCS calls are synchronous-blocking, so they
+        //    run on the blocking pool. The compute-system GUID IS the HvSocket
+        //    `VmId` the host listener binds below, so create MUST precede bind:
+        //    binding a not-yet-created `VmId` fails `WSAEADDRNOTAVAIL` (WSA 10049),
+        //    confirmed live on Mjolnir at M12.4's first `create()`. The M12.2 smoke
+        //    binds in this same create -> bind -> start order.
         let system = {
             let doc = document;
             match tokio::task::spawn_blocking(move || ComputeSystem::create(vm_id, &doc)).await {
@@ -468,6 +485,20 @@ impl NativeWindowsVmBackend {
                         .await;
                     return Err(err);
                 }
+            }
+        };
+
+        // 2. Bind the HOST control listener now that the VM exists, but BEFORE
+        //    `start` — so the host is already listening when the guest dials,
+        //    closing the AVF post-start race (on AVF the vsock device exists only
+        //    post-start). On bind failure, returning drops the last `system` Arc,
+        //    which closes the handle and terminates the created-but-unstarted UVM.
+        let listener = match HvSocketListener::bind(vm_id, control_svc) {
+            Ok(l) => l,
+            Err(e) => {
+                self.audit_create_failed(&spec, "hvsocket_bind", &e.to_string(), pass)
+                    .await;
+                return Err(SandboxError::Backend(format!("hvsocket bind: {e}")));
             }
         };
 
@@ -1345,6 +1376,10 @@ mod tests {
             broker,
             guest_kernel: tmp.path().join("bzImage"),
             guest_initrd: tmp.path().join("initrd.img"),
+            // The synthetic handshake tests use a TCP-loopback `Connection`, never a
+            // real HvSocket bind, so the production default suffices (no `BA`).
+            control_service_principals:
+                NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec(),
             egress: None,
             inference: None,
         }));

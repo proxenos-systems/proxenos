@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Integration tests for the native-Windows HCS sandbox backend
+//! ([`NativeWindowsVmBackend`]) — the live `create → exec → destroy` proof that
+//! discharges the M12.3 honest-descope debt (M12.3 proved the handshake *logic*
+//! synthetically over a TCP-loopback `Connection`; this boots a REAL Hyper-V
+//! Linux UVM over HCS and round-trips an exec over a real HvSocket control
+//! channel). The AVF twin's `native_macos_vm.rs` is the structural template.
+//!
+//! These tests drive the backend end-to-end: real `Store`, `AuditLog`,
+//! `IdentityStore`, `CapabilityEngineImpl`, `BrokerImpl` (memory backend), and a
+//! real UVM booted from the M12.4 Debian-trixie initramfs + the (WSL2) kernel.
+//!
+//! ## Gates (opt-in + serial, mirroring the AVF + proxenos-hcs suites)
+//!
+//! - `PROXENOS_RUN_WINDOWS_HCS_TESTS` must be set (these bind a real HvSocket and
+//!   boot a UVM, which needs an elevated token — they false-pass nowhere).
+//! - `PROXENOS_WINDOWS_GUEST_KERNEL` / `PROXENOS_WINDOWS_GUEST_INITRD` must point
+//!   at the staged kernel + initramfs (the `windows_guest_image.rs` embed module
+//!   is M12.5; M12.4 stages on the host and env-points, the smoke convention). A
+//!   set gate with a missing path panics loudly — a misconfigured run never
+//!   green-falsely skips.
+//! - `create()` binds the per-UVM control service scoped to LocalSystem + the
+//!   per-VM worker account; an elevated-admin test process must add Builtin
+//!   Admins (`"BA"`) to bind, else the bind is denied (WSAEACCES). The round-trip
+//!   test passes `BA`; [`create_bind_denied_without_builtin_admins`] omits it to
+//!   prove the scoped descriptor is enforced on the live `create()` path.
+
+#![cfg(target_os = "windows")]
+
+use proxenos_audit::{AuditLog, SqliteAuditLog};
+use proxenos_capabilities::{
+    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+};
+use proxenos_credentials::BrokerImpl;
+use proxenos_credentials::backend::MemoryBackend;
+use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+use proxenos_sandbox::attribution::Attribution;
+use proxenos_sandbox::backend::NativeWindowsVmBackend;
+use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
+use proxenos_sandbox::spec::{
+    NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
+};
+use proxenos_sandbox::{ExecCommand, SandboxKind, SandboxStore};
+use proxenos_store::Store;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tempfile::TempDir;
+
+#[allow(dead_code)] // Some fields aren't read by every test.
+struct Harness {
+    _tmp: TempDir,
+    audit: Arc<dyn AuditLog>,
+    identity: Arc<dyn IdentityStore>,
+    capabilities: Arc<dyn CapabilityEngine>,
+    broker: Arc<proxenos_credentials::BrokerImpl>,
+    backend: Arc<NativeWindowsVmBackend>,
+}
+
+/// Read a required absolute-path env var; panic loudly (never green-falsely) when
+/// the suite is opted-in but a guest path is unset — the smoke convention.
+fn required_guest_path(var: &str) -> PathBuf {
+    match std::env::var(var) {
+        Ok(v) if !v.is_empty() => PathBuf::from(v),
+        _ => panic!(
+            "PROXENOS_RUN_WINDOWS_HCS_TESTS is set but {var} is missing. The HCS-VM \
+             tests need a staged kernel + initramfs (no embed module until M12.5). Set \
+             {var} to the absolute path of the staged guest artifact (see \
+             assets/windows-guest/ and the phase-12 PRD)."
+        ),
+    }
+}
+
+/// Build the backend with the given control-service bind principals (the
+/// round-trip test passes `BA`; the SDDL-enforcement test omits it).
+async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+
+    let tmp = TempDir::new().unwrap();
+    let state_dir = tmp.path().to_path_buf();
+
+    let guest_kernel = required_guest_path("PROXENOS_WINDOWS_GUEST_KERNEL");
+    let guest_initrd = required_guest_path("PROXENOS_WINDOWS_GUEST_INITRD");
+
+    let store = Store::open(&state_dir).await.unwrap();
+    let pool = store.pool().clone();
+
+    let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+    let identity: Arc<dyn IdentityStore> =
+        Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
+    let capabilities: Arc<dyn CapabilityEngine> =
+        Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+    let broker = Arc::new(BrokerImpl::new(
+        pool.clone(),
+        Box::new(MemoryBackend::new()),
+        capabilities.clone(),
+        audit.clone(),
+    ));
+
+    let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
+        state_dir,
+        store: Arc::new(SandboxStore::new(pool)),
+        audit: audit.clone(),
+        attribution: Arc::new(Attribution::new()),
+        broker: broker.clone(),
+        guest_kernel,
+        guest_initrd,
+        control_service_principals,
+        egress: None,
+        inference: None,
+    }));
+
+    Harness {
+        _tmp: tmp,
+        audit,
+        identity,
+        capabilities,
+        broker,
+        backend,
+    }
+}
+
+async fn issue_sandbox_lifecycle(
+    harness: &Harness,
+) -> (
+    proxenos_types::UserId,
+    proxenos_types::SessionId,
+    proxenos_capabilities::CapabilityCheckPass,
+) {
+    use time::OffsetDateTime;
+
+    let user = harness
+        .identity
+        .get_or_create_local_user(OsUserInfo {
+            // No `getuid()` on Windows — a representative local SID string keys the
+            // single-user fixture; the identity store treats it as opaque.
+            uid_or_sid: "S-1-5-21-0-0-0-1001".into(),
+            username: "test-user".into(),
+            display_name: "Test User".into(),
+        })
+        .await
+        .unwrap();
+    let session = harness
+        .identity
+        .open_session(
+            &user,
+            ClientInfo {
+                name: "native-windows-vm-test".into(),
+                version: "0".into(),
+                host: "localhost".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::SandboxLifecycle,
+            CapabilityBinding::Session(session.id),
+            user.id,
+            session.id,
+            Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.sandbox_lifecycle".into(),
+        )
+        .await
+        .unwrap();
+
+    let pass = harness
+        .capabilities
+        .check(
+            cap.id,
+            &CapabilityGrant::SandboxLifecycle,
+            CheckContext {
+                calling_task: None,
+                calling_session: session.id,
+                calling_sandbox: None,
+                operation_summary: "test.create".into(),
+            },
+        )
+        .await
+        .unwrap();
+
+    (user.id, session.id, pass)
+}
+
+fn minimal_spec() -> SandboxSpec {
+    SandboxSpec {
+        kind_requested: SandboxKindRequest::Native,
+        limits: ResourceLimits {
+            // The control-only guest is a RAM-loaded initramfs (no rootdisk), so
+            // it needs more headroom than the AVF rootdisk boot's 512 MiB.
+            memory_bytes: 1024 * 1024 * 1024,
+            cpu_millicores: 1000,
+            pids_max: None,
+            wall_time: Duration::from_secs(120),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        mounts: Vec::new(),
+        env: Vec::new(),
+        networking: NetworkingMode::None,
+        wasm_module: None,
+        wasi_features: WasiFeatures {
+            preopened_dirs: Vec::new(),
+            env_vars: Vec::new(),
+            allow_wasi_threads: false,
+            allow_network: false,
+            daemon_host_functions: false,
+        },
+        label: "test".into(),
+        name_hint: "windows-vm-roundtrip".into(),
+    }
+}
+
+fn opt_in() -> bool {
+    std::env::var_os("PROXENOS_RUN_WINDOWS_HCS_TESTS").is_some()
+}
+
+/// The M12.4 proof: boot a real HCS UVM from the Debian-trixie initramfs, complete
+/// the `SandboxControlHello` nonce handshake over HvSocket, run an exec whose
+/// `ExecutionReport` comes back over the control channel, and tear down.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vm_create_exec_destroy_round_trip() {
+    if !opt_in() {
+        eprintln!(
+            "skipping vm_create_exec_destroy_round_trip: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1 (boots a real HCS UVM; needs an \
+             elevated token + staged PROXENOS_WINDOWS_GUEST_KERNEL/_INITRD)."
+        );
+        return;
+    }
+
+    // Bind principals = the scoped production default + Builtin Admins, so the
+    // elevated-admin test process can bind the control HvSocket listener.
+    let mut principals = NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
+    principals.push("BA");
+    let harness = build_harness(principals).await;
+
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let sandbox = harness
+        .backend
+        .create(pass.clone(), minimal_spec(), user, None, session, None)
+        .await
+        .expect("create should boot the UVM and bind the control listener");
+
+    assert_eq!(sandbox.kind, SandboxKind::NativeWindowsVm);
+    assert!(sandbox.name.starts_with("windows-vm-roundtrip-"));
+
+    // Poll the live-control-channel map: success means the guest entrypoint dialed
+    // host CID 2:52000 over hv_sock and completed the nonce handshake. A cold
+    // Debian initramfs boot is slower than the AVF rootdisk path — allow 30s.
+    let handshake_deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut reached = false;
+    while std::time::Instant::now() < handshake_deadline {
+        if harness.backend.has_live_control_channel(sandbox.id).await {
+            reached = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        reached,
+        "guest entrypoint did not complete the hv_sock handshake within 30s of \
+         create() returning (sandbox_id={}). Likely causes: kernel missing \
+         CONFIG_HYPERV_VSOCKETS, /sbin/proxenos-init failed to mount /proc or exec \
+         the entrypoint, or the cmdline tokens (proxenos.transport=hvsock + \
+         identity) weren't parsed. Read the COM0 pipe for the boot log.",
+        sandbox.id
+    );
+
+    // Real exec round-trip #1: `/bin/echo hello` — exit 0, captured stdout.
+    let report = harness
+        .backend
+        .exec_in(pass.clone(), sandbox.id, echo_hello())
+        .await
+        .expect("exec_in /bin/echo hello");
+    assert_eq!(report.exit_code, Some(0), "echo exit code");
+    assert_eq!(
+        report.stdout.as_deref(),
+        Some(&b"hello\n"[..]),
+        "echo stdout was {:?}",
+        report.stdout
+    );
+
+    // Real exec round-trip #2: prove it's a real Debian-trixie userland.
+    let report = harness
+        .backend
+        .exec_in(pass.clone(), sandbox.id, cat_os_release())
+        .await
+        .expect("exec_in /bin/cat /etc/os-release");
+    assert_eq!(report.exit_code, Some(0), "cat exit code");
+    let os = String::from_utf8_lossy(&report.stdout.unwrap_or_default()).to_lowercase();
+    assert!(
+        os.contains("trixie") || os.contains("debian"),
+        "/etc/os-release did not look like Debian trixie: {os}"
+    );
+
+    // Tear down; destroy() is idempotent (a second call returns Ok(())).
+    harness
+        .backend
+        .destroy(pass.clone(), sandbox.id, "test cleanup".into())
+        .await
+        .expect("destroy");
+    harness
+        .backend
+        .destroy(pass, sandbox.id, "test cleanup (idempotent)".into())
+        .await
+        .expect("destroy idempotent");
+}
+
+/// The scoped (never-World) control-service `BindSecurityDescriptor` is enforced
+/// on the LIVE `create()` path: with only the production default principals
+/// (LocalSystem + the per-VM worker account, NO Builtin Admins), the elevated-admin
+/// test process cannot bind the control HvSocket, so `create()` fails at the bind
+/// step (before HCS create). This is the real-bind counterpart of the M12.2 smoke
+/// finding, which the M12.3 synthetic loopback tests could not exercise.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_bind_denied_without_builtin_admins() {
+    if !opt_in() {
+        eprintln!(
+            "skipping create_bind_denied_without_builtin_admins: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    // Production-default principals only — no `"BA"`.
+    let principals = NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
+    let harness = build_harness(principals).await;
+
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let result = harness
+        .backend
+        .create(pass, minimal_spec(), user, None, session, None)
+        .await;
+
+    let err = result.expect_err(
+        "create() must fail: an elevated-admin (not SYSTEM) process cannot bind a \
+         control service scoped to [LocalSystem, S-1-5-83-0] without Builtin Admins",
+    );
+    let msg = err.to_string();
+    assert!(
+        msg.contains("bind") || msg.contains("hvsocket"),
+        "expected an HvSocket bind failure, got: {msg}"
+    );
+    // The failure must be the scoped-SDDL permission denial (WSAEACCES, 10013) —
+    // NOT WSAEADDRNOTAVAIL (10049), which would mean `create()` bound the VmId
+    // before `ComputeSystem::create` (an ordering bug, fixed in M12.4), making this
+    // test pass for the wrong reason.
+    assert!(
+        !msg.contains("10049"),
+        "bind failed with WSAEADDRNOTAVAIL (10049) — a create/bind ordering bug, \
+         not the scoped-SDDL denial this test asserts: {msg}"
+    );
+}
+
+fn echo_hello() -> ExecCommand {
+    ExecCommand {
+        argv: vec!["/bin/echo".into(), "hello".into()],
+        env: vec![],
+        cwd: None,
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time: Duration::from_secs(15),
+    }
+}
+
+fn cat_os_release() -> ExecCommand {
+    ExecCommand {
+        argv: vec!["/bin/cat".into(), "/etc/os-release".into()],
+        env: vec![],
+        cwd: None,
+        stdin: None,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time: Duration::from_secs(15),
+    }
+}

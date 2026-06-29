@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
+// Uses `tokio::net::UnixStream::pair` as the daemon<->entrypoint fixture —
+// Unix-only. The control-channel logic is transport-agnostic and covered on the
+// Unix targets; the gate lets the consolidated test binary compile on Windows.
+#![cfg(unix)]
+
 //! Hermetic tests for the control channel's PTY-attach plumbing
 //! (v1.0/8.1): `LiveControlChannel::start_attach`, the owner task's
 //! `PtyOutput`/`ExitFrame` routing into the attach slot, the
