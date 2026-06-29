@@ -53,6 +53,8 @@ pub mod seccomp;
 pub mod supervisor_task;
 #[cfg(target_os = "macos")]
 pub mod vm_supervisor_task;
+#[cfg(target_os = "windows")]
+pub mod windows_uvm_supervisor_task;
 
 #[cfg(target_os = "linux")]
 pub use native_linux::{NativeLinuxBackend, ReconcileReport};

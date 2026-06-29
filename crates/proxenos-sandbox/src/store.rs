@@ -225,6 +225,30 @@ impl SandboxStore {
         rows.into_iter().map(row_to_sandbox_record).collect()
     }
 
+    /// Native-Windows analog of [`Self::list_active_native_macos`]. Used by
+    /// `NativeWindowsVmBackend::reconcile_at_startup` (Windows-only; not an
+    /// intra-doc link because that backend is `cfg`-gated off elsewhere) to
+    /// enumerate any `terminated_at IS NULL` rows surviving from a previous daemon
+    /// process. HCS compute systems don't survive daemon-process exit, so every
+    /// row this query returns is, by definition, an orphan that reconcile will
+    /// mark `Orphaned`. Cross-platform query (no `cfg`): only the Windows backend
+    /// calls it, exactly as the macOS query is macOS-only by its sole caller.
+    pub async fn list_active_native_windows(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
+        let rows = sqlx::query(
+            "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
+                    authorizing_capability, spec_payload, limits_payload, \
+                    wasm_module_id, backend_handle, effective_cpu_millicores, \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
+             FROM sandboxes \
+             WHERE kind = 'native_windows_vm' AND terminated_at IS NULL \
+             ORDER BY created_at",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(row_to_sandbox_record).collect()
+    }
+
     /// Mark a sandbox terminated. Idempotent on rows that are
     /// already terminated (the UPDATE leaves the existing
     /// `terminated_at` and `termination_reason` in place via the

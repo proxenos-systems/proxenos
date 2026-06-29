@@ -3,25 +3,36 @@
 
 //! [`NativeWindowsVmBackend`] — native sandbox creation via the Windows Host
 //! Compute Service (HCS) over a Linux UVM. The structural twin of the macOS AVF
-//! backend ([`super::native_macos_vm::NativeMacOsVmBackend`]): the binding swaps,
-//! everything above it (the `SandboxControlFrame` protocol, the
+//! backend ([`super::native_macos_vm::NativeMacOsVmBackend`]): the VMM binding
+//! swaps, everything above it (the `SandboxControlFrame` protocol, the
 //! `SandboxControlHello` nonce handshake, the in-guest hardening, the frozen
 //! [`SandboxRegistry`](crate::SandboxRegistry) trait) carries over unchanged.
 //! Where AVF wraps `arcbox-vz` over vsock, this wraps [`proxenos_hcs`] over
 //! HvSocket; all HCS / WinSock `unsafe` FFI is confined to `proxenos-hcs` (the
 //! 4th allowed-`unsafe` crate, ADR 0013) — this module writes no `unsafe`.
 //!
-//! ## Milestone status (v1.0/phase-12 M12.3 — the `[SPIKE]` skeleton)
+//! ## Milestone status (v1.0/phase-12 M12.3 — the real lifecycle)
 //!
-//! This is the **structural skeleton**: the struct + its fields, the constructor
-//! [`NativeWindowsVmBackend::new`], and the [`super::NativeSandboxBackend::name`]
-//! marker land as `cfg(target_os = "windows")`-gated code. Every lifecycle body is
-//! `todo!()`; the backend is **not** wired into
-//! [`registry_impl`](crate::registry_impl) or the daemon, so it is structurally
-//! inert. The real `create` / `exec_in` / `attach_in` / `signal` / `destroy` /
-//! `reconcile_at_startup` bodies, the `SandboxSupervisor::accept_control_handshake`
-//! impl, and the per-service HvSocket accept-loops land in a later milestone — the
-//! skeleton is shaped now so that addition is a fill-in, not a redesign.
+//! The per-UVM lifecycle (`create` / `destroy` / `reconcile_at_startup`), the
+//! control accept-loop + the `SandboxControlHello` handshake
+//! (`SandboxSupervisor::accept_control_handshake`), and the post-handshake
+//! `CredentialEnv` delivery are implemented here, mirroring the AVF twin. The
+//! transport-agnostic `exec_in` / `attach_in` / `signal` bodies (which route over
+//! [`super::control_channel`]) land in slice 3b.
+//!
+//! Three divergences from the AVF twin are load-bearing (see the per-method
+//! comments): (1) HCS `create`/`start`/`shutdown` are synchronous-blocking, so
+//! every call runs under [`tokio::task::spawn_blocking`]; (2) the HvSocket host
+//! listener bind is start-independent, so `create()` binds the control listener
+//! **before** `ComputeSystem::start` (strictly closing the AVF post-start race);
+//! (3) the supervisor is wall-clock-only — the HCS binding exposes no
+//! spontaneous-exit signal yet (see [`super::windows_uvm_supervisor_task`]).
+//!
+//! **Pre-guest honest descope:** a live `create -> exec -> destroy` needs a guest
+//! running `proxenos-agent-entrypoint` to complete the nonce handshake — that is
+//! the M12.4 Windows guest image. M12.3 lands the backend + handshake plumbing
+//! and proves the handshake-match *logic* synthetically (see the `tests` module);
+//! live in-sandbox exec is deferred to and hard-gates M12.4/M12.6.
 //!
 //! ## The HvSocket attribution refinement
 //!
@@ -42,57 +53,81 @@ use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::inference::InferenceConnectionSink;
-use crate::sandbox::Sandbox;
-use crate::spec::SandboxSpec;
+use crate::record::SandboxRecord;
+use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
+use crate::spec::{EnvValue, Mount, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
+use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
+use async_trait::async_trait;
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
-use proxenos_hcs::ComputeSystem;
+use proxenos_hcs::{
+    ComputeSystem, ComputeSystemDocument, HvSocketListener, OwnedHvSocket, SID_LOCAL_SYSTEM,
+    SID_VIRTUAL_MACHINES,
+};
+use proxenos_ipc::Connection;
+use proxenos_proto::audit::{
+    SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxOrphanReconciledPayload,
+};
+use proxenos_proto::ipc::{self, ServerFrame, server_frame};
+use proxenos_proto::sandbox_control::{
+    SandboxControlFrame, sandbox_control_frame::Body as ScfBody,
+};
 use proxenos_types::{CapabilityId, Guid, HandleId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicI64;
-use tokio::sync::RwLock;
+use std::sync::atomic::{AtomicI64, Ordering};
+use time::OffsetDateTime;
+use tokio::sync::{RwLock, mpsc};
+use uuid::Uuid;
 
 /// Per-sandbox runtime state held by the backend after a successful `create()`.
 /// Dropped from the map by `destroy()` after the UVM has been shut down, or by the
-/// supervisor task when it observes an unexpected exit.
+/// supervisor task when it observes the wall-clock cap.
+///
+/// `pub(super)` so the sibling [`super::windows_uvm_supervisor_task`] module can
+/// name the type in its `Context`. The fields stay private — only the backend
+/// constructs and consumes the struct.
 ///
 /// Mirrors [`super::native_macos_vm`]'s `ActiveVm`, swapping the AVF identity for
-/// HvSocket identity: the `arcbox_vz::VirtualMachine` handle becomes a
-/// [`proxenos_hcs::ComputeSystem`] handle, the allocated vsock `cid: u32` becomes
-/// the compute-system [`Guid`] (which is also the HvSocket `VmId` the hypervisor
-/// stamps onto inbound connections), and the per-VM `VZVirtioSocketListener`
-/// accept-loop join handles become per-service HvSocket accept-loop handles.
-#[allow(dead_code)] // skeleton: fields are populated by the M12.4+ lifecycle bodies.
-struct ActiveUvm {
-    /// The HCS compute-system handle. Closing it (or dropping the last reference)
-    /// terminates the UVM via `ShouldTerminateOnLastHandleClosed`.
-    system: ComputeSystem,
+/// HvSocket identity: the `arcbox_vz::VirtualMachine` handle becomes a shared
+/// [`proxenos_hcs::ComputeSystem`] handle (`Arc` so the supervisor's wall-clock
+/// arm can `shutdown()` it concurrently with `destroy()`, exactly as the AVF twin
+/// shares `Arc<VirtualMachine>`), the allocated vsock `cid: u32` becomes the
+/// compute-system [`Guid`] (the HvSocket `VmId` the hypervisor stamps onto inbound
+/// connections), and the per-VM `VZVirtioSocketListener` accept-loop join handles
+/// become per-service HvSocket accept-loop handles.
+pub(super) struct ActiveUvm {
+    /// The HCS compute-system handle, shared with the supervisor. The last `Arc`
+    /// to drop closes it (terminating the UVM via
+    /// `ShouldTerminateOnLastHandleClosed`).
+    system: Arc<ComputeSystem>,
     /// The compute-system GUID — the HvSocket `VmId` the guest's control connection
     /// is attributed by (via the backend-local [`NativeWindowsVmBackend::vm_attribution`]
-    /// map). The 128-bit GUID counterpart of the macOS twin's `cid: u32`.
+    /// map). The 128-bit GUID counterpart of the AVF twin's `cid: u32`.
     vm_id: Guid,
     /// Coordinates the wall-clock supervisor vs. `destroy()`'s cleanup path — same
     /// shape as the AVF twin.
     gate: Arc<ExitGate>,
-    /// Supervisor task join handle (observes an unexpected UVM exit). `destroy()`
-    /// aborts it after the cleanup mutex is taken.
+    /// Supervisor task join handle. `destroy()` aborts it after the cleanup mutex
+    /// is taken.
     supervisor: tokio::task::JoinHandle<()>,
     /// Per-UVM control-service ([`NativeWindowsVmBackend::CONTROL_PORT`]) HvSocket
-    /// accept-loop join handle. Aborting it cancels the loop.
+    /// accept-loop join handle. Aborting it drops the moved-in
+    /// [`HvSocketListener`], whose `Drop` closes the socket and releases the parked
+    /// blocking `accept`, ending the loop.
     control_accept_task: tokio::task::JoinHandle<()>,
     /// Per-UVM egress-service HvSocket accept-loop join handle (the macOS port-52001
-    /// analogue). `Some` only for `DnsAllowList` sandboxes when the egress proxy is
-    /// wired (the egress service GUID is confirm-before-build for M12.4); `None`
-    /// otherwise. `destroy()` aborts it.
+    /// analogue). `None` in M12.3 — the egress data-plane is deferred to M12.4
+    /// (it needs a raw `AF_HYPERV` stream, not the framed `Connection` the control
+    /// path uses). `destroy()` aborts it when wired.
     egress_task: Option<tokio::task::JoinHandle<()>>,
     /// Per-UVM inference-service HvSocket accept-loop join handle (the macOS
-    /// port-52002 analogue). `Some` only when the spec carries
-    /// `Mount::InferenceSocket` and the sink is wired (the inference service GUID is
-    /// confirm-before-build for M12.5); `None` otherwise. `destroy()` aborts it.
+    /// port-52002 analogue). `None` in M12.3 — the inference data-plane is deferred
+    /// to M12.5 (same raw-stream blocker as egress). `destroy()` aborts it when
+    /// wired.
     inference_task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -110,7 +145,6 @@ pub struct ReconcileReport {
 /// One `EnvValue::Credential` entry from the spec, deferred to post-handshake
 /// delivery (the `CredentialEnv` control frame). Mirrors the same type in the AVF
 /// twin; defined locally because the backend modules never both compile.
-#[allow(dead_code)] // skeleton: consumed by the M12.4+ handshake/credential path.
 struct PendingCredentialEntry {
     name: String,
     handle_id: HandleId,
@@ -119,7 +153,6 @@ struct PendingCredentialEntry {
 
 /// Per-sandbox pending credential set held until handshake. Keyed by [`SandboxId`]
 /// in [`NativeWindowsVmBackend::pending_credentials`].
-#[allow(dead_code)] // skeleton: consumed by the M12.4+ handshake/credential path.
 struct PendingCredentials {
     owning_task: Option<TaskId>,
     entries: Vec<PendingCredentialEntry>,
@@ -128,8 +161,8 @@ struct PendingCredentials {
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
 /// passed positionally (clippy `too_many_arguments`); mirrors
 /// [`super::native_macos_vm`]'s deps struct, minus the AVF-only `guest_rootdisk`
-/// (the spike-validated control-only guest is a kernel + single-file initramfs
-/// loaded into guest memory — no rootfs disk; see the windows-guest scaffold §4).
+/// (the control-only guest is a kernel + single-file initramfs loaded into guest
+/// memory — no rootfs disk; see the windows-guest scaffold §4).
 pub struct NativeWindowsVmBackendDeps {
     /// `${state_dir}` — sandbox bundles, UVM state, and per-sandbox files hang off
     /// this directory.
@@ -142,7 +175,7 @@ pub struct NativeWindowsVmBackendDeps {
     /// `VmId` attribution rides the backend-local
     /// [`NativeWindowsVmBackend::vm_attribution`] map instead.
     pub attribution: Arc<Attribution>,
-    /// Credential broker, used by `create()`'s credential-injection path.
+    /// Credential broker, used by the post-handshake credential-delivery path.
     pub broker: Arc<dyn Broker>,
     /// Path to the Linux kernel the HCS `LinuxKernelDirect` document loads
     /// (`${state_dir}/windows-guest/bzImage`).
@@ -150,11 +183,11 @@ pub struct NativeWindowsVmBackendDeps {
     /// Path to the single-file initramfs paired with `guest_kernel`
     /// (`${state_dir}/windows-guest/initrd.img`).
     pub guest_initrd: PathBuf,
-    /// Daemon-side egress proxy. `Some` wires mediated egress for `DnsAllowList`
-    /// sandboxes via a per-UVM egress-service HvSocket listener; `None` disables it.
+    /// Daemon-side egress proxy. Wiring is deferred to M12.4 (the raw-stream
+    /// plumbing); held for deps symmetry with the AVF twin.
     pub egress: Option<Arc<EgressProxy>>,
-    /// Daemon-side inference-channel sink. `Some` wires the per-sandbox inference
-    /// channel via a per-UVM inference-service HvSocket listener; `None` disables it.
+    /// Daemon-side inference-channel sink. Wiring is deferred to M12.5 (same
+    /// raw-stream blocker); held for deps symmetry with the AVF twin.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
 }
 
@@ -168,22 +201,30 @@ impl std::fmt::Debug for NativeWindowsVmBackendDeps {
 
 /// Native-Windows sandbox backend (Host Compute Service Linux UVM).
 ///
-/// Construct via [`Self::new`]. The struct is intended to be `Send + Sync` and
-/// shared as `Arc<NativeWindowsVmBackend>` across the daemon, exactly like the AVF
-/// twin (see the module note on the `ComputeSystem` `Send`/`Sync` requirement).
-#[allow(dead_code)] // skeleton: fields are read by the M12.4+ lifecycle bodies.
+/// Construct via [`Self::new`]. `Send + Sync`, shared as
+/// `Arc<NativeWindowsVmBackend>` across the daemon, exactly like the AVF twin.
 pub struct NativeWindowsVmBackend {
+    /// Future: bundle paths derive from this (M12.4+). Held but unread today, as
+    /// on the AVF twin.
+    #[allow(dead_code)]
     state_dir: PathBuf,
     store: Arc<SandboxStore>,
     audit: Arc<dyn AuditLog>,
-    /// Shared attribution map; the vsock side stays empty on Windows.
+    /// Shared attribution map. Unread on Windows — the vsock side stays empty and
+    /// the 128-bit `VmId` rides [`Self::vm_attribution`]; held for deps symmetry
+    /// (the daemon hands the same `Attribution` to every backend).
+    #[allow(dead_code)]
     attribution: Arc<Attribution>,
     broker: Arc<dyn Broker>,
     /// Linux kernel image path (`${state_dir}/windows-guest/bzImage`).
     guest_kernel: PathBuf,
     /// Initramfs image path (`${state_dir}/windows-guest/initrd.img`).
     guest_initrd: PathBuf,
+    /// Egress data-plane is deferred to M12.4; held inert.
+    #[allow(dead_code)]
     egress: Option<Arc<EgressProxy>>,
+    /// Inference data-plane is deferred to M12.5; held inert.
+    #[allow(dead_code)]
     inference: Option<Arc<dyn InferenceConnectionSink>>,
     /// Per-sandbox runtime state after a successful `create()`.
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveUvm>>>,
@@ -202,9 +243,11 @@ pub struct NativeWindowsVmBackend {
     pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
     /// Active control-channel state per sandbox, installed by
     /// `accept_control_handshake` and consulted by `exec_in` / `signal`. Cleared by
-    /// `destroy()` and by the supervisor task when the UVM exits.
+    /// `destroy()` and by the supervisor task on the wall-clock cap.
     live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
-    /// Monotonically-increasing exec_id allocator.
+    /// Monotonically-increasing exec_id allocator. Read by `exec_in`/`attach_in`
+    /// in slice 3b.
+    #[allow(dead_code)]
     next_exec_id: Arc<AtomicI64>,
 }
 
@@ -216,11 +259,10 @@ impl std::fmt::Debug for NativeWindowsVmBackend {
     }
 }
 
-// Skeleton: the lifecycle methods below are `todo!()` stubs whose params are not
-// yet read, and `todo!()` does not suppress `unused_variables`. One block-level
-// allow keeps the Windows skeleton warning-clean — preferred over `_`-prefixing,
-// which would churn back when the M12.3-real bodies land and start consuming the
-// params.
+// Slice 3a leaves `exec_in`/`attach_in`/`signal` as `todo!()` stubs whose params
+// are not yet read, and `todo!()` does not suppress `unused_variables`. One
+// block-level allow keeps the slice warning-clean; it (and the per-field
+// `next_exec_id` allow) are removed in slice 3b when those bodies land.
 #[allow(unused_variables)]
 impl NativeWindowsVmBackend {
     /// HvSocket control-service port (the macOS `CONTROL_VSOCK_PORT` analogue). The
@@ -250,8 +292,45 @@ impl NativeWindowsVmBackend {
         }
     }
 
+    /// Whether a `LiveControlChannel` has been installed for the given sandbox —
+    /// i.e. whether the entrypoint inside the UVM completed the
+    /// `SandboxControlHello` handshake. Mirrors the AVF twin's accessor; consulted
+    /// by the handshake unit tests (and the future M12.4 live twin).
+    pub async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
+        self.live_control_channels
+            .read()
+            .await
+            .contains_key(&sandbox_id)
+    }
+
+    /// Generate a fresh per-sandbox 256-bit nonce. Returns both hex-encoded form
+    /// (for the kernel-cmdline carry) and raw bytes (for the pending-nonces table
+    /// `accept_control_handshake` compares against). Verbatim from the AVF twin;
+    /// both forms refer to the same bytes (the entrypoint hex-decodes before
+    /// sending the handshake).
+    fn fresh_nonce_pair() -> Result<(String, [u8; 32]), SandboxError> {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes)
+            .map_err(|e| SandboxError::Backend(format!("getrandom: {e}")))?;
+        let mut out = String::with_capacity(64);
+        for b in bytes {
+            use std::fmt::Write;
+            write!(&mut out, "{b:02x}").expect("write to String");
+        }
+        Ok((out, bytes))
+    }
+
+    /// Round a millicore CPU request up to a whole vCPU count (HCS requires an
+    /// integer count), clamped to at least 1, returning `(cpu_count,
+    /// effective_millicores)`. Pure arithmetic — unit-tested directly without HCS.
+    /// Verbatim from the AVF twin.
+    fn cpu_count_and_effective(cpu_millicores: u32) -> (usize, u32) {
+        let count = (cpu_millicores / 1000 + u32::from(cpu_millicores % 1000 > 0)).max(1) as usize;
+        (count, count as u32 * 1000)
+    }
+
     /// Create a Windows-UVM sandbox. Byte-for-byte the AVF twin's signature so the
-    /// registry swap is mechanical.
+    /// registry swap (M12.5) is mechanical.
     pub async fn create(
         self: &Arc<Self>,
         pass: CapabilityCheckPass,
@@ -261,47 +340,391 @@ impl NativeWindowsVmBackend {
         by_session: SessionId,
         network_policy_cap: Option<CapabilityId>,
     ) -> Result<Sandbox, SandboxError> {
-        todo!("M12.3: create — full body in the next milestone")
+        if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
+            return Err(SandboxError::KindMismatch {
+                operation: "create",
+                expected: SandboxKind::NativeWindowsVm,
+                actual: SandboxKind::WasmInstance,
+            });
+        }
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        // The compute-system GUID IS the HvSocket `VmId`. Random 128-bit — no CID
+        // allocator (the AVF twin's `next_cid`); a daemon restart can't collide.
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
+
+        // Split env into literal (rides the cmdline) and credential (deferred to
+        // post-handshake `CredentialEnv` delivery) — verbatim from the AVF twin.
+        let mut literal_env: Vec<String> = Vec::new();
+        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
+        for entry in &spec.env {
+            match &entry.value {
+                EnvValue::Literal(v) => literal_env.push(format!("{}={v}", entry.name)),
+                EnvValue::Credential {
+                    handle_id,
+                    operation,
+                } => pending_creds.push(PendingCredentialEntry {
+                    name: entry.name.clone(),
+                    handle_id: *handle_id,
+                    operation: operation.clone(),
+                }),
+            }
+        }
+
+        // M12.3: the egress (52001) / inference (52002) data-planes are deferred —
+        // no `PROXENOS_EGRESS_PROXY` / `PROXENOS_INFERENCE_LISTEN` injection and no
+        // egress/inference listeners. Those sinks want a *raw* `AF_HYPERV` stream,
+        // but `from_owned_hvsocket` yields a *framed* `Connection`; the raw-stream
+        // plumbing is M12.4/M12.5. `ActiveUvm.{egress,inference}_task` stay `None`.
+
+        // Translate spec mounts into cmdline tokens. M12.3: no virtio-fs/Plan9 host
+        // share device is wired in the HCS document yet, so `Bind` mounts are
+        // deferred to M12.4 (with the guest image); only `Tmpfs` tokens (guest-side,
+        // no host device) are emitted. `DaemonSocket` is vsock-only (never
+        // bind-mounted, ADR-0007 D1); `InferenceSocket` gates the deferred inference
+        // data-plane, not a mount.
+        let mut mount_tokens: Vec<String> = Vec::new();
+        let mut tmpfs_n = 0usize;
+        for m in &spec.mounts {
+            match m {
+                Mount::Tmpfs { guest, size_bytes } => {
+                    mount_tokens.push(format!(
+                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
+                        guest.display(),
+                    ));
+                    tmpfs_n += 1;
+                }
+                Mount::Bind { .. } | Mount::DaemonSocket | Mount::InferenceSocket => {}
+            }
+        }
+
+        // Kernel cmdline. `console=ttyS0` pairs with the COM0 named pipe (vs AVF's
+        // virtio `hvc0`); initramfs-only so `rdinit=` and NO `root=/dev/vda`;
+        // `proxenos.transport=hvsock` (vs AVF's `=vsock`) — the guest's `hv_sock`
+        // driver still presents `AF_VSOCK` dialing host CID 2:52000, so the dial is
+        // identical to AVF, but the token lets M12.4's entrypoint branch on
+        // platform. Literal env rides as namespaced `proxenos.env.<i>=` tokens (the
+        // AVF v1.0/4.7 fix — raw `NAME=value` never reaches PID 1). The final
+        // guest-consumed form is M12.4's to finalize.
+        let mut cmdline = format!(
+            "console=ttyS0 proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+             proxenos.transport=hvsock rdinit=/sbin/proxenos-init"
+        );
+        for (i, lit) in literal_env.iter().enumerate() {
+            cmdline.push(' ');
+            cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
+        }
+        for tok in &mount_tokens {
+            cmdline.push(' ');
+            cmdline.push_str(tok);
+        }
+
+        // Build the SchemaVersion-2.1 compute-system document. The control service
+        // descriptors are scoped to LocalSystem + the per-VM worker virtual account
+        // — NEVER World (ADR 0013). The final proxd principal (Hyper-V Admins vs
+        // SYSTEM) is empirical at M12.5; parameterizing it is the M12.5 seam.
+        let (cpu_count, effective_cpu_millicores) =
+            Self::cpu_count_and_effective(spec.limits.cpu_millicores);
+        let memory_mib = (spec.limits.memory_bytes / (1024 * 1024)).max(1) as u32;
+        let control_svc = proxenos_hcs::service_guid_for_port(Self::CONTROL_PORT);
+        let document = ComputeSystemDocument::new("proxenos")
+            .kernel(
+                self.guest_kernel.to_string_lossy().into_owned(),
+                self.guest_initrd.to_string_lossy().into_owned(),
+                cmdline,
+            )
+            .resources(memory_mib, cpu_count as u32)
+            .com0_named_pipe(format!(r"\\.\pipe\proxenos-com0-{vm_id}"))
+            .service(
+                &control_svc,
+                true,
+                &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES],
+            )
+            .to_json();
+
+        // 1. Bind the HOST control listener BEFORE create/start. Unlike AVF (whose
+        //    socket device exists only post-start), the HvSocket host bind is
+        //    start-independent, so the host is listening before the guest can boot —
+        //    strictly closing the AVF post-start race window.
+        let listener = match HvSocketListener::bind(vm_id, control_svc) {
+            Ok(l) => l,
+            Err(e) => {
+                self.audit_create_failed(&spec, "hvsocket_bind", &e.to_string(), pass)
+                    .await;
+                return Err(SandboxError::Backend(format!("hvsocket bind: {e}")));
+            }
+        };
+
+        // 2. Create the compute system. HCS calls are synchronous-blocking, so they
+        //    run on the blocking pool.
+        let system = {
+            let doc = document;
+            match tokio::task::spawn_blocking(move || ComputeSystem::create(vm_id, &doc)).await {
+                Ok(Ok(s)) => Arc::new(s),
+                Ok(Err(e)) => {
+                    self.audit_create_failed(&spec, "hcs_create", &e.to_string(), pass)
+                        .await;
+                    return Err(SandboxError::Backend(format!("hcs create: {e}")));
+                }
+                Err(join) => {
+                    let err = SandboxError::Backend(format!("hcs create join: {join}"));
+                    self.audit_create_failed(&spec, "hcs_create", &err.to_string(), pass)
+                        .await;
+                    return Err(err);
+                }
+            }
+        };
+
+        // 3. Pre-start registration so a fast-handshaking guest can't race the
+        //    inserts (the AVF register-before-start property; HvSocket uses the
+        //    backend-local GUID map instead of the shared vsock map).
+        self.vm_attribution.write().await.insert(vm_id, sandbox_id);
+        self.pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce_bytes);
+        if !pending_creds.is_empty() {
+            self.pending_credentials.write().await.insert(
+                sandbox_id,
+                PendingCredentials {
+                    owning_task,
+                    entries: pending_creds,
+                },
+            );
+        }
+
+        // 4. Spawn the control accept loop (the listener moved in) BEFORE start, so
+        //    the host is already accepting when the guest dials.
+        let control_accept_task = tokio::spawn(run_hvsocket_control_loop(
+            listener,
+            Arc::clone(self),
+            sandbox_id,
+        ));
+
+        // 5. Start (boot) the compute system (blocking).
+        let start_result = {
+            let system = system.clone();
+            match tokio::task::spawn_blocking(move || system.start()).await {
+                Ok(inner) => inner.map_err(|e| SandboxError::Backend(format!("hcs start: {e}"))),
+                Err(join) => Err(SandboxError::Backend(format!("hcs start join: {join}"))),
+            }
+        };
+        if let Err(e) = start_result {
+            control_accept_task.abort();
+            self.vm_attribution.write().await.remove(&vm_id);
+            self.pending_nonces.write().await.remove(&sandbox_id);
+            self.pending_credentials.write().await.remove(&sandbox_id);
+            // Dropping the last `system` Arc closes the handle -> terminates the UVM.
+            self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
+                .await;
+            return Err(e);
+        }
+
+        // 6. Persist the row (`kind = native_windows_vm`, `backend_handle =
+        //    uvm_<guid>` — the AVF `vm_<cid>` analog).
+        let now = OffsetDateTime::now_utc();
+        let sandbox = Sandbox {
+            id: sandbox_id,
+            kind: SandboxKind::NativeWindowsVm,
+            name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
+            owner_user: owner,
+            owning_task,
+            created_by_session: by_session,
+            authorizing_capability: pass.capability_id(),
+            created_at: now,
+            terminated_at: None,
+            termination_reason: None,
+            limits: spec.limits,
+        };
+        let record = SandboxRecord {
+            sandbox: sandbox.clone(),
+            spec_payload: crate::codec::encode_spec(&spec),
+            limits_payload: crate::codec::encode_limits(&spec.limits),
+            wasm_module_id: None,
+            backend_handle: Some(format!("uvm_{vm_id}")),
+            effective_cpu_millicores,
+            label: spec.label.clone(),
+            network_policy_capability_id: network_policy_cap,
+            network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
+        };
+        if let Err(insert_err) = self.store.insert_sandbox(&record).await {
+            control_accept_task.abort();
+            self.vm_attribution.write().await.remove(&vm_id);
+            self.pending_nonces.write().await.remove(&sandbox_id);
+            self.pending_credentials.write().await.remove(&sandbox_id);
+            let system = system.clone();
+            let _ = tokio::task::spawn_blocking(move || system.shutdown()).await;
+            return Err(insert_err);
+        }
+
+        // 7. Supervisor (wall-clock + gate; the HCS spontaneous-exit arm is deferred
+        //    to M12.4/M12.5).
+        let gate = Arc::new(ExitGate::default());
+        let supervisor = super::windows_uvm_supervisor_task::spawn(
+            super::windows_uvm_supervisor_task::Context {
+                sandbox_id,
+                system: system.clone(),
+                wall_time: spec.limits.wall_time,
+                gate: gate.clone(),
+                store: self.store.clone(),
+                audit: self.audit.clone(),
+                actor_user: owner,
+                vm_id,
+                vm_attribution: self.vm_attribution.clone(),
+                live_control_channels: self.live_control_channels.clone(),
+                pending_nonces: self.pending_nonces.clone(),
+                active_vms: self.active_vms.clone(),
+            },
+        );
+
+        self.active_vms.write().await.insert(
+            sandbox_id,
+            ActiveUvm {
+                system,
+                vm_id,
+                gate,
+                supervisor,
+                control_accept_task,
+                egress_task: None,
+                inference_task: None,
+            },
+        );
+
+        let payload = SandboxCreatedPayload {
+            sandbox_id: sandbox_id.to_string(),
+            kind: crate::codec::kind_str(SandboxKind::NativeWindowsVm).to_string(),
+            owner_user: owner.to_string(),
+            owning_task: owning_task.map(|t| t.to_string()).unwrap_or_default(),
+            authorizing_capability: pass.capability_id().to_string(),
+            effective_cpu_millicores,
+            label: spec.label.clone(),
+        };
+        let event =
+            proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(sandbox)
     }
 
-    /// Run a one-shot command in a Windows-UVM sandbox.
+    async fn audit_create_failed(
+        &self,
+        spec: &SandboxSpec,
+        reason: &str,
+        detail: &str,
+        pass: CapabilityCheckPass,
+    ) {
+        let spec_kind = match spec.kind_requested {
+            SandboxKindRequest::Native => "native",
+            SandboxKindRequest::Wasm => "wasm",
+        };
+        let payload = SandboxCreateFailedPayload {
+            spec_kind: spec_kind.to_string(),
+            reason: reason.to_string(),
+            detail: detail.to_string(),
+            authorizing_capability: pass.capability_id().to_string(),
+        };
+        let event = proxenos_audit::build_event(payload, None, None, None, None);
+        let _ = self.audit.append(event).await;
+    }
+
+    /// Run a one-shot command in a Windows-UVM sandbox. (Slice 3b.)
     pub async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        todo!("M12.3: exec_in — full body in the next milestone")
+        todo!("M12.3 slice 3b: exec_in — transport-agnostic mirror of the AVF twin")
     }
 
-    /// Start an interactive PTY exec in a Windows-UVM sandbox.
+    /// Start an interactive PTY exec in a Windows-UVM sandbox. (Slice 3b.)
     pub async fn attach_in(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        todo!("M12.3: attach_in — full body in the next milestone")
+        todo!("M12.3 slice 3b: attach_in — transport-agnostic mirror of the AVF twin")
     }
 
-    /// Send a signal to a Windows-UVM sandbox's entrypoint.
+    /// Send a signal to a Windows-UVM sandbox's entrypoint. (Slice 3b.)
     pub async fn signal(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         signal: Signal,
     ) -> Result<(), SandboxError> {
-        todo!("M12.3: signal — full body in the next milestone")
+        todo!("M12.3 slice 3b: signal — transport-agnostic mirror of the AVF twin")
     }
 
-    /// Destroy a Windows-UVM sandbox.
+    /// Destroy a Windows-UVM sandbox. Mirrors the AVF twin's gate -> abort -> stop
+    /// -> clear -> mark -> audit sequence; `ComputeSystem::shutdown` (blocking)
+    /// replaces `stop_vm_async`, and the last `Arc<ComputeSystem>` to drop closes
+    /// the handle (terminating the UVM).
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
-        todo!("M12.3: destroy — full body in the next milestone")
+        let active = match self.active_vms.write().await.remove(&sandbox_id) {
+            Some(a) => a,
+            None => return Ok(()),
+        };
+
+        active
+            .gate
+            .destroy_owns_cleanup
+            .store(true, Ordering::Release);
+        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
+
+        // Cancel the supervisor + accept loop. Aborting the accept loop drops the
+        // moved-in `HvSocketListener`, whose `Drop` closes the socket and releases
+        // the parked blocking `accept`. (egress/inference tasks are `None` in M12.3.)
+        active.supervisor.abort();
+        active.control_accept_task.abort();
+        if let Some(egress_task) = &active.egress_task {
+            egress_task.abort();
+        }
+        if let Some(inference_task) = &active.inference_task {
+            inference_task.abort();
+        }
+
+        // Graceful HCS poweroff (blocking). Dropping `active` (its
+        // `Arc<ComputeSystem>`) at end of scope closes the last handle ->
+        // terminates the UVM.
+        let system = active.system.clone();
+        let _ = tokio::task::spawn_blocking(move || system.shutdown()).await;
+
+        self.vm_attribution.write().await.remove(&active.vm_id);
+        self.pending_nonces.write().await.remove(&sandbox_id);
+        self.pending_credentials.write().await.remove(&sandbox_id);
+        self.live_control_channels.write().await.remove(&sandbox_id);
+
+        let when = OffsetDateTime::now_utc();
+        self.store
+            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
+            .await?;
+
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
     }
 
     /// Reconcile Windows-UVM sandboxes at daemon startup. HCS compute systems do
@@ -309,12 +732,689 @@ impl NativeWindowsVmBackend {
     /// row at boot is an orphan, marked `Orphaned` with the existing append-only
     /// `"daemon_restart"` reason — identical in shape to the AVF twin.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
-        todo!("M12.3: reconcile_at_startup — full body in the next milestone")
+        let active = self.store.list_active_native_windows().await?;
+        let mut report = ReconcileReport {
+            probed: active.len(),
+            orphaned_terminated: 0,
+        };
+        for record in active {
+            let sandbox_id = record.sandbox.id;
+            let owner = record.sandbox.owner_user;
+            let when = OffsetDateTime::now_utc();
+            let _ = self
+                .store
+                .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
+                .await;
+            let payload = SandboxOrphanReconciledPayload {
+                sandbox_id: sandbox_id.to_string(),
+                reason: "daemon_restart".to_string(),
+            };
+            let event =
+                proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
+            let _ = self.audit.append(event).await;
+            report.orphaned_terminated += 1;
+        }
+        Ok(report)
     }
 }
 
 impl super::NativeSandboxBackend for NativeWindowsVmBackend {
     fn name(&self) -> &'static str {
         "native_windows_vm"
+    }
+}
+
+#[async_trait]
+impl SandboxSupervisor for NativeWindowsVmBackend {
+    async fn accept_control_handshake(
+        &self,
+        mut conn: Connection,
+        hello: SandboxControlHello,
+    ) -> Result<(), SandboxError> {
+        // 1. Nonce verification: pull the pending entry and bytewise-compare
+        //    against the inbound hello. Verbatim from the AVF twin.
+        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
+            Some(n) => n,
+            None => {
+                tracing::warn!(
+                    sandbox_id = %hello.sandbox_id,
+                    "windows control handshake rejected: no pending nonce for this sandbox"
+                );
+                let _ = send_handshake_error(
+                    &mut conn,
+                    hello.request_id,
+                    "no pending nonce for this sandbox",
+                )
+                .await;
+                return Err(SandboxError::Backend("nonce_mismatch".into()));
+            }
+        };
+        if expected_nonce != hello.nonce {
+            tracing::warn!(
+                sandbox_id = %hello.sandbox_id,
+                "windows control handshake rejected: nonce bytewise mismatch"
+            );
+            let _ = send_handshake_error(&mut conn, hello.request_id, "nonce mismatch").await;
+            return Err(SandboxError::Backend("nonce_mismatch".into()));
+        }
+
+        // 2. Peer-VmId match: the connecting guest's hypervisor-stamped `VmId`
+        //    (from `PeerInfo.vm_id`) must map to this sandbox in the backend-local
+        //    GUID attribution map. The GUID counterpart of the AVF twin's peer-CID
+        //    check (the frozen `attribute_connection_vsock(u32)` can't carry it).
+        let peer_vm = conn.peer().vm_id;
+        let attributed = match peer_vm {
+            Some(g) => self.vm_attribution.read().await.get(&g).copied(),
+            None => None,
+        };
+        if attributed != Some(hello.sandbox_id) {
+            tracing::warn!(
+                sandbox_id = %hello.sandbox_id,
+                peer_vm_id = ?peer_vm,
+                attributed = ?attributed,
+                "windows control handshake rejected: peer vm_id does not match attribution"
+            );
+            let _ = send_handshake_error(
+                &mut conn,
+                hello.request_id,
+                "peer vm_id does not match sandbox attribution",
+            )
+            .await;
+            return Err(SandboxError::Backend("nonce_mismatch".into()));
+        }
+
+        // 3. Send SandboxControlReady with the same request_id.
+        let ready = ServerFrame {
+            request_id: hello.request_id,
+            body: Some(server_frame::Body::SandboxControlReady(
+                ipc::SandboxControlReady {},
+            )),
+        };
+        if let Err(e) = conn.send(&ready).await {
+            tracing::warn!(
+                sandbox_id = %hello.sandbox_id,
+                error = %e,
+                "windows control handshake: failed to send SandboxControlReady"
+            );
+            return Err(SandboxError::Backend(format!("send ready: {e}")));
+        }
+
+        // 4. Spawn the LiveControlChannel and keep a clone of the outgoing sender.
+        //    Do NOT insert it into `live_control_channels` yet: the `CredentialEnv`
+        //    frame must be enqueued first (step 5) so it is ordered ahead of any
+        //    exec. `exec_in` returns `not_found` until the insert in step 6, so the
+        //    first exec necessarily arrives after the credentials. (The
+        //    deliver-then-expose invariant — verbatim from the AVF twin.)
+        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        let outgoing = channel.outgoing.clone();
+
+        // 5. Deliver pending credentials. The control_channel owner task scrubs the
+        //    in-frame strings via `String::zeroize()` after `conn.send` returns.
+        let pending = self
+            .pending_credentials
+            .write()
+            .await
+            .remove(&hello.sandbox_id);
+        if let Some(pending) = pending {
+            if let Err(e) = self
+                .send_credential_env(hello.sandbox_id, pending, &outgoing)
+                .await
+            {
+                tracing::warn!(
+                    sandbox_id = %hello.sandbox_id,
+                    error = %e,
+                    "windows credential delivery failed; agent will see env vars as unset"
+                );
+            }
+        }
+
+        // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv` frame is
+        //    already enqueued ahead of any exec the caller can dispatch.
+        self.live_control_channels
+            .write()
+            .await
+            .insert(hello.sandbox_id, channel);
+        tracing::info!(
+            sandbox_id = %hello.sandbox_id,
+            "windows control channel established"
+        );
+
+        Ok(())
+    }
+}
+
+impl NativeWindowsVmBackend {
+    /// Resolve each pending credential via the broker, assemble a `CredentialEnv`
+    /// frame, and push it onto the LiveControlChannel's outgoing mpsc. Verbatim
+    /// from the AVF twin; the owner task handles the post-send scrub.
+    async fn send_credential_env(
+        &self,
+        sandbox_id: SandboxId,
+        pending: PendingCredentials,
+        outgoing: &mpsc::Sender<SandboxControlFrame>,
+    ) -> Result<(), SandboxError> {
+        let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
+            Vec::with_capacity(pending.entries.len());
+        for entry in pending.entries {
+            let secret = self
+                .broker
+                .use_handle_from_sandbox(
+                    entry.handle_id,
+                    entry.operation.clone(),
+                    pending.owning_task,
+                    sandbox_id,
+                )
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
+            let value = std::str::from_utf8(secret.as_bytes())
+                .map_err(|_| {
+                    SandboxError::Backend(
+                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
+                    )
+                })?
+                .to_string();
+            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
+                name: entry.name,
+                value,
+            });
+        }
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::CredentialEnv(
+                proxenos_proto::sandbox_control::CredentialEnv { entries },
+            )),
+        };
+        outgoing
+            .send(frame)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+        Ok(())
+    }
+}
+
+async fn send_handshake_error(
+    conn: &mut Connection,
+    request_id: u64,
+    message: &str,
+) -> Result<(), SandboxError> {
+    let frame = ServerFrame {
+        request_id,
+        body: Some(server_frame::Body::Error(ipc::Error {
+            code: "permission_denied".to_string(),
+            message: message.to_string(),
+        })),
+    };
+    conn.send(&frame)
+        .await
+        .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
+}
+
+/// Per-UVM control-service HvSocket accept loop — the Windows analog of the AVF
+/// twin's `run_vsock_listener_loop`. The listener is bound to a fixed
+/// `(vm_id, control_service_guid)`, so every accepted connection is structurally
+/// from this sandbox's UVM; the handshake independently re-verifies the
+/// hypervisor-stamped `VmId` against `vm_attribution`. On accept-error the loop
+/// logs + breaks; aborting the [`tokio::task::JoinHandle`] drops the moved-in
+/// listener, whose `Drop` closes the socket and releases the parked `accept`.
+async fn run_hvsocket_control_loop(
+    listener: HvSocketListener,
+    backend: Arc<NativeWindowsVmBackend>,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let owned = match listener.accept().await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "windows per-UVM control accept loop ending"
+                );
+                break;
+            }
+        };
+        let backend = Arc::clone(&backend);
+        tokio::spawn(async move {
+            if let Err(e) = handshake_one_conn(backend, sandbox_id, owned).await {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "windows guest handshake failed"
+                );
+            }
+        });
+    }
+}
+
+/// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
+/// contract, no `unsafe`, unlike the AVF twin's `from_owned_vsock_fd` + `libc`),
+/// read the first frame, ensure it's `SandboxControlHello`, and hand the connection
+/// to the backend's `accept_control_handshake`. The peer's hypervisor-stamped
+/// `VmId` rides through `from_owned_hvsocket` into `PeerInfo.vm_id`.
+async fn handshake_one_conn(
+    backend: Arc<NativeWindowsVmBackend>,
+    sandbox_id: SandboxId,
+    owned: OwnedHvSocket,
+) -> Result<(), SandboxError> {
+    let (sock, peer_vm_id) = owned.into_parts();
+    let mut conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
+        .map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}")))?;
+
+    let frame: ipc::ClientFrame = match conn.recv().await {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            return Err(SandboxError::Backend(
+                "guest closed connection before first frame".into(),
+            ));
+        }
+        Err(e) => {
+            return Err(SandboxError::Backend(format!("read first frame: {e}")));
+        }
+    };
+    let hello = match frame.body {
+        Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
+        Some(_) | None => {
+            let _ = send_handshake_error(
+                &mut conn,
+                frame.request_id,
+                "expected SandboxControlHello as first frame",
+            )
+            .await;
+            return Err(SandboxError::Backend(
+                "first frame was not SandboxControlHello".into(),
+            ));
+        }
+    };
+
+    let claimed = match Uuid::from_slice(&hello.sandbox_id_bytes) {
+        Ok(u) => SandboxId(u),
+        Err(_) => {
+            let _ = send_handshake_error(
+                &mut conn,
+                frame.request_id,
+                "sandbox_id_bytes must be a 16-byte UUID",
+            )
+            .await;
+            return Err(SandboxError::Backend("bad sandbox_id_bytes".into()));
+        }
+    };
+    if claimed != sandbox_id {
+        let _ = send_handshake_error(
+            &mut conn,
+            frame.request_id,
+            "claimed sandbox_id does not match this listener's UVM",
+        )
+        .await;
+        return Err(SandboxError::Backend(
+            "sandbox_id mismatch on per-UVM listener".into(),
+        ));
+    }
+    let nonce: [u8; 32] = match hello.nonce.as_slice().try_into() {
+        Ok(n) => n,
+        Err(_) => {
+            let _ =
+                send_handshake_error(&mut conn, frame.request_id, "nonce must be 32 bytes").await;
+            return Err(SandboxError::Backend("bad nonce length".into()));
+        }
+    };
+
+    backend
+        .accept_control_handshake(
+            conn,
+            SandboxControlHello {
+                sandbox_id,
+                nonce,
+                request_id: frame.request_id,
+            },
+        )
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxenos_audit::SqliteAuditLog;
+    use proxenos_capabilities::{
+        CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+    };
+    use proxenos_credentials::BrokerImpl;
+    use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_store::Store;
+    use std::os::windows::io::OwnedSocket;
+    use tempfile::TempDir;
+    use time::format_description::well_known::Rfc3339;
+
+    /// The cheap, always-run half of the create path: the pure millicore ->
+    /// whole-vCPU round-up (no HCS). Mirrors the AVF twin's test.
+    #[test]
+    fn cpu_count_and_effective_rounds_up() {
+        for (millicores, cores, effective) in [
+            (0, 1, 1000),
+            (1, 1, 1000),
+            (999, 1, 1000),
+            (1000, 1, 1000),
+            (1001, 2, 2000),
+            (1500, 2, 2000),
+            (2000, 2, 2000),
+            (2001, 3, 3000),
+        ] {
+            assert_eq!(
+                NativeWindowsVmBackend::cpu_count_and_effective(millicores),
+                (cores, effective),
+                "millicores={millicores}"
+            );
+        }
+    }
+
+    struct TestEnv {
+        pool: sqlx::SqlitePool,
+        capabilities: Arc<dyn CapabilityEngine>,
+        backend: Arc<NativeWindowsVmBackend>,
+    }
+
+    async fn test_env(tmp: &TempDir) -> TestEnv {
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: Arc::new(SandboxStore::new(pool.clone())),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            guest_kernel: tmp.path().join("bzImage"),
+            guest_initrd: tmp.path().join("initrd.img"),
+            egress: None,
+            inference: None,
+        }));
+        TestEnv {
+            pool,
+            capabilities,
+            backend,
+        }
+    }
+
+    /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback
+    /// socket. `from_owned_hvsocket` is the only Windows constructor that stamps
+    /// `PeerInfo.vm_id`, and it adopts an `OwnedSocket` as a `tokio::net::TcpStream`
+    /// — a real loopback TCP socket IS such a stream, so it is the natural synthetic
+    /// vehicle (no real HvSocket, no UVM, no SDDL bind). The daemon side carries
+    /// `daemon_vm_id` as its stamped peer; the guest side's stamped id is irrelevant
+    /// (only the daemon reads `peer().vm_id`).
+    fn loopback_conn_pair(daemon_vm_id: Guid) -> (Connection, Connection) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let daemon =
+            Connection::from_owned_hvsocket(OwnedSocket::from(server), daemon_vm_id).unwrap();
+        let guest =
+            Connection::from_owned_hvsocket(OwnedSocket::from(client), Guid::from_bytes([0u8; 16]))
+                .unwrap();
+        (daemon, guest)
+    }
+
+    /// Happy path: matching nonce AND matching GUID attribution -> the daemon sends
+    /// `SandboxControlReady` (echoing the request_id) and registers the live
+    /// control channel.
+    #[tokio::test]
+    async fn handshake_accepts_matching_nonce_and_attribution() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let nonce = [7u8; 32];
+
+        env.backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        env.backend
+            .vm_attribution
+            .write()
+            .await
+            .insert(vm_id, sandbox_id);
+
+        let (daemon, mut guest) = loopback_conn_pair(vm_id);
+        env.backend
+            .accept_control_handshake(
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 42,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+
+        let frame = guest
+            .recv::<ServerFrame>()
+            .await
+            .unwrap()
+            .expect("guest should receive a ready frame");
+        assert_eq!(frame.request_id, 42);
+        assert!(
+            matches!(frame.body, Some(server_frame::Body::SandboxControlReady(_))),
+            "expected SandboxControlReady, got {:?}",
+            frame.body
+        );
+        assert!(env.backend.has_live_control_channel(sandbox_id).await);
+        // The nonce is consumed on a successful handshake.
+        assert!(
+            !env.backend
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+    }
+
+    /// A nonce that does not match the pending entry is rejected with an error
+    /// frame, and no channel is registered.
+    #[tokio::test]
+    async fn handshake_rejects_nonce_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+
+        env.backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [1u8; 32]);
+        env.backend
+            .vm_attribution
+            .write()
+            .await
+            .insert(vm_id, sandbox_id);
+
+        let (daemon, mut guest) = loopback_conn_pair(vm_id);
+        let result = env
+            .backend
+            .accept_control_handshake(
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce: [2u8; 32],
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(result.is_err());
+
+        let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(frame.body, Some(server_frame::Body::Error(_))));
+        assert!(!env.backend.has_live_control_channel(sandbox_id).await);
+    }
+
+    /// A correct nonce but a peer `VmId` that does not map to the claimed sandbox in
+    /// `vm_attribution` is rejected (the GUID counterpart of the AVF peer-CID check).
+    #[tokio::test]
+    async fn handshake_rejects_attribution_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [9u8; 32];
+        let bound_vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        let peer_vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+
+        env.backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        // Attribution maps a DIFFERENT GUID -> the connecting peer's GUID is unknown.
+        env.backend
+            .vm_attribution
+            .write()
+            .await
+            .insert(bound_vm_id, sandbox_id);
+
+        let (daemon, mut guest) = loopback_conn_pair(peer_vm_id);
+        let result = env
+            .backend
+            .accept_control_handshake(
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(result.is_err());
+
+        let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(frame.body, Some(server_frame::Body::Error(_))));
+        assert!(!env.backend.has_live_control_channel(sandbox_id).await);
+    }
+
+    /// `reconcile_at_startup` marks every live `native_windows_vm` row `Orphaned`
+    /// with reason `"daemon_restart"` — HCS systems never survive a daemon restart.
+    /// Store-only; no UVM.
+    #[tokio::test]
+    async fn reconcile_orphans_live_windows_rows() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+
+        let (user, session) = seed_user_session(&env.pool).await;
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::SandboxExec {
+                    sandbox_patterns: vec!["*".into()],
+                },
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "reconcile-test".into(),
+            )
+            .await
+            .unwrap();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_windows_sandbox_row(&env.pool, sandbox_id, user, session, &cap.id.0.to_string()).await;
+
+        let store = SandboxStore::new(env.pool.clone());
+        assert_eq!(store.list_active_native_windows().await.unwrap().len(), 1);
+
+        let report = env.backend.reconcile_at_startup().await.unwrap();
+        assert_eq!(report.probed, 1);
+        assert_eq!(report.orphaned_terminated, 1);
+        assert!(store.list_active_native_windows().await.unwrap().is_empty());
+    }
+
+    /// users + auth_methods + sessions fixture rows (the attach_channel seeding,
+    /// verbatim in shape).
+    async fn seed_user_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
+            .format(&Rfc3339)
+            .unwrap();
+        let user_id = Uuid::new_v4();
+        let auth_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+
+        sqlx::query(
+            "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+             VALUES (?, ?, ?, 'active', ?, ?)",
+        )
+        .bind(user_id.to_string())
+        .bind(format!("user-{}", &user_id.to_string()[..8]))
+        .bind("Windows Reconcile Fixture")
+        .bind(&now)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+             VALUES (?, ?, 'local_os', ?, ?)",
+        )
+        .bind(auth_id.to_string())
+        .bind(user_id.to_string())
+        .bind(format!("{{\"uid_or_sid\":\"{auth_id}\"}}"))
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+                client_host, opened_at, expires_at) \
+             VALUES (?, ?, ?, 'windows-reconcile-fixture', '0.0.0', 'localhost', ?, ?)",
+        )
+        .bind(session_id.to_string())
+        .bind(user_id.to_string())
+        .bind(auth_id.to_string())
+        .bind(&now)
+        .bind(&later)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        (UserId(user_id), SessionId(session_id))
+    }
+
+    /// Minimal `native_windows_vm` `sandboxes` row so reconcile's orphan audit
+    /// (attributed via `actor_sandbox`) satisfies the FK — in production the create
+    /// path writes this row.
+    async fn seed_windows_sandbox_row(
+        pool: &sqlx::SqlitePool,
+        sandbox: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        authorizing_capability: &str,
+    ) {
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        sqlx::query(
+            "INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, \
+                authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, \
+                created_at, label) \
+             VALUES (?, 'native_windows_vm', 'reconcile-test-uvm', ?, ?, ?, ?, ?, 1000, ?, \
+                'reconcile-test')",
+        )
+        .bind(sandbox.0.to_string())
+        .bind(owner.0.to_string())
+        .bind(session.0.to_string())
+        .bind(authorizing_capability)
+        .bind(Vec::<u8>::new())
+        .bind(Vec::<u8>::new())
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
     }
 }
