@@ -4343,6 +4343,7 @@ dependencies = [
  "proxenos-audit",
  "proxenos-capabilities",
  "proxenos-credentials",
+ "proxenos-hcs",
  "proxenos-identity",
  "proxenos-ipc",
  "proxenos-proto",

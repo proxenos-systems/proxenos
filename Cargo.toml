@@ -219,6 +219,11 @@ proxenos-capabilities = { path = "crates/proxenos-capabilities" }
 proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
+# v1.0/phase-12 (M12.2): the HCS/HvSocket VMM binding crate (the arcbox-vz analog;
+# the 4th allowed-`unsafe` crate, ADR 0013). Wired into proxenos-sandbox under
+# `[target.'cfg(windows)'.dependencies]` (M12.3); acyclic — it depends only on
+# proxenos-types (+ windows-sys/tokio/serde), never on proxenos-sandbox.
+proxenos-hcs = { path = "crates/proxenos-hcs" }
 proxenos-pools = { path = "crates/proxenos-pools" }
 proxenos-backends = { path = "crates/proxenos-backends" }
 proxenos-recipes = { path = "crates/proxenos-recipes" }

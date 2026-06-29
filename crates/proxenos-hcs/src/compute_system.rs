@@ -120,6 +120,20 @@ pub struct ComputeSystem {
     system: Option<HCS_SYSTEM>,
 }
 
+// SAFETY: `HCS_SYSTEM` is an opaque process-wide handle to a Host Compute Service
+// system, not a thread-affine resource (unlike a COM apartment object): the HCS C
+// entry points (`HcsStartComputeSystem`/`HcsShutDownComputeSystem`/
+// `HcsCloseComputeSystem`) are callable from any thread, and the handle carries no
+// interior mutability of its own. The owning `NativeWindowsVmBackend` further
+// serializes all access behind an `Arc<RwLock<..>>` (the `active_vms` map). Sending
+// the handle between tokio worker threads and sharing it by reference are therefore
+// sound. This mirrors the arcbox-vz `VirtualMachine` Send/Sync treatment on macOS.
+unsafe impl Send for ComputeSystem {}
+// SAFETY: see the `Send` impl above — `&ComputeSystem` exposes only `start`/`shutdown`
+// (HCS calls valid from any thread); no `&`-method mutates the handle, and teardown
+// (`close`/`Drop`) takes ownership, so concurrent shared access cannot race a close.
+unsafe impl Sync for ComputeSystem {}
+
 impl ComputeSystem {
     /// Create (but do not start) a compute system from a SchemaVersion-2.1
     /// document. `id` becomes the HvSocket `VmId`.

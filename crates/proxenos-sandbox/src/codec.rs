@@ -130,6 +130,7 @@ pub fn kind_str(kind: SandboxKind) -> &'static str {
     match kind {
         SandboxKind::NativeLinux => "native_linux",
         SandboxKind::NativeMacOsVm => "native_macos_vm",
+        SandboxKind::NativeWindowsVm => "native_windows_vm",
         SandboxKind::WasmInstance => "wasm_instance",
     }
 }
@@ -140,6 +141,7 @@ pub fn kind_from_str(s: &str) -> Option<SandboxKind> {
     match s {
         "native_linux" => Some(SandboxKind::NativeLinux),
         "native_macos_vm" => Some(SandboxKind::NativeMacOsVm),
+        "native_windows_vm" => Some(SandboxKind::NativeWindowsVm),
         "wasm_instance" => Some(SandboxKind::WasmInstance),
         _ => None,
     }

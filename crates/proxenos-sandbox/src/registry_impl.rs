@@ -92,7 +92,9 @@ impl SandboxRegistryImpl {
         match self.store.get_sandbox(sandbox_id).await? {
             None => Err(SandboxError::NotFound),
             Some(record) => match record.sandbox.kind {
-                SandboxKind::NativeLinux | SandboxKind::NativeMacOsVm => Ok(()),
+                SandboxKind::NativeLinux
+                | SandboxKind::NativeMacOsVm
+                | SandboxKind::NativeWindowsVm => Ok(()),
                 SandboxKind::WasmInstance => Err(SandboxError::KindMismatch {
                     operation,
                     expected: HOST_NATIVE_KIND,

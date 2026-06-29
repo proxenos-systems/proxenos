@@ -176,6 +176,7 @@ fn kind_str_round_trips_for_every_variant() {
     for k in [
         SandboxKind::NativeLinux,
         SandboxKind::NativeMacOsVm,
+        SandboxKind::NativeWindowsVm,
         SandboxKind::WasmInstance,
     ] {
         assert_eq!(kind_from_str(kind_str(k)), Some(k), "round-trip {k:?}");
@@ -188,6 +189,7 @@ fn kind_str_known_strings() {
     // payloads; reviewers must reject any rename.
     assert_eq!(kind_str(SandboxKind::NativeLinux), "native_linux");
     assert_eq!(kind_str(SandboxKind::NativeMacOsVm), "native_macos_vm");
+    assert_eq!(kind_str(SandboxKind::NativeWindowsVm), "native_windows_vm");
     assert_eq!(kind_str(SandboxKind::WasmInstance), "wasm_instance");
 }
 
