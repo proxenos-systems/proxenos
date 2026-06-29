@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Dustin Douglas
+[package]
+name = "proxenos-hcs"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The Guid the binding bridges to/from a Windows `GUID` (the one endianness hazard,
+# localized here per the proxenos-types doc).
+proxenos-types.workspace = true
+# The typed compute-system-document builder (field names can't drift) + JSON
+# serialization that auto-escapes the Windows backslash paths.
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# v1.0/phase-12 (M12.2): the HCS lifecycle + WinSock AF_HYPERV FFI. windows-sys is
+# itself reviewed `unsafe` FFI bindings; proxenos-hcs is the 4th allowed-`unsafe`
+# crate (ratified ADR 0013). Features extend the workspace baseline
+# (Win32_Foundation + Win32_System_Pipes) CRATE-LOCALLY so the HCS/WinSock surface
+# lands here, not on every windows-sys consumer (Cargo unions features, so
+# proxenos-ipc is unaffected).
+windows-sys = { workspace = true, features = [
+    "Win32_System_HostComputeSystem",
+    "Win32_Networking_WinSock",
+    # `HcsCreateComputeSystem`'s 4th param is `*const SECURITY_DESCRIPTOR`, so
+    # windows-sys gates that function behind Win32_Security too (we pass null).
+    "Win32_Security",
+] }
+# `rt`: `tokio::task::spawn_blocking` for the blocking WinSock accept (the per-UVM
+# control listener accepts ~once; tokio/IOCP integration of an AF_HYPERV socket is
+# M12.3's question — this crate yields a blocking-owned `OwnedSocket`).
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+# The opt-in HCS-VM smoke test (`tests/integration/hcs_smoke.rs`) is Windows-only;
+# keep its async + GUID-minting deps off the non-Windows build.
+[target.'cfg(windows)'.dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+uuid = { workspace = true }

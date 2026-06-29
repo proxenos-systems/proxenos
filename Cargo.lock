@@ -4164,6 +4164,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-hcs"
+version = "0.11.0"
+dependencies = [
+ "proptest",
+ "proxenos-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "uuid",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "proxenos-identity"
 version = "0.11.0"
 dependencies = [
