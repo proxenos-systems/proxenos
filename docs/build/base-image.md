@@ -217,6 +217,21 @@ change):
 #     digests match assets/macos-guest/Containerfile (bumped in lockstep);
 #     the macOS AVF guest baseline is recorded above.
 #
+#   * Windows HCS guest (initrd.img) — CAPTURED 2026-06-29 on x86_64 Odin
+#     (the Linux build devbox), via assets/windows-guest/build.sh:
+#       dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3
+#     30,253,370 bytes. A gzip-cpio (newc) initramfs of a minimal Debian-
+#     trixie-slim rootfs + the static x86_64-musl entrypoint + the
+#     /sbin/proxenos-init trampoline (NO Node/Bun — the fat flagship guest is
+#     a later milestone, likely a VHDX rootdisk). Unlike the macOS/Linux
+#     artifacts this is NOT yet embedded (the windows_guest_image.rs embed
+#     module + build.rs wiring are M12.5); M12.4 stages it on the Windows host
+#     (Mjolnir) and the live test env-points at it. The kernel is the host's
+#     WSL2 kernel (not shipped here, so no kernel SHA). Validated in-guest by
+#     native_windows_vm::vm_create_exec_destroy_round_trip (a real HCS UVM:
+#     hv_sock nonce handshake + `/bin/cat /etc/os-release` -> trixie), recorded
+#     2026-06-29 on Mjolnir. A doc baseline only.
+#
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
 # deferred here). Input delta over the inference-pump baseline: the

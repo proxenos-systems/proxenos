@@ -206,6 +206,30 @@ Windows guest kernel with `hv_sock` built in
 hash-validated unpack pipeline — the macOS/Linux image-pipeline twin. Worktree
 mount into the guest via virtiofs/Plan-9 over HvSocket (no Linux bind-mount).
 
+> **As-built (M12.4 closed 2026-06-29):** the live `create -> exec -> destroy` is
+> **recorded on Mjolnir** — a real HCS UVM: the entrypoint's new `hvsock` transport
+> branch, the Debian-trixie initramfs, the `SandboxControlHello` nonce handshake
+> over a real HvSocket, two execs round-tripped, destroy ×2 (1.73s; commit
+> `bd0892e`). Reconciling this paragraph's plan with the as-implemented M12.3
+> backend (the scaffold §4 / ADR 0013 §3 model wins): the M12.4 guest is a **kernel
+> + single-file initramfs, not a VHDX** — the control-only guest needs no rootfs
+> disk; the **VHDX rootdisk is the fat Claude-Code/Node guest's vehicle, deferred to
+> M12.6** (the flagship forces it). The **kernel is reused from the host's WSL2
+> install** (hv_sock built-in, smoke-proven); a self-contained pinned kernel is a
+> follow-up. The `windows_guest_image.rs` **embed module + build.rs wiring are
+> M12.5**; M12.4 stages the artifact on the host + env-points the live test (SHA
+> baseline in `docs/build/base-image.md`). Worktree mount-into-guest
+> (virtiofs/Plan-9) is **not** wired — M12.4's guest declares no Bind mounts. Two
+> empirical findings the spike didn't cover: (1) the initramfs-only `rdinit=` boot
+> has no pre-mount stage, so the `/sbin/proxenos-init` trampoline mounts
+> `/proc`+`/dev`+`/sys` itself (the AVF trampoline relies on the Debian-initramfs
+> pivot); (2) `create()` must bind the HvSocket **after** `ComputeSystem::create`
+> (the bind addresses the `VmId`, which must exist — binding earlier fails
+> `WSAEADDRNOTAVAIL`/10049) — fixed to `create -> bind -> start`. The scoped-SDDL
+> bind principal is now parameterized (`control_service_principals`, default
+> `[SY, S-1-5-83-0]`; the elevated-admin live test adds `BA`); M12.5 finalizes it to
+> a dedicated service account. Detail: commits `cc7a566`/`bd0892e`.
+
 **M12.5 — Helper, service, store stubs, doctor (parallel leaves).** The privileged
 VM-lifecycle **helper** (least-privilege; resolve Hyper-V-Administrators vs SYSTEM
 empirically) + the **helper↔daemon named-pipe IPC**; the proxd **Windows service**
