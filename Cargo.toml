@@ -184,6 +184,14 @@ vsock = "0.5"
 # reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
 # diff + rationale.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
+# v1.0/phase-12 (M12.1): Win32 FFI for the cfg(windows) IPC seam — the
+# named-pipe host listener's client-PID attribution
+# (`GetNamedPipeClientProcessId`). The HCS / HvSocket FFI proper lands in the
+# `proxenos-hcs` binding crate (M12.2) and adds the WinSock/HostComputeSystem
+# feature surface there. windows-sys is itself unsafe-but-reviewed FFI bindings;
+# proxenos-ipc is already one of the four allowed-`unsafe` crates. Pinned to a
+# version already resolved transitively in the tree (no new version added).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Pipes"] }
 # v1.0/8.3: the control-plane app shell. `tauri` is the app runtime
 # (webview + IPC bridge + window management); `tauri-build` is its
 # build-script half (config validation + context codegen). Both are

@@ -256,6 +256,73 @@ impl fmt::Display for NodeIdError {
 
 impl std::error::Error for NodeIdError {}
 
+/// A 128-bit globally-unique identifier in canonical (RFC 4122 / string)
+/// byte order.
+///
+/// Introduced in v1.0/phase-12 (the native-Windows HCS sandbox backend). A
+/// per-sandbox Hyper-V **compute-system GUID** doubles as the **HvSocket
+/// `VmId`** the hypervisor stamps onto an inbound control connection, so the
+/// Windows backend attributes a connecting utility VM by this value: it is
+/// what [`proxenos_ipc::PeerInfo::vm_id`](../proxenos_ipc/struct.PeerInfo.html)
+/// carries and the key of the backend-local `Guid -> SandboxId` map. The
+/// 128-bit GUID does not fit the frozen
+/// `SandboxRegistry::attribute_connection_vsock(cid: u32)` slot, which is
+/// exactly why attribution rides that backend-local map and the trait stays
+/// frozen. The field exists on every platform (only the Windows backend ever
+/// sets a `Some` value), so no cross-platform type changes.
+///
+/// # Byte order (read before converting to/from a Windows `GUID`)
+///
+/// The inner `[u8; 16]` is stored in **canonical string order**: byte `[0]`
+/// is the first hex pair of the `8-4-4-4-12` rendering (RFC-4122 /
+/// "big-endian" order). [`Display`](fmt::Display) and [`FromStr`] use that
+/// order verbatim (delegating to [`uuid::Uuid`] purely as a
+/// formatter/parser, never for identity semantics). A Microsoft `GUID` struct
+/// (`windows_sys::core::GUID`) instead stores `Data1`/`Data2`/`Data3`
+/// **little-endian** in memory; the `GUID <-> Guid` conversion that bridges the
+/// FFI boundary lives in `proxenos-hcs` (v1.0/phase-12 M12.2) and performs that
+/// field byte-swap explicitly. Keeping `Guid` canonical localizes the one
+/// endianness hazard to that single conversion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Guid([u8; 16]);
+
+impl Guid {
+    /// Construct from 16 raw bytes in canonical (string / big-endian) order.
+    /// A Windows `GUID`'s little-endian `Data1`/`Data2`/`Data3` must be
+    /// byte-swapped into this order first (done at the FFI boundary in
+    /// `proxenos-hcs`).
+    pub const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Guid(bytes)
+    }
+
+    /// The 16 raw bytes in canonical (string / big-endian) order.
+    pub const fn as_bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+
+    /// Consume into the 16 raw bytes in canonical (string / big-endian) order.
+    pub const fn into_bytes(self) -> [u8; 16] {
+        self.0
+    }
+}
+
+impl fmt::Display for Guid {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Render via uuid for the canonical lowercase 8-4-4-4-12 form; the byte
+        // order is identical (both canonical/big-endian). uuid is used only as
+        // a formatter here, not for identity semantics.
+        fmt::Display::fmt(&Uuid::from_bytes(self.0), f)
+    }
+}
+
+impl FromStr for Guid {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(s).map(|u| Guid(u.into_bytes()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     macro_rules! test_id_type {
@@ -371,6 +438,52 @@ mod tests {
             // (`#[serde(try_from = "String")]`), else a blank DB/wire value in
             // 1.3 would deserialize into an invalid NodeId.
             assert!(serde_json::from_str::<crate::NodeId>("\"\"").is_err());
+        }
+    }
+
+    mod guid {
+        use crate::Guid;
+        use std::collections::HashMap;
+        use std::str::FromStr;
+
+        // Port 52000's VSOCK-template service GUID (ADR 0013) — a fixed,
+        // human-checkable value that guards the canonical byte->string mapping
+        // (the one real endianness trap when bridging a Windows `GUID`).
+        const BYTES: [u8; 16] = [
+            0x00, 0x00, 0xcb, 0x20, 0xfa, 0xcb, 0x11, 0xe6, 0xbd, 0x58, 0x64, 0x00, 0x6a, 0x79,
+            0x86, 0xd3,
+        ];
+        const CANONICAL: &str = "0000cb20-facb-11e6-bd58-64006a7986d3";
+
+        #[test]
+        fn fixed_bytes_render_canonical() {
+            assert_eq!(Guid::from_bytes(BYTES).to_string(), CANONICAL);
+        }
+
+        #[test]
+        fn from_str_roundtrip() {
+            let g = Guid::from_str(CANONICAL).unwrap();
+            assert_eq!(g.as_bytes(), &BYTES);
+            assert_eq!(g.into_bytes(), BYTES);
+            assert_eq!(g.to_string(), CANONICAL);
+        }
+
+        #[test]
+        fn parse_is_case_insensitive_and_renders_lowercase() {
+            let g = Guid::from_str("0000CB20-FACB-11E6-BD58-64006A7986D3").unwrap();
+            assert_eq!(g.to_string(), CANONICAL);
+        }
+
+        #[test]
+        fn usable_as_hashmap_key() {
+            let mut m: HashMap<Guid, u32> = HashMap::new();
+            m.insert(Guid::from_bytes(BYTES), 7);
+            assert_eq!(m.get(&Guid::from_str(CANONICAL).unwrap()), Some(&7));
+        }
+
+        #[test]
+        fn rejects_garbage() {
+            assert!(Guid::from_str("not-a-guid").is_err());
         }
     }
 }

@@ -3,13 +3,17 @@
 
 //! Peer-credential primitives.
 //!
-//! [`PeerInfo`] is the type the daemon sees after a successful UID check.
-//! [`verify_uid`] is a pure function so the rejection logic is unit-testable
-//! without a socket. The platform-specific `read_peer_info` calls live behind
-//! `cfg(target_os = ...)` and use `rustix` on Linux (`SO_PEERCRED`) and `libc`
-//! on macOS (`getpeereid` + best-effort `LOCAL_PEERPID`).
+//! [`PeerInfo`] is the per-connection attribution the daemon sees. The
+//! platform-specific readers live behind `cfg`: `read_peer_info` reads UID+PID
+//! from a UDS via `rustix` on Linux (`SO_PEERCRED`) / `libc` on macOS
+//! (`getpeereid` + best-effort `LOCAL_PEERPID`), and `read_named_pipe_client`
+//! reads the client PID from a named-pipe server on Windows
+//! (`GetNamedPipeClientProcessId`; the pipe ACL is the access boundary, so
+//! there is no UID check). [`verify_uid`] is a pure function so the rejection
+//! logic is unit-testable without a socket.
 
 use crate::error::IpcError;
+use proxenos_types::Guid;
 use std::io;
 
 /// Verified credentials for a connected peer.
@@ -40,9 +44,21 @@ pub struct PeerInfo {
     /// the connecting AVF guest VM via
     /// `Attribution::lookup_vsock(cid)`.
     pub cid: Option<u32>,
+
+    /// Peer's Hyper-V compute-system GUID (`VmId`) — the Windows analog of
+    /// `cid` (v1.0/phase-12 M12.1). `Some` for an HvSocket peer adopted via
+    /// `Connection::from_owned_hvsocket`; `None` on Unix and for the Windows
+    /// named-pipe host listener. The Windows sandbox backend consults it
+    /// against its backend-local `Guid -> SandboxId` map in
+    /// `accept_control_handshake` — the GUID counterpart of the macOS CID check
+    /// — because the 128-bit GUID does not fit the frozen
+    /// `attribute_connection_vsock(cid: u32)` slot.
+    pub vm_id: Option<Guid>,
 }
 
-/// Compares two UIDs. Pure; not the syscall path.
+/// Compares two UIDs. Pure; not the syscall path. Unix-only (the Windows
+/// named-pipe listener gates by ACL, not UID).
+#[cfg(unix)]
 pub(crate) fn verify_uid(peer: u32, daemon: u32) -> Result<(), IpcError> {
     if peer == daemon {
         Ok(())
@@ -70,6 +86,7 @@ pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcEr
         uid: ucred.uid.as_raw(),
         pid: Some(ucred.pid.as_raw_nonzero().get()),
         cid: None,
+        vm_id: None,
     })
 }
 
@@ -94,6 +111,7 @@ pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcEr
         uid,
         pid: read_peer_pid_macos(fd),
         cid: None,
+        vm_id: None,
     })
 }
 
@@ -129,7 +147,72 @@ pub(crate) fn current_uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
+/// Read the connected client's PID from a named-pipe server handle (Windows).
+///
+/// The named-pipe analog of [`read_peer_info`]: `GetNamedPipeClientProcessId`
+/// fills `pid`. NT has no UID concept reachable here — the named pipe's ACL is
+/// the access boundary (the listener performs no UID check), so `uid` is the
+/// `0` placeholder (documented on [`PeerInfo::uid`], same as the vsock path)
+/// and `cid`/`vm_id` are `None` (the host listener is not a per-sandbox
+/// channel).
+#[cfg(windows)]
+pub(crate) fn read_named_pipe_client(
+    server: &tokio::net::windows::named_pipe::NamedPipeServer,
+) -> Result<PeerInfo, IpcError> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+
+    let handle = server.as_raw_handle();
+    let mut client_pid: u32 = 0;
+    // SAFETY: `handle` is a live named-pipe server handle borrowed from
+    // `server` for the duration of this call. `GetNamedPipeClientProcessId`
+    // writes the connected client's PID into the `client_pid` out-param we own
+    // and transfers no ownership. A zero (FALSE) return signals failure.
+    let ok = unsafe { GetNamedPipeClientProcessId(handle, &mut client_pid) };
+    if ok == 0 {
+        return Err(IpcError::PeerCred(io::Error::last_os_error()));
+    }
+    Ok(PeerInfo {
+        uid: 0,
+        pid: Some(client_pid as i32),
+        cid: None,
+        vm_id: None,
+    })
+}
+
+// Cross-platform: the `PeerInfo` shape (incl. the v1.0/phase-12 `vm_id` field)
+// must hold on every target so the frozen attribution surface needs no trait
+// change. Runs in the normal gate on macOS/Linux/Windows.
 #[cfg(test)]
+mod shape_tests {
+    use super::PeerInfo;
+    use proxenos_types::Guid;
+
+    #[test]
+    fn carries_optional_vm_id() {
+        let g = Guid::from_bytes([1u8; 16]);
+        let with = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: Some(g),
+        };
+        let without = PeerInfo {
+            uid: 0,
+            pid: Some(42),
+            cid: None,
+            vm_id: None,
+        };
+        assert_eq!(with.vm_id, Some(g));
+        assert!(without.vm_id.is_none());
+        assert!(with.cid.is_none());
+    }
+}
+
+// These tests exercise the Unix UID path (`verify_uid` / `current_uid`); the
+// Windows named-pipe attribution is behavior-tested in the `windows_seam`
+// integration suite (Mjolnir-only).
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

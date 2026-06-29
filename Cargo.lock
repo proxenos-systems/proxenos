@@ -4191,6 +4191,7 @@ dependencies = [
  "libc",
  "prost",
  "proxenos-proto",
+ "proxenos-types",
  "rustix 1.1.4",
  "tempfile",
  "thiserror 2.0.18",
@@ -4199,6 +4200,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vsock",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

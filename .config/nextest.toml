@@ -41,7 +41,8 @@ slow-timeout = { period = "120s", terminate-after = 3 }
 [[profile.default.overrides]]
 filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
-    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/)) |
+    (package(proxenos-ipc)     & test(/^windows_seam::/))
 """
 test-group = "serial-sandboxes"
 
@@ -66,7 +67,8 @@ path = "junit.xml"
 [[profile.ci.overrides]]
 filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
-    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/))
+    (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/)) |
+    (package(proxenos-ipc)     & test(/^windows_seam::/))
 """
 test-group = "serial-sandboxes"
 

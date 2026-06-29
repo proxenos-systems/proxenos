@@ -1,65 +1,94 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! Connection listener with peer-credential gating.
+//! Connection listener with per-platform peer attribution.
 //!
-//! Two transports as of 4.5b. UDS (Phase 1.5+) is the original:
-//! the daemon binds a Unix-domain socket under
-//! `$XDG_RUNTIME_DIR`, writes the absolute path to a discovery
-//! file for clients, and verifies each accepted peer's UID
-//! matches the daemon's via `SO_PEERCRED` (Linux) or
-//! `getpeereid` (macOS). UID-mismatched peers are rejected and
-//! counted; the loop continues so one bad client can't stall
-//! the daemon.
+//! Three transports. **UDS** (Phase 1.5+, Unix) is the original: the daemon
+//! binds a Unix-domain socket under `$XDG_RUNTIME_DIR`, writes the absolute
+//! path to a discovery file for clients, and verifies each accepted peer's UID
+//! matches the daemon's via `SO_PEERCRED` (Linux) or `getpeereid` (macOS).
+//! UID-mismatched peers are rejected and counted; the loop continues so one bad
+//! client can't stall the daemon.
 //!
-//! Vsock (4.5b) is the macOS-side addition: the daemon binds a
-//! vsock listener at (CID=2, port=52000) for AVF guest VMs'
-//! control channels. Vsock has no peer-credential mechanism —
-//! authorization runs through the `SandboxControlHello` nonce
-//! check at the kernel layer instead. The connecting guest's
-//! CID is recorded in `PeerInfo.cid` for attribution lookups.
+//! **Vsock** (4.5b, Unix) is the macOS-side addition: the daemon binds a vsock
+//! listener at (CID=2, port=52000) for AVF guest VMs' control channels. Vsock
+//! has no peer-credential mechanism — authorization runs through the
+//! `SandboxControlHello` nonce check at the kernel layer instead. The
+//! connecting guest's CID is recorded in `PeerInfo.cid` for attribution.
 //!
-//! The two transports share one `Listener` type with an enum
-//! inner; `accept()` dispatches and constructs the right
-//! `PeerInfo` shape per transport. UDS gets a bind + discovery
-//! file; vsock has no on-disk artifact. `Listener::Drop` removes
-//! the UDS socket + discovery file when present.
+//! **Named pipe** (v1.0/phase-12 M12.1, Windows) is the host-listener analog of
+//! the UDS: the daemon serves `\\.\pipe\proxenos`, standing up the next pipe
+//! instance ahead of each accept (closing the `ERROR_PIPE_BUSY` window). NT has
+//! no UID concept reachable here — the pipe's ACL is the access boundary — so
+//! there is no UID check; the client PID is read via
+//! `GetNamedPipeClientProcessId` for attribution.
+//!
+//! The transports share one `Listener` type with a cfg-gated enum inner;
+//! `accept()` dispatches and constructs the right `PeerInfo` per transport. UDS
+//! gets a bind + discovery file (removed on `Drop`); vsock and named pipes have
+//! no on-disk artifact.
 
 use crate::connection::Connection;
 use crate::error::IpcError;
-use crate::peer::{self, PeerInfo, current_uid, verify_uid};
-use crate::vsock::AsyncVsockListener;
+use crate::peer::{self, PeerInfo};
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::net::UnixListener;
 
+#[cfg(unix)]
+use crate::peer::{current_uid, verify_uid};
+#[cfg(unix)]
+use crate::vsock::AsyncVsockListener;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
+use tokio::net::UnixListener;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+#[cfg(unix)]
 const SOCKET_MODE: u32 = 0o600;
+#[cfg(unix)]
 const DISCOVERY_MODE: u32 = 0o600;
 
-/// Inner-listener type-erased dispatch. Either UDS or vsock; the
-/// public `Listener` API is the same.
+/// Inner-listener type-erased dispatch. The public `Listener` API is the same
+/// across transports.
 enum ListenerInner {
+    #[cfg(unix)]
     Unix(UnixListener),
+    #[cfg(unix)]
     Vsock(AsyncVsockListener),
+    #[cfg(windows)]
+    NamedPipe(NamedPipeState),
 }
 
-/// A stream-socket listener that yields peer-credential-verified
-/// (UDS) or nonce-verified-by-handshake (vsock) connections.
+/// Windows named-pipe listener state: the pre-created idle server instance
+/// (replaced ahead of each accept) and the pipe name used to mint successors.
+/// The mutex is held only synchronously (never across an `await`), so a plain
+/// `std::sync::Mutex` is correct.
+#[cfg(windows)]
+struct NamedPipeState {
+    server: std::sync::Mutex<Option<NamedPipeServer>>,
+    name: std::ffi::OsString,
+}
+
+/// A stream-socket listener that yields peer-credential-verified (UDS) or
+/// attribution-tagged (vsock CID / named-pipe PID) connections.
 pub struct Listener {
     inner: ListenerInner,
-    /// UDS socket path, present only when `inner` is Unix. Used
-    /// by [`Listener::socket_path`] and `Drop` cleanup.
+    /// UDS socket path, present only when `inner` is Unix. Used by
+    /// [`Listener::socket_path`] and `Drop` cleanup.
+    #[cfg(unix)]
     socket_path: Option<PathBuf>,
     /// UDS discovery file, removed on drop. None for vsock.
+    #[cfg(unix)]
     discovery_path: Option<PathBuf>,
-    /// Daemon's own UID; checked against UDS peers' UIDs. Unused
-    /// for vsock.
+    /// Daemon's own UID; checked against UDS peers' UIDs. Unused for vsock.
+    #[cfg(unix)]
     daemon_uid: u32,
-    /// Synthetic identifier for vsock listeners (e.g.,
-    /// "vsock://2:52000"); returned by [`Listener::socket_path`]
-    /// for log lines.
+    /// Synthetic identifier for vsock listeners (e.g., "vsock://2:52000");
+    /// returned by [`Listener::socket_path`] for log lines.
+    #[cfg(unix)]
     vsock_path: Option<PathBuf>,
     rejected: AtomicU64,
 }
@@ -71,6 +100,7 @@ impl Listener {
     /// Both files are chmodded to `0600`. On `EADDRINUSE`, attempts a single
     /// retry after unlinking the stale socket — the caller's daemon-state
     /// lockfile is what makes that safe.
+    #[cfg(unix)]
     pub async fn bind(socket_path: PathBuf, discovery_path: PathBuf) -> Result<Self, IpcError> {
         let daemon_uid = current_uid();
 
@@ -117,6 +147,7 @@ impl Listener {
     ///
     /// No on-disk artifact is created; vsock listeners discover
     /// each other via the well-known port instead of a file path.
+    #[cfg(unix)]
     pub async fn bind_vsock(cid: u32, port: u32) -> Result<Self, IpcError> {
         let inner = AsyncVsockListener::bind(cid, port).map_err(|e| IpcError::Bind {
             path: PathBuf::from(format!("vsock://{cid}:{port}")),
@@ -132,24 +163,58 @@ impl Listener {
         })
     }
 
+    /// Bind a Windows named-pipe host listener at `name` (e.g.
+    /// [`default_pipe_name`]). Claims the name with the first pipe instance
+    /// (failing if another server already owns it) and stands up one idle
+    /// instance for the first accept.
+    ///
+    /// No on-disk artifact is created; the pipe name *is* the address and the
+    /// pipe ACL is the access boundary (NT has no UID check).
+    #[cfg(windows)]
+    pub fn bind_pipe(name: impl Into<std::ffi::OsString>) -> Result<Self, IpcError> {
+        let name = name.into();
+        let server = ServerOptions::new()
+            .first_pipe_instance(true)
+            .create(&name)
+            .map_err(|source| IpcError::Bind {
+                path: PathBuf::from(&name),
+                source,
+            })?;
+        Ok(Self {
+            inner: ListenerInner::NamedPipe(NamedPipeState {
+                server: std::sync::Mutex::new(Some(server)),
+                name,
+            }),
+            rejected: AtomicU64::new(0),
+        })
+    }
+
     /// Accept the next connection.
     ///
-    /// **UDS**: peer-cred verifies UID; rejects mismatches with a
-    /// warn-log + counter increment, continues the loop. Returns
-    /// only on a UID-verified connection or a fatal `accept(2)`
-    /// error.
+    /// **UDS**: peer-cred verifies UID; rejects mismatches with a warn-log +
+    /// counter increment, continues the loop. Returns only on a UID-verified
+    /// connection or a fatal `accept(2)` error.
     ///
-    /// **Vsock**: no peer-cred verification (vsock has no UID).
-    /// Returns on the first successful accept; per-connection
-    /// authorization runs through the kernel's
-    /// `SandboxControlHello` nonce check downstream.
+    /// **Vsock**: no peer-cred verification (vsock has no UID). Returns on the
+    /// first successful accept; per-connection authorization runs through the
+    /// kernel's `SandboxControlHello` nonce check downstream.
+    ///
+    /// **Named pipe**: no UID check (the pipe ACL is the boundary). Waits for a
+    /// client on the idle instance, immediately stands up the next instance,
+    /// and attributes the client by PID; a client whose PID can't be read is
+    /// dropped + counted and the loop continues.
     pub async fn accept(&self) -> Result<(PeerInfo, Connection), IpcError> {
         match &self.inner {
+            #[cfg(unix)]
             ListenerInner::Unix(listener) => self.accept_unix(listener).await,
+            #[cfg(unix)]
             ListenerInner::Vsock(listener) => self.accept_vsock(listener).await,
+            #[cfg(windows)]
+            ListenerInner::NamedPipe(state) => self.accept_pipe(state).await,
         }
     }
 
+    #[cfg(unix)]
     async fn accept_unix(&self, inner: &UnixListener) -> Result<(PeerInfo, Connection), IpcError> {
         loop {
             let (stream, _addr) = inner.accept().await?;
@@ -176,6 +241,7 @@ impl Listener {
         }
     }
 
+    #[cfg(unix)]
     async fn accept_vsock(
         &self,
         inner: &AsyncVsockListener,
@@ -185,8 +251,44 @@ impl Listener {
             uid: 0,
             pid: None,
             cid: Some(addr.cid()),
+            vm_id: None,
         };
         Ok((peer, Connection::from_parts(stream, peer)))
+    }
+
+    #[cfg(windows)]
+    async fn accept_pipe(
+        &self,
+        state: &NamedPipeState,
+    ) -> Result<(PeerInfo, Connection), IpcError> {
+        loop {
+            // Take the idle instance, wait for a client, then immediately stand
+            // up the next instance so the following accept() has one ready.
+            let server = {
+                let mut guard = state
+                    .server
+                    .lock()
+                    .expect("named-pipe listener mutex poisoned");
+                guard
+                    .take()
+                    .expect("named-pipe server instance present between accepts")
+            };
+            server.connect().await?;
+            let next = ServerOptions::new().create(&state.name)?;
+            *state
+                .server
+                .lock()
+                .expect("named-pipe listener mutex poisoned") = Some(next);
+
+            match peer::read_named_pipe_client(&server) {
+                Ok(peer) => return Ok((peer, Connection::from_parts(server, peer))),
+                Err(e) => {
+                    tracing::warn!(error = %e, "failed to read named-pipe client pid; closing");
+                    self.rejected.fetch_add(1, Ordering::Relaxed);
+                    drop(server);
+                }
+            }
+        }
     }
 
     /// Number of connections rejected since the listener was bound.
@@ -194,30 +296,44 @@ impl Listener {
         self.rejected.load(Ordering::Relaxed)
     }
 
-    /// Path of the bound socket, or synthetic vsock URL for vsock
-    /// listeners. Used for log lines.
+    /// Path of the bound socket (UDS), synthetic vsock URL, or named-pipe name —
+    /// used for log lines.
     pub fn socket_path(&self) -> &Path {
-        self.socket_path
-            .as_deref()
-            .or(self.vsock_path.as_deref())
-            .expect("listener has either a socket_path or a vsock_path")
+        #[cfg(unix)]
+        {
+            self.socket_path
+                .as_deref()
+                .or(self.vsock_path.as_deref())
+                .expect("listener has either a socket_path or a vsock_path")
+        }
+        #[cfg(windows)]
+        {
+            match &self.inner {
+                ListenerInner::NamedPipe(state) => Path::new(&state.name),
+            }
+        }
     }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        if let Some(p) = &self.socket_path {
-            let _ = std::fs::remove_file(p);
+        // Only the UDS transport has on-disk artifacts to clean; vsock
+        // listeners and Windows named pipes have none.
+        #[cfg(unix)]
+        {
+            if let Some(p) = &self.socket_path {
+                let _ = std::fs::remove_file(p);
+            }
+            if let Some(p) = &self.discovery_path {
+                let _ = std::fs::remove_file(p);
+            }
         }
-        if let Some(p) = &self.discovery_path {
-            let _ = std::fs::remove_file(p);
-        }
-        // Vsock listeners have no on-disk artifact to clean.
     }
 }
 
 /// Default socket path: `${XDG_RUNTIME_DIR}/proxenos-${uid}.sock` if the env
 /// var is set, otherwise `${TMPDIR:-/tmp}/proxenos-${uid}.sock`.
+#[cfg(unix)]
 pub fn default_socket_path(uid: u32) -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .or_else(|| std::env::var_os("TMPDIR"))
@@ -226,6 +342,18 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
     dir.join(format!("proxenos-{uid}.sock"))
 }
 
+/// Default named-pipe address for the daemon's host listener on Windows:
+/// `\\.\pipe\proxenos`.
+///
+/// SID-namespacing the name (per-user vs session-0) is deferred to
+/// v1.0/phase-12 M12.5, where the Windows service model is resolved; M12.1
+/// ships the single well-known name.
+#[cfg(windows)]
+pub fn default_pipe_name() -> std::ffi::OsString {
+    std::ffi::OsString::from(r"\\.\pipe\proxenos")
+}
+
+#[cfg(unix)]
 fn write_discovery_file(path: &Path, socket_path: &Path) -> Result<(), IpcError> {
     use std::io::Write;
     let parent = path.parent().ok_or_else(|| {
