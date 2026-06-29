@@ -1,0 +1,83 @@
+# Proxenos Windows HCS guest image (v1.0/phase-12 M12.4). Built for
+# linux/amd64 — Mjolnir (the Windows fleet box) is x86_64, and HCS boots an
+# x86_64 Linux UVM.
+#
+# Unlike the macOS AVF guest (`assets/macos-guest/Containerfile`), this is a
+# control-only guest delivered as a SINGLE-FILE gzip-cpio INITRAMFS, not a
+# kernel+initrd+rootdisk bundle: HCS `LinuxKernelDirect` loads the initramfs
+# into guest memory and the kernel execs `/sbin/proxenos-init` directly as PID 1
+# via `rdinit=` (no rootfs disk, no `root=/dev/vda`, no switch_root). See ADR 0013
+# §3 and the windows-guest scaffold §4. A richer guest (Node/Bun/Claude Code for
+# the M12.6 flagship) will move to a VHDX rootdisk — out of scope here.
+#
+# Two stages:
+#   1. `rootfs`  — the shipped userland: minimal Debian-trixie-slim + the static
+#                  x86_64-musl proxenos-agent-entrypoint + the /sbin/proxenos-init
+#                  trampoline. NO Node/Bun/curl/git/kmod — a minimal guest that
+#                  proves the first live `create -> exec -> destroy`.
+#   2. `builder` — extends `rootfs` with cpio + findutils, used ONLY by build.sh
+#                  to pack the rootfs into the initramfs. cpio never ships in the
+#                  image (build.sh cpio's a tar EXPORT of the `rootfs` stage).
+#
+# Kernel: this image ships NO kernel. M12.4 reuses Mjolnir's WSL2 kernel (which
+# ships `CONFIG_HYPERV_VSOCKETS=y` built-in — the hv_sock transport — proven by
+# the M12.2 smoke), staged on the host and pointed at by the live test. A
+# self-contained, SHA-pinned kernel is a follow-up.
+#
+# The Debian-trixie-slim digest matches `assets/macos-guest/Containerfile` and
+# `assets/base-image/Containerfile` — same Debian snapshot, same userland across
+# all three backends. Bump in lockstep (docs/build/base-image.md).
+
+# ---- Stage 1: rootfs (packed into the initramfs) ----
+FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# The minimal guest needs no apt packages beyond the trixie-slim base: `/bin/sh`
+# (dash), `mount` (util-linux), and `echo`/`cat` (coreutils) are all Essential
+# and already present. The static-musl entrypoint has no shared-lib deps; the
+# exec test's `/bin/echo` / `/bin/cat` use the base glibc loader already in the
+# image. NO Node/Bun (the fat flagship guest is M12.6), NO kmod (the WSL2 kernel
+# ships hv_sock built-in, so the trampoline does no modprobe).
+
+# The static-pie x86_64-musl entrypoint, staged into the build context by
+# build.sh from target/x86_64-unknown-linux-musl/release/.
+COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+
+# The `rdinit=` PID-1 trampoline. The macOS AVF trampoline only modprobes the
+# transport modules, because Debian initramfs-tools pre-mounts /proc, /dev, /sys
+# before `switch_root` into the rootdisk. THIS guest is initramfs-only: the
+# kernel execs us directly as PID 1 with NOTHING mounted. proxenos-agent-entrypoint
+# reads /proc/cmdline for its identity (and `read_proc_cmdline` silently treats an
+# unmounted /proc as empty, falling through to a usage error), so the trampoline
+# MUST mount the pseudo-filesystems itself before exec'ing the entrypoint —
+# mirroring the M12.2 smoke `init.c`. No modprobe: the reused WSL2 kernel ships
+# hv_sock built-in (CONFIG_HYPERV_VSOCKETS=y). `2>/dev/null` swallows the harmless
+# "already mounted" if the kernel auto-mounted /dev via CONFIG_DEVTMPFS_MOUNT.
+RUN printf '%s\n' \
+        '#!/bin/sh' \
+        '# Proxenos HCS init trampoline (initramfs-only rdinit boot): mount the' \
+        '# pseudo-filesystems the entrypoint needs, then exec PID 1.' \
+        'mkdir -p /proc /dev /sys' \
+        'mount -t proc     proc /proc 2>/dev/null' \
+        'mount -t devtmpfs dev  /dev  2>/dev/null' \
+        'mount -t sysfs    sys  /sys  2>/dev/null' \
+        'exec /sbin/proxenos-agent-entrypoint "$@"' \
+    > /sbin/proxenos-init \
+ && chmod 0755 /sbin/proxenos-init
+
+# `rdinit=/sbin/proxenos-init` is explicit on the cmdline, so /init is only
+# insurance against an rdinit path mismatch (the kernel's default init search).
+RUN ln -s /sbin/proxenos-init /init
+
+# ---- Stage 2: builder (cpio packer; never shipped) ----
+# build.sh runs this against a tar EXPORT of the `rootfs` stage, so cpio/findutils
+# live only here and never enter the packed initramfs.
+FROM rootfs AS builder
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        cpio \
+        findutils \
+ && rm -rf /var/lib/apt/lists/*
