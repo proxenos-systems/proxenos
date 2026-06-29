@@ -41,8 +41,15 @@ tokio = { workspace = true, features = ["rt"] }
 [dev-dependencies]
 proptest.workspace = true
 
-# The opt-in HCS-VM smoke test (`tests/integration/hcs_smoke.rs`) is Windows-only;
-# keep its async + GUID-minting deps off the non-Windows build.
+# The opt-in HCS-VM smoke tests (`tests/integration/{hcs_smoke,hvsocket_async}.rs`)
+# are Windows-only; keep their async + GUID-minting deps off the non-Windows build.
+# `net` + `io-util` (M12.3): the hvsocket_async tests adopt the accepted socket as a
+# `tokio::net::TcpStream` and drive `AsyncRead`/`AsyncWrite` — `net` also gates the IO
+# reactor that `#[tokio::test]`'s `enable_all()` current-thread runtime needs.
+# `proxenos-ipc`/`proxenos-proto` (M12.3, dev-only): the full `Connection` round-trip
+# over a real AF_HYPERV socket. Acyclic — neither depends on `proxenos-hcs`.
 [target.'cfg(windows)'.dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "net", "io-util"] }
 uuid = { workspace = true }
+proxenos-ipc = { workspace = true }
+proxenos-proto = { workspace = true }

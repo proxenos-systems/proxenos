@@ -4168,6 +4168,8 @@ name = "proxenos-hcs"
 version = "0.11.0"
 dependencies = [
  "proptest",
+ "proxenos-ipc",
+ "proxenos-proto",
  "proxenos-types",
  "serde",
  "serde_json",

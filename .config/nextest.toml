@@ -43,7 +43,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
-    (package(proxenos-hcs)     & test(/^hcs_smoke::/))
+    (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/))
 """
 test-group = "serial-sandboxes"
 
@@ -70,7 +70,7 @@ filter = """
     (package(proxenos-sandbox) & test(/^native_linux::/)) |
     (package(proxenos-daemon)  & test(/^(sandbox_live_e2e|recipes_live_e2e|attach_live_e2e)::/)) |
     (package(proxenos-ipc)     & test(/^windows_seam::/)) |
-    (package(proxenos-hcs)     & test(/^hcs_smoke::/))
+    (package(proxenos-hcs)     & test(/^(hcs_smoke|hvsocket_async)::/))
 """
 test-group = "serial-sandboxes"
 

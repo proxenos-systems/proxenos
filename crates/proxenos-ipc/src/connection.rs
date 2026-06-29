@@ -172,12 +172,13 @@ impl Connection {
     /// contract for the caller to uphold.
     ///
     /// The inner stream adopts the `SOCKET` as a `tokio::net::TcpStream`:
-    /// WinSock presents a uniform overlapped stream surface across address
-    /// families, so the AF_INET helper type drives an AF_HYPERV stream socket.
-    /// Whether tokio's IOCP reactor accepts a real `AF_HYPERV` socket is the
-    /// M12.3 empirical question (resolved on Mjolnir against a live
-    /// `HvSocketListener`); if it does not, the inner is swapped for a
-    /// blocking-thread bridge behind this unchanged signature.
+    /// tokio's mio/AFD readiness reactor (the `\Device\Afd` driver underlies every
+    /// WinSock socket regardless of address family) drives the `AF_HYPERV` stream
+    /// socket through the AF_INET helper type. Validated on Mjolnir against a live
+    /// `HvSocketListener` + a booted Linux UVM (v1.0/phase-12 M12.3, recorded
+    /// 2026-06-29 — `proxenos-hcs`'s `hvsocket_async` suite): both async reads and
+    /// writes complete end-to-end over a real `AF_HYPERV` socket, so the `TcpStream`
+    /// adoption stands (no blocking-thread bridge needed).
     #[cfg(windows)]
     pub fn from_owned_hvsocket(
         sock: std::os::windows::io::OwnedSocket,

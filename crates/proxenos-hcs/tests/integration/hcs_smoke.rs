@@ -19,6 +19,10 @@
 //! green-falsely. The pure logic (document builder, service GUID, GUID conversion)
 //! is covered by cross-platform unit tests that always run.
 //!
+//! The UVM-boot machinery (bind-before-start, scoped SDDL) lives in `common`; this
+//! test passes no cmdline token, so its guest wire stream is the original
+//! marker-only sequence (`hvsocket_async` exercises the M12.3 frame mode).
+//!
 //! Build + stage the guest artifacts per `tests/guest/README.md`.
 
 #![cfg(windows)]
@@ -26,72 +30,18 @@
 use std::io::Read;
 use std::time::Duration;
 
-use proxenos_hcs::{
-    ComputeSystem, ComputeSystemDocument, HvSocketListener, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
-    service_guid_for_port,
-};
-use proxenos_types::Guid;
-
-const SMOKE_MARKER: &str = "PROXENOS-HCS-SMOKE-HELLO";
-const CONTROL_PORT: u32 = 52000;
-
-fn opt_in() -> bool {
-    std::env::var_os("PROXENOS_RUN_WINDOWS_HCS_TESTS").is_some()
-}
-
-fn required_path(var: &str) -> String {
-    match std::env::var(var) {
-        Ok(v) if !v.is_empty() => v,
-        _ => panic!(
-            "PROXENOS_RUN_WINDOWS_HCS_TESTS is set but {var} is missing. The smoke test needs a \
-             staged kernel + initramfs and an elevated token. Set {var} to the absolute path of \
-             the guest artifact on this host (see tests/guest/README.md)."
-        ),
-    }
-}
+use crate::common::{self, SMOKE_MARKER};
 
 /// Boot a throwaway UVM, accept the guest's HvSocket control connection, verify the
 /// stamped `VmId` + the marker round-trip, then shut down.
 #[tokio::test]
 async fn boot_accept_roundtrip_shutdown() {
-    if !opt_in() {
+    if !common::opt_in() {
         eprintln!("skipping boot_accept_roundtrip: set PROXENOS_RUN_WINDOWS_HCS_TESTS=1");
         return;
     }
-    let kernel = required_path("PROXENOS_HCS_SMOKE_KERNEL");
-    let initrd = required_path("PROXENOS_HCS_SMOKE_INITRD");
-
-    // The compute-system id GUID doubles as the HvSocket VmId.
-    let id = Guid::from_bytes(*uuid::Uuid::new_v4().as_bytes());
-    let service = service_guid_for_port(CONTROL_PORT);
-    let pipe = format!(r"\\.\pipe\proxenos-hcs-smoke-{}", std::process::id());
-
-    let document = ComputeSystemDocument::new("proxenos-hcs-smoke")
-        .kernel(
-            &kernel,
-            &initrd,
-            "console=ttyS0,115200 earlyprintk=ttyS0 loglevel=7 rdinit=/init panic=-1 reboot=t",
-        )
-        .resources(1024, 2)
-        .com0_named_pipe(pipe)
-        // The BindSecurityDescriptor gates which HOST principal may bind the
-        // listener. Production binds as proxd (`SY`/the M12.5 service account); this
-        // test binds as the elevated admin running it, so it adds Builtin Admins
-        // (`BA`) — still SCOPED (never World), proving the descriptor is enforced
-        // (without `BA` the bind is denied WSAEACCES, as it must be).
-        .service(
-            &service,
-            true,
-            &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES, "BA"],
-        )
-        .to_json();
-
-    let cs = ComputeSystem::create(id, &document).expect("HcsCreateComputeSystem");
-    // Listen before boot so the guest's first connect attempt can land. (If a
-    // specific-VmId host bind is rejected on this host, that surfaces here — the
-    // host-listen addressing the spike did not exercise.)
-    let listener = HvSocketListener::bind(id, service).expect("HvSocketListener::bind");
-    cs.start().expect("HcsStartComputeSystem");
+    // Marker-only mode (no cmdline token) — byte-identical to the original M12.2 wire.
+    let (cs, listener, id) = common::boot_uvm("");
 
     let accepted = tokio::time::timeout(Duration::from_secs(90), listener.accept())
         .await

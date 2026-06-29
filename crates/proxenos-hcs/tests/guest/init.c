@@ -75,6 +75,30 @@ int main(void) {
     if (c < 0) { logline("connect to host FAILED"); goto off; }
     logline("connected to host");
 
+    // Frame mode (M12.3): when the kernel cmdline carries `proxenos.smoke=frame`,
+    // prefix the marker with an empty length-delimited prost frame (4 zero bytes =
+    // a 0-length PingRequest) so the host can prove `Connection::recv` drives a real
+    // AF_HYPERV socket. Absent the token (the hcs_smoke test passes none), the wire
+    // stream is byte-identical to before — marker only.
+    int frame_mode = 0;
+    {
+        int f = open("/proc/cmdline", O_RDONLY);
+        if (f >= 0) {
+            char cl[1024];
+            ssize_t n = read(f, cl, sizeof(cl) - 1);
+            close(f);
+            if (n > 0) {
+                cl[n] = '\0';
+                if (strstr(cl, "proxenos.smoke=frame")) frame_mode = 1;
+            }
+        }
+    }
+    if (frame_mode) {
+        logline("frame mode: sending empty length-delimited frame");
+        unsigned char frame[4] = {0, 0, 0, 0};
+        write(c, frame, sizeof(frame));
+    }
+
     write(c, SMOKE_MARKER, strlen(SMOKE_MARKER));
     logline("sent marker");
 
