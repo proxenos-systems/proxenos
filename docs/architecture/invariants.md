@@ -1328,6 +1328,19 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
 See also `docs/build/base-image.md`, `README.md` (Building from source),
 and the "Versioning conventions" section of `CLAUDE.md`.
 
+- **`unsafe` is confined to a fixed, enumerated set of crates.** `unsafe` is
+  disallowed except in **four** crates that genuinely need it —
+  `proxenos-ipc` (peer-credential FFI, vsock/named-pipe/HvSocket adoption),
+  `proxenos-sandbox` (OCI-spec construction, vsock, AVF bindings),
+  `proxenos-agent-entrypoint` (the guest PID-1's raw libc syscalls), and
+  `proxenos-hcs` (the `cfg(target_os="windows")` HCS / WinSock `AF_HYPERV` FFI
+  binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
+  recorded at v1.0/phase-12 M0). Every `unsafe` block in these crates carries a
+  `// SAFETY:` comment naming the invariant it upholds; no other crate may
+  introduce `unsafe`. The list is enumerated identically in `README.md`
+  ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
+  changing it is an invariants amendment, never a quiet edit.
+
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
   `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
   convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as

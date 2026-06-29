@@ -8,8 +8,10 @@
 //! macOS), and exchanges length-delimited prost frames defined in
 //! `proxenos_proto::ipc`.
 //!
-//! Phase 1.5 ships Unix support only. Native Windows is deferred per the
-//! project README (WSL2 is the v1 Windows path).
+//! Phase 1.5 shipped Unix support only. The native-Windows sandbox tier is the
+//! HCS Linux-UVM backend (ADR 0013, Accepted) — there is no WSL2 path. The
+//! `cfg(windows)` transport seam (named pipe + HvSocket) lands at
+//! v1.0/phase-12 M12.1.
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(missing_docs)]
 

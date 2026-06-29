@@ -746,9 +746,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Flag new deps before adding. Already-registered deps in
   `[workspace.dependencies]` are fine to wire into a new crate via
   `workspace = true`.
-- `unsafe` is disallowed outside the three crates the README enumerates
-  (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`); each block
-  carries a `// SAFETY:` comment.
+- `unsafe` is disallowed outside the four crates the README enumerates
+  (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and the
+  Windows-only `proxenos-hcs`); each block carries a `// SAFETY:` comment. Full
+  rule + rationale in `invariants.md` ("Build, image & versioning").
 - `time` crate (not `chrono`). Format as RFC 3339 with the `Z` suffix
   via `OffsetDateTime::now_utc().format(&Rfc3339)`. The audit hash and
   the `audit_entries.timestamp` column commit to the exact same byte
