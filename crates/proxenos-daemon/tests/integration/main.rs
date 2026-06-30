@@ -22,19 +22,42 @@
 //! by TEST NAME (the module path) rather than the old per-binary filter — see
 //! `.config/nextest.toml`.
 
+// `common` + every hermetic suite drives `proxd` over a Unix-domain socket
+// (`proxenos_ipc::Connection::connect`, `#[cfg(unix)]`), so they are Unix-only.
+// On Windows the daemon-mediated proof is `windows_daemon_e2e` (a named-pipe
+// twin); gating these keeps `clippy --all-targets` / `cargo test` compiling
+// there (v1.0/phase-12 M12.5a). Mirrors `proxenos-ipc`'s integration main.
+#[cfg(unix)]
 mod common;
 
 // Hermetic suites (memory-backend `proxd`, no live container/VM).
+#[cfg(unix)]
 mod capabilities_e2e;
+#[cfg(unix)]
 mod credentials_e2e;
+#[cfg(unix)]
 mod e2e;
+#[cfg(unix)]
 mod jobs_e2e;
+#[cfg(unix)]
 mod pools_cli_e2e;
+#[cfg(unix)]
 mod pools_e2e;
+#[cfg(unix)]
 mod recipes_cli_e2e;
+#[cfg(unix)]
 mod recipes_e2e;
+#[cfg(unix)]
 mod routing_e2e;
+#[cfg(unix)]
 mod sandbox_e2e;
+
+// The Windows daemon-mediated proof (v1.0/phase-12 M12.5a): a real `proxd`
+// child over `\\.\pipe\proxenos` drives create -> exec -> destroy + the
+// egress/inference data-plane self-tests. Carries its own inner
+// `#![cfg(windows)]` + the `PROXENOS_RUN_WINDOWS_DAEMON_E2E` opt-in, so it
+// compiles to empty off-Windows and self-skips on hosted CI.
+mod windows_daemon_e2e;
 
 // Live suites — each gated by its own inner `#![cfg(target_os = ...)]`, so the
 // non-matching platform's module compiles to empty. The Linux halves are the

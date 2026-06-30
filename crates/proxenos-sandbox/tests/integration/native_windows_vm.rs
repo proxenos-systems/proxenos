@@ -42,7 +42,9 @@ use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
 use proxenos_sandbox::spec::{
     NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
-use proxenos_sandbox::{ExecCommand, SandboxKind, SandboxStore};
+use proxenos_sandbox::{
+    ExecCommand, SandboxKind, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
+};
 use proxenos_store::Store;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,6 +59,12 @@ struct Harness {
     capabilities: Arc<dyn CapabilityEngine>,
     broker: Arc<proxenos_credentials::BrokerImpl>,
     backend: Arc<NativeWindowsVmBackend>,
+    /// The registry composed over `backend` (the Slice 3 wiring). Shares the
+    /// backend's `Attribution` + pool, exactly as `proxd`'s `main.rs` composes
+    /// it — so `vm_registry_create_exec_destroy_round_trip` proves the
+    /// registry-mediated path in-process (the rung between the bare-backend
+    /// round-trip and the named-pipe daemon e2e).
+    registry: SandboxRegistryImpl,
 }
 
 /// Read a required absolute-path env var; panic loudly (never green-falsely) when
@@ -105,11 +113,14 @@ async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness
         audit.clone(),
     ));
 
+    // Share one Attribution between the backend and the registry — the
+    // production composition (`proxd` main.rs passes the SAME Arc to both).
+    let attribution = Arc::new(Attribution::new());
     let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
         state_dir,
-        store: Arc::new(SandboxStore::new(pool)),
+        store: Arc::new(SandboxStore::new(pool.clone())),
         audit: audit.clone(),
-        attribution: Arc::new(Attribution::new()),
+        attribution: attribution.clone(),
         broker: broker.clone(),
         guest_kernel,
         guest_initrd,
@@ -118,6 +129,8 @@ async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness
         inference: None,
     }));
 
+    let registry = SandboxRegistryImpl::new(backend.clone(), SandboxStore::new(pool), attribution);
+
     Harness {
         _tmp: tmp,
         audit,
@@ -125,6 +138,7 @@ async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness
         capabilities,
         broker,
         backend,
+        registry,
     }
 }
 
@@ -315,6 +329,85 @@ async fn vm_create_exec_destroy_round_trip() {
         .destroy(pass, sandbox.id, "test cleanup (idempotent)".into())
         .await
         .expect("destroy idempotent");
+}
+
+/// v1.0/phase-12 M12.5a — the in-process fallback proof: the SAME live
+/// `create → exec → destroy` round-trip, but driven through the composed
+/// [`SandboxRegistryImpl`] (the Slice 3 wiring `proxd` puts behind
+/// `Kernel::sandbox_registry`) instead of the bare backend. It isolates the
+/// registry/kind-resolution layer from the named-pipe transport + `proxd`
+/// process that the daemon e2e (`windows_daemon_e2e`) adds on top — so if the
+/// daemon proof regresses, this localizes whether the fault is the backend +
+/// registry composition or the transport. (The `Kernel` exposes no public
+/// in-process sandbox entry point — its only drive surface is the dispatch loop
+/// over a `Connection` — so the registry trait is the deepest in-process rung;
+/// the full Kernel dispatch path is proven by the daemon e2e.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vm_registry_create_exec_destroy_round_trip() {
+    if !opt_in() {
+        eprintln!(
+            "skipping vm_registry_create_exec_destroy_round_trip: opt-in — set \
+             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+
+    let mut principals = NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
+    principals.push("BA");
+    let harness = build_harness(principals).await;
+
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+
+    // Create THROUGH THE REGISTRY (kind-resolves Native -> the backend).
+    let sandbox = harness
+        .registry
+        .create(pass.clone(), minimal_spec(), user, None, session, None)
+        .await
+        .expect("registry create should boot the UVM");
+    assert_eq!(sandbox.kind, SandboxKind::NativeWindowsVm);
+
+    // Wait for the hv_sock handshake (the readiness probe is a backend method;
+    // both the registry and `harness.backend` wrap the SAME backend Arc).
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut reached = false;
+    while std::time::Instant::now() < deadline {
+        if harness.backend.has_live_control_channel(sandbox.id).await {
+            reached = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(
+        reached,
+        "guest did not complete the hv_sock handshake within 30s"
+    );
+
+    // exec + get + destroy, all THROUGH THE REGISTRY (the `ensure_native`
+    // kind pre-check resolves the sandbox from the registry's own store on the
+    // shared pool — proving create persisted it where the registry reads it).
+    let report = harness
+        .registry
+        .exec_in(pass.clone(), sandbox.id, echo_hello())
+        .await
+        .expect("registry exec_in /bin/echo hello");
+    assert_eq!(report.exit_code, Some(0));
+    assert_eq!(report.stdout.as_deref(), Some(&b"hello\n"[..]));
+
+    let got = harness
+        .registry
+        .get(sandbox.id)
+        .await
+        .expect("registry get");
+    assert!(
+        got.is_some(),
+        "registry.get must project the created sandbox"
+    );
+
+    harness
+        .registry
+        .destroy(pass, sandbox.id, "test cleanup".into())
+        .await
+        .expect("registry destroy");
 }
 
 /// The scoped (never-World) control-service `BindSecurityDescriptor` is enforced

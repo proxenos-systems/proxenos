@@ -238,6 +238,44 @@ empirically) + the **helper↔daemon named-pipe IPC**; the proxd **Windows servi
 `proxenos-doctor` **capability probe** — gate the tier on `vmcompute`/HCS presence +
 firmware virtualization, **not** Windows edition.
 
+> **As-built (M12.5a closed 2026-06-29):** M12.5 split into **M12.5a** (the
+> functional-completeness half — registry/daemon wiring + the embedded guest + the
+> data-planes) and **M12.5b** (the privilege/service model). **M12.5a is now closed
+> with the recorded daemon-mediated proof.** The Windows backend is a real,
+> daemon-driven tier: a real elevated `proxd` composes `NativeWindowsVmBackend`
+> behind the frozen `SandboxRegistry` (slices A–C, commits `1c4cdc7`/`d62240f`/
+> `9b03eb8`), unpacks the **embedded** guest image at startup (`windows_guest_image.rs`
+> + the `build.rs` `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` hatch; archive
+> `167c4387…`, the **control-only** kernel+initramfs — the fat guest is M12.6), and
+> the per-UVM **egress(52001) + inference(52002) HvSocket data-planes** are live.
+> **Proven on Mjolnir** (slice D, the recorded proof):
+> `windows_daemon_e2e::windows_daemon_create_exec_destroy_with_dataplanes` — proxd
+> over `\\.\pipe\proxenos` drives a daemon-mediated `create → exec → destroy` of a
+> `DnsAllowList`+`InferenceSocket` UVM, then the two narrow data-plane self-tests
+> (added to `proxenos-agent-entrypoint`): `--egress-selftest` `CONNECT`s a
+> non-allowed host → the daemon proxy answers `403` and records
+> `network.connection_denied` (asserted), `--inference-selftest` `GET /v1/models` →
+> `200`. The in-process `SandboxRegistryImpl` round-trip
+> (`native_windows_vm::vm_registry_create_exec_destroy_round_trip`) is the
+> documented fallback rung (the `Kernel` exposes no public in-process sandbox entry
+> point — its only drive surface is the dispatch loop over a `Connection` — so the
+> registry trait is the deepest no-socket rung; the full Kernel dispatch path is
+> proven by the daemon e2e). The `proxenos-test-client` Windows pipe path (slice C)
+> is live-proven by a `cap list` round-trip over the pipe; the CLI cannot chain a
+> multi-step sandbox lifecycle because each invocation opens a fresh session and the
+> owner's `sandbox_lifecycle` cap is session-bound (a pre-existing cross-platform CLI
+> trait, not a Windows gap) — so the daemon-mediated lifecycle proof rides the
+> single-session Rust e2e test. **Honest descope:** the **store
+> `default_state_dir`** (`%LOCALAPPDATA%`) landed; the **brokered `claude -p`
+> flagship** stays **M12.6** (it needs the fat Node guest). **Deferred to M12.5b**
+> (out of 5a per the owner decision): the SCM service, the narrow privileged helper +
+> helper IPC, single-instance lock, `config.toml`, the `proxenos-doctor` probe, the
+> finalized SDDL service principal (5a runs proxd as an elevated admin —
+> `PROXENOS_WINDOWS_ALLOW_ADMIN_BIND=1` adds Builtin Admins to bind the scoped
+> listeners), and the HCS `SystemExited` supervisor arm (the supervisor stays
+> wall-clock-only). No new IPC tags; audit kinds stay 43; no proto/migration; no
+> version bump (`0.11.0`). Detail: commit `<slice-D-sha>`.
+
 **M12.6 — Recorded brokered flagship on Mjolnir (phase acceptance).** Claude Code in
 an HCS UVM → daemon → **LM Studio backend (existing adapter; run LM Studio on
 Mjolnir)** → `route.decided` with the sandbox attribution asserted, recorded with a

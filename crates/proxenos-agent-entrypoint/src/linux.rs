@@ -65,6 +65,16 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 pub fn run() {
+    // Data-plane self-tests (v1.0/phase-12 M12.5a) dispatch BEFORE the PID-1
+    // mount/env/landlock prelude below. They are exec'd as a CHILD of the
+    // in-guest daemon to probe the per-UVM egress/inference data-planes the
+    // backend installs in create(), so they must NOT re-run the boot-time
+    // mount/landlock setup; they read only the cmdline transport. Both exit.
+    match std::env::args().nth(1).as_deref() {
+        Some("--egress-selftest") => run_egress_selftest(),
+        Some("--inference-selftest") => run_inference_selftest(),
+        _ => {}
+    }
     // Realize the per-sandbox virtio-fs / tmpfs mounts the AVF backend
     // declared on the kernel cmdline, BEFORE landlock (so a ruleset
     // could constrain the mounted paths) and before any exec. No-op on
@@ -460,6 +470,112 @@ fn run_daemon() -> ! {
             eprintln!("proxenos-agent-entrypoint: --daemon: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+/// `--egress-selftest` (v1.0/phase-12 M12.5a): prove the per-UVM egress
+/// data-plane carries bytes host<->guest. Dials the daemon egress endpoint
+/// directly (cid 2 / [`EGRESS_VSOCK_PORT`] on the VM path) — bypassing the
+/// in-guest loopback relay so the test exercises the HvSocket/vsock listener
+/// the backend installs in `create()`, not the relay — and writes a `CONNECT`
+/// to a host the sandbox's `DnsAllowList` policy does NOT permit. The daemon
+/// proxy refuses with `403 Forbidden` and records `network.connection_denied`
+/// (the authoritative proof, asserted by the daemon e2e test). Exit 0 iff the
+/// proxy denied the attempt.
+fn run_egress_selftest() -> ! {
+    match egress_selftest_main() {
+        Ok(()) => {
+            println!("egress-selftest: ok (CONNECT denied by policy as expected)");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: --egress-selftest: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn egress_selftest_main() -> Result<(), String> {
+    let identity = discover_identity()?;
+    let mut stream = connect_egress_upstream(identity.transport)?;
+    // `blocked.example` is deliberately outside the proof sandbox's allow-list.
+    probe_dataplane(
+        &mut stream,
+        b"CONNECT blocked.example:443 HTTP/1.1\r\nHost: blocked.example:443\r\n\r\n",
+        "403",
+    )
+}
+
+/// `--inference-selftest` (v1.0/phase-12 M12.5a): prove the per-UVM inference
+/// data-plane carries bytes host<->guest. Dials the daemon inference endpoint
+/// directly (cid 2 / [`INFERENCE_VSOCK_PORT`]) and issues the free zero-pool
+/// `GET /v1/models` probe (no inference, no model fault-in). The daemon
+/// endpoint serves it and returns `200`. Exit 0 iff the response is `200`.
+fn run_inference_selftest() -> ! {
+    match inference_selftest_main() {
+        Ok(()) => {
+            println!("inference-selftest: ok (GET /v1/models returned 200)");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: --inference-selftest: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn inference_selftest_main() -> Result<(), String> {
+    let identity = discover_identity()?;
+    let mut stream = connect_inference_upstream(identity.transport)?;
+    probe_dataplane(
+        &mut stream,
+        b"GET /v1/models HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200",
+    )
+}
+
+/// Write `request` to `stream`, read the HTTP status line, and verify its
+/// status code equals `expect_code`. Shared by the two data-plane self-tests;
+/// generic over the byte stream so the hermetic unit tests can drive it over a
+/// TCP loopback pair.
+fn probe_dataplane<S: Read + Write>(
+    stream: &mut S,
+    request: &[u8],
+    expect_code: &str,
+) -> Result<(), String> {
+    stream
+        .write_all(request)
+        .map_err(|e| format!("write request: {e}"))?;
+    stream.flush().map_err(|e| format!("flush request: {e}"))?;
+    // Read until the status line (first CRLF) lands or the peer closes. A
+    // bounded cap guards against a misbehaving peer that streams forever.
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 256];
+    loop {
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|e| format!("read response: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.windows(2).any(|w| w == b"\r\n") || buf.len() > 8192 {
+            break;
+        }
+    }
+    let status_line = buf
+        .split(|&b| b == b'\r' || b == b'\n')
+        .next()
+        .unwrap_or(&[]);
+    let status_line = String::from_utf8_lossy(status_line);
+    // The HTTP status line is `HTTP/1.1 <code> <reason>`.
+    let code = status_line.split_whitespace().nth(1).unwrap_or("");
+    if code == expect_code {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected HTTP status {expect_code}, got status line {status_line:?}"
+        ))
     }
 }
 
@@ -2204,6 +2320,58 @@ mod tests {
         let _ = relay_thread.join();
         let _ = uds_thread.join();
         let _ = std::fs::remove_file(&sock);
+    }
+
+    // v1.0/phase-12 M12.5a: the data-plane self-test status-line core.
+    // Hermetic — a loopback TCP server returns a canned HTTP status line in
+    // place of the daemon egress proxy / inference endpoint, so `probe_dataplane`
+    // is exercised without a real UVM or HvSocket.
+    fn serve_canned_status(response: &'static [u8]) -> std::net::SocketAddr {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                let _ = conn.read(&mut buf);
+                let _ = conn.write_all(response);
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn probe_dataplane_accepts_matching_status() {
+        let addr = serve_canned_status(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let r = probe_dataplane(
+            &mut client,
+            b"CONNECT blocked.example:443 HTTP/1.1\r\n\r\n",
+            "403",
+        );
+        assert!(r.is_ok(), "expected 403 to match: {r:?}");
+    }
+
+    #[test]
+    fn probe_dataplane_accepts_inference_200() {
+        let addr = serve_canned_status(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let r = probe_dataplane(&mut client, b"GET /v1/models HTTP/1.1\r\n\r\n", "200");
+        assert!(r.is_ok(), "expected 200 to match: {r:?}");
+    }
+
+    #[test]
+    fn probe_dataplane_rejects_unexpected_status() {
+        // The egress proxy ALLOWED the CONNECT (200) where the self-test
+        // demanded a policy denial (403) — a real failure, surfaced as Err.
+        let addr = serve_canned_status(b"HTTP/1.1 200 Connection established\r\n\r\n");
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let r = probe_dataplane(
+            &mut client,
+            b"CONNECT blocked.example:443 HTTP/1.1\r\n\r\n",
+            "403",
+        );
+        assert!(r.is_err(), "expected a 200/403 mismatch to be an error");
     }
 
     // ============================================================

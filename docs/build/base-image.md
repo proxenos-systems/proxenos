@@ -219,11 +219,15 @@ change):
 #
 #   * Windows HCS guest (initrd.img) — CAPTURED 2026-06-29 on x86_64 Odin
 #     (the Linux build devbox), via assets/windows-guest/build.sh:
-#       dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3
-#     30,253,370 bytes. A gzip-cpio (newc) initramfs of a minimal Debian-
+#       7e0f45ac1b927543c63debbd2f777fcb2044c8dcf7bde3c7a9ca6d95a6ce3af3
+#     30,255,870 bytes. A gzip-cpio (newc) initramfs of a minimal Debian-
 #     trixie-slim rootfs + the static x86_64-musl entrypoint + the
 #     /sbin/proxenos-init trampoline (NO Node/Bun — the fat flagship guest is
-#     a later milestone, likely a VHDX rootdisk).
+#     a later milestone, likely a VHDX rootdisk). M12.5a refresh: the entrypoint
+#     now carries the --egress-selftest / --inference-selftest data-plane probe
+#     modes, so this supersedes the M12.4 initramfs
+#     (dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3, the
+#     pre-selftest build).
 #
 #   * Windows HCS guest kernel (bzImage) — CAPTURED 2026-06-29 on x86_64 Odin
 #     via assets/windows-guest/build-kernel.sh:
@@ -236,13 +240,25 @@ change):
 #     proxenos-windows-guest.tar.zst via windows_guest_image.rs (mirroring the
 #     macOS embed; .hash-sentinel unpack + an icacls S-1-5-83-0 RX grant), and
 #     build.rs consumes it through PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the
-#     Linux kernel + initramfs are unbuildable on a Windows host). The archive
-#     SHA is captured when the full image (with the M12.6 entrypoint) is built.
-#     BOOT-VALIDATED 2026-06-29 on Mjolnir: the from-source kernel boots a real
-#     HCS UVM and reaches the host —
-#     native_windows_vm::vm_create_exec_destroy_round_trip (hv_sock nonce
-#     handshake + `/bin/cat /etc/os-release` -> trixie) passes against this
-#     bzImage. Doc baselines only (the runtime net is the .hash sentinel).
+#     Linux kernel + initramfs are unbuildable on a Windows host).
+#
+#   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — CAPTURED
+#     2026-06-29 on x86_64 Odin via assets/windows-guest/build.sh:
+#       167c4387ee72906bb76ca203635c1dd8eae639ddf58b6b1cf60780dd8391a4a8
+#     42,730,184 bytes. The bzImage + initrd.img above packed together (zstd -19)
+#     — the artifact windows_guest_image.rs embeds + unpacks. The control-only
+#     guest (the fat Claude-Code/Node guest is M12.6). DAEMON-PROVEN 2026-06-29 on
+#     Mjolnir (M12.5a recorded proof): a real elevated proxd embeds + unpacks this
+#     archive and drives a daemon-mediated create -> exec -> destroy over
+#     \\.\pipe\proxenos with both per-UVM data-planes
+#     (windows_daemon_e2e::windows_daemon_create_exec_destroy_with_dataplanes —
+#     the egress --egress-selftest CONNECT denied + network.connection_denied
+#     audited, the inference --inference-selftest GET /v1/models -> 200), plus the
+#     in-process registry round-trip
+#     (native_windows_vm::vm_registry_create_exec_destroy_round_trip). The M12.4
+#     bare-backend native_windows_vm::vm_create_exec_destroy_round_trip (hv_sock
+#     nonce handshake + `/bin/cat /etc/os-release` -> trixie) also passes against
+#     this bzImage. Doc baselines only (the runtime net is the .hash sentinel).
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
