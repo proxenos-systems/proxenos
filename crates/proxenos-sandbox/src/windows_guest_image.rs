@@ -9,14 +9,19 @@
 //! whenever the on-disk `.hash` sentinel diverges from the embedded
 //! archive's SHA-256. This is the structural twin of
 //! [`crate::macos_guest_image`], swapping AVF's three-file
-//! (kernel/initrd/rootdisk) layout for the HCS control-only guest's pair:
+//! (kernel/initrd/rootdisk) layout for the HCS guest's two-file pair (the fat
+//! flagship userland rides the initramfs, NOT a rootdisk — see `initrd.img`):
 //!
 //! - `bzImage` — the Linux kernel HCS loads via
 //!   `VirtualMachine.Chipset.LinuxKernelDirect.KernelFilePath` (built with the
 //!   `hv_sock` config delta; see `assets/windows-guest/`).
 //! - `initrd.img` — the single-file gzip-cpio initramfs loaded via
-//!   `LinuxKernelDirect.InitRdPath` (HCS loads it into guest memory; no
-//!   rootfs disk — a VHDX rootdisk is the fat Claude-Code guest's M12.6 path).
+//!   `LinuxKernelDirect.InitRdPath` (HCS loads it into guest memory; no rootfs
+//!   disk). The M12.6 fat flagship guest (Node 24 + Bun + the Claude Code
+//!   userland) rides this initramfs — a writable tmpfs root, so the seeded
+//!   recipe's harness writes (`npm install -g`, npm cache, TMPDIR, `~/.claude`)
+//!   need no separate writable mount. A VHDX rootdisk + host-visible workspace
+//!   shares are the production-hardening follow-up (`docs/future/0037`).
 //!
 //! After [`unpack_if_needed`] returns, [`guest_image_paths`] hands back
 //! deterministic paths the HCS backend wires into

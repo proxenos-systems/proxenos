@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Build the Proxenos Windows HCS guest IMAGE (bzImage + initrd.img, packed as
 # proxenos-windows-guest.tar.zst) for the native-Windows backend
-# (v1.0/phase-12; the initramfs landed M12.4, the kernel + tar.zst embed M12.5a).
+# (v1.0/phase-12; the control-only initramfs landed M12.4, the kernel + tar.zst
+# embed M12.5a, the fat Node 24 + Bun flagship userland M12.6 — see the
+# Containerfile). The pipeline is unchanged; the fatter Containerfile simply
+# produces a fatter initrd.img.
 #
 # Unlike the macOS/Linux image builds, this is invoked MANUALLY (typically on the
 # Odin Linux devbox via podman) and supplied to `build.rs` via the
