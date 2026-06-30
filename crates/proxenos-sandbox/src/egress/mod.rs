@@ -227,16 +227,16 @@ impl EgressProxy {
         Ok(handle)
     }
 
-    /// Serve one accepted macOS **vsock** egress connection (v1.0/3.5).
+    /// Serve one accepted per-VM **data-plane** egress connection (macOS vsock
+    /// 52001, v1.0/3.5; Windows HvSocket 52001, M12.5a).
     ///
-    /// The macOS per-VM egress listener resolves the originating
-    /// `sandbox_id` from the VM's CID (the listener is per-VM, so no
-    /// per-connection peer-cred lookup is needed — unlike the UDS path),
-    /// then hands the raw vsock byte stream here. Delegates to the same
-    /// transport-neutral [`proxy::serve`] the Linux UDS path uses, so
-    /// policy matching, the per-connection capability re-check, and audit
+    /// The per-VM egress listener resolves the originating `sandbox_id` from the
+    /// VM identity (the listener is per-VM, so no per-connection peer-cred lookup
+    /// is needed — unlike the UDS path), then hands the raw byte stream here.
+    /// Delegates to the same transport-neutral [`proxy::serve`] the Linux UDS path
+    /// uses, so policy matching, the per-connection capability re-check, and audit
     /// emission are identical across backends.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) async fn serve_vsock_connection<S>(&self, sandbox_id: SandboxId, stream: S)
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,

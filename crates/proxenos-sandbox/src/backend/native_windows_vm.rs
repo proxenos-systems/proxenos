@@ -57,7 +57,7 @@ use crate::exec::{ExecCommand, ExecutionReport, Signal};
 use crate::inference::InferenceConnectionSink;
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
-use crate::spec::{EnvValue, Mount, SandboxKindRequest, SandboxSpec};
+use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
@@ -287,10 +287,14 @@ impl std::fmt::Debug for NativeWindowsVmBackend {
 
 impl NativeWindowsVmBackend {
     /// HvSocket control-service port (the macOS `CONTROL_VSOCK_PORT` analogue). The
-    /// service GUID is `proxenos_hcs::service_guid_for_port(CONTROL_PORT)`. The
-    /// egress (52001) / inference (52002) ports mirror the macOS split and are
-    /// confirm-before-build for M12.4 / M12.5.
+    /// service GUID is `proxenos_hcs::service_guid_for_port(CONTROL_PORT)`.
     pub const CONTROL_PORT: u32 = 52000;
+    /// HvSocket egress-service port (the macOS `EGRESS_VSOCK_PORT` analogue) — the
+    /// CONNECT-passthrough data-plane for `DnsAllowList` sandboxes (M12.5a). The
+    /// inference port is [`crate::inference::INFERENCE_PORT`] (52002). Both mirror
+    /// the macOS 52001/52002 split (ADR 0013) and are per-UVM — the listener IS the
+    /// attribution, no nonce (the egress/inference data-plane posture).
+    pub const EGRESS_PORT: u32 = 52001;
 
     /// Construct a new backend rooted at `state_dir`.
     pub fn new(deps: NativeWindowsVmBackendDeps) -> Self {
@@ -394,11 +398,40 @@ impl NativeWindowsVmBackend {
             }
         }
 
-        // M12.3: the egress (52001) / inference (52002) data-planes are deferred —
-        // no `PROXENOS_EGRESS_PROXY` / `PROXENOS_INFERENCE_LISTEN` injection and no
-        // egress/inference listeners. Those sinks want a *raw* `AF_HYPERV` stream,
-        // but `from_owned_hvsocket` yields a *framed* `Connection`; the raw-stream
-        // plumbing is M12.4/M12.5. `ActiveUvm.{egress,inference}_task` stay `None`.
+        // v1.0/3.5 + 7.4 (M12.5a): when egress / inference are wired, inject the
+        // same relay env the AVF twin does so it reaches the entrypoint + every
+        // exec child via the kernel cmdline (the `proxenos.env.<i>=` tokens below).
+        // The data-plane HvSocket listeners are bound + their accept loops spawned
+        // further down (per-UVM => the listener is the attribution, nonce-free).
+        let egress_wired =
+            self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
+        if egress_wired {
+            literal_env.push(format!(
+                "PROXENOS_EGRESS_PROXY={}",
+                crate::egress::EGRESS_RELAY_ADDR
+            ));
+            let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
+            for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+                literal_env.push(format!("{key}={proxy_url}"));
+            }
+            // Guest-loopback must NEVER route through the relay (the v1.0/7.4
+            // 127.0.0.1 inference-pump finding — inject NO_PROXY, never assume it).
+            for key in ["NO_PROXY", "no_proxy"] {
+                literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
+            }
+        }
+        // The inference channel exists iff the recipe targets `proxenos://broker`
+        // (the spec carries `Mount::InferenceSocket`) AND the sink is wired —
+        // fail-closed, matching the listener install below.
+        let inference_wired =
+            self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
+        if inference_wired {
+            literal_env.push(format!(
+                "{}={}",
+                crate::inference::INFERENCE_LISTEN_ENV,
+                crate::inference::INFERENCE_GUEST_ADDR
+            ));
+        }
 
         // Translate spec mounts into cmdline tokens. M12.3: no virtio-fs/Plan9 host
         // share device is wired in the HCS document yet, so `Bind` mounts are
@@ -502,6 +535,51 @@ impl NativeWindowsVmBackend {
             }
         };
 
+        // 2b. Bind the egress (52001) + inference (52002) data-plane listeners in
+        //     the SAME pre-start window (unlike AVF, which installs them post-start
+        //     because the vsock device only exists then — HvSocket binds the VmId,
+        //     which already exists). Each is per-UVM, so the listener IS the
+        //     attribution (nonce-free, ADR 0013). On bind failure the `return` drops
+        //     the last `system` Arc (terminating the created-but-unstarted UVM) and
+        //     the bound listeners; no pending-state has been inserted yet (step 3).
+        let egress_listener = if egress_wired {
+            match HvSocketListener::bind(
+                vm_id,
+                proxenos_hcs::service_guid_for_port(Self::EGRESS_PORT),
+            ) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    self.audit_create_failed(&spec, "hvsocket_egress_bind", &e.to_string(), pass)
+                        .await;
+                    return Err(SandboxError::Backend(format!("hvsocket egress bind: {e}")));
+                }
+            }
+        } else {
+            None
+        };
+        let inference_listener = if inference_wired {
+            match HvSocketListener::bind(
+                vm_id,
+                proxenos_hcs::service_guid_for_port(crate::inference::INFERENCE_PORT),
+            ) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    self.audit_create_failed(
+                        &spec,
+                        "hvsocket_inference_bind",
+                        &e.to_string(),
+                        pass,
+                    )
+                    .await;
+                    return Err(SandboxError::Backend(format!(
+                        "hvsocket inference bind: {e}"
+                    )));
+                }
+            }
+        } else {
+            None
+        };
+
         // 3. Pre-start registration so a fast-handshaking guest can't race the
         //    inserts (the AVF register-before-start property; HvSocket uses the
         //    backend-local GUID map instead of the shared vsock map).
@@ -584,6 +662,40 @@ impl NativeWindowsVmBackend {
             return Err(insert_err);
         }
 
+        // 6b. Register the egress policy + spawn the data-plane accept loops now the
+        //     row exists. Mirrors the AVF twin: register-before-spawn so a connection
+        //     arriving the instant the guest dials finds a registered policy. The
+        //     pre-bound listeners (step 2b) move into their loops here. The np cap is
+        //     the `NetworkPolicy` capability the create-time gate validated (the gate
+        //     guarantees `Some` whenever `networking` is `DnsAllowList`).
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
+            (&self.egress, &spec.networking)
+        {
+            let np_cap = network_policy_cap
+                .expect("DnsAllowList sandbox reached create without a network-policy capability");
+            egress
+                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .await;
+        }
+        let egress_task =
+            match (egress_listener, self.egress.clone()) {
+                (Some(egress_listener), Some(egress)) => Some(tokio::spawn(
+                    run_hvsocket_egress_loop(egress_listener, egress, sandbox_id),
+                )),
+                _ => None,
+            };
+        let inference_task = match (inference_listener, self.inference.clone()) {
+            (Some(inference_listener), Some(sink)) => {
+                let handle = sink.open(sandbox_id);
+                Some(tokio::spawn(run_hvsocket_inference_loop(
+                    inference_listener,
+                    handle,
+                    sandbox_id,
+                )))
+            }
+            _ => None,
+        };
+
         // 7. Supervisor (wall-clock + gate; the HCS spontaneous-exit arm is deferred
         //    to M12.4/M12.5).
         let gate = Arc::new(ExitGate::default());
@@ -612,8 +724,8 @@ impl NativeWindowsVmBackend {
                 gate,
                 supervisor,
                 control_accept_task,
-                egress_task: None,
-                inference_task: None,
+                egress_task,
+                inference_task,
             },
         );
 
@@ -1227,6 +1339,109 @@ async fn run_hvsocket_control_loop(
                 );
             }
         });
+    }
+}
+
+/// Adopt an accepted HvSocket as a **raw** tokio byte stream — the unframed
+/// counterpart of [`Connection::from_owned_hvsocket`]. The data-planes
+/// (egress / inference) want an opaque duplex stream, NOT the length-delimited
+/// `Connection` the control channel uses, so we stop before `Connection`'s
+/// `Framed` wrap. Every WinSock socket regardless of address family is backed by
+/// `\Device\Afd`, so adopting the `AF_HYPERV` socket through the `AF_INET`
+/// `TcpStream` helper lets tokio's reactor drive it (proven on Mjolnir at M12.3;
+/// `proxenos-ipc/src/connection.rs` records the same finding). No `unsafe`: the
+/// `OwnedSocket` carries the ownership contract.
+fn owned_hvsocket_into_tokio_stream(
+    owned: OwnedHvSocket,
+) -> std::io::Result<tokio::net::TcpStream> {
+    let std_stream = std::net::TcpStream::from(owned.into_owned_socket());
+    std_stream.set_nonblocking(true)?;
+    tokio::net::TcpStream::from_std(std_stream)
+}
+
+/// Per-UVM egress-service ([`NativeWindowsVmBackend::EGRESS_PORT`]) HvSocket
+/// accept loop — the macOS `run_egress_listener_loop` twin. Each guest dial-in is
+/// one CONNECT the in-guest relay opened; the raw stream is handed to
+/// [`EgressProxy::serve_vsock_connection`], which enforces the per-connection
+/// policy + capability re-check. No handshake, no attribution lookup: the per-UVM
+/// listener carries `sandbox_id`. The loop ends when the UVM dies (listener drops
+/// -> accept errors) or `destroy()` aborts the task.
+async fn run_hvsocket_egress_loop(
+    listener: HvSocketListener,
+    egress: Arc<EgressProxy>,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let owned = match listener.accept().await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "windows per-UVM egress accept loop ending"
+                );
+                break;
+            }
+        };
+        let stream = match owned_hvsocket_into_tokio_stream(owned) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "wrap egress hvsocket failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        let egress = Arc::clone(&egress);
+        tokio::spawn(async move {
+            egress.serve_vsock_connection(sandbox_id, stream).await;
+        });
+    }
+}
+
+/// Per-UVM inference-service ([`crate::inference::INFERENCE_PORT`]) HvSocket
+/// accept loop — the macOS `run_inference_listener_loop` twin. Each guest dial-in
+/// is one HTTP connection the in-guest inference pump opened; the raw stream is
+/// pushed through the sandbox's [`crate::inference::InferenceChannelHandle`], and
+/// the daemon's endpoint serves it with structural `sandbox:<id>` attribution. No
+/// handshake. The loop owns the handle; when it ends the handle drops and the
+/// daemon-side server for this sandbox drains.
+async fn run_hvsocket_inference_loop(
+    listener: HvSocketListener,
+    handle: crate::inference::InferenceChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let owned = match listener.accept().await {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "windows per-UVM inference accept loop ending"
+                );
+                break;
+            }
+        };
+        let stream = match owned_hvsocket_into_tokio_stream(owned) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "wrap inference hvsocket failed; dropping connection"
+                );
+                continue;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "inference channel server gone; dropping connection"
+            );
+        }
     }
 }
 
