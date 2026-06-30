@@ -223,14 +223,26 @@ change):
 #     30,253,370 bytes. A gzip-cpio (newc) initramfs of a minimal Debian-
 #     trixie-slim rootfs + the static x86_64-musl entrypoint + the
 #     /sbin/proxenos-init trampoline (NO Node/Bun — the fat flagship guest is
-#     a later milestone, likely a VHDX rootdisk). Unlike the macOS/Linux
-#     artifacts this is NOT yet embedded (the windows_guest_image.rs embed
-#     module + build.rs wiring are M12.5); M12.4 stages it on the Windows host
-#     (Mjolnir) and the live test env-points at it. The kernel is the host's
-#     WSL2 kernel (not shipped here, so no kernel SHA). Validated in-guest by
-#     native_windows_vm::vm_create_exec_destroy_round_trip (a real HCS UVM:
-#     hv_sock nonce handshake + `/bin/cat /etc/os-release` -> trixie), recorded
-#     2026-06-29 on Mjolnir. A doc baseline only.
+#     a later milestone, likely a VHDX rootdisk).
+#
+#   * Windows HCS guest kernel (bzImage) — CAPTURED 2026-06-29 on x86_64 Odin
+#     via assets/windows-guest/build-kernel.sh:
+#       e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+#     13,067,264 bytes. linux-6.6.87, x86_64 defconfig + the hv_sock delta
+#     (CONFIG_HYPERV / HYPERV_VSOCKETS / SERIAL_8250(_CONSOLE) / BLK_DEV_INITRD
+#     + RD_GZIP / DEVTMPFS(_MOUNT)) — reproducing ADR 0013's Stage-B kernel so
+#     the Windows tier is self-contained (its own kernel, NOT the host's WSL2
+#     copy). M12.5a embeds bzImage + initrd.img together as
+#     proxenos-windows-guest.tar.zst via windows_guest_image.rs (mirroring the
+#     macOS embed; .hash-sentinel unpack + an icacls S-1-5-83-0 RX grant), and
+#     build.rs consumes it through PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE (the
+#     Linux kernel + initramfs are unbuildable on a Windows host). The archive
+#     SHA is captured when the full image (with the M12.6 entrypoint) is built.
+#     BOOT-VALIDATED 2026-06-29 on Mjolnir: the from-source kernel boots a real
+#     HCS UVM and reaches the host —
+#     native_windows_vm::vm_create_exec_destroy_round_trip (hv_sock nonce
+#     handshake + `/bin/cat /etc/os-release` -> trixie) passes against this
+#     bzImage. Doc baselines only (the runtime net is the .hash sentinel).
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan

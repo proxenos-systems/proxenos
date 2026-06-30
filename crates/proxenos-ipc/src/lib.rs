@@ -36,9 +36,11 @@ mod connection;
 mod listener;
 #[cfg(any(unix, windows))]
 mod peer;
-// Unix-only: vsock transport (macOS AVF / Linux) and UID↔username resolution.
-#[cfg(unix)]
+// OS-user resolution: `getpwuid_r` on Unix, a `None` fallback elsewhere
+// (the named-pipe peer carries no uid).
+#[cfg(any(unix, windows))]
 mod user_lookup;
+// Unix-only: vsock transport (macOS AVF / Linux).
 #[cfg(unix)]
 mod vsock;
 
@@ -56,7 +58,6 @@ pub use listener::default_socket_path;
 pub use peer::PeerInfo;
 #[cfg(unix)]
 pub use peer::read_peer_info;
-#[cfg(unix)]
 pub use user_lookup::{OsUserName, lookup_local_user};
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

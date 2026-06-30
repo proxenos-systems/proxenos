@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
-# Build the Proxenos Windows HCS guest INITRAMFS (initrd.img) for the
-# native-Windows backend (v1.0/phase-12 M12.4).
+# Build the Proxenos Windows HCS guest IMAGE (bzImage + initrd.img, packed as
+# proxenos-windows-guest.tar.zst) for the native-Windows backend
+# (v1.0/phase-12; the initramfs landed M12.4, the kernel + tar.zst embed M12.5a).
 #
 # Unlike the macOS/Linux image builds, this is invoked MANUALLY (typically on the
-# Odin Linux devbox via podman) and staged onto the Windows host (Mjolnir) — the
-# `windows_guest_image.rs` embed module + build.rs wiring are M12.5. It still
-# honors the OUT_DIR / WORKSPACE_DIR env contract so that wiring is mechanical;
-# both default for a standalone run.
+# Odin Linux devbox via podman) and supplied to `build.rs` via the
+# `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` env hatch (a Windows host cannot build
+# a Linux kernel + initramfs). It honors the OUT_DIR / WORKSPACE_DIR env
+# contract; both default for a standalone run.
 #
 # Inputs (env, optional):
-#   OUT_DIR        -- where to drop initrd.img      (default: $SCRIPT_DIR/out)
+#   OUT_DIR        -- where to drop the artifact     (default: $SCRIPT_DIR/out)
 #   WORKSPACE_DIR  -- workspace root holding Cargo.toml (default: $SCRIPT_DIR/../..)
+#   KERNEL_VERSION -- linux-X.Y.Z (passed to build-kernel.sh; default 6.6.87)
 #
 # Output:
-#   $OUT_DIR/initrd.img   -- the gzip-cpio (newc) initramfs HCS loads via
-#                            LinuxKernelDirect.InitRdPath. Stage it on Mjolnir
-#                            (icacls RX for S-1-5-83-0) and point the live test's
-#                            PROXENOS_WINDOWS_GUEST_INITRD at it. The kernel is
-#                            reused from WSL2 on the host (this build ships none).
+#   $OUT_DIR/proxenos-windows-guest.tar.zst -- bzImage + initrd.img at the
+#                            archive root, the two files HCS loads via
+#                            LinuxKernelDirect.{KernelFilePath,InitRdPath}.
+#                            Point PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE at it
+#                            for a Mjolnir build; the daemon unpacks it via
+#                            windows_guest_image.rs (the .hash-sentinel net).
 #
 # Pipeline:
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
@@ -26,8 +29,10 @@
 #   3. Export the `rootfs` stage's filesystem as a tar (root-owned, no cpio).
 #   4. In the `builder` stage (has cpio), extract that tar, scrub volatile
 #      artifacts, and pack it as a reproducible gzip-cpio (newc) initramfs.
-#   5. Record the initrd.img SHA-256 (the doc-baseline pin; the .hash-sentinel
-#      embed discipline is M12.5).
+#   5. Build the pinned kernel (build-kernel.sh; cached if bzImage present).
+#   6. Pack bzImage + initrd.img into proxenos-windows-guest.tar.zst and record
+#      the archive SHA-256 (the doc-baseline pin; the runtime net is the
+#      windows_guest_image.rs .hash sentinel).
 #
 # Reproducibility (best-effort for M12.4): trixie-slim pinned by digest;
 # deterministic entrypoint (-Ccodegen-units=1 + --remap-path-prefix); scrub of
@@ -143,13 +148,32 @@ log "[4/5] packing gzip-cpio (newc) initramfs"
     ' >&2
 rm -f "$OUT_DIR/rootfs-raw.tar"
 
-# ---- 5. Record the SHA-256 baseline ----
-SIZE=$(stat -c %s "$OUT_DIR/initrd.img")
-if command -v sha256sum >/dev/null 2>&1; then
-    SHA=$(sha256sum "$OUT_DIR/initrd.img" | cut -d' ' -f1)
+# ---- 5. Build the pinned kernel (cached if already present) ----
+if [[ -f "$OUT_DIR/bzImage" ]]; then
+    log "[5/6] bzImage present, skipping kernel build (rm it to force a rebuild)"
 else
-    SHA=$(shasum -a 256 "$OUT_DIR/initrd.img" | cut -d' ' -f1)
+    log "[5/6] building kernel via build-kernel.sh"
+    OUT_DIR="$OUT_DIR" KERNEL_VERSION="${KERNEL_VERSION:-6.6.87}" \
+        bash "$SCRIPT_DIR/build-kernel.sh"
 fi
-log "[5/5] ok -> $OUT_DIR/initrd.img ($SIZE bytes)"
+
+# ---- 6. Pack bzImage + initrd.img into the embedded tar.zst ----
+log "[6/6] packing proxenos-windows-guest.tar.zst (bzImage + initrd.img)"
+ARTIFACT="$OUT_DIR/proxenos-windows-guest.tar.zst"
+# Deterministic tar (sorted, mtime 0, root-owned) over the two reproducible
+# inputs, then zstd. The two files sit at the archive root under the exact
+# names windows_guest_image.rs::guest_image_paths expects.
+tar -C "$OUT_DIR" \
+    --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
+    -cf - bzImage initrd.img \
+    | zstd -19 -q -o "$ARTIFACT" -f
+
+SIZE=$(stat -c %s "$ARTIFACT")
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA=$(sha256sum "$ARTIFACT" | cut -d' ' -f1)
+else
+    SHA=$(shasum -a 256 "$ARTIFACT" | cut -d' ' -f1)
+fi
+log "ok -> $ARTIFACT ($SIZE bytes)"
 log "  sha256 = $SHA"
-echo "$SHA  initrd.img ($SIZE bytes)"
+echo "$SHA  proxenos-windows-guest.tar.zst ($SIZE bytes)"

@@ -26,6 +26,9 @@ use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_temp
 use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
 use proxenos_credentials::{Broker, BrokerImpl, CredentialResolver};
 use proxenos_identity::{IdentityStore, SqliteIdentityStore};
+#[cfg(windows)]
+use proxenos_ipc::{Listener, default_pipe_name};
+#[cfg(unix)]
 use proxenos_ipc::{Listener, default_socket_path};
 use proxenos_kernel::{Kernel, handle_connection};
 use proxenos_pools::{PoolRegistry, SqlitePoolRegistry};
@@ -35,6 +38,7 @@ use proxenos_routing::{
 use proxenos_store::Store;
 use std::sync::Arc;
 use std::time::Duration;
+#[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -117,6 +121,25 @@ async fn main() -> anyhow::Result<()> {
         }
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
             tracing::debug!("macOS guest image: skipped on non-macOS target");
+        }
+    }
+
+    // v1.0/phase-12 M12.5a: unpack the bundled Windows HCS guest image
+    // (bzImage + initrd.img) if the embedded archive's hash differs from the
+    // on-disk `.hash`. The Windows HCS backend wires the two files into every
+    // UVM it spawns; unpack also grants the per-UVM worker virtual account
+    // read+execute on them (icacls). On non-Windows daemons this is a no-op.
+    let windows_unpack = proxenos_sandbox::windows_guest_image::unpack_if_needed(&state_dir)
+        .context("unpack bundled Windows guest image")?;
+    match &windows_unpack {
+        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "Windows guest image unpacked");
+        }
+        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("Windows guest image up-to-date");
+        }
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!("Windows guest image: skipped on non-Windows target");
         }
     }
 
@@ -387,9 +410,14 @@ async fn main() -> anyhow::Result<()> {
     // Compute the daemon's listen path here (before constructing
     // the native-Linux backend) so the backend can record it for
     // the bind-mount into every sandbox at
-    // `/run/proxenos/daemon.sock` (4.4c-1).
+    // `/run/proxenos/daemon.sock` (4.4c-1). On Windows the daemon
+    // listens on a named pipe — no uid, no on-disk socket path.
+    #[cfg(unix)]
     let uid = rustix::process::getuid().as_raw();
+    #[cfg(unix)]
     let socket_path = default_socket_path(uid);
+    #[cfg(windows)]
+    let pipe_name = default_pipe_name();
 
     // Phase 4 / milestone 4.4a: native Linux sandbox backend.
     // Composed behind `Kernel::sandbox_registry` (4.7) for the 4.8
@@ -546,10 +574,94 @@ async fn main() -> anyhow::Result<()> {
         }
     };
 
+    // v1.0/phase-12 M12.5a: native Windows HCS backend. Composed behind
+    // `Kernel::sandbox_registry` (4.7) — the structural twin of the macOS AVF
+    // arm above. Each UVM's control handshake is served by a per-UVM HvSocket
+    // listener the backend owns (ADR 0007 / 0013); the egress (52001) +
+    // inference (52002) data-planes are per-UVM HvSocket listeners installed in
+    // create(), so EgressProxy is passed WITHOUT bind_uds — HvSocket is the
+    // bind surface, exactly as macOS passes egress without a host UDS. proxd
+    // runs elevated for HcsCreateComputeSystem; the scoped control-service SDDL
+    // adds "BA" (Builtin Admins) only under PROXENOS_WINDOWS_ALLOW_ADMIN_BIND=1
+    // (the M12.5a/5b seam — 5b finalizes a dedicated service account).
+    #[cfg(target_os = "windows")]
+    let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = match windows_unpack
+    {
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::warn!(
+                "Windows HCS backend disabled: embedded guest image is empty (no \
+                 bzImage/initrd.img in OUT_DIR). Sandbox create() calls will return \
+                 'unavailable' until a build supplies a non-empty \
+                 proxenos-windows-guest.tar.zst via \
+                 PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE — see assets/windows-guest/build.sh."
+            );
+            None
+        }
+        proxenos_sandbox::UnpackOutcome::Unpacked { .. }
+        | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            use proxenos_sandbox::backend::NativeWindowsVmBackend;
+            use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
+            use proxenos_sandbox::egress::EgressProxy;
+            use proxenos_sandbox::windows_guest_image::guest_image_paths;
+            use proxenos_sandbox::{
+                Attribution, SandboxRegistry, SandboxRegistryImpl, SandboxStore,
+            };
+
+            let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
+            let attribution = Arc::new(Attribution::new());
+            let paths = guest_image_paths(&state_dir);
+            // NOT bind_uds'd — Windows egress is HvSocket-only (the per-UVM
+            // 52001 listener installed in create()), the macOS pattern.
+            let egress = Arc::new(EgressProxy::new(
+                capabilities.clone(),
+                audit.clone(),
+                attribution.clone(),
+                sandbox_store.clone(),
+            ));
+            // proxd-as-an-elevated-admin console process (the M12.5a posture)
+            // must add Builtin Admins to bind the scoped HvSocket listener (the
+            // M12.2 finding); a dedicated service account (M12.5b) drops it.
+            // Gated so the shipped default stays scoped to LocalSystem + the
+            // per-VM worker virtual account.
+            let mut control_service_principals =
+                NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
+            if std::env::var_os("PROXENOS_WINDOWS_ALLOW_ADMIN_BIND").is_some() {
+                control_service_principals.push("BA");
+            }
+            let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
+                state_dir: state_dir.clone(),
+                store: sandbox_store,
+                audit: audit.clone(),
+                attribution: attribution.clone(),
+                broker: broker.clone(),
+                guest_kernel: paths.kernel,
+                guest_initrd: paths.initrd,
+                control_service_principals,
+                egress: Some(egress),
+                inference: Some(inference_sink.clone()),
+            }));
+            let report = backend
+                .reconcile_at_startup()
+                .await
+                .context("reconcile Windows sandbox backend on startup")?;
+            tracing::info!(
+                probed = report.probed,
+                orphaned_terminated = report.orphaned_terminated,
+                "Windows sandbox backend reconcile complete"
+            );
+            let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
+                backend,
+                SandboxStore::new(store.pool().clone()),
+                attribution,
+            ));
+            Some(registry)
+        }
+    };
+
     // Fallback for hypothetical future ports (e.g., FreeBSD jail
     // backend). Unsupported platforms get a `None` registry; sandboxes
     // — and thus any control handshake — cannot be created there.
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = None;
 
     // The recipe registry is likewise always present (v1.0/phase-4). No
@@ -655,10 +767,18 @@ async fn main() -> anyhow::Result<()> {
         env!("CARGO_PKG_VERSION"),
     ));
 
-    let discovery_path = state_dir.join("socket-path");
-    let listener = Listener::bind(socket_path, discovery_path)
-        .await
-        .context("bind IPC listener")?;
+    // On Unix the UDS listener also writes a discovery file; on Windows the
+    // named-pipe name is well-known (`default_pipe_name()`), so there is no
+    // on-disk discovery artifact — clients connect by name.
+    #[cfg(unix)]
+    let listener = {
+        let discovery_path = state_dir.join("socket-path");
+        Listener::bind(socket_path, discovery_path)
+            .await
+            .context("bind IPC listener")?
+    };
+    #[cfg(windows)]
+    let listener = Listener::bind_pipe(pipe_name).context("bind IPC named-pipe listener")?;
 
     // Phase 4 / milestone 4.5b: a daemon-startup vsock listener is
     // the correct pattern on Linux (where vsock is a generic kernel
@@ -702,8 +822,14 @@ async fn main() -> anyhow::Result<()> {
 
     let mut tasks: JoinSet<()> = JoinSet::new();
 
+    // Graceful-shutdown trigger: SIGINT/SIGTERM on Unix, Ctrl-C on Windows
+    // (Windows has no SIGTERM; the SCM-service stop path is M12.5b).
+    #[cfg(unix)]
     let mut sigint = signal(SignalKind::interrupt()).context("install SIGINT handler")?;
+    #[cfg(unix)]
     let mut sigterm = signal(SignalKind::terminate()).context("install SIGTERM handler")?;
+    #[cfg(windows)]
+    let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
 
     // v1.0/phase-2 (2.4): the periodic pool-registry reconcile — the daemon's
     // first background task (cross-platform; plain HTTP, not a sandbox backend).
@@ -787,12 +913,21 @@ async fn main() -> anyhow::Result<()> {
     loop {
         tokio::select! {
             biased;
-            _ = sigint.recv() => {
-                tracing::info!("SIGINT received");
-                break;
-            }
-            _ = sigterm.recv() => {
-                tracing::info!("SIGTERM received");
+            // tokio's select! does not accept #[cfg] on its branches, so the
+            // platform shutdown trigger is unified into one arm with the cfg
+            // inside this async block: SIGINT/SIGTERM on Unix, Ctrl-C on Windows.
+            _ = async {
+                #[cfg(unix)]
+                tokio::select! {
+                    _ = sigint.recv() => {}
+                    _ = sigterm.recv() => {}
+                }
+                #[cfg(windows)]
+                {
+                    let _ = ctrl_c.as_mut().await;
+                }
+            } => {
+                tracing::info!("shutdown signal received");
                 break;
             }
             res = listener.accept() => {

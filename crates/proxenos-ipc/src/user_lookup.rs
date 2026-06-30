@@ -11,6 +11,7 @@
 //! calls in `peer.rs`. Co-locating the `getpwuid_r` call keeps every
 //! libc-touching site in one crate.
 
+#[cfg(unix)]
 use std::ffi::CStr;
 
 /// Username + display-name pair for a local OS user.
@@ -92,7 +93,15 @@ pub fn lookup_local_user(uid: u32) -> Option<OsUserName> {
     })
 }
 
-#[cfg(test)]
+/// Non-Unix fallback: there is no `getpwuid_r` analog, and the daemon
+/// already synthesises a fallback name from the peer id (the named-pipe
+/// peer carries no uid). Always `None`, so the daemon uses that path.
+#[cfg(not(unix))]
+pub fn lookup_local_user(_uid: u32) -> Option<OsUserName> {
+    None
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

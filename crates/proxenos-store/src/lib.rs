@@ -105,7 +105,7 @@ impl StateLock {
 ///
 /// - Linux: `$XDG_DATA_HOME/proxenos`, falling back to `$HOME/.local/share/proxenos`.
 /// - macOS: `$HOME/Library/Application Support/proxenos`.
-/// - Windows: deferred to phase 1 windows work.
+/// - Windows: `%LOCALAPPDATA%\proxenos`, falling back to `%APPDATA%\proxenos`.
 pub fn default_state_dir() -> Result<PathBuf, StoreError> {
     #[cfg(target_os = "linux")]
     {
@@ -124,8 +124,15 @@ pub fn default_state_dir() -> Result<PathBuf, StoreError> {
 
     #[cfg(windows)]
     {
-        // TODO(phase-1-windows): resolve %LOCALAPPDATA%\proxenos.
-        unimplemented!("windows state-dir resolution is deferred to phase 1 windows work")
+        // The per-user roaming/local app-data root. `LOCALAPPDATA` is the
+        // analog of `$XDG_DATA_HOME` (machine-local, not roamed); `APPDATA`
+        // is the roaming fallback for the rare profile where the local
+        // variant is unset.
+        let base = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from)
+            .ok_or(StoreError::HomeDirNotFound)?;
+        Ok(base.join("proxenos"))
     }
 }
 
