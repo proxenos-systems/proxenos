@@ -37,6 +37,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(unix)]
 use crate::peer::{current_uid, verify_uid};
+#[cfg(windows)]
+use crate::pipe_security::PipeSecurity;
 #[cfg(unix)]
 use crate::vsock::AsyncVsockListener;
 #[cfg(unix)]
@@ -45,6 +47,36 @@ use std::os::unix::fs::PermissionsExt;
 use tokio::net::UnixListener;
 #[cfg(windows)]
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+
+/// Create one named-pipe server instance, optionally with a scoped security
+/// descriptor. `first` claims the name (the first instance); successors pass
+/// `false`. When `security` is `Some`, the instance is created with that SDDL's
+/// `SECURITY_ATTRIBUTES` so only the granted principals may connect.
+#[cfg(windows)]
+fn create_pipe_instance(
+    name: &std::ffi::OsStr,
+    first: bool,
+    security: Option<&PipeSecurity>,
+) -> std::io::Result<NamedPipeServer> {
+    let mut opts = ServerOptions::new();
+    opts.first_pipe_instance(first);
+    match security {
+        None => opts.create(name),
+        Some(sec) => {
+            let mut attrs = sec.attributes();
+            // SAFETY: `attrs.lpSecurityDescriptor` points into `sec`'s owned,
+            // still-alive descriptor; `create_with_security_attributes_raw` reads
+            // `attrs` during `CreateNamedPipe`, which copies the descriptor into
+            // the kernel pipe object. `attrs` outlives the call.
+            unsafe {
+                opts.create_with_security_attributes_raw(
+                    name,
+                    &mut attrs as *mut _ as *mut std::ffi::c_void,
+                )
+            }
+        }
+    }
+}
 
 #[cfg(unix)]
 const SOCKET_MODE: u32 = 0o600;
@@ -70,6 +102,10 @@ enum ListenerInner {
 struct NamedPipeState {
     server: std::sync::Mutex<Option<NamedPipeServer>>,
     name: std::ffi::OsString,
+    /// `Some` for a `bind_pipe_scoped` listener: the scoped security descriptor
+    /// re-applied to every successor instance minted on accept. `None` keeps the
+    /// default ACL (the existing host listener).
+    security: Option<PipeSecurity>,
 }
 
 /// A stream-socket listener that yields peer-credential-verified (UDS) or
@@ -172,18 +208,46 @@ impl Listener {
     /// pipe ACL is the access boundary (NT has no UID check).
     #[cfg(windows)]
     pub fn bind_pipe(name: impl Into<std::ffi::OsString>) -> Result<Self, IpcError> {
+        Self::bind_pipe_inner(name.into(), None)
+    }
+
+    /// Bind a Windows named-pipe host listener with a **scoped** security
+    /// descriptor. `sddl` is an SDDL string (e.g.
+    /// `"D:P(A;;FA;;;SY)(A;;FA;;;<sid>)"`) applied to the first instance AND every
+    /// successor minted on accept, so only the granted principals may connect.
+    ///
+    /// This is the M12.5b helper <-> daemon pipe — the project's first named-pipe
+    /// trust boundary. (`bind_pipe` keeps the OS-default ACL for the existing host
+    /// listener; the pipe name is the address, the ACL is the access boundary.)
+    #[cfg(windows)]
+    pub fn bind_pipe_scoped(
+        name: impl Into<std::ffi::OsString>,
+        sddl: &str,
+    ) -> Result<Self, IpcError> {
         let name = name.into();
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .map_err(|source| IpcError::Bind {
+        let security = PipeSecurity::from_sddl(sddl).map_err(|source| IpcError::Bind {
+            path: PathBuf::from(&name),
+            source,
+        })?;
+        Self::bind_pipe_inner(name, Some(security))
+    }
+
+    #[cfg(windows)]
+    fn bind_pipe_inner(
+        name: std::ffi::OsString,
+        security: Option<PipeSecurity>,
+    ) -> Result<Self, IpcError> {
+        let server = create_pipe_instance(&name, true, security.as_ref()).map_err(|source| {
+            IpcError::Bind {
                 path: PathBuf::from(&name),
                 source,
-            })?;
+            }
+        })?;
         Ok(Self {
             inner: ListenerInner::NamedPipe(NamedPipeState {
                 server: std::sync::Mutex::new(Some(server)),
                 name,
+                security,
             }),
             rejected: AtomicU64::new(0),
         })
@@ -274,7 +338,7 @@ impl Listener {
                     .expect("named-pipe server instance present between accepts")
             };
             server.connect().await?;
-            let next = ServerOptions::new().create(&state.name)?;
+            let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
             *state
                 .server
                 .lock()
@@ -351,6 +415,16 @@ pub fn default_socket_path(uid: u32) -> PathBuf {
 #[cfg(windows)]
 pub fn default_pipe_name() -> std::ffi::OsString {
     std::ffi::OsString::from(r"\\.\pipe\proxenos")
+}
+
+/// Default named-pipe address for the M12.5b privileged HCS-lifecycle helper:
+/// `\\.\pipe\proxenos-hcs-helper`. Distinct from the host listener
+/// ([`default_pipe_name`]) — this pipe is served by the elevated helper and
+/// connected only by the per-user daemon, scoped by a per-instance SDDL
+/// ([`Listener::bind_pipe_scoped`]).
+#[cfg(windows)]
+pub fn default_helper_pipe_name() -> std::ffi::OsString {
+    std::ffi::OsString::from(r"\\.\pipe\proxenos-hcs-helper")
 }
 
 #[cfg(unix)]

@@ -36,6 +36,9 @@ mod connection;
 mod listener;
 #[cfg(any(unix, windows))]
 mod peer;
+// Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
+#[cfg(windows)]
+mod pipe_security;
 // OS-user resolution: `getpwuid_r` on Unix, a `None` fallback elsewhere
 // (the named-pipe peer carries no uid).
 #[cfg(any(unix, windows))]
@@ -50,6 +53,8 @@ pub use codec::MAX_FRAME_BYTES;
 pub use connection::Connection;
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
+#[cfg(windows)]
+pub use listener::default_helper_pipe_name;
 #[cfg(windows)]
 pub use listener::default_pipe_name;
 #[cfg(unix)]

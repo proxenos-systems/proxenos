@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+syntax = "proto3";
+
+// v1.0/phase-12 (M12.5b): the privileged HCS-lifecycle helper <-> per-user daemon
+// protocol. A SEPARATE message family (own package, own `oneof`) carried over a
+// raw `proxenos_ipc::Connection` — exactly as `proxenos.sandbox_control.v1` does —
+// so it adds NO `proxenos.ipc.v1` ClientFrame/ServerFrame `oneof` tag (the
+// append-only IPC-tag guardrail holds). The helper acts ONLY on these three
+// VM-lifecycle requests from the authenticated per-user broker; it never gains the
+// daemon's RPC surface. See docs/architecture/strong-isolation-windows-milestone-
+// scaffold.md (the resolved service model) and the M12.5b PRD section.
+package proxenos.hcs_helper.v1;
+
+// Daemon -> helper. One request per connection (the daemon opens a fresh pipe
+// connection per lifecycle op; the helper holds the per-VM `ComputeSystem` handles
+// across connections). `request_id` is carried for correlation/logging even though
+// the one-req-per-connection shape does not strictly need it.
+message HelperRequest {
+  uint64 request_id = 1;
+  oneof body {
+    CreateUvm create = 2;
+    StartUvm start = 3;
+    ShutdownUvm shutdown = 4;
+  }
+}
+
+// Create (but do not start) a Hyper-V compute system. The daemon mints `vm_id` and
+// builds `document_json` (the SchemaVersion-2.1 compute-system document, whose
+// per-service SDDL grants the daemon's own user SID so the daemon can bind the
+// HvSocket data-planes itself). The helper calls `HcsCreateComputeSystem` and HOLDS
+// the resulting handle (process-bound; last-handle-close terminates the UVM) keyed
+// by `vm_id`. `sandbox_id` is for attribution/logging only.
+message CreateUvm {
+  string sandbox_id = 1;
+  string vm_id = 2;
+  string document_json = 3;
+}
+
+// Start a previously-created compute system (`HcsStartComputeSystem`).
+message StartUvm {
+  string vm_id = 1;
+}
+
+// Shut down + drop the helper-held handle for a compute system
+// (`HcsShutDownComputeSystem` then handle close, which terminates the UVM).
+// Idempotent: shutting down an unknown `vm_id` is `ok = true` (already gone).
+message ShutdownUvm {
+  string vm_id = 1;
+}
+
+// Helper -> daemon. `ok = false` carries a human-readable `error` (the helper maps
+// HCS HRESULT failures to a string; it never leaks a handle or token to the daemon).
+message HelperResponse {
+  uint64 request_id = 1;
+  bool ok = 2;
+  string error = 3;
+}

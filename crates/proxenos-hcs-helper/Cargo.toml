@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Dustin Douglas
+[package]
+name = "proxenos-hcs-helper"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The narrow privileged HCS-lifecycle helper (v1.0/phase-12 M12.5b): a tiny
+# elevated process that does ONLY create/start/stop UVMs, so the broker daemon
+# runs per-user (never SYSTEM). Builds on every platform (the workspace gate) but
+# its real surface — the HCS calls + the named pipe — is `cfg(windows)`; off
+# Windows the lib is empty and the bin is a stub.
+[dependencies]
+proxenos-hcs.workspace = true
+proxenos-ipc.workspace = true
+proxenos-proto.workspace = true
+proxenos-types.workspace = true
+prost.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

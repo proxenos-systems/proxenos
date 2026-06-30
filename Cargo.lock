@@ -4180,6 +4180,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-hcs-helper"
+version = "0.11.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "prost",
+ "proxenos-hcs",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-types",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "proxenos-identity"
 version = "0.11.0"
 dependencies = [
