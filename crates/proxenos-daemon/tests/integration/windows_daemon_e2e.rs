@@ -42,7 +42,9 @@ use proxenos_capabilities::{
 };
 use proxenos_ipc::{Connection, default_pipe_name};
 use proxenos_proto::ipc as proto;
+use proxenos_proto::recipes as recipes_proto;
 use proxenos_proto::sandbox as sbx;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
@@ -55,36 +57,51 @@ fn opt_in() -> bool {
     std::env::var_os("PROXENOS_RUN_WINDOWS_DAEMON_E2E").is_some()
 }
 
+/// The recipe-launch proof additionally needs real internet: the seeded
+/// `claude-code` recipe's `npm install -g @anthropic-ai/claude-code` rides the
+/// CONNECT egress out to the npm registry.
+fn internet_opt_in() -> bool {
+    std::env::var_os("PROXENOS_LIVE_INTERNET_TESTS").is_some()
+}
+
 static REQ: AtomicU64 = AtomicU64::new(1);
 fn next_id() -> u64 {
     REQ.fetch_add(1, Ordering::Relaxed)
 }
 
-#[tokio::test]
-async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
-    if !opt_in() {
-        eprintln!(
-            "skipping windows_daemon_e2e: set PROXENOS_RUN_WINDOWS_DAEMON_E2E=1 on an \
-             elevated HCS host (proxd built with PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE)"
-        );
-        return Ok(());
-    }
+/// The privileged-helper console child + a per-user proxd, the M12.5b split's
+/// shared launch scaffolding (two `#[tokio::test]` users below).
+///
+/// M12.5b: proxd no longer does HCS itself — it delegates create/start/shutdown
+/// to the privileged helper over the scoped pipe. The helper is launched as a
+/// console child (the split's "separate privileged process"; the SCM-service
+/// packaging is verified separately) serving the default helper pipe, ACL'd to
+/// the test user's SID so proxd (same user) can connect. The helper binary is
+/// proxd's sibling in target/<profile>/; `cargo build -p proxenos-hcs-helper`
+/// must have run first (the Mjolnir runbook builds the whole chain).
+struct DaemonProcs {
+    helper: Child,
+    proxd: Child,
+    _state_dir: TempDir,
+}
 
-    // M12.5b: proxd no longer does HCS itself — it delegates create/start/shutdown
-    // to the privileged helper over the scoped pipe. Launch a console helper child
-    // (the split's "separate privileged process"; the SCM-service packaging is
-    // verified separately) serving the default helper pipe, ACL'd to the test
-    // user's SID so proxd (same user) can connect. The helper binary is proxd's
-    // sibling in target/<profile>/; `cargo build -p proxenos-hcs-helper` must have
-    // run first (the Mjolnir runbook builds the whole chain).
+impl DaemonProcs {
+    /// Force-terminate both children regardless of outcome (no SIGTERM on Windows).
+    async fn kill(mut self) {
+        let _ = self.proxd.kill().await;
+        let _ = self.helper.kill().await;
+    }
+}
+
+async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
-    let helper_bin = std::path::Path::new(daemon_bin)
+    let helper_bin = Path::new(daemon_bin)
         .parent()
         .expect("proxd bin has a parent dir")
         .join("proxenos-hcs-helper.exe");
     let helper_sid =
         proxenos_hcs::current_user_sid().context("resolve current user SID for the helper ACL")?;
-    let mut helper = Command::new(&helper_bin)
+    let helper = Command::new(&helper_bin)
         .arg("console")
         .arg("--allow-sid")
         .arg(&helper_sid)
@@ -103,7 +120,7 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
     // A FRESH state-dir so the uid-0 named-pipe peer is seeded as the owner
     // (a dir already holding a user with a different uid_or_sid refuses it — R4).
     let state_dir = TempDir::new().context("create tempdir")?;
-    let mut child = Command::new(daemon_bin)
+    let proxd = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
         .arg("--log-level")
@@ -116,15 +133,57 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
         .stderr(std::process::Stdio::inherit())
         .spawn()
         .context("spawn proxd")?;
+    Ok(DaemonProcs {
+        helper,
+        proxd,
+        _state_dir: state_dir,
+    })
+}
 
-    let outcome = run(&mut child).await;
-    // Force-terminate both children regardless of outcome (no SIGTERM on Windows).
-    let _ = child.kill().await;
-    let _ = helper.kill().await;
+#[tokio::test]
+async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
+    if !opt_in() {
+        eprintln!(
+            "skipping windows_daemon_e2e: set PROXENOS_RUN_WINDOWS_DAEMON_E2E=1 on an \
+             elevated HCS host (proxd built with PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE)"
+        );
+        return Ok(());
+    }
+    let procs = spawn_helper_and_proxd().await?;
+    let outcome = run().await;
+    procs.kill().await;
     outcome
 }
 
-async fn run(_child: &mut Child) -> Result<()> {
+/// M12.6a: the seeded `claude-code` recipe launches into a real HCS UVM on the
+/// FAT-initramfs flagship guest — the setup `npm install -g @anthropic-ai/claude-code`
+/// completes over the CONNECT egress, and `claude --version` runs in-guest off the
+/// writable `/harness` mount. The recipe-launch proof of the milestone, on the
+/// daemon-mediated path (LaunchRecipe over the named pipe). Layers the
+/// real-internet gate on top of the HCS opt-in.
+#[tokio::test]
+async fn windows_daemon_recipe_launch_claude_code() -> Result<()> {
+    if !opt_in() {
+        eprintln!(
+            "skipping windows recipe-launch: set PROXENOS_RUN_WINDOWS_DAEMON_E2E=1 on an \
+             elevated HCS host (proxd built with the FAT PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE)"
+        );
+        return Ok(());
+    }
+    if !internet_opt_in() {
+        eprintln!(
+            "skipping windows recipe-launch: set PROXENOS_LIVE_INTERNET_TESTS=1 (the seeded \
+             claude-code recipe's `npm install -g` rides the CONNECT egress)"
+        );
+        return Ok(());
+    }
+    let procs = spawn_helper_and_proxd().await?;
+    let outcome = run_recipe_launch().await;
+    procs.kill().await;
+    outcome
+}
+
+async fn run() -> Result<()> {
     // No discovery file on Windows — the pipe name is well-known. Poll connect
     // until proxd has bound the pipe (it retries ERROR_PIPE_BUSY internally).
     let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
@@ -249,6 +308,114 @@ async fn run(_child: &mut Child) -> Result<()> {
         );
     }
 
+    let _ = send_close_session(&mut conn).await;
+    Ok(())
+}
+
+// =============================================================================
+// M12.6a — the recipe-launch proof
+// =============================================================================
+
+async fn run_recipe_launch() -> Result<()> {
+    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+
+    // ---- Open session: the uid-0 pipe peer is the seeded owner --------------
+    let open = send_open_session(&mut conn).await?;
+    assert_eq!(
+        open.bindings[0].role_id, "owner",
+        "pipe peer must seed as owner"
+    );
+
+    // ---- Resolve RecipeManage + find the seeded `claude-code` recipe --------
+    // (Its seed proves the guest_path POSIX fix already; here we launch it.)
+    let caps = send_list_capabilities(&mut conn, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let recipe_id = send_list_recipes_find(&mut conn, &recipe_cap, "claude-code").await?;
+    eprintln!("windows_daemon_e2e: launching seeded recipe claude-code ({recipe_id})");
+
+    // ---- Launch: provisions a UVM, pre-issues caps, runs the npm-install setup
+    // over the CONNECT egress. The host mount dirs are throwaway tempdirs — the
+    // brokered flagship needs no real project, and M12.6a proves the launch +
+    // in-guest Claude Code, not a worktree bind (host shares are future/0037).
+    let workspace = TempDir::new().context("workspace tempdir")?;
+    let harness = TempDir::new().context("harness tempdir")?;
+    let launched = send_launch_recipe(
+        &mut conn,
+        &recipe_cap,
+        &recipe_id,
+        workspace.path(),
+        harness.path(),
+    )
+    .await?;
+    assert!(
+        !launched.sandbox_id.is_empty(),
+        "launch returned no sandbox id"
+    );
+    assert_eq!(
+        launched.entrypoint,
+        vec!["claude".to_string()],
+        "entrypoint: {:?}",
+        launched.entrypoint
+    );
+    assert!(
+        !launched.exec_capability_id.is_empty() && !launched.lifecycle_capability_id.is_empty(),
+        "launch did not pre-issue the exec + lifecycle capabilities"
+    );
+    eprintln!(
+        "windows_daemon_e2e: launched sandbox {} (kind {})",
+        launched.sandbox_id, launched.kind
+    );
+
+    // ---- The setup report IS the `npm install -g @anthropic-ai/claude-code`
+    // over the CONNECT egress (the seeded recipe's setup_command): exit 0 means
+    // the install completed end to end through the per-UVM egress proxy.
+    assert!(
+        !launched.setup_report_payload.is_empty(),
+        "setup_report_payload empty though claude-code declares a setup_command"
+    );
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    assert!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "npm install -g @anthropic-ai/claude-code failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("windows_daemon_e2e: npm install completed over the CONNECT egress");
+
+    // ---- In-guest proof: `claude --version` runs off the writable /harness ---
+    // npm's global prefix is /harness/.npm-global (the recipe env), so the bin
+    // lands at /harness/.npm-global/bin/claude on the writable initramfs root.
+    match sandbox_exec(
+        &mut conn,
+        &launched.sandbox_id,
+        &["/harness/.npm-global/bin/claude", "--version"],
+        &launched.exec_capability_id,
+    )
+    .await?
+    {
+        ExecOutcome::Report(r) => {
+            assert_eq!(
+                r.exit_code,
+                0,
+                "`claude --version` failed (exit {}): {}",
+                r.exit_code,
+                String::from_utf8_lossy(&r.stderr)
+            );
+            let version = String::from_utf8_lossy(&r.stdout).trim().to_string();
+            assert!(!version.is_empty(), "`claude --version` produced no output");
+            eprintln!("windows_daemon_e2e: in-guest claude --version -> {version}");
+        }
+        ExecOutcome::Err(e) => bail!("claude --version exec error: {e:?}"),
+    }
+
+    // ---- Destroy via the pre-issued lifecycle capability + close ------------
+    send_sandbox_destroy(
+        &mut conn,
+        &launched.sandbox_id,
+        &launched.lifecycle_capability_id,
+    )
+    .await?;
     let _ = send_close_session(&mut conn).await;
     Ok(())
 }
@@ -545,6 +712,70 @@ async fn send_sandbox_destroy(
     match body {
         proto::server_frame::Body::SandboxDestroy(_) => Ok(()),
         proto::server_frame::Body::Error(e) => Err(anyhow!("destroy failed: {e:?}")),
+        other => Err(anyhow!("unexpected: {other:?}")),
+    }
+}
+
+async fn send_list_recipes_find(
+    conn: &mut Connection,
+    recipe_cap: &str,
+    name: &str,
+) -> Result<String> {
+    let body = round_trip(
+        conn,
+        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
+            capability_id: recipe_cap.into(),
+            include_disabled: false,
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::ListRecipes(r) => r
+            .recipes
+            .iter()
+            .find(|x| x.name == name)
+            .map(|x| x.id.clone())
+            .ok_or_else(|| {
+                anyhow!(
+                    "recipe {name:?} not found among {:?}",
+                    r.recipes.iter().map(|x| &x.name).collect::<Vec<_>>()
+                )
+            }),
+        proto::server_frame::Body::Error(e) => Err(anyhow!("list recipes failed: {e:?}")),
+        other => Err(anyhow!("unexpected: {other:?}")),
+    }
+}
+
+async fn send_launch_recipe(
+    conn: &mut Connection,
+    recipe_cap: &str,
+    recipe_id: &str,
+    workspace: &Path,
+    harness: &Path,
+) -> Result<proto::LaunchRecipeResponse> {
+    let body = round_trip(
+        conn,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: recipe_cap.into(),
+            recipe_id: recipe_id.into(),
+            mounts: vec![
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                    host_path: workspace.display().to_string(),
+                },
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
+                    host_path: harness.display().to_string(),
+                },
+            ],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::LaunchRecipe(r) => Ok(r),
+        proto::server_frame::Body::Error(e) => {
+            Err(anyhow!("launch recipe failed: {} {}", e.code, e.message))
+        }
         other => Err(anyhow!("unexpected: {other:?}")),
     }
 }
