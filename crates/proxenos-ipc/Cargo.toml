@@ -12,8 +12,13 @@ bytes.workspace = true
 futures-util.workspace = true
 prost.workspace = true
 proxenos-proto.workspace = true
+proxenos-types.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+# `net`: UnixStream/UnixListener (unix) AND the Windows named-pipe + TcpStream
+# adoption paths (v1.0/phase-12 M12.1). `time`: the named-pipe client's
+# ERROR_PIPE_BUSY retry sleep. Both were previously satisfied only by workspace
+# feature-unification; declare them explicitly here.
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true
 
@@ -24,6 +29,19 @@ libc.workspace = true
 # control-channel listener. Cross-platform unix-only; the crate's
 # internals cfg-gate Linux-vs-macOS socket flag handling.
 vsock.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# v1.0/phase-12 (M12.1): named-pipe client-PID attribution
+# (`GetNamedPipeClientProcessId`) for the cfg(windows) host `Listener`.
+# M12.5b adds the scoped named-pipe ACL (`bind_pipe_scoped`): an SDDL string ->
+# `SECURITY_DESCRIPTOR` via `ConvertStringSecurityDescriptorToSecurityDescriptorW`
+# (Win32_Security_Authorization), wrapped in a `SECURITY_ATTRIBUTES`
+# (Win32_Security) and freed with `LocalFree` (Win32_Foundation, in the baseline).
+# Features union with the workspace baseline (Win32_Foundation + Win32_System_Pipes).
+windows-sys = { workspace = true, features = [
+    "Win32_Security",
+    "Win32_Security_Authorization",
+] }
 
 [dev-dependencies]
 tempfile.workspace = true

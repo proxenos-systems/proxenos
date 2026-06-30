@@ -25,15 +25,28 @@ use proxenos_proto::recipes as recipesproto;
 use proxenos_proto::routing as routingproto;
 use proxenos_proto::sandbox as sbx;
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::path::PathBuf;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let args = cli::Args::parse();
-    let socket_path = resolve_socket_path(&args)?;
-    let mut conn = Connection::connect(&socket_path)
-        .await
-        .with_context(|| format!("connect to daemon at {}", socket_path.display()))?;
+    // The daemon listens on a UDS on Unix (discovered via state-dir/socket) and a
+    // named pipe on Windows (well-known name; no on-disk discovery file).
+    #[cfg(unix)]
+    let mut conn = {
+        let socket_path = resolve_socket_path(&args)?;
+        Connection::connect(&socket_path)
+            .await
+            .with_context(|| format!("connect to daemon at {}", socket_path.display()))?
+    };
+    #[cfg(windows)]
+    let mut conn = {
+        let pipe_name = resolve_pipe_name(&args);
+        Connection::connect_pipe(&pipe_name)
+            .await
+            .with_context(|| format!("connect to daemon pipe {pipe_name}"))?
+    };
 
     let open_resp = open_session(&mut conn).await?;
     let result: Value = match &args.command {
@@ -76,6 +89,7 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn resolve_socket_path(args: &cli::Args) -> anyhow::Result<PathBuf> {
     if let Some(p) = &args.socket {
         return Ok(p.clone());
@@ -88,6 +102,17 @@ fn resolve_socket_path(args: &cli::Args) -> anyhow::Result<PathBuf> {
     let raw = std::fs::read_to_string(&discovery)
         .with_context(|| format!("read discovery file {}", discovery.display()))?;
     Ok(PathBuf::from(raw.trim()))
+}
+
+/// Resolve the daemon named-pipe name on Windows: the `--pipe` flag, else the
+/// well-known `proxenos_ipc::default_pipe_name()` (`\\.\pipe\proxenos`).
+#[cfg(windows)]
+fn resolve_pipe_name(args: &cli::Args) -> String {
+    args.pipe.clone().unwrap_or_else(|| {
+        proxenos_ipc::default_pipe_name()
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 async fn open_session(conn: &mut Connection) -> anyhow::Result<proto::OpenSessionResponse> {
@@ -738,6 +763,7 @@ async fn sandbox_dispatch(
             let command_payload = build_exec_command_payload(argv.clone(), *wall_time_ms);
             sandbox_exec(conn, sandbox_id, command_payload, exec_cap).await
         }
+        #[cfg(unix)]
         cli::SandboxCommand::Attach {
             sandbox_id,
             exec_cap,
@@ -880,10 +906,12 @@ async fn sandbox_exec(
 /// Restores the saved termios on every exit path (incl. panics in
 /// this thread's unwind) so an attach never leaves the operator's
 /// terminal raw.
+#[cfg(unix)]
 struct RawModeGuard {
     saved: rustix::termios::Termios,
 }
 
+#[cfg(unix)]
 impl RawModeGuard {
     fn enable() -> anyhow::Result<Self> {
         use std::os::fd::AsFd;
@@ -897,6 +925,7 @@ impl RawModeGuard {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RawModeGuard {
     fn drop(&mut self) {
         use std::os::fd::AsFd;
@@ -913,6 +942,7 @@ impl Drop for RawModeGuard {
 /// against the in-sandbox PTY until the child exits. Raw mode applies
 /// only when stdin is a tty (scripted/piped use skips it and sends
 /// 0x0 geometry); Ctrl-C is byte 0x03 to the guest line discipline.
+#[cfg(unix)]
 async fn sandbox_attach(
     conn: &mut Connection,
     sandbox_id: &str,

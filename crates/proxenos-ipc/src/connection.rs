@@ -21,15 +21,20 @@
 
 use crate::codec::{MAX_FRAME_BYTES, build_codec};
 use crate::error::IpcError;
-use crate::peer::{self, PeerInfo};
+use crate::peer::PeerInfo;
 
 use bytes::BytesMut;
 use futures_util::{SinkExt, StreamExt};
 use std::io;
-use std::path::Path;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::UnixStream;
 use tokio_util::codec::{Framed, LengthDelimitedCodec};
+
+#[cfg(windows)]
+use proxenos_types::Guid;
+#[cfg(unix)]
+use std::path::Path;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 
 /// Marker trait combining the `AsyncRead + AsyncWrite + Unpin + Send`
 /// bounds the Connection's stream needs. Auto-implemented for any type
@@ -50,9 +55,10 @@ impl Connection {
     /// peer credentials of the daemon (server side) are read into
     /// [`PeerInfo`]; the client does not itself verify them — that's
     /// an application-level decision.
+    #[cfg(unix)]
     pub async fn connect(path: &Path) -> Result<Self, IpcError> {
         let stream = UnixStream::connect(path).await?;
-        let peer = peer::read_peer_info(&stream)?;
+        let peer = crate::peer::read_peer_info(&stream)?;
         Ok(Self::from_parts(stream, peer))
     }
 
@@ -63,12 +69,14 @@ impl Connection {
     /// the resulting [`PeerInfo`] sets `uid: 0`, `pid: None`,
     /// `cid: Some(cid)` — daemon-side authorization runs through the
     /// `SandboxControlHello` nonce check rather than peer-cred match.
+    #[cfg(unix)]
     pub async fn connect_vsock(cid: u32, port: u32) -> Result<Self, IpcError> {
         let stream = crate::vsock::AsyncVsockStream::connect(cid, port)?;
         let peer = PeerInfo {
             uid: 0,
             pid: None,
             cid: Some(cid),
+            vm_id: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -88,6 +96,7 @@ impl Connection {
     /// The caller MUST guarantee that `fd` is a valid, owned vsock
     /// stream fd and that no other code holds it. Violating either
     /// condition leaks fds or causes a double-close.
+    #[cfg(unix)]
     pub unsafe fn from_owned_vsock_fd(
         fd: std::os::fd::RawFd,
         peer_cid: u32,
@@ -98,6 +107,7 @@ impl Connection {
             uid: 0,
             pid: None,
             cid: Some(peer_cid),
+            vm_id: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -114,8 +124,75 @@ impl Connection {
     /// structural (only the owning sandbox's bind-mount can reach the
     /// socket — ADR 0007), and the handshake is authorized by the
     /// `SandboxControlHello` nonce, not by peer UID.
+    #[cfg(unix)]
     pub fn from_uds_server(stream: UnixStream) -> Result<Self, IpcError> {
-        let peer = peer::read_peer_info(&stream)?;
+        let peer = crate::peer::read_peer_info(&stream)?;
+        Ok(Self::from_parts(stream, peer))
+    }
+
+    /// Connect to a daemon listening on the named pipe `name` (Windows host
+    /// client; the analog of [`Self::connect`] over a UDS path). Retries
+    /// briefly on `ERROR_PIPE_BUSY` — the transient window where every server
+    /// instance is momentarily busy between accepts. The resulting [`PeerInfo`]
+    /// records the daemon (server) side; the client does not itself verify it.
+    #[cfg(windows)]
+    pub async fn connect_pipe(name: &str) -> Result<Self, IpcError> {
+        use tokio::net::windows::named_pipe::ClientOptions;
+        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+
+        let client = loop {
+            match ClientOptions::new().open(name) {
+                Ok(c) => break c,
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(e) => return Err(IpcError::Io(e)),
+            }
+        };
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: None,
+        };
+        Ok(Self::from_parts(client, peer))
+    }
+
+    /// Adopt an already-open HvSocket (`SOCKET`) produced by a per-UVM
+    /// `HvSocketListener::accept` (the `proxenos-hcs` binding, v1.0/phase-12
+    /// M12.2) and wrap it as a `Connection` — the Windows analog of the
+    /// macOS/Linux `from_owned_vsock_fd`, the AVF/HCS twin. Takes ownership of
+    /// `sock`; the socket closes when the returned connection drops.
+    ///
+    /// `vm_id` is the connecting UVM's hypervisor-stamped compute-system GUID,
+    /// recorded in [`PeerInfo::vm_id`] and consulted by the Windows backend's
+    /// `accept_control_handshake` against its backend-local `Guid -> SandboxId`
+    /// map. Unlike the macOS `from_owned_vsock_fd`, this is a **safe** fn: it
+    /// adopts an owned `OwnedSocket`, so there is no raw-handle ownership
+    /// contract for the caller to uphold.
+    ///
+    /// The inner stream adopts the `SOCKET` as a `tokio::net::TcpStream`:
+    /// tokio's mio/AFD readiness reactor (the `\Device\Afd` driver underlies every
+    /// WinSock socket regardless of address family) drives the `AF_HYPERV` stream
+    /// socket through the AF_INET helper type. Validated on Mjolnir against a live
+    /// `HvSocketListener` + a booted Linux UVM (v1.0/phase-12 M12.3, recorded
+    /// 2026-06-29 — `proxenos-hcs`'s `hvsocket_async` suite): both async reads and
+    /// writes complete end-to-end over a real `AF_HYPERV` socket, so the `TcpStream`
+    /// adoption stands (no blocking-thread bridge needed).
+    #[cfg(windows)]
+    pub fn from_owned_hvsocket(
+        sock: std::os::windows::io::OwnedSocket,
+        vm_id: Guid,
+    ) -> Result<Self, IpcError> {
+        let std_stream = std::net::TcpStream::from(sock);
+        std_stream.set_nonblocking(true)?;
+        let stream = tokio::net::TcpStream::from_std(std_stream)?;
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: Some(vm_id),
+        };
         Ok(Self::from_parts(stream, peer))
     }
 

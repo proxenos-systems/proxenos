@@ -40,8 +40,9 @@ pub enum StoreError {
 
 /// Exclusive lock on a state directory.
 ///
-/// Dropping the value releases the lock. The lock is backed by `flock(2)`
-/// on Unix; Windows support is deferred.
+/// Dropping the value releases the lock. The lock is backed by `flock(2)` on
+/// Unix and an exclusive (`share_mode(0)`) file open on Windows — in both cases
+/// the lock is released when the held handle closes on drop.
 pub struct StateLock {
     _file: std::fs::File,
 }
@@ -53,14 +54,14 @@ impl StateLock {
     /// holds the lock.
     pub fn acquire(state_dir: &Path) -> Result<Self, StoreError> {
         let lock_path = state_dir.join("daemon.lock");
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&lock_path)?;
 
         #[cfg(unix)]
         {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(&lock_path)?;
             use rustix::fs::{FlockOperation, flock};
             use std::os::fd::AsFd;
             match flock(file.as_fd(), FlockOperation::NonBlockingLockExclusive) {
@@ -76,11 +77,26 @@ impl StateLock {
             }
         }
 
+        // Windows (v1.0/phase-12 M12.3): exclusive `share_mode(0)` open is the safe
+        // std analogue of the Unix `flock` — while this handle is held, any other
+        // opener (a second daemon) fails with `ERROR_SHARING_VIOLATION` (os error
+        // 32), and dropping `_file` releases the lock. No `unsafe`, no `windows-sys`
+        // dependency. (Discovered enabling the M12.3 Windows backend tests, which
+        // open a real tempdir-backed `Store` via the canonical `Store::open` path.)
         #[cfg(windows)]
         {
-            let _ = file;
-            // TODO(phase-1-windows): wire LockFileEx against `file`.
-            unimplemented!("windows lockfile support is deferred to phase 1 windows work")
+            use std::os::windows::fs::OpenOptionsExt;
+            match std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .share_mode(0)
+                .open(&lock_path)
+            {
+                Ok(file) => Ok(Self { _file: file }),
+                Err(e) if e.raw_os_error() == Some(32) => Err(StoreError::AlreadyLocked),
+                Err(e) => Err(StoreError::Io(e)),
+            }
         }
     }
 }
@@ -89,7 +105,7 @@ impl StateLock {
 ///
 /// - Linux: `$XDG_DATA_HOME/proxenos`, falling back to `$HOME/.local/share/proxenos`.
 /// - macOS: `$HOME/Library/Application Support/proxenos`.
-/// - Windows: deferred to phase 1 windows work.
+/// - Windows: `%LOCALAPPDATA%\proxenos`, falling back to `%APPDATA%\proxenos`.
 pub fn default_state_dir() -> Result<PathBuf, StoreError> {
     #[cfg(target_os = "linux")]
     {
@@ -108,8 +124,15 @@ pub fn default_state_dir() -> Result<PathBuf, StoreError> {
 
     #[cfg(windows)]
     {
-        // TODO(phase-1-windows): resolve %LOCALAPPDATA%\proxenos.
-        unimplemented!("windows state-dir resolution is deferred to phase 1 windows work")
+        // The per-user roaming/local app-data root. `LOCALAPPDATA` is the
+        // analog of `$XDG_DATA_HOME` (machine-local, not roamed); `APPDATA`
+        // is the roaming fallback for the rare profile where the local
+        // variant is unset.
+        let base = std::env::var_os("LOCALAPPDATA")
+            .or_else(|| std::env::var_os("APPDATA"))
+            .map(PathBuf::from)
+            .ok_or(StoreError::HomeDirNotFound)?;
+        Ok(base.join("proxenos"))
     }
 }
 

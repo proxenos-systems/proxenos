@@ -1,14 +1,16 @@
 # Windows-native sandbox — milestone scaffold plan
 
-> **Status:** Design artifact (pre-ADR). **Not normative; nothing here is
-> built.** Feeds **ADR 0013** (status **Proposed (draft)** — the ADR graduates
-> decision 1 of the sketch and resolves several of its ⚠ warnings; it decides
-> nothing and is for owner ratification). This file *designs* the new code the
-> eventual Windows milestone needs and bounds it against the real macOS twin and
-> the existing seams; it does **not** assign the production milestone a phase
-> number. **Exactly one piece is the permitted cfg-gated INERT skeleton landed
-> during the spike** — the `NativeWindowsVmBackend` struct in §1, structurally
-> unreferenced; every other unit below is **post-ADR milestone work**.
+> **Status:** Design artifact. **Feeds [ADR 0013](../decisions/0013-windows-native-hcs-uvm-backend.md)
+> (Accepted, ratified 2026-06-29)** — the ADR graduates decision 1 of the sketch
+> and resolves its ⚠ warnings. The production milestone is **Phase 12** (PRD:
+> `docs/prds/v1.0/phase-12-windows-native-sandbox-prd.md`); the PRD is the
+> authoritative plan and this scaffold is its bounded new-code enumeration. This
+> file *designs* the new code Phase 12 needs and bounds it against the real macOS
+> twin and the existing seams. Several items flagged here for owner ratification
+> are now **resolved** (recorded inline below): ADR 0013 is Accepted; the phase
+> number is **12**; `proxenos-hcs` is recorded as the 4th allowed-`unsafe` crate
+> (M0); the **service model** is per-user daemon + narrow privileged helper (§5);
+> and the **service-GUID default** mirrors the macOS split (confirm-before-build).
 > **Date:** 2026-06-26
 > **Grounded in:** the HCS-UVM spike (GO on both stages, 2026-06-26 — the
 > arbitrary-custom-Linux-guest crux did not materialize; harness + recorded
@@ -110,9 +112,11 @@ handle becomes a `proxenos_hcs::ComputeSystem` handle; the per-VM
 `VZVirtioSocketListener` accept-loop join handles become per-service HvSocket
 accept-loop handles). The data-plane ports become per-UVM HvSocket **service
 GUIDs** derived from the vsock-template scheme: `CONTROL_SERVICE` (port 52000),
-`EGRESS_SERVICE` (52001), `INFERENCE_SERVICE` (52002) — whether the three
-data-planes mirror the macOS 52000/52001/52002 split as three separate per-UVM
-service GUIDs is a **stop-and-ask** item (below), not a spike decision.
+`EGRESS_SERVICE` (52001), `INFERENCE_SERVICE` (52002). The ratified **default**
+is to mirror the macOS 52000/52001/52002 split as three separate per-UVM service
+GUIDs; it remains a **confirm-before-build** item (the one wire-shaped door left
+open at M0) — the control GUID is settled and used from M12.1/M12.3, but the
+egress/inference GUIDs are confirmed before M12.4/M12.5 build those data-planes.
 
 The method signatures are **byte-for-byte the twin's** so the registry swap in
 §3/`registry_impl.rs` is mechanical:
@@ -204,12 +208,12 @@ per-VM worker virtual account (`S-1-5-83-0`) + the proxd service account —
 complement of the kernel/initrd file-ACL discipline and the access-control half
 of ADR-0007 D1 (see the bounded scaffold list).
 
-**Owner-ratification flag — do not slip:** `proxenos-hcs` becomes a **fourth
+**Allowed-`unsafe` amendment (RECORDED at M0):** `proxenos-hcs` is the **fourth
 `unsafe`-allowed crate** alongside `proxenos-ipc`, `proxenos-sandbox`, and
-`proxenos-agent-entrypoint` (README → "Building from source" enumerates exactly
-three today). That is an **invariants.md / README amendment** requiring owner
-sign-off — it is not a code change to slip in under the milestone. Each block
-carries a `// SAFETY:` comment, matching the existing rule. (Unlike arcbox-vz,
+`proxenos-agent-entrypoint`. The amendment is recorded in `invariants.md`
+("Build, image & versioning"), `README.md` ("Building from source"), and the
+`CLAUDE.md` "Code conventions" checklist (all four-crate as of Phase 12 M0). Each
+block carries a `// SAFETY:` comment, matching the existing rule. (Unlike arcbox-vz,
 `proxenos-hcs` is first-party, so there is no `[patch.crates-io]`/`third_party/`
 vendoring; `windows-sys` is the only new dependency and is itself
 unsafe-but-reviewed FFI bindings.)
@@ -295,10 +299,16 @@ Stage A needed no custom kernel.
 user-service lifecycle gains a Windows SCM service (`ServiceMain` + the SCM
 control-handler), reading launch config from `<state_dir>/config.toml` under the
 existing sanctioned precedence (flag ▸ env ▸ file ▸ default — the v1.0/phase-8
-decision-6 addition; no new authority). `HcsCreateComputeSystem` requires an
-**elevated token** (UAC during the spike); the non-elevated alternative is
-membership in **Hyper-V Administrators (`S-1-5-32-578`)**, but elevation is more
-representative for proxd-as-a-service and leaves no standing privilege change.
+decision-6 addition; no new authority). **Resolved service model (PRD):** the
+**main daemon runs per-user** (a per-user service / user session) with
+user-scoped DPAPI / Credential-Manager custody — the **whole daemon does NOT run
+as SYSTEM**; a **narrow privileged helper** performs only HCS VM-lifecycle
+(create/start/stop UVMs), since `HcsCreateComputeSystem` requires an elevated
+token (UAC during the spike). The helper↔daemon IPC reuses the named-pipe +
+attribution machinery (a new trust boundary; the helper acts only on
+VM-lifecycle requests from the authenticated per-user broker). The **helper's
+privilege floor — Hyper-V Administrators (`S-1-5-32-578`) vs full SYSTEM — is
+resolved empirically in M12.5**, defaulting to the narrowest that works.
 The per-UVM worker virtual account (**`NT VIRTUAL MACHINE\Virtual Machines`,
 `S-1-5-83-0`**) needs read+execute on the kernel + initrd and a traversable path
 — a packaging/ACL requirement, recorded here for the milestone.
@@ -324,12 +334,27 @@ the `vmcompute` ("Hyper-V Host Compute Service") service state, the
 elevation / Hyper-V-Administrators-membership posture — a by-hand pre-flight
 before standing up the daemon, the keyring-probe pattern applied to HCS.
 
-**OPEN — do not decide here: per-user vs session-0 daemon.** A Windows service
-conventionally runs in **session 0** (LocalSystem or a service account), whereas
-the macOS/Linux daemon is **per-user**. This interacts with HvSocket worker
-attribution, named-pipe client attribution, credential custody (keyring), and
-the seat boundary, and it is genuinely undecided — surfaced as a
-stop-and-ask, not resolved.
+**RESOLVED (PRD) — per-user daemon, not session-0.** A Windows service
+conventionally runs in **session 0** (LocalSystem or a service account), but the
+Proxenos daemon stays **per-user** to match the macOS/Linux shape and the
+capability-least-authority model: user-scoped DPAPI custody (SYSTEM custody would
+force machine-scope secrets or impersonation), per-user mesh identity, and the
+broker's large partly-network-facing surface kept off the OS's most-privileged
+account. Only the **narrow privileged helper** (above) crosses into the elevated
+HCS-create path. This is what makes HvSocket worker attribution, named-pipe
+client attribution, and the seat boundary behave as on the other backends.
+
+> **As-built (M12.5b closed 2026-06-30).** This §5 service model is implemented +
+> Mjolnir-verified: the `proxenos-hcs-helper` SCM `ServiceMain` (via
+> `windows-service`; **LocalSystem** the proven floor) + `install-service` + the
+> per-user-daemon `schtasks` logon task; the helper↔daemon scoped pipe
+> (`Listener::bind_pipe_scoped`); the backend delegating create/start/shutdown to
+> `HelperClient`; `control_service_principals` finalized to the daemon's own user
+> SID (retiring the `BA` seam); and `proxenos-doctor virtualization`. The
+> `proxenos-store` stubs were already implemented (M12.3 — 5b verified, didn't
+> rebuild). Detail + the recorded proof: the PRD M12.5b as-built; rules in
+> `invariants.md`. DPAPI custody is the named deferral
+> (`docs/future/0036-windows-dpapi-credential-custody.md`).
 
 ---
 
@@ -369,16 +394,18 @@ skip the new module/crate entirely.
 
 ## Stop-and-ask / owner-ratification items
 
-The spike produces drafts and decides nothing normative. Outstanding for owner
-ratification: **(a)** ADR 0013 status stays **Proposed (draft)**; **(b)** the
-HvSocket service-GUID allocation scheme — vsock-template for v1, and whether the
-control/egress/inference data-planes mirror the macOS 52000/52001/52002 split as
-three separate per-UVM service GUIDs; **(c)** the control-frame-over-HvSocket
-contract; **(d)** adding `proxenos-hcs` as a fourth `unsafe`-allowed crate (an
-invariants.md / README amendment); **(e)** the production milestone phase number
-(**not** assigned by the spike); and **(f)** the per-user vs session-0 daemon
-fork (§5). Phase-2 native-Windows silos (server silos, job objects, restricted
-tokens, AppContainer, WFP) are out of scope here and deferred to
+Most of the spike's open items are now **resolved at ratification / Phase 12 M0**
+(recorded inline above): **(a)** ADR 0013 is **Accepted** (ratified 2026-06-29);
+**(c)** the control-frame-over-HvSocket contract is adopted (ADR 0013 §3);
+**(d)** `proxenos-hcs` is recorded as the fourth `unsafe`-allowed crate
+(invariants.md / README / CLAUDE.md); **(e)** the production milestone is
+**Phase 12**; **(f)** the daemon is **per-user** with a narrow privileged helper
+(§5). The **one item still open by design** is **(b)** the HvSocket
+service-GUID allocation for the egress/inference data-planes — the default mirrors
+the macOS 52000/52001/52002 split, **confirmed before M12.4/M12.5 build those
+ports** (the control GUID is settled and used from M12.1/M12.3). Phase-2
+native-Windows silos (server silos, job objects, restricted tokens, AppContainer,
+WFP) are out of scope here and deferred to
 [`docs/future/0032-windows-native-phase2-deferrals.md`](../future/0032-windows-native-phase2-deferrals.md);
 the spike host (Home edition, `vmms.exe` absent) cannot exercise them anyway —
 Phase 1 is unaffected.

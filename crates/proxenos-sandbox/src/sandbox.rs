@@ -26,6 +26,8 @@ pub enum SandboxKind {
     NativeLinux,
     /// Apple Virtualization Framework lightweight VM on macOS.
     NativeMacOsVm,
+    /// Windows Host Compute Service (HCS) Linux UVM (v1.0/phase-12).
+    NativeWindowsVm,
     /// Wasmtime store hosting a single module instance.
     WasmInstance,
 }

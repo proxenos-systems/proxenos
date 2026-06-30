@@ -34,7 +34,7 @@ exclude = ["third_party/arcbox-vz"]
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -184,6 +184,24 @@ vsock = "0.5"
 # reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
 # diff + rationale.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
+# v1.0/phase-12 (M12.1): Win32 FFI for the cfg(windows) IPC seam — the
+# named-pipe host listener's client-PID attribution
+# (`GetNamedPipeClientProcessId`). The HCS / HvSocket FFI proper lands in the
+# `proxenos-hcs` binding crate (M12.2) and adds the WinSock/HostComputeSystem
+# feature surface there. windows-sys is itself unsafe-but-reviewed FFI bindings;
+# proxenos-ipc is already one of the four allowed-`unsafe` crates. Pinned to a
+# version already resolved transitively in the tree (no new version added).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Pipes"] }
+# v1.0/phase-12 (M12.5b slice D): the Windows Service Control Manager binding for
+# the privileged HCS-lifecycle helper's `ServiceMain` + install/uninstall tooling.
+# `proxenos-hcs-helper` is NOT one of the four allowed-`unsafe` crates, so the SCM
+# boilerplate (`StartServiceCtrlDispatcher` / `RegisterServiceCtrlHandlerEx` /
+# `Create/Open/Delete/ControlService`) goes through this crate, which wraps that
+# `unsafe` FFI in a safe API — exactly why it's used here rather than raw
+# `windows-sys` SCM calls. MIT/Apache-2.0 (deny.toml allow-list). Referenced only
+# from `proxenos-hcs-helper`'s `[target.'cfg(windows)'.dependencies]`, so the
+# macOS/Linux workspace gate never builds it.
+windows-service = "0.8"
 # v1.0/8.3: the control-plane app shell. `tauri` is the app runtime
 # (webview + IPC bridge + window management); `tauri-build` is its
 # build-script half (config validation + context codegen). Both are
@@ -211,6 +229,15 @@ proxenos-capabilities = { path = "crates/proxenos-capabilities" }
 proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
+# v1.0/phase-12 (M12.2): the HCS/HvSocket VMM binding crate (the arcbox-vz analog;
+# the 4th allowed-`unsafe` crate, ADR 0013). Wired into proxenos-sandbox under
+# `[target.'cfg(windows)'.dependencies]` (M12.3); acyclic — it depends only on
+# proxenos-types (+ windows-sys/tokio/serde), never on proxenos-sandbox.
+proxenos-hcs = { path = "crates/proxenos-hcs" }
+# v1.0/phase-12 (M12.5b): the privileged HCS-lifecycle helper (binary + client
+# lib). Depends on proxenos-hcs/-ipc/-proto/-types; never on proxenos-sandbox
+# (acyclic — proxenos-sandbox depends on IT for the client).
+proxenos-hcs-helper = { path = "crates/proxenos-hcs-helper" }
 proxenos-pools = { path = "crates/proxenos-pools" }
 proxenos-backends = { path = "crates/proxenos-backends" }
 proxenos-recipes = { path = "crates/proxenos-recipes" }

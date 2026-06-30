@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
+// UDS + SO_PEERCRED/LOCAL_PEERPID — Unix-only. The Windows backend uses per-VM
+// HvSocket listeners, not a shared UDS, so this loses no Windows coverage; the
+// gate lets the consolidated test binary compile on `target_os = "windows"`.
+#![cfg(unix)]
+
 //! Integration tests for the daemon-side egress proxy over UDS
 //! (v1.0/3.3).
 //!

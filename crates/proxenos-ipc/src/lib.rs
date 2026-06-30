@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! Unix-domain-socket IPC transport with peer credential verification.
+//! Length-delimited prost IPC transport with per-platform peer attribution.
 //!
-//! The daemon binds a UDS, verifies each peer's UID matches its own via the
-//! platform's peer-cred mechanism (`SO_PEERCRED` on Linux, `getpeereid` on
-//! macOS), and exchanges length-delimited prost frames defined in
-//! `proxenos_proto::ipc`.
+//! The daemon's **host listener** binds a Unix-domain socket on Unix (peer UID
+//! verified via `SO_PEERCRED` on Linux / `getpeereid` on macOS) or a **named
+//! pipe** on Windows (peer PID via `GetNamedPipeClientProcessId`; the pipe ACL
+//! is the access boundary — NT has no UID analog). Per-sandbox control channels
+//! are adopted from an already-open socket — a vsock fd on Unix
+//! (`Connection::from_owned_vsock_fd`) or an HvSocket on Windows
+//! (`Connection::from_owned_hvsocket`, the AVF/HCS twin). Every transport
+//! carries the same length-delimited prost frames (`proxenos_proto::ipc`) over
+//! the one transport-agnostic [`Connection`].
 //!
-//! Phase 1.5 ships Unix support only. Native Windows is deferred per the
-//! project README (WSL2 is the v1 Windows path).
+//! The native-Windows sandbox tier is the HCS Linux-UVM backend (ADR 0013) —
+//! there is no WSL2 path; this `cfg(windows)` seam (named-pipe listener +
+//! HvSocket adoption + `PeerInfo.vm_id`) is its foundation (v1.0/phase-12
+//! M12.1). `vsock` (macOS/Linux) and `user_lookup` (UID↔name) stay Unix-only.
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(missing_docs)]
 
@@ -17,28 +24,45 @@ mod error;
 
 pub use error::IpcError;
 
-#[cfg(unix)]
+// Cross-platform modules. The frame codec and `Connection`/`Listener`/
+// `PeerInfo` shapes are shared; per-target internals (UDS/vsock vs named
+// pipe/HvSocket) cfg-gate inside each module, mirroring `peer.rs`'s existing
+// `cfg(target_os = ...)` `read_peer_info` split.
+#[cfg(any(unix, windows))]
 mod codec;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod connection;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod listener;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod peer;
-#[cfg(unix)]
+// Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
+#[cfg(windows)]
+mod pipe_security;
+// OS-user resolution: `getpwuid_r` on Unix, a `None` fallback elsewhere
+// (the named-pipe peer carries no uid).
+#[cfg(any(unix, windows))]
 mod user_lookup;
+// Unix-only: vsock transport (macOS AVF / Linux).
 #[cfg(unix)]
 mod vsock;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use codec::MAX_FRAME_BYTES;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub use connection::Connection;
+#[cfg(any(unix, windows))]
+pub use listener::Listener;
+#[cfg(windows)]
+pub use listener::default_helper_pipe_name;
+#[cfg(windows)]
+pub use listener::default_pipe_name;
 #[cfg(unix)]
-pub use listener::{Listener, default_socket_path};
+pub use listener::default_socket_path;
+#[cfg(any(unix, windows))]
+pub use peer::PeerInfo;
 #[cfg(unix)]
-pub use peer::{PeerInfo, read_peer_info};
-#[cfg(unix)]
+pub use peer::read_peer_info;
 pub use user_lookup::{OsUserName, lookup_local_user};
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

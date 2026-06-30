@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! `proxenos-doctor` — keyring diagnostics and cleanup.
+//! `proxenos-doctor` — host diagnostics (keyring + virtualization).
 //!
 //! Standalone CLI that wraps [`KeyringBackend`] so the user can
 //! verify keychain availability and wipe test cruft without standing
 //! up the full daemon. From milestone 3.8 onward the daemon's startup
 //! `Broker::doctor()` invokes the same probe code path; this CLI
 //! gives a way to run the probe by hand.
+//!
+//! v1.0/phase-12 M12.5b adds a `virtualization` subcommand that reports
+//! whether this host can run the native-Windows HCS sandbox tier (the
+//! `vmcompute` Host Compute Service + the HCS components). It gates on
+//! *capability*, not Windows edition — the 0013 spike proved HCS boots a
+//! Linux UVM on Windows Home — and is a no-op "not applicable" elsewhere.
 
 #![deny(missing_docs)]
 #![deny(missing_debug_implementations)]
@@ -37,7 +43,7 @@ const SMOKE_ACCOUNTS: &[&str] = &[
 
 /// Top-level CLI for the doctor.
 #[derive(Debug, Parser)]
-#[command(version, about = "Keyring diagnostics and cleanup", long_about = None)]
+#[command(version, about = "Proxenos host diagnostics (keyring + Windows virtualization)", long_about = None)]
 struct Args {
     #[command(subcommand)]
     command: Command,
@@ -62,6 +68,14 @@ enum Command {
     /// Always succeeds (idempotent: missing entries are silently
     /// skipped).
     CleanTest,
+    /// Report whether this host can run the native-Windows HCS sandbox
+    /// tier (v1.0/phase-12). Checks the `vmcompute` (Hyper-V Host
+    /// Compute Service) state + the HCS components in System32, and
+    /// reports the elevation / Hyper-V-Administrators posture. Gates on
+    /// **capability, not Windows edition** (HCS runs on Windows Home).
+    /// Windows-only: on other hosts it reports "not applicable" and
+    /// succeeds.
+    Virtualization,
 }
 
 #[tokio::main]
@@ -77,6 +91,8 @@ async fn main() -> Result<()> {
     match args.command {
         Command::Probe { service } => probe(&service).await,
         Command::CleanTest => clean_test().await,
+        // Synchronous, read-only shell-outs — no need for the async runtime.
+        Command::Virtualization => virtualization(),
     }
 }
 
@@ -176,6 +192,238 @@ async fn clean_test() -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// v1.0/phase-12 M12.5b — native-Windows HCS sandbox-tier capability probe.
+//
+// The native-Windows backend (`NativeWindowsVmBackend`) drives the Hyper-V
+// **Host Compute Service** (HCS, the `vmcompute` service) to boot a Linux UVM —
+// the AVF twin. Whether a host can run that tier is a *capability* question, not
+// an *edition* one: the 0013 spike proved HCS boots a custom Linux UVM on Windows
+// **Home** (`vmcompute` is present there and already backs WSL2). So this probe
+// gates on the capability — the service running + the HCS components installed —
+// never on `WindowsEditionId`. The full Hyper-V role (`vmms.exe`, Hyper-V Manager,
+// isolated Windows containers) is a *different*, higher tier this probe does not
+// require and does not check for.
+//
+// `proxenos-doctor` is not an allowed-`unsafe` crate, so every check shells out to
+// a read-only system tool (`sc query`, `systeminfo`, `whoami /groups`) or uses
+// `std::fs` — no `windows-sys` FFI. The pure parsers below take the captured
+// stdout, so they unit-test in the normal macOS/Linux gate; the Windows probe is
+// the thin shell-out layer over them (mirrors `proxenos-hcs::service`).
+// ---------------------------------------------------------------------------
+
+/// HCS components whose presence under `%SystemRoot%\System32` is the practical
+/// "the Host Compute Service is installed" signal (the 0013 spike's host matrix).
+/// The first field is the sub-path relative to `System32` (forward slashes —
+/// `Path` accepts them on Windows); the second is a human label for the report.
+#[cfg_attr(not(windows), allow(dead_code))]
+const HCS_BINARIES: &[(&str, &str)] = &[
+    ("computecore.dll", "HCS API surface (Hcs*)"),
+    ("computestorage.dll", "VHD/layer storage API"),
+    ("vmwp.exe", "per-VM worker process"),
+    ("drivers/winhvr.sys", "hypervisor interface driver"),
+];
+
+/// SID of the builtin **Hyper-V Administrators** group. Reported, never gated:
+/// the spike chose elevation over standing membership, and production `proxd` runs
+/// elevated (M12.5b), so this is operator information, not a requirement.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SID_HYPER_V_ADMINISTRATORS: &str = "S-1-5-32-578";
+
+/// SID of the **High** mandatory integrity level — present in a `whoami /groups`
+/// listing only for an elevated token. `HcsCreateComputeSystem` wants elevation,
+/// so this is the "are we elevated?" signal (reported, not gated).
+#[cfg_attr(not(windows), allow(dead_code))]
+const SID_HIGH_INTEGRITY: &str = "S-1-16-12288";
+
+/// True iff an `sc query <svc>` dump shows the service in the `RUNNING` state.
+/// The relevant line looks like `        STATE              : 4  RUNNING`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn service_is_running(sc_query_stdout: &str) -> bool {
+    sc_query_stdout
+        .lines()
+        .filter(|line| line.trim_start().starts_with("STATE"))
+        .any(|line| line.contains("RUNNING"))
+}
+
+/// True iff `whoami /groups` lists `sid` as a whitespace-delimited token. The
+/// `/groups` table is space-padded, so the SID is always its own column token —
+/// matching the whole token (not a substring) avoids a longer-SID false positive.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn groups_contains_sid(whoami_groups_stdout: &str, sid: &str) -> bool {
+    whoami_groups_stdout
+        .split_whitespace()
+        .any(|token| token == sid)
+}
+
+/// Best-effort firmware/hypervisor signal parsed from `systeminfo`. `Some(true)`
+/// = a hypervisor is already loaded OR firmware virtualization is enabled;
+/// `Some(false)` = systeminfo explicitly reports firmware virtualization disabled;
+/// `None` = the field wasn't found. Advisory only — `vmcompute` running already
+/// implies a loaded hypervisor, so this never gates.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn hypervisor_signal(systeminfo_stdout: &str) -> Option<bool> {
+    if systeminfo_stdout.contains("A hypervisor has been detected") {
+        return Some(true);
+    }
+    for line in systeminfo_stdout.lines() {
+        if line.contains("Virtualization Enabled In Firmware") {
+            if line.contains("Yes") {
+                return Some(true);
+            }
+            if line.contains("No") {
+                return Some(false);
+            }
+        }
+    }
+    None
+}
+
+/// Report whether the native-Windows HCS sandbox tier is available on this host
+/// (see the module note above). Windows-only; on other hosts there is nothing to
+/// probe, so it reports "not applicable" and succeeds — keeping the macOS/Linux
+/// gate green (the subcommand parses + dispatches on every platform).
+fn virtualization() -> Result<()> {
+    #[cfg(windows)]
+    {
+        virtualization_windows()
+    }
+    #[cfg(not(windows))]
+    {
+        println!(
+            "OK: (not applicable — the native-Windows HCS sandbox tier is Windows-only; \
+             this host is not Windows, so there is nothing to probe)."
+        );
+        Ok(())
+    }
+}
+
+/// The Windows probe body: the capability checks that form the gate (1 + 2) plus
+/// the advisory hypervisor signal (3) and the elevation posture (4). Shells out to
+/// read-only tools and uses `std::fs` — no `unsafe` FFI.
+///
+/// VERIFY ON WINDOWS: this arm cannot run in the macOS/Linux gate; exercise it on
+/// the Windows fleet box (Mjolnir). On a capable host `proxenos-doctor
+/// virtualization` prints `OK:` and exits 0; on a virtualization-disabled host it
+/// prints `FAIL:` with the remediation hint and exits 1.
+#[cfg(windows)]
+fn virtualization_windows() -> Result<()> {
+    use std::path::PathBuf;
+    use std::process::Command as ProcCommand;
+
+    println!("Native-Windows HCS sandbox-tier capability probe (v1.0/phase-12):");
+
+    // Capability failures that gate the tier; the posture lines below never add here.
+    let mut failures: Vec<String> = Vec::new();
+
+    // (1) vmcompute — the load-bearing capability (HCS is what the backend drives).
+    let vmcompute_running = match ProcCommand::new("sc").args(["query", "vmcompute"]).output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let running = service_is_running(&stdout);
+            if running {
+                println!("  vmcompute (Hyper-V Host Compute Service): RUNNING");
+            } else if out.status.success() {
+                println!("  vmcompute (Hyper-V Host Compute Service): present but NOT running");
+            } else {
+                println!("  vmcompute (Hyper-V Host Compute Service): not installed");
+            }
+            running
+        }
+        Err(e) => {
+            println!("  vmcompute: could not query (`sc query vmcompute` failed: {e})");
+            false
+        }
+    };
+    if !vmcompute_running {
+        failures.push("the `vmcompute` (Hyper-V Host Compute Service) is not running".to_string());
+    }
+
+    // (2) HCS components in %SystemRoot%\System32 (std::fs — no FFI).
+    let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let system32 = PathBuf::from(&system_root).join("System32");
+    for (rel, label) in HCS_BINARIES {
+        let path = system32.join(rel);
+        if path.is_file() {
+            println!("  {rel} ({label}): present");
+        } else {
+            println!("  {rel} ({label}): MISSING");
+            failures.push(format!("{rel} is absent from {}", system32.display()));
+        }
+    }
+
+    // (3) Hypervisor / firmware virtualization — advisory (vmcompute running
+    //     already implies a loaded hypervisor; this is a friendly cross-check).
+    match ProcCommand::new("systeminfo").output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            match hypervisor_signal(&stdout) {
+                Some(true) => {
+                    println!("  hypervisor / firmware virtualization: present (advisory)")
+                }
+                Some(false) => println!(
+                    "  hypervisor / firmware virtualization: firmware reports DISABLED (advisory)"
+                ),
+                None => {
+                    println!("  hypervisor / firmware virtualization: indeterminate (advisory)")
+                }
+            }
+        }
+        Err(e) => println!(
+            "  hypervisor / firmware virtualization: could not query systeminfo ({e}) (advisory)"
+        ),
+    }
+
+    // (4) Elevation / Hyper-V-Administrators posture — informational, never gates.
+    match ProcCommand::new("whoami").arg("/groups").output() {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let elevated = groups_contains_sid(&stdout, SID_HIGH_INTEGRITY);
+            let hyperv_admin = groups_contains_sid(&stdout, SID_HYPER_V_ADMINISTRATORS);
+            println!(
+                "  token: {}; Hyper-V Administrators ({SID_HYPER_V_ADMINISTRATORS}): {}",
+                if elevated {
+                    "HIGH integrity (elevated)"
+                } else {
+                    "not elevated (UAC-filtered)"
+                },
+                if hyperv_admin {
+                    "member"
+                } else {
+                    "not a member"
+                },
+            );
+            if !elevated {
+                println!(
+                    "  note: HcsCreateComputeSystem requires an elevated token; production \
+                     proxd runs as an elevated service / elevation-requesting app (M12.5b), \
+                     so this posture is informational, not a failure."
+                );
+            }
+        }
+        Err(e) => println!("  token posture: could not query `whoami /groups` ({e})"),
+    }
+
+    // Gate on CAPABILITY (vmcompute running + HCS components present), NOT edition.
+    if failures.is_empty() {
+        println!(
+            "OK: native-Windows HCS sandbox tier is available (vmcompute running, HCS \
+             components present). Gated on capability, not Windows edition — HCS runs on \
+             Windows Home."
+        );
+        Ok(())
+    } else {
+        eprintln!(
+            "FAIL: native-Windows HCS sandbox tier unavailable — {}. Remediation: enable the \
+             Windows 'Hyper-V Host Compute Service' (it ships on Home/Pro/etc. and also backs \
+             WSL2 — `wsl --install` pulls it in) and enable virtualization (VT-x/AMD-V) in \
+             firmware. This gates on capability, not Windows edition.",
+            failures.join("; ")
+        );
+        std::process::exit(1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +469,89 @@ mod tests {
     fn clean_test_subcommand() {
         let parsed = Args::try_parse_from(["proxenos-doctor", "clean-test"]).unwrap();
         assert!(matches!(parsed.command, Command::CleanTest));
+    }
+
+    #[test]
+    fn virtualization_subcommand() {
+        let parsed = Args::try_parse_from(["proxenos-doctor", "virtualization"]).unwrap();
+        assert!(matches!(parsed.command, Command::Virtualization));
+    }
+
+    #[test]
+    fn service_running_parses_sc_query_state() {
+        let running = "\
+SERVICE_NAME: vmcompute
+        TYPE               : 10  WIN32_OWN_PROCESS
+        STATE              : 4  RUNNING
+        WIN32_EXIT_CODE    : 0  (0x0)";
+        assert!(service_is_running(running));
+
+        let stopped = "\
+SERVICE_NAME: vmcompute
+        TYPE               : 10  WIN32_OWN_PROCESS
+        STATE              : 1  STOPPED";
+        assert!(!service_is_running(stopped));
+
+        // Absent service: `sc query` prints an error and no STATE line.
+        let absent = "[SC] EnumQueryServicesStatus:OpenService FAILED 1060:";
+        assert!(!service_is_running(absent));
+    }
+
+    #[test]
+    fn groups_sid_matches_whole_token_only() {
+        let groups = "\
+GROUP INFORMATION
+-----------------
+
+Group Name                             Type             SID          Attributes
+====================================== ================ ============ ==========
+BUILTIN\\Hyper-V Administrators         Alias            S-1-5-32-578 Mandatory group
+Mandatory Label\\High Mandatory Level   Label            S-1-16-12288";
+        assert!(groups_contains_sid(groups, SID_HYPER_V_ADMINISTRATORS));
+        assert!(groups_contains_sid(groups, SID_HIGH_INTEGRITY));
+        // A medium-integrity (UAC-filtered) token has no High SID.
+        assert!(!groups_contains_sid(groups, "S-1-16-8192"));
+        // Whole-token match: a longer SID sharing the prefix must not match.
+        assert!(!groups_contains_sid(
+            "S-1-5-32-5780",
+            SID_HYPER_V_ADMINISTRATORS
+        ));
+    }
+
+    #[test]
+    fn hypervisor_signal_reads_systeminfo() {
+        assert_eq!(
+            hypervisor_signal(
+                "Hyper-V Requirements:      A hypervisor has been detected. Features required \
+                 for Hyper-V will not be displayed."
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            hypervisor_signal("                           Virtualization Enabled In Firmware: Yes"),
+            Some(true)
+        );
+        assert_eq!(
+            hypervisor_signal("                           Virtualization Enabled In Firmware: No"),
+            Some(false)
+        );
+        assert_eq!(
+            hypervisor_signal("OS Name: Microsoft Windows 11 Home"),
+            None
+        );
+    }
+
+    #[test]
+    fn hcs_binaries_list_is_the_spike_matrix() {
+        let names: Vec<&str> = HCS_BINARIES.iter().map(|(rel, _)| *rel).collect();
+        assert_eq!(
+            names,
+            vec![
+                "computecore.dll",
+                "computestorage.dll",
+                "vmwp.exe",
+                "drivers/winhvr.sys",
+            ]
+        );
     }
 }

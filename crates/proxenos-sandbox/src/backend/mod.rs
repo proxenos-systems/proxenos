@@ -43,6 +43,8 @@ pub mod landlock;
 pub mod native_linux;
 #[cfg(target_os = "macos")]
 pub mod native_macos_vm;
+#[cfg(target_os = "windows")]
+pub mod native_windows_vm;
 #[cfg(target_os = "linux")]
 pub mod oci_spec;
 #[cfg(target_os = "linux")]
@@ -51,11 +53,15 @@ pub mod seccomp;
 pub mod supervisor_task;
 #[cfg(target_os = "macos")]
 pub mod vm_supervisor_task;
+#[cfg(target_os = "windows")]
+pub mod windows_uvm_supervisor_task;
 
 #[cfg(target_os = "linux")]
 pub use native_linux::{NativeLinuxBackend, ReconcileReport};
 #[cfg(target_os = "macos")]
 pub use native_macos_vm::{NativeMacOsVmBackend, ReconcileReport};
+#[cfg(target_os = "windows")]
+pub use native_windows_vm::{NativeWindowsVmBackend, ReconcileReport};
 
 use crate::exec::Signal;
 use proxenos_proto::audit::{
@@ -82,8 +88,8 @@ pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
     fn name(&self) -> &'static str;
 }
 
-/// Map a [`Signal`] to its POSIX number. Shared by both native backends — the
-/// in-guest entrypoint interprets the integer the same way regardless of host.
+/// Map a [`Signal`] to its POSIX number. Shared by all three native backends —
+/// the in-guest entrypoint interprets the integer the same way regardless of host.
 /// Append-only: a new variant must be added here AND in [`signal_str`].
 fn signal_to_int(s: Signal) -> i32 {
     match s {
@@ -97,7 +103,7 @@ fn signal_to_int(s: Signal) -> i32 {
 }
 
 /// Discriminant string for the `sandbox.signal_sent` audit payload. Shared by
-/// both native backends. Append-only; matches the documented set in
+/// all native backends. Append-only; matches the documented set in
 /// `proto/audit_events.proto:202`.
 fn signal_str(s: Signal) -> &'static str {
     match s {
@@ -130,7 +136,7 @@ fn exec_started_payload(
     }
 }
 
-/// Build the `sandbox.exec_failed` audit payload. Shared by both native backends.
+/// Build the `sandbox.exec_failed` audit payload. Shared by all native backends.
 fn exec_failed_payload(
     sandbox_id: SandboxId,
     argv_hash: &str,
@@ -145,7 +151,7 @@ fn exec_failed_payload(
     }
 }
 
-/// Build the `sandbox.destroyed` audit payload. Shared by both native backends.
+/// Build the `sandbox.destroyed` audit payload. Shared by all native backends.
 fn destroyed_payload(
     sandbox_id: SandboxId,
     reason: &str,

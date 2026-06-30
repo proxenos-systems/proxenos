@@ -221,7 +221,13 @@ impl HarnessRecipe {
 
         let mut guests = HashSet::new();
         for m in &self.mount_spec {
-            if !m.guest_path.is_absolute() {
+            // `guest_path` is a POSIX path *inside the Linux guest*, so it must
+            // be validated by POSIX semantics — NOT host-OS
+            // `Path::is_absolute()`, which on a Windows host is false for a
+            // leading-slash path like `/workspace` (no drive prefix) and true
+            // for a Windows drive path. A Windows daemon would otherwise reject
+            // every guest mount and fail the default-recipe seed.
+            if !m.guest_path.to_str().is_some_and(|s| s.starts_with('/')) {
                 return Err(RecipeError::InvalidDescriptor(
                     "mount guest_path is not absolute",
                 ));
@@ -417,5 +423,39 @@ mod tests {
                 "{bad:?} must be rejected — only the exact sentinel is recognized"
             );
         }
+    }
+
+    /// (v1.0/phase-12) `guest_path` is a POSIX path *inside the Linux guest* and
+    /// must validate by POSIX semantics on every host OS. The original
+    /// `Path::is_absolute()` check was host-OS-dependent: on a Windows host it
+    /// rejected a leading-slash guest path like `/workspace` (no drive prefix)
+    /// and would accept a Windows drive path — breaking the default-recipe seed
+    /// on Windows. These assertions pass on Unix with either check and are the
+    /// regression guard on Windows (where the old check failed `/workspace` and
+    /// wrongly accepted `C:\harness`).
+    #[test]
+    fn guest_path_validates_by_posix_semantics() {
+        let mut r = crate::claude_code_broker_recipe();
+        let set = |r: &mut HarnessRecipe, p: &str| {
+            r.mount_spec = vec![RecipeMount {
+                role: MountRole::Workspace,
+                guest_path: PathBuf::from(p),
+                read_write: true,
+            }];
+        };
+        // POSIX-absolute guest paths validate on every host.
+        set(&mut r, "/workspace");
+        r.validate().expect("a POSIX-absolute guest_path validates");
+        set(&mut r, "/harness");
+        r.validate().expect("a POSIX-absolute guest_path validates");
+        // A relative guest path is rejected.
+        set(&mut r, "workspace");
+        assert!(r.validate().is_err(), "a relative guest_path is rejected");
+        // A Windows drive path is not a valid POSIX guest path (the guest is Linux).
+        set(&mut r, r"C:\harness");
+        assert!(
+            r.validate().is_err(),
+            "a Windows drive path is not a POSIX guest_path"
+        );
     }
 }

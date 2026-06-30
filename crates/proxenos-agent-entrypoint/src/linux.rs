@@ -12,25 +12,29 @@
 //!    Used by the OCI spec's one-shot path that the native-Linux
 //!    backend wires up in 4.4.
 //!
-//! Two transports / identity sources (one per backend):
+//! Two identity sources — the container path and the kernel-cmdline
+//! VM path (shared by both VM backends):
 //!
 //! - **Linux container path** (4.4): identity from env
 //!   (`PROXENOS_SANDBOX_ID` + `PROXENOS_SANDBOX_NONCE`), daemon
 //!   socket is a bind-mounted Unix socket at
 //!   `/run/proxenos/daemon.sock`. The native-Linux backend's
 //!   libcontainer spec passes these env vars and the bind mount.
-//! - **macOS AVF VM path** (4.5d): identity from `/proc/cmdline`
-//!   tokens (`proxenos.sandbox_id=` + `proxenos.nonce=`), daemon
-//!   socket is vsock CID=2 port=52000. Dispatched by the presence
-//!   of `proxenos.transport=vsock` in `/proc/cmdline`. The AVF
-//!   backend bakes these tokens into the kernel command line at
-//!   VM-create time.
+//! - **VM path** — identity from `/proc/cmdline` tokens
+//!   (`proxenos.sandbox_id=` + `proxenos.nonce=`), daemon socket is
+//!   `AF_VSOCK` CID=2 port=52000. Two backends share it, dispatched
+//!   by `proxenos.transport` in `/proc/cmdline`: **macOS AVF**
+//!   (`=vsock`, 4.5d) over virtio-vsock, and **Windows HCS**
+//!   (`=hvsock`, v1.0/phase-12) over Hyper-V `hv_sock` — which
+//!   presents the same `AF_VSOCK` ABI, so the dial and handshake are
+//!   identical and only the token string differs. Each backend bakes
+//!   these tokens into the kernel command line at VM-create time.
 //!
 //! No-args dispatch: if invoked with no argv (the kernel's
-//! `init=/sbin/proxenos-agent-entrypoint` path, which calls init
-//! with empty argv) AND `/proc/cmdline` carries
-//! `proxenos.transport=vsock`, default to `--daemon` mode. This
-//! is how the macOS AVF VM enters the daemon loop without the
+//! `init=`/`rdinit=/sbin/proxenos-init` path, which calls init
+//! with empty argv) AND `/proc/cmdline` carries a VM transport
+//! (`proxenos.transport=vsock` or `=hvsock`), default to `--daemon`
+//! mode. This is how a VM guest enters the daemon loop without the
 //! kernel needing to pass argv via the `--` separator.
 //!
 //! Milestone 4.4b: BEFORE either dispatch, the entrypoint applies
@@ -61,6 +65,16 @@ use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 pub fn run() {
+    // Data-plane self-tests (v1.0/phase-12 M12.5a) dispatch BEFORE the PID-1
+    // mount/env/landlock prelude below. They are exec'd as a CHILD of the
+    // in-guest daemon to probe the per-UVM egress/inference data-planes the
+    // backend installs in create(), so they must NOT re-run the boot-time
+    // mount/landlock setup; they read only the cmdline transport. Both exit.
+    match std::env::args().nth(1).as_deref() {
+        Some("--egress-selftest") => run_egress_selftest(),
+        Some("--inference-selftest") => run_inference_selftest(),
+        _ => {}
+    }
     // Realize the per-sandbox virtio-fs / tmpfs mounts the AVF backend
     // declared on the kernel cmdline, BEFORE landlock (so a ruleset
     // could constrain the mounted paths) and before any exec. No-op on
@@ -91,11 +105,11 @@ pub fn run() {
         Some("--daemon") => run_daemon(),
         Some(cmd) => run_argv(cmd, &args[2..]),
         None => {
-            // No argv: the kernel's `init=...` path lands here.
-            // If /proc/cmdline says we're in an AVF VM, default to
-            // --daemon. Otherwise treat as a usage error.
+            // No argv: the kernel's `init=`/`rdinit=` path lands here.
+            // If /proc/cmdline says we're on a VM path (AVF vsock / HCS
+            // hvsock), default to --daemon. Otherwise treat as a usage error.
             let cmdline = read_proc_cmdline();
-            if parse_cmdline(&cmdline).get("proxenos.transport").copied() == Some("vsock") {
+            if is_vm_transport(&parse_cmdline(&cmdline)) {
                 run_daemon();
             } else {
                 eprintln!(
@@ -316,8 +330,8 @@ fn rootfs_is_read_only() -> bool {
 fn mount_shares_from_cmdline() -> Result<(), String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
-    // Only the AVF VM path carries mount tokens.
-    if toks.get("proxenos.transport").copied() != Some("vsock") {
+    // Only the kernel-cmdline VM paths (AVF vsock / HCS hvsock) carry mount tokens.
+    if !is_vm_transport(&toks) {
         return Ok(());
     }
 
@@ -372,7 +386,7 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
 fn apply_env_from_cmdline() -> Result<(), String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
-    if toks.get("proxenos.transport").copied() != Some("vsock") {
+    if !is_vm_transport(&toks) {
         return Ok(());
     }
     let mut entries = prefixed_tokens(&toks, "proxenos.env.");
@@ -456,6 +470,112 @@ fn run_daemon() -> ! {
             eprintln!("proxenos-agent-entrypoint: --daemon: {e}");
             std::process::exit(1);
         }
+    }
+}
+
+/// `--egress-selftest` (v1.0/phase-12 M12.5a): prove the per-UVM egress
+/// data-plane carries bytes host<->guest. Dials the daemon egress endpoint
+/// directly (cid 2 / [`EGRESS_VSOCK_PORT`] on the VM path) — bypassing the
+/// in-guest loopback relay so the test exercises the HvSocket/vsock listener
+/// the backend installs in `create()`, not the relay — and writes a `CONNECT`
+/// to a host the sandbox's `DnsAllowList` policy does NOT permit. The daemon
+/// proxy refuses with `403 Forbidden` and records `network.connection_denied`
+/// (the authoritative proof, asserted by the daemon e2e test). Exit 0 iff the
+/// proxy denied the attempt.
+fn run_egress_selftest() -> ! {
+    match egress_selftest_main() {
+        Ok(()) => {
+            println!("egress-selftest: ok (CONNECT denied by policy as expected)");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: --egress-selftest: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn egress_selftest_main() -> Result<(), String> {
+    let identity = discover_identity()?;
+    let mut stream = connect_egress_upstream(identity.transport)?;
+    // `blocked.example` is deliberately outside the proof sandbox's allow-list.
+    probe_dataplane(
+        &mut stream,
+        b"CONNECT blocked.example:443 HTTP/1.1\r\nHost: blocked.example:443\r\n\r\n",
+        "403",
+    )
+}
+
+/// `--inference-selftest` (v1.0/phase-12 M12.5a): prove the per-UVM inference
+/// data-plane carries bytes host<->guest. Dials the daemon inference endpoint
+/// directly (cid 2 / [`INFERENCE_VSOCK_PORT`]) and issues the free zero-pool
+/// `GET /v1/models` probe (no inference, no model fault-in). The daemon
+/// endpoint serves it and returns `200`. Exit 0 iff the response is `200`.
+fn run_inference_selftest() -> ! {
+    match inference_selftest_main() {
+        Ok(()) => {
+            println!("inference-selftest: ok (GET /v1/models returned 200)");
+            std::process::exit(0);
+        }
+        Err(e) => {
+            eprintln!("proxenos-agent-entrypoint: --inference-selftest: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn inference_selftest_main() -> Result<(), String> {
+    let identity = discover_identity()?;
+    let mut stream = connect_inference_upstream(identity.transport)?;
+    probe_dataplane(
+        &mut stream,
+        b"GET /v1/models HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        "200",
+    )
+}
+
+/// Write `request` to `stream`, read the HTTP status line, and verify its
+/// status code equals `expect_code`. Shared by the two data-plane self-tests;
+/// generic over the byte stream so the hermetic unit tests can drive it over a
+/// TCP loopback pair.
+fn probe_dataplane<S: Read + Write>(
+    stream: &mut S,
+    request: &[u8],
+    expect_code: &str,
+) -> Result<(), String> {
+    stream
+        .write_all(request)
+        .map_err(|e| format!("write request: {e}"))?;
+    stream.flush().map_err(|e| format!("flush request: {e}"))?;
+    // Read until the status line (first CRLF) lands or the peer closes. A
+    // bounded cap guards against a misbehaving peer that streams forever.
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 256];
+    loop {
+        let n = stream
+            .read(&mut chunk)
+            .map_err(|e| format!("read response: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.windows(2).any(|w| w == b"\r\n") || buf.len() > 8192 {
+            break;
+        }
+    }
+    let status_line = buf
+        .split(|&b| b == b'\r' || b == b'\n')
+        .next()
+        .unwrap_or(&[]);
+    let status_line = String::from_utf8_lossy(status_line);
+    // The HTTP status line is `HTTP/1.1 <code> <reason>`.
+    let code = status_line.split_whitespace().nth(1).unwrap_or("");
+    if code == expect_code {
+        Ok(())
+    } else {
+        Err(format!(
+            "expected HTTP status {expect_code}, got status line {status_line:?}"
+        ))
     }
 }
 
@@ -703,9 +823,9 @@ fn discover_identity() -> Result<Identity, String> {
     let cmdline = read_proc_cmdline();
     let toks = parse_cmdline(&cmdline);
     match toks.get("proxenos.transport").copied() {
-        Some("vsock") => identity_from_cmdline(&toks),
+        Some(t) if VM_TRANSPORTS.contains(&t) => identity_from_cmdline(&toks),
         Some(other) => Err(format!(
-            "unsupported proxenos.transport={other:?}; only \"vsock\" or unset is accepted"
+            "unsupported proxenos.transport={other:?}; only \"vsock\", \"hvsock\", or unset is accepted"
         )),
         None => identity_from_env(),
     }
@@ -713,11 +833,13 @@ fn discover_identity() -> Result<Identity, String> {
 
 fn identity_from_cmdline(toks: &HashMap<&str, &str>) -> Result<Identity, String> {
     let sid = toks.get("proxenos.sandbox_id").copied().ok_or_else(|| {
-        "proxenos.sandbox_id missing from /proc/cmdline (required when proxenos.transport=vsock)"
+        "proxenos.sandbox_id missing from /proc/cmdline (required on the VM path: \
+         proxenos.transport=vsock|hvsock)"
             .to_string()
     })?;
     let nonce = toks.get("proxenos.nonce").copied().ok_or_else(|| {
-        "proxenos.nonce missing from /proc/cmdline (required when proxenos.transport=vsock)"
+        "proxenos.nonce missing from /proc/cmdline (required on the VM path: \
+         proxenos.transport=vsock|hvsock)"
             .to_string()
     })?;
     Ok(Identity {
@@ -765,6 +887,23 @@ fn parse_cmdline(s: &str) -> HashMap<&str, &str> {
             Some((k, v))
         })
         .collect()
+}
+
+/// `proxenos.transport` values that select the kernel-cmdline VM identity
+/// path: macOS AVF `vsock` and Windows HCS `hvsock`. Both dial `AF_VSOCK` to
+/// host CID 2 port 52000 — `hv_sock` presents the same `AF_VSOCK` ABI as the
+/// virtio transport — so identity discovery (`identity_from_cmdline`) and every
+/// cmdline-token gate (env / mounts / no-argv `--daemon` default) treat them
+/// identically; only the token string differs (the daemon's
+/// `NativeWindowsVmBackend` emits `hvsock`, the AVF backend emits `vsock`).
+const VM_TRANSPORTS: [&str; 2] = ["vsock", "hvsock"];
+
+/// Whether `/proc/cmdline` puts us on a kernel-cmdline VM path (vsock or
+/// hvsock) — i.e. identity, env, and mounts ride cmdline tokens rather than the
+/// Linux-container env/UDS path.
+fn is_vm_transport(toks: &HashMap<&str, &str>) -> bool {
+    toks.get("proxenos.transport")
+        .is_some_and(|t| VM_TRANSPORTS.contains(t))
 }
 
 // ============================================================
@@ -2087,6 +2226,48 @@ mod tests {
         assert!(err.contains("nonce expected 64 hex chars"), "got: {err}");
     }
 
+    #[test]
+    fn is_vm_transport_accepts_vsock_and_hvsock_only() {
+        // The kernel-cmdline VM paths (AVF vsock + HCS hvsock) gate identity,
+        // env, and mounts on cmdline tokens; the container path (UDS / no
+        // transport token) must not.
+        assert!(is_vm_transport(&parse_cmdline("proxenos.transport=vsock")));
+        assert!(is_vm_transport(&parse_cmdline("proxenos.transport=hvsock")));
+        assert!(!is_vm_transport(&parse_cmdline("proxenos.transport=uds")));
+        assert!(!is_vm_transport(&parse_cmdline("console=ttyS0")));
+        assert!(!is_vm_transport(&parse_cmdline("")));
+    }
+
+    #[test]
+    fn parse_cmdline_windows_hcs_shape() {
+        // Mirrors the cmdline the Windows HCS backend's `create()` emits (see
+        // crates/proxenos-sandbox/src/backend/native_windows_vm.rs): `console=ttyS0`,
+        // `rdinit=` (initramfs-only — no `root=`), `transport=hvsock`, and the
+        // namespaced `proxenos.env.<i>=` tokens.
+        let cmd = "console=ttyS0 \
+                   proxenos.sandbox_id=11111111-2222-3333-4444-555555555555 \
+                   proxenos.nonce=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+                   proxenos.transport=hvsock rdinit=/sbin/proxenos-init \
+                   proxenos.env.0=FOO=bar";
+        let m = parse_cmdline(cmd);
+        assert_eq!(m.get("proxenos.transport"), Some(&"hvsock"));
+        assert_eq!(m.get("console"), Some(&"ttyS0"));
+        assert_eq!(m.get("rdinit"), Some(&"/sbin/proxenos-init"));
+        assert!(is_vm_transport(&m));
+        // hvsock routes through the same transport-agnostic identity builder as
+        // vsock — the dial target is host CID 2:52000 either way.
+        let id = identity_from_cmdline(&m).expect("hvsock identity");
+        assert_eq!(id.sandbox_id[0], 0x11);
+        assert_eq!(id.sandbox_id[15], 0x55);
+        assert!(matches!(
+            id.transport,
+            Transport::Vsock {
+                cid: DAEMON_VSOCK_CID,
+                port: DAEMON_VSOCK_PORT
+            }
+        ));
+    }
+
     // v1.0/3.4: the egress relay byte-pump. Hermetic — loopback
     // TCP + a tempdir UDS echo server stand in for the harness client
     // and the daemon egress socket; no root, no sandbox.
@@ -2139,6 +2320,58 @@ mod tests {
         let _ = relay_thread.join();
         let _ = uds_thread.join();
         let _ = std::fs::remove_file(&sock);
+    }
+
+    // v1.0/phase-12 M12.5a: the data-plane self-test status-line core.
+    // Hermetic — a loopback TCP server returns a canned HTTP status line in
+    // place of the daemon egress proxy / inference endpoint, so `probe_dataplane`
+    // is exercised without a real UVM or HvSocket.
+    fn serve_canned_status(response: &'static [u8]) -> std::net::SocketAddr {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                let _ = conn.read(&mut buf);
+                let _ = conn.write_all(response);
+            }
+        });
+        addr
+    }
+
+    #[test]
+    fn probe_dataplane_accepts_matching_status() {
+        let addr = serve_canned_status(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let r = probe_dataplane(
+            &mut client,
+            b"CONNECT blocked.example:443 HTTP/1.1\r\n\r\n",
+            "403",
+        );
+        assert!(r.is_ok(), "expected 403 to match: {r:?}");
+    }
+
+    #[test]
+    fn probe_dataplane_accepts_inference_200() {
+        let addr = serve_canned_status(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let r = probe_dataplane(&mut client, b"GET /v1/models HTTP/1.1\r\n\r\n", "200");
+        assert!(r.is_ok(), "expected 200 to match: {r:?}");
+    }
+
+    #[test]
+    fn probe_dataplane_rejects_unexpected_status() {
+        // The egress proxy ALLOWED the CONNECT (200) where the self-test
+        // demanded a policy denial (403) — a real failure, surfaced as Err.
+        let addr = serve_canned_status(b"HTTP/1.1 200 Connection established\r\n\r\n");
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let r = probe_dataplane(
+            &mut client,
+            b"CONNECT blocked.example:443 HTTP/1.1\r\n\r\n",
+            "403",
+        );
+        assert!(r.is_err(), "expected a 200/403 mismatch to be an error");
     }
 
     // ============================================================

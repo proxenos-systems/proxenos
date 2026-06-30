@@ -13,5 +13,6 @@ mod codec;
 mod egress_uds;
 mod native_linux;
 mod native_macos_vm;
+mod native_windows_vm;
 mod registry;
 mod store;

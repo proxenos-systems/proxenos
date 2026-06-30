@@ -147,6 +147,28 @@ under `docs/architecture/`, close detail in commit bodies):
   capability tags, audit kinds stay 43, no proto/migration change. Deep-dive:
   `harness-recipes.md`.
 
+- **12 — windows-native** (`0.12.0`): the native-Windows **HCS Linux-UVM** sandbox
+  backend — `NativeWindowsVmBackend` behind the frozen `SandboxRegistry`, the
+  structural twin of macOS AVF (ADR 0013, Accepted). One Hyper-V micro-VM per
+  sandbox via the Host Compute Service, reusing the Debian-trixie guest + in-guest
+  seccomp/Landlock/cgroups; three per-UVM HvSocket ports mirror the AVF vsock split
+  (52000 control · 52001 egress · 52002 inference); `create→bind→start` ordering;
+  `VmId`→`SandboxId` + retained-nonce attribution. **Privilege split** (M12.5b): the
+  per-user daemon NEVER runs as SYSTEM/elevated for HCS — a narrow
+  `proxenos-hcs-helper` (LocalSystem) owns the HCS lifecycle over a scoped named pipe
+  (`proxenos.hcs_helper.v1`, NO new ipc tag); HvSocket bind is SDDL-principal-gated,
+  not elevation-gated; `vmcompute` set auto-start at install. The fat-**initramfs**
+  Claude-Code/Node guest (not a VHDX — `future/0037`). **The merge-gate flagship is
+  recorded on Mjolnir 2026-06-30**: Claude Code in an HCS UVM → daemon → host LM
+  Studio (the existing `LmStudioAdapter`, keyless) replied `proxenos`, with
+  `route.decided` attributed to the sandbox (→ the seeded `proxenos/default` `Any`
+  alias → the LM Studio pool). `proxenos-hcs` is the sole new allowed-`unsafe` crate;
+  no new audit kind (stays 43), no new IPC tag, no proto/migration. DPAPI credential
+  custody (`future/0036`, PRD criterion 6 — daemon stays on
+  `PROXENOS_SKIP_BACKEND_DOCTOR`) + Lemonade/LM-Studio Windows hardening (M12.7,
+  criterion 8) are named-deferred. Deep-dive: `invariants.md` "Windows native
+  sandbox" + the M12.x commit bodies.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -157,13 +179,17 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.11.0** (the
-**v1.0/phase-11 close** — the Pi + OpenCode brokered local-only harnesses; both
-seeded, both **AVF-validated in-sandbox 2026-06-25** (the config-from-env heredoc
-+ a brokered tool-call; OpenCode's local tool-calling gate passed, the
-Vercel-AI-SDK risk disproven on capable models); the youki Linux twin is the
-deferred device milestone; no new audit kinds, no proto/migration change). It
-sits on `0.10.8` (a **pre-1.0 release-readiness batch**, post-phase-10: the live
+Registered audit kinds total **43**; workspace version **0.12.0** (the
+**v1.0/phase-12 close** — the native-Windows HCS Linux-UVM sandbox backend (the AVF
+twin, ADR 0013) + the recorded brokered LM Studio flagship on Mjolnir; `proxenos-hcs`
+the sole new allowed-`unsafe` crate; no new audit kind, no new IPC tag, no
+proto/migration). It sits on `0.11.0` (the **v1.0/phase-11 close** — the Pi + OpenCode
+brokered local-only harnesses; both seeded, both **AVF-validated in-sandbox
+2026-06-25** (the config-from-env heredoc + a brokered tool-call; OpenCode's local
+tool-calling gate passed, the Vercel-AI-SDK risk disproven on capable models); the
+youki Linux twin is the deferred device milestone; no new audit kinds, no
+proto/migration change), which sits on `0.10.8` (a **pre-1.0 release-readiness
+batch**, post-phase-10: the live
 recipe-launch test fix, a workspace-wide `publish = false` guardrail, a
 macOS-DMG Critic-off parity pin, `future/`-index currency, and — the
 load-bearing decision — **deferring the formal `1.0.0` SemVer cut to the first
@@ -235,7 +261,7 @@ qualify the track:
 | Qualifier | Track | Phases |
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
-| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses (9–11 post-feature-complete) |
+| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -664,6 +690,25 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Full text: `invariants.md` "Linux packaging — AppImage + systemd user
   service"; deep-dive `docs/architecture/linux-packaging.md`.
 
+### Windows native sandbox — HCS Linux-UVM backend (v1.0/phase-12)
+- One Hyper-V micro-VM per sandbox via HCS, behind the frozen `SandboxRegistry`
+  (the AVF twin, ADR 0013 Accepted); reuses the Debian-trixie guest + in-guest
+  seccomp/Landlock/cgroups. Adds no audit kind (stays 43), no new IPC tag, no
+  proto/migration; `proxenos-hcs` the sole new allowed-`unsafe` crate.
+- Three per-UVM HvSocket ports mirror the AVF vsock split (52000 control · 52001
+  egress · 52002 inference); `create→bind→start` ordering; `VmId`→`SandboxId` + the
+  retained `SandboxControlHello` nonce attribution.
+- Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS — a
+  narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over a scoped
+  named pipe (`proxenos.hcs_helper.v1`, no new ipc oneof tag); HvSocket bind is
+  per-service-SDDL-principal-gated, not elevation-gated. `vmcompute` set auto-start
+  at install; `proxenos-doctor virtualization` gates on capability not edition.
+- The fat-INITRAMFS Claude-Code/Node guest (not a VHDX — `future/0037`); the
+  recorded brokered LM Studio flagship (M12.6b, Mjolnir 2026-06-30) is the merge
+  gate. DPAPI credential custody (`future/0036`, criterion 6) + Lemonade/LM-Studio
+  Windows hardening (M12.7, criterion 8) are named-deferred.
+- Full text: `invariants.md` "Windows native sandbox — HCS Linux-UVM backend".
+
 ### Build, image & versioning
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
@@ -746,9 +791,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Flag new deps before adding. Already-registered deps in
   `[workspace.dependencies]` are fine to wire into a new crate via
   `workspace = true`.
-- `unsafe` is disallowed outside the three crates the README enumerates
-  (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`); each block
-  carries a `// SAFETY:` comment.
+- `unsafe` is disallowed outside the four crates the README enumerates
+  (`proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and the
+  Windows-only `proxenos-hcs`); each block carries a `// SAFETY:` comment. Full
+  rule + rationale in `invariants.md` ("Build, image & versioning").
 - `time` crate (not `chrono`). Format as RFC 3339 with the `Z` suffix
   via `OffsetDateTime::now_utc().format(&Rfc3339)`. The audit hash and
   the `audit_entries.timestamp` column commit to the exact same byte

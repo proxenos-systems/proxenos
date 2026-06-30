@@ -75,6 +75,24 @@ arcbox-vz.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 
+# Phase 12 (M12.3): native-Windows HCS backend. `proxenos-hcs` is the HCS /
+# HvSocket VMM binding (the arcbox-vz analog) that the `cfg(target_os = "windows")`
+# arm in `src/backend/native_windows_vm.rs` wraps — all HCS/WinSock `unsafe` FFI
+# lives there. Gated to Windows; macOS/Linux builds skip the binding and the module.
+#
+# `getrandom` mints the per-sandbox 256-bit control-handshake nonce in `create()`
+# (`fresh_nonce_pair`), exactly as the linux/macos arms do — a workspace dep wired
+# onto the windows target so the Windows backend can build it. (`libc` is NOT needed
+# on Windows: the HvSocket accept path uses the safe `OwnedSocket`/`Connection` seam,
+# never a raw-fd `close`.)
+[target.'cfg(windows)'.dependencies]
+proxenos-hcs.workspace = true
+# Phase 12 (M12.5b): the privileged HCS-lifecycle helper's client. The backend
+# delegates create/start/shutdown to the helper over a scoped named pipe (the
+# privilege split — the daemon never holds the elevated token).
+proxenos-hcs-helper.workspace = true
+getrandom.workspace = true
+
 [dev-dependencies]
 proxenos-identity.workspace = true
 # `test-memory-backend` is the same feature flag the daemon enables
@@ -84,4 +102,8 @@ proxenos-identity.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+# M12.5b: the Windows in-process helper test drives a `CancellationToken` to run
+# `proxenos_hcs_helper::run_helper` alongside the backend (used only by the
+# `cfg(windows)` integration test).
+tokio-util.workspace = true
 tracing-subscriber.workspace = true

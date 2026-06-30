@@ -1323,10 +1323,120 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
 
 ---
 
+## Windows native sandbox — HCS Linux-UVM backend (v1.0/phase-12)
+
+The native-Windows sandbox tier: `proxd` drives one Hyper-V Linux micro-VM per
+sandbox through the Host Compute Service (HCS), reusing the Debian-trixie guest +
+in-guest seccomp/Landlock/cgroups unchanged, behind the frozen `SandboxRegistry` —
+the structural twin of the macOS AVF backend (ADR 0013, Accepted). All of the
+following are normative.
+
+- **One UVM per sandbox, behind the frozen registry.** `NativeWindowsVmBackend`
+  composes behind `SandboxRegistry` exactly like AVF/youki; `backend_handle =
+  uvm_<guid>`. The VM boundary is the isolation; the guest's in-guest
+  seccomp/Landlock/cgroups are defense-in-depth, and (as on AVF) in-guest hardening
+  beyond the VM boundary is a deferred decision. The tier adds **NO audit kind**
+  (stays 43), **NO new/reserved IPC `oneof` tag**, no proto/migration; `proxenos-hcs`
+  is the **sole new allowed-`unsafe` crate** (the `proxenos-hcs-helper` SCM/pipe-ACL
+  `unsafe` is encapsulated by `windows-service` / lives in `proxenos-ipc`).
+
+- **Three per-UVM HvSocket service ports mirror the AVF vsock split: 52000 control,
+  52001 egress, 52002 inference.** Each is per-sandbox by construction (the listener
+  carries the identity); egress + inference have **no nonce handshake** (the daemon
+  attributes by the per-sandbox listener), parity with AVF. New control ops extend
+  the `SandboxControlFrame` body, never a port. cmdline divergence from AVF:
+  `console=ttyS0` (the COM0 pipe — also the `proxenos::guest_console` boot-console
+  reader), initramfs-only `rdinit=` (no root disk), `proxenos.transport=hvsock` (the
+  guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000).
+
+- **HCS lifecycle ordering is create → bind → start (load-bearing).** The host
+  HvSocket bind addresses the compute-system `VmId`, which must EXIST first (binding
+  before create → `WSAEADDRNOTAVAIL`); the bind still precedes `start`, strictly
+  closing the AVF post-start accept race. HCS create/start/shutdown are
+  synchronous-blocking → each runs under `spawn_blocking`. The hypervisor-stamped
+  `VmId` (from `getpeername` on the control channel) is the `SandboxId` attribution;
+  the retained `SandboxControlHello` nonce is verified and a mismatch is rejected.
+  `HcsShutDownComputeSystem` returning `hr=0x80070032` (`ERROR_NOT_SUPPORTED`) is the
+  documented fallback to last-handle-drop termination.
+
+- **Privilege split: the per-user daemon never runs as SYSTEM/elevated for HCS.**
+  The elevated HCS lifecycle is confined to a narrow privileged helper
+  (`proxenos-hcs-helper`) that does ONLY VM-lifecycle (`CreateUvm`/`StartUvm`/
+  `ShutdownUvm`), driven by the authenticated per-user broker over a SCOPED named
+  pipe (`Listener::bind_pipe_scoped`; CONNECT restricted to the daemon SID +
+  `LocalSystem`; the project's first named-pipe trust boundary). The helper protocol
+  is a SEPARATE prost family (`proxenos.hcs_helper.v1`) over a raw `Connection` — it
+  adds no `proxenos.ipc.v1` oneof tag.
+
+- **HvSocket bind is gated by the per-service SDDL principal, not process
+  elevation** (the M12.5b E1 spike: an elevated admin is DENIED the bind when its SID
+  is absent from the DACL). The per-user daemon binds the control/egress/inference
+  listeners itself; `control_service_principals` (+ the per-service egress/inference
+  entries) are SCOPED never World and include the daemon's own runtime user SID
+  (`proxenos_hcs::current_user_sid()`), retiring the
+  `PROXENOS_WINDOWS_ALLOW_ADMIN_BIND`/`BA` seam. The helper's SCM floor is
+  **LocalSystem** (the proven, shipped default; Hyper-V-Administrators
+  `S-1-5-32-578` is a future `--account` narrowing). The nonce + per-VM `Guid`
+  attribution remain the inner authenticators behind the scoped descriptors.
+
+- **`vmcompute` (the Host Compute Service) is set to auto-start at install.** It
+  ships `StartType=Manual`, so after a reboot it is stopped until something
+  demand-starts it — and proxd's guest-image unpack grants the `S-1-5-83-0`
+  (`NT VIRTUAL MACHINE\Virtual Machines`) SID read access on the kernel/initrd, a SID
+  that only RESOLVES while vmcompute runs; a stopped HCS aborts proxd boot (the
+  `icacls` grant fails `ERROR_NONE_MAPPED`) before any helper call. `install_service`
+  therefore best-effort runs `sc config vmcompute start= auto`; `proxenos-doctor
+  virtualization` gates the tier on capability (vmcompute/HCS presence + firmware
+  virt) not edition.
+
+- **The flagship guest is a fat INITRAMFS, not a VHDX rootdisk.** ADR 0013 §3's
+  disk-less LinuxKernelDirect contract grown: a writable tmpfs root, so the harness's
+  `npm install -g` / cache / `~/.claude` writes to `/harness` need no separate
+  writable mount or host-share device, reusing the proven M12.4 boot (no storage
+  enumeration / `switch_root`). The pinned from-source kernel (`linux-6.6.87` + the
+  `hv_sock` delta, built-in) + the fat initramfs are embedded, SHA-256-validated at
+  unpack (with the `S-1-5-83-0:(RX)` icacls grant). A VHDX rootdisk + host-visible
+  workspace shares are the named production-hardening follow-up (`docs/future/0037`).
+
+- **The merge-gate flagship is recorded (M12.6b).** Claude Code in an HCS UVM brokers
+  a real `claude -p` through the per-UVM inference data-plane (HvSocket 52002) → the
+  daemon endpoint → a host **LM Studio** backend (the existing `LmStudioAdapter`,
+  keyless local), and the daemon records `route.decided` attributed to the sandbox
+  (`requestor_context = sandbox:<id>`, `outcome = decided`, `target = proxenos/default`
+  via the seeded `Any` alias, `selected_pool_id =` the LM Studio pool). The egress
+  proxy is NOT on the inference path (CONNECT-only stands); the broker rewrite of
+  `proxenos://broker` to the in-guest pump (`http://127.0.0.1:52002`) is
+  transport-agnostic. Recorded on Mjolnir 2026-06-30 (`claude -p` replied `proxenos`).
+  The LM Studio model must be loaded with enough context for Claude Code's ~20k-token
+  system prompt — LM Studio's default 8k context 500s every request
+  (`n_keep >= n_ctx`). The credential half (user-scoped DPAPI custody) is the named
+  deferral (`docs/future/0036`; the Windows daemon stays on
+  `PROXENOS_SKIP_BACKEND_DOCTOR` until it lands — PRD acceptance criterion 6);
+  Lemonade + LM Studio Windows hardening is M12.7 (criterion 8, separable).
+
+---
+
 ## Build, image & versioning
 
 See also `docs/build/base-image.md`, `README.md` (Building from source),
 and the "Versioning conventions" section of `CLAUDE.md`.
+
+- **`unsafe` is confined to a fixed, enumerated set of crates.** `unsafe` is
+  disallowed except in **four** crates that genuinely need it —
+  `proxenos-ipc` (peer-credential FFI, vsock/named-pipe/HvSocket adoption),
+  `proxenos-sandbox` (OCI-spec construction, vsock, AVF bindings),
+  `proxenos-agent-entrypoint` (the guest PID-1's raw libc syscalls), and
+  `proxenos-hcs` (the `cfg(target_os="windows")` HCS / WinSock `AF_HYPERV` FFI
+  binding, the macOS-VMM vendoring pattern's Windows twin; ratified in ADR 0013,
+  recorded at v1.0/phase-12 M0). Every `unsafe` block in these crates carries a
+  `// SAFETY:` comment naming the invariant it upholds; no other crate may
+  introduce `unsafe`. The list is enumerated identically in `README.md`
+  ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
+  changing it is an invariants amendment, never a quiet edit. The
+  `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
+  four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is
+  encapsulated by the `windows-service` crate, and its pipe-ACL `unsafe` lives in
+  `proxenos-ipc` — so the helper itself contains no `unsafe`.
 
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
   `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin

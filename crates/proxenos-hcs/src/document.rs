@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! A typed SchemaVersion-2.1 compute-system-document builder. Pure: the HCS field
+//! names live in one place (the `#[serde(rename_all = "PascalCase")]` structs) so
+//! they can't drift, and `serde_json` auto-escapes the Windows backslash paths
+//! (`C:\Users\Public\...`) — the reason a typed builder beats a `format!` template
+//! here. Compiles on every platform; the smoke test / M12.3 build the document and
+//! hand the JSON to `ComputeSystem::create`.
+
+use std::collections::BTreeMap;
+
+use proxenos_types::Guid;
+use serde::Serialize;
+
+/// SDDL alias for `LocalSystem`.
+pub const SID_LOCAL_SYSTEM: &str = "SY";
+/// The per-VM worker virtual account `NT VIRTUAL MACHINE\Virtual Machines`
+/// (well-known SID `S-1-5-83-0`) — needs to bind/connect the HvSocket service.
+pub const SID_VIRTUAL_MACHINES: &str = "S-1-5-83-0";
+
+/// Build a **scoped** SDDL DACL granting full access (`FA`) to each principal SID,
+/// e.g. `["SY", "S-1-5-83-0"]` -> `D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)`.
+///
+/// This is the access-control half of ADR-0007 D1 (which principals may bind the
+/// host listener / connect the guest endpoint). It is **never** the spike harness's
+/// World setting (`D:P(A;;FA;;;WD)`); the retained `SandboxControlHello` nonce is
+/// the defense-in-depth behind it. M12.2 scopes the control service to
+/// `[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]`; M12.5 appends the proxd service
+/// account's SID (the seam).
+pub fn scoped_dacl(principals: &[&str]) -> String {
+    let mut s = String::from("D:P");
+    for sid in principals {
+        s.push_str("(A;;FA;;;");
+        s.push_str(sid);
+        s.push(')');
+    }
+    s
+}
+
+// ---- The serde model of the SchemaVersion-2.1 document. ----
+// Field idents are snake_case; `rename_all = "PascalCase"` renders the HCS names.
+// Only `SizeInMB` needs an explicit rename (an all-caps acronym PascalCase would
+// otherwise mangle to `SizeInMb`).
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct SchemaVersion {
+    major: u32,
+    minor: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct LinuxKernelDirect {
+    kernel_file_path: String,
+    init_rd_path: String,
+    kernel_cmd_line: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Chipset {
+    linux_kernel_direct: LinuxKernelDirect,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Memory {
+    #[serde(rename = "SizeInMB")]
+    size_in_mb: u32,
+    allow_overcommit: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Processor {
+    count: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct ComputeTopology {
+    memory: Memory,
+    processor: Processor,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "PascalCase")]
+struct ServiceConfig {
+    allow_wildcard_binds: bool,
+    bind_security_descriptor: String,
+    connect_security_descriptor: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct HvSocketConfig {
+    default_bind_security_descriptor: String,
+    default_connect_security_descriptor: String,
+    service_table: BTreeMap<String, ServiceConfig>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct HvSocket {
+    hv_socket_config: HvSocketConfig,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct ComPort {
+    named_pipe: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Devices {
+    hv_socket: HvSocket,
+    com_ports: BTreeMap<String, ComPort>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct VirtualMachine {
+    stop_on_reset: bool,
+    chipset: Chipset,
+    compute_topology: ComputeTopology,
+    devices: Devices,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "PascalCase")]
+struct Document {
+    schema_version: SchemaVersion,
+    owner: String,
+    should_terminate_on_last_handle_closed: bool,
+    virtual_machine: VirtualMachine,
+}
+
+/// Builder for a SchemaVersion-2.1 direct-kernel-boot compute-system document.
+///
+/// ```ignore
+/// let svc = proxenos_hcs::service_guid_for_port(52000);
+/// let json = ComputeSystemDocument::new("proxenos")
+///     .kernel(r"C:\Users\Public\kernel", r"C:\Users\Public\initrd.cpio.gz", cmdline)
+///     .resources(1024, 2)
+///     .com0_named_pipe(r"\\.\pipe\proxenos-com0")
+///     .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
+///     .to_json();
+/// ```
+pub struct ComputeSystemDocument {
+    owner: String,
+    kernel_file_path: String,
+    init_rd_path: String,
+    kernel_cmd_line: String,
+    memory_mib: u32,
+    processor_count: u32,
+    com0_named_pipe: String,
+    services: BTreeMap<String, ServiceConfig>,
+}
+
+impl ComputeSystemDocument {
+    /// A new document for `owner` with default resources (1024 MiB, 2 vCPUs) and
+    /// no kernel/services yet.
+    pub fn new(owner: impl Into<String>) -> Self {
+        Self {
+            owner: owner.into(),
+            kernel_file_path: String::new(),
+            init_rd_path: String::new(),
+            kernel_cmd_line: String::new(),
+            memory_mib: 1024,
+            processor_count: 2,
+            com0_named_pipe: String::new(),
+            services: BTreeMap::new(),
+        }
+    }
+
+    /// Set the direct-boot kernel, initramfs, and kernel command line. The cmdline
+    /// is caller-supplied (it carries `proxenos.sandbox_id`/`proxenos.nonce` in
+    /// production).
+    pub fn kernel(
+        mut self,
+        kernel_file_path: impl Into<String>,
+        init_rd_path: impl Into<String>,
+        kernel_cmd_line: impl Into<String>,
+    ) -> Self {
+        self.kernel_file_path = kernel_file_path.into();
+        self.init_rd_path = init_rd_path.into();
+        self.kernel_cmd_line = kernel_cmd_line.into();
+        self
+    }
+
+    /// Set the VM memory (MiB) and vCPU count.
+    pub fn resources(mut self, memory_mib: u32, processor_count: u32) -> Self {
+        self.memory_mib = memory_mib;
+        self.processor_count = processor_count;
+        self
+    }
+
+    /// Set the COM0 serial-console named pipe (for boot diagnostics).
+    pub fn com0_named_pipe(mut self, pipe: impl Into<String>) -> Self {
+        self.com0_named_pipe = pipe.into();
+        self
+    }
+
+    /// Add an HvSocket service-table entry keyed by `service_guid`, with the
+    /// bind/connect security descriptors **scoped** to `principals` (see
+    /// [`scoped_dacl`]).
+    pub fn service(
+        mut self,
+        service_guid: &Guid,
+        allow_wildcard_binds: bool,
+        principals: &[&str],
+    ) -> Self {
+        let dacl = scoped_dacl(principals);
+        self.services.insert(
+            service_guid.to_string(),
+            ServiceConfig {
+                allow_wildcard_binds,
+                bind_security_descriptor: dacl.clone(),
+                connect_security_descriptor: dacl,
+            },
+        );
+        self
+    }
+
+    /// Serialize to the HCS compute-system-document JSON.
+    pub fn to_json(&self) -> String {
+        let mut com_ports = BTreeMap::new();
+        com_ports.insert(
+            "0".to_string(),
+            ComPort {
+                named_pipe: self.com0_named_pipe.clone(),
+            },
+        );
+        let doc = Document {
+            schema_version: SchemaVersion { major: 2, minor: 1 },
+            owner: self.owner.clone(),
+            should_terminate_on_last_handle_closed: true,
+            virtual_machine: VirtualMachine {
+                stop_on_reset: true,
+                chipset: Chipset {
+                    linux_kernel_direct: LinuxKernelDirect {
+                        kernel_file_path: self.kernel_file_path.clone(),
+                        init_rd_path: self.init_rd_path.clone(),
+                        kernel_cmd_line: self.kernel_cmd_line.clone(),
+                    },
+                },
+                compute_topology: ComputeTopology {
+                    memory: Memory {
+                        size_in_mb: self.memory_mib,
+                        allow_overcommit: true,
+                    },
+                    processor: Processor {
+                        count: self.processor_count,
+                    },
+                },
+                devices: Devices {
+                    hv_socket: HvSocket {
+                        hv_socket_config: HvSocketConfig {
+                            // HvSocketConfig-level defaults: SYSTEM + Builtin Admins
+                            // (scoped, not World) — the per-service entries below are
+                            // the load-bearing ones.
+                            default_bind_security_descriptor: "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+                                .to_string(),
+                            default_connect_security_descriptor: "D:P(A;;FA;;;SY)(A;;FA;;;BA)"
+                                .to_string(),
+                            service_table: self.services.clone(),
+                        },
+                    },
+                    com_ports,
+                },
+            },
+        };
+        // The document is plain data (no maps with non-string keys, no floats), so
+        // serialization is infallible.
+        serde_json::to_string(&doc).expect("compute-system document always serializes")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn sample_json() -> String {
+        let svc = crate::service_guid_for_port(52000);
+        ComputeSystemDocument::new("proxenos")
+            .kernel(
+                r"C:\Users\Public\kernel",
+                r"C:\Users\Public\initrd.cpio.gz",
+                "console=ttyS0 rdinit=/init",
+            )
+            .resources(1024, 2)
+            .com0_named_pipe(r"\\.\pipe\proxenos-com0")
+            .service(&svc, true, &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES])
+            .to_json()
+    }
+
+    #[test]
+    fn document_has_exact_hcs_field_names() {
+        let json = sample_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(v["SchemaVersion"]["Major"], 2);
+        assert_eq!(v["SchemaVersion"]["Minor"], 1);
+        assert_eq!(v["ShouldTerminateOnLastHandleClosed"], true);
+
+        let vm = &v["VirtualMachine"];
+        assert_eq!(vm["StopOnReset"], true);
+        let lkd = &vm["Chipset"]["LinuxKernelDirect"];
+        // Path round-trips unescaped through the Value (serde escaped it on the wire).
+        assert_eq!(lkd["KernelFilePath"], r"C:\Users\Public\kernel");
+        assert_eq!(lkd["InitRdPath"], r"C:\Users\Public\initrd.cpio.gz");
+        assert_eq!(lkd["KernelCmdLine"], "console=ttyS0 rdinit=/init");
+
+        let topo = &vm["ComputeTopology"];
+        assert_eq!(topo["Memory"]["SizeInMB"], 1024);
+        assert_eq!(topo["Memory"]["AllowOvercommit"], true);
+        assert_eq!(topo["Processor"]["Count"], 2);
+
+        let cfg = &vm["Devices"]["HvSocket"]["HvSocketConfig"];
+        let entry = &cfg["ServiceTable"]["0000cb20-facb-11e6-bd58-64006a7986d3"];
+        assert_eq!(entry["AllowWildcardBinds"], true);
+        assert_eq!(
+            vm["Devices"]["ComPorts"]["0"]["NamedPipe"],
+            r"\\.\pipe\proxenos-com0"
+        );
+    }
+
+    #[test]
+    fn service_descriptors_are_scoped_never_world() {
+        let json = sample_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let entry = &v["VirtualMachine"]["Devices"]["HvSocket"]["HvSocketConfig"]["ServiceTable"]["0000cb20-facb-11e6-bd58-64006a7986d3"];
+        let scoped = "D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)";
+        assert_eq!(entry["BindSecurityDescriptor"], scoped);
+        assert_eq!(entry["ConnectSecurityDescriptor"], scoped);
+        // The spike's World descriptor must never appear.
+        assert!(
+            !json.contains("D:P(A;;FA;;;WD)"),
+            "service descriptor must not be World"
+        );
+    }
+
+    #[test]
+    fn windows_paths_are_json_escaped_on_the_wire() {
+        let json = sample_json();
+        // serde_json escapes the backslashes; the wire form carries `\\`.
+        assert!(json.contains(r"C:\\Users\\Public\\kernel"));
+        // The acronym field name must be SizeInMB, never the PascalCase SizeInMb.
+        assert!(json.contains("\"SizeInMB\":"));
+        assert!(!json.contains("SizeInMb"));
+    }
+
+    #[test]
+    fn scoped_dacl_builds_full_access_aces() {
+        assert_eq!(scoped_dacl(&["SY"]), "D:P(A;;FA;;;SY)");
+        assert_eq!(
+            scoped_dacl(&[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES]),
+            "D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)"
+        );
+    }
+}

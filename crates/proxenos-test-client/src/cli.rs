@@ -19,9 +19,15 @@ pub struct Args {
     #[arg(long)]
     pub state_dir: Option<PathBuf>,
 
-    /// Override the socket path directly, skipping discovery.
+    /// Override the socket path directly, skipping discovery (Unix).
     #[arg(long, conflicts_with = "state_dir")]
     pub socket: Option<PathBuf>,
+
+    /// Windows: the daemon named-pipe name to connect to. Defaults to
+    /// `proxenos_ipc::default_pipe_name()` (`\\.\pipe\proxenos`). Ignored on Unix,
+    /// where the daemon listens on a UDS discovered via `--state-dir`/`--socket`.
+    #[arg(long)]
+    pub pipe: Option<String>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -294,7 +300,9 @@ pub enum SandboxCommand {
     /// local terminal goes raw and the connection mode-switches into
     /// the PTY relay after the daemon's OK; Ctrl-C is byte 0x03 to
     /// the guest, and the session ends when the command exits (e.g.
-    /// `exit` in a shell).
+    /// `exit` in a shell). Unix-only (termios raw mode); Windows ConPTY
+    /// attach is a later milestone.
+    #[cfg(unix)]
     Attach {
         sandbox_id: String,
         /// CapabilityId of the `SandboxExec` cap covering the sandbox.

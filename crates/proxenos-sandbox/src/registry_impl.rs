@@ -37,6 +37,8 @@ use std::sync::Arc;
 use crate::backend::NativeLinuxBackend as NativeBackend;
 #[cfg(target_os = "macos")]
 use crate::backend::NativeMacOsVmBackend as NativeBackend;
+#[cfg(target_os = "windows")]
+use crate::backend::NativeWindowsVmBackend as NativeBackend;
 
 /// The concrete [`SandboxKind`] this daemon resolves
 /// [`SandboxKindRequest::Native`] to, used for the
@@ -45,6 +47,8 @@ use crate::backend::NativeMacOsVmBackend as NativeBackend;
 const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeLinux;
 #[cfg(target_os = "macos")]
 const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeMacOsVm;
+#[cfg(target_os = "windows")]
+const HOST_NATIVE_KIND: SandboxKind = SandboxKind::NativeWindowsVm;
 
 /// The single [`SandboxRegistry`] implementation: kind-based dispatch
 /// over the host-OS native backend, `get`/`list` over the shared
@@ -92,7 +96,9 @@ impl SandboxRegistryImpl {
         match self.store.get_sandbox(sandbox_id).await? {
             None => Err(SandboxError::NotFound),
             Some(record) => match record.sandbox.kind {
-                SandboxKind::NativeLinux | SandboxKind::NativeMacOsVm => Ok(()),
+                SandboxKind::NativeLinux
+                | SandboxKind::NativeMacOsVm
+                | SandboxKind::NativeWindowsVm => Ok(()),
                 SandboxKind::WasmInstance => Err(SandboxError::KindMismatch {
                     operation,
                     expected: HOST_NATIVE_KIND,

@@ -91,13 +91,14 @@ pub mod registry;
 /// Concrete [`SandboxRegistry`](registry::SandboxRegistry)
 /// implementation (milestone 4.7). Gated to platforms with a native
 /// backend; ports without one get no registry.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub mod registry_impl;
 pub mod sandbox;
 pub mod spec;
 pub mod store;
 pub mod supervisor;
 pub mod wasm;
+pub mod windows_guest_image;
 
 pub use attach::{AttachCommand, AttachEvent, AttachSession};
 pub use attribution::Attribution;
@@ -110,7 +111,7 @@ pub use error::SandboxError;
 pub use exec::{ExecCommand, ExecutionReport, Signal};
 pub use record::{SandboxRecord, WasmModuleRecord};
 pub use registry::SandboxRegistry;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub use registry_impl::SandboxRegistryImpl;
 pub use sandbox::{Sandbox, SandboxKind, TerminationReason};
 pub use spec::{

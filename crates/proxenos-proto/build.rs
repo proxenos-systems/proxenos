@@ -18,6 +18,11 @@ fn main() {
         // lone pools reference lives on its ipc.proto wrapper). The RPC
         // wrappers are in ipc.proto (the pools/recipes split).
         "../../proto/routing.proto",
+        // hcs_helper.proto (v1.0/phase-12 M12.5b): the privileged HCS-lifecycle
+        // helper <-> per-user daemon protocol, its own `proxenos.hcs_helper.v1`
+        // package; imports nothing. A separate message family over a raw
+        // `Connection` (the sandbox_control pattern) — adds NO ipc.proto oneof tag.
+        "../../proto/hcs_helper.proto",
     ];
     prost_build::compile_protos(base_protos, &["../../proto"]).expect("compile base protos");
 

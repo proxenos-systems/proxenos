@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The narrow privileged HCS-lifecycle helper (v1.0/phase-12 M12.5b).
+//!
+//! On Windows, `HcsCreateComputeSystem` needs an elevated token. Rather than run
+//! the whole broker daemon elevated (the M12.5a dev posture — the large,
+//! partly-network-facing broker surface on the OS's most-privileged token,
+//! inverting capability-least-authority), M12.5b splits the elevated bracket into
+//! this tiny helper. It does **only** create / start / stop UVMs (the four HCS
+//! call sites), holds each `proxenos_hcs::ComputeSystem` handle for the UVM's
+//! lifetime (the handle is process-bound and last-handle-close terminates the
+//! UVM), and exposes nothing else. The per-user daemon (NOT SYSTEM, NOT elevated)
+//! mints the `vm_id`, builds the compute-system document, delegates these three
+//! calls over a scoped named pipe, and binds the HvSocket data-planes itself —
+//! which works because HvSocket bind/accept is gated by the per-service SDDL
+//! principal, not by process elevation (M12.5b slice-A spike, E1).
+//!
+//! ## Trust boundary
+//!
+//! The helper <-> daemon pipe is the project's first named-pipe trust boundary.
+//! The helper serves `proxenos_ipc::default_helper_pipe_name` with a SCOPED
+//! security descriptor (CONNECT restricted to the per-user daemon's SID + the
+//! helper / `LocalSystem` via `sddl::helper_pipe_sddl`), so only the
+//! authenticated broker can reach it; it acts solely on the three VM-lifecycle
+//! requests of `proxenos.hcs_helper.v1`. The control-channel nonce + the per-VM
+//! `Guid` attribution in the backend remain the inner authenticators.
+//!
+//! ## Cross-platform shape
+//!
+//! The real surface (HCS + the named pipe) is `cfg(windows)`. Off Windows this
+//! crate is empty so the macOS/Linux workspace gate still builds it.
+
+#[cfg(windows)]
+pub mod client;
+#[cfg(windows)]
+pub mod sddl;
+#[cfg(windows)]
+pub mod server;
+// v1.0/phase-12 (M12.5b slice D): the SCM ServiceMain + install/uninstall tooling.
+// Exposed from the lib (not buried in the bin) so `main.rs` calls into it and the
+// install/uninstall/ServiceMain logic is unit-testable on Windows.
+#[cfg(windows)]
+pub mod service;
+
+#[cfg(windows)]
+pub use client::HelperClient;
+#[cfg(windows)]
+pub use sddl::helper_pipe_sddl;
+#[cfg(windows)]
+pub use server::run_helper;

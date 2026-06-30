@@ -1,17 +1,21 @@
 # Proposal — primitives for a Windows-native Proxenos (phased)
 
-> **Status:** Proposal (pre-ADR sketch). **Not normative.** Seeds the
-> Windows port. Windows-primitive calls flagged **⚠** are the platform
-> author's to confirm/correct.
+> **Status:** Proposal (pre-ADR sketch). **Not normative — decision 1 is
+> superseded by [ADR 0013](../decisions/0013-windows-native-hcs-uvm-backend.md)
+> (Accepted, ratified 2026-06-29).** The Windows sandbox tier is the **native
+> HCS Linux-UVM backend — there is no WSL2 path**; the production milestone is
+> **Phase 12** (PRD: `docs/prds/v1.0/phase-12-windows-native-sandbox-prd.md`).
+> This sketch is retained as the seed; ADR 0013 + the Phase-12 PRD are
+> authoritative. Windows-primitive calls flagged **⚠** are Phase-2 items.
 > **Date:** 2026-06-03
-> **Graduates to:** an ADR + a Windows milestone, when greenlit. Post-v1.0.
+> **Graduated to:** ADR 0013 (Accepted) + the Phase-12 milestone track.
 > **Spike outcome (2026-06-26):** the Phase-1 crux — *does HCS boot an arbitrary
 > custom Linux UVM with `hv_sock` and round-trip a control frame over an HvSocket
 > service GUID* — was **validated GO** by the `hcs-uvm-spike` research spike (both
 > a Microsoft kernel and a kernel compiled from source booted under a
 > hand-authored HCS document; the frame round-tripped). The ⚠ items it resolved
-> are marked **✓ (spike)** inline; every residual ⚠ is Phase 2. Graduating via
-> **ADR [0013](../decisions/0013-windows-native-hcs-uvm-backend.md) (draft)**; the
+> are marked **✓ (spike)** inline; every residual ⚠ is Phase 2. Graduated via
+> **ADR [0013](../decisions/0013-windows-native-hcs-uvm-backend.md) (Accepted)**; the
 > bounded new code is in
 > [strong-isolation-windows-milestone-scaffold.md](strong-isolation-windows-milestone-scaffold.md);
 > Phase-2 deferrals in [`future/0032`](../future/0032-windows-native-phase2-deferrals.md).
@@ -53,7 +57,7 @@ written, with the spike-closed ⚠ marked.
 
 | Component | Reuse |
 | --- | --- |
-| Guest image (Debian-trixie rootfs) | same artifact; repackaged for Hyper-V boot (VHDX vs the AVF format), SHA-256-validated as ever |
+| Guest image (Debian-trixie rootfs) | same artifact; repackaged for Hyper-V boot (a fat gzip-cpio initramfs HCS loads into guest memory, not the AVF rootdisk format — see ADR 0013 §3; a VHDX rootdisk is the production-hardening follow-up, `docs/future/0037`), SHA-256-validated as ever |
 | `proxenos-agent-entrypoint` (PID 1) | unchanged |
 | In-guest hardening (seccomp allow-list, Landlock, cgroups) | unchanged — **this is why Phase 1 keeps seccomp** |
 | Control-frame protocol (`SandboxControlFrame`, handshake, nonce) | unchanged |
@@ -214,9 +218,10 @@ updated to point here.)
    avoids hand-writing a VMM). The residual "validate HCS boots our arbitrary
    custom Linux guest" is **closed ✓ (spike 2026-06-26)** — it did, with a
    from-source kernel and our own compute-system document; WHP was not needed.
-   Graduating via ADR 0013 (draft); the HvSocket service-GUID allocation scheme
-   (and whether to mirror the macOS 52000/52001/52002 data-plane split) is the
-   one residual normative choice, surfaced there for ratification.
+   Graduated via ADR 0013 (Accepted, 2026-06-29); the HvSocket service-GUID
+   allocation scheme defaults to mirroring the macOS 52000/52001/52002 data-plane
+   split — the one residual choice, confirmed before the egress/inference ports
+   are built (Phase 12 M12.4/M12.5).
 2. **Phase-2 trigger:** what concrete Windows-native workload, if any,
    justifies the native spectrum? (`future/0032`.)
 3. **Silo control channel** (Phase 2): named pipe into the silo namespace

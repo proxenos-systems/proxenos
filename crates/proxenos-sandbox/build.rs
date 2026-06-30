@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! Builds two embedded image artifacts the daemon ships in its
+//! Builds three embedded image artifacts the daemon ships in its
 //! binary via `include_bytes!`:
 //!
 //! 1. **Linux base-image rootfs** (`proxenos-base-image.tar.zst`) —
@@ -13,6 +13,13 @@
 //!    by the macOS AVF backend; built only when `CARGO_CFG_TARGET_OS
 //!    == "macos"`. See `assets/macos-guest/{Containerfile,build.sh}`
 //!    for the recipe.
+//! 3. **Windows HCS guest image** (`proxenos-windows-guest.tar.zst`)
+//!    containing `bzImage` + `initrd.img` — consumed by the Windows HCS
+//!    backend. **Never built at cargo time** (the Linux kernel +
+//!    initramfs are unbuildable on a Windows host); supplied via the
+//!    `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` hatch from the out-of-band
+//!    Odin build (`assets/windows-guest/build.sh`), else an empty
+//!    placeholder.
 //!
 //! For each artifact, on the *other* platform we write an empty
 //! placeholder file at `OUT_DIR/<name>` so the `include_bytes!` in
@@ -67,6 +74,7 @@ fn main() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     build_linux_base_image(&workspace_dir, &out_dir, &target_os);
     build_macos_guest_image(&workspace_dir, &out_dir, &target_os);
+    build_windows_guest_image(&workspace_dir, &out_dir, &target_os);
 }
 
 /// Build (or placeholder-skip) the `proxenos-base-image.tar.zst`
@@ -182,6 +190,45 @@ fn build_macos_guest_image(workspace_dir: &Path, out_dir: &Path, target_os: &str
     );
 
     invoke_build_script(&asset_dir, workspace_dir, out_dir, artifact, "macos-guest");
+}
+
+/// Stage (or placeholder-skip) the `proxenos-windows-guest.tar.zst`
+/// artifact the Windows HCS backend embeds (`bzImage` + `initrd.img`).
+///
+/// **Never built at cargo time**, unlike the Linux/macOS images: the
+/// guest is a Linux kernel + initramfs, unbuildable on a Windows host
+/// (no podman), so it is produced out-of-band on a Linux box
+/// (`assets/windows-guest/build.sh`, run on Odin) and supplied via the
+/// prebuilt env hatch. Behavior:
+///
+/// - `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` env-var set → copy the named
+///   file into `OUT_DIR` and skip.
+/// - otherwise (any platform) → write an empty placeholder. On Windows the
+///   daemon then comes up with the sandbox backend disabled (the macOS
+///   empty-image path); on other targets the const is `&[]` and the
+///   placeholder is never read.
+fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &str) {
+    let asset_dir = workspace_dir.join("assets").join("windows-guest");
+    println!(
+        "cargo:rerun-if-changed={}",
+        asset_dir.join("Containerfile").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        asset_dir.join("build.sh").display()
+    );
+
+    let artifact = "proxenos-windows-guest.tar.zst";
+
+    println!("cargo:rerun-if-env-changed=PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE");
+    if let Ok(prebuilt) = std::env::var("PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE") {
+        copy_prebuilt(&prebuilt, out_dir, artifact);
+        return;
+    }
+
+    // No cargo-time build path: the guest is a Linux artifact. Always
+    // placeholder absent the prebuilt hatch, on every platform.
+    write_placeholder(out_dir, artifact);
 }
 
 /// Copy a prebuilt artifact into `OUT_DIR`. Panics on missing source

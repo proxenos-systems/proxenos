@@ -104,8 +104,8 @@ then the spectrum stays a sketch and Phase 1 carries every supported harness.
 ## References
 
 - ADR 0013 — the Hyper-V Linux-UVM (HCS) backend decision; graduates this stub's
-  Phase-1 boundary and resolves the LCOW-guest open question (status:
-  Proposed/draft, pending owner ratification).
+  Phase-1 boundary and resolves the LCOW-guest open question (status: **Accepted**,
+  ratified 2026-06-29).
 - `docs/architecture/strong-isolation-windows.md` — the pre-ADR sketch; Phase 2
   here is its decisions 2–5 (trigger, silo channel, credential custody, identity)
   and its native-tier spectrum.

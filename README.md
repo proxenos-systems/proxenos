@@ -282,9 +282,10 @@ dependencies.
   compile-time query macros); `time` (never `chrono`).
 - **Sandboxing:** `libcontainer` from youki (pinned `=0.6.0`) on Linux; Apple
   Virtualization Framework via the vendored `arcbox-vz` crate on macOS.
-- **`unsafe` is disallowed** except in three crates that genuinely need it —
-  `proxenos-ipc`, `proxenos-sandbox`, and `proxenos-agent-entrypoint` — and every block
-  there carries a `// SAFETY:` comment naming the invariant it upholds.
+- **`unsafe` is disallowed** except in four crates that genuinely need it —
+  `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and `proxenos-hcs`
+  (the Windows-only HCS / HvSocket FFI binding, `cfg(target_os="windows")`) — and every
+  block there carries a `// SAFETY:` comment naming the invariant it upholds.
 
 Contributor conventions, the normative invariants, and the full design rationale live in
 [`CLAUDE.md`](CLAUDE.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and

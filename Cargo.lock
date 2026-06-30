@@ -3952,7 +3952,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-agent-entrypoint"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "landlock",
  "libc",
@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-app"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "prost",
  "proxenos-capabilities",
@@ -3994,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-audit"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -4013,7 +4013,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-backends"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "proxenos-audit",
@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-capabilities"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -4058,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-credentials"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "keyring",
@@ -4083,7 +4083,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-daemon"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4094,6 +4094,8 @@ dependencies = [
  "proxenos-capabilities",
  "proxenos-credentials",
  "proxenos-endpoint",
+ "proxenos-hcs",
+ "proxenos-hcs-helper",
  "proxenos-identity",
  "proxenos-ipc",
  "proxenos-kernel",
@@ -4123,7 +4125,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-doctor"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4136,7 +4138,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-endpoint"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4164,8 +4166,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-hcs"
+version = "0.12.0"
+dependencies = [
+ "proptest",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "uuid",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "proxenos-hcs-helper"
+version = "0.12.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "prost",
+ "proxenos-hcs",
+ "proxenos-ipc",
+ "proxenos-proto",
+ "proxenos-types",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "windows-service",
+]
+
+[[package]]
 name = "proxenos-identity"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -4184,13 +4220,14 @@ dependencies = [
 
 [[package]]
 name = "proxenos-ipc"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "bytes",
  "futures-util",
  "libc",
  "prost",
  "proxenos-proto",
+ "proxenos-types",
  "rustix 1.1.4",
  "tempfile",
  "thiserror 2.0.18",
@@ -4199,11 +4236,12 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vsock",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "proxenos-kernel"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -4233,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-pools"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -4252,7 +4290,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-proto"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "prost",
  "prost-build",
@@ -4260,7 +4298,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-prover"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "proptest",
  "proxenos-capabilities",
@@ -4270,7 +4308,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-recipes"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "prost",
@@ -4291,7 +4329,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-routing"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "async-trait",
  "proptest",
@@ -4311,7 +4349,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-sandbox"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "arcbox-vz",
  "async-trait",
@@ -4325,6 +4363,8 @@ dependencies = [
  "proxenos-audit",
  "proxenos-capabilities",
  "proxenos-credentials",
+ "proxenos-hcs",
+ "proxenos-hcs-helper",
  "proxenos-identity",
  "proxenos-ipc",
  "proxenos-proto",
@@ -4340,6 +4380,7 @@ dependencies = [
  "thiserror 2.0.18",
  "time",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "uuid",
@@ -4349,7 +4390,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-store"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "rustix 1.1.4",
  "sqlx",
@@ -4361,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-test-client"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4382,7 +4423,7 @@ dependencies = [
 
 [[package]]
 name = "proxenos-types"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -7299,6 +7340,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "widestring"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72069c3113ab32ab29e5584db3c6ec55d416895e60715417b5b883a357c3e471"
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7463,6 +7510,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-service"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "857224b3b211c6f3616921f081ee54721ee3ad2ace2fac6a6337e032f7b4dcf2"
+dependencies = [
+ "bitflags 2.11.1",
+ "widestring",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

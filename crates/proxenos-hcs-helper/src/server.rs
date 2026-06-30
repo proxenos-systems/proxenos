@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The helper server: bind the scoped pipe and serve VM-lifecycle requests.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
+
+use anyhow::Context;
+use proxenos_hcs::ComputeSystem;
+use proxenos_ipc::{Connection, Listener, PeerInfo};
+use proxenos_proto::hcs_helper::{
+    CreateUvm, HelperRequest, HelperResponse, ShutdownUvm, StartUvm, helper_request,
+};
+use proxenos_types::Guid;
+use tokio_util::sync::CancellationToken;
+
+/// The helper's per-VM handle table. The `ComputeSystem` handle is process-bound
+/// and last-handle-close terminates the UVM, so the helper holds it for the UVM's
+/// lifetime; `Arc` so a lifecycle op can clone the handle out and drop the lock
+/// before the (blocking, up-to-60s) HCS call.
+type VmMap = Arc<Mutex<HashMap<Guid, Arc<ComputeSystem>>>>;
+
+/// Run the helper server until `shutdown` is cancelled: bind the scoped pipe
+/// (`pipe_name`, ACL'd by [`crate::sddl::helper_pipe_sddl`] to `LocalSystem` +
+/// `allow_sid`) and serve one VM-lifecycle request per accepted connection.
+pub async fn run_helper(
+    pipe_name: OsString,
+    allow_sid: &str,
+    shutdown: CancellationToken,
+) -> anyhow::Result<()> {
+    let sddl = crate::sddl::helper_pipe_sddl(allow_sid);
+    let listener =
+        Listener::bind_pipe_scoped(pipe_name, &sddl).context("bind scoped helper pipe")?;
+    let vms: VmMap = Arc::new(Mutex::new(HashMap::new()));
+    tracing::info!(allow_sid, "helper listening for VM-lifecycle requests");
+
+    loop {
+        tokio::select! {
+            _ = shutdown.cancelled() => {
+                tracing::info!("helper shutdown requested; exiting accept loop");
+                break;
+            }
+            res = listener.accept() => match res {
+                Ok((peer, conn)) => {
+                    let vms = vms.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = handle_connection(conn, peer, vms).await {
+                            tracing::warn!(error = format!("{e:#}"), "helper connection error");
+                        }
+                    });
+                }
+                Err(e) => tracing::warn!(error = %e, "helper accept failed; continuing"),
+            },
+        }
+    }
+    Ok(())
+}
+
+/// Serve exactly one request on `conn` (the daemon opens a fresh connection per
+/// lifecycle op; the helper holds VM handles across connections).
+async fn handle_connection(mut conn: Connection, peer: PeerInfo, vms: VmMap) -> anyhow::Result<()> {
+    let req: HelperRequest = match conn.recv().await.context("recv helper request")? {
+        Some(r) => r,
+        None => return Ok(()), // peer closed without a request
+    };
+    let request_id = req.request_id;
+    let resp = process(req, &vms, peer).await;
+    conn.send(&resp).await.context("send helper response")?;
+    tracing::debug!(request_id, ok = resp.ok, "helper request served");
+    Ok(())
+}
+
+async fn process(req: HelperRequest, vms: &VmMap, peer: PeerInfo) -> HelperResponse {
+    let request_id = req.request_id;
+    let result = match req.body {
+        Some(helper_request::Body::Create(c)) => do_create(c, vms, peer).await,
+        Some(helper_request::Body::Start(s)) => do_start(s, vms).await,
+        Some(helper_request::Body::Shutdown(s)) => do_shutdown(s, vms).await,
+        None => Err(anyhow::anyhow!("empty helper request body")),
+    };
+    match result {
+        Ok(()) => HelperResponse {
+            request_id,
+            ok: true,
+            error: String::new(),
+        },
+        Err(e) => {
+            tracing::warn!(request_id, error = format!("{e:#}"), "helper op failed");
+            HelperResponse {
+                request_id,
+                ok: false,
+                error: format!("{e:#}"),
+            }
+        }
+    }
+}
+
+async fn do_create(c: CreateUvm, vms: &VmMap, peer: PeerInfo) -> anyhow::Result<()> {
+    let vm_id = Guid::from_str(&c.vm_id).context("parse create vm_id")?;
+    if vms.lock().expect("vm map poisoned").contains_key(&vm_id) {
+        anyhow::bail!("vm_id {vm_id} already created");
+    }
+    let document = c.document_json;
+    // HcsCreateComputeSystem is blocking and needs the elevated token the helper
+    // holds; spawn_blocking keeps the accept loop responsive.
+    let cs = tokio::task::spawn_blocking(move || ComputeSystem::create(vm_id, &document))
+        .await
+        .context("join create task")?
+        .context("HcsCreateComputeSystem")?;
+    vms.lock()
+        .expect("vm map poisoned")
+        .insert(vm_id, Arc::new(cs));
+    tracing::info!(
+        %vm_id,
+        sandbox_id = %c.sandbox_id,
+        client_pid = ?peer.pid,
+        "helper created UVM (holding handle)"
+    );
+    Ok(())
+}
+
+async fn do_start(s: StartUvm, vms: &VmMap) -> anyhow::Result<()> {
+    let vm_id = Guid::from_str(&s.vm_id).context("parse start vm_id")?;
+    let cs = vms
+        .lock()
+        .expect("vm map poisoned")
+        .get(&vm_id)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("start: unknown vm_id {vm_id}"))?;
+    tokio::task::spawn_blocking(move || cs.start())
+        .await
+        .context("join start task")?
+        .context("HcsStartComputeSystem")?;
+    tracing::info!(%vm_id, "helper started UVM");
+    Ok(())
+}
+
+async fn do_shutdown(s: ShutdownUvm, vms: &VmMap) -> anyhow::Result<()> {
+    let vm_id = Guid::from_str(&s.vm_id).context("parse shutdown vm_id")?;
+    let cs = vms.lock().expect("vm map poisoned").remove(&vm_id);
+    match cs {
+        // Idempotent: an unknown vm_id is already gone.
+        None => {
+            tracing::info!(%vm_id, "helper shutdown: unknown vm_id (already gone)");
+            Ok(())
+        }
+        Some(cs) => {
+            // Best-effort graceful shutdown; dropping the (now last) Arc inside the
+            // blocking task closes the handle, which terminates the UVM regardless.
+            let res = tokio::task::spawn_blocking(move || cs.shutdown())
+                .await
+                .context("join shutdown task")?;
+            if let Err(e) = res {
+                tracing::warn!(%vm_id, error = %e, "HcsShutDownComputeSystem failed; handle dropped to terminate");
+            }
+            tracing::info!(%vm_id, "helper shut down UVM");
+            Ok(())
+        }
+    }
+}
