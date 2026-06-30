@@ -80,6 +80,21 @@ links here rather than carrying the detail inline.
   per-user DPAPI custody (confirm a daemon-enrolled secret is not readable by another
   user / by SYSTEM), then drop the skip. Detail + steps:
   `docs/future/0036-windows-dpapi-credential-custody.md`.
+- **Windows guest: fat-initramfs → VHDX rootdisk + host-visible workspace shares
+  (v1.0/phase-12, production-hardening)**: the M12.6 fat flagship guest is a fat
+  gzip-cpio **initramfs** (Node 24 + Bun grown onto the disk-less
+  `LinuxKernelDirect` contract), chosen because an initramfs is a writable tmpfs
+  root (the recipe's harness writes need no separate mount or host-share device)
+  and reuses the proven M12.4 boot (no storage-device enumeration / no switch_root).
+  The accepted cost is **per-UVM RAM** — the whole userland is resident,
+  uncompressed, with no demand-paging or shared host page cache (a read-only VHDX
+  would be demand-paged + host-cached across UVMs). Before the native-Windows tier
+  is offered as a production posture, migrate to a **VHDX rootdisk** (a SCSI/
+  VirtualDisk storage device in `proxenos-hcs::document`, the kernel storage config,
+  the `rdinit=`→`root=… init=` switch_root pivot) + **host-visible workspace shares**
+  (a Plan9/virtio-fs host-share device for `Mount::Bind`). Trigger: production fleet
+  density / a read-only-root posture requirement. Detail + steps:
+  `docs/future/0037-windows-guest-vhdx-rootdisk-host-shares.md`.
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`

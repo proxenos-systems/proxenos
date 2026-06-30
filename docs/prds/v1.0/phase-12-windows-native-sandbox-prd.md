@@ -213,8 +213,14 @@ mount into the guest via virtiofs/Plan-9 over HvSocket (no Linux bind-mount).
 > `bd0892e`). Reconciling this paragraph's plan with the as-implemented M12.3
 > backend (the scaffold §4 / ADR 0013 §3 model wins): the M12.4 guest is a **kernel
 > + single-file initramfs, not a VHDX** — the control-only guest needs no rootfs
-> disk; the **VHDX rootdisk is the fat Claude-Code/Node guest's vehicle, deferred to
-> M12.6** (the flagship forces it). The **kernel is reused from the host's WSL2
+> disk; the **fat Claude-Code/Node flagship guest (M12.6) grows this same disk-less
+> initramfs** (Node 24 + Bun on the gzip-cpio HCS loads into guest memory), NOT a
+> VHDX — the flagship forces a *fat guest*, not a VHDX specifically (ADR 0013 §3
+> already describes growing the disk-less contract), and an initramfs is a writable
+> tmpfs root, so the recipe's harness writes need no separate writable mount. A
+> **VHDX rootdisk + host-visible workspace shares** are the additive
+> production-hardening follow-up (`docs/future/0037`; trigger: production fleet
+> density / a read-only-root posture requirement). The **kernel is reused from the host's WSL2
 > install** (hv_sock built-in, smoke-proven); a self-contained pinned kernel is a
 > follow-up. The `windows_guest_image.rs` **embed module + build.rs wiring are
 > M12.5**; M12.4 stages the artifact on the host + env-points the live test (SHA

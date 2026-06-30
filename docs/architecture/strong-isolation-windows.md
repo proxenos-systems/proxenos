@@ -57,7 +57,7 @@ written, with the spike-closed ⚠ marked.
 
 | Component | Reuse |
 | --- | --- |
-| Guest image (Debian-trixie rootfs) | same artifact; repackaged for Hyper-V boot (VHDX vs the AVF format), SHA-256-validated as ever |
+| Guest image (Debian-trixie rootfs) | same artifact; repackaged for Hyper-V boot (a fat gzip-cpio initramfs HCS loads into guest memory, not the AVF rootdisk format — see ADR 0013 §3; a VHDX rootdisk is the production-hardening follow-up, `docs/future/0037`), SHA-256-validated as ever |
 | `proxenos-agent-entrypoint` (PID 1) | unchanged |
 | In-guest hardening (seccomp allow-list, Landlock, cgroups) | unchanged — **this is why Phase 1 keeps seccomp** |
 | Control-frame protocol (`SandboxControlFrame`, handshake, nonce) | unchanged |

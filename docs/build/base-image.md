@@ -223,7 +223,9 @@ change):
 #     30,255,870 bytes. A gzip-cpio (newc) initramfs of a minimal Debian-
 #     trixie-slim rootfs + the static x86_64-musl entrypoint + the
 #     /sbin/proxenos-init trampoline (NO Node/Bun — the fat flagship guest is
-#     a later milestone, likely a VHDX rootdisk). M12.5a refresh: the entrypoint
+#     M12.6, which fattens this initramfs with Node 24 + Bun rather than moving to
+#     a VHDX rootdisk; a VHDX is the production-hardening follow-up,
+#     docs/future/0037). M12.5a refresh: the entrypoint
 #     now carries the --egress-selftest / --inference-selftest data-plane probe
 #     modes, so this supersedes the M12.4 initramfs
 #     (dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3, the
