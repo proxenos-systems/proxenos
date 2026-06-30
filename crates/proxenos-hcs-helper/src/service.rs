@@ -311,12 +311,48 @@ pub fn install_service(allow_sid: &str, account: &str, pipe: Option<&str>) -> an
         )
         .context("set the helper service description")?;
 
+    ensure_vmcompute_autostart();
+
     tracing::info!(
         service = SERVICE_NAME,
         account,
         "installed helper service (auto-start)"
     );
     Ok(())
+}
+
+/// Make the Host Compute Service (`vmcompute`) auto-start. It ships
+/// `StartType=Manual`, so after a reboot it is stopped until something
+/// demand-starts it — and proxd's guest-image unpack grants the `S-1-5-83-0`
+/// (`NT VIRTUAL MACHINE\Virtual Machines`) SID read access on the kernel/initrd, a
+/// SID that only *resolves* while vmcompute runs. A stopped HCS therefore aborts
+/// proxd boot (the `icacls` grant fails with `ERROR_NONE_MAPPED`) before any helper
+/// call. Setting `vmcompute` to auto-start makes the tier survive reboots without a
+/// manual `Start-Service`. Best-effort and elevated (`install_service` already
+/// holds SCM rights, and the doctor shells `sc` likewise): the helper install still
+/// succeeds if this can't be applied — the operator can run
+/// `sc config vmcompute start= auto`, and `proxenos-doctor virtualization` reports a
+/// stopped HCS.
+fn ensure_vmcompute_autostart() {
+    match std::process::Command::new("sc")
+        .args(["config", "vmcompute", "start=", "auto"])
+        .output()
+    {
+        Ok(out) if out.status.success() => {
+            tracing::info!("set vmcompute (Host Compute Service) to auto-start");
+        }
+        Ok(out) => {
+            tracing::warn!(
+                code = out.status.code(),
+                detail = %String::from_utf8_lossy(&out.stdout).trim_end(),
+                "could not set vmcompute to auto-start; run `sc config vmcompute start= auto` \
+                 manually so the HCS tier survives a reboot"
+            );
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "could not invoke sc.exe to set vmcompute auto-start");
+        }
+    }
 }
 
 /// Stop (best-effort) + delete the helper Windows service (requires elevation).
