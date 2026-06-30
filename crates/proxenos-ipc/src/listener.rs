@@ -328,16 +328,37 @@ impl Listener {
         loop {
             // Take the idle instance, wait for a client, then immediately stand
             // up the next instance so the following accept() has one ready.
+            //
+            // Resilience: an earlier accept that failed *after* taking the instance
+            // but *before* refilling the slot (a transient connect/create error)
+            // leaves the slot empty — stand a fresh instance up rather than panic,
+            // so a misbehaving local client cannot permanently wedge the listener.
             let server = {
                 let mut guard = state
                     .server
                     .lock()
                     .expect("named-pipe listener mutex poisoned");
-                guard
-                    .take()
-                    .expect("named-pipe server instance present between accepts")
+                match guard.take() {
+                    Some(server) => server,
+                    None => create_pipe_instance(&state.name, false, state.security.as_ref())?,
+                }
             };
-            server.connect().await?;
+
+            // Wait for a client. A transient connect failure (e.g. a client that
+            // opens then immediately closes — ERROR_NO_DATA / ERROR_PIPE_NOT_CONNECTED)
+            // must NOT propagate and wedge the listener: drop and retry; the take
+            // above self-heals the now-empty slot on the next iteration. Mirrors the
+            // resilient PID-read path below.
+            if let Err(e) = server.connect().await {
+                tracing::warn!(error = %e, "named-pipe connect failed; retrying");
+                self.rejected.fetch_add(1, Ordering::Relaxed);
+                drop(server);
+                continue;
+            }
+
+            // Connected; stand up the next instance so the following accept() has one
+            // ready. On the rare create failure the slot is left empty, but the take
+            // above self-heals on the next call rather than panicking.
             let next = create_pipe_instance(&state.name, false, state.security.as_ref())?;
             *state
                 .server
