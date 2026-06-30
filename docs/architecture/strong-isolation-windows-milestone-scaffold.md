@@ -344,6 +344,18 @@ account. Only the **narrow privileged helper** (above) crosses into the elevated
 HCS-create path. This is what makes HvSocket worker attribution, named-pipe
 client attribution, and the seat boundary behave as on the other backends.
 
+> **As-built (M12.5b closed 2026-06-30).** This §5 service model is implemented +
+> Mjolnir-verified: the `proxenos-hcs-helper` SCM `ServiceMain` (via
+> `windows-service`; **LocalSystem** the proven floor) + `install-service` + the
+> per-user-daemon `schtasks` logon task; the helper↔daemon scoped pipe
+> (`Listener::bind_pipe_scoped`); the backend delegating create/start/shutdown to
+> `HelperClient`; `control_service_principals` finalized to the daemon's own user
+> SID (retiring the `BA` seam); and `proxenos-doctor virtualization`. The
+> `proxenos-store` stubs were already implemented (M12.3 — 5b verified, didn't
+> rebuild). Detail + the recorded proof: the PRD M12.5b as-built; rules in
+> `invariants.md`. DPAPI custody is the named deferral
+> (`docs/future/0036-windows-dpapi-credential-custody.md`).
+
 ---
 
 ## Bounded scaffold list

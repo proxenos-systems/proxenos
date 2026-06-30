@@ -276,37 +276,61 @@ firmware virtualization, **not** Windows edition.
 > wall-clock-only). No new IPC tags; audit kinds stay 43; no proto/migration; no
 > version bump (`0.11.0`). Detail: commit `69405a9`.
 
-> **M12.5b (in progress) — the production privilege/service model.** The resolved
-> design (owner-greenlit): a **dedicated narrow `proxenos-hcs-helper` binary**
-> owns the full HCS lifecycle bracket per UVM (it holds the `Arc<ComputeSystem>`
-> handle — process-bound, and last-handle-close terminates the UVM — and exposes
-> only `CreateUvm`/`StartUvm`/`ShutdownUvm` over a scoped named pipe); the
-> **per-user daemon** (NOT SYSTEM, NOT elevated) mints the `vm_id`, builds the
+> **As-built (M12.5b closed 2026-06-30) — the production privilege/service model.**
+> proxd no longer runs as an elevated admin doing HCS: a **dedicated narrow
+> `proxenos-hcs-helper` binary** owns the full HCS lifecycle bracket per UVM (it
+> holds the `Arc<ComputeSystem>` handle — process-bound, last-handle-close
+> terminates the UVM — and exposes only `CreateUvm`/`StartUvm`/`ShutdownUvm`), and
+> the **per-user daemon** (NOT SYSTEM, NOT elevated) mints the `vm_id`, builds the
 > compute-system document, delegates those three calls to the helper, and **binds
-> the HvSocket data-planes itself** — which works because HvSocket bind/accept is
-> gated by the per-service **SDDL principal, not process elevation**. The
-> helper↔daemon pipe is a new trust boundary (the project's first named-pipe ACL —
-> CONNECT scoped to the daemon SID + `GetNamedPipeClientProcessId` attribution;
-> the helper acts only on VM-lifecycle requests). The helper protocol is a
-> **separate prost message family** over a raw `Connection` (the
-> `SandboxControlFrame` pattern) — **no new `ClientFrame`/`ServerFrame` `oneof`
-> tag**. The **SCM `ServiceMain`** is the **helper's** (the privileged service,
-> via the `windows-service` crate, at the resolved narrowest floor —
-> Hyper-V-Administrators `S-1-5-32-578` else LocalSystem, M12.5 empirical); the
-> per-user daemon launches via a **logon scheduled task** (`schtasks`, the
-> macOS-LaunchAgent / systemd-user analog). `control_service_principals` is
-> finalized to the **daemon user SID** + `[SY, S-1-5-83-0]`, retiring the
-> `PROXENOS_WINDOWS_ALLOW_ADMIN_BIND`/`BA` test seam. `proxenos-doctor` gains a
-> capability probe gating the tier on `vmcompute`/HCS presence + virtualization,
-> **not** Windows edition. **Corrections to the 5a deferred list:** the
-> single-instance lock (`StateLock` share-mode, M12.3), `config.toml` precedence
-> (phase-8 `config.rs`), and `default_state_dir` already exist cross-platform —
-> 5b *verifies* them, it does not build them. **Named deferred follow-up
-> (honest-descope):** user-scoped **DPAPI custody** (`keyring` `windows-native`)
-> — the credential half of the per-user thesis — is NOT in 5b; the Windows daemon
-> stays on `PROXENOS_SKIP_BACKEND_DOCTOR` until it lands (a hard gate for the
-> production posture). No new IPC tags; audit kinds stay 43; no proto/migration;
-> no version bump (`0.11.0`).
+> the HvSocket data-planes itself**. Slices:
+> - **A** (`7bb3878`) — the front-loaded empirical gate (E1): a throwaway spike on
+>   Mjolnir proved HvSocket bind is gated by the per-service **SDDL principal, not
+>   process elevation** (an elevated admin is DENIED when its SID is absent; the
+>   user SID grants it). `docs/decisions/0013-evidence/m12.5b-e1-spike.md`.
+> - **B** (`d09a339`) — the `proxenos-hcs-helper` crate (server/client/sddl + the
+>   helper protocol `proxenos.hcs_helper.v1`, a **separate prost family** over a raw
+>   `Connection` — NO new `ClientFrame`/`ServerFrame` `oneof` tag) + the scoped
+>   named-pipe ACL in `proxenos-ipc` (`bind_pipe_scoped`, the project's first
+>   named-pipe trust boundary; CONNECT scoped to the daemon SID +
+>   `GetNamedPipeClientProcessId` attribution; the helper acts only on VM-lifecycle).
+> - **C** (`0596c67`) — `NativeWindowsVmBackend`/supervisor delegate the four
+>   `ComputeSystem` call sites to `HelperClient`; `ActiveUvm` drops the handle.
+>   `control_service_principals` is finalized: the backend appends the daemon's OWN
+>   user SID (`proxenos_hcs::current_user_sid()`) to the per-service bind SDDL,
+>   covering elevated AND per-user (the E1 finding), **retiring the
+>   `PROXENOS_WINDOWS_ALLOW_ADMIN_BIND`/`BA` seam**; shipped principals stay scoped
+>   to `[SY, S-1-5-83-0]` + the daemon SID, never World.
+> - **D** (`03092aa`) — the helper's SCM `ServiceMain` (via the `windows-service`
+>   crate, which encapsulates the SCM `unsafe` — NO 5th allowed-`unsafe` crate) +
+>   `install-service`/`uninstall-service` (default account **LocalSystem**,
+>   `--account`-overridable) + the per-user-daemon **logon scheduled task**
+>   (`schtasks`, the LaunchAgent/systemd-user analog).
+> - **E** (`894af86`) — `proxenos-doctor virtualization`: gates the tier on
+>   `vmcompute`/HCS-component presence + firmware virtualization, **capability not
+>   edition**; no `unsafe` (shells `sc query`/`whoami`/`systeminfo`).
+> - **F** (`97623b6`) — the daemon e2e re-proven under the split.
+>
+> **Recorded on Mjolnir (Windows 11 build 26200):** the daemon e2e
+> (`windows_daemon_create_exec_destroy_with_dataplanes`) PASSES under the split —
+> proxd delegates to a separate helper process (`client_pid` = proxd), create →
+> handshake → egress self-test 403 + `network.connection_denied` → inference
+> self-test 200 → destroy via the helper; the helper installs + runs as a
+> **LocalSystem** SCM service and drives create→start→shutdown (so **LocalSystem
+> suffices for `HcsCreateComputeSystem`** — the E3 floor; the Hyper-V-Administrators
+> narrowing is a future `--account` refinement); the in-process registry test
+> passes under the split; `proxenos-doctor virtualization` reports OK on the
+> capable host. **Corrections to the 5a deferred list:** the single-instance lock
+> (`StateLock` share-mode, M12.3), `config.toml` precedence (phase-8 `config.rs`),
+> and `default_state_dir` already existed cross-platform — 5b verified them.
+> **Named deferred follow-up (honest-descope):** user-scoped **DPAPI custody**
+> (`keyring` `windows-native`) — the credential half of the per-user thesis — is
+> NOT in 5b; the Windows daemon stays on `PROXENOS_SKIP_BACKEND_DOCTOR` until it
+> lands (a hard gate for the production posture, recorded in
+> `docs/future/0036-windows-dpapi-credential-custody.md`). The phase-close
+> `invariants.md` / `CLAUDE.md` windows section lands at **M12.6** (the merge gate).
+> No new IPC tags; audit kinds stay 43; no proto/migration; no version bump
+> (`0.11.0`).
 
 **M12.6 — Recorded brokered flagship on Mjolnir (phase acceptance).** Claude Code in
 an HCS UVM → daemon → **LM Studio backend (existing adapter; run LM Studio on

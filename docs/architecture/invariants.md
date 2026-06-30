@@ -1339,7 +1339,39 @@ and the "Versioning conventions" section of `CLAUDE.md`.
   `// SAFETY:` comment naming the invariant it upholds; no other crate may
   introduce `unsafe`. The list is enumerated identically in `README.md`
   ("Building from source") and the `CLAUDE.md` "Code conventions" checklist —
-  changing it is an invariants amendment, never a quiet edit.
+  changing it is an invariants amendment, never a quiet edit. The
+  `proxenos-hcs-helper` crate (v1.0/phase-12 M12.5b) deliberately stays OUT of the
+  four: its only `unsafe`-shaped need (the SCM `ServiceMain`/control-handler) is
+  encapsulated by the `windows-service` crate, and its pipe-ACL `unsafe` lives in
+  `proxenos-ipc` — so the helper itself contains no `unsafe`.
+
+- **Windows-native privilege model (v1.0/phase-12 M12.5b — in progress; the full
+  windows-backend section consolidates at the M12.6 phase close).** The elevated
+  HCS lifecycle is confined to a **narrow privileged helper**
+  (`proxenos-hcs-helper`); the **broker daemon never runs as SYSTEM/elevated** for
+  HCS. Normative now:
+  - The helper does **only** VM-lifecycle (`CreateUvm`/`StartUvm`/`ShutdownUvm`)
+    and acts only on requests from the authenticated per-user broker over its
+    **scoped** named pipe (CONNECT restricted to the daemon's SID +
+    `LocalSystem`, via `Listener::bind_pipe_scoped`; the project's first
+    named-pipe trust boundary). The helper protocol is a **separate prost message
+    family** (`proxenos.hcs_helper.v1`) over a raw `Connection` — it adds **no**
+    `proxenos.ipc.v1` `ClientFrame`/`ServerFrame` `oneof` tag (the append-only
+    IPC-tag rule holds).
+  - The per-user daemon binds the HvSocket control/data-plane listeners itself;
+    bind is gated by the per-service **SDDL principal, not process elevation**
+    (the M12.5b slice-A E1 spike). `control_service_principals` (+ the egress /
+    inference per-service entries) are **scoped, never World**, and include the
+    daemon's own runtime user SID (`proxenos_hcs::current_user_sid()`) — which is
+    enabled in the token elevated OR per-user, so it covers both and **retires the
+    `PROXENOS_WINDOWS_ALLOW_ADMIN_BIND`/`BA` seam**.
+  - The helper's SCM service runs at the narrowest floor that performs
+    `HcsCreateComputeSystem` — **LocalSystem** is the proven, shipped default
+    (M12.5b on Mjolnir); Hyper-V-Administrators (`S-1-5-32-578`) is a future
+    `--account` narrowing. The control-channel nonce + per-VM `Guid` attribution
+    remain the inner authenticators behind the scoped descriptors. The credential
+    half (user-scoped DPAPI custody) is a named deferral
+    (`docs/future/0036-windows-dpapi-credential-custody.md`).
 
 - **macOS AVF guest image is a multi-stage Debian-trixie Containerfile.**
   `assets/macos-guest/{Containerfile,build.sh}` matches the Linux base-image's pin
