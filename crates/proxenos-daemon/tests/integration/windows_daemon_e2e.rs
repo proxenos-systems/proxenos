@@ -41,6 +41,7 @@ use proxenos_capabilities::{
     AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
 };
 use proxenos_ipc::{Connection, default_pipe_name};
+use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_proto::recipes as recipes_proto;
 use proxenos_proto::sandbox as sbx;
@@ -129,6 +130,11 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
         // (M12.5b retired PROXENOS_WINDOWS_ALLOW_ADMIN_BIND: the backend appends the
         // daemon's own user SID to the bind SDDL, covering both postures.)
         .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
+        // A short reconcile interval (the default is 30s): the startup probe fires
+        // before the brokered-flagship test registers its backend, so the pool is
+        // only discovered on a later periodic tick. 2s keeps the wait_for_pool wait
+        // tight. Harmless to the no-backend lifecycle tests (reconcile is a no-op).
+        .env("PROXENOS_POOL_PROBE_INTERVAL", "2")
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
         .spawn()
@@ -179,6 +185,66 @@ async fn windows_daemon_recipe_launch_claude_code() -> Result<()> {
     }
     let procs = spawn_helper_and_proxd().await?;
     let outcome = run_recipe_launch().await;
+    procs.kill().await;
+    outcome
+}
+
+/// M12.6b — the recorded brokered LM Studio flagship (the `windows-native` MERGE
+/// GATE / PRD acceptance #5). Claude Code in an HCS UVM brokers a real `claude -p`
+/// inference through the per-UVM inference data-plane (HvSocket 52002) -> the
+/// daemon endpoint -> a host **LM Studio** backend (the EXISTING `LmStudioAdapter`,
+/// keyless local), and the daemon records a `route.decided` attributed to that
+/// sandbox. This is the first REAL brokered inference round-trip over HvSocket
+/// 52002 (M12.5a proved only the `/v1/models` selftest GET; M12.6a only npm +
+/// `claude --version`).
+///
+/// The Windows twin of `common::drive_live_claude_code_broker_lmstudio` (the
+/// UDS-only macOS/Linux flagship): register LM Studio over IPC tag 70 ->
+/// daemon-probe discovers the unclassified pool (NO class override — the
+/// zero-operator-action proof) -> launch the seeded `claude-code` recipe UNEDITED
+/// (`proxenos://broker` + `model_override: proxenos/default` -> the seeded
+/// `AliasTarget::Any` alias) -> `claude -p` -> assert the `route.decided`.
+///
+/// Layers the LM Studio gates on top of the HCS + internet opt-ins. `claude -p`
+/// (NOT the interactive variant) is scriptable, recordable, and keyless — the
+/// interactive variant needs a real `sk-ant-api` handle for its hardcoded
+/// preflight (see `project_claude_interactive_anthropic_preflight`), which a
+/// brokered recipe deliberately refuses.
+#[tokio::test]
+async fn windows_daemon_brokered_flagship_lmstudio() -> Result<()> {
+    if !opt_in() {
+        eprintln!(
+            "skipping windows brokered flagship: set PROXENOS_RUN_WINDOWS_DAEMON_E2E=1 on an \
+             elevated HCS host (proxd built with the FAT PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE)"
+        );
+        return Ok(());
+    }
+    if !internet_opt_in() {
+        eprintln!(
+            "skipping windows brokered flagship: set PROXENOS_LIVE_INTERNET_TESTS=1 (the seeded \
+             claude-code recipe's `npm install -g` rides the CONNECT egress)"
+        );
+        return Ok(());
+    }
+    if std::env::var_os("PROXENOS_LIVE_LMSTUDIO_TESTS").is_none() {
+        eprintln!(
+            "skipping windows brokered flagship: set PROXENOS_LIVE_LMSTUDIO_TESTS=1 with LM Studio \
+             serving a capable model on this host"
+        );
+        return Ok(());
+    }
+    let Ok(model) = std::env::var("PROXENOS_LIVE_LMSTUDIO_MODEL") else {
+        eprintln!(
+            "skipping windows brokered flagship: set PROXENOS_LIVE_LMSTUDIO_MODEL to the model id \
+             LM Studio serves (the pool's model_variant_id)"
+        );
+        return Ok(());
+    };
+    let base_url = std::env::var("PROXENOS_LIVE_LMSTUDIO_BASE_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:1234/v1".to_string());
+
+    let procs = spawn_helper_and_proxd().await?;
+    let outcome = run_brokered_flagship(&model, &base_url).await;
     procs.kill().await;
     outcome
 }
@@ -421,6 +487,197 @@ async fn run_recipe_launch() -> Result<()> {
 }
 
 // =============================================================================
+// M12.6b — the brokered LM Studio flagship (the merge gate)
+// =============================================================================
+
+async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
+    let mut conn = connect_with_retry(Duration::from_secs(30)).await?;
+
+    // ---- Open session: the uid-0 pipe peer is the seeded owner --------------
+    let open = send_open_session(&mut conn).await?;
+    assert_eq!(
+        open.bindings[0].role_id, "owner",
+        "pipe peer must seed as owner"
+    );
+
+    // ---- Resolve RecipeManage + PoolManage ----------------------------------
+    let caps = send_list_capabilities(&mut conn, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+
+    // ---- Register LM Studio (keyless, local) -> the daemon's own probe loop
+    // creates the pool. NO class override: the pool stays unclassified, so the
+    // seeded `proxenos/default` -> `AliasTarget::Any` alias routes to it with zero
+    // operator action (the load-bearing zero-classification proof).
+    let backend_id = send_register_backend(
+        &mut conn,
+        &pool_cap,
+        proxenos_pools::BackendKind::LmStudio,
+        base_url,
+    )
+    .await?;
+    eprintln!("windows_daemon_e2e: registered LM Studio backend {backend_id} at {base_url}");
+    let pool_id = wait_for_pool(&mut conn, &pool_cap, model, Duration::from_secs(30)).await?;
+    eprintln!("windows_daemon_e2e: LM Studio pool {pool_id} discovered for model {model}");
+
+    // ---- Launch the seeded `claude-code` recipe UNEDITED --------------------
+    let recipe_id = send_list_recipes_find(&mut conn, &recipe_cap, "claude-code").await?;
+    eprintln!("windows_daemon_e2e: launching seeded recipe claude-code ({recipe_id})");
+    let workspace = TempDir::new().context("workspace tempdir")?;
+    let harness = TempDir::new().context("harness tempdir")?;
+    let launched = send_launch_recipe(
+        &mut conn,
+        &recipe_cap,
+        &recipe_id,
+        workspace.path(),
+        harness.path(),
+    )
+    .await?;
+    assert!(
+        !launched.sandbox_id.is_empty(),
+        "launch returned no sandbox id"
+    );
+    assert_eq!(
+        launched.entrypoint,
+        vec!["claude".to_string()],
+        "entrypoint: {:?}",
+        launched.entrypoint
+    );
+    assert!(
+        !launched.exec_capability_id.is_empty() && !launched.lifecycle_capability_id.is_empty(),
+        "launch did not pre-issue the exec + lifecycle capabilities"
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+    eprintln!(
+        "windows_daemon_e2e: launched sandbox {sandbox_id} (kind {})",
+        launched.kind
+    );
+
+    // ---- The setup `npm install -g @anthropic-ai/claude-code` over CONNECT ---
+    assert!(
+        !launched.setup_report_payload.is_empty(),
+        "setup_report_payload empty though claude-code declares a setup_command"
+    );
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    assert!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "npm install -g @anthropic-ai/claude-code failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("windows_daemon_e2e: npm install completed over the CONNECT egress");
+
+    // ---- The broker sentinel was rewritten to the in-guest pump (52002) ------
+    // Anthropic flavor -> host root, no `/v1`; keyless -> the sentinel api key.
+    // The address is transport-agnostic (recipe-launch rewrite, inference.rs:49).
+    let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+         && test \"$ANTHROPIC_API_KEY\" = \"proxenos-keyless-local\"";
+    match sandbox_exec_sh(
+        &mut conn,
+        &sandbox_id,
+        env_script,
+        15_000,
+        &launched.exec_capability_id,
+    )
+    .await?
+    {
+        ExecOutcome::Report(r) => assert_eq!(
+            r.exit_code,
+            0,
+            "broker env not translated in-guest (exit {}): stdout={} stderr={}",
+            r.exit_code,
+            String::from_utf8_lossy(&r.stdout),
+            String::from_utf8_lossy(&r.stderr)
+        ),
+        ExecOutcome::Err(e) => bail!("env-translation exec error: {e:?}"),
+    }
+    eprintln!(
+        "windows_daemon_e2e: broker env translated in-guest -> ANTHROPIC_BASE_URL=http://127.0.0.1:52002"
+    );
+
+    // ---- The flagship `claude -p` round-trip (brokered over HvSocket 52002) --
+    // claude writes its answer to stdout (asserted non-empty + exit 0, matching the
+    // UDS driver) and its `--debug` stream to stderr (captured into the transcript).
+    // NOTE: the LM Studio model must be loaded with enough context for Claude Code's
+    // ~20k-token system prompt + tools — LM Studio's default 8k context 500s every
+    // request ("n_keep >= n_ctx"), which claude retries then fails. 300s wall.
+    let claude_script = "claude --debug -p 'Reply with exactly the single word: proxenos' \
+         --output-format text >/harness/claude-stdout.txt 2>/harness/claude-stderr.txt; rc=$?; \
+         cat /harness/claude-stdout.txt; \
+         { echo \"claude_exit=$rc\"; echo '--- stderr tail ---'; tail -30 /harness/claude-stderr.txt; \
+           echo '--- debug tail ---'; \
+           tail -40 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" 2>/dev/null; } >&2; \
+         exit $rc";
+    let claude = match sandbox_exec_sh(
+        &mut conn,
+        &sandbox_id,
+        claude_script,
+        300_000,
+        &launched.exec_capability_id,
+    )
+    .await?
+    {
+        ExecOutcome::Report(r) => r,
+        ExecOutcome::Err(e) => bail!("claude -p exec error: {e:?}"),
+    };
+    let reply = String::from_utf8_lossy(&claude.stdout).trim().to_string();
+    eprintln!(
+        "windows_daemon_e2e: claude -p --debug stream ------------------------------\n{}\n\
+         ------------------------------------------------------------------------------",
+        String::from_utf8_lossy(&claude.stderr).trim_end()
+    );
+    assert!(
+        claude.has_exit_code && claude.exit_code == 0,
+        "claude -p failed (exit {}); reply={reply:?}",
+        claude.exit_code
+    );
+    assert!(!reply.is_empty(), "claude -p produced no answer");
+    eprintln!("windows_daemon_e2e: claude -p replied: {reply}");
+
+    // ---- route.decided: the brokered request was attributed to THIS sandbox
+    // and landed on the LM Studio pool via the seeded `Any` alias. The structural
+    // attribution is the payload's `requestor_context` (not the actor_sandbox
+    // column). Queried over IPC AFTER the exec returns — emit_route_decided fires
+    // before the response streams and the append is awaited, so it is durable.
+    let decided_resp = send_query_audit(&mut conn, "route.decided").await?;
+    let decided: Vec<audit_proto::RouteDecidedPayload> = decided_resp
+        .entries
+        .iter()
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .collect();
+    assert!(
+        !decided.is_empty(),
+        "no route.decided with requestor_context sandbox:{sandbox_id} — the inference did not \
+         go through the brokered channel"
+    );
+    let hit = decided
+        .iter()
+        .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided selected the LM Studio pool {pool_id}; \
+                 got: {decided:?}"
+            )
+        })?;
+    assert!(
+        hit.target == "proxenos/default" && hit.resolution == "alias",
+        "the request should have routed via the seeded Any alias: {hit:?}"
+    );
+    eprintln!(
+        "windows_daemon_e2e: route.decided sandbox:{sandbox_id} -> alias proxenos/default -> \
+         LM Studio pool {pool_id} OK"
+    );
+
+    // ---- Destroy via the pre-issued lifecycle capability + close ------------
+    send_sandbox_destroy(&mut conn, &sandbox_id, &launched.lifecycle_capability_id).await?;
+    let _ = send_close_session(&mut conn).await;
+    Ok(())
+}
+
+// =============================================================================
 // Readiness + exec
 // =============================================================================
 
@@ -458,11 +715,39 @@ async fn sandbox_exec(
     argv: &[&str],
     exec_cap: &str,
 ) -> Result<ExecOutcome> {
+    exec_command(conn, sandbox_id, build_exec_command_payload(argv), exec_cap).await
+}
+
+/// `/bin/sh -c <script>` with a caller-chosen wall-time — the brokered flagship's
+/// `claude -p` needs 300s and the env check 15s (the fixed-argv `sandbox_exec` is
+/// hard-coded to 30s).
+async fn sandbox_exec_sh(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    script: &str,
+    wall_ms: u64,
+    exec_cap: &str,
+) -> Result<ExecOutcome> {
+    exec_command(
+        conn,
+        sandbox_id,
+        build_exec_sh_payload(script, wall_ms),
+        exec_cap,
+    )
+    .await
+}
+
+async fn exec_command(
+    conn: &mut Connection,
+    sandbox_id: &str,
+    command_payload: Vec<u8>,
+    exec_cap: &str,
+) -> Result<ExecOutcome> {
     let body = round_trip(
         conn,
         proto::client_frame::Body::SandboxExec(proto::SandboxExecRequest {
             sandbox_id: sandbox_id.into(),
-            command_payload: build_exec_command_payload(argv),
+            command_payload,
             exec_capability_id: exec_cap.into(),
         }),
     )
@@ -530,6 +815,20 @@ fn build_exec_command_payload(argv: &[&str]) -> Vec<u8> {
         capture_stdout: true,
         capture_stderr: true,
         wall_time_ms: 30_000,
+    }
+    .encode_to_vec()
+}
+
+fn build_exec_sh_payload(script: &str, wall_ms: u64) -> Vec<u8> {
+    sbx::ExecCommandProto {
+        argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        env: vec![],
+        cwd: String::new(),
+        stdin: vec![],
+        has_stdin: false,
+        capture_stdout: true,
+        capture_stderr: true,
+        wall_time_ms: wall_ms,
     }
     .encode_to_vec()
 }
@@ -806,4 +1105,94 @@ async fn send_close_session(conn: &mut Connection) -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+/// Register a backend over IPC tag 70 (`PoolManage`-gated), returning its
+/// backend id. The field shape mirrors `common::register_local_backend` (the
+/// UDS flagship): keyless local (`credential: None`), `DemandPaged`, `External`.
+/// The daemon stamps its own node identity; `node` here is ignored.
+async fn send_register_backend(
+    conn: &mut Connection,
+    pool_cap: &str,
+    kind: proxenos_pools::BackendKind,
+    endpoint_url: &str,
+) -> Result<String> {
+    use proxenos_pools::{
+        BackendConfig, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId, PagingPolicy,
+        SovereigntyClass, TrustClassIsolation,
+    };
+    let cfg = BackendConfig {
+        node: NodeId::local(),
+        kind,
+        paging_policy: PagingPolicy::DemandPaged,
+        endpoint_url: endpoint_url.to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential: None,
+        model_filter: vec![],
+    };
+    let body = round_trip(
+        conn,
+        proto::client_frame::Body::RegisterBackend(proto::RegisterBackendRequest {
+            capability_id: pool_cap.into(),
+            config: Some(proxenos_pools::codec::backend_config_to_proto(&cfg)),
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::RegisterBackend(r) => Ok(r.backend_id),
+        proto::server_frame::Body::Error(e) => {
+            Err(anyhow!("register backend failed: {} {}", e.code, e.message))
+        }
+        other => Err(anyhow!("unexpected: {other:?}")),
+    }
+}
+
+/// Poll `list_pools` (tag 74) until a pool for exactly `model` exists, returning
+/// its id. The daemon's own probe loop populates the registry (pools are created
+/// only by the probe write surface), bounded by the spawn-time probe interval.
+async fn wait_for_pool(
+    conn: &mut Connection,
+    pool_cap: &str,
+    model: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let body = round_trip(
+            conn,
+            proto::client_frame::Body::ListPools(proto::ListPoolsRequest {
+                capability_id: pool_cap.into(),
+                include_disabled: true,
+            }),
+        )
+        .await?;
+        let pools = match body {
+            proto::server_frame::Body::ListPools(r) => r,
+            proto::server_frame::Body::Error(e) => {
+                bail!("list pools failed: {} {}", e.code, e.message)
+            }
+            other => bail!("unexpected: {other:?}"),
+        };
+        if let Some(p) = pools.pools.iter().find(|p| p.model_variant_id == model) {
+            return Ok(p.id.clone());
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "no pool for model {model:?} appeared within {timeout:?}; the daemon's probe loop \
+                 should have discovered it from LM Studio (pools present: {:?})",
+                pools
+                    .pools
+                    .iter()
+                    .map(|p| p.model_variant_id.clone())
+                    .collect::<Vec<_>>()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
 }
