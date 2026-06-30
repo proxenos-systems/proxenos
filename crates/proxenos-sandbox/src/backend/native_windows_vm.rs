@@ -530,6 +530,7 @@ impl NativeWindowsVmBackend {
             bind_principals.push(sid.as_str());
         }
         let control_svc = proxenos_hcs::service_guid_for_port(Self::CONTROL_PORT);
+        let com0_pipe = format!(r"\\.\pipe\proxenos-com0-{vm_id}");
         let mut doc_builder = ComputeSystemDocument::new("proxenos")
             .kernel(
                 self.guest_kernel.to_string_lossy().into_owned(),
@@ -537,7 +538,7 @@ impl NativeWindowsVmBackend {
                 cmdline,
             )
             .resources(memory_mib, cpu_count as u32)
-            .com0_named_pipe(format!(r"\\.\pipe\proxenos-com0-{vm_id}"))
+            .com0_named_pipe(com0_pipe.clone())
             .service(&control_svc, true, &bind_principals);
         if egress_wired {
             doc_builder = doc_builder.service(
@@ -674,6 +675,14 @@ impl NativeWindowsVmBackend {
                 .await;
             return Err(SandboxError::Backend(format!("helper start: {e}")));
         }
+
+        // 5b. Best-effort COM0 serial-console capture (boot diagnosability — the
+        //     spike's loose end). The vmwp pipe server for the COM0 named pipe
+        //     appears shortly after start; a detached reader connects as a client
+        //     and logs the guest's boot console under `proxenos::guest_console`.
+        //     Fully failure-isolated: it never touches the sandbox lifecycle and
+        //     ends on its own when the pipe closes at UVM shutdown.
+        spawn_com0_console_reader(com0_pipe, sandbox_id);
 
         // 6. Persist the row (`kind = native_windows_vm`, `backend_handle =
         //    uvm_<guid>` — the AVF `vm_<cid>` analog).
@@ -1490,6 +1499,77 @@ async fn run_hvsocket_inference_loop(
             );
         }
     }
+}
+
+/// Best-effort COM0 serial-console reader (boot diagnosability — the spike's
+/// loose end). On HCS the VM worker (vmwp) exposes the COM0 named pipe as a
+/// SERVER once the UVM starts; this connects as a CLIENT and logs the guest's
+/// boot console line-by-line under the `proxenos::guest_console` target.
+///
+/// A detached `std::thread` (a blocking pipe read with no cancellation point),
+/// fully failure-isolated: it never touches the sandbox lifecycle, and it ends
+/// on its own when the pipe closes at UVM shutdown (the server's exit makes the
+/// client read return EOF / a broken-pipe error). No `unsafe` — a std `File`
+/// over the pipe path is the safe client side; no new dependency.
+fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
+    std::thread::spawn(move || {
+        use std::io::Read;
+        // The vmwp server appears shortly after start — retry the client open
+        // for a few seconds (ERROR_FILE_NOT_FOUND / ERROR_PIPE_BUSY while it is
+        // coming up), then give up quietly.
+        let mut file = None;
+        for _ in 0..50 {
+            match std::fs::OpenOptions::new().read(true).open(&pipe_name) {
+                Ok(f) => {
+                    file = Some(f);
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            }
+        }
+        let Some(mut file) = file else {
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "com0: pipe server never appeared; no boot-console capture"
+            );
+            return;
+        };
+        tracing::info!(sandbox_id = %sandbox_id, "com0: serial console attached");
+        let mut buf = [0u8; 4096];
+        let mut line: Vec<u8> = Vec::new();
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => break, // pipe closed (UVM gone)
+                Ok(n) => {
+                    for &b in &buf[..n] {
+                        match b {
+                            b'\n' => {
+                                tracing::info!(
+                                    target: "proxenos::guest_console",
+                                    sandbox_id = %sandbox_id,
+                                    "{}",
+                                    String::from_utf8_lossy(&line)
+                                );
+                                line.clear();
+                            }
+                            b'\r' => {}
+                            _ => line.push(b),
+                        }
+                    }
+                }
+                Err(_) => break, // broken pipe on UVM shutdown
+            }
+        }
+        if !line.is_empty() {
+            tracing::info!(
+                target: "proxenos::guest_console",
+                sandbox_id = %sandbox_id,
+                "{}",
+                String::from_utf8_lossy(&line)
+            );
+        }
+        tracing::debug!(sandbox_id = %sandbox_id, "com0: serial console detached");
+    });
 }
 
 /// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
