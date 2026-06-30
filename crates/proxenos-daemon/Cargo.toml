@@ -88,3 +88,9 @@ time.workspace = true
 uuid.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
+
+# Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper
+# child alongside proxd (the split's separate privileged process) and resolves
+# its own user SID for the helper's pipe ACL. Windows-only.
+[target.'cfg(windows)'.dev-dependencies]
+proxenos-hcs.workspace = true

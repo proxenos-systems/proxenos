@@ -4094,6 +4094,7 @@ dependencies = [
  "proxenos-capabilities",
  "proxenos-credentials",
  "proxenos-endpoint",
+ "proxenos-hcs",
  "proxenos-hcs-helper",
  "proxenos-identity",
  "proxenos-ipc",

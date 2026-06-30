@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Dustin Douglas
 
-//! v1.0/phase-12 M12.5a — the daemon-mediated Windows proof.
+//! v1.0/phase-12 M12.5a/M12.5b — the daemon-mediated Windows proof.
 //!
 //! A real `proxd` child, driven over the Windows named pipe (`\\.\pipe\proxenos`),
 //! creates a per-UVM HCS sandbox through the frozen `SandboxRegistry` + dispatch
 //! (NOT the M12.4 direct-`NativeWindowsVmBackend::new` construction test), execs
-//! inside it, exercises BOTH per-UVM data-planes, and tears down:
+//! inside it, exercises BOTH per-UVM data-planes, and tears down.
+//!
+//! **M12.5b (the privilege split):** proxd no longer performs HCS itself — it
+//! delegates create/start/shutdown to a separate privileged **helper** process
+//! (launched here as a console child; the SCM-service packaging is verified
+//! separately) over the scoped helper pipe. The per-user daemon never holds the
+//! elevated token. The lifecycle proof below is therefore now end-to-end under the
+//! split:
 //!
 //! 1. Lifecycle: `OpenSession` (the uid-0 pipe peer ⇒ seeded owner) ->
 //!    `SandboxCreate` (a `DnsAllowList(example.com)` spec carrying
@@ -63,20 +70,47 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
         return Ok(());
     }
 
+    // M12.5b: proxd no longer does HCS itself — it delegates create/start/shutdown
+    // to the privileged helper over the scoped pipe. Launch a console helper child
+    // (the split's "separate privileged process"; the SCM-service packaging is
+    // verified separately) serving the default helper pipe, ACL'd to the test
+    // user's SID so proxd (same user) can connect. The helper binary is proxd's
+    // sibling in target/<profile>/; `cargo build -p proxenos-hcs-helper` must have
+    // run first (the Mjolnir runbook builds the whole chain).
+    let daemon_bin = env!("CARGO_BIN_EXE_proxd");
+    let helper_bin = std::path::Path::new(daemon_bin)
+        .parent()
+        .expect("proxd bin has a parent dir")
+        .join("proxenos-hcs-helper.exe");
+    let helper_sid =
+        proxenos_hcs::current_user_sid().context("resolve current user SID for the helper ACL")?;
+    let mut helper = Command::new(&helper_bin)
+        .arg("console")
+        .arg("--allow-sid")
+        .arg(&helper_sid)
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .with_context(|| {
+            format!(
+                "spawn helper {} (build proxenos-hcs-helper first)",
+                helper_bin.display()
+            )
+        })?;
+    // Let the helper bind its pipe before proxd first delegates (at create()).
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
     // A FRESH state-dir so the uid-0 named-pipe peer is seeded as the owner
     // (a dir already holding a user with a different uid_or_sid refuses it — R4).
     let state_dir = TempDir::new().context("create tempdir")?;
-    let daemon_bin = env!("CARGO_BIN_EXE_proxd");
     let mut child = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
         .arg("--log-level")
         .arg("info")
-        // proxd runs elevated-admin in 5a; it must add Builtin Admins to bind the
-        // scoped control/egress/inference HvSocket listeners (R8; the M12.5b
-        // service account drops this).
-        .env("PROXENOS_WINDOWS_ALLOW_ADMIN_BIND", "1")
         // Isolate "the daemon boots" from "wincred works" on first bring-up (R3).
+        // (M12.5b retired PROXENOS_WINDOWS_ALLOW_ADMIN_BIND: the backend appends the
+        // daemon's own user SID to the bind SDDL, covering both postures.)
         .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit())
@@ -84,8 +118,9 @@ async fn windows_daemon_create_exec_destroy_with_dataplanes() -> Result<()> {
         .context("spawn proxd")?;
 
     let outcome = run(&mut child).await;
-    // Force-terminate the daemon regardless of outcome (no SIGTERM on Windows).
+    // Force-terminate both children regardless of outcome (no SIGTERM on Windows).
     let _ = child.kill().await;
+    let _ = helper.kill().await;
     outcome
 }
 
