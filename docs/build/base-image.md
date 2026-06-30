@@ -217,22 +217,24 @@ change):
 #     digests match assets/macos-guest/Containerfile (bumped in lockstep);
 #     the macOS AVF guest baseline is recorded above.
 #
-#   * Windows HCS guest (initrd.img) — CAPTURED 2026-06-29 on x86_64 Odin
+#   * Windows HCS guest (initrd.img) — CAPTURED 2026-06-30 on x86_64 Odin
 #     (the Linux build devbox), via assets/windows-guest/build.sh:
-#       7e0f45ac1b927543c63debbd2f777fcb2044c8dcf7bde3c7a9ca6d95a6ce3af3
-#     30,255,870 bytes. A gzip-cpio (newc) initramfs of a minimal Debian-
-#     trixie-slim rootfs + the static x86_64-musl entrypoint + the
-#     /sbin/proxenos-init trampoline (NO Node/Bun — the fat flagship guest is
-#     M12.6, which fattens this initramfs with Node 24 + Bun rather than moving to
-#     a VHDX rootdisk; a VHDX is the production-hardening follow-up,
-#     docs/future/0037). M12.5a refresh: the entrypoint
-#     now carries the --egress-selftest / --inference-selftest data-plane probe
-#     modes, so this supersedes the M12.4 initramfs
-#     (dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3, the
-#     pre-selftest build).
+#       256f0b65fb5b4b5e5aa9e1799d5cb350e93d114d1dcb02b087b7a7131c04f4ca
+#     147,702,108 bytes. The M12.6 FAT flagship initramfs: a gzip-cpio (newc)
+#     image of the Debian-trixie-slim rootfs + Node 24 + Bun +
+#     curl/git/ca-certificates + the static x86_64-musl entrypoint + the
+#     /sbin/proxenos-init trampoline. An initramfs is a writable tmpfs root, so the
+#     seeded recipe's harness writes (npm install -g, npm cache, TMPDIR, ~/.claude)
+#     need no separate writable mount; a VHDX rootdisk is the production-hardening
+#     follow-up (docs/future/0037). Supersedes the M12.5a control-only initrd
+#     (7e0f45ac1b927543c63debbd2f777fcb2044c8dcf7bde3c7a9ca6d95a6ce3af3,
+#     30,255,870 bytes, NO Node/Bun; and the pre-selftest M12.4
+#     dcc659cbfcb90c23242168bd0d5974d57608102abc9eb01e546d913ef7cac7e3).
 #
-#   * Windows HCS guest kernel (bzImage) — CAPTURED 2026-06-29 on x86_64 Odin
-#     via assets/windows-guest/build-kernel.sh:
+#   * Windows HCS guest kernel (bzImage) — REBUILT 2026-06-30 on x86_64 Odin for
+#     the fat guest, BYTE-IDENTICAL to the M12.5a build (build-kernel.sh is
+#     deterministic and the fat-initramfs needs NO kernel change), via
+#     assets/windows-guest/build-kernel.sh:
 #       e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
 #     13,067,264 bytes. linux-6.6.87, x86_64 defconfig + the hv_sock delta
 #     (CONFIG_HYPERV / HYPERV_VSOCKETS / SERIAL_8250(_CONSOLE) / BLK_DEV_INITRD
@@ -245,22 +247,21 @@ change):
 #     Linux kernel + initramfs are unbuildable on a Windows host).
 #
 #   * Windows HCS guest archive (proxenos-windows-guest.tar.zst) — CAPTURED
-#     2026-06-29 on x86_64 Odin via assets/windows-guest/build.sh:
-#       167c4387ee72906bb76ca203635c1dd8eae639ddf58b6b1cf60780dd8391a4a8
-#     42,730,184 bytes. The bzImage + initrd.img above packed together (zstd -19)
-#     — the artifact windows_guest_image.rs embeds + unpacks. The control-only
-#     guest (the fat Claude-Code/Node guest is M12.6). DAEMON-PROVEN 2026-06-29 on
-#     Mjolnir (M12.5a recorded proof): a real elevated proxd embeds + unpacks this
-#     archive and drives a daemon-mediated create -> exec -> destroy over
-#     \\.\pipe\proxenos with both per-UVM data-planes
+#     2026-06-30 on x86_64 Odin via assets/windows-guest/build.sh:
+#       e0db63ff3db8d6230ce997eda322282a248dcf67ed3501c741ccc6efa6c7bb65
+#     158,733,454 bytes. The bzImage + the FAT initrd.img above packed together
+#     (zstd -19) — the artifact windows_guest_image.rs embeds + unpacks (the M12.6
+#     fat flagship guest). Supersedes the M12.5a control-only archive
+#     (167c4387ee72906bb76ca203635c1dd8eae639ddf58b6b1cf60780dd8391a4a8,
+#     42,730,184 bytes), which was DAEMON-PROVEN 2026-06-29 on Mjolnir for the
+#     control-only create -> exec -> destroy + both per-UVM data-planes
 #     (windows_daemon_e2e::windows_daemon_create_exec_destroy_with_dataplanes —
-#     the egress --egress-selftest CONNECT denied + network.connection_denied
-#     audited, the inference --inference-selftest GET /v1/models -> 200), plus the
-#     in-process registry round-trip
-#     (native_windows_vm::vm_registry_create_exec_destroy_round_trip). The M12.4
-#     bare-backend native_windows_vm::vm_create_exec_destroy_round_trip (hv_sock
-#     nonce handshake + `/bin/cat /etc/os-release` -> trixie) also passes against
-#     this bzImage. Doc baselines only (the runtime net is the .hash sentinel).
+#     egress CONNECT denied + network.connection_denied audited, inference
+#     GET /v1/models -> 200; plus the in-process registry round-trip
+#     native_windows_vm::vm_registry_create_exec_destroy_round_trip). The fat
+#     guest's M12.6a recipe-launch proof on Mjolnir (npm install -g
+#     @anthropic-ai/claude-code + claude --version in a real HCS UVM) is PENDING.
+#     Doc baselines only (the runtime net is the .hash sentinel).
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
