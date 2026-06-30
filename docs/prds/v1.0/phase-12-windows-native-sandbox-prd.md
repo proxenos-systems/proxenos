@@ -1,8 +1,10 @@
 # PRD — Phase 12: the native-Windows sandbox backend (HCS Linux-UVM, the AVF twin)
 
-> **Status:** Draft, ready for the executor to turn into a step plan. This is a
-> fresh-context PRD: it is self-contained, so an agent on a new branch needs only
-> this, the docs it points to, and the tree.
+> **Status:** CLOSED at `0.12.0` (v1.0/phase-12) — M0–M12.6 landed; the merge-gate
+> brokered LM Studio flagship (M12.6b) is recorded on Mjolnir 2026-06-30 (see
+> "Acceptance criteria" → "M12.6b as-built"). Acceptance 1–5 + 7 MET; criterion 6's
+> DPAPI half named-deferred (`docs/future/0036`); criterion 8 is M12.7. ADR 0013 is
+> `Accepted`. The original planning PRD text below stands as the as-designed record.
 > **Read first (and verify against the tree — don't trust this PRD's summaries):**
 > ADR `docs/decisions/0013-windows-native-hcs-uvm-backend.md` (the backend
 > decision — currently **`Proposed`**; M0 ratifies it; **locate it by title, the
@@ -395,25 +397,75 @@ authored-and-gated-but-unrun.
 
 ## Acceptance criteria
 
-1. `cargo build --target x86_64-pc-windows-msvc` is green on Mjolnir, and the
+**Close status (v1.0/phase-12 closed at `0.12.0`, M12.6b recorded on Mjolnir
+2026-06-30):** criteria 1–5 + 7 MET; criterion 6's DPAPI half is NAMED-DEFERRED
+(`docs/future/0036`); criterion 8 is M12.7 (separable, not a merge-gate item).
+
+1. **[MET]** `cargo build --target x86_64-pc-windows-msvc` green on Mjolnir
+   (`clippy --all-targets -D warnings` clean for the affected crates), and the
    workspace still builds/gates on macOS and Linux (the `cfg`-gating holds).
-2. `NativeWindowsVmBackend` passes the opt-in HCS-VM suite on Mjolnir: create →
-   attribute (hypervisor-stamped `VmId` → `SandboxId`) → control handshake with the
-   nonce verified → signal → destroy, behaviorally equivalent to the macOS suite.
-3. The HvSocket service security descriptors are scoped (not World); the retained
+2. **[MET]** `NativeWindowsVmBackend` passes the opt-in HCS-VM suite on Mjolnir:
+   create → attribute (hypervisor-stamped `VmId` → `SandboxId`) → control handshake
+   with the nonce verified → signal → destroy (M12.4 live `create→exec→destroy`;
+   M12.5a/b daemon-mediated under the privilege split), behaviorally equivalent to
+   the macOS suite.
+3. **[MET]** The HvSocket service security descriptors are scoped (not World) — the
+   E1 spike proves an elevated admin is DENIED the bind without its SID; the retained
    `SandboxControlHello` nonce is exercised and rejects a mismatch.
-4. `proxenos-doctor` correctly reports the tier available/unavailable across a
-   capable host and a virtualization-disabled host, gating on capability not edition.
-5. **The recorded brokered flagship on Mjolnir** (M12.6) — Claude Code in an HCS UVM
-   through the daemon to LM Studio, `route.decided` with sandbox attribution,
-   transcript captured.
-6. The service model is as resolved: helper does only VM-lifecycle at the confirmed
-   least privilege; the daemon runs per-user with DPAPI custody; no whole-daemon-SYSTEM.
-7. Invariants intact (audit kinds 43; no new/reserved IPC tags; frozen trait;
-   `proxenos-hcs` the sole new allowed-`unsafe`); ADR 0013 `Accepted`.
-8. (M12.7, separable) Lemonade reachable on Windows via its OpenAI endpoint with
+4. **[MET]** `proxenos-doctor virtualization` reports the tier available/unavailable
+   across a capable host and a virtualization-disabled host, gating on capability not
+   edition (M12.5b).
+5. **[MET]** **The recorded brokered flagship on Mjolnir** (M12.6b) — Claude Code in
+   an HCS UVM through the daemon to LM Studio, `route.decided` with sandbox
+   attribution, transcript captured (below).
+6. **[PARTIAL / NAMED-DEFERRED]** The service model is as resolved: the helper does
+   only VM-lifecycle at the confirmed least privilege (LocalSystem floor) and the
+   daemon runs per-user with no whole-daemon-SYSTEM (M12.5b, MET). The **DPAPI
+   credential custody** half is deferred (`docs/future/0036`); the Windows daemon
+   stays on `PROXENOS_SKIP_BACKEND_DOCTOR` until it lands.
+7. **[MET]** Invariants intact (audit kinds 43; no new/reserved IPC tags; frozen
+   trait; `proxenos-hcs` the sole new allowed-`unsafe`); ADR 0013 `Accepted`.
+8. **[M12.7, separable]** Lemonade reachable on Windows via its OpenAI endpoint with
    `reasoning_content` → `thinking` mapping, coordinated with the upstream PR; LM
-   Studio validated on Windows.
+   Studio validated on Windows. Not a merge-gate item.
+
+### M12.6b as-built — the recorded brokered flagship (Mjolnir, 2026-06-30)
+
+Host: Mjolnir (Win11 build 26200, elevated SSH session, `vmcompute` Running). Driven
+via `tools/fleet/win-pwsh`. proxd embeds the fat initramfs guest (proxd.exe 177.6 MB;
+archive `e0db63ff…`, kernel `linux-6.6.87` `e224dcfb…`). Backend: a host **LM Studio**
+(the existing `LmStudioAdapter`, keyless, `http://127.0.0.1:1234/v1`) serving
+`qwen/qwen3.5-9b`. Test: `windows_daemon_brokered_flagship_lmstudio`
+(`crates/proxenos-daemon/tests/integration/windows_daemon_e2e.rs`), gated on
+`PROXENOS_RUN_WINDOWS_DAEMON_E2E` + `PROXENOS_LIVE_LMSTUDIO_TESTS`/`_MODEL` +
+`PROXENOS_LIVE_INTERNET_TESTS`.
+
+Sequence (all over `\\.\pipe\proxenos`): register LM Studio (IPC tag 70) → the
+daemon's own reconcile probe discovers the pool → launch the seeded `claude-code`
+recipe UNEDITED → `npm install -g @anthropic-ai/claude-code` completes over the
+CONNECT egress → the broker env is translated in-guest (`ANTHROPIC_BASE_URL=
+http://127.0.0.1:52002`) → `claude -p 'Reply with exactly the single word: proxenos'`
+brokers over HvSocket 52002 → the daemon endpoint → LM Studio.
+
+Recorded result:
+
+```
+windows_daemon_e2e: launched sandbox 87255036-929f-4d38-ba20-0b667a8df69a (kind native_windows_vm)
+windows_daemon_e2e: npm install completed over the CONNECT egress
+windows_daemon_e2e: broker env translated in-guest -> ANTHROPIC_BASE_URL=http://127.0.0.1:52002
+windows_daemon_e2e: claude -p replied: proxenos
+windows_daemon_e2e: route.decided sandbox:87255036-929f-4d38-ba20-0b667a8df69a
+    -> alias proxenos/default -> LM Studio pool 27038806-df48-4847-8bfc-22bc02fc64a1 OK
+test result: ok. 1 passed; 0 failed; finished in 68.06s
+```
+
+The `route.decided` audit carried `requestor_context = sandbox:87255036-…`, `outcome =
+decided`, `target = proxenos/default` (the seeded `AliasTarget::Any`), `resolution =
+alias`, `selected_pool_id =` the LM Studio pool. **Operational precondition:** the LM
+Studio model must be loaded with enough context for Claude Code's ~20k-token system
+prompt — LM Studio's default 8k context 500s every request (`n_keep >= n_ctx`), which
+claude retries then fails (route.decided still fires per retry, but `claude -p` exits
+non-zero); loading at ≥ ~24k context resolves it (qwen3.5-9b was loaded at 40960).
 
 ## Risks and open questions
 
