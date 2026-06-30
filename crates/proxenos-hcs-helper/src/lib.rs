@@ -37,6 +37,11 @@ pub mod client;
 pub mod sddl;
 #[cfg(windows)]
 pub mod server;
+// v1.0/phase-12 (M12.5b slice D): the SCM ServiceMain + install/uninstall tooling.
+// Exposed from the lib (not buried in the bin) so `main.rs` calls into it and the
+// install/uninstall/ServiceMain logic is unit-testable on Windows.
+#[cfg(windows)]
+pub mod service;
 
 #[cfg(windows)]
 pub use client::HelperClient;

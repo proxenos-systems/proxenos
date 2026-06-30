@@ -26,3 +26,11 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+# v1.0/phase-12 (M12.5b slice D): the SCM ServiceMain + install/uninstall tooling
+# (src/service.rs). `windows-service` encapsulates the Service Control Manager
+# `unsafe` FFI, which this crate cannot write itself (not one of the four
+# allowed-`unsafe` crates). Windows-only by construction — off Windows the lib +
+# bin are stubs, so the dep is gated here and never enters the macOS/Linux build.
+[target.'cfg(windows)'.dependencies]
+windows-service.workspace = true
