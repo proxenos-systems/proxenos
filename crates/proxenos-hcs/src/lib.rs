@@ -49,8 +49,12 @@ pub use service::service_guid_for_port;
 mod compute_system;
 #[cfg(target_os = "windows")]
 mod hvsocket;
+#[cfg(target_os = "windows")]
+mod identity;
 
 #[cfg(target_os = "windows")]
 pub use compute_system::ComputeSystem;
 #[cfg(target_os = "windows")]
 pub use hvsocket::{HvSocketListener, OwnedHvSocket};
+#[cfg(target_os = "windows")]
+pub use identity::current_user_sid;

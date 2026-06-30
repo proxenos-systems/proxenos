@@ -224,6 +224,10 @@ proxenos-sandbox = { path = "crates/proxenos-sandbox" }
 # `[target.'cfg(windows)'.dependencies]` (M12.3); acyclic — it depends only on
 # proxenos-types (+ windows-sys/tokio/serde), never on proxenos-sandbox.
 proxenos-hcs = { path = "crates/proxenos-hcs" }
+# v1.0/phase-12 (M12.5b): the privileged HCS-lifecycle helper (binary + client
+# lib). Depends on proxenos-hcs/-ipc/-proto/-types; never on proxenos-sandbox
+# (acyclic — proxenos-sandbox depends on IT for the client).
+proxenos-hcs-helper = { path = "crates/proxenos-hcs-helper" }
 proxenos-pools = { path = "crates/proxenos-pools" }
 proxenos-backends = { path = "crates/proxenos-backends" }
 proxenos-recipes = { path = "crates/proxenos-recipes" }

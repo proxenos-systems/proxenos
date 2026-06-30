@@ -32,6 +32,12 @@ windows-sys = { workspace = true, features = [
     # `HcsCreateComputeSystem`'s 4th param is `*const SECURITY_DESCRIPTOR`, so
     # windows-sys gates that function behind Win32_Security too (we pass null).
     "Win32_Security",
+    # M12.5b `current_user_sid()`: OpenProcessToken/GetCurrentProcess
+    # (Win32_System_Threading) + ConvertSidToStringSidW
+    # (Win32_Security_Authorization); GetTokenInformation/TOKEN_USER ride
+    # Win32_Security above.
+    "Win32_System_Threading",
+    "Win32_Security_Authorization",
 ] }
 # `rt`: `tokio::task::spawn_blocking` for the blocking WinSock accept (the per-UVM
 # control listener accepts ~once; tokio/IOCP integration of an AF_HYPERV socket is

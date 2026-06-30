@@ -599,6 +599,7 @@ async fn main() -> anyhow::Result<()> {
         }
         proxenos_sandbox::UnpackOutcome::Unpacked { .. }
         | proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            use proxenos_hcs_helper::HelperClient;
             use proxenos_sandbox::backend::NativeWindowsVmBackend;
             use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
             use proxenos_sandbox::egress::EgressProxy;
@@ -618,16 +619,18 @@ async fn main() -> anyhow::Result<()> {
                 attribution.clone(),
                 sandbox_store.clone(),
             ));
-            // proxd-as-an-elevated-admin console process (the M12.5a posture)
-            // must add Builtin Admins to bind the scoped HvSocket listener (the
-            // M12.2 finding); a dedicated service account (M12.5b) drops it.
-            // Gated so the shipped default stays scoped to LocalSystem + the
-            // per-VM worker virtual account.
-            let mut control_service_principals =
+            // M12.5b: the control-service bind SDDL is finalized. The backend
+            // appends the daemon's OWN user SID at create() time (the slice-A E1
+            // finding: the user SID is enabled in the token elevated OR per-user,
+            // so it covers both postures), retiring the elevated-admin `BA` env
+            // seam — the shipped principals stay scoped to LocalSystem + the per-VM
+            // worker virtual account.
+            let control_service_principals =
                 NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
-            if std::env::var_os("PROXENOS_WINDOWS_ALLOW_ADMIN_BIND").is_some() {
-                control_service_principals.push("BA");
-            }
+            // The per-user daemon delegates the elevated HCS lifecycle to the
+            // privileged helper over its scoped pipe (M12.5b); it never holds the
+            // elevated token or an HCS handle.
+            let helper = HelperClient::new(proxenos_ipc::default_helper_pipe_name());
             let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
                 state_dir: state_dir.clone(),
                 store: sandbox_store,
@@ -639,6 +642,7 @@ async fn main() -> anyhow::Result<()> {
                 control_service_principals,
                 egress: Some(egress),
                 inference: Some(inference_sink.clone()),
+                helper,
             }));
             let report = backend
                 .reconcile_at_startup()

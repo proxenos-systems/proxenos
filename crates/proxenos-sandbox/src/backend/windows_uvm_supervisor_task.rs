@@ -31,7 +31,7 @@ use crate::backend::gate::ExitGate;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use proxenos_audit::AuditLog;
-use proxenos_hcs::ComputeSystem;
+use proxenos_hcs_helper::HelperClient;
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{Guid, SandboxId, UserId};
 use std::collections::HashMap;
@@ -52,12 +52,10 @@ use tokio::sync::RwLock;
 pub(super) struct Context {
     /// Sandbox ID the task is responsible for.
     pub sandbox_id: SandboxId,
-    /// Shared HCS compute-system handle. The supervisor's wall-clock arm calls
-    /// `shutdown()` through this `Arc` (the AVF twin holds `Arc<VirtualMachine>`
-    /// for the same reason); `create()` and `destroy()` hold their own clones.
-    /// `ComputeSystem` is `Send + Sync`, and the last `Arc` to drop closes the
-    /// handle (terminating the UVM via `ShouldTerminateOnLastHandleClosed`).
-    pub system: Arc<ComputeSystem>,
+    /// Client for the privileged HCS-lifecycle helper. The supervisor's wall-clock
+    /// arm asks the helper to shut the UVM down by `vm_id` (M12.5b — the daemon
+    /// holds no HCS handle); `destroy()` does the same on its path.
+    pub helper: HelperClient,
     /// Maximum wall-clock lifetime of the sandbox. After this elapses the
     /// supervisor shuts the UVM down and marks termination reason
     /// `WallClockExceeded`.
@@ -131,10 +129,9 @@ async fn run(ctx: Context) {
         .store(true, Ordering::Release);
     let reason = TerminationReason::WallClockExceeded;
 
-    // Best-effort graceful poweroff. HCS `shutdown` is synchronous-blocking, so
-    // it runs on the blocking pool (mirrors `create()`/`destroy()`).
-    let system = ctx.system.clone();
-    let _ = tokio::task::spawn_blocking(move || system.shutdown()).await;
+    // Best-effort graceful poweroff — delegated to the privileged helper by
+    // `vm_id` (mirrors `destroy()`; the daemon holds no HCS handle).
+    let _ = ctx.helper.shutdown_uvm(ctx.vm_id).await;
 
     // Walk-back of all per-sandbox state. Match destroy()'s cleanup order so the
     // post-condition is identical regardless of which path won.

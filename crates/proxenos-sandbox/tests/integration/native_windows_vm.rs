@@ -35,6 +35,7 @@ use proxenos_capabilities::{
 };
 use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
+use proxenos_hcs_helper::{HelperClient, run_helper};
 use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
 use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeWindowsVmBackend;
@@ -48,8 +49,10 @@ use proxenos_sandbox::{
 use proxenos_store::Store;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 #[allow(dead_code)] // Some fields aren't read by every test.
 struct Harness {
@@ -65,6 +68,12 @@ struct Harness {
     /// registry-mediated path in-process (the rung between the bare-backend
     /// round-trip and the named-pipe daemon e2e).
     registry: SandboxRegistryImpl,
+    /// M12.5b: an IN-PROCESS privileged helper served on a per-harness pipe — the
+    /// backend's `HelperClient` delegates create/start/shutdown to it, exercising
+    /// the real privilege-split mechanism even in one (elevated test) process.
+    /// Cancelled on drop so the helper task stops and releases the pipe.
+    _helper_shutdown: tokio_util::sync::DropGuard,
+    _helper_task: tokio::task::JoinHandle<()>,
 }
 
 /// Read a required absolute-path env var; panic loudly (never green-falsely) when
@@ -81,9 +90,12 @@ fn required_guest_path(var: &str) -> PathBuf {
     }
 }
 
-/// Build the backend with the given control-service bind principals (the
-/// round-trip test passes `BA`; the SDDL-enforcement test omits it).
-async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness {
+/// Build the backend wired to an in-process privileged helper (M12.5b). The
+/// control-service bind SDDL no longer needs `BA`: the backend appends the
+/// daemon's own user SID at `create()` time (the slice-A E1 finding — the user
+/// SID is enabled in the token elevated OR per-user), so the shipped scoped
+/// default principals suffice.
+async fn build_harness() -> Harness {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -113,6 +125,33 @@ async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness
         audit.clone(),
     ));
 
+    // M12.5b: run an IN-PROCESS privileged helper on a per-harness pipe so the
+    // backend's HelperClient has a real helper to delegate create/start/shutdown
+    // to — exercising the privilege-split mechanism in one (elevated) test
+    // process. The pipe ACL grants LocalSystem + the current user SID; the
+    // same-process HelperClient connects as that user.
+    let sid = proxenos_hcs::current_user_sid().expect("resolve current user SID");
+    static HELPER_SEQ: AtomicU32 = AtomicU32::new(0);
+    let helper_pipe = std::ffi::OsString::from(format!(
+        r"\\.\pipe\proxenos-hcs-helper-test-{}-{}",
+        std::process::id(),
+        HELPER_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let helper_token = CancellationToken::new();
+    let helper_task = {
+        let pipe = helper_pipe.clone();
+        let sid = sid.clone();
+        let token = helper_token.clone();
+        tokio::spawn(async move {
+            if let Err(e) = run_helper(pipe, &sid, token).await {
+                eprintln!("in-process helper exited with error: {e:#}");
+            }
+        })
+    };
+    // Give the helper a moment to bind its pipe before the backend first connects.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let helper = HelperClient::new(helper_pipe);
+
     // Share one Attribution between the backend and the registry — the
     // production composition (`proxd` main.rs passes the SAME Arc to both).
     let attribution = Arc::new(Attribution::new());
@@ -124,9 +163,11 @@ async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness
         broker: broker.clone(),
         guest_kernel,
         guest_initrd,
-        control_service_principals,
+        control_service_principals: NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS
+            .to_vec(),
         egress: None,
         inference: None,
+        helper,
     }));
 
     let registry = SandboxRegistryImpl::new(backend.clone(), SandboxStore::new(pool), attribution);
@@ -139,6 +180,8 @@ async fn build_harness(control_service_principals: Vec<&'static str>) -> Harness
         broker,
         backend,
         registry,
+        _helper_shutdown: helper_token.drop_guard(),
+        _helper_task: helper_task,
     }
 }
 
@@ -253,11 +296,9 @@ async fn vm_create_exec_destroy_round_trip() {
         return;
     }
 
-    // Bind principals = the scoped production default + Builtin Admins, so the
-    // elevated-admin test process can bind the control HvSocket listener.
-    let mut principals = NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
-    principals.push("BA");
-    let harness = build_harness(principals).await;
+    // M12.5b: no `BA` — the backend appends the daemon's own user SID to the bind
+    // SDDL, which the elevated test process's token carries.
+    let harness = build_harness().await;
 
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
     let sandbox = harness
@@ -352,9 +393,7 @@ async fn vm_registry_create_exec_destroy_round_trip() {
         return;
     }
 
-    let mut principals = NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
-    principals.push("BA");
-    let harness = build_harness(principals).await;
+    let harness = build_harness().await;
 
     let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
 
@@ -410,51 +449,14 @@ async fn vm_registry_create_exec_destroy_round_trip() {
         .expect("registry destroy");
 }
 
-/// The scoped (never-World) control-service `BindSecurityDescriptor` is enforced
-/// on the LIVE `create()` path: with only the production default principals
-/// (LocalSystem + the per-VM worker account, NO Builtin Admins), the elevated-admin
-/// test process cannot bind the control HvSocket, so `create()` fails at the bind
-/// step (before HCS create). This is the real-bind counterpart of the M12.2 smoke
-/// finding, which the M12.3 synthetic loopback tests could not exercise.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn create_bind_denied_without_builtin_admins() {
-    if !opt_in() {
-        eprintln!(
-            "skipping create_bind_denied_without_builtin_admins: opt-in — set \
-             PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
-        );
-        return;
-    }
-
-    // Production-default principals only — no `"BA"`.
-    let principals = NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec();
-    let harness = build_harness(principals).await;
-
-    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
-    let result = harness
-        .backend
-        .create(pass, minimal_spec(), user, None, session, None)
-        .await;
-
-    let err = result.expect_err(
-        "create() must fail: an elevated-admin (not SYSTEM) process cannot bind a \
-         control service scoped to [LocalSystem, S-1-5-83-0] without Builtin Admins",
-    );
-    let msg = err.to_string();
-    assert!(
-        msg.contains("bind") || msg.contains("hvsocket"),
-        "expected an HvSocket bind failure, got: {msg}"
-    );
-    // The failure must be the scoped-SDDL permission denial (WSAEACCES, 10013) —
-    // NOT WSAEADDRNOTAVAIL (10049), which would mean `create()` bound the VmId
-    // before `ComputeSystem::create` (an ordering bug, fixed in M12.4), making this
-    // test pass for the wrong reason.
-    assert!(
-        !msg.contains("10049"),
-        "bind failed with WSAEADDRNOTAVAIL (10049) — a create/bind ordering bug, \
-         not the scoped-SDDL denial this test asserts: {msg}"
-    );
-}
+// (M12.5b) The former `create_bind_denied_without_builtin_admins` test is removed:
+// the backend now appends the daemon's OWN user SID to the control-service bind
+// SDDL (so a per-user daemon can bind — the slice-A E1 finding), which means a
+// create() with the scoped default principals SUCCEEDS via the daemon's SID rather
+// than failing. The "scoped, never-World, and actually enforced" property is proven
+// by the slice-A spike's negative control (docs/decisions/0013-evidence/
+// m12.5b-e1-spike.md): an elevated admin is DENIED the bind when its SIDs are not
+// in the DACL.
 
 fn echo_hello() -> ExecCommand {
     ExecCommand {

@@ -65,9 +65,9 @@ use proxenos_audit::AuditLog;
 use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
 use proxenos_hcs::{
-    ComputeSystem, ComputeSystemDocument, HvSocketListener, OwnedHvSocket, SID_LOCAL_SYSTEM,
-    SID_VIRTUAL_MACHINES,
+    ComputeSystemDocument, HvSocketListener, OwnedHvSocket, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
 };
+use proxenos_hcs_helper::HelperClient;
 use proxenos_ipc::Connection;
 use proxenos_proto::audit::{
     SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxExecCompletedPayload,
@@ -104,13 +104,15 @@ use uuid::Uuid;
 /// connections), and the per-VM `VZVirtioSocketListener` accept-loop join handles
 /// become per-service HvSocket accept-loop handles.
 pub(super) struct ActiveUvm {
-    /// The HCS compute-system handle, shared with the supervisor. The last `Arc`
-    /// to drop closes it (terminating the UVM via
-    /// `ShouldTerminateOnLastHandleClosed`).
-    system: Arc<ComputeSystem>,
-    /// The compute-system GUID — the HvSocket `VmId` the guest's control connection
-    /// is attributed by (via the backend-local [`NativeWindowsVmBackend::vm_attribution`]
-    /// map). The 128-bit GUID counterpart of the AVF twin's `cid: u32`.
+    /// The compute-system GUID — both the HvSocket `VmId` the guest's control
+    /// connection is attributed by (via the backend-local
+    /// [`NativeWindowsVmBackend::vm_attribution`] map) AND the key `destroy()` /
+    /// the supervisor pass to the helper to shut the UVM down. The 128-bit GUID
+    /// counterpart of the AVF twin's `cid: u32`.
+    ///
+    /// M12.5b: the `Arc<ComputeSystem>` handle is gone — the privileged helper
+    /// holds it (process-bound; last-handle-close terminates the UVM). The backend
+    /// owns only the `vm_id` and asks the helper to shut down by it.
     vm_id: Guid,
     /// Coordinates the wall-clock supervisor vs. `destroy()`'s cleanup path — same
     /// shape as the AVF twin.
@@ -204,6 +206,12 @@ pub struct NativeWindowsVmBackendDeps {
     /// Daemon-side inference-channel sink. Wiring is deferred to M12.5 (same
     /// raw-stream blocker); held for deps symmetry with the AVF twin.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
+    /// Client for the privileged HCS-lifecycle helper (M12.5b). The per-user
+    /// daemon delegates create/start/shutdown to the helper over this; it never
+    /// holds the elevated token or an HCS handle. Points at
+    /// `proxenos_ipc::default_helper_pipe_name()` in production; a per-test pipe
+    /// (served by an in-process helper) in the integration tests.
+    pub helper: HelperClient,
 }
 
 impl std::fmt::Debug for NativeWindowsVmBackendDeps {
@@ -248,6 +256,16 @@ pub struct NativeWindowsVmBackend {
     /// Host SDDL principals allowed to bind the control HvSocket listener (see
     /// [`NativeWindowsVmBackendDeps::control_service_principals`]).
     control_service_principals: Vec<&'static str>,
+    /// The daemon's own user SID, resolved once at construction. M12.5b appends it
+    /// to the per-service bind SDDL so the per-user daemon can bind the HvSocket
+    /// listeners (the slice-A E1 finding): the user SID is enabled in the token
+    /// elevated OR per-user, so this single principal covers both postures and
+    /// retires the elevated-admin `BA` seam. `None` if resolution failed (logged);
+    /// the bind then falls back to `control_service_principals` alone.
+    bind_principal_sid: Option<String>,
+    /// Client for the privileged HCS-lifecycle helper (M12.5b). create/start/
+    /// shutdown are delegated over this; the daemon never holds the elevated token.
+    helper: HelperClient,
     /// Egress data-plane is deferred to M12.4; held inert.
     #[allow(dead_code)]
     egress: Option<Arc<EgressProxy>>,
@@ -296,8 +314,21 @@ impl NativeWindowsVmBackend {
     /// attribution, no nonce (the egress/inference data-plane posture).
     pub const EGRESS_PORT: u32 = 52001;
 
-    /// Construct a new backend rooted at `state_dir`.
+    /// Construct a new backend rooted at `state_dir`. Resolves the daemon's own
+    /// user SID for the per-service bind SDDL (M12.5b); a resolution failure is
+    /// logged and the bind falls back to `control_service_principals` alone.
     pub fn new(deps: NativeWindowsVmBackendDeps) -> Self {
+        let bind_principal_sid = match proxenos_hcs::current_user_sid() {
+            Ok(sid) => Some(sid),
+            Err(e) => {
+                tracing::warn!(
+                    error = %e,
+                    "could not resolve the daemon's user SID; the control-service \
+                     bind SDDL falls back to control_service_principals alone"
+                );
+                None
+            }
+        };
         Self {
             state_dir: deps.state_dir,
             store: deps.store,
@@ -307,6 +338,8 @@ impl NativeWindowsVmBackend {
             guest_kernel: deps.guest_kernel,
             guest_initrd: deps.guest_initrd,
             control_service_principals: deps.control_service_principals,
+            bind_principal_sid,
+            helper: deps.helper,
             egress: deps.egress,
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
@@ -485,8 +518,19 @@ impl NativeWindowsVmBackend {
         let (cpu_count, effective_cpu_millicores) =
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
         let memory_mib = (spec.limits.memory_bytes / (1024 * 1024)).max(1) as u32;
+        // The per-service bind SDDL: the configured principals (LocalSystem + the
+        // per-VM worker account) PLUS the daemon's own user SID (M12.5b). The
+        // daemon — not the helper — binds these HvSocket listeners, and its user
+        // SID is enabled in its token elevated OR per-user (the slice-A E1
+        // finding), so this one principal covers both postures and retires the
+        // `BA` seam. ALL three planes get an explicit, scoped entry (never the
+        // SY+BA HvSocketConfig default) so the per-user daemon can bind each.
+        let mut bind_principals: Vec<&str> = self.control_service_principals.to_vec();
+        if let Some(sid) = &self.bind_principal_sid {
+            bind_principals.push(sid.as_str());
+        }
         let control_svc = proxenos_hcs::service_guid_for_port(Self::CONTROL_PORT);
-        let document = ComputeSystemDocument::new("proxenos")
+        let mut doc_builder = ComputeSystemDocument::new("proxenos")
             .kernel(
                 self.guest_kernel.to_string_lossy().into_owned(),
                 self.guest_initrd.to_string_lossy().into_owned(),
@@ -494,41 +538,51 @@ impl NativeWindowsVmBackend {
             )
             .resources(memory_mib, cpu_count as u32)
             .com0_named_pipe(format!(r"\\.\pipe\proxenos-com0-{vm_id}"))
-            .service(&control_svc, true, &self.control_service_principals)
-            .to_json();
+            .service(&control_svc, true, &bind_principals);
+        if egress_wired {
+            doc_builder = doc_builder.service(
+                &proxenos_hcs::service_guid_for_port(Self::EGRESS_PORT),
+                true,
+                &bind_principals,
+            );
+        }
+        if inference_wired {
+            doc_builder = doc_builder.service(
+                &proxenos_hcs::service_guid_for_port(crate::inference::INFERENCE_PORT),
+                true,
+                &bind_principals,
+            );
+        }
+        let document = doc_builder.to_json();
 
-        // 1. Create the compute system. HCS calls are synchronous-blocking, so they
-        //    run on the blocking pool. The compute-system GUID IS the HvSocket
-        //    `VmId` the host listener binds below, so create MUST precede bind:
-        //    binding a not-yet-created `VmId` fails `WSAEADDRNOTAVAIL` (WSA 10049),
-        //    confirmed live on Mjolnir at M12.4's first `create()`. The M12.2 smoke
-        //    binds in this same create -> bind -> start order.
-        let system = {
-            let doc = document;
-            match tokio::task::spawn_blocking(move || ComputeSystem::create(vm_id, &doc)).await {
-                Ok(Ok(s)) => Arc::new(s),
-                Ok(Err(e)) => {
-                    self.audit_create_failed(&spec, "hcs_create", &e.to_string(), pass)
-                        .await;
-                    return Err(SandboxError::Backend(format!("hcs create: {e}")));
-                }
-                Err(join) => {
-                    let err = SandboxError::Backend(format!("hcs create join: {join}"));
-                    self.audit_create_failed(&spec, "hcs_create", &err.to_string(), pass)
-                        .await;
-                    return Err(err);
-                }
-            }
-        };
+        // 1. Ask the privileged helper to create the compute system. The helper
+        //    holds the HCS handle (process-bound; last-handle-close terminates the
+        //    UVM) so the per-user daemon never holds the elevated token. The
+        //    compute-system GUID IS the HvSocket `VmId` the host listener binds
+        //    below, so create MUST precede bind (binding a not-yet-created `VmId`
+        //    fails `WSAEADDRNOTAVAIL` (WSA 10049), the M12.4 finding); same
+        //    create -> bind -> start order as the M12.2 smoke. Because the handle
+        //    now lives in the helper, every failure path BELOW must ask the helper
+        //    to shut the UVM down (a dropped Arc no longer terminates it).
+        if let Err(e) = self
+            .helper
+            .create_uvm(&sandbox_id.to_string(), vm_id, document)
+            .await
+        {
+            self.audit_create_failed(&spec, "hcs_create", &e.to_string(), pass)
+                .await;
+            return Err(SandboxError::Backend(format!("helper create: {e}")));
+        }
 
         // 2. Bind the HOST control listener now that the VM exists, but BEFORE
         //    `start` — so the host is already listening when the guest dials,
         //    closing the AVF post-start race (on AVF the vsock device exists only
-        //    post-start). On bind failure, returning drops the last `system` Arc,
-        //    which closes the handle and terminates the created-but-unstarted UVM.
+        //    post-start). On bind failure, ask the helper to shut the
+        //    created-but-unstarted UVM down (the daemon holds no handle to drop).
         let listener = match HvSocketListener::bind(vm_id, control_svc) {
             Ok(l) => l,
             Err(e) => {
+                let _ = self.helper.shutdown_uvm(vm_id).await;
                 self.audit_create_failed(&spec, "hvsocket_bind", &e.to_string(), pass)
                     .await;
                 return Err(SandboxError::Backend(format!("hvsocket bind: {e}")));
@@ -539,9 +593,9 @@ impl NativeWindowsVmBackend {
         //     the SAME pre-start window (unlike AVF, which installs them post-start
         //     because the vsock device only exists then — HvSocket binds the VmId,
         //     which already exists). Each is per-UVM, so the listener IS the
-        //     attribution (nonce-free, ADR 0013). On bind failure the `return` drops
-        //     the last `system` Arc (terminating the created-but-unstarted UVM) and
-        //     the bound listeners; no pending-state has been inserted yet (step 3).
+        //     attribution (nonce-free, ADR 0013). On bind failure ask the helper to
+        //     shut the created-but-unstarted UVM down (the control listener bound
+        //     above is dropped by the `return`); no pending-state inserted yet (step 3).
         let egress_listener = if egress_wired {
             match HvSocketListener::bind(
                 vm_id,
@@ -549,6 +603,7 @@ impl NativeWindowsVmBackend {
             ) {
                 Ok(l) => Some(l),
                 Err(e) => {
+                    let _ = self.helper.shutdown_uvm(vm_id).await;
                     self.audit_create_failed(&spec, "hvsocket_egress_bind", &e.to_string(), pass)
                         .await;
                     return Err(SandboxError::Backend(format!("hvsocket egress bind: {e}")));
@@ -564,6 +619,7 @@ impl NativeWindowsVmBackend {
             ) {
                 Ok(l) => Some(l),
                 Err(e) => {
+                    let _ = self.helper.shutdown_uvm(vm_id).await;
                     self.audit_create_failed(
                         &spec,
                         "hvsocket_inference_bind",
@@ -606,23 +662,17 @@ impl NativeWindowsVmBackend {
             sandbox_id,
         ));
 
-        // 5. Start (boot) the compute system (blocking).
-        let start_result = {
-            let system = system.clone();
-            match tokio::task::spawn_blocking(move || system.start()).await {
-                Ok(inner) => inner.map_err(|e| SandboxError::Backend(format!("hcs start: {e}"))),
-                Err(join) => Err(SandboxError::Backend(format!("hcs start join: {join}"))),
-            }
-        };
-        if let Err(e) = start_result {
+        // 5. Boot the compute system — delegated to the helper.
+        if let Err(e) = self.helper.start_uvm(vm_id).await {
             control_accept_task.abort();
             self.vm_attribution.write().await.remove(&vm_id);
             self.pending_nonces.write().await.remove(&sandbox_id);
             self.pending_credentials.write().await.remove(&sandbox_id);
-            // Dropping the last `system` Arc closes the handle -> terminates the UVM.
+            // Ask the helper to shut the created-but-unbooted UVM down.
+            let _ = self.helper.shutdown_uvm(vm_id).await;
             self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
                 .await;
-            return Err(e);
+            return Err(SandboxError::Backend(format!("helper start: {e}")));
         }
 
         // 6. Persist the row (`kind = native_windows_vm`, `backend_handle =
@@ -657,8 +707,7 @@ impl NativeWindowsVmBackend {
             self.vm_attribution.write().await.remove(&vm_id);
             self.pending_nonces.write().await.remove(&sandbox_id);
             self.pending_credentials.write().await.remove(&sandbox_id);
-            let system = system.clone();
-            let _ = tokio::task::spawn_blocking(move || system.shutdown()).await;
+            let _ = self.helper.shutdown_uvm(vm_id).await;
             return Err(insert_err);
         }
 
@@ -702,7 +751,7 @@ impl NativeWindowsVmBackend {
         let supervisor = super::windows_uvm_supervisor_task::spawn(
             super::windows_uvm_supervisor_task::Context {
                 sandbox_id,
-                system: system.clone(),
+                helper: self.helper.clone(),
                 wall_time: spec.limits.wall_time,
                 gate: gate.clone(),
                 store: self.store.clone(),
@@ -719,7 +768,6 @@ impl NativeWindowsVmBackend {
         self.active_vms.write().await.insert(
             sandbox_id,
             ActiveUvm {
-                system,
                 vm_id,
                 gate,
                 supervisor,
@@ -1018,9 +1066,10 @@ impl NativeWindowsVmBackend {
     }
 
     /// Destroy a Windows-UVM sandbox. Mirrors the AVF twin's gate -> abort -> stop
-    /// -> clear -> mark -> audit sequence; `ComputeSystem::shutdown` (blocking)
-    /// replaces `stop_vm_async`, and the last `Arc<ComputeSystem>` to drop closes
-    /// the handle (terminating the UVM).
+    /// -> clear -> mark -> audit sequence; M12.5b delegates the poweroff to the
+    /// privileged helper (`HelperClient::shutdown_uvm`), which shuts the compute
+    /// system down and drops its handle (terminating the UVM) — the daemon holds no
+    /// HCS handle of its own.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
@@ -1050,11 +1099,9 @@ impl NativeWindowsVmBackend {
             inference_task.abort();
         }
 
-        // Graceful HCS poweroff (blocking). Dropping `active` (its
-        // `Arc<ComputeSystem>`) at end of scope closes the last handle ->
-        // terminates the UVM.
-        let system = active.system.clone();
-        let _ = tokio::task::spawn_blocking(move || system.shutdown()).await;
+        // Graceful poweroff — ask the helper to shut down + drop its handle (which
+        // terminates the UVM). The daemon holds no HCS handle of its own.
+        let _ = self.helper.shutdown_uvm(active.vm_id).await;
 
         self.vm_attribution.write().await.remove(&active.vm_id);
         self.pending_nonces.write().await.remove(&sandbox_id);
@@ -1597,6 +1644,10 @@ mod tests {
                 NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS.to_vec(),
             egress: None,
             inference: None,
+            // Unused by the synthetic handshake tests (they drive a loopback
+            // `Connection` directly, never create/start/shutdown a UVM); a
+            // placeholder pipe the test never connects to.
+            helper: HelperClient::new(r"\\.\pipe\proxenos-hcs-helper-unit-test"),
         }));
         TestEnv {
             pool,
