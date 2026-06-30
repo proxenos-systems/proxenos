@@ -71,6 +71,15 @@ links here rather than carrying the detail inline.
   `PROXENOS_LIVE_PTY_TESTS` until a privileged/matching lane can reproduce and
   fix it; detail in `docs/future/0021-rootless-hosted-ci-pty-substrate.md`. See
   `docs/decisions/0008-rootless-by-default.md`.
+- **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
+  M12.5b)**: the native-Windows daemon has no user-scoped OS credential store —
+  `keyring`'s `windows-native` feature is off, so the Windows daemon runs with
+  `PROXENOS_SKIP_BACKEND_DOCTOR`. A **hard gate** before the native-Windows tier is
+  offered as a production posture (the per-user-daemon thesis's credential half — the
+  privilege split landed in M12.5b, but its credential half did not): enable + verify
+  per-user DPAPI custody (confirm a daemon-enrolled secret is not readable by another
+  user / by SYSTEM), then drop the skip. Detail + steps:
+  `docs/future/0036-windows-dpapi-credential-custody.md`.
 - **Licensing & legal go-public items (ADR 0009)**: the relicense to AGPL-3.0-only
   (`docs/decisions/0009-agpl-open-core-and-cla.md`) shipped the CLA,
   commercial-license, and security docs as *scaffolds* (drafts, `<PLACEHOLDER>`
