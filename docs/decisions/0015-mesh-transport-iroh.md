@@ -1,8 +1,11 @@
 # ADR 0015 — Mesh transport: iroh / dial-by-EndpointId
 
-> **Status:** Proposed — ratify on review of the recorded spike evidence
-> (`docs/spikes/iroh-mesh-transport.md`; `spikes/iroh-mesh/results/`). The trust-model
-> one-way door (H1) is proven; the owner decided the `mesh_ip` disposition in-session.
+> **Status:** Accepted (2026-07-01) — ratified on owner review of the recorded
+> evidence (`docs/spikes/iroh-mesh-transport.md`; `spikes/iroh-mesh/results/`: H1
+> one-way door, H5 frames-ride-iroh, H9 provision/revoke — all PASS), with the
+> deferral framing amended (the un-exercised Custom-relay path is a mesh-phase
+> **entry gate**, see Consequences) and the format-freeze checklist recorded below.
+> The "(on acceptance)" qualifiers in this header are now operative.
 > **Date:** 2026-07-01
 > **Supersedes (on acceptance):** the WireGuard-specific data-plane statements of
 > [ADR 0011](0011-device-cert-format-and-trust-chain.md) (decision 1 keys-list,
@@ -78,7 +81,12 @@ criteria):
 3. **`role`, `chain_depth`, `allowed_routes` are retained** (transport-independent
    authorization fields). The **P-256 / Nebula-field-model / `format_version` / no-agility
    cert basis is unchanged** — the cert simply signs an `EndpointId` in the transport-key
-   slot instead of a WireGuard key.
+   slot instead of a WireGuard key. The slot is **type-tagged** (`transport_key_kind`,
+   v1 = Ed25519-iroh): the `MeshTransport` seam makes the *code* reversible, but the cert
+   format is the actual one-way door, and a WireGuard-fallback X25519 key would be 32
+   byte-indistinguishable bytes with different verification semantics. An unknown kind —
+   like an unknown `format_version` — is rejected, never silently ignored (0011
+   decision 4).
 
 4. **Three keys, kept distinct.** P-256 = enclave cert/root signer (unchanged; iroh does
    not reopen 0011's Ed25519-**root** rejection, which was about the enclave key). Ed25519
@@ -111,10 +119,46 @@ criteria):
   DeviceCert into the real cert crate, and **iroh enters the workspace with its full
   transitive tree re-vetted against `deny.toml`** (the spike's own lock was invisible to
   root `cargo deny`). Until then iroh stays quarantined out of the main gate.
-- **Deferred, honestly staged:** H2 (fleet NAT/hole-punch direct-ratio), H4-measured
-  (metadata/latency numbers), H6 (iOS Secure-Enclave P-256 root — gated on H1's
-  byte-identical cert format), and H3c (self-hosted relay cost/latency model, a mesh-phase
-  graduation gate, not a v1.0 blocker). H7 (PQ posture) is informational.
+  As landed (2026-07-01): `crates/proxenos-mesh-cert` (new crate) +
+  `crates/proxenos-ipc/src/transport.rs` behind the OFF-by-default `mesh` feature;
+  `deny.toml` gained `[graph].targets` (shipped triples) so iroh's wasm-only
+  `Unlicense` websocket stack is excluded rather than the license policy widened.
+- **Honest costs of WireGuard→QUIC, stated:** (a) **stealth** — a WireGuard responder is
+  silent to any prober that cannot produce a valid `mac1`; a QUIC endpoint completes a TLS
+  handshake with any prober *before* `after_handshake` rejects, so unauthorized parties
+  learn liveness and spend handshake CPU (marginal behind NAT with private discovery;
+  recorded in 0012 §2's stated-concession style). (b) **`allowed_routes` re-semanticates**
+  — dial-by-`EndpointId` has no packet routing, so "CIDRs this node may *route for*"
+  (subnet-router) becomes "CIDRs this node may **proxy egress to**" (application-layer
+  gateway); recorded at 0011 decision 3. (c) **No network-interface presentation** —
+  removing `mesh_ip` forecloses presenting the mesh as an IP interface to non-proxd
+  applications absent a future TUN adapter above iroh streams; deliberate and on-thesis
+  (everything transits proxd).
+- **Format-freeze checklist (all five decided before any cert is fielded; ①–③ landed in
+  `proxenos-mesh-cert` at graduation):** ① the type-tagged transport-key slot (decision 3);
+  ② **revocation is device-scoped** (`revoked_device_uuids` — 0011 decision 1: keys are
+  rotatable attributes, so revoke-by-key would leave a rotated device's earlier unexpired
+  cert valid; cert-hash-scoped revocation for single-cert rotation hygiene stays an open
+  item); ③ **`not_before`** joins `not_after` (the Nebula field model's both bounds);
+  ④ **admission is symmetric** — iroh runs `after_handshake` on outgoing connections too,
+  so every production endpoint installs the hook (a revoked-but-live peer must not keep
+  receiving frames from healthy dialers off a stale `name→EndpointId` map); ⑤ the
+  coordinator cache versions the **snapshot** — one monotonic epoch over certs +
+  revocation delivered atomically, so provisioning is never hostage to revocation-list
+  delivery (0014's reserved counter/epoch lands at snapshot scope, not revocation scope).
+- **Deferred, honestly staged — and one gate promoted:** **no relay traversal has been
+  demonstrated.** H3a ran `RelayMode::Disabled` (zero-n0 by construction, not a relay
+  round-trip) and H3b proved only that the n0 preset *binds*; since the n0 hosted relay is
+  architecturally prohibited for production, the self-hosted (`RelayMode::Custom`) relay is
+  the guaranteed-connectivity path behind hostile NATs — the **functional Custom-relay
+  round-trip is a mesh-phase ENTRY gate**, not merely the H3c cost item. The self-hosted
+  relay MUST use iroh-relay's access-control surface (`on_connect`/`on_disconnect` +
+  proactive per-`ConnectionId` disconnect on revocation — the relay-side complement of
+  H9's daemon-side teardown; never an open relay), and its operator sees connection
+  metadata by construction (within 0012 §2's conceded envelope — stated, not implied).
+  Also deferred: H2 (fleet NAT/hole-punch direct-ratio), H4-measured (metadata/latency
+  numbers), H6 (iOS Secure-Enclave P-256 root — gated on H1's byte-identical cert format),
+  H3c (relay cost/latency model). H7 (PQ posture) is informational.
 - **If a no-go had emerged** (e.g. `after_handshake` could not reject before app data), this
   ADR would be withdrawn, 0011/0012 would stand, and the `MeshTransport` seam would host a
   WireGuard/Noise implementation instead. H1 removed that branch.

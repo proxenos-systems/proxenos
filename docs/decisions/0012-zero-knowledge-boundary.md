@@ -18,6 +18,12 @@
 > coordinator cache reserves schema room for a future recovery counter/epoch
 > (`future/0035`'s resume-on-recovery), so adding it later is additive, not a migration.
 > This decision is **not** changed.
+>
+> **Amended by:** [ADR 0015](0015-mesh-transport-iroh.md) (2026-07-01) — the mesh
+> data plane is iroh (QUIC/TLS 1.3), not WireGuard, and addressing is
+> dial-by-`EndpointId` (`mesh_ip` removed). The boundary enumeration itself survives
+> transport-neutrally; inline ⚠ notes restate the affected bullets. The DERP-relay
+> bullet stays literally true (iroh-relay is a DERP descendant).
 
 ## Context
 
@@ -44,6 +50,10 @@ features, or a hurried self-host.
 - **Never sees plaintext inference data.** Prompts, completions, and all
   application traffic are WireGuard-encrypted end to end; the coordinator handles
   only opaque-encrypted bytes, and only when relaying.
+
+  > ⚠ **ADR 0015:** "WireGuard-encrypted" → QUIC/TLS-1.3-encrypted between
+  > `EndpointId`s. The property — E2E encryption; coordinator/relay hold no session
+  > key — is unchanged.
 - **Never holds the mesh root key.** The phone is the only CA; the coordinator
   cannot forge a cert.
 - **Never holds any device private key.** It sees only public keys, inside signed
@@ -58,6 +68,14 @@ features, or a hurried self-host.
   may never make the binding real — only the chain's signature does. (This resolves
   `0011`'s deferred `mesh_ip` decision in favor of **bind / N**: the IP is
   phone-signed into the cert.)
+
+  > ⚠ **ADR 0015:** there is no mesh IP: the invariant re-homes onto
+  > `DeviceCert-signs-EndpointId` — only the phone-rooted chain makes an
+  > identity↔address binding authoritative; the coordinator may publish a
+  > `name→EndpointId` map but never signs it. Bind/N's *never-signs* rule carries
+  > over; the allocator question dissolves (a device generates its own transport
+  > keypair; there is no address to allocate — decision 3's org-tier flexibility
+  > survives in 0011's chain-depth ≥ 2 issuance).
 - **Never makes trust decisions.** It distributes signed certs and signed state;
   trust validation is client-side against the phone-rooted chain.
 
@@ -74,6 +92,12 @@ signed-state cache** — the revocation list *and*, under N, the allocation tabl
 both as signed certs it cannot forge. Choosing N makes this cache load-bearing for
 **two** recoveries (revocation *and* allocation), so its design must hold both, not
 revocation alone.
+
+> ⚠ **ADR 0015:** under iroh, two concessions sharpen: the **relay operator** (the
+> hosted tier included) sees connection metadata by construction, and a QUIC endpoint
+> discloses **liveness** to any prober (the TLS handshake completes before rejection),
+> where WireGuard was silent. Both within this section's conceded envelope; the
+> go-with-mitigations posture is coordinator-mediated private discovery by default.
 
 ### 3. The pluggable-allocator rule
 
@@ -112,6 +136,12 @@ path, so multi-user/observability/policy features never generate cert churn.
   reason to expose a plain-HTTP backend port. This *is* the unencrypted-port
   mitigation: the raw cross-host HTTP path that would invite open plaintext ports
   is the path the mesh deletes.
+
+  > ⚠ **ADR 0015:** "WireGuard" → the iroh QUIC/TLS-1.3 mesh transport in both
+  > bullets above; the commitments stand verbatim (the data path is encrypted by
+  > definition; backends stay localhost-only, reached through the encrypted mesh,
+  > daemon-to-daemon).
+
 - **The secure configuration is the path of least resistance** — coordinator
   defaults to mesh-authenticated transport; the daemon defaults to localhost
   backends + mesh federation; no supported configuration exposes a plaintext port.

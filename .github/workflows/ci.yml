@@ -116,6 +116,14 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace
+      - name: test (proxenos-ipc, mesh)
+        # ADR 0015: the mesh transport seam + iroh live behind proxenos-ipc's
+        # OFF-by-default `mesh` feature (the `--workspace` steps above never
+        # compile it). Run — not just build — so the H1 admission loopback
+        # test (the one-way-door security property) is exercised in CI; a
+        # plain `cargo build` would skip #[cfg(test)] code entirely. Fuller
+        # mesh CI (clippy) is a mesh-phase concern.
+        run: cargo nextest run -p proxenos-ipc --features mesh
 
   macos:
     needs: preflight

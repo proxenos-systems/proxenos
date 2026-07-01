@@ -1,6 +1,6 @@
 //! The P-256 DeviceCert (ADR 0011 Nebula field model) — **without `mesh_ip`**.
 //!
-//! Per the plan's locked decision + the Proposed ADR 0013: the cert binds the
+//! Per the plan's locked decision + ADR 0015: the cert binds the
 //! Ed25519 iroh `EndpointId` as the transport-identity slot; the addressing
 //! anchor is `DeviceCert-signs-EndpointId` (no overlay IP). `role`,
 //! `chain_depth`, `allowed_routes` are retained reserved fields; the
@@ -48,7 +48,7 @@ pub struct CertPayload {
     /// transport key mint capability grants).
     #[prost(bytes = "vec", tag = "9")]
     pub capability_pubkey: Vec<u8>,
-    // NOTE: there is deliberately NO `mesh_ip` field (ADR 0013).
+    // NOTE: there is deliberately NO `mesh_ip` field (ADR 0015).
 }
 
 /// A DeviceCert = the canonical payload bytes + the P-256 root signature over them.

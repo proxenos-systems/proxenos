@@ -79,6 +79,14 @@ tempfile = "3"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 sha2 = "0.10"
 async-trait = "0.1"
+# Mesh graduation (ADR 0015 / v2 mesh front-end): the P-256/ECDSA stack for the
+# phone-rooted DeviceCert (proxenos-mesh-cert). Software roots sign RFC 6979
+# deterministic ECDSA (ADR 0011); default features (arithmetic+ecdsa+pkcs8+std)
+# match the spike that validated the format. rand_core's `getrandom` feature
+# provides `OsRng` for software-root key generation (the phone Secure Enclave
+# replaces it on iOS — H6, deferred).
+p256 = "0.13"
+rand_core = { version = "0.6", features = ["getrandom"] }
 base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).
@@ -218,11 +226,26 @@ tauri-build = { version = "2", features = [] }
 # 2.0.0-rc) for the boring-stack posture; revisit when the command
 # surface grows. MIT.
 ts-rs = { version = "12", features = ["serde-compat"] }
+# ADR 0015 (Accepted): iroh is the mesh transport substrate — QUIC/TLS 1.3,
+# dial-by-Ed25519-EndpointId, hole-punch + relay fallback. Graduated from the
+# spikes/iroh-mesh evaluation (recorded GO evidence: H1 one-way door, H5
+# frames-ride-iroh, H9 provision/revoke). Consumed ONLY behind proxenos-ipc's
+# OFF-by-default `mesh` feature, so the default `--workspace` gate never
+# compiles it; it is in the lock, so cargo-deny vets its full transitive tree
+# (see deny.toml [graph]). Known-accepted consequences of adoption: iroh ships
+# its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
+# quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
+iroh = "1"
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
 proxenos-audit = { path = "crates/proxenos-audit" }
 proxenos-proto = { path = "crates/proxenos-proto" }
 proxenos-ipc = { path = "crates/proxenos-ipc" }
+# ADR 0015 graduation: the mesh_ip-free P-256 DeviceCert (payload binds the
+# iroh Ed25519 EndpointId), revocation lists, and the AuthorizedSet membership
+# input. iroh-free pure trust logic; always built (only iroh itself is
+# feature-gated).
+proxenos-mesh-cert = { path = "crates/proxenos-mesh-cert" }
 proxenos-identity = { path = "crates/proxenos-identity" }
 proxenos-kernel = { path = "crates/proxenos-kernel" }
 proxenos-capabilities = { path = "crates/proxenos-capabilities" }

@@ -7,6 +7,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+default = []
+# ADR 0015 graduation: the mesh transport seam (`transport` module) + iroh
+# behind it. OFF by default so the `--workspace` gate never compiles iroh's
+# large transitive tree (the app `desktop` feature precedent); CI keeps the
+# feature building via an explicit `--features mesh` step on the linux job.
+mesh = ["dep:iroh", "dep:async-trait", "dep:proxenos-mesh-cert"]
+
 [dependencies]
 bytes.workspace = true
 futures-util.workspace = true
@@ -14,6 +22,12 @@ prost.workspace = true
 proxenos-proto.workspace = true
 proxenos-types.workspace = true
 thiserror.workspace = true
+# `mesh` feature only (ADR 0015): iroh is the QUIC/TLS-1.3 dial-by-EndpointId
+# transport; async-trait keeps `MeshTransport`/`MeshConn` dyn-compatible;
+# proxenos-mesh-cert supplies the `AuthorizedSet` the admission gate enforces.
+iroh = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+proxenos-mesh-cert = { workspace = true, optional = true }
 # `net`: UnixStream/UnixListener (unix) AND the Windows named-pipe + TcpStream
 # adoption paths (v1.0/phase-12 M12.1). `time`: the named-pipe client's
 # ERROR_PIPE_BUSY retry sleep. Both were previously satisfied only by workspace
@@ -47,3 +61,5 @@ windows-sys = { workspace = true, features = [
 tempfile.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tracing-subscriber.workspace = true
+# The `mesh` admit/reject loopback test generates throwaway iroh secret keys.
+rand_core = { workspace = true }

@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The mesh transport seam (ADR 0015) — `MeshTransport` / `MeshConn` /
+//! [`MeshStream`] — with [`IrohTransport`] behind it.
+//!
+//! Graduated from the `spikes/iroh-mesh` evaluation (recorded evidence: H1
+//! one-way-door admission, H5 frames-ride-iroh, H9 provision/revoke). The
+//! reversibility proof is the composition: a [`MeshStream`]'s bound is exactly
+//! the `AsyncReadWriteUnpin` the crate's [`Connection`](crate::Connection)
+//! boxes, so `Connection::from_iroh_stream` rides ANY `MeshTransport` impl —
+//! the frame model depends on the seam, not on iroh. iroh is the only impl
+//! today; the trait exists as ADR 0015's explicit transport-reversibility
+//! hedge (a WireGuard/Noise impl would slot in here on a no-go), not as
+//! premature abstraction.
+//!
+//! Two properties this module owns:
+//!
+//! - **Admission is the one-way door (H1).** [`AdmissionHook`] rejects a peer
+//!   whose TLS-verified `EndpointId` is not in the phone-rooted
+//!   [`AuthorizedSet`] at iroh's `after_handshake` — before any application
+//!   stream can open (`app_bytes_from_unauthorized == 0`, recorded).
+//! - **Presence is proxd's, not iroh's (H8).** iroh signals connection state
+//!   but performs no liveness detection or offline buffering; keepalive and
+//!   presence live above this seam.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::{Arc, RwLock};
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
+use iroh::endpoint::{
+    AfterHandshakeOutcome, ConnectingError, Connection, EndpointHooks, RelayMode,
+};
+use iroh::{Endpoint, EndpointAddr, SecretKey};
+use proxenos_mesh_cert::AuthorizedSet;
+use tokio::io::{AsyncRead, AsyncWrite};
+
+/// Stable mesh identity = the 32-byte Ed25519 `EndpointId` (ADR 0015: the
+/// address IS the key; there is no overlay IP).
+pub type MeshId = [u8; 32];
+
+/// Mesh transport failure.
+#[derive(Debug, thiserror::Error)]
+pub enum MeshError {
+    /// Binding the local endpoint failed.
+    #[error("mesh bind: {0}")]
+    Bind(String),
+    /// Dialing a peer failed (includes an `after_handshake` rejection by the
+    /// remote admission gate, surfaced as a connection error).
+    #[error("mesh dial: {0}")]
+    Dial(String),
+    /// Opening or accepting a stream on an established connection failed.
+    #[error("mesh stream: {0}")]
+    Stream(String),
+    /// The local endpoint has closed; no further connections will be accepted.
+    #[error("mesh endpoint closed")]
+    Closed,
+}
+
+/// A mesh bidirectional stream. This bound is identical to the crate's
+/// `AsyncReadWriteUnpin`, so any `MeshStream` boxes straight into
+/// [`Connection::from_iroh_stream`](crate::Connection::from_iroh_stream) —
+/// the H5 seam.
+pub trait MeshStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> MeshStream for T {}
+
+/// How a connection currently reaches its peer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PathKind {
+    /// Peer-to-peer UDP (possibly after a relay-assisted hole-punch).
+    Direct,
+    /// Traffic is being forwarded by a (content-blind) relay.
+    Relay,
+    /// Both path types observed within the sampling window.
+    Mixed,
+    /// Not yet measured. Measured population of these metrics is the
+    /// fleet-gated H4 milestone; local/offline connections report `Unknown`
+    /// rather than guessing.
+    #[default]
+    Unknown,
+}
+
+/// Per-connection path observability (the H4 plumbing shape). Fields are
+/// populated as far as the transport can honestly report them; the measured
+/// values under real NAT/relay are the fleet-gated H4 milestone.
+#[derive(Debug, Clone, Default)]
+pub struct PathMetrics {
+    /// Direct vs relayed (see [`PathKind`]).
+    pub path_kind: PathKind,
+    /// Smoothed round-trip time, when known.
+    pub rtt_ms: Option<f64>,
+    /// The relay in use, when the path is (or was) relayed.
+    pub relay_url: Option<String>,
+    /// Number of observed path migrations on this connection.
+    pub path_changes: u32,
+}
+
+/// A mesh transport: dial-by-identity, yielding multiplexed connections.
+///
+/// Deliberately iroh-free in its signatures (identity is a raw [`MeshId`],
+/// address hints are plain `SocketAddr`s) so the transport choice stays
+/// reversible behind this seam (ADR 0015 decision 1).
+#[async_trait]
+pub trait MeshTransport: Send + Sync {
+    /// This endpoint's own mesh identity.
+    fn local_id(&self) -> MeshId;
+
+    /// Dial `peer` (with optional direct-address `hints` for offline/LAN
+    /// determinism — discovery, hole-punch, and relay fallback are otherwise
+    /// the transport's concern). ALPN selects the protocol.
+    async fn dial(
+        &self,
+        peer: MeshId,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Box<dyn MeshConn>, MeshError>;
+
+    /// Accept the next **admitted** inbound connection. A peer refused by the
+    /// admission gate never yields a connection here (the H1 property) — its
+    /// failed handshake is logged and skipped, not surfaced as an error.
+    /// Returns [`MeshError::Closed`] once the endpoint shuts down.
+    async fn accept(&self) -> Result<Box<dyn MeshConn>, MeshError>;
+}
+
+/// An established mesh connection: one authenticated peer, N bidirectional
+/// streams (a concept the single-byte-stream local transports have no analog
+/// for).
+#[async_trait]
+pub trait MeshConn: Send + Sync {
+    /// The peer's **TLS-verified** mesh identity.
+    fn peer_id(&self) -> MeshId;
+
+    /// The ALPN this connection negotiated.
+    fn alpn(&self) -> Vec<u8>;
+
+    /// Current path observability for this connection.
+    fn path(&self) -> PathMetrics;
+
+    /// Open a new bidirectional stream. Note QUIC streams are lazy: the peer's
+    /// [`accept_stream`](Self::accept_stream) completes only once the first
+    /// bytes are sent.
+    async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError>;
+
+    /// Accept the next peer-initiated bidirectional stream.
+    async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError>;
+
+    /// Close the connection with an application error `code` and `reason`.
+    /// QUIC close — and dropping every handle, which closes implicitly — is
+    /// **immediate**: buffered tail data MAY be discarded, including data the
+    /// transport already acked. When the tail matters, confirm at the
+    /// application layer (await the peer's reply, or drain until the peer
+    /// closes) before closing.
+    fn close(&self, code: u32, reason: &[u8]);
+
+    /// Resolves when the connection closes; returns the close cause. Fast and
+    /// informative for a graceful close; an abrupt peer loss is NOT detected
+    /// promptly (iroh does no liveness — the H8 finding; presence is proxd's).
+    async fn closed(&self) -> String;
+}
+
+/// The H1 one-way door: an `EndpointHooks` impl that admits a peer iff its
+/// TLS-verified `EndpointId` is in the validated, unrevoked [`AuthorizedSet`],
+/// and otherwise rejects at `after_handshake` — **before any application
+/// stream can open**. The set is behind an `RwLock` so a rebuilt set applies
+/// to every SUBSEQUENT handshake (H9's refuse half).
+///
+/// **The hook alone does not tear down established connections.** A
+/// newly-revoked peer's live connections keep flowing until closed — tearing
+/// them down on revocation is the daemon layer's job (it owns the connection
+/// registry; the spike's H9 existing-connection teardown lived exactly there,
+/// above this seam), the same ownership split as presence (H8).
+///
+/// **Enforcement is symmetric**: iroh runs `after_handshake` for outgoing
+/// connections too, so production endpoints install the hook whether they
+/// dial, accept, or both — otherwise a revoked-but-live peer keeps receiving
+/// frames from healthy nodes that dial it off a stale `name→EndpointId`
+/// mapping. A hook-less bind is for tests only.
+#[derive(Clone, Debug)] // Debug is an `EndpointHooks` supertrait bound
+pub struct AdmissionHook {
+    authorized: Arc<RwLock<AuthorizedSet>>,
+}
+
+impl AdmissionHook {
+    /// Gate admissions against `authorized` (shared with whatever component
+    /// rebuilds the set from signed state — provision/revoke distribution is
+    /// distinct from enforcement, and they meet here).
+    pub fn new(authorized: Arc<RwLock<AuthorizedSet>>) -> Self {
+        Self { authorized }
+    }
+}
+
+impl EndpointHooks for AdmissionHook {
+    fn after_handshake<'a>(
+        &'a self,
+        conn: &'a Connection,
+    ) -> impl Future<Output = AfterHandshakeOutcome> + Send + 'a {
+        // Everything here is synchronous: the remote EndpointId is known
+        // post-handshake and the decision is a set lookup. No lock is held
+        // across an await point. A poisoned lock fails closed (deny).
+        let id = *conn.remote_id().as_bytes();
+        let authorized = self
+            .authorized
+            .read()
+            .map(|s| s.contains(&id))
+            .unwrap_or(false);
+        async move {
+            if authorized {
+                AfterHandshakeOutcome::Accept
+            } else {
+                AfterHandshakeOutcome::Reject {
+                    error_code: 1u32.into(),
+                    reason: b"unauthorized: endpoint not in mesh membership".to_vec(),
+                }
+            }
+        }
+    }
+}
+
+/// Upper bound on concurrently-driven inbound handshakes. Bounds the memory a
+/// handshake flood can pin while still preventing a single stalled peer from
+/// head-of-line-blocking admissions (a real rate limit is a mesh-phase
+/// concern; this only keeps the accept path un-wedgeable and bounded).
+const MAX_INFLIGHT_HANDSHAKES: usize = 64;
+
+// Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
+// not re-exported); one allocation per inbound handshake is negligible.
+type InflightHandshake =
+    std::pin::Pin<Box<dyn Future<Output = Result<Connection, ConnectingError>> + Send>>;
+
+/// The iroh implementation of the seam (ADR 0015: QUIC/TLS 1.3,
+/// dial-by-`EndpointId`, hole-punch + relay fallback).
+pub struct IrohTransport {
+    endpoint: Endpoint,
+    // In-flight inbound handshakes, driven concurrently by `accept`. An
+    // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
+    // one at a time would serialize every admission behind the slowest peer —
+    // a silent dialer would hold the loop for the full QUIC idle timeout
+    // (~30 s). Behind a tokio Mutex: concurrent `accept` callers serialize,
+    // which matches the one-accept-loop usage.
+    inflight: tokio::sync::Mutex<FuturesUnordered<InflightHandshake>>,
+}
+
+impl IrohTransport {
+    /// Bind an offline, direct-only endpoint (loopback, `RelayMode::Disabled`,
+    /// no discovery) — deterministic for local/same-host use and tests, and it
+    /// contacts no n0 infrastructure (the H3a posture).
+    pub async fn bind_local(
+        secret: SecretKey,
+        alpns: Vec<Vec<u8>>,
+        admission: Option<AdmissionHook>,
+    ) -> Result<Self, MeshError> {
+        Self::bind(secret, alpns, RelayMode::Disabled, admission, true).await
+    }
+
+    /// General bind on the `Minimal` preset. `relay` selects the relay
+    /// posture; `loopback_only` binds `127.0.0.1:0` (no LAN exposure);
+    /// `admission` installs the H1 gate — on EVERY production endpoint,
+    /// dial-side included (see [`AdmissionHook`]; enforcement is symmetric).
+    /// A bind without one accepts and dials any endpoint that knows the ALPN
+    /// — appropriate only for tests.
+    pub async fn bind(
+        secret: SecretKey,
+        alpns: Vec<Vec<u8>>,
+        relay: RelayMode,
+        admission: Option<AdmissionHook>,
+        loopback_only: bool,
+    ) -> Result<Self, MeshError> {
+        let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(secret)
+            .alpns(alpns)
+            .relay_mode(relay);
+        if loopback_only {
+            builder = builder
+                .bind_addr((Ipv4Addr::LOCALHOST, 0))
+                .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
+        }
+        if let Some(hook) = admission {
+            builder = builder.hooks(hook);
+        }
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|e| MeshError::Bind(e.to_string()))?;
+        Ok(Self {
+            endpoint,
+            inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
+        })
+    }
+
+    /// Escape hatch to the underlying iroh endpoint for iroh-specific
+    /// configuration the seam deliberately does not model (e.g. custom relay
+    /// or discovery wiring). Code that only speaks the seam never needs it.
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    /// The locally bound socket addresses — usable as dial `hints` by peers
+    /// that can reach this endpoint directly (same host / LAN), keeping
+    /// offline operation deterministic without discovery.
+    pub fn bound_sockets(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets().into_iter().collect()
+    }
+}
+
+#[async_trait]
+impl MeshTransport for IrohTransport {
+    fn local_id(&self) -> MeshId {
+        *self.endpoint.id().as_bytes()
+    }
+
+    async fn dial(
+        &self,
+        peer: MeshId,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Box<dyn MeshConn>, MeshError> {
+        let id = iroh::PublicKey::from_bytes(&peer)
+            .map_err(|e| MeshError::Dial(format!("bad peer id: {e}")))?;
+        let mut addr = EndpointAddr::new(id);
+        for hint in hints {
+            addr = addr.with_ip_addr(*hint);
+        }
+        let conn = self
+            .endpoint
+            .connect(addr, alpn)
+            .await
+            .map_err(|e| MeshError::Dial(e.to_string()))?;
+        Ok(Box::new(IrohConn { conn }))
+    }
+
+    async fn accept(&self) -> Result<Box<dyn MeshConn>, MeshError> {
+        // A peer rejected by the AdmissionHook errors during establishment and
+        // never yields a Connection — its failure is logged and skipped (H1:
+        // the rejected peer cannot reach the application layer). Handshakes
+        // are driven CONCURRENTLY (bounded by MAX_INFLIGHT_HANDSHAKES): a
+        // stalled or slow peer cannot head-of-line-block admissions, because
+        // the next incoming is polled while earlier ones are still shaking.
+        let mut inflight = self.inflight.lock().await;
+        loop {
+            tokio::select! {
+                maybe = self.endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
+                    match maybe {
+                        Some(incoming) => inflight.push(Box::pin(incoming.into_future())),
+                        None => {
+                            // Endpoint closed: drain what's already
+                            // handshaking, then report closure.
+                            while let Some(res) = inflight.next().await {
+                                match res {
+                                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
+                                    Err(e) => tracing::debug!(
+                                        error = %e,
+                                        "mesh inbound handshake failed (admission reject or transport error)"
+                                    ),
+                                }
+                            }
+                            return Err(MeshError::Closed);
+                        }
+                    }
+                }
+                Some(res) = inflight.next() => match res {
+                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
+                    // An intended H1 rejection and a systemic failure (ALPN
+                    // mismatch, clock skew rejecting every member) look the
+                    // same to a silent loop — keep the error visible.
+                    Err(e) => tracing::debug!(
+                        error = %e,
+                        "mesh inbound handshake failed (admission reject or transport error)"
+                    ),
+                },
+            }
+        }
+    }
+}
+
+/// An iroh connection behind the [`MeshConn`] seam.
+pub struct IrohConn {
+    conn: Connection,
+}
+
+#[async_trait]
+impl MeshConn for IrohConn {
+    fn peer_id(&self) -> MeshId {
+        *self.conn.remote_id().as_bytes()
+    }
+
+    fn alpn(&self) -> Vec<u8> {
+        self.conn.alpn().to_vec()
+    }
+
+    fn path(&self) -> PathMetrics {
+        // Honest default: measured path population is the fleet-gated H4
+        // milestone; until then nothing is claimed.
+        PathMetrics::default()
+    }
+
+    async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+        let (send, recv) = self
+            .conn
+            .open_bi()
+            .await
+            .map_err(|e| MeshError::Stream(format!("open_bi: {e}")))?;
+        Ok(Box::new(tokio::io::join(recv, send)))
+    }
+
+    async fn accept_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
+        let (send, recv) = self
+            .conn
+            .accept_bi()
+            .await
+            .map_err(|e| MeshError::Stream(format!("accept_bi: {e}")))?;
+        Ok(Box::new(tokio::io::join(recv, send)))
+    }
+
+    fn close(&self, code: u32, reason: &[u8]) {
+        self.conn.close(code.into(), reason);
+    }
+
+    async fn closed(&self) -> String {
+        self.conn.closed().await.to_string()
+    }
+}
+
+// The graduated H1 gate, proven in-tree: an authorized member completes a real
+// proxd-frame round-trip over iroh through `Connection::from_iroh_stream`
+// (H5), while a non-member is refused at `after_handshake` and never reaches
+// the server's application layer (H1). Offline-deterministic: loopback,
+// RelayMode::Disabled, explicit dial hints — no discovery, no n0 contact.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Connection as IpcConnection;
+    use proxenos_mesh_cert::{AuthorizedSet, MeshRoot};
+    use proxenos_proto::ipc::PingResponse;
+    use std::time::Duration;
+
+    const ALPN: &[u8] = b"proxenos-mesh-test/0";
+    const NOW: u64 = 1;
+    const NEVER_EXPIRES: u64 = u64::MAX;
+
+    fn random_secret() -> SecretKey {
+        let mut seed = [0u8; 32];
+        rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
+        SecretKey::from_bytes(&seed)
+    }
+
+    async fn try_roundtrip(
+        t: &IrohTransport,
+        peer: MeshId,
+        hints: &[SocketAddr],
+    ) -> Result<(), String> {
+        let d = Duration::from_secs(10);
+        let conn = tokio::time::timeout(d, t.dial(peer, hints, ALPN))
+            .await
+            .map_err(|_| "dial timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let stream = tokio::time::timeout(d, conn.open_stream())
+            .await
+            .map_err(|_| "open_stream timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let mut framed = IpcConnection::from_iroh_stream(stream, conn.peer_id());
+        let ping = PingResponse {
+            daemon_version: "mesh-graduation".into(),
+        };
+        tokio::time::timeout(d, framed.send(&ping))
+            .await
+            .map_err(|_| "send timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let echoed: Option<PingResponse> = tokio::time::timeout(d, framed.recv())
+            .await
+            .map_err(|_| "recv timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        if echoed.as_ref() == Some(&ping) {
+            Ok(())
+        } else {
+            Err(format!("echo mismatch: {echoed:?}"))
+        }
+    }
+
+    fn member_payload(id: [u8; 32], device: &str) -> proxenos_mesh_cert::CertPayload {
+        proxenos_mesh_cert::CertPayload {
+            endpoint_id: id.to_vec(),
+            device_uuid: device.to_string(),
+            user_id: "u".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: NEVER_EXPIRES,
+            format_version: 0, // stamped by mint
+            capability_pubkey: vec![],
+            transport_key_kind: 0, // stamped by mint
+            not_before_unix: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn admits_member_rejects_nonmember_before_any_stream() {
+        // A phone-root stand-in mints certs for A (server) and B (member);
+        // C binds a valid iroh endpoint but holds no cert.
+        let (sk_a, sk_b, sk_c) = (random_secret(), random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "dev-a")).unwrap(),
+            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+        ];
+        let set = AuthorizedSet::from_state(&certs, None, &root.root_public_sec1(), NOW);
+        assert_eq!(set.len(), 2);
+        let authorized = Arc::new(RwLock::new(set));
+
+        // Enforcement is symmetric: BOTH members carry the hook (A gates its
+        // accepts; B gates its own dials — B's dial to A succeeds because A is
+        // in the set). C carries none and holds no cert.
+        let a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            Some(AdmissionHook::new(authorized.clone())),
+        )
+        .await
+        .unwrap();
+        let b = IrohTransport::bind_local(
+            sk_b,
+            vec![ALPN.to_vec()],
+            Some(AdmissionHook::new(authorized)),
+        )
+        .await
+        .unwrap();
+        let c = IrohTransport::bind_local(sk_c, vec![ALPN.to_vec()], None)
+            .await
+            .unwrap();
+
+        let a_id = a.local_id();
+        let a_hints = a.bound_sockets();
+        assert!(!a_hints.is_empty());
+
+        // Server: accept ONE admitted connection, echo one frame through the
+        // real proxd Connection, report who it was. After echoing, drain until
+        // the client closes — dropping the QUIC send-half un-drained would
+        // RESET the stream and could discard the not-yet-acked echo.
+        let server = tokio::spawn(async move {
+            let conn = a.accept().await.unwrap();
+            let peer = conn.peer_id();
+            let stream = conn.accept_stream().await.unwrap();
+            let mut framed = IpcConnection::from_iroh_stream(stream, peer);
+            assert_eq!(framed.peer().mesh_id, Some(peer));
+            let msg: PingResponse = framed.recv().await.unwrap().unwrap();
+            framed.send(&msg).await.unwrap();
+            let _ = framed.recv::<PingResponse>().await; // wait for client close
+            peer
+        });
+
+        // Unauthorized C first: the round-trip MUST fail (rejected at
+        // after_handshake — surfaced to the dialer as a dial/stream error).
+        let denied = try_roundtrip(&c, a_id, &a_hints).await;
+        assert!(denied.is_err(), "unauthorized peer completed a round-trip");
+
+        // Member B: byte-identical echo through the graduated seam.
+        try_roundtrip(&b, a_id, &a_hints).await.unwrap();
+
+        // The server's application layer only ever saw B — never C (H1).
+        let admitted = server.await.unwrap();
+        assert_eq!(admitted, id_b);
+    }
+}

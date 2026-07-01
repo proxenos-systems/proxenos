@@ -3,8 +3,14 @@
 **Status:** runnable-now slice BUILT + evidence recorded (iroh 1.0.1, dev-mac, 2026-07-01).
 H1/H5/H9/H8/H4/H3a/H3b run in `spikes/iroh-mesh/`; every evaluated criterion passes (H5 & H9
 full PASS, the rest PARTIAL from deferred hardware/graduation criteria only). **Recommendation:
-GO (go-with-mitigations on H4 discovery-metadata).** ADR 0015 drafted (Proposed). Deferred:
-H2/H4-measured/H3b-NAT (fleet), H6 (iOS Secure Enclave), H3c (relay cost model — graduation).
+GO (go-with-mitigations on H4 discovery-metadata).** **GRADUATED 2026-07-01:** ADR 0015
+**Accepted**; the `MeshTransport` seam + H1 admission gate live in `crates/proxenos-ipc`
+(OFF-by-default `mesh` feature), the DeviceCert in `crates/proxenos-mesh-cert` (+ the
+ratification-review format additions: type-tagged transport-key slot, `not_before`,
+device-scoped revocation); iroh is in the root workspace, deny.toml re-vetted
+(`[graph].targets`). Deferred: H2/H4-measured/H3b-NAT (fleet), H6 (iOS Secure Enclave),
+H3c (relay cost model) — and the **Custom-relay round-trip is a mesh-phase ENTRY gate**
+(no relay traversal was demonstrated in the spike; see ADR 0015 Consequences).
 **Scope class:** serialized trunk (mesh one-way door). Front-end of the real iroh mesh phase.
 
 ## Context
@@ -116,9 +122,10 @@ spikes/iroh-mesh/
   results/              # H*.jsonl land here
 ```
 
-Deps: `iroh = "1"`, `tokio` (full), `tokio-util` (codec), `prost`, `bytes`, `futures-util`,
-`p256` (ecdsa), `ed25519-dalek`, `serde`/`serde_json`, `sha2`, `zeroize`. All on the
-`deny.toml` allow-list; rustls/ring/quinn already in the root graph. **Because this branch
+Deps (as-built manifest): `iroh = "1"`, `tokio` (full), `tokio-util` (codec), `prost`,
+`bytes`, `futures-util`, `p256`, `rand_core`, `serde`/`serde_json`, `async-trait`,
+`anyhow` (this list originally over-stated `ed25519-dalek`/`sha2`/`zeroize` — never
+actual spike deps). All on the `deny.toml` allow-list. **Because this branch
 likely seeds the real phase, path-dep `proxenos-proto` by default** (it is prost-only, so the
 cross-workspace path-dep resolves cleanly and pulls no platform tree) and make H5 round-trip
 the **real** `ClientFrame`/`ServerFrame` — stronger evidence *and* a smaller graduation step.

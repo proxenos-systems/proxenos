@@ -316,6 +316,7 @@ impl Listener {
             pid: None,
             cid: Some(addr.cid()),
             vm_id: None,
+            mesh_id: None,
         };
         Ok((peer, Connection::from_parts(stream, peer)))
     }

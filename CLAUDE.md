@@ -745,27 +745,35 @@ or change an invariant, write it **in full there** and add/update **one line** h
   AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
 
-### Mesh coordinator & device identity (ADRs 0010–0012, forthcoming v2)
+### Mesh coordinator & device identity (ADRs 0010–0012, 0014–0015, forthcoming v2)
 
-- Addressing (ADR 0012): a mesh `IP→device` binding is authoritative ONLY via a
-  phone-rooted-chain signature; the coordinator may *propose* a candidate address and
-  *publish* a `name→address` map, but never *signs, holds, or alters* the binding
-  (resolves `0011`'s `mesh_ip` as bind/N).
-- Pluggable allocator (ADR 0012): `mesh_ip` is phone-signed; the *allocator* is a
-  separate, pluggable concern (prosumer: phone; org: coordinator proposes, chain
-  signs). Phone-allocation must not be hard-coded as the only path.
+- Addressing (ADRs 0012+0015): the mesh address IS the Ed25519 iroh `EndpointId` (no
+  overlay IP; `mesh_ip` removed); a binding is authoritative ONLY via a
+  phone-rooted-chain signature (`DeviceCert-signs-EndpointId`); the coordinator may
+  *publish* a `name→EndpointId` map but never signs the binding. (The 0012 allocator
+  rule is dissolved — no address allocation exists.)
+- Transport (ADR 0015): iroh (QUIC/TLS 1.3, dial-by-`EndpointId`) behind the
+  `MeshTransport` seam — `proxenos-ipc`'s OFF-by-default `mesh` feature; admission =
+  the `after_handshake` membership gate against the phone-rooted `AuthorizedSet`,
+  enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
+  relays are self-hosted + access-controlled (n0 is never a production path; the
+  Custom-relay round-trip is a mesh-phase entry gate). Cert seed: `proxenos-mesh-cert`
+  (type-tagged transport-key slot, `not_before`, device-scoped revocation).
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.
 - Self-host / no-plaintext (ADR 0012): the coordinator control channel is
   mesh-trust-root-authenticated with no plaintext mode; backends are localhost-only and
-  reached *through* the encrypted mesh; no supported config exposes a plaintext port.
-- Signature algorithm (ADR 0011): device/root signing is P-256/ECDSA, hardware-resident
-  in each platform's secure element, exactly one algorithm per cert `format_version` (no
-  runtime agility); software signing uses RFC 6979; `format_version` is the sole
-  algorithm-migration hook (PQC = a future version, likely a P-256+PQC hybrid).
-  WireGuard keys remain X25519. (v1.0.0 ships NO device cert — the v1 trust artifact is
-  the capability lattice.)
+  reached *through* the encrypted mesh (iroh QUIC/TLS 1.3); no supported config exposes
+  a plaintext port.
+- Signature algorithm (ADRs 0011+0015): device/root signing is P-256/ECDSA,
+  hardware-resident in each platform's secure element, exactly one algorithm per cert
+  `format_version` (no runtime agility); software signing uses RFC 6979;
+  `format_version` is the sole algorithm-migration hook (PQC = a future version, likely
+  a P-256+PQC hybrid). The transport key is a distinct, type-tagged Ed25519 iroh
+  `EndpointId`; **three keys kept distinct** (root · transport · future/0022
+  capability). (v1.0.0 ships NO device cert — the v1 trust artifact is the capability
+  lattice.)
 
 ## Workflow conventions
 

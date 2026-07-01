@@ -2,10 +2,12 @@
 
 A **quarantined** evaluation of [iroh](https://crates.io/crates/iroh) 1.0 as the transport
 substrate beneath Proxenos's future mesh — the **front-end of the mesh phase, not disposable
-work**. The verdict is GO, so on acceptance the durable artifacts (the trust model, the
-`mesh_ip`-free cert format, the `MeshTransport` seam, ADR 0015, and the recorded evidence)
-graduate into `crates/`; only the probe *harness* is a disposable evaluation vehicle. Building
-the production mesh is out of scope for this evaluation. Full plan + decision architecture:
+work**. The verdict was GO, and the graduation happened: **ADR 0015 is Accepted
+(2026-07-01)** and the durable artifacts live in `crates/` — the `MeshTransport` seam + H1
+admission gate in `crates/proxenos-ipc` (OFF-by-default `mesh` feature), the `mesh_ip`-free
+DeviceCert in `crates/proxenos-mesh-cert`. This tree remains in place as the recorded
+evidence vehicle; only the probe *harness* was ever disposable. Building the production mesh
+was out of scope for the evaluation. Full plan + decision architecture:
 [`docs/spikes/iroh-mesh-transport.md`](../../docs/spikes/iroh-mesh-transport.md); the
 transport decision it feeds: [ADR 0015](../../docs/decisions/0015-mesh-transport-iroh.md).
 

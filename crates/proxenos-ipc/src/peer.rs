@@ -54,6 +54,17 @@ pub struct PeerInfo {
     /// — because the 128-bit GUID does not fit the frozen
     /// `attribute_connection_vsock(cid: u32)` slot.
     pub vm_id: Option<Guid>,
+
+    /// Peer's mesh identity — the TLS-verified 32-byte Ed25519 `EndpointId`
+    /// (ADR 0015). `Some` for a stream adopted via
+    /// `Connection::from_iroh_stream` (the `mesh` feature); `None` on every
+    /// local transport. Like vsock/named-pipe peers, a mesh peer carries the
+    /// `uid: 0` placeholder — its authorization happened at the transport
+    /// admission gate (`after_handshake` membership check against the
+    /// phone-rooted `AuthorizedSet`), not via UID. The field is present
+    /// unconditionally (not feature-gated) so the frozen attribution surface
+    /// is identical with and without the `mesh` feature.
+    pub mesh_id: Option<[u8; 32]>,
 }
 
 /// Compares two UIDs. Pure; not the syscall path. Unix-only (the Windows
@@ -87,6 +98,7 @@ pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcEr
         pid: Some(ucred.pid.as_raw_nonzero().get()),
         cid: None,
         vm_id: None,
+        mesh_id: None,
     })
 }
 
@@ -112,6 +124,7 @@ pub fn read_peer_info(stream: &tokio::net::UnixStream) -> Result<PeerInfo, IpcEr
         pid: read_peer_pid_macos(fd),
         cid: None,
         vm_id: None,
+        mesh_id: None,
     })
 }
 
@@ -177,12 +190,15 @@ pub(crate) fn read_named_pipe_client(
         pid: Some(client_pid as i32),
         cid: None,
         vm_id: None,
+        mesh_id: None,
     })
 }
 
-// Cross-platform: the `PeerInfo` shape (incl. the v1.0/phase-12 `vm_id` field)
-// must hold on every target so the frozen attribution surface needs no trait
-// change. Runs in the normal gate on macOS/Linux/Windows.
+// Cross-platform: the `PeerInfo` shape (incl. the v1.0/phase-12 `vm_id` field
+// and the ADR 0015 `mesh_id` field) must hold on every target so the frozen
+// attribution surface needs no trait change. Runs in the normal gate on
+// macOS/Linux/Windows, with or without the `mesh` feature (the field is
+// unconditional by design).
 #[cfg(test)]
 mod shape_tests {
     use super::PeerInfo;
@@ -196,16 +212,33 @@ mod shape_tests {
             pid: None,
             cid: None,
             vm_id: Some(g),
+            mesh_id: None,
         };
         let without = PeerInfo {
             uid: 0,
             pid: Some(42),
             cid: None,
             vm_id: None,
+            mesh_id: None,
         };
         assert_eq!(with.vm_id, Some(g));
         assert!(without.vm_id.is_none());
         assert!(with.cid.is_none());
+    }
+
+    #[test]
+    fn carries_mesh_id() {
+        let id = [7u8; 32];
+        let mesh = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: None,
+            mesh_id: Some(id),
+        };
+        assert_eq!(mesh.mesh_id, Some(id));
+        // A mesh peer is neither a vsock nor an HvSocket peer.
+        assert!(mesh.cid.is_none() && mesh.vm_id.is_none());
     }
 }
 
