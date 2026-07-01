@@ -9,7 +9,11 @@ into two very differently-sized paths depending on how Lemonade upstream resolve
 its Anthropic-endpoint reasoning handling (issue #1370 / PR #1423). This stub
 records the decision, the locked findings from the deployment + integration
 deep-dive, and the trigger — so a future session does not re-derive them, or
-commit to the expensive path while the cheap one is about to become available.
+commit to the expensive path while the cheap one is about to become available. A
+**build-vs-adopt spike (resolved 2026-06-30, § below)** additionally settled *how*
+Path B's translation would land if it is ever built: **stopgap-and-wait now;
+build-pairwise-natively (not adopt) if reasoning-fidelity-now is ever forced;
+never a permanent IR subsystem.**
 
 ## What this is
 
@@ -114,6 +118,13 @@ has a credible expiry:
   very endpoint** whose reasoning behavior Path B routes around. If this (or a
   successor) lands and the Anthropic endpoint preserves thinking, Path A becomes
   available and Path B's Lemonade-specific motivation evaporates.
+  **(Update 2026-06-30: #1423 has since closed in favour of the draft **PR #2187**,
+  which *does* parse `<think>` → `thinking` content blocks with streaming support —
+  and #1423 itself moves Lemonade to *delegate* `/v1/messages` to llama.cpp/vLLM via
+  an `IAnthropicServer` capability, deleting ~750 lines of its own in-process
+  translation. Meanwhile vLLM (#33671, merged) and llama.cpp (#20090, fixed) already
+  preserve reasoning on their native `/v1/messages`. The gap is closing on all three
+  local engines — see the Trigger.)**
 
 Building Path B now risks investing in an invariant-overturning subsystem that
 upstream is about to make unnecessary. The correct move is to wait for #1423 (or
@@ -123,6 +134,100 @@ invariant-breaking) based on whether the pinned build preserves thinking on the
 Anthropic endpoint. Until then, if a Lemonade backend is wanted at all, the honest
 stopgap is the **thinking-dropping Anthropic-endpoint pass-through** (Path A's
 mechanics without the reasoning), explicitly labeled as the accommodation it is.
+
+## Build-vs-adopt spike (resolved 2026-06-30)
+
+Before ever committing to Path B's cost, a focused spike settled one question: if the
+translation is built, does proxd **adopt** an existing Rust conversion core in-process,
+**build** it natively, or keep **deferring**? Method: five Rust vendoring candidates
+inspected at pinned commits (one Sonnet-5 subagent each, file-level evidence) against five
+axes — extractability (a clean in-process cut, or welded to a server/runtime?), license
+(AGPL-vendor-compatible?), fidelity (request / response / **streaming SSE delta** /
+`reasoning_content`→`thinking` / `tool_calls`→`tool_use` interleave / **thinking+signature
+across a tool round-trip** / the non-standard #1370 shape), maturity/supply-chain, and
+removability — plus an oracle/reference survey.
+
+**Verdict: keep deferring (stopgap-and-wait). If reasoning-fidelity-now ever becomes a hard
+requirement before upstream lands, BUILD pairwise natively — do NOT adopt. Never a permanent
+IR subsystem.**
+
+### Why adopt is rejected
+
+Four of five candidates lack the load-bearing half — the **reverse, Anthropic-as-a-server
+direction** (parse an inbound Anthropic request; emit an outbound Anthropic SSE response with
+`content_block_start/delta/stop` + thinking-block bookkeeping). They are *client* libraries or
+gateways that assume the upstream already speaks the client's wire format:
+
+- **llm-connector** (MIT, `lipish/llm-connector`@16a9269) — every provider adapter only
+  builds-request-*to* / parses-response-*from* that provider; the reverse Anthropic-emission
+  direction does not exist anywhere. Would supply only the OpenAI-facing half proxd's
+  `OpenAiCompatibleAdapter` already covers. (Its incremental `<think>`-tag / reasoning-only-chunk
+  parser in `src/sse.rs` is worth reading as a reference.) Solo-maintained; pulls `chrono`
+  (proxd is `time`-only).
+- **temm1e-providers** (MIT *declared, no LICENSE file* — trust-path blocker, `temm1e-labs/temm1e`@7cb5b5c)
+  — its IR `ContentPart` has **no thinking variant**; Anthropic thinking blocks hit an `Unknown`
+  catch-all and are silently dropped (tested behaviour, not an oversight).
+- **AISIX** (Apache-2.0, `api7/aisix`@fd80c72) — **zero** thinking/signature support
+  (grep-confirmed across the proxy handler + both provider files); its IR carries a
+  `reasoning_content` field that *nothing reads* (dropped at the Anthropic encoder). Text +
+  tool_calls only.
+- **smg** (Apache-2.0, `lightseekorg/smg`@7ff6e03) — **welded**: no A↔O conversion exists at
+  all; each protocol is built independently off smg's own gRPC generation stream, and its HTTP
+  path relays bytes verbatim. "These are not translation layers — each is a first-class
+  implementation" (its own docs). Architecturally built to *avoid* what proxd needs.
+
+The one fidelity-complete candidate — **TensorZero** (Apache-2.0, `tensorzero/tensorzero`@62eb8f6:
+full thinking+signature round-trip, separate `ThinkingDelta`/`SignatureDelta`, a `(type,id)`-keyed
+order-agnostic streaming merge, #1370 handled via independent per-field checks, production-tested) —
+is **archived / company-defunct since 2026-06-12**. Adopting it means vendoring ~4–8 K LOC of
+reshimmed extract into a security daemon's trust path that *nobody maintains* — failing the
+spike's "nearly-free, trivially-removable" bar. The genuinely-reusable small pieces (the #1370
+independent-per-field fix) are trivially writable.
+
+### Two structural findings that outlast the candidate choice
+
+1. **The thinking-block `signature` is fabricated for every local-model approach** (vLLM emits
+   `uuid.uuid4().hex`; universal across the surveyed implementations — no OSS model has real
+   cryptographic provenance to forward). "Faithful thinking-across-tool-turns with *real*
+   signatures" is **structurally unavailable** whether proxd builds, adopts, or waits. If proxd
+   ever emits one, it is a **locally-synthesized / opaque** token from day one (the
+   `SandboxControlHello.nonce` / `Secret` discipline), never an authenticity claim.
+2. **Three independent codebases converge on the identical #1370 fix** (LiteLLM
+   `is_chunk_non_empty` / PR #23694, vLLM's reasoning handling, anthropic-proxy-rs `stream.rs`):
+   treat each delta field (`content` / `reasoning_content` / `tool_calls`) as independently
+   present-or-absent per chunk; never gate emission of one on the presence of another. That is
+   the known structural answer for a native build — small and clear.
+
+### The build (if forced): pairwise, not IR; with an oracle harness, not a live dependency
+
+- **Pairwise Anthropic↔OpenAI, not a general IR.** At two wire flavors (v1.1 Lemonade + v1.2
+  vLLM are *both* OpenAI-compatible-flavored — no third distinct wire format on the roadmap), an
+  IR is premature abstraction (the repo's own "no generic parameters before a second call site").
+  Keep llm-rosetta's reasoning-aware hub-and-spoke IR design *on file* as the architecture to
+  switch to **iff** a genuine third wire format appears (a native Gemini backend, or the mesh
+  cross-node protocol per ADR 0010/0012) — that is the crossover trigger, not before.
+- **Canonical reference:** vLLM's `vllm/entrypoints/anthropic/serving.py` (Apache-2.0) — the
+  architectural mirror (Anthropic ingress → internal OpenAI → back to Anthropic SSE), small
+  enough to read end-to-end; copy its `BlockState` SSE sequencer, *not* its synthetic signature.
+- **Differential oracles + fixtures:** LiteLLM (primary) + anthropic-proxy-rs (secondary, Rust)
+  driven against a hand-written stub OpenAI-compatible backend emitting the six real shapes
+  (interleaved text+tool_calls; reasoning co-occurring with content; the literal #1370
+  reasoning-only phase; a multi-turn tool round-trip echoing a prior thinking block + signature;
+  redacted_thinking; parallel tool_calls); agreed diffs promoted to committed golden `*_table.rs`
+  fixtures replayed with no network at `cargo nextest` time (the no-live-network-in-tests
+  discipline). The oracle harness is curation-time only — valuable for a native build *and* as
+  regression fixtures if proxd ends up consuming upstream's native endpoints instead.
+
+### What proxd owns regardless (no candidate provides these)
+
+The **fidelity-driven cross-flavor routing** (relax the `flavor_admits_kind` hard filter for a
+deliberate *consume-the-OpenAI-endpoint-to-preserve-reasoning* path — its own ADR; a new
+`FilterStage`, `FilterStage` already being `#[non_exhaustive]`) · the `backend_flavor` threading
+distinct from the request flavor (`dispatch.rs` forward path) · the verbatim-forwarding
+**carve-out** (translation only on that path; same-flavor stays byte-verbatim — a scoped
+exception to `future/0026`, not a deletion) · the #1370 shim · audit attribution (`route.decided`)
+· the auth boundary · the signature-as-opaque discipline · the common groundwork below · and the
+**removal/teardown plan** for when upstream closes the gap.
 
 ## Locked decisions from the deep-dive (common to both paths unless noted)
 
@@ -150,14 +255,24 @@ mechanics without the reasoning), explicitly labeled as the accommodation it is.
 
 ## Trigger / revisit condition
 
-Revisit when **PR #1423 (or the Anthropic-endpoint rework that supersedes it)
-merges** and a pinned Lemonade release can be validated for one question: *does the
-Anthropic endpoint preserve reasoning as `thinking` content blocks?* Yes → Path A
-(the phase-9 drop-in). No → reassess Path B against its full cost (the `0026`
-invariant + the routing-model change + the streaming translation), including
-whether a second OpenAI-only backend has arrived to share the translation
-investment. Either way, `BackendKind::Lemonade` + the auth boundary + the
-NPU-fallback routing + the version pin are common groundwork.
+Revisit when **Lemonade PR #2187 (or the Anthropic-endpoint rework that supersedes
+it) merges** and a pinned Lemonade release can be validated for one question: *does
+the native `/v1/messages` endpoint preserve reasoning as `thinking` content blocks?*
+Yes → Path A (the phase-9 drop-in). No → reassess Path B against its full cost (the
+`0026` invariant + the routing-model change + the streaming translation) — and, per
+the spike above, **build pairwise natively, do not adopt**. Either way,
+`BackendKind::Lemonade` + the auth boundary + the NPU-fallback routing + the version
+pin are common groundwork.
+
+The broader signal strengthens the wait: the reasoning gap is closing on **all three**
+local engines, not just Lemonade. vLLM's native `/v1/messages` already emits `thinking`
+(issue #29915 → **PR #33671, merged**); llama.cpp added thinking-block support to its
+Anthropic Messages API (**issue #20090, fixed**); and Lemonade's own in-flight work
+(**PR #2187**, draft) both parses `<think>`→`thinking` *and* moves to delegate
+`/v1/messages` to llama.cpp/vLLM (**PR #1423**). The industry's convergent answer is a
+native Anthropic endpoint that preserves reasoning — not broker-side translation — which
+is exactly why Path B stays deferred and, if ever forced, stays a deliberately
+time-boxed, cheap-to-delete bridge.
 
 ## References
 
@@ -167,5 +282,15 @@ NPU-fallback routing + the version pin are common groundwork.
 - v1.0/phase-7 — the deferred cross-flavor translation (Path B finally builds it).
 - Deep-dive: "Running Lemonade server on Bazzite for Strix Halo" — deployment eval
   + the proxd integration decisions distilled above.
-- Upstream: `lemonade-sdk/lemonade` issues #1370, #1511; PR #1423;
+- Upstream: `lemonade-sdk/lemonade` issues #1370, #1511, PRs #1423 (closed) / #2187
+  (draft); vLLM issue #29915 → PR #33671 (merged); llama.cpp issue #20090 (fixed);
   `docs/server/server_spec.md` (the "initial" Anthropic endpoint scope).
+- Build-vs-adopt spike (2026-06-30) — vendoring candidates inspected at pinned
+  commits: `lipish/llm-connector`@16a9269 (MIT), `temm1e-labs/temm1e`@7cb5b5c (MIT,
+  no LICENSE file), `api7/aisix`@fd80c72 (Apache-2.0), `lightseekorg/smg`@7ff6e03
+  (Apache-2.0), `tensorzero/tensorzero`@62eb8f6 (Apache-2.0, archived). Oracle /
+  reference survey: LiteLLM (`BerriAI/litellm`, MIT — primary diff oracle;
+  `is_chunk_non_empty` / PR #23694), vLLM `entrypoints/anthropic/serving.py`
+  (Apache-2.0 — canonical mapping reference), `m0n0x41d/anthropic-proxy-rs` (MIT —
+  secondary Rust oracle), `Oaklight/llm-rosetta` (MIT — the IR-vs-pairwise reference
+  architecture, arXiv 2604.09360).

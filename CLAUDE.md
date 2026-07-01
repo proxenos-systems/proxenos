@@ -179,11 +179,17 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.12.0** (the
+Registered audit kinds total **43**; workspace version **0.12.1** (a **post-phase-12
+docs de-risk** — the build-vs-adopt spike for the future Anthropic↔OpenAI
+reasoning-translation (`future/0031` Path B), folded into that note: **stopgap-and-wait;
+build-pairwise-natively-not-adopt if forced; never a permanent IR** — the reasoning gap
+is closing upstream (vLLM #33671 + llama.cpp #20090 already preserve thinking on native
+`/v1/messages`, Lemonade #2187 in-flight); a plain patch, no code/proto/migration
+change). It sits on `0.12.0` (the
 **v1.0/phase-12 close** — the native-Windows HCS Linux-UVM sandbox backend (the AVF
 twin, ADR 0013) + the recorded brokered LM Studio flagship on Mjolnir; `proxenos-hcs`
 the sole new allowed-`unsafe` crate; no new audit kind, no new IPC tag, no
-proto/migration). It sits on `0.11.0` (the **v1.0/phase-11 close** — the Pi + OpenCode
+proto/migration), which sits on `0.11.0` (the **v1.0/phase-11 close** — the Pi + OpenCode
 brokered local-only harnesses; both seeded, both **AVF-validated in-sandbox
 2026-06-25** (the config-from-env heredoc + a brokered tool-call; OpenCode's local
 tool-calling gate passed, the Vercel-AI-SDK risk disproven on capable models); the
