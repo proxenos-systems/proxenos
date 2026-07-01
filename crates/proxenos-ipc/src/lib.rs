@@ -39,6 +39,12 @@ mod peer;
 // Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
 #[cfg(windows)]
 mod pipe_security;
+// `mesh` feature only (ADR 0015): the graduated mesh transport seam —
+// `MeshTransport`/`MeshConn`/`MeshStream` with `IrohTransport` behind it, plus
+// the H1 `after_handshake` admission gate. OFF by default so the workspace
+// gate never compiles iroh.
+#[cfg(feature = "mesh")]
+mod transport;
 // OS-user resolution: `getpwuid_r` on Unix, a `None` fallback elsewhere
 // (the named-pipe peer carries no uid).
 #[cfg(any(unix, windows))]
@@ -63,6 +69,11 @@ pub use listener::default_socket_path;
 pub use peer::PeerInfo;
 #[cfg(unix)]
 pub use peer::read_peer_info;
+#[cfg(feature = "mesh")]
+pub use transport::{
+    AdmissionHook, IrohConn, IrohTransport, MeshConn, MeshError, MeshId, MeshStream, MeshTransport,
+    PathKind, PathMetrics,
+};
 pub use user_lookup::{OsUserName, lookup_local_user};
 #[cfg(unix)]
 pub use vsock::AsyncVsockStream;

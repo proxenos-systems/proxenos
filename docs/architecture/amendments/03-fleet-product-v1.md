@@ -4,6 +4,12 @@
 > **Date:** 2026-05-19 (revised same day to reflect ADR-0005 single-machine-first / mesh-deferred decisions)
 > **Amends:** [architecture/principles.md](../principles.md) Principles 1, 2, 4, 5, 6, 7, 11; adds Principles 14 and 15.
 > **Related:** [decisions/0004-v1-product-pivot-fleet-orchestration.md](../../decisions/0004-v1-product-pivot-fleet-orchestration.md), [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md), [amendments/01-worker-tiering-and-provider-boundary.md](./01-worker-tiering-and-provider-boundary.md), [amendments/02-inference-backends.md](./02-inference-backends.md), [amendments/04-platform-for-harnesses.md](./04-platform-for-harnesses.md)
+>
+> **Note (2026-07-01):** the v2.0 mesh-transport deferral below ("WireGuard or Noise,
+> decided at the mesh phase PRD") is resolved by
+> [ADR 0015](../../decisions/0015-mesh-transport-iroh.md): iroh (QUIC/TLS 1.3,
+> dial-by-`EndpointId`). WireGuard/Noise mentions in this amendment read as the
+> historical deferral.
 
 ADR-0004 records the pivot from "agent OS" as v1 to fleet orchestration as v1. ADR-0005 further splits that pivot into a v1.0 single-machine release (free, no hosted infrastructure) and a v2.0 mesh release (paid, with hosted infrastructure for fleet coordination and TURN relays). This amendment lifts both decisions to the principle level: it restates which principles apply unchanged in v1.0, which evolve at v2.0 when mesh ships, which are deferred to v3+ (agent OS), and which are new.
 

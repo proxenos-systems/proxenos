@@ -1549,11 +1549,12 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
 
 ---
 
-## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, forthcoming v2)
+## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, forthcoming v2)
 
 See also `docs/decisions/0011-device-cert-format-and-trust-chain.md`,
 `docs/decisions/0012-zero-knowledge-boundary.md`,
 `docs/decisions/0014-trust-posture-and-recovery-reservation.md`,
+`docs/decisions/0015-mesh-transport-iroh.md`,
 `docs/decisions/0010-coordinator-open-closed.md`, and
 `docs/architecture/licensing-and-contribution.md`. These are the **by-construction**
 rules the v2 mesh coordinator and device-cert code must satisfy *before any of it is
@@ -1562,17 +1563,15 @@ certificate** (the v1 trust artifact is the local capability lattice). They draw
 zero-knowledge boundary the Licensing & contribution open/closed line above falls on.
 
 - **Addressing — the binding is authoritative only via a phone-rooted-chain
-  signature (ADR 0012).** A mesh `IP→device` binding is real ONLY when signed by the
-  phone-rooted certificate chain; the coordinator MAY *propose* a candidate address
-  and *publish* a `name→address` map (the naming authority), but it NEVER *signs,
-  holds, or alters* the binding. This is the resolution of `0011`'s deferred `mesh_ip`
-  decision in favour of bind/N.
-- **Pluggable allocator — `mesh_ip` is phone-signed, the allocator is separate
-  (ADR 0012).** The IP is signed into the cert by the chain, but *who allocates* it is
-  a distinct, pluggable concern — prosumer: the phone allocates and signs; org: the
-  coordinator proposes a non-colliding IP and the appropriate chain cert signs it in.
-  Phone-allocation MUST NOT be hard-coded as the only path (that traps out the org
-  tier).
+  signature (ADRs 0012, 0015).** The mesh address IS the Ed25519 iroh `EndpointId` —
+  there is no overlay IP (`mesh_ip` removed): an identity↔`EndpointId` binding is real
+  ONLY when signed by the phone-rooted certificate chain (`DeviceCert-signs-EndpointId`);
+  the coordinator MAY *publish* a `name→EndpointId` map (the naming authority) but NEVER
+  *signs, holds, or alters* the binding.
+- **The allocator rule is dissolved (ADR 0015).** With `mesh_ip` removed there is no
+  address allocation to make pluggable — a device generates its own transport keypair
+  and the chain signs it. The rule's purpose (never hard-code a phone-only path that
+  traps out the org tier) survives in 0011's chain-depth ≥ 2 issuance structure.
 - **Authorization vs policy — the cert binds authorization, the layer holds policy
   (ADR 0012).** The signed cert binds *authorization* (`role`, `allowed_routes`, chain
   position) — rare and re-issue-gated — while mutable operational *policy*
@@ -1581,20 +1580,34 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
 - **Self-host has no plaintext mode (ADR 0012).** The coordinator control channel is
   authenticated by the mesh trust root with NO plaintext fallback; backends stay
   localhost-only and are reached *through* the encrypted mesh (cross-host access is
-  daemon-to-daemon over WireGuard to a localhost backend — never a direct cross-host
-  backend connection or an exposed plain-HTTP port), so no supported configuration
-  exposes a plaintext port and the secure configuration is the path of least
-  resistance.
+  daemon-to-daemon over the iroh mesh transport — QUIC/TLS 1.3, ADR 0015 — to a
+  localhost backend — never a direct cross-host backend connection or an exposed
+  plain-HTTP port), so no supported configuration exposes a plaintext port and the
+  secure configuration is the path of least resistance.
 - **Cert/root signing is P-256/ECDSA, one algorithm per `format_version` (ADR 0011).**
   Device and root signing keys are P-256/ECDSA, hardware-resident in each platform's
   secure element (Secure Enclave / StrongBox / TPM), with EXACTLY one signature
   algorithm per cert `format_version` and NO runtime algorithm agility (software-only
   roots sign with RFC 6979 deterministic ECDSA); `format_version` is the sole
   algorithm-migration hook — post-quantum arrives as a future version (likely a
-  P-256 + PQC hybrid), never two live algorithms in one version. The WireGuard key
-  stays a separate X25519 key, and Ed25519 was rejected as the cert/root algorithm
-  because no secure element reliably implements it (the `future/0022` cross-host
-  capability-token envelope's Ed25519 is a distinct runtime grant, unaffected).
+  P-256 + PQC hybrid), never two live algorithms in one version. The transport key is
+  a separate, type-tagged Ed25519 iroh `EndpointId` (ADR 0015; `transport_key_kind` in
+  the cert) — **three keys, kept distinct**: the P-256 enclave root, the Ed25519
+  transport identity, and the `future/0022` capability-envelope Ed25519 (a distinct
+  cert slot; unifying transport + capability keys would escalate the accepted phone
+  software-key downgrade from "impersonate an endpoint" to "forge capability grants").
+  Ed25519 was rejected as the cert/ROOT algorithm because no secure element reliably
+  implements it — iroh's Ed25519 *transport* identity does not reopen that decision.
+- **Mesh transport is iroh behind the `MeshTransport` seam (ADR 0015).** QUIC/TLS 1.3,
+  dial-by-`EndpointId`, hole-punch + relay fallback; the seam (`proxenos-ipc`'s
+  OFF-by-default `mesh` feature) keeps the choice reversible. Admission is the H1
+  one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
+  rejected at `after_handshake` before any application byte — and enforcement is
+  **symmetric** (every production endpoint installs the hook, dial-side included).
+  Presence/keepalive is proxd's, never iroh's (H8: iroh does no liveness detection).
+  Production relays are self-hosted `iroh-relay` with access control (never an open
+  relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
+  round-trip is a mesh-phase entry gate.
 - **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.

@@ -39,8 +39,9 @@ use tokio::net::UnixStream;
 /// Marker trait combining the `AsyncRead + AsyncWrite + Unpin + Send`
 /// bounds the Connection's stream needs. Auto-implemented for any type
 /// satisfying those bounds; lets `Connection` hold its inner stream as
-/// a single trait object regardless of transport (UDS today, vsock
-/// from 4.5b, hypothetical TLS or QUIC later).
+/// a single trait object regardless of transport (UDS, vsock from 4.5b,
+/// HvSocket from v1.0/phase-12, and — the once-hypothetical QUIC, now
+/// realized — iroh mesh bi-streams behind the `mesh` feature, ADR 0015).
 pub trait AsyncReadWriteUnpin: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T> AsyncReadWriteUnpin for T where T: AsyncRead + AsyncWrite + Unpin + Send {}
 
@@ -77,6 +78,7 @@ impl Connection {
             pid: None,
             cid: Some(cid),
             vm_id: None,
+            mesh_id: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -108,6 +110,7 @@ impl Connection {
             pid: None,
             cid: Some(peer_cid),
             vm_id: None,
+            mesh_id: None,
         };
         Ok(Self::from_parts(stream, peer))
     }
@@ -154,6 +157,7 @@ impl Connection {
             pid: None,
             cid: None,
             vm_id: None,
+            mesh_id: None,
         };
         Ok(Self::from_parts(client, peer))
     }
@@ -192,8 +196,36 @@ impl Connection {
             pid: None,
             cid: None,
             vm_id: Some(vm_id),
+            mesh_id: None,
         };
         Ok(Self::from_parts(stream, peer))
+    }
+
+    /// Adopt an iroh mesh bidirectional stream (the H5-proven
+    /// `tokio::io::join(recv, send)` bridge) and wrap it as a `Connection` —
+    /// the mesh member of the `from_*` adoption family (ADR 0015).
+    ///
+    /// `mesh_id` is the peer's **TLS-verified** Ed25519 `EndpointId`
+    /// (`MeshConn::peer_id`), recorded in [`PeerInfo::mesh_id`]. Unlike the
+    /// sandbox channels there is no nonce handshake to run: the transport
+    /// itself authenticated the peer (iroh's QUIC/TLS-1.3 handshake proves
+    /// possession of the `EndpointId` key) and the admission gate
+    /// (`transport::AdmissionHook`) already enforced mesh membership before
+    /// any stream could open — the identity is a property of the connection,
+    /// not a claim by the guest.
+    #[cfg(feature = "mesh")]
+    pub fn from_iroh_stream(
+        stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+        mesh_id: [u8; 32],
+    ) -> Self {
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: None,
+            vm_id: None,
+            mesh_id: Some(mesh_id),
+        };
+        Self::from_parts(stream, peer)
     }
 
     pub(crate) fn from_parts<S: AsyncReadWriteUnpin + 'static>(stream: S, peer: PeerInfo) -> Self {

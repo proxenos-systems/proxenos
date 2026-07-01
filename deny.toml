@@ -7,6 +7,23 @@
 #
 # Run:  cargo deny check licenses
 
+[graph]
+# Evaluate only the targets Proxenos ships (Linux, macOS, Windows — both
+# arches). Without this, cargo-deny walks every possible target, including
+# wasm32 — which pulls iroh-relay's browser-websocket stack (ws_stream_wasm /
+# pharos / async_io_stream, all `Unlicense`) into the license check even though
+# no Proxenos artifact ever compiles them. Scoping targets keeps the license
+# policy itself unrelaxed (ADR 0015 graduation; the alternative — allowing
+# `Unlicense` — would widen the policy for code we never build).
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
 [licenses]
 # Only licenses compatible with distributing the workspace under AGPL-3.0-only.
 # GPL-2.0-only is deliberately ABSENT (incompatible with the v3 family); SSPL,

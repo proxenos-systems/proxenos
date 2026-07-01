@@ -1,0 +1,46 @@
+//! iroh mesh transport evaluation spike — see docs/spikes/iroh-mesh-transport.md.
+//!
+//! Throwaway/quarantined: its own workspace root, `publish = false`, outside
+//! the main gate. No SPDX header required (the CI `license` job sweeps only
+//! `crates/` + `app/src-tauri`), but kept AGPL by the repo default.
+//!
+//! This module currently holds only compile-time proofs of the two load-bearing
+//! iroh 1.0 facts the harness rests on, confirmed against the real 1.0.1 API
+//! before the modules are written. They compile iff the facts hold.
+
+pub mod admission;
+pub mod cert;
+pub mod coord;
+pub mod metrics;
+pub mod results;
+pub mod transport;
+pub mod wire;
+
+use iroh::endpoint::{RecvStream, SendStream};
+
+/// H5 bridge (type-level): iroh's half-streams satisfy tokio's io traits, so
+/// `tokio::io::join` yields one `AsyncRead + AsyncWrite + Unpin + Send` stream
+/// that the vendored proxd `LengthDelimitedCodec` / `Framed` can ride verbatim.
+/// If this compiles, "proxd's frame model rides iroh" is true at the type level.
+#[allow(dead_code)]
+fn _assert_h5_stream_bridge(recv: RecvStream, send: SendStream) {
+    fn is_read<T: tokio::io::AsyncRead + Unpin + Send>(_: &T) {}
+    fn is_write<T: tokio::io::AsyncWrite + Unpin + Send>(_: &T) {}
+    is_read(&recv);
+    is_write(&send);
+
+    let joined = tokio::io::join(recv, send);
+    fn is_framed_capable<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send>(_: &T) {}
+    is_framed_capable(&joined);
+}
+
+/// H1 keystone (type-level): the `after_handshake` hook can reject a connection
+/// *after* the TLS handshake (remote `EndpointId` + ALPN known) and *before* any
+/// application stream is accepted — the one-way-door interception point.
+#[allow(dead_code)]
+fn _assert_h1_reject_shape() -> iroh::endpoint::AfterHandshakeOutcome {
+    iroh::endpoint::AfterHandshakeOutcome::Reject {
+        error_code: 0u32.into(),
+        reason: b"unauthorized".to_vec(),
+    }
+}

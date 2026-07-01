@@ -17,6 +17,14 @@
 > 4): v2 launches hardware-rooted (the depth-1 prosumer default specified here), and the
 > reserved depth ≥ 2 is the hook for the deferred seed-escrow recovery mode
 > (`future/0035`). This decision is **not** changed.
+>
+> **Amended by:** [ADR 0015](0015-mesh-transport-iroh.md) (2026-07-01) — the mesh
+> transport is iroh (QUIC/TLS 1.3, dial-by-`EndpointId`), not WireGuard: the
+> transport-key slot holds a type-tagged Ed25519 iroh `EndpointId`, `mesh_ip` is
+> removed (addressing = `DeviceCert-signs-EndpointId`), and the X25519/boringtun
+> consequence is void. The P-256 root, Nebula field model, `format_version`
+> discipline, and reserved authorization fields are unchanged. Inline ⚠ notes mark
+> the amended passages; the original text is preserved as the decision record.
 
 ## Context
 
@@ -58,6 +66,11 @@ chain roots).
    device. (The cheap-now / six-month-migration-if-wrong decision from the
    architecture review.)
 
+   > ⚠ **Amended by ADR 0015:** the transport-identity key is the Ed25519 iroh
+   > `EndpointId` (type-tagged in the cert as `transport_key_kind`), not an X25519
+   > WireGuard key. The device-identity-≠-keys model and key rotation semantics are
+   > unchanged.
+
 2. **Trust chain: phone-rooted, depth-1 for prosumers, chain-depth ≥ 2 reserved.**
    The prosumer/self-host model is **mesh-root (phone) → device**, a single
    signature. The format reserves a **chain-depth field and the issuer-chain
@@ -79,6 +92,15 @@ chain roots).
      and the appropriate chain cert *signs it in* — but the binding is authoritative
      only via the phone-rooted-chain signature. See ADR 0012 for the addressing
      invariant and the reasoning behind bind/N.
+
+     > ⚠ **Amended by ADR 0015:** `mesh_ip` is **removed**, not reserved-inert — iroh
+     > has no overlay IP; the address *is* the `EndpointId`, and the addressing
+     > invariant re-homes onto `DeviceCert-signs-EndpointId`. The other three reserved
+     > fields stand, with one re-semantication: `allowed_routes` shifts from "CIDRs
+     > this node may *route for*" (subnet-router — no packet routing exists under
+     > dial-by-`EndpointId`) to "CIDRs this node may **proxy egress to**" (an
+     > application-layer gateway role).
+
    - **`allowed_routes`** — CIDR(s) a device may route for, for the
      gateway / subnet-router role.
    - **`role`** — role claims (plain node, relay, gateway, and headroom for
@@ -130,6 +152,10 @@ chain roots).
   (bind/N) with a pluggable allocator; the coordinator may propose and name an
   address but never signs or alters the binding. The full reasoning and the
   boundary it enforces live in ADR 0012; this ADR carries only the field spec.
+
+  > ⚠ **Amended by ADR 0015:** resolved differently — the field is removed; the
+  > invariant (only the chain makes the binding authoritative) survives on
+  > `EndpointId`.
 - **One semantic decision remains genuinely open — flagged so it is not lost:**
   **where the depth-≥2 chain roots.** The prosumer root is the phone. The
   `org → user → device` chain needs a root: an **admin's phone** (preserves the
@@ -149,6 +175,14 @@ chain roots).
   support — not a residency candidate, and WireGuard mandates Curve25519). The
   post-quantum future arrives as a `format_version` (likely P-256 + PQC hybrid) via
   the negotiation already specified, never a second live algorithm.
+
+  > ⚠ **Amended by ADR 0015:** the WireGuard data plane is replaced by iroh
+  > (QUIC/TLS 1.3), so there is no X25519 WireGuard key and no `boringtun`. The
+  > transport key is the Ed25519 iroh `EndpointId` — software-resident, exactly as
+  > the X25519 key would have been, so no residency regression — and stays distinct
+  > from the `future/0022` capability key (0015 decision 4). The P-256 root-residency
+  > argument and PQC-as-version-bump path are unchanged.
+
 - **Auditability holds.** Cert format + validation being AGPL (0010) means the
   trust chain is verifiable end to end; a closed format would have made the
   unforgeable-trust claim uncheckable.
