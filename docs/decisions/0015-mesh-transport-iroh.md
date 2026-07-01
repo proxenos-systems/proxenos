@@ -1,0 +1,120 @@
+# ADR 0015 — Mesh transport: iroh / dial-by-EndpointId
+
+> **Status:** Proposed — ratify on review of the recorded spike evidence
+> (`docs/spikes/iroh-mesh-transport.md`; `spikes/iroh-mesh/results/`). The trust-model
+> one-way door (H1) is proven; the owner decided the `mesh_ip` disposition in-session.
+> **Date:** 2026-07-01
+> **Supersedes (on acceptance):** the WireGuard-specific data-plane statements of
+> [ADR 0011](0011-device-cert-format-and-trust-chain.md) (decision 1 keys-list,
+> decision 3 `mesh_ip`, and the "separate X25519 WireGuard key / boringtun"
+> consequence) and [ADR 0012](0012-zero-knowledge-boundary.md) (§1 "WireGuard-encrypted
+> end to end", the `mesh_ip` addressing bind, §5 "the data path is WireGuard").
+> **Resolves:** [ADR 0005](0005-defer-mesh-to-v2.md) / Amendment 03's explicitly
+> deferred mesh-transport decision ("WireGuard or Noise") → **QUIC/TLS 1.3 via iroh**.
+> **Related:** `docs/spikes/iroh-mesh-transport.md` (the evaluation + graduation path),
+> `future/0022` (the Ed25519 cross-host capability envelope — a *distinct* key slot),
+> `future/0033` (the v2 mesh data-plane this rewrites off WireGuard onto iroh).
+
+## Context
+
+The mesh transport substrate was unbuilt and its choice was **deferred** by ADR 0005 /
+Amendment 03 ("WireGuard or Noise, decided at the mesh phase PRD"). ADRs 0011 and 0012
+were written after that deferral but encoded WireGuard-specific *consequences* of a
+choice never actually closed (the X25519/boringtun data plane, the `mesh_ip` overlay
+address). This ADR closes the deferred decision and propagates its resolution.
+
+The candidate is **iroh** (Rust QUIC, dial-by-Ed25519-key, hole-punch + relay fallback,
+stable 1.0). It absorbs the connectivity plane as a maintained dependency while Proxenos
+keeps 100% of its differentiator — the phone-rooted P-256 trust root and the
+zero-knowledge coordinator — in its own code. iroh authenticates *that you are talking to
+endpoint X*; it imposes no authorization, policy, or trust-root model. That clean split is
+why it is worth adopting rather than building a WireGuard/Nebula overlay by hand.
+
+A quarantined evaluation spike (`spikes/iroh-mesh/`, its own workspace, iroh kept out of the
+main gate) evaluated it against iroh 1.0.1 with recorded, falsifiable evidence — the *harness*
+is a disposable vehicle, but the decision and the artifacts it produces are the seed of the
+mesh phase, not throwaway work. The load-bearing results (all recorded, all green on evaluated
+criteria):
+
+- **H1 (the one-way door) — proven.** A P-256 phone-root DeviceCert admits a peer iff its
+  Ed25519 `EndpointId` is in the validated, unrevoked membership set; an unauthorized /
+  foreign-root peer is rejected at iroh's `EndpointHooks::after_handshake` **before any
+  application data flows** (`app_bytes_from_unauthorized == 0`, `reject_stage =
+  after_handshake`). This is the result that gets ratified.
+- **H5 — proven.** proxd's exact length-delimited prost frame model (the vendored
+  `proxenos-ipc` codec) rides an iroh bidirectional stream — byte-identical echo, the same
+  16 MiB `FrameTooLarge` semantics, and a **real** `proxenos-proto` `ClientFrame` /
+  `ServerFrame` round-trip. The iroh half-streams satisfy tokio's io traits, so
+  `tokio::io::join` + the existing `Connection` boxing works unchanged.
+- **H9 — proven.** Provisioning and revocation distribute through an untrusted
+  signed-state cache that holds no key: provision→admit, revoke→refuse + existing-connection
+  teardown, tamper detection, and rollback resistance (monotonic seq).
+- **H8 — finding recorded.** A graceful close is fast and carries an informative cause; an
+  abrupt endpoint loss is **not** surfaced quickly (iroh does no liveness detection, its
+  documented non-goal) — so proxd owns presence/keepalive above iroh.
+
+## Decision
+
+1. **Adopt iroh as the mesh transport substrate**, behind a `MeshTransport` trait seam
+   (dial-by-identity, open-stream, framed send/recv) so the transport choice stays
+   reversible. Only two of five architectural layers move; both sit behind the seam:
+
+   | Layer | Was (0011/0012) | Now | Moves? |
+   |---|---|---|---|
+   | Trust root + cert format | P-256 enclave root, Nebula field model, `format_version`, no agility | identical | **No — one-way door** |
+   | Transport identity key | X25519 WireGuard key | iroh Ed25519 node key / `EndpointId` | Yes (rotatable-attribute swap) |
+   | Data-plane encryption | WireGuard | QUIC/TLS 1.3 | Yes (mechanism; E2E property survives) |
+   | Relay | DERP-style, opaque UDP | iroh-relay (a DERP descendant) | **No — phrase stays literally true** |
+   | Addressing | `mesh_ip` overlay IP, phone-signed | dial-by-`EndpointId` | Field removed; invariant re-homes |
+
+2. **Address = `EndpointId`; the `mesh_ip` field is removed.** `mesh_ip` was a WireGuard
+   IP-overlay routing vestige that iroh structurally lacks (there is no overlay IP; the
+   address *is* the key). The addressing invariant re-homes onto **`DeviceCert-signs-
+   EndpointId`**: only the phone-rooted chain makes an identity↔address binding
+   authoritative; the coordinator may publish a `name→EndpointId` map but never signs it.
+   Nothing is persisted (v1.0.0 ships no device cert; the format is frozen in the mesh
+   phase), so this is doc-only and reverts cleanly if a no-go emerges.
+
+3. **`role`, `chain_depth`, `allowed_routes` are retained** (transport-independent
+   authorization fields). The **P-256 / Nebula-field-model / `format_version` / no-agility
+   cert basis is unchanged** — the cert simply signs an `EndpointId` in the transport-key
+   slot instead of a WireGuard key.
+
+4. **Three keys, kept distinct.** P-256 = enclave cert/root signer (unchanged; iroh does
+   not reopen 0011's Ed25519-**root** rejection, which was about the enclave key). Ed25519
+   = iroh transport identity (new, attested by the cert). Ed25519 = `future/0022` capability
+   envelope signer (a **distinct** cert slot). Unifying the iroh node key with the
+   `future/0022` key would silently escalate the accepted phone software-key downgrade from
+   "impersonate an endpoint" to "forge capability grants" — forbidden.
+
+5. **Presence is proxd's, not iroh's** (H8): iroh signals connection state but does no
+   liveness detection or offline buffering. proxd owns keepalive/presence and
+   checkpoint/rewind resumability above the transport.
+
+## Consequences
+
+- **Amendments on acceptance:** ADR 0011 decision 1 (transport-key slot → iroh Ed25519
+  `EndpointId`), decision 3 (`mesh_ip` removed), and the X25519/boringtun consequence;
+  ADR 0012 §1 bullet 1 (WireGuard→QUIC) and bullet 5 (addressing re-homes onto
+  `EndpointId`) and §5; `invariants.md` "Mesh coordinator & device identity"
+  (the WireGuard-key clause and the `mesh_ip` addressing rule). The DERP-relay language in
+  0012 §1 stays literally true (iroh-relay is a DERP descendant) and needs no change.
+- **Zero-knowledge property survives; metadata caveat sharpened.** Application traffic is
+  QUIC/TLS-1.3-encrypted end-to-end between `EndpointId`s and iroh-relay is content-blind
+  (holds no session key), so the "never decrypt relay traffic" floor holds. The H4 audit
+  (deferred-measured) must reconcile iroh's *default* discovery (public DHT/DNS) with the
+  public "zero-knowledge" framing: the go-with-mitigations posture is coordinator-mediated
+  (private) discovery by default, keeping metadata within 0012 §2's already-conceded envelope.
+- **Graduation (H1-gated).** On acceptance the durable spike artifacts lift into `crates/`:
+  the `MeshTransport` trait into a new `crates/proxenos-ipc/src/transport.rs` (formalizing
+  the existing `from_*`/`bind_*` menu; `PeerInfo` gains `mesh_id`), the `mesh_ip`-free
+  DeviceCert into the real cert crate, and **iroh enters the workspace with its full
+  transitive tree re-vetted against `deny.toml`** (the spike's own lock was invisible to
+  root `cargo deny`). Until then iroh stays quarantined out of the main gate.
+- **Deferred, honestly staged:** H2 (fleet NAT/hole-punch direct-ratio), H4-measured
+  (metadata/latency numbers), H6 (iOS Secure-Enclave P-256 root — gated on H1's
+  byte-identical cert format), and H3c (self-hosted relay cost/latency model, a mesh-phase
+  graduation gate, not a v1.0 blocker). H7 (PQ posture) is informational.
+- **If a no-go had emerged** (e.g. `after_handshake` could not reject before app data), this
+  ADR would be withdrawn, 0011/0012 would stand, and the `MeshTransport` seam would host a
+  WireGuard/Noise implementation instead. H1 removed that branch.

@@ -1,0 +1,76 @@
+{
+  "iroh_version": "1.0.1",
+  "host": "dev-mac",
+  "hypotheses": [
+    {
+      "hypothesis": "H1",
+      "verdict": "PARTIAL",
+      "evaluated_pass": 11,
+      "evaluated_total": 11,
+      "deferred": [
+        "H6.enclave_root_admits -> ios-secure-enclave-device"
+      ],
+      "run_id": "1782890776277390000-27174"
+    },
+    {
+      "hypothesis": "H3a",
+      "verdict": "PARTIAL",
+      "evaluated_pass": 4,
+      "evaluated_total": 4,
+      "deferred": [
+        "H3a.self_hosted_iroh_relay_custom_pcap -> graduation-relay-process"
+      ],
+      "run_id": "1782890785841314000-27247"
+    },
+    {
+      "hypothesis": "H3b",
+      "verdict": "PARTIAL",
+      "evaluated_pass": 1,
+      "evaluated_total": 1,
+      "deferred": [
+        "H3b.relay_fallback_over_nat -> fleet-real-network",
+        "H3b.direct_upgrade_after_relay -> fleet-real-network"
+      ],
+      "run_id": "1782890786735977000-27248"
+    },
+    {
+      "hypothesis": "H4",
+      "verdict": "PARTIAL",
+      "evaluated_pass": 5,
+      "evaluated_total": 5,
+      "deferred": [
+        "H4.measured_rtt_ms -> fleet-real-network",
+        "H4.measured_first_byte_vs_direct_upgrade -> fleet-real-network",
+        "H4.measured_direct_ratio -> fleet-real-network"
+      ],
+      "run_id": "1782890784926552000-27246"
+    },
+    {
+      "hypothesis": "H5",
+      "verdict": "PASS",
+      "evaluated_pass": 5,
+      "evaluated_total": 5,
+      "deferred": [],
+      "run_id": "1782890777897024000-27222"
+    },
+    {
+      "hypothesis": "H8",
+      "verdict": "PARTIAL",
+      "evaluated_pass": 5,
+      "evaluated_total": 5,
+      "deferred": [
+        "H8.idle_timeout_eventual_detection_ms -> fleet-real-network",
+        "H8.true_kill_peer_gone_vs_network_pull -> fleet-real-network"
+      ],
+      "run_id": "1782890783970788000-27245"
+    },
+    {
+      "hypothesis": "H9",
+      "verdict": "PASS",
+      "evaluated_pass": 8,
+      "evaluated_total": 8,
+      "deferred": [],
+      "run_id": "1782890779524856000-27244"
+    }
+  ]
+}
