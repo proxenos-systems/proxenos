@@ -71,6 +71,18 @@
       "evaluated_total": 8,
       "deferred": [],
       "run_id": "1782890779524856000-27244"
+    },
+    {
+      "hypothesis": "M1.1",
+      "verdict": "PARTIAL",
+      "evaluated_pass": 15,
+      "evaluated_total": 15,
+      "deferred": [
+        "M1.1.zero_n0_pcap -> pcap-capture",
+        "M1.1.relay_forced_roundtrip_real_internet -> hetzner-box",
+        "M1.1.h3c_cost_model -> hetzner-box"
+      ],
+      "run_id": "1783032342171475000-15017"
     }
   ]
 }

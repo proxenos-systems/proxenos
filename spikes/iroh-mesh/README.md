@@ -29,13 +29,18 @@ Build/run it explicitly with `--manifest-path spikes/iroh-mesh/Cargo.toml` (or `
 | Piece | Role |
 |---|---|
 | `proxd-mesh-probe <h1\|h5\|h9\|h8\|h4\|h3a\|h3b>` | the scenario runner + evidence generator (writes `results/<H>.jsonl`) |
-| `mesh-root` | the phone-root stand-in (P-256 CA); mints DeviceCerts, signs revocation lists |
+| `proxd-mesh-probe <m11-serve\|m11-dial\|m11-load>` | the byzantion/1.1 entry-gate scenarios (below) |
+| `mesh-root provision` | the phone-root stand-in (P-256 CA); emits the M1.1 artifacts dir — device secrets + BOTH membership snapshots, root key never persisted |
 | `coord-cache` | the untrusted signed-state cache (holds no key; H9 drives it in-process) |
-| `relay-deploy` | emits the zero-n0 endpoint config (H3a) |
+| `relay-server` | the self-hosted, access-controlled relay (embeds `iroh-relay` as a library; byzantion/1.1) |
 
 Library modules: `wire` (vendored proxd codec + `FramedConn`), `cert` (the `mesh_ip`-free
 P-256 DeviceCert + revocation + `AuthorizedSet`), `admission` (the `after_handshake` gate),
-`transport` (the `MeshTransport` seam + `IrohTransport`), `coord`, `metrics`, `results`.
+`transport` (the `MeshTransport` seam + `IrohTransport`), `coord`, `metrics`, `results` —
+these are the pre-graduation copies the closed H* scenarios still run on. The byzantion/1.1
+modules (`m11`, `relay_access`, `snapshot`) instead drive the **graduated** crates
+(`proxenos-ipc --features mesh`, `proxenos-mesh-cert`) via path-dep, so the M1.1 evidence
+discharges the gate for the code that ships.
 
 ## Run it
 
@@ -65,3 +70,63 @@ hardware/graduation criteria). **Recommendation: GO** (go-with-mitigations on H4
 metadata). Deferred to later milestones: H2 + H4-measured + H3b-NAT (fleet), H6 (iOS Secure
 Enclave), H3c (self-hosted relay cost model — graduation). See the plan doc's "Graduation
 path" for what lifts into `crates/` on acceptance.
+
+## byzantion/1.1 — the mesh-phase ENTRY gate (M1.1)
+
+The Custom-relay round-trip the spike never demonstrated (H3a ran
+`RelayMode::Disabled`). Evidence: `results/M1.1.jsonl`; PRD:
+`docs/prds/byzantion/phase-1-mesh-transport.md` M1.1.
+
+**`relay-server`** embeds `iroh-relay` (the `server` feature) as a library because the
+stock binary's access modes are all connect-time-only: admission is the phone-rooted
+`AuthorizedSet` (`relay_access::MeshAccessControl`, `on_connect`), and a snapshot swap
+containing a revocation **proactively disconnects** the revoked endpoint's live relay
+connections (`Clients::disconnect`) — the relay-side complement of H9's daemon teardown
+that ADR 0015 requires. It refuses to start without a root pubkey + snapshot; there is no
+allow-all path. Relay events (allow/deny/disconnect) append to JSONL as the relay-side
+half of the evidence.
+
+### Stage A — LAN de-risk (single machine)
+
+```sh
+cd spikes/iroh-mesh && cargo build
+D=/tmp/m11-lan
+./target/debug/mesh-root provision --out $D --device a --device b --device d --stranger c --revoke d
+cp $D/snapshot-1.bin $D/live-snapshot.bin
+# relay-config.toml: http_bind=127.0.0.1:3340, root_pub/snapshot/events under $D (see scripts/relay-config.toml.tmpl, [tls] omitted)
+./target/debug/relay-server --config $D/relay-config.toml &
+./target/debug/proxd-mesh-probe m11-dial --dir $D --relay-url http://127.0.0.1:3340 \
+  --force path-selector --serve-inline true \
+  --swap-cmd "cp $D/snapshot-2.bin $D/live-snapshot.bin" \
+  --events-cmd "cat $D/relay-events.jsonl" \
+  --relay-stop-cmd "pkill -f 'relay-server --config $D'"
+```
+
+`--force path-selector` pins app data to the relay via a relay-only `PathSelector`
+(iroh's `unstable-custom-transports` feature — enabled in this spike only, never the
+workspace). Stage A de-risks; it does **not** discharge the gate.
+
+### Stage B — the discharging run (relay box + peer box, real internet)
+
+Only this run discharges the entry gate (real internet + a physical direct-path block +
+a zero-n0 pcap). Two small x86_64 Hetzner boxes; the relay needs an A record (ACME).
+
+1. **Relay box**: create with `scripts/hetzner-cloud-init.sh` as cloud-init user data
+   (firewall 22/80/443 only; a `proxenos-relay` systemd unit; rust toolchain). Point the
+   A record at it. `rsync` the built `relay-server`, a `relay-config.toml` filled from
+   `scripts/relay-config.toml.tmpl` (with `[tls]` → your domain + email), and the
+   `mesh-root provision` artifacts (`root-pub.sec1`, `snapshot.bin`); `systemctl start
+   proxenos-relay`.
+2. **Peer box** (`b`, the echo server): `scripts/peer-box-setup.sh setup`, then
+   `block-udp` (drops all UDP except DNS → direct QUIC impossible, relay-forced by
+   physics). Run `proxd-mesh-probe m11-serve --device b --relay-url https://<domain>
+   --force udp-firewall`.
+3. **Mac** (`a`/`c`/`d`, behind home NAT), capturing: run `tcpdump` to a text file over
+   the whole run, then `proxd-mesh-probe m11-dial … --force udp-firewall --pcap-text
+   <dump> --events-cmd "ssh relaybox cat …/events.jsonl" --swap-cmd "ssh relaybox cp
+   …/snapshot-2.bin …/snapshot.bin"`. The `--force udp-firewall` run + a clean pcap
+   discharges the gate and the spike's deferred `H3a` criterion.
+4. **H3c cost model**: `scripts/relay-sample.sh` on the box during a `proxd-mesh-probe
+   m11-load … --relay-sample <csv>` run → relay CPU/RSS/egress under synthetic load.
+
+The relay box stays up afterwards as standing infrastructure for byzantion/1.3–1.4.

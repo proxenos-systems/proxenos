@@ -1,0 +1,40 @@
+# proxenos relay-server config — byzantion/1.1 (see src/bin/relay_server.rs).
+# Copy to /etc/proxenos-relay/relay-config.toml and fill the placeholders.
+#
+# NEVER an open relay: root_pub + snapshot are hard startup requirements and
+# admission is the phone-rooted membership set. No config value can turn the
+# gate off, and nothing here ever carries an n0 default.
+
+# Plain-HTTP bind. With [tls] set this serves only the non-relay HTTP services
+# (the relay probe endpoint); WITHOUT [tls] it serves the relay itself over
+# plain HTTP — the Stage-A LAN de-risk posture ONLY, never the internet box.
+http_bind = "0.0.0.0:80"
+
+# From `mesh-root provision` (rsync'd to the box; see the README deploy loop).
+root_pub = "/etc/proxenos-relay/root-pub.sec1"
+
+# The live membership snapshot. Re-read every poll_secs (and on SIGHUP);
+# a revocation lands by swapping this file (e.g. copying snapshot-2.bin over
+# it) — live connections of revoked endpoints are disconnected proactively.
+snapshot = "/etc/proxenos-relay/snapshot.bin"
+poll_secs = 2
+
+# Relay-side evidence (allow/deny/disconnect events), append-only JSONL.
+events_jsonl = "/var/lib/proxenos-relay/events.jsonl"
+
+[tls]
+# The relay's public DNS name — an A record pointing at this box. Peers use
+# https://<domain> as their RelayUrl. Certs via built-in ACME (TLS-ALPN-01,
+# no certbot); they persist under cache_dir across restarts.
+https_bind = "0.0.0.0:443"
+domain = "RELAY_DOMAIN"
+contact = "OPERATOR_EMAIL"
+# Let's Encrypt PRODUCTION directory. Staging certs will NOT verify in iroh
+# clients — leave true for a real deploy.
+prod_acme = true
+cache_dir = "/var/lib/proxenos-relay/acme"
+
+# QUIC address discovery (port 7824) is deliberately NOT supported by this
+# binary: the relay round-trip doesn't need it, and a TCP-only relay keeps the
+# peer-box "block all UDP" forcing argument airtight (direct QUIC = UDP; the
+# only remaining path is the relay's TCP/TLS 443).
