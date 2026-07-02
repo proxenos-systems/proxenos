@@ -176,7 +176,7 @@ poleis codenames per `docs/naming.md`): opened 2026-07-01 on the iroh graduation
 gate in `proxenos-ipc` behind the OFF-by-default `mesh` feature, the DeviceCert in
 `proxenos-mesh-cert`). Discharges the Custom-relay ENTRY gate first (byzantion/1.1),
 then cert-format-freeze completion, the daemon teardown/presence layer, and the
-fleet/iOS hardware milestones. No version bump until phase close.
+fleet/iOS hardware milestones. No version bump until phase close (→ `0.13.0`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -296,9 +296,11 @@ qualify the track:
 - **We follow [SemVer](https://semver.org/): the version reflects API stability and
   compatibility, not the roadmap generation.** We are **pre-1.0 (`0.x`)** — the public
   surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly what
-  `0.y.z` signals. **Within `0.x`, the minor digit tracks the v1.0 phase number:** bump to
-  `0.N.0` when **v1.0/phase-N closes**; patches (`0.N.x`) are fixes / docs / housekeeping
-  during that phase's development. **Starting v1.0/phase-10 the patch digit tracks the
+  `0.y.z` signals. **Within `0.x`, the minor digit is a cross-track phase-close ledger** (it tracked
+  the v1.0 phase number through 1–12; Byzantion phases continue the same count —
+  `byzantion/phase-1` closes at **`0.13.0`**, resolved 2026-07-02): bump to the next
+  `0.N.0` when a phase closes, whichever track; patches (`0.N.x`) are fixes / docs /
+  housekeeping during that phase's development. **Starting v1.0/phase-10 the patch digit tracks the
   MILESTONE within the phase** (`0.<phase>.<milestone>`): each milestone commit revs the
   patch (phase-10 runs `0.10.1`→`0.10.4` across its four milestone commits) and the phase
   "closes" at its final-milestone version, not `0.N.0`. (Phases 1–9 closed at `0.N.0` with

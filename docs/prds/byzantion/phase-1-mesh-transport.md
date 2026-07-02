@@ -31,11 +31,10 @@
 > order is load-bearing. M1.4 (fleet) and M1.5 (iOS) are hardware-gated, discrete,
 > end-of-phase (the repo's platform-milestone convention), and depend on the trunk
 > but not on each other.
-> **Version:** NO bump during the phase (bump-at-close only). Close-version
-> candidate: **`0.13.0`** — the 0.x minor keeps ticking as a pure progress ledger
-> across phase *tracks*, Byzantion phases included (the CLAUDE.md versioning text gains
-> that one-line clause at close; confirm then). The alternative (a different marker
-> for the track boundary) stays open — see Risks/open questions.
+> **Version:** NO bump during the phase (bump-at-close only). Close version:
+> **`0.13.0`** — RESOLVED (owner call, 2026-07-02): the 0.x minor is a pure
+> progress ledger across phase *tracks*, Byzantion phases included; the CLAUDE.md
+> versioning text carries the clause.
 
 ## Phase summary
 
@@ -268,15 +267,14 @@ load-bearing ones for this phase:
    phase's gate carrying them.
 5. iOS Secure-Enclave-signed byte-identical cert admits (H6) — same honest-deferral
    rule.
-6. The gate stays green throughout; no version bump before close; close bumps per
-   the convention decided at close (candidate `0.13.0`).
+6. The gate stays green throughout; no version bump before close; close bumps to
+   **`0.13.0`** (the cross-track progress-ledger convention, resolved 2026-07-02).
 
 ## Risks and open questions
 
-- **Close-version convention** (flagged in the header): `0.13.0` keeps the 0.x
-  minor a pure progress ledger across tracks; the counter-argument is that the
-  minor's "v1.0 phase number" reading breaks. Decide at close; one line in
-  CLAUDE.md either way.
+- **Close-version convention** — RESOLVED (owner call, 2026-07-02): the phase
+  closes at `0.13.0`; the 0.x minor is a cross-track phase-close ledger (the
+  "v1.0 phase number" reading of the minor digit is retired; CLAUDE.md updated).
 - **iroh-relay's access-control API surface** — verified against docs at M1.1
   start, not asserted from memory. If the surface can't do proactive
   per-`ConnectionId` disconnect, the relay-side revocation complement needs a
