@@ -142,8 +142,8 @@ The principles above describe the long-term architectural commitments. The v1.0 
 
 **In scope for v2.0:**
 
-- Principle 15 ([Amendment 03](amendments/03-fleet-product-v1.md)) — hosted control plane that's metadata-only; lands in `v2.0/phase-2`.
-- Cross-machine extensions to Principles 1, 2, 3, 9 (per [Amendment 03](amendments/03-fleet-product-v1.md)) — land with the mesh transport in `v2.0/phase-1`.
+- Principle 15 ([Amendment 03](amendments/03-fleet-product-v1.md)) — hosted control plane that's metadata-only; lands in `byzantion/phase-2` (the generation formerly labeled v2.0 — see [`docs/naming.md`](../naming.md)).
+- Cross-machine extensions to Principles 1, 2, 3, 9 (per [Amendment 03](amendments/03-fleet-product-v1.md)) — land with the mesh transport in `byzantion/phase-1` (OPEN; PRD [`docs/prds/byzantion/phase-1-mesh-transport.md`](../prds/byzantion/phase-1-mesh-transport.md)).
 
 **Deferred to v3+ (continuous evolution on the v1/v2 platform):**
 

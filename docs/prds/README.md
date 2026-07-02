@@ -7,15 +7,20 @@ Product PRDs for the platform's release tracks.
 ```
 prds/
 ├── README.md            (this file)
-├── v1.0/                v1.0 single-machine platform
+├── v1.0/                v1.0 single-machine platform (generation Α — "argos"; label retained)
 │   ├── README.md        v1.0 phase plan + dependency graph
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)
-├── v1.1/                v1.1 Lemonade backend addition (forthcoming)
-├── v1.2/                v1.2 vLLM backend addition (forthcoming)
-└── v2.0/                v2.0 mesh + paid tiers
-    ├── README.md        v2.0 phase plan (phase-1 mesh transport OPEN; 2–6 sketches)
+├── v1.1/                v1.1 Lemonade backend addition (forthcoming; rides within Argos)
+├── v1.2/                v1.2 vLLM backend addition (forthcoming; rides within Argos)
+└── byzantion/           generation Β — mesh + paid tiers (formerly labeled v2.0)
+    ├── README.md        Byzantion phase plan (phase-1 mesh transport OPEN; 2–6 sketches)
     └── phase-N-*.md     per-phase PRDs (lands as each is written)
 ```
+
+Major product generations are code-named after Greek poleis in Greek-alphabet order
+(Argos, Byzantion, …); `vX.Y` is reserved for actual SemVer releases. Closed tracks
+keep their historical labels (`v1.0/` stays `v1.0/`). Convention, mapping, and the
+full letter sketch: [`docs/naming.md`](../naming.md).
 
 ## How this relates to `docs/foundation/`
 

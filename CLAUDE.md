@@ -169,14 +169,14 @@ under `docs/architecture/`, close detail in commit bodies):
   criterion 8) are named-deferred. Deep-dive: `invariants.md` "Windows native
   sandbox" + the M12.x commit bodies.
 
-**Open: v2.0/phase-1 — mesh transport** (PRD
-`docs/prds/v2.0/phase-1-mesh-transport.md`; the first v2.0 phase): opened 2026-07-01
-on the iroh graduation (ADR 0015 Accepted; PR #47, merge `c478e84` — the
-`MeshTransport` seam + admission gate in `proxenos-ipc` behind the OFF-by-default
-`mesh` feature, the DeviceCert in `proxenos-mesh-cert`). Discharges the Custom-relay
-ENTRY gate first (v2.0/1.1), then cert-format-freeze completion, the daemon
-teardown/presence layer, and the fleet/iOS hardware milestones. No version bump until
-phase close.
+**Open: byzantion/phase-1 — mesh transport** (PRD
+`docs/prds/byzantion/phase-1-mesh-transport.md`; the first phase of generation Β —
+poleis codenames per `docs/naming.md`): opened 2026-07-01 on the iroh graduation
+(ADR 0015 Accepted; PR #47, merge `c478e84` — the `MeshTransport` seam + admission
+gate in `proxenos-ipc` behind the OFF-by-default `mesh` feature, the DeviceCert in
+`proxenos-mesh-cert`). Discharges the Custom-relay ENTRY gate first (byzantion/1.1),
+then cert-format-freeze completion, the daemon teardown/presence layer, and the
+fleet/iOS hardware milestones. No version bump until phase close.
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -267,6 +267,11 @@ intentionally not rewritten). The rules an agent must apply:
   `/sbin/proxenos-agent-entrypoint`).
 - **`πρόξενος`** — acceptable in doc flavor; not in normative spec text.
 - NOT `Proxenus` / `Proxeny` / `Proxenia` / `Proxen`. The spelling is fixed.
+- **Generation codenames** — major product generations are Greek **poleis in
+  Greek-alphabet order**: `argos` (Α — the v1.0 generation; retro-mapped, the `v1.0/`
+  label stands) · `byzantion` (Β — mesh). Lowercase in qualifiers/paths
+  (`byzantion/phase-1`), Title-case in prose; `vX.Y` is reserved for SemVer releases.
+  Full rules + the 24-letter sketch: `docs/naming.md`.
 
 ## Phase & milestone references
 
@@ -276,8 +281,8 @@ qualify the track:
 | Qualifier | Track | Phases |
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
-| `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `v2.0/phase-N` | v2.0 mesh product (`docs/prds/v2.0/`) | 1 mesh-transport (OPEN) · 2 coordination · 3 identity · 4 routing · 5 UI · 6 billing (2–6 sketches) |
+| `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (OPEN) · 2 coordination · 3 identity · 4 routing · 5 UI · 6 billing (2–6 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -309,10 +314,11 @@ qualify the track:
   compatible feature → minor, fix → patch. Applies to every crate using
   `version.workspace = true`.
 - **Roadmap generations align with SemVer releases by design,** so the two read
-  together: **v1.0** ships as **`1.0.0`**; **v1.1** (Lemonade) / **v1.2** (vLLM) are
-  backwards-compatible additions → **`1.1.0`** / **`1.2.0`** (minor); **v2.0** (mesh) is
-  the next major generation → **`2.0.0`**. The `vX.Y` name is the roadmap label; the
-  SemVer version is what ships.
+  together: **v1.0** (generation Α, "argos") ships as **`1.0.0`**; **v1.1** (Lemonade) /
+  **v1.2** (vLLM) are backwards-compatible additions → **`1.1.0`** / **`1.2.0`** (minor);
+  **byzantion** (generation Β, mesh — formerly labeled v2.0) is the next major
+  generation → **`2.0.0`**. The generation codename (or a closed track's legacy `vX.Y`
+  label) names the roadmap generation; the SemVer version is what ships.
 - **Progression** (the foundation milestones predate this convention — they bumped
   patch-only per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
   (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping)
@@ -895,14 +901,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   trust chain; zero-knowledge boundary; windows-native HCS UVM backend; trust
   posture + recovery reservation; mesh transport = iroh).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
-  `docs/prds/v1.0/phase-N-*.md`. `docs/prds/v2.0/README.md` — the mesh phase plan
-  (phase-1 OPEN).
+  `docs/prds/v1.0/phase-N-*.md`. `docs/prds/byzantion/README.md` — the mesh
+  (generation Β) phase plan (phase-1 OPEN).
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte
   reproducibility.
 - `docs/future/` — minor issues not blocking any release (consult before assuming an
   issue is unknown; add notes as `NNNN-<slug>.md` with a `Severity:` header).
   `docs/release-engineering-followups.md` — pre-1.0 release blockers.
-- `docs/naming.md` — the Proxenos naming story (metaphor + rename history).
+- `docs/naming.md` — the Proxenos naming story (metaphor + rename history) + the
+  poleis generation-codename convention (rules, mapping, the 24-letter sketch).
 - Per-crate `crates/*/README.md` — usage docs, one crate at a time.
 - `git log --oneline` + `git show <sha>` — milestone progress and rationale
   (verbose by design).

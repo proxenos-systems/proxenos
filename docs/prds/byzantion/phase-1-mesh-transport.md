@@ -1,4 +1,4 @@
-# PRD: v2.0/phase-1 — Mesh transport (iroh substrate, relay, cert freeze, daemon presence)
+# PRD: byzantion/phase-1 — Mesh transport (iroh substrate, relay, cert freeze, daemon presence)
 
 > **Status:** OPEN (opened 2026-07-01, on the iroh graduation — ADR 0015 Accepted,
 > PR #47 merge `c478e84`). The substrate this phase builds on is already in-tree:
@@ -33,7 +33,7 @@
 > but not on each other.
 > **Version:** NO bump during the phase (bump-at-close only). Close-version
 > candidate: **`0.13.0`** — the 0.x minor keeps ticking as a pure progress ledger
-> across phase *tracks*, v2.0 phases included (the CLAUDE.md versioning text gains
+> across phase *tracks*, Byzantion phases included (the CLAUDE.md versioning text gains
 > that one-line clause at close; confirm then). The alternative (a different marker
 > for the track boundary) stays open — see Risks/open questions.
 
@@ -53,7 +53,7 @@ entry gate on self-hosted infrastructure, complete and freeze the cert format, b
 the daemon-side connection supervisor, and then discharge the deferred
 hardware-gated evidence (fleet NAT numbers, iOS Secure-Enclave root). It ends where
 the coordinator begins: membership distribution, discovery, and cross-node
-attribution are v2.0/phase-2+.
+attribution are byzantion/phase-2+.
 
 ## Goals
 
@@ -74,13 +74,13 @@ attribution are v2.0/phase-2+.
 ## Non-goals
 
 - **The coordinator** (membership/discovery distribution service, ADR 0010/0014) —
-  v2.0/phase-2. M1.2's snapshot format is designed *for* the coordinator, but the
+  byzantion/phase-2. M1.2's snapshot format is designed *for* the coordinator, but the
   serving/distribution side is out; this phase's AuthorizedSet updates arrive by
   the spike's mechanism (a signed local snapshot), not a network service.
 - **`Requestor::FleetPeer` / the cross-host capability envelope** (`future/0022`) —
   mesh *ingress* into the dispatch/attribution path is the coordinator-era work.
   This phase's daemon layer manages connections; it does not route RPCs over them.
-- **Routing over the mesh** (v2.0/phase-4), the fleet UI (phase-5), billing
+- **Routing over the mesh** (byzantion/phase-4), the fleet UI (phase-5), billing
   (phase-6), `ee/` (a later mesh phase per ADR 0010).
 - **A TUN adapter / IP-interface presentation** — foreclosed deliberately by
   removing `mesh_ip` (ADR 0015 honest-costs c).
@@ -283,7 +283,7 @@ load-bearing ones for this phase:
   different mechanism (or the ADR's relay posture reopens).
 - **Relay ops ownership**: domain, TLS cert, monitoring for the Hetzner box —
   small but real standing infrastructure; the H3c cost model is the input to the
-  v2.0 pricing story (ADR 0005's precondition).
+  Byzantion pricing story (ADR 0005's precondition).
 - **Presence↔pool-registry integration depth** in M1.3: advisory-liveness
   surfacing is in; anything that makes routing decisions off mesh presence is
   phase-4 territory. Keep the line.
@@ -293,8 +293,8 @@ load-bearing ones for this phase:
 
 ## What this phase does NOT cover
 
-The coordinator service (v2.0/phase-2 — membership/discovery distribution,
+The coordinator service (byzantion/phase-2 — membership/discovery distribution,
 ADR 0010/0014, where `ee/` eventually enters); cross-machine identity/attribution
-(`future/0022`, v2.0/phase-3); fleet-aware routing (v2.0/phase-4); the fleet UI
-(v2.0/phase-5); billing (v2.0/phase-6); TUN/IP presentation; PQC beyond the
+(`future/0022`, byzantion/phase-3); fleet-aware routing (byzantion/phase-4); the fleet UI
+(byzantion/phase-5); billing (byzantion/phase-6); TUN/IP presentation; PQC beyond the
 `format_version` hook; any change to the v1.0 single-machine surfaces.

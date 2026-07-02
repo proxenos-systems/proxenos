@@ -1,4 +1,4 @@
-# v2.0 — Mesh phase plan
+# Byzantion — mesh phase plan (the second product generation)
 
 > **Status:** Active — phase-1 OPEN (2026-07-01); phases 2–6 are sketches.
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
@@ -9,23 +9,25 @@
 > [decisions/0015-mesh-transport-iroh.md](../../decisions/0015-mesh-transport-iroh.md),
 > [architecture/amendments/03-fleet-product-v1.md](../../architecture/amendments/03-fleet-product-v1.md)
 
-v2.0 adds multi-machine inference distribution over a direct mesh, with paid tiers
-tied to mesh infrastructure costs (ADR 0005). The transport decision the v1.0 README's
-sketch left open ("WireGuard vs Noise") is **resolved: QUIC/TLS 1.3 via iroh,
+**Byzantion** (Βυζάντιον — generation Β; poleis codenames per
+[`docs/naming.md`](../../naming.md); the generation earlier docs label "v2.0") adds
+multi-machine inference distribution over a direct mesh, with paid tiers tied to mesh
+infrastructure costs (ADR 0005). The transport decision the v1.0 README's sketch left
+open ("WireGuard vs Noise") is **resolved: QUIC/TLS 1.3 via iroh,
 dial-by-`EndpointId`** (ADR 0015, Accepted 2026-07-01, with the substrate already
 graduated into `crates/`).
 
-Roadmap↔SemVer: v2.0 ships as `2.0.0`, after `1.0.0`/`1.1.0`/`1.2.0` in SemVer order —
-but the *work* proceeds pre-1.0 deliberately (mesh groundwork parallelizes the v1.x
-extension phases; the phase-11 precedent). Pre-1.0, phase closes keep revving the 0.x
-progress ledger.
+Roadmap↔SemVer: Byzantion ships as `2.0.0`, after `1.0.0`/`1.1.0`/`1.2.0` in SemVer
+order — but the *work* proceeds pre-1.0 deliberately (mesh groundwork parallelizes the
+v1.x extension phases; the phase-11 precedent). Pre-1.0, phase closes keep revving the
+0.x progress ledger.
 
 ## Phase plan
 
 Phase-1 is the serialized trunk (the transport one-way doors); phases 2–4 build on it
 in order; 5 and 6 ride the product layer. Detailed PRDs land per-phase as each opens.
 
-### v2.0/phase-1 — Mesh transport — **OPEN** ([PRD](phase-1-mesh-transport.md))
+### byzantion/phase-1 — Mesh transport — **OPEN** ([PRD](phase-1-mesh-transport.md))
 
 The iroh substrate made a proven transport layer: the self-hosted Custom-relay
 round-trip (the promoted **ENTRY gate** — no relay traversal was demonstrated in the
@@ -35,7 +37,7 @@ epoch, symmetric admission enforced), the daemon-side connection supervisor
 doesn't own), then the hardware-gated evidence (fleet H2/H4-measured/H3b-NAT; iOS H6
 Secure-Enclave root) as discrete end-of-phase milestones.
 
-### v2.0/phase-2 — Fleet coordination (sketch)
+### byzantion/phase-2 — Fleet coordination (sketch)
 
 The coordinator: membership + discovery distribution over the frozen snapshot format
 (epoch over {certs, revocation}, delivered atomically), self-hostable, zero-knowledge
@@ -44,24 +46,24 @@ The base coordinator is AGPL in-workspace; the multi-user/enterprise tier enters
 here or later (ADR 0010). ADR 0005's split: transport (phase-1), then membership and
 discovery on top (this phase).
 
-### v2.0/phase-3 — Cross-machine identity and audit (sketch)
+### byzantion/phase-3 — Cross-machine identity and audit (sketch)
 
 `Requestor::FleetPeer` — the signed cross-host capability envelope (`future/0022`,
 the third distinct key slot in the DeviceCert), mesh ingress into dispatch with full
 attribution threading (the v1.0/8r seat-boundary rule: per-principal auth is the mesh
 ingress, never the host listener).
 
-### v2.0/phase-4 — Fleet-aware routing (sketch)
+### byzantion/phase-4 — Fleet-aware routing (sketch)
 
 The routing engine generalizes off `host = local`: cross-node pool visibility
 (`CrossNodeBackendView` — `endpoint_url` never crosses a node boundary), mesh presence
 as an advisory routing input, locality scoring made real.
 
-### v2.0/phase-5 — Fleet UI (sketch)
+### byzantion/phase-5 — Fleet UI (sketch)
 
 The control-plane app's fleet-management surface.
 
-### v2.0/phase-6 — Billing and subscription (sketch)
+### byzantion/phase-6 — Billing and subscription (sketch)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
 cost model is the input; ADR 0005's pricing precondition).
