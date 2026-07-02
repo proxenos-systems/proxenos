@@ -169,6 +169,15 @@ under `docs/architecture/`, close detail in commit bodies):
   criterion 8) are named-deferred. Deep-dive: `invariants.md` "Windows native
   sandbox" + the M12.x commit bodies.
 
+**Open: v2.0/phase-1 — mesh transport** (PRD
+`docs/prds/v2.0/phase-1-mesh-transport.md`; the first v2.0 phase): opened 2026-07-01
+on the iroh graduation (ADR 0015 Accepted; PR #47, merge `c478e84` — the
+`MeshTransport` seam + admission gate in `proxenos-ipc` behind the OFF-by-default
+`mesh` feature, the DeviceCert in `proxenos-mesh-cert`). Discharges the Custom-relay
+ENTRY gate first (v2.0/1.1), then cert-format-freeze completion, the daemon
+teardown/presence layer, and the fleet/iOS hardware milestones. No version bump until
+phase close.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -268,6 +277,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
+| `v2.0/phase-N` | v2.0 mesh product (`docs/prds/v2.0/`) | 1 mesh-transport (OPEN) · 2 coordination · 3 identity · 4 routing · 5 UI · 6 billing (2–6 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -878,12 +888,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/licensing-and-contribution.md` — open-core/AGPL boundary, the
   copyright-ownership shield, dual-license + CLA (HA-CAA, §2.3 "any terms"), and the
   in-repo `ee/` license boundary (ADR 0010; full rules in `invariants.md`).
-- `docs/decisions/0001–0010-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+- `docs/decisions/0001–0015-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
   hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA;
-  coordinator open/closed — the zero-knowledge licensing line).
+  coordinator open/closed — the zero-knowledge licensing line; device-cert format +
+  trust chain; zero-knowledge boundary; windows-native HCS UVM backend; trust
+  posture + recovery reservation; mesh transport = iroh).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
-  `docs/prds/v1.0/phase-N-*.md`.
+  `docs/prds/v1.0/phase-N-*.md`. `docs/prds/v2.0/README.md` — the mesh phase plan
+  (phase-1 OPEN).
 - `docs/build/base-image.md` — sandbox base-image build, Debian-trixie pin, byte
   reproducibility.
 - `docs/future/` — minor issues not blocking any release (consult before assuming an

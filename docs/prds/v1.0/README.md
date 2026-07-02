@@ -160,9 +160,9 @@ No other phases planned in v1.1 or v1.2.
 
 ## v2.0 (sketch only)
 
-v2.0 adds multi-machine inference distribution over a direct mesh; paid tiers tied to mesh infrastructure costs. Phase plan lives in `docs/prds/v2.0/README.md` when that work is in scope. Brief shape:
+v2.0 adds multi-machine inference distribution over a direct mesh; paid tiers tied to mesh infrastructure costs. **The phase plan now lives at [`docs/prds/v2.0/README.md`](../v2.0/README.md)** (phase-1 opened 2026-07-01); the sketch below is the original and stands as the historical record. Brief shape:
 
-- v2.0/phase-1: mesh transport (WireGuard vs Noise decision)
+- v2.0/phase-1: mesh transport (WireGuard vs Noise decision — **resolved by [ADR 0015](../../decisions/0015-mesh-transport-iroh.md): iroh/QUIC**; PRD: [`../v2.0/phase-1-mesh-transport.md`](../v2.0/phase-1-mesh-transport.md), OPEN)
 - v2.0/phase-2: fleet coordination + hosted control plane
 - v2.0/phase-3: cross-machine identity and audit
 - v2.0/phase-4: fleet-aware routing

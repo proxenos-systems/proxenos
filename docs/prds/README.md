@@ -12,7 +12,9 @@ prds/
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)
 ├── v1.1/                v1.1 Lemonade backend addition (forthcoming)
 ├── v1.2/                v1.2 vLLM backend addition (forthcoming)
-└── v2.0/                v2.0 mesh + paid tiers (forthcoming)
+└── v2.0/                v2.0 mesh + paid tiers
+    ├── README.md        v2.0 phase plan (phase-1 mesh transport OPEN; 2–6 sketches)
+    └── phase-N-*.md     per-phase PRDs (lands as each is written)
 ```
 
 ## How this relates to `docs/foundation/`
