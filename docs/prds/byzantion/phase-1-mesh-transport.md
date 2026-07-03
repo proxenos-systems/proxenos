@@ -793,6 +793,64 @@ proptest/table pair; the live run recorded PASS in `results/M1.3.jsonl` with
 the criteria above; the staged annotations applied; phase acceptance
 criterion 3 dischargeable.
 
+> **M1.3 CLOSED 2026-07-03.** Landed as three code commits + the m13/close
+> commit: part 1 (`proxenos-ipc` — `path()` populated from iroh's live path
+> list; the deviations below), part 2 (`crates/proxenos-mesh` — the
+> supervisor library: pure presence machine, keepalive protocol, key custody,
+> the actor-core registry/sweep, + the hermetic matrix), part 3 (the daemon
+> `[mesh]` wiring, the mesh-less-build refusal, the CI mesh lane), part 4
+> (the `m13` runner + this close).
+> **What's proven (hermetic):** teardown-on-epoch-advance closes BOTH
+> directions with the peer observing `(2, "revoked")` on each and the
+> revoked stale-map dialer refused at admission; equal/lower-epoch snapshots
+> refused with NO teardown; the deterministic sweep-race test drives the
+> production step methods directly — a connection inserted AFTER a revoking
+> install is closed by the next tick's sweep on an UNCHANGED file (the
+> every-tick property itself); keepalive Up → Degraded →
+> Gone{keepalive_timeout} with the verdict close observed by the peer; two
+> supervisors sustain Up and a graceful shutdown carries
+> `peer_closed(code=0, reason="shutdown")`; the presence machine's full
+> matrix + the two proptest invariants (Gone absorbing; misses monotone
+> between pongs); key custody 0600-at-creation / permissive-refused /
+> provisioned-seed adoption; `MeshFileConfig` parse/enablement/refusal in
+> the DEFAULT gate.
+> **Live run (recorded 2026-07-03, `results/M1.3.jsonl`, PASS, zero
+> deferrals; policy stated `AllowDevSoftware` — software roots):** three
+> real mesh-built proxd (members a, d; b the unaffected control) on the Mac,
+> separate state dirs, identities seeded from the provisioned `~/m12-artifacts`
+> secrets, connected through fsn1 FROM CONFIG (not relay-forced — stated
+> honestly). **The relay stayed on epoch 1**; the epoch-2 swap landed only on
+> daemon a's `snapshot_path` — every refusal/teardown attributes to the
+> DAEMON (the inverse of M1.1). All eight criteria runtime-computed green:
+> `epoch2_installed`, `we_dialed_closed_on_revoke`,
+> `they_dialed_closed_on_revoke`, `revoked_redial_refused` (d kept its stale
+> epoch-1 set and kept dialing; a admitted nothing),
+> `unrevoked_peer_unaffected`, `abrupt_loss_gone_within_bound` (SIGKILL b →
+> Gone{keepalive_timeout} in 8.4 s of the 16 s bound; restart → redial → Up),
+> `graceful_close_cause_recorded` (d logged `peer_closed(code=2,
+> reason="revoked")` — the teardown's cause carried verbatim),
+> `policy_named` (all three `mesh_started` lines).
+> **Deviations from this spec's letter (plan-ratified, recorded):** (1) the
+> seam needed TWO small additions beyond "path population" — an inherent
+> `IrohTransport::dial_with_relay` (iroh 1.0.1 hard-errs `NoAddress` on an
+> addressing-less dial; the trait stays iroh-free) and
+> `MeshConn::closed() -> CloseCause` structured cause (quinn's Display
+> prints the reason bytes OR the code, never reliably both — a display
+> string cannot carry `peer_closed{code, reason}`); (2) a documented
+> `CLOSE_PROTOCOL_ERROR = 4` const — the 0–3 table assigned no code for the
+> keepalive-protocol-violation close the spec requires (the table stays
+> informational, never trust-bearing). One recorded operational finding:
+> with production knobs (10 s × 4) iroh's ~30 s QUIC idle timeout fires
+> FIRST on total peer loss (`Gone{transport_error}`) — the keepalive verdict
+> wins when the transport ACKs but the app is wedged; both reasons are
+> honest observations (crate-docs caveat; the live run used 2 s × 4 so the
+> claimed `keepalive_timeout` reason is the one observed).
+> **What's NOT proven here:** any live evidence under `Production` policy
+> (M1.5's Secure-Enclave root is the first); real NAT/relay path ratios and
+> measured latency (M1.4 — `path()` is populated but fleet-measured numbers
+> stay deferred); multi-machine fleet behavior (this run was one host,
+> through the real relay).
+
 **M1.4 — fleet validation (hardware-gated, discrete).** H2: 5-node fleet
 convergence, hole-punch success, direct-connection ratio across real NAT /
 cellular / CGNAT (target ratio set at milestone start, per-pair). H4-measured:
