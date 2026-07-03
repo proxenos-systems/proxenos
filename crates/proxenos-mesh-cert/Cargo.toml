@@ -12,3 +12,9 @@ p256 = { workspace = true }
 prost.workspace = true
 rand_core = { workspace = true }
 thiserror.workspace = true
+
+[dev-dependencies]
+# byzantion/1.2 freeze guards: snapshot-tamper + provenance-closed-enum
+# properties (tests/format_freeze_proptest.rs, per the repo proptest+table
+# convention).
+proptest.workspace = true

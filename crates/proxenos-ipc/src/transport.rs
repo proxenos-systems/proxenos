@@ -431,7 +431,7 @@ impl MeshConn for IrohConn {
 mod tests {
     use super::*;
     use crate::Connection as IpcConnection;
-    use proxenos_mesh_cert::{AuthorizedSet, MeshRoot};
+    use proxenos_mesh_cert::{AuthorizedSet, MeshRoot, VerifierPolicy};
     use proxenos_proto::ipc::PingResponse;
     use std::time::Duration;
 
@@ -491,6 +491,8 @@ mod tests {
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
             not_before_unix: 0,
+            key_provenance: 0,       // stamped by mint
+            issuer_key_sec1: vec![], // stamped by mint
         }
     }
 
@@ -506,7 +508,17 @@ mod tests {
             root.mint(member_payload(id_a, "dev-a")).unwrap(),
             root.mint(member_payload(id_b, "dev-b")).unwrap(),
         ];
-        let set = AuthorizedSet::from_state(&certs, None, &root.root_public_sec1(), NOW);
+        // Membership arrives as the byzantion/1.2 signed snapshot (epoch 1);
+        // the software root's certs carry dev_software provenance, so the
+        // verifier states AllowDevSoftware explicitly.
+        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
         assert_eq!(set.len(), 2);
         let authorized = Arc::new(RwLock::new(set));
 
