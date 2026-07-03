@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The pure presence state machine — per-connection Up|Degraded|Gone with
+//! observation-based reasons (the `TerminationReason` idiom: a reason states
+//! what was OBSERVED, never what is inferred), plus the peer-level fold over a
+//! peer's live connections.
+//!
+//! Deliberately IO-free (no tokio, no iroh, no clocks): the caller translates
+//! time and bytes into [`Input`]s and executes each returned [`Step`], so the
+//! full transition matrix is table-testable and the two crate invariants
+//! (Gone is absorbing; miss counters are monotone between pongs) are
+//! proptestable. `PathMetrics` are deliberately NOT an input — path changes
+//! are advisory only, never a state input.
+
+use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_REVOKED, CLOSE_SHUTDOWN};
+
+/// Why a connection reached [`ConnHealth::Gone`]. Gone is terminal PER
+/// CONNECTION — presence recovers via a redial creating a NEW supervised
+/// connection, never by resurrecting this one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoneReason {
+    /// The epoch sweep found the peer outside the `AuthorizedSet`.
+    Revoked,
+    /// The keepalive miss counter crossed the gone threshold.
+    KeepaliveTimeout,
+    /// The peer closed gracefully, carrying its application code + reason
+    /// (H8's fast, informative path).
+    PeerClosed {
+        /// The peer's application close code.
+        code: u64,
+        /// The peer's close reason (lossily decoded for display).
+        reason: String,
+    },
+    /// This daemon is shutting down.
+    LocalShutdown,
+    /// Transport-level loss (QUIC idle timeout, reset, protocol violation) —
+    /// the connection died without the peer expressing an application close.
+    TransportError(String),
+}
+
+impl std::fmt::Display for GoneReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Revoked => write!(f, "revoked"),
+            Self::KeepaliveTimeout => write!(f, "keepalive_timeout"),
+            Self::PeerClosed { code, reason } => {
+                write!(f, "peer_closed(code={code}, reason={reason:?})")
+            }
+            Self::LocalShutdown => write!(f, "local_shutdown"),
+            Self::TransportError(e) => write!(f, "transport_error({e:?})"),
+        }
+    }
+}
+
+/// A single supervised connection's health.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConnHealth {
+    /// Keepalive flowing (or not yet due).
+    Up,
+    /// Misses crossed the degraded threshold; a pong recovers to Up.
+    Degraded,
+    /// Terminal (absorbing): no input transitions out of Gone.
+    Gone(GoneReason),
+}
+
+impl std::fmt::Display for ConnHealth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Up => write!(f, "up"),
+            Self::Degraded => write!(f, "degraded"),
+            Self::Gone(_) => write!(f, "gone"),
+        }
+    }
+}
+
+/// An observation fed to the machine. Each corresponds to something a
+/// supervisor task actually SAW — never an inference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Input {
+    /// A pong matched an outstanding ping (resets the miss counter).
+    Pong,
+    /// A keepalive interval elapsed with the previous ping unanswered.
+    MissedPing,
+    /// The peer closed the connection with an application code + reason.
+    PeerClosed {
+        /// The peer's application close code.
+        code: u64,
+        /// The peer's close reason (lossily decoded).
+        reason: String,
+    },
+    /// The epoch sweep found the peer outside the `AuthorizedSet`.
+    Revoked,
+    /// This daemon is shutting down.
+    LocalShutdown,
+    /// The connection died at the transport level (or violated the keepalive
+    /// protocol — the caller closes with its own code in that case).
+    TransportError(String),
+}
+
+/// Miss thresholds (counts of consecutive unanswered keepalive intervals).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Thresholds {
+    /// Misses at which Up degrades.
+    pub degraded_misses: u32,
+    /// Misses at which Degraded goes Gone (keepalive timeout).
+    pub gone_misses: u32,
+}
+
+/// What the caller must DO after feeding an [`Input`] — the machine itself
+/// never performs IO.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Step {
+    /// `(from, to)` when the health changed; `None` for a no-op input.
+    pub transition: Option<(ConnHealth, ConnHealth)>,
+    /// A close the caller must issue on the connection (code, reason bytes).
+    pub close: Option<(u32, &'static [u8])>,
+}
+
+/// One connection's presence machine.
+#[derive(Debug, Clone)]
+pub struct ConnMachine {
+    health: ConnHealth,
+    misses: u32,
+    thresholds: Thresholds,
+}
+
+impl ConnMachine {
+    /// A freshly-registered connection starts Up: registration implies the
+    /// admission gate already passed and the transport handshake completed.
+    pub fn new(thresholds: Thresholds) -> Self {
+        Self {
+            health: ConnHealth::Up,
+            misses: 0,
+            thresholds,
+        }
+    }
+
+    /// Current health.
+    pub fn health(&self) -> &ConnHealth {
+        &self.health
+    }
+
+    /// Current consecutive-miss count (monotone between [`Input::Pong`]s —
+    /// the proptest hook).
+    pub fn misses(&self) -> u32 {
+        self.misses
+    }
+
+    /// Feed one observation; returns what the caller must do. Gone is
+    /// absorbing: every input in Gone yields a no-op [`Step`].
+    pub fn on_input(&mut self, input: Input) -> Step {
+        if matches!(self.health, ConnHealth::Gone(_)) {
+            return Step::default();
+        }
+        let from = self.health.clone();
+        let mut close = None;
+        match input {
+            Input::Pong => {
+                self.misses = 0;
+                self.health = ConnHealth::Up;
+            }
+            Input::MissedPing => {
+                self.misses = self.misses.saturating_add(1);
+                if self.misses >= self.thresholds.gone_misses {
+                    self.health = ConnHealth::Gone(GoneReason::KeepaliveTimeout);
+                    close = Some((CLOSE_KEEPALIVE_TIMEOUT, b"keepalive-timeout" as &[u8]));
+                } else if self.misses >= self.thresholds.degraded_misses {
+                    self.health = ConnHealth::Degraded;
+                }
+            }
+            Input::PeerClosed { code, reason } => {
+                self.health = ConnHealth::Gone(GoneReason::PeerClosed { code, reason });
+            }
+            Input::Revoked => {
+                self.health = ConnHealth::Gone(GoneReason::Revoked);
+                close = Some((CLOSE_REVOKED, b"revoked" as &[u8]));
+            }
+            Input::LocalShutdown => {
+                self.health = ConnHealth::Gone(GoneReason::LocalShutdown);
+                close = Some((CLOSE_SHUTDOWN, b"shutdown" as &[u8]));
+            }
+            Input::TransportError(e) => {
+                self.health = ConnHealth::Gone(GoneReason::TransportError(e));
+            }
+        }
+        Step {
+            transition: (from != self.health).then(|| (from, self.health.clone())),
+            close,
+        }
+    }
+}
+
+/// Peer-level presence, derived over a peer's live supervised connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerPresence {
+    /// At least one connection is Up.
+    Up,
+    /// No Up connection, at least one Degraded.
+    Degraded,
+    /// No live connections (Gone connections are removed at teardown, so an
+    /// empty set means the peer is gone until a redial registers a new one).
+    Gone,
+}
+
+impl std::fmt::Display for PeerPresence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Up => write!(f, "up"),
+            Self::Degraded => write!(f, "degraded"),
+            Self::Gone => write!(f, "gone"),
+        }
+    }
+}
+
+/// The pure fold: any Up → Up; else any Degraded → Degraded; else Gone
+/// (an empty iterator folds to Gone — no live connections IS gone).
+pub fn derive_peer<'a>(healths: impl Iterator<Item = &'a ConnHealth>) -> PeerPresence {
+    let mut presence = PeerPresence::Gone;
+    for h in healths {
+        match h {
+            ConnHealth::Up => return PeerPresence::Up,
+            ConnHealth::Degraded => presence = PeerPresence::Degraded,
+            ConnHealth::Gone(_) => {}
+        }
+    }
+    presence
+}

@@ -5550,6 +5550,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "proxenos-mesh"
+version = "0.12.1"
+dependencies = [
+ "async-trait",
+ "iroh",
+ "proptest",
+ "prost",
+ "proxenos-ipc",
+ "proxenos-mesh-cert",
+ "rand_core 0.6.4",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "proxenos-mesh-cert"
 version = "0.12.1"
 dependencies = [
