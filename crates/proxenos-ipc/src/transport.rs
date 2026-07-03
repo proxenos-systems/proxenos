@@ -31,9 +31,9 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use iroh::endpoint::{
-    AfterHandshakeOutcome, ConnectingError, Connection, EndpointHooks, RelayMode,
+    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks, RelayMode,
 };
-use iroh::{Endpoint, EndpointAddr, SecretKey};
+use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -97,6 +97,29 @@ pub struct PathMetrics {
     pub path_changes: u32,
 }
 
+/// Why a mesh connection ended, as far as the transport can attribute it
+/// (byzantion/1.3). Structured rather than a display string: the daemon
+/// supervisor's presence machine records `peer_closed{code, reason}` and
+/// needs BOTH halves — quinn's `ApplicationClosed` Display prints the reason
+/// bytes or the code but not reliably both, so string-parsing would be lossy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloseCause {
+    /// The peer closed with an application `code` and `reason` (the QUIC
+    /// CONNECTION_CLOSE application frame) — H8's fast, informative path.
+    Peer {
+        /// The peer's application close code.
+        code: u64,
+        /// The peer's close reason bytes, verbatim.
+        reason: Vec<u8>,
+    },
+    /// This side closed the connection ([`MeshConn::close`], or every local
+    /// handle dropped).
+    Local,
+    /// Transport-level loss the peer did not express as an application
+    /// close: idle timeout, reset, or another QUIC error.
+    Transport(String),
+}
+
 /// A mesh transport: dial-by-identity, yielding multiplexed connections.
 ///
 /// Deliberately iroh-free in its signatures (identity is a raw [`MeshId`],
@@ -154,10 +177,12 @@ pub trait MeshConn: Send + Sync {
     /// closes) before closing.
     fn close(&self, code: u32, reason: &[u8]);
 
-    /// Resolves when the connection closes; returns the close cause. Fast and
-    /// informative for a graceful close; an abrupt peer loss is NOT detected
-    /// promptly (iroh does no liveness — the H8 finding; presence is proxd's).
-    async fn closed(&self) -> String;
+    /// Resolves when the connection closes; returns the attributed cause.
+    /// Fast and informative for a graceful close ([`CloseCause::Peer`]); an
+    /// abrupt peer loss is NOT detected promptly (iroh does no liveness — the
+    /// H8 finding; presence is proxd's) and surfaces as
+    /// [`CloseCause::Transport`] once the QUIC idle timeout fires.
+    async fn closed(&self) -> CloseCause;
 }
 
 /// The H1 one-way door: an `EndpointHooks` impl that admits a peer iff its
@@ -316,6 +341,40 @@ impl IrohTransport {
         &self.endpoint
     }
 
+    /// Dial `peer` with its home-relay URL as the addressing hint
+    /// (byzantion/1.3, a recorded M1.3 deviation): iroh requires SOME
+    /// addressing information on a dial — under the `Minimal` preset there is
+    /// no discovery, so a peer beyond direct `hints` is reachable only when
+    /// the `EndpointAddr` carries its relay. Inherent rather than on
+    /// [`MeshTransport`] deliberately: a relay URL is an iroh-shaped concept
+    /// and the trait stays transport-neutral (the m11 spike reached this via
+    /// the raw [`endpoint()`](Self::endpoint) escape hatch, which cannot
+    /// re-enter the seam). This adds addressing, never authority — admission
+    /// still gates symmetrically at `after_handshake`.
+    pub async fn dial_with_relay(
+        &self,
+        peer: MeshId,
+        relay_url: &str,
+        hints: &[SocketAddr],
+        alpn: &[u8],
+    ) -> Result<Box<dyn MeshConn>, MeshError> {
+        let id = iroh::PublicKey::from_bytes(&peer)
+            .map_err(|e| MeshError::Dial(format!("bad peer id: {e}")))?;
+        let url: RelayUrl = relay_url
+            .parse()
+            .map_err(|e| MeshError::Dial(format!("bad relay url {relay_url:?}: {e}")))?;
+        let mut addr = EndpointAddr::new(id).with_relay_url(url);
+        for hint in hints {
+            addr = addr.with_ip_addr(*hint);
+        }
+        let conn = self
+            .endpoint
+            .connect(addr, alpn)
+            .await
+            .map_err(|e| MeshError::Dial(e.to_string()))?;
+        Ok(Box::new(IrohConn { conn }))
+    }
+
     /// The locally bound socket addresses — usable as dial `hints` by peers
     /// that can reach this endpoint directly (same host / LAN), keeping
     /// offline operation deterministic without discovery.
@@ -410,9 +469,55 @@ impl MeshConn for IrohConn {
     }
 
     fn path(&self) -> PathMetrics {
-        // Honest default: measured path population is the fleet-gated H4
-        // milestone; until then nothing is claimed.
-        PathMetrics::default()
+        // A snapshot of iroh's live path list (the m11 `path_report` pattern,
+        // byzantion/1.3). Advisory observability only — never a presence or
+        // admission input; the MEASURED direct-vs-relay ratios under real
+        // NAT/relay stay the fleet-gated H4/M1.4 milestone.
+        let paths = self.conn.paths();
+        let (mut ip, mut relay) = (0usize, 0usize);
+        let mut selected_kind: Option<PathKind> = None;
+        let mut rtt_ms: Option<f64> = None;
+        let mut relay_url: Option<String> = None;
+        for p in paths.iter() {
+            if p.is_ip() {
+                ip += 1;
+            }
+            if p.is_relay() {
+                relay += 1;
+                // Prefer the selected relay path's URL; else the first seen.
+                if relay_url.is_none() || p.is_selected() {
+                    if let TransportAddr::Relay(url) = p.remote_addr() {
+                        relay_url = Some(url.to_string());
+                    }
+                }
+            }
+            if p.is_selected() {
+                rtt_ms = Some(p.rtt().as_secs_f64() * 1000.0);
+                selected_kind = Some(if p.is_relay() {
+                    PathKind::Relay
+                } else if p.is_ip() {
+                    PathKind::Direct
+                } else {
+                    PathKind::Unknown
+                });
+            }
+        }
+        // The selected path is what carries application data, so it names the
+        // kind; without one, all we can honestly say is which kinds exist.
+        let path_kind = selected_kind.unwrap_or(match (ip > 0, relay > 0) {
+            (true, true) => PathKind::Mixed,
+            (true, false) => PathKind::Direct,
+            (false, true) => PathKind::Relay,
+            (false, false) => PathKind::Unknown,
+        });
+        PathMetrics {
+            path_kind,
+            rtt_ms,
+            relay_url,
+            // Migration counting needs state across snapshots; this stateless
+            // accessor reports 0 rather than guessing (H4 measures for real).
+            path_changes: 0,
+        }
     }
 
     async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
@@ -437,8 +542,15 @@ impl MeshConn for IrohConn {
         self.conn.close(code.into(), reason);
     }
 
-    async fn closed(&self) -> String {
-        self.conn.closed().await.to_string()
+    async fn closed(&self) -> CloseCause {
+        match self.conn.closed().await {
+            ConnectionError::ApplicationClosed(ac) => CloseCause::Peer {
+                code: ac.error_code.into_inner(),
+                reason: ac.reason.to_vec(),
+            },
+            ConnectionError::LocallyClosed => CloseCause::Local,
+            e => CloseCause::Transport(e.to_string()),
+        }
     }
 }
 
@@ -648,6 +760,86 @@ mod tests {
         // The server's application layer only ever saw B — never C (H1).
         let admitted = server.await.unwrap();
         assert_eq!(admitted, id_b);
+    }
+
+    #[tokio::test]
+    async fn close_cause_is_structured_and_loopback_path_is_direct() {
+        // byzantion/1.3: the supervisor's presence machine records
+        // peer_closed{code, reason}, so `closed()` must carry BOTH halves
+        // structurally (quinn's ApplicationClosed Display prints one or the
+        // other, never reliably both). A closes with an application
+        // code+reason; B observes CloseCause::Peer with both; A's own view of
+        // its local close is CloseCause::Local. The same loopback pair pins
+        // the populated path(): a RelayMode::Disabled direct connection
+        // reports PathKind::Direct and no relay_url.
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "dev-a")).unwrap(),
+            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+
+        let a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            AdmissionHook::new(authorized.clone()),
+        )
+        .await
+        .unwrap();
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
+                .await
+                .unwrap();
+
+        let a_id = a.local_id();
+        let a_hints = a.bound_sockets();
+        let d = Duration::from_secs(10);
+
+        // Keep A's endpoint alive until B has OBSERVED the close: a closing
+        // endpoint only re-sends its CONNECTION_CLOSE in response to incoming
+        // packets, and B is idle — if A drops immediately after the local
+        // close resolves, an unflushed close leaves B waiting for the idle
+        // timeout instead.
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let conn = a.accept().await.unwrap();
+            conn.close(2, b"revoked");
+            // The local close is attributed as Local, not Peer.
+            let cause = tokio::time::timeout(d, conn.closed()).await.unwrap();
+            let _ = done_rx.await;
+            cause
+        });
+
+        let conn = tokio::time::timeout(d, b.dial(a_id, &a_hints, ALPN))
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Loopback, RelayMode::Disabled: the only paths are direct IP.
+        let metrics = conn.path();
+        assert_eq!(metrics.path_kind, PathKind::Direct);
+        assert!(metrics.relay_url.is_none());
+
+        let cause = tokio::time::timeout(d, conn.closed()).await.unwrap();
+        assert_eq!(
+            cause,
+            CloseCause::Peer {
+                code: 2,
+                reason: b"revoked".to_vec(),
+            }
+        );
+        let _ = done_tx.send(());
+        assert_eq!(server.await.unwrap(), CloseCause::Local);
     }
 
     #[tokio::test]
