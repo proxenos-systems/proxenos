@@ -121,8 +121,7 @@ jobs:
         # OFF-by-default `mesh` feature (the `--workspace` steps above never
         # compile it). Run — not just build — so the H1 admission loopback
         # test (the one-way-door security property) is exercised in CI; a
-        # plain `cargo build` would skip #[cfg(test)] code entirely. Fuller
-        # mesh CI (clippy) is a mesh-phase concern.
+        # plain `cargo build` would skip #[cfg(test)] code entirely.
         run: cargo nextest run -p proxenos-ipc --features mesh
       - name: doctests (proxenos-ipc, mesh)
         # byzantion/1.2 (freeze item ④): the hookless-unrepresentable guard is
@@ -131,6 +130,32 @@ jobs:
         # compiles with `mesh` off, so without this step the guard would never
         # run in CI.
         run: cargo test --doc -p proxenos-ipc --features mesh
+      - name: test (proxenos-mesh, mesh)
+        # byzantion/1.3: the supervisor library is EMPTY under the default
+        # gate — run its hermetic matrix (endpoint pairs, the deterministic
+        # sweep-race, the presence proptest+table pair; the tests/ binaries
+        # are required-features = ["mesh"]) with the feature on.
+        run: cargo nextest run -p proxenos-mesh --features mesh
+      - name: test (proxenos-daemon, mesh)
+        # byzantion/1.3: the daemon's mesh wiring (MeshFileConfig conversion +
+        # the supervisor spawn) plus its full suite with the feature enabled —
+        # a green default-gate daemon is not a green mesh-built daemon.
+        run: cargo nextest run -p proxenos-daemon --features mesh --profile ci
+      - name: clippy (mesh, per-crate)
+        # byzantion/1.3 deliberately widens the M1.2-era "clippy is a
+        # mesh-phase concern" deferral now that mesh is a real subsystem.
+        # Per-crate invocations: cargo refuses `--features` across multiple
+        # `-p` selections.
+        run: |
+          cargo clippy -p proxenos-ipc --features mesh --all-targets -- -D warnings
+          cargo clippy -p proxenos-mesh --features mesh --all-targets -- -D warnings
+          cargo clippy -p proxenos-daemon --features mesh --all-targets -- -D warnings
+      - name: doc (proxenos-mesh, mesh)
+        # The default doc step documents the EMPTY crate; build the real docs
+        # (intra-doc links under the feature) with warnings denied.
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps -p proxenos-mesh --features mesh
 
   macos:
     needs: preflight

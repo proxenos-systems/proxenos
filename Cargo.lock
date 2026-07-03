@@ -5375,6 +5375,7 @@ dependencies = [
  "proxenos-identity",
  "proxenos-ipc",
  "proxenos-kernel",
+ "proxenos-mesh",
  "proxenos-pools",
  "proxenos-proto",
  "proxenos-recipes",

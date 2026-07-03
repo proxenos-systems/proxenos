@@ -11,7 +11,17 @@ repository.workspace = true
 name = "proxd"
 path = "src/main.rs"
 
+# byzantion/1.3: the daemon's FIRST feature table. `mesh` is wiring only —
+# config keys, the supervisor spawn, state-dir paths; logic and tests live in
+# proxenos-mesh. OFF by default: the default `--workspace` gate builds a
+# mesh-less proxd and grows no iroh dependency. A mesh-less proxd REFUSES a
+# config.toml with a `[mesh]` table (loudly, at startup) rather than silently
+# ignoring operator intent.
+[features]
+mesh = ["dep:proxenos-mesh", "proxenos-mesh/mesh"]
+
 [dependencies]
+proxenos-mesh = { workspace = true, optional = true }
 anyhow.workspace = true
 clap.workspace = true
 # v1.0/8.6: the launch-defaults config file (`<state_dir>/config.toml`)
