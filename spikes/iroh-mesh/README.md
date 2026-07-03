@@ -110,7 +110,9 @@ workspace). Stage A de-risks; it does **not** discharge the gate.
 
 > **RAN 2026-07-03 — the gate is DISCHARGED.** `results/M1.1.jsonl` latest entry:
 > **PASS 18/18, zero deferrals** (+ the H3a pcap discharge and the H3c cost records).
-> Topology: relay = `relay.proxenos.systems` (Hetzner fsn1 cx23, standing infra —
+> Topology: relay = `relay.proxenos.systems` (since renamed
+> `fsn1.relay.proxenos.systems` — relay names are region-qualified and travel as
+> config; Hetzner fsn1 cx23, standing infra —
 > stays up for byzantion/1.3–1.4); echo peer = Hetzner hel1 cx23 (disposable,
 > deleted post-run) behind the dual-stack UDP block; dialers/stranger/revoked + the
 > pcap = the dev Mac on US home NAT. Close text: the byzantion/phase-1 PRD, M1.1.

@@ -11,7 +11,8 @@ device-scoped revocation); iroh is in the root workspace, deny.toml re-vetted
 (`[graph].targets`). Deferred: H2/H4-measured/H3b-NAT (fleet), H6 (iOS Secure Enclave).
 **The entry gate is DISCHARGED (2026-07-03, byzantion/1.1 Stage B):** the Custom-relay
 round-trip ran across the real internet through the self-hosted, access-controlled
-relay at `relay.proxenos.systems` (Hetzner fsn1; echo peer in hel1 behind a dual-stack
+relay at `relay.proxenos.systems` (since renamed `fsn1.relay.proxenos.systems`;
+Hetzner fsn1; echo peer in hel1 behind a dual-stack
 UDP block; dialer on US home NAT) — `results/M1.1.jsonl` latest entry is **PASS 18/18,
 zero deferrals**. That run also discharged **H3a**'s deferred pcap criterion (zero n0
 contact over the full run, name-based scan) and recorded **H3c** (relay cost model:

@@ -167,7 +167,8 @@ criteria):
   H3c (relay cost/latency model). H7 (PQ posture) is informational.
   > **Entry gate DISCHARGED 2026-07-03** (byzantion/1.1 Stage B): the Custom-relay
   > round-trip ran real-internet through the self-hosted, access-controlled relay at
-  > `relay.proxenos.systems` (embedded iroh-relay 1.0.1 + `MeshAccessControl`; refusal,
+  > `relay.proxenos.systems` — since renamed `fsn1.relay.proxenos.systems`, the
+  > region-qualified pattern — (embedded iroh-relay 1.0.1 + `MeshAccessControl`; refusal,
   > proactive revocation-disconnect, zero-n0 pcap, and the H3c cost model all recorded) —
   > `spikes/iroh-mesh/results/M1.1.jsonl`, PASS 18/18; close text in the byzantion/phase-1
   > PRD M1.1 section. H3a and H3c leave the deferred set above; H2/H4-measured/H6 remain.

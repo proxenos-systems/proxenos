@@ -175,7 +175,8 @@ ADR 0015's relay posture at the ADR level before any further mesh work.
 > the same run discharged the spike's deferred H3a pcap criterion).
 > **What's proven:** a real `ClientFrame`/`ServerFrame` round-trip on the GRADUATED
 > seam (`IrohTransport::bind`, `RelayMode::Custom` only) across the real internet —
-> relay `relay.proxenos.systems` (Hetzner fsn1, embedded iroh-relay 1.0.1 behind
+> relay `relay.proxenos.systems` (since renamed `fsn1.relay.proxenos.systems` —
+> region-qualified relay names; Hetzner fsn1, embedded iroh-relay 1.0.1 behind
 > `MeshAccessControl`, Let's Encrypt TLS-ALPN-01), echo peer on a Hetzner hel1 box
 > behind a **dual-stack** all-UDP-except-DNS firewall (direct QUIC physically
 > impossible), dialers on US home NAT; selected path = relay, 0 open IP paths;
@@ -332,7 +333,11 @@ load-bearing ones for this phase:
   different mechanism (or the ADR's relay posture reopens).
 - **Relay ops ownership**: domain, TLS cert, monitoring for the Hetzner box —
   small but real standing infrastructure; the H3c cost model is the input to the
-  Byzantion pricing story (ADR 0005's precondition).
+  Byzantion pricing story (ADR 0005's precondition). Naming decision (2026-07-03):
+  relay hostnames are **region-qualified** (`fsn1.relay.proxenos.systems` — the
+  pattern scales to more relays without renames), and relay names reach clients as
+  **configuration** (the app/daemon ship them in config, never compiled in), so the
+  set stays operator-flexible.
 - **Presence↔pool-registry integration depth** in M1.3: advisory-liveness
   surfacing is in; anything that makes routing decisions off mesh presence is
   phase-4 territory. Keep the line.
