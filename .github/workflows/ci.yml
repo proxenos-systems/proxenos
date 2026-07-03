@@ -124,6 +124,13 @@ jobs:
         # plain `cargo build` would skip #[cfg(test)] code entirely. Fuller
         # mesh CI (clippy) is a mesh-phase concern.
         run: cargo nextest run -p proxenos-ipc --features mesh
+      - name: doctests (proxenos-ipc, mesh)
+        # byzantion/1.2 (freeze item ④): the hookless-unrepresentable guard is
+        # a compile_fail doctest inside the mesh-gated transport module —
+        # nextest never executes doctests, and the default doctest step above
+        # compiles with `mesh` off, so without this step the guard would never
+        # run in CI.
+        run: cargo test --doc -p proxenos-ipc --features mesh
 
   macos:
     needs: preflight
