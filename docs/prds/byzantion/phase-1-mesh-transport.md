@@ -9,7 +9,9 @@
 > **Read first (verify against the tree — don't trust this PRD's summaries):**
 > [ADR 0015](../../decisions/0015-mesh-transport-iroh.md) — its Consequences section
 > is the ledger this milestone set is seeded from (the promoted ENTRY gate, the
-> five-item format-freeze checklist, the honest-costs bullets, the deferred items);
+> format-freeze checklist — five items there, extended to SEVEN by
+> [ADR 0016](../../decisions/0016-cert-format-multi-authority-reservations.md) —
+> the honest-costs bullets, the deferred items);
 > the spike plan + evidence (`docs/spikes/iroh-mesh-transport.md`,
 > `spikes/iroh-mesh/results/`); `crates/proxenos-mesh-cert/README.md` + `src/lib.rs`;
 > `crates/proxenos-ipc/src/transport.rs`; `invariants.md` "Mesh coordinator & device
@@ -26,6 +28,10 @@
 > the guaranteed-connectivity path behind hostile NATs is unproven until this gate
 > passes. Promoted by ADR 0015 from the H3c cost item; the phase-9→10 inherited-gate
 > pattern.
+> **M1.1 status: DISCHARGED 2026-07-03** (Stage A LAN de-risk committed `06d7914`;
+> Stage B recorded `results/M1.1.jsonl` latest entry — **PASS 18/18, zero
+> deferrals**). See the M1.1 milestone section below for the honest
+> proven-vs-deferred close text.
 > **Sequencing:** M1.1 (entry gate) → M1.2 (format freeze) → M1.3 (daemon layer) as
 > the serialized trunk — M1.2's snapshot epoch is M1.3's teardown trigger, so the
 > order is load-bearing. M1.4 (fleet) and M1.5 (iOS) are hardware-gated, discrete,
@@ -164,26 +170,69 @@ don't assert it from memory (the spike's first-hour-verify lesson). If the gate
 FAILS (no access-controlled self-hosted relay path exists), stop: that reopens
 ADR 0015's relay posture at the ADR level before any further mesh work.
 
+> **M1.1 DISCHARGED 2026-07-03.** All four pass criteria recorded green in one run
+> (`results/M1.1.jsonl` latest entry: **PASS, 18/18 evaluated, zero deferrals**;
+> the same run discharged the spike's deferred H3a pcap criterion).
+> **What's proven:** a real `ClientFrame`/`ServerFrame` round-trip on the GRADUATED
+> seam (`IrohTransport::bind`, `RelayMode::Custom` only) across the real internet —
+> relay `relay.proxenos.systems` (Hetzner fsn1, embedded iroh-relay 1.0.1 behind
+> `MeshAccessControl`, Let's Encrypt TLS-ALPN-01), echo peer on a Hetzner hel1 box
+> behind a **dual-stack** all-UDP-except-DNS firewall (direct QUIC physically
+> impossible), dialers on US home NAT; selected path = relay, 0 open IP paths;
+> stranger refused at the relay; mid-run revocation swap proactively disconnected
+> the revoked peer's live relay connection (`found_live_conn=true`) and its redial
+> was refused, with the unrevoked peer unaffected; the negative control (relay
+> stopped → traffic stops) held; the Mac-side pcap over the full run shows zero n0
+> tokens (name-based scan, 446k-line non-vacuous capture). H3c recorded from the
+> same relay: DC-driven 32-stream load → 10.6 MB/s aggregate echo payload at relay
+> max 44% CPU / 19.6 MB RSS / 1.13 GB egress (per-client-pair websocket is the
+> serialization point; a Mac-driven run recorded the home-uplink-capped 2.09 MB/s
+> datapoint honestly).
+> **Findings worth carrying:** (1) the committed `block-udp` was IPv4-only — on
+> dual-stack boxes the direct path escaped over IPv6 (caught by arithmetic:
+> 279 MB/s at 1% relay CPU is physically impossible through the relay); the script
+> now blocks v4+v6 and the forcing claim depends on it. (2) sslip.io was dropped
+> for the relay name: it is not on the Public Suffix List, so all users share one
+> Let's Encrypt rate-limit bucket (exhausted as recently as 2026-02) — a real
+> subdomain is the reliable posture for standing infra.
+> **What's NOT proven here:** daemon-side revoked-connection teardown (the echo
+> peer deliberately kept the pre-revocation set — M1.3's job), NAT hole-punch /
+> direct-path ratios (M1.4 fleet), and any load beyond the one-box synthetic model.
+> **Standing infra:** the fsn1 relay box stays up for M1.3/M1.4 (~€4/mo,
+> membership restored to the un-revoked snapshot post-run).
+
 **M1.2 — cert-format freeze completion.** Checklist items ①–③ landed at
-graduation (type-tagged slot, device-scoped revocation, `not_before`). This
-milestone closes the rest and declares the freeze:
+graduation (type-tagged slot, device-scoped revocation, `not_before`). ADR 0016
+(Accepted 2026-07-03, during M1.1) extended the checklist to **seven** items —
+⑥ the closed-enum key-provenance field (v1 writes `se`|`strongbox`,
+`dev_software` dev/test-only; verifiers reject unknown, fail closed) and ⑦
+issuer-chain structure (v1 writes depth-1 self-rooted; verifiers walk the
+chain) — and tightened ⑤ to authority-scoped epochs. This milestone closes the
+rest and declares the freeze:
 - **Decide cert-hash-scoped revocation** (the recorded open item on ②):
   device-scoped revocation is authoritative; the question is whether a
   cert-hash-scoped entry is *added* for single-cert rotation hygiene. Decision
   recorded in `proxenos-mesh-cert` + invariants.md, whichever way it goes.
-- **⑤ Snapshot-scoped epoch:** one monotonic epoch over {certs, revocation}
-  delivered atomically (0014's reserved counter lands at snapshot scope, not
-  revocation scope), so provisioning is never hostage to revocation-list delivery.
-  Reshapes `AuthorizedSet::from_state`'s input into a signed snapshot; rollback
-  resistance moves from `RevocationList.seq` to the snapshot epoch.
+- **⑤ Snapshot-scoped epoch, authority-scoped (ADR 0016):** one monotonic epoch
+  over {certs, revocation} delivered atomically (0014's reserved counter lands at
+  snapshot scope, not revocation scope), so provisioning is never hostage to
+  revocation-list delivery — keyed by issuing authority, not globally (v1 has
+  exactly one authority per mesh, so behavior is unchanged). Reshapes
+  `AuthorizedSet::from_state`'s input into a signed snapshot; rollback resistance
+  moves from `RevocationList.seq` to the snapshot epoch.
 - **④ Symmetric admission, enforced:** every production endpoint installs the
   `AdmissionHook` — iroh runs `after_handshake` on outgoing connections too, and a
   revoked-but-live peer must not keep receiving frames from healthy dialers off a
   stale `name→EndpointId` map. Move from "documented" to structural: the only
   constructor path to a mesh-enabled `IrohTransport` takes the hook (or a
   `compile_fail`/unit guard proving a hookless endpoint can't be built).
-After M1.2 the format is **FROZEN** — all five items decided; fielded certs may
-exist from this point (H6 depends on byte-identical stability).
+- **⑥ Key-provenance field + ⑦ issuer-chain structure (ADR 0016):** the
+  closed-enum provenance tag (v1 writes `se`|`strongbox`; reject-unknown, fail
+  closed) and the issuer reference + chain walk (v1 writes depth-1 self-rooted;
+  the walk is exercised trivially at depth 1) land in `proxenos-mesh-cert`.
+After M1.2 the format is **FROZEN** — all seven items decided (ADR 0015's five,
+extended and tightened by ADR 0016); fielded certs may exist from this point
+(H6 depends on byte-identical stability).
 
 **M1.3 — daemon layer: revoked-live-connection teardown + presence/keepalive.**
 The two halves the seam deliberately does not own, built as a proxd-side mesh
@@ -256,9 +305,11 @@ load-bearing ones for this phase:
 1. **[entry gate]** The self-hosted Custom-relay round-trip is recorded green:
    relay-forced proxd-frame round-trip, zero-n0 pcap, relay-side access control
    (unauthorized refused; revoked disconnected), H3c cost model captured.
-2. The cert format is **frozen**: all five checklist items decided; cert-hash
+2. The cert format is **frozen**: all seven checklist items decided (ADR 0015's
+   five + ADR 0016's provenance/issuer-chain, ⑤ authority-scoped); cert-hash
    revocation decision recorded; snapshot-scoped epoch implemented; symmetric
-   admission structurally enforced. invariants.md + ADR 0015 annotated to match.
+   admission structurally enforced. invariants.md + ADRs 0015/0016 annotated to
+   match.
 3. proxd owns the H8/H9 daemon halves: revocation tears down live connections
    (both directions, epoch-driven); presence/keepalive produces observation-based
    liveness. Proven by hermetic tests + at least one recorded live run.

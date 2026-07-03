@@ -176,8 +176,13 @@ impl Results {
     }
 }
 
+/// `PROXENOS_SPIKE_RESULTS` overrides the compile-time default — required for
+/// runs on a deploy box (the baked-in Mac path doesn't exist there) and for
+/// scratch runs that must not touch the recorded evidence.
 fn results_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("results")
+    std::env::var("PROXENOS_SPIKE_RESULTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("results"))
 }
 
 fn run_id() -> String {

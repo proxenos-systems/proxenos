@@ -11,8 +11,11 @@
 pub mod admission;
 pub mod cert;
 pub mod coord;
+pub mod m11;
 pub mod metrics;
+pub mod relay_access;
 pub mod results;
+pub mod snapshot;
 pub mod transport;
 pub mod wire;
 

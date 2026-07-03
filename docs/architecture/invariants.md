@@ -1547,14 +1547,33 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   dependency with an incompatible or unknown license fails the gate. `GPL-2.0-only`
   is incompatible with the v3 family and is deliberately absent from the allow-list.
 
+- **Mobile apps ship AGPL-3.0-only; for app repos the HA-CAA is a DISTRIBUTION
+  prerequisite, not relicense optionality** (decided 2026-07-03; full statement in
+  `licensing-and-contribution.md` "Mobile app licensing", mirrored in
+  `CONTRIBUTING.md`). Rationale: App Store terms are incompatible with (A)GPL
+  obligations (the VLC precedent), so the first-party store build is lawful only
+  while Proxenos Systems PBC holds complete copyright in the app — a single
+  unassigned outside patch makes the store binary an infringement of that
+  contributor's rights. Source-available was rejected (forfeits F-Droid; reads as a
+  tell on the most trust-sensitive component; buys nothing platform terms don't
+  already provide). Enforcement: no outside contribution merges into an app repo
+  without an executed HA-CAA — CI-gated alongside the SPDX checks. Scope line
+  (deliberate, one-way): attested-build gating (App Attest / Play Integrity, key
+  attestation) may be required for the **managed mesh tier only** — the sovereign
+  tier pairs any client by design, and narrowing that later would be the
+  tivoization drift this product exists to oppose. Auditability is delivered by
+  engineering (reproducible builds + published build attestation), not license
+  text; anti-clone weight rests on the PROXENOS mark + copyright standing.
+
 ---
 
-## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, forthcoming v2)
+## Mesh coordinator & device identity (ADRs 0010, 0011, 0012, 0014, 0015, 0016, forthcoming v2)
 
 See also `docs/decisions/0011-device-cert-format-and-trust-chain.md`,
 `docs/decisions/0012-zero-knowledge-boundary.md`,
 `docs/decisions/0014-trust-posture-and-recovery-reservation.md`,
 `docs/decisions/0015-mesh-transport-iroh.md`,
+`docs/decisions/0016-cert-format-multi-authority-reservations.md`,
 `docs/decisions/0010-coordinator-open-closed.md`, and
 `docs/architecture/licensing-and-contribution.md`. These are the **by-construction**
 rules the v2 mesh coordinator and device-cert code must satisfy *before any of it is
@@ -1598,6 +1617,24 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   software-key downgrade from "impersonate an endpoint" to "forge capability grants").
   Ed25519 was rejected as the cert/ROOT algorithm because no secure element reliably
   implements it — iroh's Ed25519 *transport* identity does not reopen that decision.
+- **The cert format-freeze checklist is SEVEN items; fielding gates on all seven
+  (ADR 0015 as amended by ADR 0016).** ADR 0015's five (type-tagged transport-key
+  slot; device-scoped revocation; `not_before`; symmetric admission; snapshot-scoped
+  epoch) plus ADR 0016's two wire-format one-way doors, with item ⑤ tightened:
+  ⑥ every cert carries a **closed-enum key-provenance** tag (v1 issuers write
+  `se`|`strongbox`; `dev_software` is dev/test-only, never accepted by production
+  verifiers; verifiers MUST reject unknown values — fail closed; the one-way door is
+  the field + reject-unknown semantics, not the token list); ⑦ certs encode an
+  **issuer reference and verifiers walk the chain** to a trusted root (v1 always
+  writes depth-1 self-rooted; the walk is exercised trivially at depth 1 — this is
+  what lets an org authority later sit above device certs without a format break);
+  ⑤ epochs are **authority-scoped**, not global (org revocation epochs must not
+  collide with personal-root epochs; v1 has exactly one authority per mesh, so
+  behavior is unchanged). Rationale: all three become wire breaks if absent once
+  production certificates exist; v1 wire behavior is identical and the extra
+  verifier paths are cheap while unexercised. Enforcement: byzantion/1.2 lands them
+  in `proxenos-mesh-cert` and declares the freeze; no cert is fielded before all
+  seven are decided.
 - **Mesh transport is iroh behind the `MeshTransport` seam (ADR 0015).** QUIC/TLS 1.3,
   dial-by-`EndpointId`, hole-punch + relay fallback; the seam (`proxenos-ipc`'s
   OFF-by-default `mesh` feature) keeps the choice reversible. Admission is the H1

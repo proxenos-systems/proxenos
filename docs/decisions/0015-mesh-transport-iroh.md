@@ -146,6 +146,12 @@ criteria):
   coordinator cache versions the **snapshot** — one monotonic epoch over certs +
   revocation delivered atomically, so provisioning is never hostage to revocation-list
   delivery (0014's reserved counter/epoch lands at snapshot scope, not revocation scope).
+  > ⚠ **Amended by [ADR 0016](0016-cert-format-multi-authority-reservations.md)
+  > (2026-07-03):** the checklist is now **seven** items — ⑥ a closed-enum
+  > **key-provenance** field (reject-unknown, fail closed) and ⑦ **issuer-chain
+  > structure** (v1 writes depth-1 self-rooted; verifiers walk the chain) are added,
+  > and ⑤ is tightened to **authority-scoped** epochs. v1 wire behavior unchanged;
+  > fielding remains gated on all seven.
 - **Deferred, honestly staged — and one gate promoted:** **no relay traversal has been
   demonstrated.** H3a ran `RelayMode::Disabled` (zero-n0 by construction, not a relay
   round-trip) and H3b proved only that the n0 preset *binds*; since the n0 hosted relay is
@@ -159,6 +165,12 @@ criteria):
   Also deferred: H2 (fleet NAT/hole-punch direct-ratio), H4-measured (metadata/latency
   numbers), H6 (iOS Secure-Enclave P-256 root — gated on H1's byte-identical cert format),
   H3c (relay cost/latency model). H7 (PQ posture) is informational.
+  > **Entry gate DISCHARGED 2026-07-03** (byzantion/1.1 Stage B): the Custom-relay
+  > round-trip ran real-internet through the self-hosted, access-controlled relay at
+  > `relay.proxenos.systems` (embedded iroh-relay 1.0.1 + `MeshAccessControl`; refusal,
+  > proactive revocation-disconnect, zero-n0 pcap, and the H3c cost model all recorded) —
+  > `spikes/iroh-mesh/results/M1.1.jsonl`, PASS 18/18; close text in the byzantion/phase-1
+  > PRD M1.1 section. H3a and H3c leave the deferred set above; H2/H4-measured/H6 remain.
 - **If a no-go had emerged** (e.g. `after_handshake` could not reject before app data), this
   ADR would be withdrawn, 0011/0012 would stand, and the `MeshTransport` seam would host a
   WireGuard/Noise implementation instead. H1 removed that branch.

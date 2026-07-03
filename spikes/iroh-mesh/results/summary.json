@@ -14,13 +14,11 @@
     },
     {
       "hypothesis": "H3a",
-      "verdict": "PARTIAL",
-      "evaluated_pass": 4,
-      "evaluated_total": 4,
-      "deferred": [
-        "H3a.self_hosted_iroh_relay_custom_pcap -> graduation-relay-process"
-      ],
-      "run_id": "1782890785841314000-27247"
+      "verdict": "PASS",
+      "evaluated_pass": 1,
+      "evaluated_total": 1,
+      "deferred": [],
+      "run_id": "1783054042988422000-29297"
     },
     {
       "hypothesis": "H3b",
@@ -71,6 +69,22 @@
       "evaluated_total": 8,
       "deferred": [],
       "run_id": "1782890779524856000-27244"
+    },
+    {
+      "hypothesis": "H3c",
+      "verdict": "PASS",
+      "evaluated_pass": 11,
+      "evaluated_total": 11,
+      "deferred": [],
+      "run_id": "1783053512266858669-2053"
+    },
+    {
+      "hypothesis": "M1.1",
+      "verdict": "PASS",
+      "evaluated_pass": 18,
+      "evaluated_total": 18,
+      "deferred": [],
+      "run_id": "1783054042988704000-29297"
     }
   ]
 }

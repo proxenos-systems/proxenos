@@ -8,6 +8,12 @@
 //!   h9  — provisioning + revocation via coord-cache (added next)
 //!   h3a — local relay, zero-n0 (added next)
 //!   h3b — n0 public relay wiring (added next)
+//!
+//! byzantion/1.1 (the mesh-phase entry gate; scenarios live in `m11.rs` and
+//! drive the GRADUATED proxenos-ipc/mesh-cert seam, not the spike copies):
+//!   m11-serve — the echo peer (long-running)
+//!   m11-dial  — the M1.1 evidence run (writes results/M1.1.jsonl)
+//!   m11-load  — H3c synthetic load (writes results/H3c.jsonl)
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
@@ -35,7 +41,8 @@ const H5_ALPN: &[u8] = b"proxenos-h5/0";
 
 #[tokio::main]
 async fn main() {
-    let cmd = std::env::args().nth(1).unwrap_or_default();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cmd = args.first().cloned().unwrap_or_default();
     let ok = match cmd.as_str() {
         "h1" => scenario_h1().await,
         "h5" => scenario_h5().await,
@@ -44,8 +51,32 @@ async fn main() {
         "h4" => scenario_h4().await,
         "h3a" => scenario_h3a().await,
         "h3b" => scenario_h3b().await,
+        "m11-serve" | "m11-dial" | "m11-load" => {
+            let flags = match iroh_mesh_spike::m11::Flags::parse(&args[1..]) {
+                Ok(f) => f,
+                Err(e) => {
+                    eprintln!("{cmd}: {e}");
+                    std::process::exit(2);
+                }
+            };
+            let result = match cmd.as_str() {
+                "m11-serve" => iroh_mesh_spike::m11::serve(&flags).await.map(|()| true),
+                "m11-dial" => iroh_mesh_spike::m11::dial(&flags).await,
+                _ => iroh_mesh_spike::m11::load(&flags).await,
+            };
+            match result {
+                Ok(ok) => ok,
+                Err(e) => {
+                    eprintln!("{cmd} failed: {e:#}");
+                    false
+                }
+            }
+        }
         other => {
-            eprintln!("unknown scenario {other:?}; try: h1 | h5 | h8 | h9 | h4 | h3a | h3b");
+            eprintln!(
+                "unknown scenario {other:?}; try: h1 | h5 | h8 | h9 | h4 | h3a | h3b | \
+                 m11-serve | m11-dial | m11-load"
+            );
             false
         }
     };

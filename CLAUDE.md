@@ -170,13 +170,11 @@ under `docs/architecture/`, close detail in commit bodies):
   sandbox" + the M12.x commit bodies.
 
 **Open: byzantion/phase-1 — mesh transport** (PRD
-`docs/prds/byzantion/phase-1-mesh-transport.md`; the first phase of generation Β —
-poleis codenames per `docs/naming.md`): opened 2026-07-01 on the iroh graduation
-(ADR 0015 Accepted; PR #47, merge `c478e84` — the `MeshTransport` seam + admission
-gate in `proxenos-ipc` behind the OFF-by-default `mesh` feature, the DeviceCert in
-`proxenos-mesh-cert`). Discharges the Custom-relay ENTRY gate first (byzantion/1.1),
-then cert-format-freeze completion, the daemon teardown/presence layer, and the
-fleet/iOS hardware milestones. No version bump until phase close (→ `0.13.0`).
+`docs/prds/byzantion/phase-1-mesh-transport.md`; generation Β): opened 2026-07-01 on
+the iroh graduation (ADR 0015, PR #47). **The Custom-relay ENTRY gate (1.1) is
+DISCHARGED 2026-07-03** — close text in the PRD M1.1 section, evidence in
+`spikes/iroh-mesh/results/`. Next: 1.2 format freeze (seven items, ADR 0016) → 1.3
+daemon teardown/presence → 1.4/1.5 hardware. No bump until close (→ `0.13.0`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -762,8 +760,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
   AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
+- Mobile apps ship **AGPL-3.0-only**; for app repos the HA-CAA is a **distribution
+  prerequisite** (App Store terms are (A)GPL-incompatible — VLC precedent);
+  attested-build gating is managed-tier-ONLY. Full text in invariants.md.
 
-### Mesh coordinator & device identity (ADRs 0010–0012, 0014–0015, forthcoming v2)
+### Mesh coordinator & device identity (ADRs 0010–0012, 0014–0016, forthcoming v2)
 
 - Addressing (ADRs 0012+0015): the mesh address IS the Ed25519 iroh `EndpointId` (no
   overlay IP; `mesh_ip` removed); a binding is authoritative ONLY via a
@@ -775,8 +776,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   the `after_handshake` membership gate against the phone-rooted `AuthorizedSet`,
   enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
   relays are self-hosted + access-controlled (n0 is never a production path; the
-  Custom-relay round-trip is a mesh-phase entry gate). Cert seed: `proxenos-mesh-cert`
-  (type-tagged transport-key slot, `not_before`, device-scoped revocation).
+  Custom-relay round-trip is a mesh-phase entry gate — DISCHARGED 2026-07-03).
+  Cert seed: `proxenos-mesh-cert` (type-tagged transport-key slot, `not_before`,
+  device-scoped revocation); the format-freeze checklist is SEVEN items and fielding
+  gates on all seven (ADR 0016 amends ADR 0015; full text in invariants.md).
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.
@@ -896,12 +899,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/licensing-and-contribution.md` — open-core/AGPL boundary, the
   copyright-ownership shield, dual-license + CLA (HA-CAA, §2.3 "any terms"), and the
   in-repo `ee/` license boundary (ADR 0010; full rules in `invariants.md`).
-- `docs/decisions/0001–0015-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+- `docs/decisions/0001–0016-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
   hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA;
   coordinator open/closed — the zero-knowledge licensing line; device-cert format +
   trust chain; zero-knowledge boundary; windows-native HCS UVM backend; trust
-  posture + recovery reservation; mesh transport = iroh).
+  posture + recovery reservation; mesh transport = iroh; cert-format reservations
+  for multi-authority/multi-provenance roots — the freeze checklist is seven items).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`. `docs/prds/byzantion/README.md` — the mesh
   (generation Β) phase plan (phase-1 OPEN).
