@@ -8,10 +8,13 @@
 //! a membership snapshot, and there is no allow-all code path.
 //!
 //! The snapshot file is re-read on a poll interval (and on SIGHUP); a changed
-//! snapshot is rebuilt into an `AuthorizedSet` (rollback refused by revocation
-//! seq) and swept against the live connection registry — every connection
-//! whose endpoint left the set is disconnected via `Clients::disconnect`, the
-//! relay-side complement of H9's daemon-side teardown.
+//! byzantion/1.2 `SignedSnapshot` is rebuilt into an `AuthorizedSet` under
+//! the config's REQUIRED `verifier_policy` (rollback refused by the
+//! install-iff-greater epoch check; an outer-signature/authority/version
+//! failure keeps the installed set — fail closed) and swept against the live
+//! connection registry — every connection whose endpoint left the set is
+//! disconnected via `Clients::disconnect`, the relay-side complement of H9's
+//! daemon-side teardown.
 //!
 //! Two listener modes (see `scripts/relay-config.toml.tmpl`):
 //! - plain HTTP (`[tls]` absent) — the Stage-A LAN de-risk posture only;
@@ -25,8 +28,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use iroh_mesh_spike::relay_access::MeshAccessControl;
-use iroh_mesh_spike::snapshot::Snapshot;
+use iroh_mesh_spike::snapshot::load_signed_snapshot;
 use iroh_relay::server as relay;
+use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
 use serde::Deserialize;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -40,11 +44,34 @@ struct Config {
     root_pub: PathBuf,
     /// The membership snapshot to gate on; re-read every `poll_secs`.
     snapshot: PathBuf,
+    /// REQUIRED, no default (mirroring the crate's no-`Default` policy —
+    /// the operator states the posture): `"production"` rejects
+    /// dev_software-provenance chains; `"allow-dev-software"` is the
+    /// pre-hardware evidence posture (M1.2–M1.4 run software roots; the
+    /// first Production-policy live evidence is M1.5).
+    verifier_policy: PolicyChoice,
     #[serde(default = "default_poll_secs")]
     poll_secs: u64,
     /// Relay-side evidence log (allow/deny/disconnect events), JSONL.
     events_jsonl: Option<PathBuf>,
     tls: Option<TlsSection>,
+}
+
+/// The config spelling of [`VerifierPolicy`].
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum PolicyChoice {
+    Production,
+    AllowDevSoftware,
+}
+
+impl From<PolicyChoice> for VerifierPolicy {
+    fn from(choice: PolicyChoice) -> Self {
+        match choice {
+            PolicyChoice::Production => VerifierPolicy::Production,
+            PolicyChoice::AllowDevSoftware => VerifierPolicy::AllowDevSoftware,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,8 +120,11 @@ async fn main() -> anyhow::Result<()> {
     let config: Config = toml::from_str(&std::fs::read_to_string(&config_path)?)
         .map_err(|e| anyhow::anyhow!("parse {}: {e}", config_path.display()))?;
 
-    // Never an open relay: a valid root key and a readable snapshot are hard
-    // startup requirements, checked before anything binds.
+    // Never an open relay: a valid root key and a VERIFYING snapshot are hard
+    // startup requirements, checked before anything binds (a snapshot that
+    // fails outer-signature/authority/version validation refuses startup —
+    // there is no installed set to fall back on yet).
+    let policy: VerifierPolicy = config.verifier_policy.into();
     let root_pub = std::fs::read(&config.root_pub)
         .map_err(|e| anyhow::anyhow!("read root_pub {}: {e}", config.root_pub.display()))?;
     p256::ecdsa::VerifyingKey::from_sec1_bytes(&root_pub).map_err(|e| {
@@ -102,7 +132,9 @@ async fn main() -> anyhow::Result<()> {
     })?;
     let snapshot_bytes = std::fs::read(&config.snapshot)
         .map_err(|e| anyhow::anyhow!("read snapshot {}: {e}", config.snapshot.display()))?;
-    let initial = Snapshot::load(&config.snapshot)?.authorized_set(&root_pub, now_unix());
+    let initial =
+        AuthorizedSet::from_snapshot(&load_signed_snapshot(&config.snapshot)?, &root_pub, now_unix(), policy)
+            .map_err(|e| anyhow::anyhow!("snapshot {} failed verification: {e}", config.snapshot.display()))?;
     if initial.is_empty() {
         // Safe (admits nobody) but almost certainly misconfigured — say so.
         tracing::warn!(
@@ -112,7 +144,8 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing::info!(
         members = initial.len(),
-        revocation_seq = initial.revocation_seq(),
+        epoch = initial.epoch(),
+        policy = ?policy,
         "membership snapshot loaded"
     );
 
@@ -187,19 +220,24 @@ async fn main() -> anyhow::Result<()> {
             // broken — file is not reprocessed next tick.
             Ok(bytes) if bytes != last_bytes => {
                 last_bytes = bytes;
-                match Snapshot::load(&config.snapshot) {
-                    Ok(snap) => {
-                        let candidate = snap.authorized_set(&root_pub, now_unix());
+                let candidate = load_signed_snapshot(&config.snapshot).and_then(|snap| {
+                    AuthorizedSet::from_snapshot(&snap, &root_pub, now_unix(), policy)
+                        .map_err(anyhow::Error::from)
+                });
+                match candidate {
+                    Ok(candidate) => {
                         let outcome = gate.install_and_sweep(candidate, service.clients());
                         tracing::info!(?outcome, "snapshot change applied");
                         // install_and_sweep already swept against the new set.
                         continue;
                     }
-                    // Keep gating on the last good set; do not fail open. The
+                    // Keep gating on the last good set; do not fail open —
+                    // a tampered/foreign/alien-version snapshot is a hard
+                    // verification Err, exactly like a decode failure. The
                     // warn fires once (last_bytes advanced above), not every
                     // tick, then falls through to the periodic re-sweep.
                     Err(e) => {
-                        tracing::warn!(error = %e, "snapshot decode failed; keeping installed set")
+                        tracing::warn!(error = %e, "snapshot rejected; keeping installed set")
                     }
                 }
             }
