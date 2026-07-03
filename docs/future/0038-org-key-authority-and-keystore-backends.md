@@ -18,11 +18,39 @@ via TPM or a portable authenticator.
 
 ## Sketch
 
-Keystore trait over {SecureEnclave, StrongBox, Tpm2, Pkcs11, Fido2Piv}, provenance
-surfaced per ADR 0016. TPM roots serve machine identities (no user presence);
-FIDO2/PIV is the human-portable phone substitute. SEV-SNP/TDX are confidential-VM
-substrates, not keystores — out of scope here; relevant later to attested managed
-instances (separate track).
+Keystore trait over {SecureEnclave, StrongBox, Tee, Tpm2, Pkcs11, Fido2Piv},
+provenance surfaced per ADR 0016. TPM roots serve machine identities (no user
+presence); FIDO2/PIV is the human-portable phone substitute. SEV-SNP/TDX are
+confidential-VM substrates, not keystores — out of scope here; relevant later to
+attested managed instances (separate track).
+
+## Android keystore tiers (recorded 2026-07-03)
+
+Android fragments into three keystore tiers: software, **TEE hardware-backed**
+(KeyMint in TrustZone — near-universal on modern devices), and **StrongBox**
+(discrete tamper-resistant SE — minority hardware: Pixels, flagship Samsungs).
+A StrongBox-only Android story excludes most of the market, so the anticipated
+provenance-token list gains `tee`. Decisions recorded now, before any TEE cert
+can exist (the accept/reject posture is effectively one-way once TEE-rooted
+certs are fielded — tightening later means fleet re-pair pain):
+
+- **`tee` is its own token — never aliased to `strongbox`.** Provenance is a
+  self-attested custody claim (ADR 0016 ⑥); stamping `strongbox` for a
+  TEE-resident key would be a false claim. The Android signer requests
+  StrongBox first (`setIsStrongBoxBacked`) and stamps what it actually got
+  (detected fallback to `tee`).
+- **Intended posture: `Production` accepts `tee`** — hardware-resident key
+  material (the key never leaves TrustZone), consistent with ADR 0014's
+  hardware-rooted line, and the broadest-market default. The custody
+  distinction stays honestly visible in the cert for anyone who cares.
+- **Recorded future option:** a per-deployment minimum-custody-class knob for
+  orgs that demand SE/StrongBox-only roots. Trigger: the first org design
+  partner demanding it — this note's own entry criterion.
+
+Token *assignment* (the const + verify arm) waits for the Android signer
+milestone — no speculative code. Adding it then is the designed append-only
+door (ADR 0016: the field + reject-unknown, not the token list; NOT a
+`format_version` bump).
 
 Org authority: single Rust binary + SQLite, same operational aesthetics as proxd.
 Functionally HGS-shaped — attestation intake plus certificate mint / key release
