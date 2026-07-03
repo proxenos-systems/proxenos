@@ -174,9 +174,12 @@ under `docs/architecture/`, close detail in commit bodies):
 poleis codenames per `docs/naming.md`): opened 2026-07-01 on the iroh graduation
 (ADR 0015 Accepted; PR #47, merge `c478e84` — the `MeshTransport` seam + admission
 gate in `proxenos-ipc` behind the OFF-by-default `mesh` feature, the DeviceCert in
-`proxenos-mesh-cert`). Discharges the Custom-relay ENTRY gate first (byzantion/1.1),
-then cert-format-freeze completion, the daemon teardown/presence layer, and the
-fleet/iOS hardware milestones. No version bump until phase close (→ `0.13.0`).
+`proxenos-mesh-cert`). **The Custom-relay ENTRY gate (byzantion/1.1) is DISCHARGED
+2026-07-03** — real-internet round-trip through the self-hosted access-controlled
+relay at `relay.proxenos.systems` (standing infra, Hetzner fsn1); M1.1 PASS 18/18 +
+H3a/H3c recorded (`spikes/iroh-mesh/results/`; close text in the PRD). Next:
+cert-format-freeze completion (1.2), daemon teardown/presence (1.3), the fleet/iOS
+hardware milestones. No version bump until phase close (→ `0.13.0`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete

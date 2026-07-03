@@ -423,6 +423,44 @@ impl RelayEvents {
     }
 }
 
+/// The latest `H3c` record in `path` whose relay-side resource sample was
+/// evaluated (an `H3c.relay_max_cpu_pct` criterion) and whose verdict is not
+/// FAIL — the recorded evidence the gate's `h3c_cost_model` criterion
+/// composes. Returns a one-line summary of the composed numbers.
+fn latest_h3c_with_relay_sample(path: &str) -> anyhow::Result<Option<String>> {
+    let text = std::fs::read_to_string(path)?;
+    let mut latest = None;
+    for record in text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+    {
+        if record["hypothesis"] != "H3c" || record["verdict"] == "FAIL" {
+            continue;
+        }
+        let criteria = record["criteria"].as_array().cloned().unwrap_or_default();
+        let value = |id: &str| {
+            criteria
+                .iter()
+                .find(|c| c["id"] == id && c["status"] == "evaluated")
+                .map(|c| c["actual"].to_string())
+        };
+        let Some(cpu) = value("H3c.relay_max_cpu_pct") else {
+            continue;
+        };
+        latest = Some(format!(
+            "run_id={} host={} streams={} aggregate_mbytes_per_sec={} \
+             relay_max_cpu_pct={cpu} relay_max_rss_mb={} relay_egress_mbytes={}",
+            record["run_id"],
+            record["host"],
+            value("H3c.streams").unwrap_or_default(),
+            value("H3c.aggregate_mbytes_per_sec").unwrap_or_default(),
+            value("H3c.relay_max_rss_mb").unwrap_or_default(),
+            value("H3c.relay_egress_mbytes").unwrap_or_default(),
+        ));
+    }
+    Ok(latest)
+}
+
 /// `m11-dial` — the M1.1 scenario. Required: `--dir --relay-url --force
 /// --swap-cmd` (the command that swaps snapshot-2 over the relay's live
 /// snapshot — `cp …` locally, `ssh relaybox cp …` on Stage B). Optional:
@@ -430,7 +468,9 @@ impl RelayEvents {
 /// `--serve-inline true` (Stage A: run the echo peer in-process),
 /// `--events-cmd` (prints the relay's events JSONL; criteria defer without
 /// it), `--relay-stop-cmd` (the negative control), `--pcap-text <path>`
-/// (a tcpdump text dump; the zero-n0 criterion defers without it).
+/// (a tcpdump text dump; the zero-n0 criterion defers without it), and — on
+/// the udp-firewall arm — `--h3c-jsonl <path>` (the recorded `m11-load`
+/// evidence the `h3c_cost_model` criterion composes; defers without it).
 pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
     let dir = ArtifactsDir(flags.require("dir")?.into());
     let relay_url: RelayUrl = flags.require("relay-url")?.parse()?;
@@ -675,13 +715,54 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
          the observed D cutoff is attributable to the RELAY's enforcement alone \
          (daemon-side live-connection teardown is byzantion/1.3)",
     );
-    if force == Force::PathSelector {
-        r.defer("M1.1.relay_forced_roundtrip_real_internet", "hetzner-box");
-        r.defer("M1.1.h3c_cost_model", "hetzner-box");
-        r.note(
-            "Stage A (LAN de-risk): app data pinned to the relay by a relay-only PathSelector; \
-             the DISCHARGING run is Stage B — real internet, UDP firewall on the peer box",
-        );
+    match force {
+        Force::PathSelector => {
+            r.defer("M1.1.relay_forced_roundtrip_real_internet", "hetzner-box");
+            r.defer("M1.1.h3c_cost_model", "hetzner-box");
+            r.note(
+                "Stage A (LAN de-risk): app data pinned to the relay by a relay-only \
+                 PathSelector; the DISCHARGING run is Stage B — real internet, UDP firewall \
+                 on the peer box",
+            );
+        }
+        Force::UdpFirewall => {
+            // The udp-firewall run IS the real-internet run: the peer box's
+            // physical UDP drop only demonstrates relay traversal when the
+            // relay is a real TLS deploy, so an https RelayUrl is part of the
+            // criterion (a plain-http relay would mean a LAN rerun).
+            let https_relay = relay_url.to_string().starts_with("https://");
+            r.assert_true(
+                "M1.1.relay_forced_roundtrip_real_internet",
+                roundtrip && https_relay,
+            );
+            if !https_relay {
+                r.note("relay URL is not https — a udp-firewall run must target the TLS deploy");
+            }
+            // The H3c cost model is captured by a separate `m11-load` run;
+            // `--h3c-jsonl` points at its recorded evidence so the gate record
+            // composes it (still runtime-computed — from the recorded JSONL,
+            // never asserted by hand).
+            match flags.get("h3c-jsonl") {
+                Some(path) => match latest_h3c_with_relay_sample(path) {
+                    Ok(Some(summary)) => {
+                        r.assert_true("M1.1.h3c_cost_model", true);
+                        r.note(format!("H3c composed record: {summary}"));
+                    }
+                    Ok(None) => {
+                        r.assert_true("M1.1.h3c_cost_model", false);
+                        r.note(
+                            "no H3c record with an evaluated relay-side sample found in \
+                             the given JSONL",
+                        );
+                    }
+                    Err(e) => {
+                        r.assert_true("M1.1.h3c_cost_model", false);
+                        r.note(format!("could not read --h3c-jsonl: {e}"));
+                    }
+                },
+                None => r.defer("M1.1.h3c_cost_model", "h3c-load-run"),
+            }
+        }
     }
 
     // The Stage-B pcap-verified run discharges the spike's deferred H3a
@@ -830,4 +911,43 @@ pub async fn load(flags: &Flags) -> anyhow::Result<bool> {
     }
 
     Ok(r.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::latest_h3c_with_relay_sample;
+
+    /// The gate's `h3c_cost_model` composition: only an H3c record whose
+    /// relay-side sample was EVALUATED (and whose verdict isn't FAIL)
+    /// qualifies, and the latest qualifying record wins.
+    #[test]
+    fn latest_h3c_requires_an_evaluated_relay_sample() {
+        let path = std::env::temp_dir().join(format!("m11-h3c-{}.jsonl", std::process::id()));
+
+        // Client-side-only record (relay sample deferred) — must not qualify.
+        let deferred = r#"{"hypothesis":"H3c","run_id":"1","host":"dev-mac","criteria":[{"id":"H3c.streams","expected":"(recorded)","actual":8,"pass":true,"status":"evaluated"},{"id":"H3c.relay_side_resource_sample","expected":null,"actual":null,"pass":null,"status":"deferred","gate":"relay-sample-csv"}],"verdict":"PARTIAL","notes":[]}"#;
+        // FAILed record with a sample — must not qualify.
+        let failed = r#"{"hypothesis":"H3c","run_id":"2","host":"peer","criteria":[{"id":"H3c.relay_max_cpu_pct","expected":"(recorded)","actual":"55.0","pass":true,"status":"evaluated"}],"verdict":"FAIL","notes":[]}"#;
+        // Qualifying record.
+        let good = r#"{"hypothesis":"H3c","run_id":"3","host":"peer","criteria":[{"id":"H3c.streams","expected":"(recorded)","actual":32,"pass":true,"status":"evaluated"},{"id":"H3c.aggregate_mbytes_per_sec","expected":"(recorded)","actual":"41.20","pass":true,"status":"evaluated"},{"id":"H3c.relay_max_cpu_pct","expected":"(recorded)","actual":"72.5","pass":true,"status":"evaluated"},{"id":"H3c.relay_max_rss_mb","expected":"(recorded)","actual":"38.1","pass":true,"status":"evaluated"},{"id":"H3c.relay_egress_mbytes","expected":"(recorded)","actual":"512.3","pass":true,"status":"evaluated"}],"verdict":"PASS","notes":[]}"#;
+
+        std::fs::write(&path, format!("{deferred}\n{failed}\n")).unwrap();
+        assert_eq!(
+            latest_h3c_with_relay_sample(path.to_str().unwrap()).unwrap(),
+            None,
+            "neither a deferred-sample nor a FAILed record may compose"
+        );
+
+        std::fs::write(&path, format!("{deferred}\n{failed}\n{good}\n")).unwrap();
+        let summary = latest_h3c_with_relay_sample(path.to_str().unwrap())
+            .unwrap()
+            .expect("the qualifying record composes");
+        assert!(
+            summary.contains("run_id=\"3\""),
+            "latest qualifying wins: {summary}"
+        );
+        assert!(summary.contains("relay_max_cpu_pct=\"72.5\""), "{summary}");
+
+        std::fs::remove_file(&path).ok();
+    }
 }

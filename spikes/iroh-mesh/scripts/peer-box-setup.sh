@@ -35,32 +35,45 @@ setup() {
     echo "peer box provisioned (ssh-only inbound; UDP block is a separate step)"
 }
 
+# BOTH stacks, always: the Hetzner boxes are dual-stack, and an IPv4-only
+# block leaves the direct QUIC path wide open over IPv6 — found live in the
+# Stage-B H3c run (a same-box load reported 279 MB/s at 1% relay CPU; the
+# v6-escaped "direct" path gave itself away by arithmetic). The forcing
+# argument is only airtight when v4 AND v6 UDP are dropped.
+FW="iptables ip6tables"
+
 block_udp() {
     unblock_udp || true
-    iptables -N "$CHAIN"
-    iptables -A "$CHAIN" -p udp --dport 53 -j ACCEPT
-    iptables -A "$CHAIN" -p udp --sport 53 -j ACCEPT
-    iptables -A "$CHAIN" -p udp -j DROP
-    iptables -I OUTPUT 1 -p udp -j "$CHAIN"
-    iptables -I INPUT 1 -p udp -j "$CHAIN"
-    echo "UDP blocked (except DNS): direct QUIC is impossible; the relay (TCP 443) is the only path"
+    for fw in $FW; do
+        "$fw" -N "$CHAIN"
+        "$fw" -A "$CHAIN" -p udp --dport 53 -j ACCEPT
+        "$fw" -A "$CHAIN" -p udp --sport 53 -j ACCEPT
+        "$fw" -A "$CHAIN" -p udp -j DROP
+        "$fw" -I OUTPUT 1 -p udp -j "$CHAIN"
+        "$fw" -I INPUT 1 -p udp -j "$CHAIN"
+    done
+    echo "UDP blocked v4+v6 (except DNS): direct QUIC is impossible; the relay (TCP 443) is the only path"
 }
 
 unblock_udp() {
-    iptables -D OUTPUT -p udp -j "$CHAIN" 2>/dev/null || true
-    iptables -D INPUT -p udp -j "$CHAIN" 2>/dev/null || true
-    iptables -F "$CHAIN" 2>/dev/null || true
-    iptables -X "$CHAIN" 2>/dev/null || true
-    echo "UDP block removed"
+    for fw in $FW; do
+        "$fw" -D OUTPUT -p udp -j "$CHAIN" 2>/dev/null || true
+        "$fw" -D INPUT -p udp -j "$CHAIN" 2>/dev/null || true
+        "$fw" -F "$CHAIN" 2>/dev/null || true
+        "$fw" -X "$CHAIN" 2>/dev/null || true
+    done
+    echo "UDP block removed (v4+v6)"
 }
 
 status() {
-    if iptables -L "$CHAIN" -n &>/dev/null; then
-        echo "UDP block: ON"
-        iptables -L "$CHAIN" -n -v
-    else
-        echo "UDP block: off"
-    fi
+    for fw in $FW; do
+        if "$fw" -L "$CHAIN" -n &>/dev/null; then
+            echo "UDP block ($fw): ON"
+            "$fw" -L "$CHAIN" -n -v
+        else
+            echo "UDP block ($fw): off"
+        fi
+    done
 }
 
 case "${1:-}" in

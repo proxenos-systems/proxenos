@@ -26,6 +26,10 @@
 > the guaranteed-connectivity path behind hostile NATs is unproven until this gate
 > passes. Promoted by ADR 0015 from the H3c cost item; the phase-9→10 inherited-gate
 > pattern.
+> **M1.1 status: DISCHARGED 2026-07-03** (Stage A LAN de-risk committed `06d7914`;
+> Stage B recorded `results/M1.1.jsonl` latest entry — **PASS 18/18, zero
+> deferrals**). See the M1.1 milestone section below for the honest
+> proven-vs-deferred close text.
 > **Sequencing:** M1.1 (entry gate) → M1.2 (format freeze) → M1.3 (daemon layer) as
 > the serialized trunk — M1.2's snapshot epoch is M1.3's teardown trigger, so the
 > order is load-bearing. M1.4 (fleet) and M1.5 (iOS) are hardware-gated, discrete,
@@ -163,6 +167,37 @@ Verify the iroh-relay access-control API against current docs at milestone start
 don't assert it from memory (the spike's first-hour-verify lesson). If the gate
 FAILS (no access-controlled self-hosted relay path exists), stop: that reopens
 ADR 0015's relay posture at the ADR level before any further mesh work.
+
+> **M1.1 DISCHARGED 2026-07-03.** All four pass criteria recorded green in one run
+> (`results/M1.1.jsonl` latest entry: **PASS, 18/18 evaluated, zero deferrals**;
+> the same run discharged the spike's deferred H3a pcap criterion).
+> **What's proven:** a real `ClientFrame`/`ServerFrame` round-trip on the GRADUATED
+> seam (`IrohTransport::bind`, `RelayMode::Custom` only) across the real internet —
+> relay `relay.proxenos.systems` (Hetzner fsn1, embedded iroh-relay 1.0.1 behind
+> `MeshAccessControl`, Let's Encrypt TLS-ALPN-01), echo peer on a Hetzner hel1 box
+> behind a **dual-stack** all-UDP-except-DNS firewall (direct QUIC physically
+> impossible), dialers on US home NAT; selected path = relay, 0 open IP paths;
+> stranger refused at the relay; mid-run revocation swap proactively disconnected
+> the revoked peer's live relay connection (`found_live_conn=true`) and its redial
+> was refused, with the unrevoked peer unaffected; the negative control (relay
+> stopped → traffic stops) held; the Mac-side pcap over the full run shows zero n0
+> tokens (name-based scan, 446k-line non-vacuous capture). H3c recorded from the
+> same relay: DC-driven 32-stream load → 10.6 MB/s aggregate echo payload at relay
+> max 44% CPU / 19.6 MB RSS / 1.13 GB egress (per-client-pair websocket is the
+> serialization point; a Mac-driven run recorded the home-uplink-capped 2.09 MB/s
+> datapoint honestly).
+> **Findings worth carrying:** (1) the committed `block-udp` was IPv4-only — on
+> dual-stack boxes the direct path escaped over IPv6 (caught by arithmetic:
+> 279 MB/s at 1% relay CPU is physically impossible through the relay); the script
+> now blocks v4+v6 and the forcing claim depends on it. (2) sslip.io was dropped
+> for the relay name: it is not on the Public Suffix List, so all users share one
+> Let's Encrypt rate-limit bucket (exhausted as recently as 2026-02) — a real
+> subdomain is the reliable posture for standing infra.
+> **What's NOT proven here:** daemon-side revoked-connection teardown (the echo
+> peer deliberately kept the pre-revocation set — M1.3's job), NAT hole-punch /
+> direct-path ratios (M1.4 fleet), and any load beyond the one-box synthetic model.
+> **Standing infra:** the fsn1 relay box stays up for M1.3/M1.4 (~€4/mo,
+> membership restored to the un-revoked snapshot post-run).
 
 **M1.2 — cert-format freeze completion.** Checklist items ①–③ landed at
 graduation (type-tagged slot, device-scoped revocation, `not_before`). This

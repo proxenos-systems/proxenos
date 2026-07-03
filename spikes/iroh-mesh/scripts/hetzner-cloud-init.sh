@@ -9,7 +9,7 @@
 #
 # Posture:
 #   - firewall: 22/tcp (ssh) + 80/tcp (ACME/probe) + 443/tcp (relay TLS) ONLY.
-#     Port 7824 (QUIC addr discovery) stays CLOSED — the relay is TCP-only by
+#     Port 7842 (QUIC addr discovery) stays CLOSED — the relay is TCP-only by
 #     design (see relay-config.toml.tmpl).
 #   - the relay runs as an unprivileged user with CAP_NET_BIND_SERVICE; it
 #     cannot start without the root-pub + snapshot (never an open relay).

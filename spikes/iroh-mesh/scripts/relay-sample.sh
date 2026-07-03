@@ -23,12 +23,23 @@ if [ -z "$PID" ]; then
     exit 1
 fi
 
+# CPU% is computed as a per-interval DELTA from /proc/<pid>/stat (utime+stime
+# ticks), NOT `ps -o %cpu` — ps reports the lifetime average, which reads ~0%
+# for a long-idle standing relay no matter the load during the sample window.
+HZ="$(getconf CLK_TCK)"
+cpu_ticks() { awk '{print $14 + $15}' "/proc/$PID/stat"; }
+
 echo "# relay-sample pid=$PID iface=$IFACE interval=${INTERVAL}s" >"$OUT"
+PREV_TICKS="$(cpu_ticks)"
 while kill -0 "$PID" 2>/dev/null; do
+    sleep "$INTERVAL"
+    TICKS="$(cpu_ticks 2>/dev/null)" || break
     TS="$(date +%s)"
-    read -r CPU RSS < <(ps -o %cpu=,rss= -p "$PID")
+    CPU="$(awk -v d="$((TICKS - PREV_TICKS))" -v hz="$HZ" -v i="$INTERVAL" \
+        'BEGIN { printf "%.1f", d * 100 / (hz * i) }')"
+    PREV_TICKS="$TICKS"
+    RSS="$(ps -o rss= -p "$PID" | tr -d ' ')"
     RX="$(cat "/sys/class/net/$IFACE/statistics/rx_bytes")"
     TX="$(cat "/sys/class/net/$IFACE/statistics/tx_bytes")"
     echo "$TS,$CPU,$RSS,$RX,$TX" >>"$OUT"
-    sleep "$INTERVAL"
 done

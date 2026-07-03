@@ -34,7 +34,7 @@ contact = "OPERATOR_EMAIL"
 prod_acme = true
 cache_dir = "/var/lib/proxenos-relay/acme"
 
-# QUIC address discovery (port 7824) is deliberately NOT supported by this
+# QUIC address discovery (port 7842) is deliberately NOT supported by this
 # binary: the relay round-trip doesn't need it, and a TCP-only relay keeps the
 # peer-box "block all UDP" forcing argument airtight (direct QUIC = UDP; the
 # only remaining path is the relay's TCP/TLS 443).

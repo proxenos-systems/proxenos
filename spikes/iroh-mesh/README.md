@@ -62,14 +62,14 @@ is the rolled-up latest-per-hypothesis verdict.
 | **H9** | PASS | provision→admit, revoke→refuse + teardown, tamper-detect, monotonic-seq via the untrusted cache |
 | **H8** | PASS* | graceful close is fast + informative; **abrupt loss is not** (iroh does no liveness — proxd owns presence) |
 | **H4** | PASS* | metadata/observability plumbing present; measured values fleet-gated |
-| **H3a** | PASS* | zero-n0 connectivity by construction (Minimal preset, `RelayMode::Disabled`, direct) |
+| **H3a** | PASS | zero-n0 connectivity by construction (Minimal preset, `RelayMode::Disabled`, direct); the deferred Custom-relay pcap criterion DISCHARGED by the M1.1 Stage-B run (2026-07-03) |
 | **H3b** | PASS* | n0 relay/discovery wiring binds; NAT-fallback numbers fleet-gated |
 
 `*` = PARTIAL (every *evaluated* criterion passes; the only non-green entries are deferred
 hardware/graduation criteria). **Recommendation: GO** (go-with-mitigations on H4 discovery
-metadata). Deferred to later milestones: H2 + H4-measured + H3b-NAT (fleet), H6 (iOS Secure
-Enclave), H3c (self-hosted relay cost model — graduation). See the plan doc's "Graduation
-path" for what lifts into `crates/` on acceptance.
+metadata). Still deferred to later milestones: H2 + H4-measured + H3b-NAT (fleet), H6 (iOS
+Secure Enclave); H3c was recorded by the M1.1 Stage-B run (`results/H3c.jsonl`). See the
+plan doc's "Graduation path" for what lifted into `crates/` on acceptance.
 
 ## byzantion/1.1 — the mesh-phase ENTRY gate (M1.1)
 
@@ -108,6 +108,17 @@ workspace). Stage A de-risks; it does **not** discharge the gate.
 
 ### Stage B — the discharging run (relay box + peer box, real internet)
 
+> **RAN 2026-07-03 — the gate is DISCHARGED.** `results/M1.1.jsonl` latest entry:
+> **PASS 18/18, zero deferrals** (+ the H3a pcap discharge and the H3c cost records).
+> Topology: relay = `relay.proxenos.systems` (Hetzner fsn1 cx23, standing infra —
+> stays up for byzantion/1.3–1.4); echo peer = Hetzner hel1 cx23 (disposable,
+> deleted post-run) behind the dual-stack UDP block; dialers/stranger/revoked + the
+> pcap = the dev Mac on US home NAT. Close text: the byzantion/phase-1 PRD, M1.1.
+> Two hard-won specifics for reruns: the UDP block MUST be v4+v6 (an IPv4-only
+> block let the direct path escape over IPv6 — caught by arithmetic), and the relay
+> name should be a real subdomain, NOT sslip.io (not on the Public Suffix List, so
+> all users share one Let's Encrypt rate-limit bucket; it was exhausted 2026-02).
+
 Only this run discharges the entry gate (real internet + a physical direct-path block +
 a zero-n0 pcap). Two small x86_64 Hetzner boxes; the relay needs a name for ACME.
 
@@ -123,25 +134,37 @@ cargo zigbuild --target x86_64-unknown-linux-gnu.2.31 --bin relay-server --bin p
 cross build --target x86_64-unknown-linux-musl --bin relay-server --bin proxd-mesh-probe
 ```
 
-A name with no domain: `<relay-ip>.sslip.io` resolves to the IP and Let's Encrypt issues
-for it (TLS-ALPN-01) — zero DNS setup, and the pcap stays n0-free.
+The relay needs a real DNS name (one A record on a domain the operator controls) —
+Let's Encrypt issues via the built-in TLS-ALPN-01 on 443. Do NOT use `sslip.io`-style
+wildcard-DNS services: sslip.io is not on the Public Suffix List, so every user shares
+one LE rate-limit bucket and issuance fails unpredictably (see the Stage-B note above).
 
 1. **Relay box**: create with `scripts/hetzner-cloud-init.sh` as cloud-init user data
    (firewall 22/80/443 only; a `proxenos-relay` systemd unit; no build toolchain).
-   `scp` the cross-built `relay-server` to `/home/proxenos/bin/`, a `relay-config.toml`
-   filled from `scripts/relay-config.toml.tmpl` (`[tls]` → `<relay-ip>.sslip.io` + email),
-   and the `mesh-root provision` artifacts (`root-pub.sec1`, `snapshot.bin`) to
-   `/etc/proxenos-relay/`; `systemctl start proxenos-relay`.
+   Point the A record at the box (DNS-only if Cloudflare — the relay speaks its own
+   TLS; a terminating proxy breaks TLS-ALPN-01). `scp` the cross-built `relay-server`
+   to `/home/proxenos/bin/`, a `relay-config.toml` filled from
+   `scripts/relay-config.toml.tmpl` (`[tls]` → the relay domain + a bare email),
+   and the `mesh-root provision` artifacts (`root-pub.sec1`, `snapshot.bin`, the
+   staged `snapshot-2.bin`) to `/etc/proxenos-relay/`; `systemctl start
+   proxenos-relay` and watch the journal for the ACME issuance.
 2. **Peer box** (`b`, the echo server): `scripts/peer-box-setup.sh setup`, `scp` the
-   cross-built `proxd-mesh-probe` in, then `block-udp` (drops all UDP except DNS → direct
-   QUIC impossible, relay-forced by physics). Run `proxd-mesh-probe m11-serve --device b
-   --relay-url https://<relay-ip>.sslip.io --force udp-firewall`.
-3. **Mac** (`a`/`c`/`d`, behind home NAT), capturing: run `tcpdump` to a text file over
-   the whole run, then `proxd-mesh-probe m11-dial … --force udp-firewall --pcap-text
-   <dump> --events-cmd "ssh relaybox cat …/events.jsonl" --swap-cmd "ssh relaybox cp
-   …/snapshot-2.bin …/snapshot.bin"`. The `--force udp-firewall` run + a clean pcap
+   cross-built `proxd-mesh-probe` in, then `block-udp` (drops all UDP except DNS on
+   BOTH stacks → direct QUIC physically impossible, relay-forced). Run
+   `proxd-mesh-probe m11-serve --device b --relay-url https://<relay-domain>
+   --force udp-firewall`.
+3. **H3c cost model** (before the gate run — the gate's `--h3c-jsonl` composes it,
+   and its negative control stops the relay): `scripts/relay-sample.sh` on the relay
+   box during a `proxd-mesh-probe m11-load … --relay-sample <csv>` run → relay
+   CPU/RSS/egress under synthetic load. Drive from a DC box for a relay-bound
+   number (a Mac-driven run caps at the home uplink — record it as the honest
+   second datapoint, not the model input).
+4. **Mac** (`a`/`c`/`d`, behind home NAT), capturing: run `sudo tcpdump -i any -l -A`
+   to a text file over the whole run, then `proxd-mesh-probe m11-dial … --force
+   udp-firewall --pcap-text <dump> --h3c-jsonl results/H3c.jsonl --events-cmd "ssh
+   relaybox cat …/events.jsonl" --swap-cmd "ssh relaybox 'cp …/snapshot-2.bin
+   …/snapshot.bin && systemctl reload proxenos-relay'" --relay-stop-cmd "ssh relaybox
+   systemctl stop proxenos-relay"`. The `--force udp-firewall` run + a clean pcap
    discharges the gate and the spike's deferred `H3a` criterion.
-4. **H3c cost model**: `scripts/relay-sample.sh` on the box during a `proxd-mesh-probe
-   m11-load … --relay-sample <csv>` run → relay CPU/RSS/egress under synthetic load.
 
 The relay box stays up afterwards as standing infrastructure for byzantion/1.3–1.4.

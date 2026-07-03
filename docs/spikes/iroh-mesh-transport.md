@@ -8,9 +8,16 @@ GO (go-with-mitigations on H4 discovery-metadata).** **GRADUATED 2026-07-01:** A
 (OFF-by-default `mesh` feature), the DeviceCert in `crates/proxenos-mesh-cert` (+ the
 ratification-review format additions: type-tagged transport-key slot, `not_before`,
 device-scoped revocation); iroh is in the root workspace, deny.toml re-vetted
-(`[graph].targets`). Deferred: H2/H4-measured/H3b-NAT (fleet), H6 (iOS Secure Enclave),
-H3c (relay cost model) — and the **Custom-relay round-trip is a mesh-phase ENTRY gate**
-(no relay traversal was demonstrated in the spike; see ADR 0015 Consequences).
+(`[graph].targets`). Deferred: H2/H4-measured/H3b-NAT (fleet), H6 (iOS Secure Enclave).
+**The entry gate is DISCHARGED (2026-07-03, byzantion/1.1 Stage B):** the Custom-relay
+round-trip ran across the real internet through the self-hosted, access-controlled
+relay at `relay.proxenos.systems` (Hetzner fsn1; echo peer in hel1 behind a dual-stack
+UDP block; dialer on US home NAT) — `results/M1.1.jsonl` latest entry is **PASS 18/18,
+zero deferrals**. That run also discharged **H3a**'s deferred pcap criterion (zero n0
+contact over the full run, name-based scan) and recorded **H3c** (relay cost model:
+32-stream DC-driven load → 10.6 MB/s aggregate echo payload, relay max 44% CPU /
+19.6 MB RSS / 1.13 GB egress; the per-client-pair websocket is the serialization
+point — see `results/H3c.jsonl`).
 **Scope class:** serialized trunk (mesh one-way door). Front-end of the real iroh mesh phase.
 
 ## Context
