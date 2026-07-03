@@ -9,7 +9,9 @@
 > **Read first (verify against the tree — don't trust this PRD's summaries):**
 > [ADR 0015](../../decisions/0015-mesh-transport-iroh.md) — its Consequences section
 > is the ledger this milestone set is seeded from (the promoted ENTRY gate, the
-> five-item format-freeze checklist, the honest-costs bullets, the deferred items);
+> format-freeze checklist — five items there, extended to SEVEN by
+> [ADR 0016](../../decisions/0016-cert-format-multi-authority-reservations.md) —
+> the honest-costs bullets, the deferred items);
 > the spike plan + evidence (`docs/spikes/iroh-mesh-transport.md`,
 > `spikes/iroh-mesh/results/`); `crates/proxenos-mesh-cert/README.md` + `src/lib.rs`;
 > `crates/proxenos-ipc/src/transport.rs`; `invariants.md` "Mesh coordinator & device
@@ -200,25 +202,37 @@ ADR 0015's relay posture at the ADR level before any further mesh work.
 > membership restored to the un-revoked snapshot post-run).
 
 **M1.2 — cert-format freeze completion.** Checklist items ①–③ landed at
-graduation (type-tagged slot, device-scoped revocation, `not_before`). This
-milestone closes the rest and declares the freeze:
+graduation (type-tagged slot, device-scoped revocation, `not_before`). ADR 0016
+(Accepted 2026-07-03, during M1.1) extended the checklist to **seven** items —
+⑥ the closed-enum key-provenance field (v1 writes `se`|`strongbox`,
+`dev_software` dev/test-only; verifiers reject unknown, fail closed) and ⑦
+issuer-chain structure (v1 writes depth-1 self-rooted; verifiers walk the
+chain) — and tightened ⑤ to authority-scoped epochs. This milestone closes the
+rest and declares the freeze:
 - **Decide cert-hash-scoped revocation** (the recorded open item on ②):
   device-scoped revocation is authoritative; the question is whether a
   cert-hash-scoped entry is *added* for single-cert rotation hygiene. Decision
   recorded in `proxenos-mesh-cert` + invariants.md, whichever way it goes.
-- **⑤ Snapshot-scoped epoch:** one monotonic epoch over {certs, revocation}
-  delivered atomically (0014's reserved counter lands at snapshot scope, not
-  revocation scope), so provisioning is never hostage to revocation-list delivery.
-  Reshapes `AuthorizedSet::from_state`'s input into a signed snapshot; rollback
-  resistance moves from `RevocationList.seq` to the snapshot epoch.
+- **⑤ Snapshot-scoped epoch, authority-scoped (ADR 0016):** one monotonic epoch
+  over {certs, revocation} delivered atomically (0014's reserved counter lands at
+  snapshot scope, not revocation scope), so provisioning is never hostage to
+  revocation-list delivery — keyed by issuing authority, not globally (v1 has
+  exactly one authority per mesh, so behavior is unchanged). Reshapes
+  `AuthorizedSet::from_state`'s input into a signed snapshot; rollback resistance
+  moves from `RevocationList.seq` to the snapshot epoch.
 - **④ Symmetric admission, enforced:** every production endpoint installs the
   `AdmissionHook` — iroh runs `after_handshake` on outgoing connections too, and a
   revoked-but-live peer must not keep receiving frames from healthy dialers off a
   stale `name→EndpointId` map. Move from "documented" to structural: the only
   constructor path to a mesh-enabled `IrohTransport` takes the hook (or a
   `compile_fail`/unit guard proving a hookless endpoint can't be built).
-After M1.2 the format is **FROZEN** — all five items decided; fielded certs may
-exist from this point (H6 depends on byte-identical stability).
+- **⑥ Key-provenance field + ⑦ issuer-chain structure (ADR 0016):** the
+  closed-enum provenance tag (v1 writes `se`|`strongbox`; reject-unknown, fail
+  closed) and the issuer reference + chain walk (v1 writes depth-1 self-rooted;
+  the walk is exercised trivially at depth 1) land in `proxenos-mesh-cert`.
+After M1.2 the format is **FROZEN** — all seven items decided (ADR 0015's five,
+extended and tightened by ADR 0016); fielded certs may exist from this point
+(H6 depends on byte-identical stability).
 
 **M1.3 — daemon layer: revoked-live-connection teardown + presence/keepalive.**
 The two halves the seam deliberately does not own, built as a proxd-side mesh
@@ -291,9 +305,11 @@ load-bearing ones for this phase:
 1. **[entry gate]** The self-hosted Custom-relay round-trip is recorded green:
    relay-forced proxd-frame round-trip, zero-n0 pcap, relay-side access control
    (unauthorized refused; revoked disconnected), H3c cost model captured.
-2. The cert format is **frozen**: all five checklist items decided; cert-hash
+2. The cert format is **frozen**: all seven checklist items decided (ADR 0015's
+   five + ADR 0016's provenance/issuer-chain, ⑤ authority-scoped); cert-hash
    revocation decision recorded; snapshot-scoped epoch implemented; symmetric
-   admission structurally enforced. invariants.md + ADR 0015 annotated to match.
+   admission structurally enforced. invariants.md + ADRs 0015/0016 annotated to
+   match.
 3. proxd owns the H8/H9 daemon halves: revocation tears down live connections
    (both directions, epoch-driven); presence/keepalive produces observation-based
    liveness. Proven by hermetic tests + at least one recorded live run.

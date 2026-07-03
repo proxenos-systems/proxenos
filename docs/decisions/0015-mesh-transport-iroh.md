@@ -146,6 +146,12 @@ criteria):
   coordinator cache versions the **snapshot** — one monotonic epoch over certs +
   revocation delivered atomically, so provisioning is never hostage to revocation-list
   delivery (0014's reserved counter/epoch lands at snapshot scope, not revocation scope).
+  > ⚠ **Amended by [ADR 0016](0016-cert-format-multi-authority-reservations.md)
+  > (2026-07-03):** the checklist is now **seven** items — ⑥ a closed-enum
+  > **key-provenance** field (reject-unknown, fail closed) and ⑦ **issuer-chain
+  > structure** (v1 writes depth-1 self-rooted; verifiers walk the chain) are added,
+  > and ⑤ is tightened to **authority-scoped** epochs. v1 wire behavior unchanged;
+  > fielding remains gated on all seven.
 - **Deferred, honestly staged — and one gate promoted:** **no relay traversal has been
   demonstrated.** H3a ran `RelayMode::Disabled` (zero-n0 by construction, not a relay
   round-trip) and H3b proved only that the n0 preset *binds*; since the n0 hosted relay is

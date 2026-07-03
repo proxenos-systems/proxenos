@@ -25,6 +25,15 @@ dual-license.
 > finalization** (see the banner in each file). External contributions are not
 > accepted until the CLA is finalized and the enforcement bot is armed.
 
+For the **mobile apps** (iOS/Android, AGPL-3.0-only like core) the CAA is not
+merely relicense optionality but a **distribution prerequisite**: App Store
+terms are incompatible with (A)GPL obligations (the VLC precedent), so our own
+store build is lawful only while Proxenos Systems PBC holds complete copyright
+in the app. A single unassigned outside patch would make the store binary an
+infringement of that contributor's rights. No outside contribution merges into
+an app repo without an executed HA-CAA — enforced in CI alongside the SPDX
+checks.
+
 ## License headers
 
 Every Rust source file under `crates/` carries an SPDX header:

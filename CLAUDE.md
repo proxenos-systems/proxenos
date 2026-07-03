@@ -765,8 +765,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
   AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
+- Mobile apps (iOS/Android) ship **AGPL-3.0-only** like core; for app repos the HA-CAA is
+  a **distribution prerequisite**, not relicense optionality (App Store terms are
+  (A)GPL-incompatible — the store build is lawful only under complete copyright; VLC
+  precedent); attested-build gating is managed-tier-ONLY, never the sovereign tier.
+  Full text: `licensing-and-contribution.md` "Mobile app licensing".
 
-### Mesh coordinator & device identity (ADRs 0010–0012, 0014–0015, forthcoming v2)
+### Mesh coordinator & device identity (ADRs 0010–0012, 0014–0016, forthcoming v2)
 
 - Addressing (ADRs 0012+0015): the mesh address IS the Ed25519 iroh `EndpointId` (no
   overlay IP; `mesh_ip` removed); a binding is authoritative ONLY via a
@@ -778,8 +783,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   the `after_handshake` membership gate against the phone-rooted `AuthorizedSet`,
   enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
   relays are self-hosted + access-controlled (n0 is never a production path; the
-  Custom-relay round-trip is a mesh-phase entry gate). Cert seed: `proxenos-mesh-cert`
-  (type-tagged transport-key slot, `not_before`, device-scoped revocation).
+  Custom-relay round-trip is a mesh-phase entry gate — DISCHARGED 2026-07-03).
+  Cert seed: `proxenos-mesh-cert` (type-tagged transport-key slot, `not_before`,
+  device-scoped revocation). The format-freeze checklist is SEVEN items (ADR 0016
+  extends ADR 0015: closed-enum key-provenance reject-unknown, issuer-chain walk
+  with v1 depth-1 self-rooted, authority-scoped epochs); fielding gates on all 7.
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.
@@ -899,12 +907,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/licensing-and-contribution.md` — open-core/AGPL boundary, the
   copyright-ownership shield, dual-license + CLA (HA-CAA, §2.3 "any terms"), and the
   in-repo `ee/` license boundary (ADR 0010; full rules in `invariants.md`).
-- `docs/decisions/0001–0015-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+- `docs/decisions/0001–0016-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
   hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA;
   coordinator open/closed — the zero-knowledge licensing line; device-cert format +
   trust chain; zero-knowledge boundary; windows-native HCS UVM backend; trust
-  posture + recovery reservation; mesh transport = iroh).
+  posture + recovery reservation; mesh transport = iroh; cert-format reservations
+  for multi-authority/multi-provenance roots — the freeze checklist is seven items).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`. `docs/prds/byzantion/README.md` — the mesh
   (generation Β) phase plan (phase-1 OPEN).
