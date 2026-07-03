@@ -44,7 +44,9 @@ The coordinator: membership + discovery distribution over the frozen snapshot fo
 (holds no keys, never signs bindings, may publish a `name→EndpointId` map — ADR 0012).
 The base coordinator is AGPL in-workspace; the multi-user/enterprise tier enters `ee/`
 here or later (ADR 0010). ADR 0005's split: transport (phase-1), then membership and
-discovery on top (this phase).
+discovery on top (this phase). Phase-1 forward requirement (the cross-node A2A
+confirmation, recorded in the M1.3 spec): the coordinator's `NodeAddr` schema carries
+per-service capability flags (presence / inference / a2a).
 
 ### byzantion/phase-3 — Cross-machine identity and audit (sketch)
 
