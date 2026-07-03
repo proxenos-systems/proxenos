@@ -2,9 +2,10 @@
 # hetzner-cloud-init.sh — RELAY BOX provisioning (byzantion/1.1, M1.1).
 #
 # Paste as the "cloud-init user data" when creating the Hetzner instance (it
-# accepts a plain shell script), or run once as root on a fresh Debian/Ubuntu
-# box. It prepares the box; the relay binary, config, and membership
-# artifacts arrive afterwards via the rsync deploy loop in the spike README.
+# accepts a plain shell script), or run once as root on a fresh Debian box.
+# The box carries NO build toolchain: `relay-server` is cross-built elsewhere
+# and the binary + config + membership snapshot arrive by scp afterwards (see
+# the spike README "Stage B"). This keeps the standing-infra relay box lean.
 #
 # Posture:
 #   - firewall: 22/tcp (ssh) + 80/tcp (ACME/probe) + 443/tcp (relay TLS) ONLY.
@@ -16,22 +17,17 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-# build-essential + protobuf-compiler: the spike builds on-box (proxenos-proto
-# runs protoc at build time). tcpdump: the zero-n0 evidence capture.
-apt-get install -y build-essential curl protobuf-compiler pkg-config \
-    tcpdump jq ufw rsync
+# ufw: the host firewall below. tcpdump: optional relay-vantage zero-n0
+# corroboration (the gate's pcap is captured Mac-side). ca-certificates: the
+# ACME client validates Let's Encrypt's own chain. No compiler/protoc/swap —
+# the box only runs a prebuilt binary.
+apt-get install -y ufw tcpdump ca-certificates
 
 # --- the relay user + directories -----------------------------------------
 id proxenos &>/dev/null || useradd --create-home --shell /bin/bash proxenos
 install -d -o proxenos -g proxenos /etc/proxenos-relay
 install -d -o proxenos -g proxenos /var/lib/proxenos-relay
 install -d -o proxenos -g proxenos /home/proxenos/bin
-
-# --- rust toolchain for the on-box build ----------------------------------
-if ! sudo -u proxenos test -x /home/proxenos/.cargo/bin/cargo; then
-    sudo -u proxenos sh -c \
-        'curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
-fi
 
 # --- firewall ---------------------------------------------------------------
 ufw --force reset

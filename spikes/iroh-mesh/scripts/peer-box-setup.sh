@@ -2,10 +2,13 @@
 # peer-box-setup.sh — PEER BOX provisioning + the relay-forcing UDP firewall
 # (byzantion/1.1, M1.1 Stage B).
 #
-#   peer-box-setup.sh setup        # once, as root: deps + toolchain + ssh-only firewall
+#   peer-box-setup.sh setup        # once, as root: deps + ssh-only firewall
 #   peer-box-setup.sh block-udp    # the forcing rule: drop ALL UDP except DNS
 #   peer-box-setup.sh unblock-udp  # remove the forcing rule
 #   peer-box-setup.sh status       # show the current UDP posture
+#
+# The peer runs a prebuilt `proxd-mesh-probe` (cross-built elsewhere, scp'd in
+# — see the README "Stage B"); the box carries no build toolchain.
 #
 # With the block ON, direct QUIC between peers is physically impossible
 # (QUIC = UDP) and the TCP-only relay is the sole path — this is the
@@ -19,11 +22,11 @@ CHAIN=M11_UDP_BLOCK
 setup() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y build-essential curl protobuf-compiler pkg-config \
-        tcpdump jq ufw rsync
-    if ! test -x "$HOME/.cargo/bin/cargo"; then
-        curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-    fi
+    # iptables: the UDP block below (Debian 13 defaults to nftables; the
+    # iptables package provides the iptables-nft shim these rules use).
+    # tcpdump: optional peer-vantage corroboration. No compiler/protoc/swap —
+    # the box only runs a prebuilt binary.
+    apt-get install -y iptables ufw tcpdump ca-certificates
     ufw --force reset
     ufw default deny incoming
     ufw default allow outgoing

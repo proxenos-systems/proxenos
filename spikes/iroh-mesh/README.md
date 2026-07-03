@@ -109,18 +109,33 @@ workspace). Stage A de-risks; it does **not** discharge the gate.
 ### Stage B — the discharging run (relay box + peer box, real internet)
 
 Only this run discharges the entry gate (real internet + a physical direct-path block +
-a zero-n0 pcap). Two small x86_64 Hetzner boxes; the relay needs an A record (ACME).
+a zero-n0 pcap). Two small x86_64 Hetzner boxes; the relay needs a name for ACME.
+
+**Binaries are cross-built, not built on the boxes.** The boxes carry no toolchain — the
+standing-infra relay stays lean. Build `relay-server` and `proxd-mesh-probe` once for
+Linux x86_64 and `scp` them in. Portable options (either works; verify the crypto backend
+stays on `ring` — a transitive `aws-lc-rs` complicates a musl static build):
+
+```sh
+# from the Apple-Silicon Mac (zig as the cross-linker; pins a glibc floor):
+cargo zigbuild --target x86_64-unknown-linux-gnu.2.31 --bin relay-server --bin proxd-mesh-probe
+# or fully static, runs on any Linux incl. Alpine:
+cross build --target x86_64-unknown-linux-musl --bin relay-server --bin proxd-mesh-probe
+```
+
+A name with no domain: `<relay-ip>.sslip.io` resolves to the IP and Let's Encrypt issues
+for it (TLS-ALPN-01) — zero DNS setup, and the pcap stays n0-free.
 
 1. **Relay box**: create with `scripts/hetzner-cloud-init.sh` as cloud-init user data
-   (firewall 22/80/443 only; a `proxenos-relay` systemd unit; rust toolchain). Point the
-   A record at it. `rsync` the built `relay-server`, a `relay-config.toml` filled from
-   `scripts/relay-config.toml.tmpl` (with `[tls]` → your domain + email), and the
-   `mesh-root provision` artifacts (`root-pub.sec1`, `snapshot.bin`); `systemctl start
-   proxenos-relay`.
-2. **Peer box** (`b`, the echo server): `scripts/peer-box-setup.sh setup`, then
-   `block-udp` (drops all UDP except DNS → direct QUIC impossible, relay-forced by
-   physics). Run `proxd-mesh-probe m11-serve --device b --relay-url https://<domain>
-   --force udp-firewall`.
+   (firewall 22/80/443 only; a `proxenos-relay` systemd unit; no build toolchain).
+   `scp` the cross-built `relay-server` to `/home/proxenos/bin/`, a `relay-config.toml`
+   filled from `scripts/relay-config.toml.tmpl` (`[tls]` → `<relay-ip>.sslip.io` + email),
+   and the `mesh-root provision` artifacts (`root-pub.sec1`, `snapshot.bin`) to
+   `/etc/proxenos-relay/`; `systemctl start proxenos-relay`.
+2. **Peer box** (`b`, the echo server): `scripts/peer-box-setup.sh setup`, `scp` the
+   cross-built `proxd-mesh-probe` in, then `block-udp` (drops all UDP except DNS → direct
+   QUIC impossible, relay-forced by physics). Run `proxd-mesh-probe m11-serve --device b
+   --relay-url https://<relay-ip>.sslip.io --force udp-firewall`.
 3. **Mac** (`a`/`c`/`d`, behind home NAT), capturing: run `tcpdump` to a text file over
    the whole run, then `proxd-mesh-probe m11-dial … --force udp-firewall --pcap-text
    <dump> --events-cmd "ssh relaybox cat …/events.jsonl" --swap-cmd "ssh relaybox cp
