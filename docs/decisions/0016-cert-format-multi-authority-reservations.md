@@ -1,6 +1,7 @@
 # ADR 0016 — Certificate format reservations for multi-authority, multi-provenance roots
 
-> **Status:** Accepted (2026-07-03)
+> **Status:** Accepted (2026-07-03). Discharged at byzantion/1.2 (2026-07-03) —
+> the seven-item checklist is complete and the freeze declared.
 > **Date:** 2026-07-03
 > **Amends:** [ADR 0015](0015-mesh-transport-iroh.md) (the format-freeze checklist —
 > extended from five items to seven, item ⑤ tightened; 0015 carries the inline
@@ -31,6 +32,19 @@ Extend the freeze checklist from five items to seven, and tighten item 5:
    — fail closed. Anticipated future values (informative only; finalized in
    future/0038): `tpm2`, `pkcs11`, `fido2`, `piv`. The one-way door is the field's
    existence and the reject-unknown semantics, not the token list.
+
+   > ⚠ **Clarified by the byzantion/1.2 spec (2026-07-03):** the provenance
+   > field describes the custody class of the **issuing** key — the key whose
+   > signature is on the cert, self-attested by the signer — not the certified
+   > subject keys. A v1 DeviceCert certifies only Ed25519 keys (transport +
+   > capability), which no secure element reliably implements (ADR 0011's P-256
+   > rationale) and which are software-resident by design, so the "subject key"
+   > wording above cannot hold; "v1 issuers write `se`|`strongbox`" — the phone
+   > keystores — was already the issuer-custody reading. In a depth-≥2 chain
+   > each link describes its own signer, so the walk learns custody at every
+   > level. "Dev/test builds" is realized as an explicit runtime verifier
+   > policy (`Production` never accepts `dev_software`) — the byzantion/phase-1
+   > PRD M1.2 spec carries the mechanism.
 
 7. **Issuer-chain structure.** Certificates encode an issuer reference
    (self-rooted, or an authority key ID) and verifiers walk the chain to a trusted

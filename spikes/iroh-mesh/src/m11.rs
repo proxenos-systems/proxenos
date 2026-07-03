@@ -35,14 +35,34 @@ use iroh::endpoint::{Connection as RawConn, presets};
 use iroh::{Endpoint, EndpointAddr, RelayMap, RelayMode, RelayUrl, SecretKey};
 use proxenos_ipc::Connection as IpcConnection;
 use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn, MeshStream, MeshTransport};
+use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
 use proxenos_proto::ipc::{
     ClientFrame, PingRequest, PingResponse, ServerFrame, client_frame, server_frame,
 };
 use tokio_util::codec::Framed;
 
 use crate::results::Results;
-use crate::snapshot::{ArtifactsDir, Snapshot, hex_decode32, hex_encode};
+use crate::snapshot::{ArtifactsDir, hex_decode32, hex_encode, load_signed_snapshot};
 use crate::wire::{EchoFrame, build_codec};
+
+/// The scenarios' verifier posture, stated (the PRD M1.2 rule: recorded
+/// evidence names its policy): the M1.x runs use SOFTWARE roots, so their
+/// dev_software-provenance certs admit only under AllowDevSoftware — the
+/// first Production-policy live evidence is M1.5's Secure-Enclave root.
+const POLICY: VerifierPolicy = VerifierPolicy::AllowDevSoftware;
+
+/// Load + verify a membership set from a byzantion/1.2 SignedSnapshot file.
+fn set_from_snapshot_file(
+    path: &std::path::Path,
+    root_pub: &[u8],
+) -> anyhow::Result<AuthorizedSet> {
+    Ok(AuthorizedSet::from_snapshot(
+        &load_signed_snapshot(path)?,
+        root_pub,
+        now_unix(),
+        POLICY,
+    )?)
+}
 
 /// The gate round-trip protocol (real proxd frames).
 const GATE_ALPN: &[u8] = b"proxenos-mesh-m11/0";
@@ -149,20 +169,23 @@ impl PathSelector for RelayOnlySelector {
 // Endpoint construction.
 // ---------------------------------------------------------------------------
 
-/// A bound member endpoint. Stage B uses the graduated production constructor
-/// (`IrohTransport::bind`); Stage A needs a builder-level knob the seam
-/// deliberately does not model (the path selector), so it builds the endpoint
-/// directly — with the same graduated `AdmissionHook` installed.
+/// A bound endpoint. Stage B members use the graduated production constructor
+/// (`IrohTransport::bind`, hook REQUIRED since byzantion/1.2); Stage A needs
+/// a builder-level knob the seam deliberately does not model (the path
+/// selector), and the certless stranger binds hookless — both of those build
+/// the endpoint directly on the iroh builder (a hookless endpoint is
+/// unrepresentable through the seam, which is exactly the attacker posture
+/// the stranger wants).
 enum Bound {
     Graduated(IrohTransport),
-    Selector(Endpoint),
+    Direct(Endpoint),
 }
 
 impl Bound {
     fn endpoint(&self) -> &Endpoint {
         match self {
             Self::Graduated(t) => t.endpoint(),
-            Self::Selector(e) => e,
+            Self::Direct(e) => e,
         }
     }
 }
@@ -180,13 +203,22 @@ async fn bind_member(
 ) -> anyhow::Result<Bound> {
     let alpns = vec![GATE_ALPN.to_vec(), LOAD_ALPN.to_vec()];
     let map = relay_map(relay_url)?;
-    match force {
-        Force::UdpFirewall => Ok(Bound::Graduated(
+    match (force, hook) {
+        (Force::UdpFirewall, Some(hook)) => Ok(Bound::Graduated(
             IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false)
                 .await
                 .map_err(|e| anyhow::anyhow!("graduated bind: {e}"))?,
         )),
-        Force::PathSelector => {
+        // The certless stranger: raw iroh, outside the seam.
+        (Force::UdpFirewall, None) => Ok(Bound::Direct(
+            Endpoint::builder(presets::Minimal)
+                .secret_key(secret)
+                .alpns(alpns)
+                .relay_mode(RelayMode::Custom(map))
+                .bind()
+                .await?,
+        )),
+        (Force::PathSelector, hook) => {
             let mut builder = Endpoint::builder(presets::Minimal)
                 .secret_key(secret)
                 .alpns(alpns)
@@ -195,7 +227,7 @@ async fn bind_member(
             if let Some(hook) = hook {
                 builder = builder.hooks(hook);
             }
-            Ok(Bound::Selector(builder.bind().await?))
+            Ok(Bound::Direct(builder.bind().await?))
         }
     }
 }
@@ -310,7 +342,7 @@ pub async fn serve(flags: &Flags) -> anyhow::Result<()> {
         .get("snapshot")
         .map(Into::into)
         .unwrap_or_else(|| dir.snapshot_path(1));
-    let set = Snapshot::load(&snapshot_path)?.authorized_set(&root_pub, now_unix());
+    let set = set_from_snapshot_file(&snapshot_path, &root_pub)?;
     anyhow::ensure!(!set.is_empty(), "snapshot yields an empty membership set");
     let hook = AdmissionHook::new(Arc::new(RwLock::new(set)));
 
@@ -350,7 +382,7 @@ pub async fn serve(flags: &Flags) -> anyhow::Result<()> {
                 }
             });
         },
-        Bound::Selector(endpoint) => loop {
+        Bound::Direct(endpoint) => loop {
             // Stage-A inline variant: raw accept, graduated frame bridge.
             let Some(incoming) = endpoint.accept().await else {
                 anyhow::bail!("endpoint closed");
@@ -483,7 +515,7 @@ pub async fn dial(flags: &Flags) -> anyhow::Result<bool> {
 
     // --- membership + endpoints -------------------------------------------
     let root_pub = dir.root_pub()?;
-    let set = Snapshot::load(&dir.snapshot_path(1))?.authorized_set(&root_pub, now_unix());
+    let set = set_from_snapshot_file(&dir.snapshot_path(1), &root_pub)?;
     let shared = Arc::new(RwLock::new(set));
 
     let a = bind_member(
@@ -810,7 +842,7 @@ pub async fn load(flags: &Flags) -> anyhow::Result<bool> {
     };
 
     let root_pub = dir.root_pub()?;
-    let set = Snapshot::load(&dir.snapshot_path(1))?.authorized_set(&root_pub, now_unix());
+    let set = set_from_snapshot_file(&dir.snapshot_path(1), &root_pub)?;
     let hook = AdmissionHook::new(Arc::new(RwLock::new(set)));
     let bound = bind_member(dir.secret(device)?, Some(hook), &relay_url, force).await?;
 

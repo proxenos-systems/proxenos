@@ -173,10 +173,12 @@ pub trait MeshConn: Send + Sync {
 /// above this seam), the same ownership split as presence (H8).
 ///
 /// **Enforcement is symmetric**: iroh runs `after_handshake` for outgoing
-/// connections too, so production endpoints install the hook whether they
-/// dial, accept, or both — otherwise a revoked-but-live peer keeps receiving
+/// connections too, so every endpoint installs the hook whether it dials,
+/// accepts, or both — otherwise a revoked-but-live peer keeps receiving
 /// frames from healthy nodes that dial it off a stale `name→EndpointId`
-/// mapping. A hook-less bind is for tests only.
+/// mapping. Since byzantion/1.2 (freeze item ④) the hook is a REQUIRED
+/// constructor parameter: a hookless mesh endpoint is unrepresentable
+/// through the seam (see [`IrohTransport::bind`]).
 #[derive(Clone, Debug)] // Debug is an `EndpointHooks` supertrait bound
 pub struct AdmissionHook {
     authorized: Arc<RwLock<AuthorizedSet>>,
@@ -245,39 +247,57 @@ pub struct IrohTransport {
 impl IrohTransport {
     /// Bind an offline, direct-only endpoint (loopback, `RelayMode::Disabled`,
     /// no discovery) — deterministic for local/same-host use and tests, and it
-    /// contacts no n0 infrastructure (the H3a posture).
+    /// contacts no n0 infrastructure (the H3a posture). `admission` is
+    /// required exactly as on [`bind`](Self::bind).
     pub async fn bind_local(
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,
-        admission: Option<AdmissionHook>,
+        admission: AdmissionHook,
     ) -> Result<Self, MeshError> {
         Self::bind(secret, alpns, RelayMode::Disabled, admission, true).await
     }
 
     /// General bind on the `Minimal` preset. `relay` selects the relay
     /// posture; `loopback_only` binds `127.0.0.1:0` (no LAN exposure);
-    /// `admission` installs the H1 gate — on EVERY production endpoint,
-    /// dial-side included (see [`AdmissionHook`]; enforcement is symmetric).
-    /// A bind without one accepts and dials any endpoint that knows the ALPN
-    /// — appropriate only for tests.
+    /// `admission` installs the H1 gate — REQUIRED since byzantion/1.2
+    /// (freeze item ④: enforcement is symmetric, so a hookless mesh endpoint
+    /// is unrepresentable through the seam; see [`AdmissionHook`]). A fresh
+    /// deny-all endpoint binds over an empty [`AuthorizedSet`] — the
+    /// fail-closed boot posture — never without a hook.
+    ///
+    /// The signature is the real guard; this doctest documents it and
+    /// catches an `Option`/default creeping back:
+    ///
+    /// ```compile_fail
+    /// # async fn hookless() {
+    /// // `None` (the pre-byzantion/1.2 Option shape) is not an
+    /// // AdmissionHook: a hookless bind does not typecheck.
+    /// let _ = proxenos_ipc::IrohTransport::bind(
+    ///     iroh::SecretKey::from_bytes(&[7u8; 32]),
+    ///     vec![b"proxenos-mesh/0".to_vec()],
+    ///     iroh::endpoint::RelayMode::Disabled,
+    ///     None,
+    ///     true,
+    /// )
+    /// .await;
+    /// # }
+    /// ```
     pub async fn bind(
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,
         relay: RelayMode,
-        admission: Option<AdmissionHook>,
+        admission: AdmissionHook,
         loopback_only: bool,
     ) -> Result<Self, MeshError> {
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret)
             .alpns(alpns)
-            .relay_mode(relay);
+            .relay_mode(relay)
+            .hooks(admission);
         if loopback_only {
             builder = builder
                 .bind_addr((Ipv4Addr::LOCALHOST, 0))
                 .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
-        }
-        if let Some(hook) = admission {
-            builder = builder.hooks(hook);
         }
         let endpoint = builder
             .bind()
@@ -431,7 +451,7 @@ impl MeshConn for IrohConn {
 mod tests {
     use super::*;
     use crate::Connection as IpcConnection;
-    use proxenos_mesh_cert::{AuthorizedSet, MeshRoot};
+    use proxenos_mesh_cert::{AuthorizedSet, MeshRoot, VerifierPolicy};
     use proxenos_proto::ipc::PingResponse;
     use std::time::Duration;
 
@@ -443,6 +463,64 @@ mod tests {
         let mut seed = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
         SecretKey::from_bytes(&seed)
+    }
+
+    /// The stranger's endpoint: RAW iroh, same posture as `bind_local` but no
+    /// hooks — the faithful attacker model (real strangers don't run our
+    /// constructor, which since byzantion/1.2 cannot be built hookless).
+    async fn raw_stranger_endpoint(secret: SecretKey) -> Endpoint {
+        Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(secret)
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .bind()
+            .await
+            .unwrap()
+    }
+
+    /// A stranger's best attempt at the member round-trip, straight on the
+    /// raw iroh API.
+    async fn try_raw_roundtrip(
+        endpoint: &Endpoint,
+        peer: MeshId,
+        hints: &[SocketAddr],
+    ) -> Result<(), String> {
+        let d = Duration::from_secs(10);
+        let id = iroh::PublicKey::from_bytes(&peer).map_err(|e| e.to_string())?;
+        let mut addr = EndpointAddr::new(id);
+        for hint in hints {
+            addr = addr.with_ip_addr(*hint);
+        }
+        let conn = tokio::time::timeout(d, endpoint.connect(addr, ALPN))
+            .await
+            .map_err(|_| "dial timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let (send, recv) = tokio::time::timeout(d, conn.open_bi())
+            .await
+            .map_err(|_| "open_bi timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let mut framed = IpcConnection::from_iroh_stream(
+            tokio::io::join(recv, send),
+            *conn.remote_id().as_bytes(),
+        );
+        let ping = PingResponse {
+            daemon_version: "raw-stranger".into(),
+        };
+        tokio::time::timeout(d, framed.send(&ping))
+            .await
+            .map_err(|_| "send timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        let echoed: Option<PingResponse> = tokio::time::timeout(d, framed.recv())
+            .await
+            .map_err(|_| "recv timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        if echoed.as_ref() == Some(&ping) {
+            Ok(())
+        } else {
+            Err(format!("echo mismatch: {echoed:?}"))
+        }
     }
 
     async fn try_roundtrip(
@@ -491,6 +569,8 @@ mod tests {
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
             not_before_unix: 0,
+            key_provenance: 0,       // stamped by mint
+            issuer_key_sec1: vec![], // stamped by mint
         }
     }
 
@@ -506,30 +586,36 @@ mod tests {
             root.mint(member_payload(id_a, "dev-a")).unwrap(),
             root.mint(member_payload(id_b, "dev-b")).unwrap(),
         ];
-        let set = AuthorizedSet::from_state(&certs, None, &root.root_public_sec1(), NOW);
+        // Membership arrives as the byzantion/1.2 signed snapshot (epoch 1);
+        // the software root's certs carry dev_software provenance, so the
+        // verifier states AllowDevSoftware explicitly.
+        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
         assert_eq!(set.len(), 2);
         let authorized = Arc::new(RwLock::new(set));
 
-        // Enforcement is symmetric: BOTH members carry the hook (A gates its
-        // accepts; B gates its own dials — B's dial to A succeeds because A is
-        // in the set). C carries none and holds no cert.
+        // Enforcement is symmetric: BOTH members carry the (now mandatory)
+        // hook (A gates its accepts; B gates its own dials — B's dial to A
+        // succeeds because A is in the set). C holds no cert and binds a RAW
+        // iroh endpoint outside the seam.
         let a = IrohTransport::bind_local(
             sk_a,
             vec![ALPN.to_vec()],
-            Some(AdmissionHook::new(authorized.clone())),
+            AdmissionHook::new(authorized.clone()),
         )
         .await
         .unwrap();
-        let b = IrohTransport::bind_local(
-            sk_b,
-            vec![ALPN.to_vec()],
-            Some(AdmissionHook::new(authorized)),
-        )
-        .await
-        .unwrap();
-        let c = IrohTransport::bind_local(sk_c, vec![ALPN.to_vec()], None)
-            .await
-            .unwrap();
+        let b =
+            IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(authorized))
+                .await
+                .unwrap();
+        let c = raw_stranger_endpoint(sk_c).await;
 
         let a_id = a.local_id();
         let a_hints = a.bound_sockets();
@@ -553,7 +639,7 @@ mod tests {
 
         // Unauthorized C first: the round-trip MUST fail (rejected at
         // after_handshake — surfaced to the dialer as a dial/stream error).
-        let denied = try_roundtrip(&c, a_id, &a_hints).await;
+        let denied = try_raw_roundtrip(&c, a_id, &a_hints).await;
         assert!(denied.is_err(), "unauthorized peer completed a round-trip");
 
         // Member B: byte-identical echo through the graduated seam.
@@ -562,5 +648,24 @@ mod tests {
         // The server's application layer only ever saw B — never C (H1).
         let admitted = server.await.unwrap();
         assert_eq!(admitted, id_b);
+    }
+
+    #[tokio::test]
+    async fn empty_authorized_set_denies_all_dials() {
+        // The fail-closed boot posture: an EMPTY AuthorizedSet is a legal —
+        // and the intended initial — hook state (deny-all until the first
+        // snapshot installs). Nothing is admitted, not even another
+        // hook-carrying endpoint.
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let empty = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let a =
+            IrohTransport::bind_local(sk_a, vec![ALPN.to_vec()], AdmissionHook::new(empty.clone()))
+                .await
+                .unwrap();
+        let b = IrohTransport::bind_local(sk_b, vec![ALPN.to_vec()], AdmissionHook::new(empty))
+            .await
+            .unwrap();
+        let denied = try_roundtrip(&b, a.local_id(), &a.bound_sockets()).await;
+        assert!(denied.is_err(), "deny-all boot posture admitted a peer");
     }
 }

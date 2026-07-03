@@ -1,18 +1,20 @@
-//! mesh-root — the phone-root stand-in (P-256 CA), byzantion/1.1 shape.
+//! mesh-root — the phone-root stand-in (P-256 CA), byzantion/1.2 shape.
 //!
-//! `provision` emits a complete M1.1 artifacts directory in ONE invocation —
+//! `provision` emits a complete artifacts directory in ONE invocation —
 //! device iroh secrets, the pinned root public key, and BOTH membership
-//! snapshots (stage 1 = everyone provisioned; stage 2 = one device revoked at
-//! seq 1) — so the P-256 root private key never touches disk: it lives for
-//! exactly this process, the same never-persisted property the H9 scenario
-//! had in-process. The mid-run revocation event in an evidence run is a file
-//! swap (copy `snapshot-2.bin` over the relay's live snapshot path).
+//! snapshots as byzantion/1.2 `SignedSnapshot`s (stage 1 = **epoch 1**,
+//! everyone provisioned; stage 2 = **epoch 2**, one device revoked) — so the
+//! P-256 root private key never touches disk: it lives for exactly this
+//! process, the same never-persisted property the H9 scenario had in-process.
+//! The mid-run revocation event in an evidence run is a file swap (copy
+//! `snapshot-2.bin` over the relay's live snapshot path; the consumer's
+//! install-iff-greater epoch check accepts 2 over 1 and refuses the reverse).
 //!
 //! A `--stranger` device gets an iroh secret but NO cert — the valid-key,
-//! non-member endpoint the M1.1 "unauthorized refused at the relay" criterion
+//! non-member endpoint the "unauthorized refused at the relay" criterion
 //! dials with.
 
-use iroh_mesh_spike::snapshot::{ArtifactsDir, Snapshot, hex_encode};
+use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
 use proxenos_mesh_cert::{CertPayload, MeshRoot};
 use rand_core::{OsRng, RngCore};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,9 +27,9 @@ fn usage() -> ! {
          [--stranger <name>] [--revoke <name>] [--validity-secs <n>]\n\
          \n\
          Emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id per\n\
-         device (strangers get a secret but no cert), snapshot-1.bin (everyone\n\
-         provisioned), and — with --revoke — snapshot-2.bin (that device revoked\n\
-         at seq 1). The root private key is never written anywhere."
+         device (strangers get a secret but no cert), snapshot-1.bin (epoch 1 —\n\
+         everyone provisioned), and — with --revoke — snapshot-2.bin (epoch 2 —\n\
+         that device revoked). The root private key is never written anywhere."
     );
     std::process::exit(2);
 }
@@ -121,6 +123,8 @@ fn main() -> anyhow::Result<()> {
                 capability_pubkey: vec![],
                 transport_key_kind: 0, // stamped by mint
                 not_before_unix: 0,
+                key_provenance: 0,       // stamped by mint (dev_software)
+                issuer_key_sec1: vec![], // stamped by mint (self-rooted)
             })?);
         }
         println!(
@@ -134,23 +138,17 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    let stage1 = Snapshot {
-        certs: certs.clone(),
-        revocation: None,
-    };
-    stage1.save(&dir.snapshot_path(1))?;
+    let stage1 = root.sign_snapshot(1, &certs, &[]);
+    save_signed_snapshot(&stage1, &dir.snapshot_path(1))?;
     println!(
-        "snapshot-1.bin: {} member cert(s), no revocation",
+        "snapshot-1.bin: epoch 1 — {} member cert(s), no revocation",
         certs.len()
     );
 
     if let Some(revoked) = &args.revoke {
-        let stage2 = Snapshot {
-            certs,
-            revocation: Some(root.sign_revocation(1, &[revoked.as_str()])),
-        };
-        stage2.save(&dir.snapshot_path(2))?;
-        println!("snapshot-2.bin: {revoked} revoked at seq 1 (the mid-run swap artifact)");
+        let stage2 = root.sign_snapshot(2, &certs, &[revoked.as_str()]);
+        save_signed_snapshot(&stage2, &dir.snapshot_path(2))?;
+        println!("snapshot-2.bin: epoch 2 — {revoked} revoked (the mid-run swap artifact)");
     }
 
     println!(

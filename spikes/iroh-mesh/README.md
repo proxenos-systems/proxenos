@@ -93,7 +93,9 @@ cd spikes/iroh-mesh && cargo build
 D=/tmp/m11-lan
 ./target/debug/mesh-root provision --out $D --device a --device b --device d --stranger c --revoke d
 cp $D/snapshot-1.bin $D/live-snapshot.bin
-# relay-config.toml: http_bind=127.0.0.1:3340, root_pub/snapshot/events under $D (see scripts/relay-config.toml.tmpl, [tls] omitted)
+# relay-config.toml: http_bind=127.0.0.1:3340, root_pub/snapshot/events under $D,
+#   verifier_policy="allow-dev-software" (REQUIRED — software-root evidence posture;
+#   see scripts/relay-config.toml.tmpl, [tls] omitted)
 ./target/debug/relay-server --config $D/relay-config.toml &
 ./target/debug/proxd-mesh-probe m11-dial --dir $D --relay-url http://127.0.0.1:3340 \
   --force path-selector --serve-inline true \

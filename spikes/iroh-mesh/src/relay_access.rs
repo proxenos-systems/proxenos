@@ -102,20 +102,24 @@ fn hex(bytes: [u8; 32]) -> String {
 /// Outcome of [`MeshAccessControl::install_and_sweep`].
 #[derive(Debug)]
 pub enum SweepOutcome {
-    /// The candidate's revocation seq regressed below the installed one — the
-    /// untrusted snapshot channel cannot replay stale state to un-revoke.
+    /// The candidate's snapshot epoch did not advance past the installed one
+    /// (install-iff-greater, byzantion/1.2) — the untrusted snapshot channel
+    /// cannot replay stale state to un-revoke, and a same-epoch different
+    /// snapshot is an authority error (publishing a change requires a new
+    /// epoch). A byte-identical re-read never reaches here (the caller's
+    /// unchanged-bytes check).
     RollbackRefused {
-        /// The seq of the currently installed set.
-        current_seq: u64,
-        /// The (lower) seq the candidate carried.
-        candidate_seq: u64,
+        /// The epoch of the currently installed set.
+        current_epoch: u64,
+        /// The (not greater) epoch the candidate carried.
+        candidate_epoch: u64,
     },
     /// The candidate was installed.
     Installed {
         /// Members in the new set.
         members: usize,
-        /// The new set's revocation seq.
-        seq: u64,
+        /// The new set's snapshot epoch.
+        epoch: u64,
         /// Live endpoints that left the set, with whether
         /// `Clients::disconnect` found a connection to shut down.
         disconnected: Vec<([u8; 32], bool)>,
@@ -143,12 +147,12 @@ impl MeshAccessControl {
         }
     }
 
-    /// The revocation seq of the currently installed set.
-    pub fn revocation_seq(&self) -> u64 {
+    /// The snapshot epoch of the currently installed set.
+    pub fn epoch(&self) -> u64 {
         self.authorized
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .revocation_seq()
+            .epoch()
     }
 
     /// Endpoints with at least one live relay connection.
@@ -161,19 +165,20 @@ impl MeshAccessControl {
             .collect()
     }
 
-    /// Install a rebuilt set (refusing revocation-seq rollback) and
-    /// proactively disconnect every live connection whose endpoint is no
-    /// longer a member — the ADR 0015 relay-side revocation complement.
+    /// Install a rebuilt set (install-iff-greater on the snapshot epoch —
+    /// the byzantion/1.2 caller-owned rollback check) and proactively
+    /// disconnect every live connection whose endpoint is no longer a
+    /// member — the ADR 0015 relay-side revocation complement.
     pub fn install_and_sweep(&self, candidate: AuthorizedSet, clients: &Clients) -> SweepOutcome {
         {
             let mut cur = self
                 .authorized
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
-            if candidate.revocation_seq() < cur.revocation_seq() {
+            if candidate.epoch() <= cur.epoch() {
                 let outcome = SweepOutcome::RollbackRefused {
-                    current_seq: cur.revocation_seq(),
-                    candidate_seq: candidate.revocation_seq(),
+                    current_epoch: cur.epoch(),
+                    candidate_epoch: candidate.epoch(),
                 };
                 drop(cur);
                 self.events.emit(
@@ -187,24 +192,24 @@ impl MeshAccessControl {
             *cur = candidate;
         }
 
-        let (members, seq) = {
+        let (members, epoch) = {
             let set = self
                 .authorized
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            (set.len(), set.revocation_seq())
+            (set.len(), set.epoch())
         };
         self.events.emit(
             "snapshot_installed",
             None,
             None,
-            Some(format!("members={members} seq={seq}")),
+            Some(format!("members={members} epoch={epoch}")),
         );
 
         let disconnected = self.sweep(clients);
         SweepOutcome::Installed {
             members,
-            seq,
+            epoch,
             disconnected,
         }
     }
@@ -307,7 +312,7 @@ impl AccessControl for MeshAccessControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxenos_mesh_cert::{CertPayload, MeshRoot};
+    use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
 
     const NOW: u64 = 1_800_000_000;
 
@@ -324,6 +329,8 @@ mod tests {
             capability_pubkey: vec![],
             transport_key_kind: 0, // stamped by mint
             not_before_unix: 0,
+            key_provenance: 0,       // stamped by mint
+            issuer_key_sec1: vec![], // stamped by mint
         }
     }
 
@@ -353,16 +360,26 @@ mod tests {
             .collect()
     }
 
+    /// Build a set the byzantion/1.2 way: sign a snapshot at `epoch` and
+    /// rebuild through the verified path (software root → AllowDevSoftware).
     fn set_for(
         root: &MeshRoot,
+        epoch: u64,
         members: &[([u8; 32], &str)],
-        revocation: Option<&proxenos_mesh_cert::RevocationList>,
+        revoked: &[&str],
     ) -> AuthorizedSet {
         let certs: Vec<_> = members
             .iter()
             .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
             .collect();
-        AuthorizedSet::from_state(&certs, revocation, &root.root_public_sec1(), NOW)
+        let snapshot = root.sign_snapshot(epoch, &certs, revoked);
+        AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap()
     }
 
     #[tokio::test]
@@ -370,7 +387,7 @@ mod tests {
         let ids = test_ids(2);
         let (member, stranger) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
-        let gate = MeshAccessControl::new(set_for(&root, &[(member, "dev-a")], None), None);
+        let gate = MeshAccessControl::new(set_for(&root, 1, &[(member, "dev-a")], &[]), None);
 
         assert!(matches!(
             gate.on_connect(&request_for(member)).await,
@@ -391,7 +408,7 @@ mod tests {
         let ids = test_ids(1);
         let member = ids[0];
         let root = MeshRoot::generate();
-        let gate = MeshAccessControl::new(set_for(&root, &[(member, "dev-a")], None), None);
+        let gate = MeshAccessControl::new(set_for(&root, 1, &[(member, "dev-a")], &[]), None);
 
         // The same endpoint holds two concurrent relay connections.
         let first = request_for(member);
@@ -413,22 +430,21 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
         let members = [(a, "dev-a"), (b, "dev-b")];
-        let gate = MeshAccessControl::new(set_for(&root, &members, None), None);
+        let gate = MeshAccessControl::new(set_for(&root, 1, &members, &[]), None);
         gate.on_connect(&request_for(a)).await;
         gate.on_connect(&request_for(b)).await;
 
-        // Revoke device-b (seq 1) and install: the kill list is exactly B.
-        let rev = root.sign_revocation(1, &["dev-b"]);
-        let candidate = set_for(&root, &members, Some(&rev));
+        // Revoke device-b at epoch 2 and install: the kill list is exactly B.
+        let candidate = set_for(&root, 2, &members, &["dev-b"]);
         let outcome = gate.install_and_sweep(candidate, &Clients::default());
         match outcome {
             SweepOutcome::Installed {
                 members,
-                seq,
+                epoch,
                 disconnected,
             } => {
                 assert_eq!(members, 1);
-                assert_eq!(seq, 1);
+                assert_eq!(epoch, 2);
                 // `false`: the default Clients registry holds no real relay
                 // connection to shut down — the live end-to-end disconnect is
                 // the M1.1 evidence run's criterion.
@@ -455,15 +471,14 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
         let members = [(a, "dev-a"), (b, "dev-b")];
-        let gate = MeshAccessControl::new(set_for(&root, &members, None), None);
+        let gate = MeshAccessControl::new(set_for(&root, 1, &members, &[]), None);
         gate.on_connect(&request_for(a)).await;
         let b_req = request_for(b);
         gate.on_connect(&b_req).await;
 
-        // Install the revocation; b was disconnected-attempted but (no real
-        // relay) stays in the live map.
-        let rev = root.sign_revocation(1, &["dev-b"]);
-        gate.install_and_sweep(set_for(&root, &members, Some(&rev)), &Clients::default());
+        // Install the epoch-2 revocation; b was disconnected-attempted but
+        // (no real relay) stays in the live map.
+        gate.install_and_sweep(set_for(&root, 2, &members, &["dev-b"]), &Clients::default());
         assert!(gate.live_endpoints().contains(&b));
 
         // A no-change poll tick still re-sweeps b (the race-closing property).
@@ -482,18 +497,27 @@ mod tests {
         let a = ids[0];
         let root = MeshRoot::generate();
         let members = [(a, "dev-a")];
-        let rev2 = root.sign_revocation(2, &["dev-x"]);
-        let gate = MeshAccessControl::new(set_for(&root, &members, Some(&rev2)), None);
+        let gate = MeshAccessControl::new(set_for(&root, 2, &members, &["dev-x"]), None);
 
-        let rev1 = root.sign_revocation(1, &[]);
-        let stale = set_for(&root, &members, Some(&rev1));
+        // A stale (lower-epoch) snapshot is refused…
+        let stale = set_for(&root, 1, &members, &[]);
         assert!(matches!(
             gate.install_and_sweep(stale, &Clients::default()),
             SweepOutcome::RollbackRefused {
-                current_seq: 2,
-                candidate_seq: 1,
+                current_epoch: 2,
+                candidate_epoch: 1,
             }
         ));
-        assert_eq!(gate.revocation_seq(), 2);
+        // …and so is a SAME-epoch different snapshot (install-iff-greater:
+        // publishing a change requires advancing the epoch).
+        let same_epoch = set_for(&root, 2, &members, &[]);
+        assert!(matches!(
+            gate.install_and_sweep(same_epoch, &Clients::default()),
+            SweepOutcome::RollbackRefused {
+                current_epoch: 2,
+                candidate_epoch: 2,
+            }
+        ));
+        assert_eq!(gate.epoch(), 2);
     }
 }
