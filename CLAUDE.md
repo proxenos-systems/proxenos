@@ -171,10 +171,10 @@ under `docs/architecture/`, close detail in commit bodies):
 
 **Open: byzantion/phase-1 — mesh transport** (PRD
 `docs/prds/byzantion/phase-1-mesh-transport.md`; generation Β): opened 2026-07-01 on
-the iroh graduation (ADR 0015, PR #47). **The Custom-relay ENTRY gate (1.1) is
-DISCHARGED 2026-07-03** — close text in the PRD M1.1 section, evidence in
-`spikes/iroh-mesh/results/`. Next: 1.2 format freeze (seven items, ADR 0016) → 1.3
-daemon teardown/presence → 1.4/1.5 hardware. No bump until close (→ `0.13.0`).
+the iroh graduation (ADR 0015, PR #47). **1.1 (Custom-relay ENTRY gate) DISCHARGED
+2026-07-03; 1.2 (cert-format freeze) DONE 2026-07-03 — the format is FROZEN** —
+close texts in the PRD milestone sections. Next: 1.3 daemon teardown/presence →
+1.4/1.5 hardware. No bump until close (→ `0.13.0`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -777,9 +777,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
   enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
   relays are self-hosted + access-controlled (n0 is never a production path; the
   Custom-relay round-trip is a mesh-phase entry gate — DISCHARGED 2026-07-03).
-  Cert seed: `proxenos-mesh-cert` (type-tagged transport-key slot, `not_before`,
-  device-scoped revocation); the format-freeze checklist is SEVEN items and fielding
-  gates on all seven (ADR 0016 amends ADR 0015; full text in invariants.md).
+  The cert format is FROZEN at byzantion/1.2 (all seven items; cert-hash revocation
+  declined; authority/issuer refs are claims, never key sources; verifier policy is
+  strictness-only — full text in invariants.md).
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.

@@ -32,6 +32,9 @@
 > Stage B recorded `results/M1.1.jsonl` latest entry — **PASS 18/18, zero
 > deferrals**). See the M1.1 milestone section below for the honest
 > proven-vs-deferred close text.
+> **M1.2 status: CLOSED 2026-07-03 — the cert format is FROZEN** (all seven items
+> enforced in `proxenos-mesh-cert`; the fsn1 relay rolled onto the frozen format).
+> Close text in the M1.2 milestone section below.
 > **Sequencing:** M1.1 (entry gate) → M1.2 (format freeze) → M1.3 (daemon layer) as
 > the serialized trunk — M1.2's snapshot epoch is M1.3's teardown trigger, so the
 > order is load-bearing. M1.4 (fleet) and M1.5 (iOS) are hardware-gated, discrete,
@@ -447,6 +450,43 @@ version bump (the phase closes at `0.13.0`, not here).
 green including the mesh lane and its new `--doc` step; the spike workspace
 builds + tests green; the relay rollout done and logged; the staged
 annotations applied; phase acceptance criterion 2 dischargeable.
+
+> **M1.2 CLOSED 2026-07-03 — the cert format is FROZEN.** Landed as three code
+> commits + this docs close: part 1 (`proxenos-mesh-cert` — ⑥ provenance /
+> ⑦ issuer walk / ⑤ signed snapshot epoch, ② recorded DECLINED in the crate
+> docs), part 2 (`proxenos-ipc` — the mandatory `AdmissionHook`, the
+> `compile_fail` doctest, the CI mesh `--doc` step that executes it), part 3
+> (the spike migration — the unsigned `Snapshot` deleted; every live consumer
+> on `SignedSnapshot` epochs; `relay-server` gains the REQUIRED
+> `verifier_policy` config key).
+> **What's proven (hermetic):** the full test matrix in the default gate + the
+> mesh lane — the provenance × policy table, the wrong-issuer walk-runs proof
+> AND its dual (a forged issuer claim fails under the resolved pinned key),
+> legacy tag-12/13-less rejection, snapshot outer-tamper / authority-mismatch /
+> alien-version hard-Errs (proptest + table pair, no regressions), the
+> caller-owned install-iff-greater epoch contract incl. equal-epoch refusal,
+> and the hookless-unrepresentable guard actually executed by CI. One deviation
+> from this spec's letter, fail-closed by design: an unverifiable INNER
+> revocation inside a validly-signed snapshot is a hard `Err`, not a silent
+> drop — silently dropping revocation would resurrect revoked devices, and an
+> honest authority cannot produce that state.
+> **Relay rollout (operational close step, recorded 2026-07-03):** fresh
+> provision (new software root — re-minted, never converted; members a/b/d/e +
+> stranger c, d staged-revoked at epoch 2), `relay-server` cross-built
+> (zigbuild x86_64-gnu.2.31) and deployed atomically to fsn1 (stop → binary +
+> `root-pub.sec1` + snapshots + config with `verifier_policy =
+> "allow-dev-software"` → start; the pre-freeze event log archived as
+> `events-pre-freeze.jsonl`). Startup verified the epoch-1 snapshot (journal:
+> `members=4 epoch=1 policy=AllowDevSoftware`); the staged epoch-2 swap
+> produced `snapshot_installed members=3 epoch=2` in the event log; an
+> attempted swap back was `snapshot_rollback_refused { current_epoch: 2,
+> candidate_epoch: 1 }` — the install-iff-greater check holding live; the
+> restore-restart returned the standing membership to epoch 1 (nobody revoked,
+> HTTPS answering). `results/M1.1.jsonl` untouched.
+> **What's NOT proven here:** any live evidence under `Production` policy —
+> M1.2–M1.4 run software roots under `AllowDevSoftware` (stated per run); the
+> first Production-policy live evidence is M1.5's Secure-Enclave root. Daemon-
+> side teardown consuming the epoch is M1.3 (next on the trunk).
 
 After M1.2 the format is **FROZEN** — all seven items decided (ADR 0015's five,
 extended and tightened by ADR 0016); fielded certs may exist from this point

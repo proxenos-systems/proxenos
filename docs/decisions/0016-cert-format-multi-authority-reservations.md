@@ -1,6 +1,7 @@
 # ADR 0016 — Certificate format reservations for multi-authority, multi-provenance roots
 
-> **Status:** Accepted (2026-07-03)
+> **Status:** Accepted (2026-07-03). Discharged at byzantion/1.2 (2026-07-03) —
+> the seven-item checklist is complete and the freeze declared.
 > **Date:** 2026-07-03
 > **Amends:** [ADR 0015](0015-mesh-transport-iroh.md) (the format-freeze checklist —
 > extended from five items to seven, item ⑤ tightened; 0015 carries the inline

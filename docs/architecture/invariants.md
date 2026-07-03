@@ -1617,24 +1617,58 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   software-key downgrade from "impersonate an endpoint" to "forge capability grants").
   Ed25519 was rejected as the cert/ROOT algorithm because no secure element reliably
   implements it — iroh's Ed25519 *transport* identity does not reopen that decision.
-- **The cert format-freeze checklist is SEVEN items; fielding gates on all seven
-  (ADR 0015 as amended by ADR 0016).** ADR 0015's five (type-tagged transport-key
-  slot; device-scoped revocation; `not_before`; symmetric admission; snapshot-scoped
-  epoch) plus ADR 0016's two wire-format one-way doors, with item ⑤ tightened:
-  ⑥ every cert carries a **closed-enum key-provenance** tag (v1 issuers write
-  `se`|`strongbox`; `dev_software` is dev/test-only, never accepted by production
-  verifiers; verifiers MUST reject unknown values — fail closed; the one-way door is
-  the field + reject-unknown semantics, not the token list); ⑦ certs encode an
-  **issuer reference and verifiers walk the chain** to a trusted root (v1 always
-  writes depth-1 self-rooted; the walk is exercised trivially at depth 1 — this is
-  what lets an org authority later sit above device certs without a format break);
-  ⑤ epochs are **authority-scoped**, not global (org revocation epochs must not
-  collide with personal-root epochs; v1 has exactly one authority per mesh, so
-  behavior is unchanged). Rationale: all three become wire breaks if absent once
-  production certificates exist; v1 wire behavior is identical and the extra
-  verifier paths are cheap while unexercised. Enforcement: byzantion/1.2 lands them
-  in `proxenos-mesh-cert` and declares the freeze; no cert is fielded before all
-  seven are decided.
+- **The cert format is FROZEN at byzantion/1.2 — all seven checklist items decided
+  and enforced in `proxenos-mesh-cert` (ADR 0015 as amended by ADR 0016).** The
+  resolved shapes: ① the type-tagged transport-key slot; ② **cert-hash revocation
+  DECLINED** — device-scoped revocation stays the only revocation namespace;
+  retiring a superseded cert is *omitting it from the next snapshot* (atomic with
+  provisioning the replacement; resurrection-by-replay blocked by the epoch).
+  Recorded revisit trigger: the first presentation-based verification flow (offline
+  verification; `future/0038` depth-≥2 org flows) — re-openable as a snapshot
+  `format_version` bump, old verifiers reject-unknown and fail CLOSED; ③
+  `not_before` (both validity bounds enforced); ④ **symmetric admission is
+  structural** — `IrohTransport::bind`/`bind_local` REQUIRE the `AdmissionHook`
+  (a hookless mesh endpoint is unrepresentable through the seam; a `compile_fail`
+  doctest + the CI mesh `--doc` step keep the guard executed; an empty
+  `AuthorizedSet` is the legal deny-all boot state); ⑤ membership travels as the
+  **authority-scoped `SignedSnapshot`** — `{format_version, epoch, authority claim,
+  certs, revocation}` under ONE root signature (the signature IS the atomicity: an
+  untrusted cache cannot mix new revocation with an old cert set; inner artifacts
+  keep their individual signatures). `AuthorizedSet::from_snapshot` hard-errors on
+  outer-signature / authority-mismatch / unknown-version / unverifiable-inner-
+  revocation failure — the consumer keeps its installed set (installing empty on
+  tamper would be a mesh-wide DoS lever) — while individually-invalid certs still
+  drop silently; rollback resistance is the CALLER's install-iff-greater check on
+  `.epoch()` (authorities publish from 1; `RevocationPayload.seq` is doc-deprecated,
+  stamped = epoch); ⑥ **key provenance** is a mint-stamped u32 **closed enum**
+  describing the custody class of the ISSUING key, self-attested by the signer
+  (`se`=1 / `strongbox`=2 / `dev_software`=3; consts append-only; unknown values
+  rejected under every policy — fail closed; token growth is NOT a `format_version`
+  bump — the door is the field + reject-unknown, not the token list; zero stays
+  unassigned forever so legacy tag-12-less certs fail closed); ⑦ **every cert names
+  its issuer and verification walks the chain** — mint stamps the root's own key
+  (explicit self-rooting, never an empty sentinel); the walk resolves the claim
+  against the pinned anchors and verifies with the resolved pinned key;
+  `chain_depth` must be 1 (deeper chains fail closed until a future
+  `format_version` defines intermediates; deliberately NO `AuthorityCert` type
+  yet). Fielded certs may exist from the freeze (H6/M1.5 depends on
+  byte-stability); any further trust-affecting change is a new cert/snapshot
+  `format_version`; pre-freeze artifacts re-mint, never convert.
+- **Authority/issuer identity is a claim, never a key source.** The
+  `authority_key_sec1` (snapshot) and `issuer_key_sec1` (cert) fields say
+  which pinned trust anchor to verify against: a verifier MUST resolve them
+  by byte-equality against its out-of-band pinned anchors and verify with the
+  RESOLVED PINNED key — key material embedded in a distributed artifact is
+  never used as a verification key, and an unresolved claim is rejected (fail
+  closed). Both fields live inside the signed payload (no cross-authority
+  replay).
+- **The verifier policy is strictness-only, chosen explicitly.** The
+  `Production` | `AllowDevSoftware` policy enum has no `Default`; every
+  verifier callsite states its posture; `Production` structurally rejects
+  `dev_software`-provenance chains; the policy never selects cryptography
+  (not algorithm agility — `format_version` remains the sole algorithm
+  hook). proxd mesh code constructs `Production` unless an explicit dev
+  config opt-in; recorded evidence names its policy.
 - **Mesh transport is iroh behind the `MeshTransport` seam (ADR 0015).** QUIC/TLS 1.3,
   dial-by-`EndpointId`, hole-punch + relay fallback; the seam (`proxenos-ipc`'s
   OFF-by-default `mesh` feature) keeps the choice reversible. Admission is the H1

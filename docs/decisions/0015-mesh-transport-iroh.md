@@ -152,6 +152,13 @@ criteria):
   > structure** (v1 writes depth-1 self-rooted; verifiers walk the chain) are added,
   > and ⑤ is tightened to **authority-scoped** epochs. v1 wire behavior unchanged;
   > fielding remains gated on all seven.
+
+  > ✅ **FROZEN at byzantion/1.2 (2026-07-03):** all seven items are decided
+  > and enforced in `proxenos-mesh-cert`; the format is byte-stable from this
+  > point (fielded certs may exist). Cert-hash revocation was DECLINED
+  > (snapshot-omission retires a superseded cert; revisit trigger: the first
+  > presentation-based verification flow). Any further trust-affecting change
+  > is a new cert `format_version` / snapshot `format_version`.
 - **Deferred, honestly staged — and one gate promoted:** **no relay traversal has been
   demonstrated.** H3a ran `RelayMode::Disabled` (zero-n0 by construction, not a relay
   round-trip) and H3b proved only that the n0 preset *binds*; since the n0 hosted relay is
