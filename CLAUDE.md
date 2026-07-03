@@ -170,16 +170,11 @@ under `docs/architecture/`, close detail in commit bodies):
   sandbox" + the M12.x commit bodies.
 
 **Open: byzantion/phase-1 — mesh transport** (PRD
-`docs/prds/byzantion/phase-1-mesh-transport.md`; the first phase of generation Β —
-poleis codenames per `docs/naming.md`): opened 2026-07-01 on the iroh graduation
-(ADR 0015 Accepted; PR #47, merge `c478e84` — the `MeshTransport` seam + admission
-gate in `proxenos-ipc` behind the OFF-by-default `mesh` feature, the DeviceCert in
-`proxenos-mesh-cert`). **The Custom-relay ENTRY gate (byzantion/1.1) is DISCHARGED
-2026-07-03** — real-internet round-trip through the self-hosted access-controlled
-relay at `relay.proxenos.systems` (standing infra, Hetzner fsn1); M1.1 PASS 18/18 +
-H3a/H3c recorded (`spikes/iroh-mesh/results/`; close text in the PRD). Next:
-cert-format-freeze completion (1.2), daemon teardown/presence (1.3), the fleet/iOS
-hardware milestones. No version bump until phase close (→ `0.13.0`).
+`docs/prds/byzantion/phase-1-mesh-transport.md`; generation Β): opened 2026-07-01 on
+the iroh graduation (ADR 0015, PR #47). **The Custom-relay ENTRY gate (1.1) is
+DISCHARGED 2026-07-03** — close text in the PRD M1.1 section, evidence in
+`spikes/iroh-mesh/results/`. Next: 1.2 format freeze (seven items, ADR 0016) → 1.3
+daemon teardown/presence → 1.4/1.5 hardware. No bump until close (→ `0.13.0`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -765,11 +760,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
   crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
   AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
 - Deps must be **AGPL-outbound-compatible** (`deny.toml` allow-list; no `GPL-2.0-only`).
-- Mobile apps (iOS/Android) ship **AGPL-3.0-only** like core; for app repos the HA-CAA is
-  a **distribution prerequisite**, not relicense optionality (App Store terms are
-  (A)GPL-incompatible — the store build is lawful only under complete copyright; VLC
-  precedent); attested-build gating is managed-tier-ONLY, never the sovereign tier.
-  Full text: `licensing-and-contribution.md` "Mobile app licensing".
+- Mobile apps ship **AGPL-3.0-only**; for app repos the HA-CAA is a **distribution
+  prerequisite** (App Store terms are (A)GPL-incompatible — VLC precedent);
+  attested-build gating is managed-tier-ONLY. Full text in invariants.md.
 
 ### Mesh coordinator & device identity (ADRs 0010–0012, 0014–0016, forthcoming v2)
 
@@ -785,9 +778,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   relays are self-hosted + access-controlled (n0 is never a production path; the
   Custom-relay round-trip is a mesh-phase entry gate — DISCHARGED 2026-07-03).
   Cert seed: `proxenos-mesh-cert` (type-tagged transport-key slot, `not_before`,
-  device-scoped revocation). The format-freeze checklist is SEVEN items (ADR 0016
-  extends ADR 0015: closed-enum key-provenance reject-unknown, issuer-chain walk
-  with v1 depth-1 self-rooted, authority-scoped epochs); fielding gates on all 7.
+  device-scoped revocation); the format-freeze checklist is SEVEN items and fielding
+  gates on all seven (ADR 0016 amends ADR 0015; full text in invariants.md).
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.
