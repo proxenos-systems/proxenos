@@ -46,14 +46,29 @@
 //!
 //! # Observability contract (log-only; audit kinds stay 43)
 //!
-//! The stable observable surface is structured tracing on target `mesh` —
-//! exactly these events (the m13 live-run harness parses them):
+//! The stable observable surface is structured tracing on target `mesh`. The
+//! event registry below is APPEND-ONLY (like the ALPN registry — the live-run
+//! harnesses parse these names forever) and splits by role: lifecycle events
+//! (rare transitions) are INFO, periodic telemetry is DEBUG (harnesses run
+//! `info,mesh=debug`).
+//!
+//! Lifecycle (INFO):
 //! `mesh_started{policy, epoch, members, endpoint_id}`,
 //! `snapshot_installed{epoch, members}`,
 //! `snapshot_rollback_refused{current, candidate}`,
-//! `snapshot_rejected{error}`, `conn_registered{peer, direction}`,
+//! `snapshot_rejected{error}` (WARN), `conn_registered{peer, direction}`,
 //! `conn_closed{peer, direction, reason}`,
 //! `presence_changed{peer, from, to, reason}`.
+//!
+//! Telemetry (DEBUG):
+//! `path_report{peer, direction, path_kind, rtt_ms, relay_url}`
+//! (byzantion/1.4) — one per supervised connection per keepalive interval,
+//! UNCONDITIONAL (tick-driven, never pong-gated: samples keep flowing when
+//! pongs fail and when nothing transitions), values verbatim from
+//! `MeshConn::path()` at emission time (`rtt_ms` is the transport's smoothed
+//! RTT; absent values log as `-`). Advisory telemetry only — never a state or
+//! routing input; `PathMetrics.path_changes` stays a stateless 0 until an
+//! in-process consumer arrives (byzantion/phase-4).
 //!
 //! # Keepalive vs the QUIC idle timeout (do not "fix")
 //!

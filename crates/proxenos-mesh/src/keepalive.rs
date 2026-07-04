@@ -63,6 +63,11 @@ pub(crate) fn decode(buf: &[u8; FRAME_LEN]) -> Result<Frame, u8> {
 /// completes only once the first bytes land), reads the peer's pongs off the
 /// same stream, and reports `Pong{rtt}` / `MissedPing` observations.
 ///
+/// Each tick ALSO fires `PathReportTick` — first in the tick arm, before any
+/// miss accounting, so the periodic `path_report` telemetry is structurally
+/// tick-driven and never pong-gated (byzantion/1.4: the samples must keep
+/// flowing exactly when pongs fail and when nothing transitions).
+///
 /// Exits when the stream dies (the watcher task owns death reporting via
 /// `closed()` — this task never reports the connection itself).
 pub(crate) async fn pinger(
@@ -84,6 +89,9 @@ pub(crate) async fn pinger(
     loop {
         tokio::select! {
             _ = ticker.tick() => {
+                if tx.send(Event::PathReportTick { key }).await.is_err() {
+                    return;
+                }
                 if !outstanding.is_empty()
                     && tx.send(Event::MissedPing { key }).await.is_err()
                 {
