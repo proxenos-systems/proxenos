@@ -25,6 +25,11 @@
 > consequence is void. The P-256 root, Nebula field model, `format_version`
 > discipline, and reserved authorization fields are unchanged. Inline ⚠ notes mark
 > the amended passages; the original text is preserved as the decision record.
+>
+> **Tightened by:** the byzantion/1.2 cert-format freeze (2026-07-03) — the frozen
+> v1 verifier accepts **depth-1 chains only**; depth ≥ 2 requires a future
+> `format_version` that defines the intermediate shape (see the inline ⚠ at
+> decision 2; [ADR 0016](0016-cert-format-multi-authority-reservations.md) item ⑦).
 
 ## Context
 
@@ -80,6 +85,15 @@ chain roots).
    certs (depth ≥ 2) is the commercial `ee/` tier. A prosumer validator accepts and
    verifies a multi-level chain it encounters — it simply has no commercial path to
    *mint* one.
+
+   > ⚠ **Tightened at byzantion/1.2 (the cert-format freeze):** the frozen v1
+   > verifier enforces `chain_depth == 1` and fails closed on anything deeper —
+   > v1 defines no intermediate shape, so "accepts and verifies a multi-level
+   > chain" does not hold under format-v1. The *reservation* stands (the
+   > `chain_depth` field + issuer-chain structure are frozen in); depth-≥2
+   > verification arrives via a future `format_version` (ADR 0016 item ⑦,
+   > `future/0038`), an additive verifier upgrade — fielded depth-1 certs stay
+   > valid, never re-paired.
 
 3. **Four forward-reserved fields, present in cert-format v1, unpopulated/at
    defaults in the prosumer MVP:**

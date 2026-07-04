@@ -132,9 +132,11 @@ cripple the open core and burn self-hoster goodwill. The load-bearing seams (all
 already present and stable at `0.8.x`):
 
 - **The audit actor model** — every consequential record carries the
-  `(actor_user, actor_session, actor_task, actor_sandbox)` tuple, and the
-  `Requestor` enum stays `#[non_exhaustive]` so the v2 `FleetPeer` variant lands
-  non-breaking (the cross-node audit-aggregation seam — see Amendment 03).
+  `(actor_user, actor_session, actor_task, actor_sandbox)` tuple; the `Requestor`
+  enum (Amendment 03's design, not yet a code type — the as-built seam is the
+  tuple + a threaded requestor parameter) arrives `#[non_exhaustive]` at the v2
+  mesh ingress so the `FleetPeer` variant lands non-breaking (the cross-node
+  audit-aggregation seam — see Amendment 03, `future/0022`).
 - **`NodeId` + `CrossNodeBackendView`** — the sole cross-node projection, which
   structurally omits node-local `endpoint_url`; v1.0 never builds these (single
   node).

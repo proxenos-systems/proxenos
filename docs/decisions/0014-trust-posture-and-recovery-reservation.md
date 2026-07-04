@@ -78,6 +78,13 @@ opt-in, never a fleet-wide re-pair or a format break:**
   `chain_depth` + issuer-chain structure and specifies a validator that accepts **any
   valid chain (depth 1 or N)**. So a future recovery-mode user's certs are
   **expressible and verifiable in cert-format-v1 as committed** — no format change.
+
+  > ⚠ **Tightened at byzantion/1.2 (the cert-format freeze):** the frozen v1
+  > verifier enforces `chain_depth == 1`; depth-2 recovery certs require a future
+  > `format_version` that defines the intermediate shape (ADR 0016 item ⑦). The
+  > reservation stands and the upgrade is additive (no re-pair, no field change),
+  > but "verifiable in cert-format-v1 as committed" no longer holds as written —
+  > budget a `format_version` bump + verifier upgrade for the recovery mode.
 - **The v2 coordinator cache reserves schema room for a recovery counter/epoch.** This
   is the **one forward-compat obligation v2 carries for recovery**: when the cache is
   built (coordinator phase, holding revocation + allocation per ADR 0012), it

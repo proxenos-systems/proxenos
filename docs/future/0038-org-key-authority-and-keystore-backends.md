@@ -65,6 +65,24 @@ of re-keying the mesh. This topology is itself the org recovery story (re-admit 
 member's replacement device under policy), which keeps future/0035 scoped to the
 personal tier.
 
+## Consumption-side notes (recorded 2026-07-03, post byzantion/1.3)
+
+- **The verifier/supervisor consumption side is single-anchor today.** The format
+  reserves multi-authority (issuer identity is a claim resolved against pinned
+  anchors; epochs are authority-scoped — ADR 0016 ⑤/⑦), but as built
+  `verify_cert` / `AuthorizedSet::from_snapshot` take one `root_public_sec1` and
+  the mesh supervisor pins one `root_pub`. A single org root *replacing* the
+  phone root is a drop-in; **co-existing** authorities in one mesh (personal+org
+  during migration, cross-org federation) need the verifier-holds-a-*set*-of-
+  pinned-anchors code change — non-breaking and format-reserved, budgeted here.
+- **Root rollover / cross-signing is not a reserved field.** A cert carries
+  exactly one `root_sig` and one `issuer_key_sec1`; a cross-signed transitional
+  cert is not expressible. The stable-root + rotating-operators topology above is
+  the designed route around ever needing rollover; if an org root migration is
+  forced anyway, it is a new cert `format_version` (additive — no wire break),
+  not reserved-field population. Name this bound in the first design-partner
+  conversation.
+
 ## Ship gate
 
 Analogous to future/0035's revocation-withholding requirement: does not ship until

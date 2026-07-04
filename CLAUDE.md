@@ -442,11 +442,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`; don't
   change the producer.
-- Every consequential audit event carries a `Requestor` (`#[non_exhaustive]`; v1 =
-  `Session`/`Kernel`). The inference/endpoint path is attribution-bearing (v1.0/8r):
-  the session-less `SessionId(Uuid::nil())` is a single-user convenience, not licence
-  to attribute without a principal — any refactor keeps a threading path for a real
-  `Requestor` (→ `Requestor::FleetPeer`) to the routing decision + audit envelope.
+- Every consequential audit event carries a requestor (as built: the threaded
+  `(actor_user, …)` tuple + a requestor param, today a plain `SessionId`; the
+  `Requestor` enum is Amendment 03's design for the v2 mesh ingress, NOT yet a code
+  type — the invariant is the threading path). The inference/endpoint path is
+  attribution-bearing (v1.0/8r): the session-less `SessionId(Uuid::nil())` is a
+  single-user convenience, not licence to attribute without a principal — any
+  refactor keeps a threading path for a real principal (→ the v2
+  `Requestor::FleetPeer` envelope) to the routing decision + audit envelope.
 - The `(actor_user, …)` identity tuple is first-class + threaded on every consequential
   record; no path collapses it to "the local operator" or assumes one user (Principle 1,
   v1.0/8r). `UserId` is the seat abstraction; multi-seat is additive, zero-migration.

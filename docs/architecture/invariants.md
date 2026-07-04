@@ -71,22 +71,26 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
 - **Every consequential audit event carries a requestor.** Per
   `docs/architecture/amendments/03-fleet-product-v1.md` (Principle 14), no code
   path produces a consequential audit event without recording who the immediate
-  requestor was. v1.0 supports `Session` and `Kernel` requestor kinds; the
-  `Requestor` enum is `#[non_exhaustive]` so v2.0's `FleetPeer` and v3+'s `Task` /
-  `Sandbox` variants can be added without breakage. The IPC, broker, and
-  (forthcoming) routing surfaces must all accept and propagate `Requestor` as a
-  non-optional parameter. **The inference/endpoint request path is
+  requestor was. As built, the requestor rides the audit envelope's
+  `(actor_user, actor_session, actor_task, actor_sandbox)` tuple plus a threaded
+  requestor parameter (today a plain `SessionId` — e.g. `RouteRequest.requestor`).
+  Amendment 03's `Requestor` enum (`Session`/`Kernel`, `#[non_exhaustive]` for
+  v2's `FleetPeer` and later `Task`/`Sandbox`) is the *design* for the type that
+  formalizes this at the mesh ingress (`future/0022`); it is **not yet a type in
+  the code** — the invariant is the threading path, not the enum's presence. The
+  IPC, broker, and routing surfaces must all accept and propagate the requestor
+  as a non-optional parameter. **The inference/endpoint request path is
   attribution-bearing (v1.0/8r):** its structural attribution
   (`route.decided`'s `requestor_context` today) is the single-user v1
   representation of the principal, and the session-less `SessionId(Uuid::nil())`
   on the HTTP path is a single-user *convenience*, NOT a licence to attribute
   inference without a principal. Any refactor must keep a threading path for a
-  real `Requestor` through to the routing decision AND the audit envelope, so the
+  real principal through to the routing decision AND the audit envelope, so the
   v2 shared-node multi-seat product can bind quota/RBAC to a verified
   `Requestor::FleetPeer` without restructuring dispatch (the Tier-3 dispatch-module
   split — `docs/future/0023` Part B, done — preserved this: it relocated the
   `handle_*` handlers into per-subsystem submodules without touching the
-  attribution threading). The routing entry point takes `Requestor` as a
+  attribution threading). The routing entry point takes the requestor as a
   parameter, never a hardcoded constant.
 - **The `(actor_user, actor_session, actor_task, actor_sandbox)` identity tuple
   is first-class and threaded on every consequential record; no code path may
