@@ -82,3 +82,12 @@ path = "src/bin/relay_server.rs"
 [[bin]]
 name = "m13"
 path = "src/bin/m13.rs"
+
+# byzantion/1.4: the M1.4 fleet-validation harness — per-node bundle prep,
+# the Mac phase driver (phase stamps, the H3b firewall flip, the WG-guarded
+# CGNAT-window daemon spawn), and the offline aggregator that windows the five
+# per-box logs by the phase timestamps and computes every criterion into
+# results/M1.4.jsonl. Parsing contract pinned in src/m14.rs.
+[[bin]]
+name = "m14"
+path = "src/bin/m14.rs"
