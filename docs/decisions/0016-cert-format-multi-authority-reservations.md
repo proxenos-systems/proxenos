@@ -30,8 +30,18 @@ Extend the freeze checklist from five items to seven, and tighten item 5:
    `se` | `strongbox` (`dev_software` permitted in dev/test builds, never accepted
    by production verifiers). Verifiers MUST reject values outside their known set
    — fail closed. Anticipated future values (informative only; finalized in
-   future/0038): `tpm2`, `pkcs11`, `fido2`, `piv`. The one-way door is the field's
-   existence and the reject-unknown semantics, not the token list.
+   future/0038): `tee`, `tpm2`, `pkcs11`, `fido2`, `piv`. The one-way door is the
+   field's existence and the reject-unknown semantics, not the token list.
+
+   > ⚠ **Token-list note (2026-07-03):** the original anticipated list missed the
+   > Android **TEE** tier (hardware-backed KeyMint without a discrete SE — the
+   > majority of Android devices; StrongBox is minority hardware). `tee` joins
+   > the anticipated values with its OWN token — never aliased to `strongbox`
+   > (provenance is a self-attested custody claim) — and the intended posture is
+   > recorded before any TEE cert can exist: `Production` accepts `tee`
+   > (hardware-resident key material, ADR 0014-consistent); a per-deployment
+   > minimum-custody-class knob is the recorded future option. Details + the
+   > Android signer stamping rule in future/0038.
 
    > ⚠ **Clarified by the byzantion/1.2 spec (2026-07-03):** the provenance
    > field describes the custody class of the **issuing** key — the key whose

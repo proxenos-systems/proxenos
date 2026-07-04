@@ -99,6 +99,11 @@ criteria):
    liveness detection or offline buffering. proxd owns keepalive/presence and
    checkpoint/rewind resumability above the transport.
 
+   > ✅ **Landed at byzantion/1.3 (2026-07-03):** the proxd mesh supervisor owns
+   > revoked-live-connection teardown (both directions, epoch-driven,
+   > sweep-every-tick) and application-level keepalive/presence; recorded
+   > evidence `results/M1.3.jsonl`.
+
 ## Consequences
 
 - **Amendments on acceptance:** ADR 0011 decision 1 (transport-key slot → iroh Ed25519

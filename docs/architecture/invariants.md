@@ -1668,7 +1668,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `dev_software`-provenance chains; the policy never selects cryptography
   (not algorithm agility — `format_version` remains the sole algorithm
   hook). proxd mesh code constructs `Production` unless an explicit dev
-  config opt-in; recorded evidence names its policy.
+  config opt-in; recorded evidence names its policy (realized at
+  byzantion/1.3: `[mesh] verifier_policy`, absent = `Production`; the opt-in
+  is `"allow-dev-software"`, WARN-logged, and the mesh startup line names
+  the resolved policy).
 - **Mesh transport is iroh behind the `MeshTransport` seam (ADR 0015).** QUIC/TLS 1.3,
   dial-by-`EndpointId`, hole-punch + relay fallback; the seam (`proxenos-ipc`'s
   OFF-by-default `mesh` feature) keeps the choice reversible. Admission is the H1
@@ -1679,6 +1682,30 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
   round-trip is a mesh-phase entry gate.
+- **The proxd mesh supervisor owns live-connection enforcement
+  (byzantion/1.3).** On snapshot-epoch advance, connections whose peer left
+  the `AuthorizedSet` are torn down in BOTH directions (we-dialed and
+  they-dialed; one registration point covers both); the revocation sweep
+  runs on EVERY poll tick, never only on snapshot change (the
+  admit-vs-register race — exposure bounded to one poll interval); the
+  daemon pins the caller-owned install-iff-greater epoch contract
+  (equal/lower refused, the set kept). M1.3 mesh connections carry the
+  presence protocol and NOTHING else — no dispatch, no session mint, no
+  attribution over the mesh until `future/0022`; unexpected streams are
+  closed unread. Presence (up/degraded/gone) is observation-based (the
+  `TerminationReason` idiom) and ADVISORY — never a routing input until
+  byzantion/phase-4. Mesh configuration is the `[mesh]` table in
+  `<state_dir>/config.toml` (file-only launch defaults; table presence =
+  mesh on; a mesh-less build refuses a `[mesh]` config loudly);
+  `verifier_policy` absent = `Production` (the explicit dev opt-in is
+  `"allow-dev-software"`, WARN-logged; the startup line names the resolved
+  policy). The transport secret is file-custodied
+  (`<state_dir>/mesh/transport.key`, 0600 enforced at startup, never
+  logged; the at-rest wrap rides `future/0036`). Production ALPNs are
+  namespaced `proxenos/<service>/<version>` and the registry is
+  APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/a2a/1` +
+  `proxenos/inference/1` (reserved — wire-visible forever; reservation ≠
+  binding; the A2A tunneling semantics stay a two-way door).
 - **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.

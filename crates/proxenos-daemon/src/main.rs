@@ -12,6 +12,12 @@
 
 mod cli;
 mod config;
+// byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
+// only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
+// feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
+// mesh-less build parses (and loudly refuses) a mesh-enabled config.
+#[cfg(feature = "mesh")]
+mod mesh;
 mod node;
 
 use anyhow::Context;
@@ -73,6 +79,18 @@ async fn main() -> anyhow::Result<()> {
             EnvFilter::try_new(&launch.log_level).unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
+
+    // byzantion/1.3: `[mesh]` table presence = mesh on (file-only keys — no
+    // flag, no env). A mesh-less build refuses a mesh-enabled config LOUDLY:
+    // silently ignoring the table would betray operator intent.
+    let mesh_file = launch.mesh;
+    #[cfg(not(feature = "mesh"))]
+    if mesh_file.is_some() {
+        anyhow::bail!(
+            "config.toml has a [mesh] table, but this proxd was built without mesh \
+             support — rebuild with `--features mesh`, or remove the [mesh] table"
+        );
+    }
 
     let store = Store::open(&state_dir)
         .await
@@ -905,6 +923,23 @@ async fn main() -> anyhow::Result<()> {
             tracing::debug!("inference endpoint host listener stopped");
         });
         tracing::info!(%addr, "inference endpoint host listener enabled");
+    }
+
+    // byzantion/1.3: the mesh connection supervisor — teardown-on-revocation
+    // + presence/keepalive over the iroh endpoint. `start` is a HARD startup
+    // gate (transport-key custody, the REQUIRED pinned root, the bind): the
+    // operator asked for mesh, so a half-working mesh fails proxd startup
+    // rather than limping. The supervisor logs `mesh_started` naming the
+    // resolved verifier policy; everything after start rides the task loop.
+    #[cfg(feature = "mesh")]
+    if let Some(mesh_file) = mesh_file {
+        let cfg = mesh::config_from_file(mesh_file, &state_dir)
+            .context("resolve the [mesh] config table")?;
+        let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
+            .await
+            .context("start the mesh supervisor")?;
+        let token = shutdown.clone();
+        tasks.spawn(supervisor.run(token));
     }
 
     tracing::info!(

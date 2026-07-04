@@ -33,6 +33,7 @@ Build/run it explicitly with `--manifest-path spikes/iroh-mesh/Cargo.toml` (or `
 | `mesh-root provision` | the phone-root stand-in (P-256 CA); emits the M1.1 artifacts dir — device secrets + BOTH membership snapshots, root key never persisted |
 | `coord-cache` | the untrusted signed-state cache (holds no key; H9 drives it in-process) |
 | `relay-server` | the self-hosted, access-controlled relay (embeds `iroh-relay` as a library; byzantion/1.1) |
+| `m13` | the byzantion/1.3 live-run harness (spawns real mesh-built `proxd` instances, parses their `mesh`-target events, writes `results/M1.3.jsonl`) |
 
 Library modules: `wire` (vendored proxd codec + `FramedConn`), `cert` (the `mesh_ip`-free
 P-256 DeviceCert + revocation + `AuthorizedSet`), `admission` (the `after_handshake` gate),
@@ -172,3 +173,24 @@ one LE rate-limit bucket and issuance fails unpredictably (see the Stage-B note 
    discharges the gate and the spike's deferred `H3a` criterion.
 
 The relay box stays up afterwards as standing infrastructure for byzantion/1.3–1.4.
+
+## byzantion/1.3 — the daemon supervisor live run (M1.3)
+
+The recorded evidence for the proxd mesh supervisor (teardown-on-revocation +
+presence/keepalive) — three real mesh-built daemons on one machine, connected
+through the standing fsn1 relay FROM CONFIG (not relay-forced). **The relay
+stays on epoch 1**; the epoch-2 swap lands only on daemon a's `snapshot_path`,
+so every refusal/teardown attributes to the DAEMON (the inverse of M1.1's
+attribution). Needs `~/m12-artifacts` (the M1.2 provision) and the relay up.
+
+```sh
+cargo build --manifest-path Cargo.toml -p proxenos-daemon --features mesh  # from the repo root
+cd spikes/iroh-mesh
+cargo run --bin m13 -- --proxd ../../target/debug/proxd
+```
+
+Flags: `--artifacts <dir>` (default `~/m12-artifacts`), `--relay-url` (default
+fsn1), `--work <dir>` (default a temp dir; each daemon state dir unpacks the
+embedded base images). The runner computes every criterion from the daemons'
+`mesh`-target log events at runtime → `results/M1.3.jsonl`; recorded PASS
+2026-07-03 (policy stated `AllowDevSoftware`, software roots).

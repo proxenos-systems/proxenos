@@ -498,7 +498,8 @@ connection supervisor behind the `mesh` feature:
 - **Teardown (H9's daemon half):** on snapshot-epoch advance, connections whose
   peer left the `AuthorizedSet` are closed by the daemon — admission gates new
   connections; the supervisor kills existing ones. Both directions (we-dialed and
-  they-dialed).
+  they-dialed — the one surface the H9 prototype never exercised; the rationale
+  is checklist ④'s stale-map dialer).
 - **Presence/keepalive (H8):** iroh does no liveness detection — a graceful close
   is fast and informative, an abrupt endpoint loss is not surfaced. The supervisor
   owns an application-level keepalive and a presence state machine
@@ -506,9 +507,349 @@ connection supervisor behind the `mesh` feature:
   idiom), surfacing `PathMetrics` (direct vs relay, RTT) as advisory liveness in
   the pool-registry sense (advisory, never ground truth).
 Scoped hard: the supervisor manages connections. It does NOT feed dispatch, mint
-sessions, or attribute requests (`future/0022` / coordinator-era). Audit: reuse the
-existing kind set if possible; if mesh lifecycle needs new kinds, they follow the
-append-only registration discipline and rev the registered-kind count deliberately.
+sessions, or attribute requests (`future/0022` / coordinator-era).
+**Spec resolved 2026-07-03 (operator sign-off on the recorded decisions); the
+sub-sections below are the executable spec.** Everything lands in a NEW workspace
+crate `crates/proxenos-mesh` (the supervisor library; empty under the default
+gate), a first `[features]` table on `proxenos-daemon` (wiring only), and one
+small `proxenos-ipc` change (path population) — **no new external dependency
+anywhere** (iroh, tokio, tokio-util are already workspace deps).
+
+*Resolved decisions (recorded here; invariants.md + ADR 0015 are annotated at
+close — staged texts below):*
+
+- **Placement — a new `proxenos-mesh` crate, empty by default.** The supervisor
+  (connection registry, snapshot poller/installer, sweep, keepalive protocol,
+  presence state machine) is a subsystem crate on the routing/backends/recipes
+  idiom, NOT a daemon module: `proxenos-daemon` is bin-only (no lib target), so
+  `tests/*.rs` cannot link daemon code — a module would forfeit the endpoint-pair
+  integration tests and the proptest+table convention. The crate ships
+  `default = []` with its own `mesh` feature (`mesh = ["proxenos-ipc/mesh", …]`)
+  and ALL code behind `#[cfg(feature = "mesh")]`: the default `--workspace` gate
+  builds an empty crate and grows NO iroh dependency (the standing constraint).
+  `proxenos-daemon` gains `mesh = ["dep:proxenos-mesh", "proxenos-mesh/mesh"]` —
+  config keys, task spawn, state-dir paths only; logic and tests stay in the
+  library. Integration tests gate via `[[test]] required-features = ["mesh"]`
+  (zero new default-gate test binaries — the macOS binary budget). **CI (the
+  linux mesh lane grows):** `cargo nextest run -p proxenos-mesh --features mesh`,
+  `cargo nextest run -p proxenos-daemon --features mesh`, and — deliberately
+  widening the M1.2-era "clippy is a mesh-phase concern" deferral now that mesh
+  is a real subsystem — per-crate mesh clippy (`cargo clippy -p <crate>
+  --features mesh --all-targets -- -D warnings` for ipc/mesh/daemon; per-crate
+  because cargo refuses `--features` across multiple `-p` selections).
+- **Bootstrap, pre-coordinator — file custody for the transport secret.** The
+  Ed25519 iroh `SecretKey` (stable `EndpointId` is load-bearing — certs bind it)
+  is generated on first mesh startup and persisted **plaintext** at
+  `<state_dir>/mesh/transport.key`: created atomically with mode 0600 (mode set
+  at creation, never chmod-after-write), startup HARD-REFUSES a
+  group/world-readable key file (the sshd posture), `Zeroizing` in memory, never
+  logged (the `EndpointId` is what's logged). No at-rest wrap in M1.3 (decision
+  2026-07-03): the daemon reads the key unattended (launchd/systemd), so a
+  passphrase is out and a wrap key needs custody of its own — next-to-the-file
+  is obfuscation; platform keystores are uneven exactly where mesh runs
+  (headless Linux often has no secret-service; Windows custody is itself
+  deferred — `future/0036`; macOS Keychain-from-daemon is known signing/ACL
+  friction); FDE covers offline disk theft. The NAMED residual gap is backup
+  exfiltration — accepted because the blast radius is bounded by the three-keys
+  rule (impersonate ONE device's `EndpointId`; never grants, never the root)
+  and recovery is the frozen retirement mechanism (re-mint + snapshot
+  omission). Same posture as SSH host keys / WireGuard. NOT the credential
+  broker (API-credential custody with capability-gated use; this is daemon
+  infrastructure read at bind time). **Recorded trigger:** when `future/0036`
+  lands platform key custody, the transport key rides the same per-platform
+  mechanism as an at-rest wrap.
+- **The `[mesh]` config table** in `<state_dir>/config.toml` (the sanctioned
+  launch-default mechanism; keys are FILE-ONLY — no new flags/env, the
+  `log_level` flag▸file▸default degradation; revisit trigger: operational
+  need): `root_pub_path` (default `<state_dir>/mesh/root-pub.sec1`; REQUIRED
+  readable at startup — the pinned anchor); `snapshot_path` (default
+  `<state_dir>/mesh/snapshot.bin`; may be absent — the supervisor boots
+  deny-all, empty set epoch 0, and keeps polling); `snapshot_poll_secs`
+  (default **5**, `.max(1)` — the teardown-latency bound); `relay_urls = […]` →
+  `RelayMode::Custom`, empty/absent → `RelayMode::Disabled` (relay names are
+  config, never compiled in); `verifier_policy` (below); the keepalive knobs
+  (below); `[[mesh.peers]]` — the static dial list, entries `{ endpoint_id =
+  "<hex64>", relay_url?, direct_hints? = ["ip:port"] }`. **Enablement:
+  presence of the `[mesh]` table = mesh on.** `FileConfig` gains
+  `mesh: Option<MeshFileConfig>` compiled UNCONDITIONALLY (pure serde, no iroh)
+  so `deny_unknown_fields` doesn't brick cross-build configs; a mesh-less build
+  with `[mesh]` present FAILS STARTUP loudly ("proxd built without mesh
+  support") — silent no-mesh would betray operator intent. **Who dials whom:**
+  the static config list ONLY — deriving "dial every member" from the
+  `AuthorizedSet` is a full-mesh topology policy, i.e. discovery (phase-2) /
+  routing (phase-4) territory. Membership still gates everything: a configured
+  peer outside the set is skipped pre-dial AND refused symmetrically at
+  admission. Recorded trigger for derived dialing: phase-2 discovery (the
+  config key survives as a manual override).
+- **The `VerifierPolicy` opt-in.** `[mesh] verifier_policy = "production" |
+  "allow-dev-software"`; **absent → `Production`** — the invariant's letter
+  ("constructs `Production` unless an explicit dev config opt-in").
+  `AllowDevSoftware` logs a startup WARN naming the posture, and the mesh
+  startup line ALWAYS names the resolved policy — that line is how "recorded
+  evidence names its policy" is satisfied (the live-run harness reads it into
+  the JSONL). The relay-server's REQUIRED-key precedent was considered and
+  rejected for proxd: default-strict + explicit opt-DOWN is the fail-closed
+  direction for a product config (the relay is standing dev infra where forced
+  explicitness is cheap).
+- **ALPN — the production namespace, and the freeze-adjacent reservations (the
+  cross-node A2A confirmation, 2026-07-03).** M1.3 mints the first production
+  ALPN and with it the namespace: **`proxenos/<service>/<version>`**, starting
+  at `/1` (the spike's `proxenos-mesh/0`-style strings stay spike-only). The
+  supervisor binds exactly ONE: **`proxenos/presence/1`**. The registry is
+  APPEND-ONLY (ALPN strings are wire-visible forever), and the A2A confirmation
+  adds exactly two freeze-adjacent items: (1) **`proxenos/a2a/1`** is reserved
+  now, alongside the reserved phase-4 inference ALPN **`proxenos/inference/1`**
+  — reservation ≠ binding: the reserved names carry no implementation and M1.3
+  binds presence only; (2) **the phase-2 coordinator's `NodeAddr` schema must
+  carry per-service capability flags** (which services a node offers —
+  presence / inference / a2a); recorded here and in the byzantion README
+  phase-2 sketch. The A2A tunneling semantics themselves stay a TWO-WAY DOOR —
+  HTTP over a QUIC stream, revisable at will; only the ALPN string and the
+  NodeAddr flag slot are one-way.
+- **Keepalive wire shape.** Symmetric, no role asymmetry: each side opens ONE
+  bi-stream for its own pings and answers the peer's pings on the peer's
+  stream (two streams per connection). Fixed **9-byte frame**: `kind u8
+  (1 = ping, 2 = pong) | seq u64 BE`; a pong echoes the ping's seq; RTT is
+  measured locally by seq match. Unknown `kind` is a protocol error → close.
+  Any OTHER stream on the presence ALPN is closed unread. **Knobs** (`[mesh]`,
+  integer seconds; the supervisor API takes `Duration`s so tests run
+  ms-scale): `keepalive_interval_secs = 10`, `keepalive_degraded_misses = 2`
+  (~20 s), `keepalive_gone_misses = 4` (~40 s). The interval sits under the
+  QUIC idle timeout, so keepalive traffic also keeps the QUIC path alive.
+- **The presence state machine** — per peer, derived over its live supervised
+  connections; a PURE type (no IO) so the transition matrix is table-testable.
+  States **Up | Degraded | Gone**; observation-based reasons (the
+  `TerminationReason` idiom — reasons state what was OBSERVED, never
+  inferred): Up →(misses ≥ degraded) `Degraded{keepalive_missed{n}}` →(pong)
+  Up; Degraded →(misses ≥ gone) `Gone{keepalive_timeout}` + `close(3,
+  b"keepalive-timeout")`; any →(observed peer close) `Gone{peer_closed{code,
+  reason}}` (H8's fast, informative path); any →(epoch sweep) `Gone{revoked}`;
+  any →(daemon shutdown) `Gone{local_shutdown}`; transport error →
+  `Gone{transport_error}`. Gone is terminal per connection; presence recovers
+  via redial creating a new supervised connection. `PathMetrics` changes
+  (direct↔relay) are ADVISORY ONLY — never a state input. **Close-code table**
+  (documented consts, informational not trust-bearing): 0 = shutdown,
+  1 = admission-reject (the existing hook), 2 = revoked,
+  3 = keepalive-timeout. **Redial:** config-listed peers still in the
+  `AuthorizedSet` are redialed with exponential backoff (1 s → 60 s cap,
+  jittered); inbound-only peers are never redialed; revoked/absent peers are
+  never dialed.
+- **`PathMetrics` populated for real.** `IrohConn::path()` stops returning
+  `default()`: populate `PathKind`/`relay_url` from iroh's path API
+  (`conn.paths()`, `is_relay()`/`is_selected()`/`is_ip()` — the m11
+  `path_report` pattern); the supervisor overlays its keepalive RTT. Surfaced
+  in logs as advisory liveness (the pool-registry sense). Populating the
+  accessor is NOT the H4 fleet measurement — real direct-vs-relay
+  ratios/latency stay M1.4.
+- **The connection registry + sweep (the relay lesson graduated).** M1.3 mesh
+  connections carry the presence protocol and NOTHING else — managed pipes; no
+  IPC dispatch, no session mint, no attribution (`future/0022`). The
+  supervisor owns `authorized: Arc<RwLock<AuthorizedSet>>` (ONE set shared
+  with the `AdmissionHook` — two consumers, one truth) and a registry
+  `HashMap<MeshId, Vec<SupervisedConn{direction: WeDialed|TheyDialed, …}>>`
+  where BOTH directions flow through ONE registration point (accept-loop AND
+  dial path — the H9 gap closed structurally). One poll task (the
+  `reconcile_pools` idiom: `tokio::time::interval`,
+  `MissedTickBehavior::Delay`, biased select on the `CancellationToken`): read
+  `snapshot_path`; on byte-change → `from_snapshot` (hard-Err keeps the
+  installed set, logged) → install-iff-greater under the write lock
+  (equal/lower → `snapshot_rollback_refused`, no install); then **sweep EVERY
+  tick regardless of change** — every registered peer ∉ set gets
+  `close(2, b"revoked")`, `Gone{revoked}`, removed. The every-tick sweep is
+  the guarantee against the admit-vs-register race (admission and registry
+  insert are non-atomic; exposure bounded to one `snapshot_poll_secs`) —
+  registration also re-checks `contains()` after insert, but the sweep is
+  what's load-bearing. Shutdown: cancellation → close all `(0, b"shutdown")` →
+  drain (the JoinSet pattern).
+- **Observability — log-only; the kind count stays 43.** The stable observable
+  contract is structured tracing on target `mesh`:
+  `mesh_started{policy, epoch, members, endpoint_id}`,
+  `snapshot_installed{epoch, members}`, `snapshot_rollback_refused{current,
+  candidate}`, `snapshot_rejected{error}`, `conn_registered{peer, direction}`,
+  `conn_closed{peer, direction, reason}`, `presence_changed{peer, from, to,
+  reason}` — the live-run harness parses exactly these. NO new audit kinds:
+  nothing in the existing set fits, and minting now would freeze payload
+  shapes (append-only fields) before the principals exist — the audit-worthy
+  moment is phase-2/3, when coordinator-delivered membership +
+  `Requestor::FleetPeer` attribution make mesh lifecycle
+  production-consequential and pin the payloads (authority, epoch, peer,
+  requestor). The honest counterpoint is recorded: teardown IS an enforcement
+  action; if it must enter the tamper-evident chain earlier, `mesh.*` kinds
+  rev the count deliberately per the append-only discipline. NO new IPC tags
+  (no consumer: the fleet UI is phase-5, the routing input phase-4 — triggers
+  recorded).
+
+*Test matrix (hermetic: the CI mesh lane; ms-scale knobs, generous multipliers —
+the known flaky-under-load lesson):*
+
+- `proxenos-mesh` endpoint pairs (`bind_local`, `RelayMode::Disabled`, the H1
+  localhost pattern): teardown-on-epoch-advance closes BOTH directions (dial
+  each way, revoke via epoch advance, both conns observed closed reason
+  `revoked`, redial refused); equal/lower epoch refused → NO teardown;
+  keepalive Up→Degraded→Gone{keepalive_timeout} with the close observed;
+  graceful close → Gone{peer_closed} carrying the cause; the unaffected peer
+  stays Up throughout.
+- The sweep-race test (deterministic, no timing): register a connection AFTER a
+  revoking snapshot installs → the next sweep closes it (the every-tick
+  property at unit level).
+- The presence machine: table tests over the full transition matrix + ONE
+  proptest (no transition out of Gone; miss counters monotone between pongs) —
+  ONE `tests/*_proptest.rs` + ONE sibling `*_table.rs`, both
+  `required-features = ["mesh"]`, modules consolidated (the macOS test-binary
+  budget; the M1.2 pattern).
+- `proxenos-daemon`: `MeshFileConfig` parse/defaults/enablement/
+  mesh-less-build-refusal tests — unconditional types, so they run in the
+  DEFAULT gate.
+- `proxenos-ipc`: the existing mesh lane unchanged; `path()` population covered
+  by the endpoint-pair tests.
+
+*The recorded live run (an operational close step, never a test dependency —
+the milestone stays hermetic; `results/M1.3.jsonl`, the established
+runtime-computed-pass discipline; policy stated per run = `AllowDevSoftware`,
+software roots):* **what it proves — daemon-side teardown on the graduated
+code, with clean attribution** (M1.1's echo peer deliberately kept the
+pre-revocation set, so daemon teardown has never been live-proven). The
+attribution design is the exact INVERSE of M1.1's: **the fsn1 relay
+deliberately stays on epoch 1** — the epoch-2 swap (`~/m12-artifacts`, d
+revoked) lands ONLY on daemon a's local `snapshot_path`, so the revoked peer
+can still reach the relay and redial, and every observed refusal/teardown is
+attributable to the DAEMON, not the relay. Topology: real mesh-built `proxd`
+instances with separate state dirs (members a + d, with b as the unaffected
+control), connections through the standing fsn1 relay from config (NOT
+relay-forced — stated honestly; relay-forcing was M1.1's claim). Sequence:
+(1) keepalive — a↔b Up; SIGKILL b → a records Degraded →
+Gone{keepalive_timeout} within the configured bound; restart b → redial → Up.
+(2) teardown — a↔d established BOTH directions; swap epoch-2 onto a's
+`snapshot_path` → both connections closed reason `revoked`; d's redial refused
+at a's admission; b unaffected throughout. Falsifiable criteria
+(runtime-computed): `epoch2_installed`, `we_dialed_closed_on_revoke`,
+`they_dialed_closed_on_revoke`, `revoked_redial_refused`,
+`unrevoked_peer_unaffected`, `abrupt_loss_gone_within_bound`,
+`graceful_close_cause_recorded`, `policy_named`. Recorded by a new `m13`
+runner in the spike workspace that spawns the real `proxd` binaries and parses
+the stable `mesh`-target log events (the observability contract above).
+
+*Staged annotations (apply at M1.3 close, verbatim; nothing below lands before
+the code does):*
+
+- **invariants.md "Mesh coordinator & device identity"** ADDs one bullet:
+  > **The proxd mesh supervisor owns live-connection enforcement
+  > (byzantion/1.3).** On snapshot-epoch advance, connections whose peer left
+  > the `AuthorizedSet` are torn down in BOTH directions (we-dialed and
+  > they-dialed; one registration point covers both); the revocation sweep
+  > runs on EVERY poll tick, never only on snapshot change (the
+  > admit-vs-register race — exposure bounded to one poll interval); the
+  > daemon pins the caller-owned install-iff-greater epoch contract
+  > (equal/lower refused, the set kept). M1.3 mesh connections carry the
+  > presence protocol and NOTHING else — no dispatch, no session mint, no
+  > attribution over the mesh until `future/0022`; unexpected streams are
+  > closed unread. Presence (up/degraded/gone) is observation-based (the
+  > `TerminationReason` idiom) and ADVISORY — never a routing input until
+  > byzantion/phase-4. Mesh configuration is the `[mesh]` table in
+  > `<state_dir>/config.toml` (file-only launch defaults; table presence =
+  > mesh on; a mesh-less build refuses a `[mesh]` config loudly);
+  > `verifier_policy` absent = `Production` (the explicit dev opt-in is
+  > `"allow-dev-software"`, WARN-logged; the startup line names the resolved
+  > policy). The transport secret is file-custodied
+  > (`<state_dir>/mesh/transport.key`, 0600 enforced at startup, never
+  > logged; the at-rest wrap rides `future/0036`). Production ALPNs are
+  > namespaced `proxenos/<service>/<version>` and the registry is
+  > APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/a2a/1` +
+  > `proxenos/inference/1` (reserved — wire-visible forever; reservation ≠
+  > binding; the A2A tunneling semantics stay a two-way door).
+- **invariants.md** — the existing "verifier policy is strictness-only"
+  bullet's last sentence gains: "(realized at byzantion/1.3:
+  `[mesh] verifier_policy`, absent = `Production`; the opt-in is
+  `"allow-dev-software"`, WARN-logged, and the mesh startup line names the
+  resolved policy)".
+- **ADR 0015**: a ✅ note on Decision 5 (presence) and the H9 teardown
+  consequence: "✅ Landed at byzantion/1.3 (close date): the proxd mesh
+  supervisor owns revoked-live-connection teardown (both directions,
+  epoch-driven, sweep-every-tick) and application-level keepalive/presence;
+  recorded evidence `results/M1.3.jsonl`."
+- **CLAUDE.md**: the mesh block gains ONE line — "the proxd mesh supervisor
+  (byzantion/1.3) tears down revoked live connections both directions on epoch
+  advance (sweep every tick) and owns observation-based advisory presence;
+  M1.3 connections carry keepalive only; `[mesh]` config is file-only,
+  `verifier_policy` absent = Production; ALPNs are
+  `proxenos/<service>/<version>`, registry append-only — full text in
+  invariants.md" — and the Status snapshot's byzantion entry marks M1.3 done
+  (next: 1.4/1.5).
+
+*M1.3 non-goals:* no coordinator (snapshots still arrive by the operator/file
+mechanism); no dispatch/sessions/attribution over the mesh (`future/0022`,
+byzantion/phase-3); no routing off presence (phase-4 — advisory surfacing
+only); no derived full-mesh dialing (phase-2 discovery); no new audit kinds
+(stays 43) and no new IPC tags (triggers recorded above); no at-rest key wrap
+(`future/0036` trigger); no A2A implementation (ALPN reservation only); `mesh`
+stays OFF-by-default; no new dependency; no version bump (the phase closes at
+`0.13.0`, not here).
+
+*Exit (the executor verifies):* the supervisor lands in `proxenos-mesh` behind
+`mesh` with the daemon wiring; the default `--workspace` gate green WITHOUT
+iroh; the grown CI mesh lane green (nextest × 2 new crate lanes + per-crate
+mesh clippy + the ipc lanes); the hermetic matrix above green incl. the
+proptest/table pair; the live run recorded PASS in `results/M1.3.jsonl` with
+the criteria above; the staged annotations applied; phase acceptance
+criterion 3 dischargeable.
+
+> **M1.3 CLOSED 2026-07-03.** Landed as three code commits + the m13/close
+> commit: part 1 (`proxenos-ipc` — `path()` populated from iroh's live path
+> list; the deviations below), part 2 (`crates/proxenos-mesh` — the
+> supervisor library: pure presence machine, keepalive protocol, key custody,
+> the actor-core registry/sweep, + the hermetic matrix), part 3 (the daemon
+> `[mesh]` wiring, the mesh-less-build refusal, the CI mesh lane), part 4
+> (the `m13` runner + this close).
+> **What's proven (hermetic):** teardown-on-epoch-advance closes BOTH
+> directions with the peer observing `(2, "revoked")` on each and the
+> revoked stale-map dialer refused at admission; equal/lower-epoch snapshots
+> refused with NO teardown; the deterministic sweep-race test drives the
+> production step methods directly — a connection inserted AFTER a revoking
+> install is closed by the next tick's sweep on an UNCHANGED file (the
+> every-tick property itself); keepalive Up → Degraded →
+> Gone{keepalive_timeout} with the verdict close observed by the peer; two
+> supervisors sustain Up and a graceful shutdown carries
+> `peer_closed(code=0, reason="shutdown")`; the presence machine's full
+> matrix + the two proptest invariants (Gone absorbing; misses monotone
+> between pongs); key custody 0600-at-creation / permissive-refused /
+> provisioned-seed adoption; `MeshFileConfig` parse/enablement/refusal in
+> the DEFAULT gate.
+> **Live run (recorded 2026-07-03, `results/M1.3.jsonl`, PASS, zero
+> deferrals; policy stated `AllowDevSoftware` — software roots):** three
+> real mesh-built proxd (members a, d; b the unaffected control) on the Mac,
+> separate state dirs, identities seeded from the provisioned `~/m12-artifacts`
+> secrets, connected through fsn1 FROM CONFIG (not relay-forced — stated
+> honestly). **The relay stayed on epoch 1**; the epoch-2 swap landed only on
+> daemon a's `snapshot_path` — every refusal/teardown attributes to the
+> DAEMON (the inverse of M1.1). All eight criteria runtime-computed green:
+> `epoch2_installed`, `we_dialed_closed_on_revoke`,
+> `they_dialed_closed_on_revoke`, `revoked_redial_refused` (d kept its stale
+> epoch-1 set and kept dialing; a admitted nothing),
+> `unrevoked_peer_unaffected`, `abrupt_loss_gone_within_bound` (SIGKILL b →
+> Gone{keepalive_timeout} in 8.4 s of the 16 s bound; restart → redial → Up),
+> `graceful_close_cause_recorded` (d logged `peer_closed(code=2,
+> reason="revoked")` — the teardown's cause carried verbatim),
+> `policy_named` (all three `mesh_started` lines).
+> **Deviations from this spec's letter (plan-ratified, recorded):** (1) the
+> seam needed TWO small additions beyond "path population" — an inherent
+> `IrohTransport::dial_with_relay` (iroh 1.0.1 hard-errs `NoAddress` on an
+> addressing-less dial; the trait stays iroh-free) and
+> `MeshConn::closed() -> CloseCause` structured cause (quinn's Display
+> prints the reason bytes OR the code, never reliably both — a display
+> string cannot carry `peer_closed{code, reason}`); (2) a documented
+> `CLOSE_PROTOCOL_ERROR = 4` const — the 0–3 table assigned no code for the
+> keepalive-protocol-violation close the spec requires (the table stays
+> informational, never trust-bearing). One recorded operational finding:
+> with production knobs (10 s × 4) iroh's ~30 s QUIC idle timeout fires
+> FIRST on total peer loss (`Gone{transport_error}`) — the keepalive verdict
+> wins when the transport ACKs but the app is wedged; both reasons are
+> honest observations (crate-docs caveat; the live run used 2 s × 4 so the
+> claimed `keepalive_timeout` reason is the one observed).
+> **What's NOT proven here:** any live evidence under `Production` policy
+> (M1.5's Secure-Enclave root is the first); real NAT/relay path ratios and
+> measured latency (M1.4 — `path()` is populated but fleet-measured numbers
+> stay deferred); multi-machine fleet behavior (this run was one host,
+> through the real relay).
 
 **M1.4 — fleet validation (hardware-gated, discrete).** H2: 5-node fleet
 convergence, hole-punch success, direct-connection ratio across real NAT /

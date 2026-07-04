@@ -172,9 +172,10 @@ under `docs/architecture/`, close detail in commit bodies):
 **Open: byzantion/phase-1 — mesh transport** (PRD
 `docs/prds/byzantion/phase-1-mesh-transport.md`; generation Β): opened 2026-07-01 on
 the iroh graduation (ADR 0015, PR #47). **1.1 (Custom-relay ENTRY gate) DISCHARGED
-2026-07-03; 1.2 (cert-format freeze) DONE 2026-07-03 — the format is FROZEN** —
-close texts in the PRD milestone sections. Next: 1.3 daemon teardown/presence →
-1.4/1.5 hardware. No bump until close (→ `0.13.0`).
+2026-07-03; 1.2 (cert-format freeze) DONE 2026-07-03 — the format is FROZEN; 1.3
+(daemon supervisor — `crates/proxenos-mesh`, teardown/presence) DONE 2026-07-03,
+live run recorded** — close texts in the PRD milestone sections. Next: 1.4/1.5
+hardware. No bump until close (→ `0.13.0`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -780,6 +781,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   The cert format is FROZEN at byzantion/1.2 (all seven items; cert-hash revocation
   declined; authority/issuer refs are claims, never key sources; verifier policy is
   strictness-only — full text in invariants.md).
+- The proxd mesh supervisor (byzantion/1.3) tears down revoked live connections both
+  directions on epoch advance (sweep every tick) and owns observation-based advisory
+  presence; M1.3 connections carry keepalive only; `[mesh]` config is file-only,
+  `verifier_policy` absent = Production; ALPNs are `proxenos/<service>/<version>`,
+  registry append-only — full text in invariants.md.
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.

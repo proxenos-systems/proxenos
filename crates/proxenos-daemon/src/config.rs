@@ -30,7 +30,7 @@ use anyhow::Context;
 use clap::ArgMatches;
 use clap::parser::ValueSource;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The on-disk `<state_dir>/config.toml` shape: every field optional, so
 /// an absent key falls through to the flag/env/built-in default. Mirrors
@@ -53,6 +53,56 @@ pub struct FileConfig {
     pub log_level: Option<String>,
     /// Credential storage backend (`keyring` | `memory`).
     pub backend: Option<BackendChoice>,
+    /// The mesh supervisor's config table (byzantion/1.3). **Table presence
+    /// = mesh on**; keys are FILE-only (no flags, no env). Compiled
+    /// UNCONDITIONALLY (pure serde, no iroh) so `deny_unknown_fields` never
+    /// bricks a cross-build config — a mesh-less proxd instead refuses a
+    /// present `[mesh]` table loudly at startup.
+    pub mesh: Option<MeshFileConfig>,
+}
+
+/// The `[mesh]` table shape. Every key optional (defaults documented per
+/// field, applied by the mesh wiring); an unknown key is a startup error.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MeshFileConfig {
+    /// The pinned SEC1 root public key. Default
+    /// `<state_dir>/mesh/root-pub.sec1`; REQUIRED readable at startup.
+    pub root_pub_path: Option<PathBuf>,
+    /// The membership snapshot file. Default `<state_dir>/mesh/snapshot.bin`;
+    /// may be absent (deny-all boot, empty set epoch 0, keep polling).
+    pub snapshot_path: Option<PathBuf>,
+    /// Snapshot poll cadence — the teardown-latency bound. Default 5,
+    /// clamped `.max(1)`.
+    pub snapshot_poll_secs: Option<u64>,
+    /// Relay URLs → `RelayMode::Custom`; empty/absent → `RelayMode::Disabled`
+    /// (relay names are config, never compiled in).
+    pub relay_urls: Option<Vec<String>>,
+    /// `"production"` | `"allow-dev-software"`. **Absent = production** (the
+    /// fail-closed default; the dev opt-in is WARN-logged and the mesh
+    /// startup line always names the resolved policy).
+    pub verifier_policy: Option<String>,
+    /// Keepalive ping cadence. Default 10.
+    pub keepalive_interval_secs: Option<u64>,
+    /// Misses at which a connection degrades. Default 2.
+    pub keepalive_degraded_misses: Option<u32>,
+    /// Misses at which the keepalive verdict fires. Default 4.
+    pub keepalive_gone_misses: Option<u32>,
+    /// The static dial list (`[[mesh.peers]]`) — the ONLY dial source
+    /// (derived full-mesh dialing is phase-2 discovery territory).
+    pub peers: Option<Vec<MeshPeerEntry>>,
+}
+
+/// One `[[mesh.peers]]` entry.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MeshPeerEntry {
+    /// The peer's Ed25519 `EndpointId`, 64 hex chars. Required.
+    pub endpoint_id: String,
+    /// The peer's home-relay URL, when it is reachable through a relay.
+    pub relay_url: Option<String>,
+    /// Direct `ip:port` address hints (LAN / same-host determinism).
+    pub direct_hints: Option<Vec<String>>,
 }
 
 /// Load `<state_dir>/config.toml`. An absent file is the ordinary case
@@ -79,6 +129,9 @@ pub struct ResolvedLaunchDefaults {
     pub route_policy: String,
     pub log_level: String,
     pub backend: BackendChoice,
+    /// File-only (no flag/env participates): the `[mesh]` table, passed
+    /// through verbatim. Presence = mesh on.
+    pub mesh: Option<MeshFileConfig>,
 }
 
 /// True iff the operator set this arg explicitly (a CLI flag or an
@@ -137,6 +190,7 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         route_policy,
         log_level,
         backend,
+        mesh: file.mesh,
     }
 }
 
@@ -160,6 +214,7 @@ mod tests {
             route_policy: Some("prefer_fastest".into()),
             log_level: Some("debug".into()),
             backend: Some(BackendChoice::Memory),
+            mesh: None,
         }
     }
 
@@ -247,5 +302,125 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("config.toml"), "bogus_key = true\n").unwrap();
         assert!(load(dir.path()).is_err());
+    }
+
+    // byzantion/1.3: the `[mesh]` table. These run in the DEFAULT gate — the
+    // types are compiled unconditionally (pure serde), only the supervisor
+    // wiring is feature-gated.
+
+    #[test]
+    fn mesh_absent_means_mesh_off() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "http_listen = \"127.0.0.1:1\"\n",
+        )
+        .unwrap();
+        assert!(load(dir.path()).unwrap().mesh.is_none());
+    }
+
+    #[test]
+    fn mesh_table_presence_is_enablement_even_when_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "[mesh]\n").unwrap();
+        let cfg = load(dir.path()).unwrap();
+        let mesh = cfg.mesh.expect("an empty [mesh] table still means mesh ON");
+        assert!(mesh.root_pub_path.is_none());
+        assert!(mesh.snapshot_poll_secs.is_none());
+        assert!(mesh.verifier_policy.is_none());
+        assert!(mesh.peers.is_none());
+    }
+
+    #[test]
+    fn mesh_full_table_parses() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[mesh]\n\
+             root_pub_path = \"/etc/proxenos/root-pub.sec1\"\n\
+             snapshot_path = \"/etc/proxenos/snapshot.bin\"\n\
+             snapshot_poll_secs = 2\n\
+             relay_urls = [\"https://fsn1.relay.proxenos.systems\"]\n\
+             verifier_policy = \"allow-dev-software\"\n\
+             keepalive_interval_secs = 5\n\
+             keepalive_degraded_misses = 2\n\
+             keepalive_gone_misses = 4\n\
+             \n\
+             [[mesh.peers]]\n\
+             endpoint_id = \"aa11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
+             relay_url = \"https://fsn1.relay.proxenos.systems\"\n\
+             direct_hints = [\"192.168.1.10:52400\"]\n\
+             \n\
+             [[mesh.peers]]\n\
+             endpoint_id = \"bb11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n",
+        )
+        .unwrap();
+        let mesh = load(dir.path()).unwrap().mesh.unwrap();
+        assert_eq!(
+            mesh.root_pub_path.as_deref(),
+            Some(Path::new("/etc/proxenos/root-pub.sec1"))
+        );
+        assert_eq!(mesh.snapshot_poll_secs, Some(2));
+        assert_eq!(
+            mesh.relay_urls.as_deref(),
+            Some(&["https://fsn1.relay.proxenos.systems".to_string()][..])
+        );
+        assert_eq!(mesh.verifier_policy.as_deref(), Some("allow-dev-software"));
+        assert_eq!(mesh.keepalive_interval_secs, Some(5));
+        let peers = mesh.peers.unwrap();
+        assert_eq!(peers.len(), 2);
+        assert_eq!(
+            peers[0].direct_hints.as_deref(),
+            Some(&["192.168.1.10:52400".to_string()][..])
+        );
+        assert!(peers[1].relay_url.is_none());
+    }
+
+    #[test]
+    fn mesh_rejects_unknown_keys_in_table_and_peer_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "[mesh]\nbogus = 1\n").unwrap();
+        assert!(load(dir.path()).is_err(), "unknown [mesh] key must refuse");
+
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[[mesh.peers]]\nendpoint_id = \"00\"\nbogus = 1\n",
+        )
+        .unwrap();
+        assert!(load(dir.path()).is_err(), "unknown peer key must refuse");
+    }
+
+    #[test]
+    fn mesh_peer_entry_requires_endpoint_id() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[[mesh.peers]]\nrelay_url = \"https://r\"\n",
+        )
+        .unwrap();
+        assert!(load(dir.path()).is_err(), "a peer without an id is refused");
+    }
+
+    #[test]
+    fn resolve_passes_mesh_through_untouched() {
+        // File-only: no flag/env participates in the [mesh] table.
+        let m = matches_from(&["proxd"]);
+        let a = args_from(&m);
+        let file = FileConfig {
+            mesh: Some(MeshFileConfig {
+                root_pub_path: None,
+                snapshot_path: None,
+                snapshot_poll_secs: Some(7),
+                relay_urls: None,
+                verifier_policy: None,
+                keepalive_interval_secs: None,
+                keepalive_degraded_misses: None,
+                keepalive_gone_misses: None,
+                peers: None,
+            }),
+            ..FileConfig::default()
+        };
+        let r = resolve(&m, &a, file);
+        assert_eq!(r.mesh.unwrap().snapshot_poll_secs, Some(7));
     }
 }
