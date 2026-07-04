@@ -15,9 +15,12 @@
 //! the `capability_pubkey` is the **distinct** `future/0022` slot (never the
 //! same key as the transport `EndpointId` — enforced at mint AND verify).
 //! Root signing is P-256/ECDSA, deterministic (RFC 6979, `ecdsa`'s default) —
-//! the software stand-in for the phone Secure Enclave root (ADR 0011). This
-//! crate is deliberately iroh-free (pure trust logic); the transport that
-//! consumes it lives behind `proxenos-ipc`'s `mesh` feature.
+//! the software stand-in for the phone Secure Enclave root (ADR 0011); a real
+//! platform secure element signs through the external-signer mint API
+//! ([`ExternalKeyCustody`], [`external_cert_payload_bytes`] — byzantion/1.5):
+//! the stamping discipline stays in this crate, only the signature comes from
+//! outside. This crate is deliberately iroh-free (pure trust logic); the
+//! transport that consumes it lives behind `proxenos-ipc`'s `mesh` feature.
 //!
 //! The byzantion/1.2 freeze items this crate enforces:
 //!
@@ -359,8 +362,9 @@ pub enum CertError {
 /// This is the **software** root (RFC 6979 deterministic ECDSA per ADR 0011),
 /// so everything it signs carries [`KEY_PROVENANCE_DEV_SOFTWARE`] — it cannot
 /// honestly claim secure-element custody. The phone Secure-Enclave root (H6,
-/// M1.5) replaces it with format-identical cert output stamped
-/// [`KEY_PROVENANCE_SE`].
+/// byzantion/1.5) replaces it with format-identical cert output stamped
+/// [`KEY_PROVENANCE_SE`], built via the external-signer mint API
+/// ([`external_cert_payload_bytes`] + [`assemble_cert`]).
 pub struct MeshRoot {
     signing: SigningKey,
 }
@@ -477,6 +481,122 @@ impl MeshRoot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
         }
+    }
+}
+
+/// The custody class of an **external** (platform secure-element) issuing key
+/// — freeze item ⑥ crossing the process/FFI boundary as a CLOSED enum, never
+/// a raw `u32` (a numeric custody parameter would let a platform layer stamp
+/// arbitrary provenance — the exact hole this API must never grow).
+/// [`KEY_PROVENANCE_DEV_SOFTWARE`] is structurally unrepresentable here:
+/// software roots use [`MeshRoot`], which stamps it itself; the external path
+/// exists precisely for keys this process cannot hold. A future TEE-class
+/// custody (ADR 0016's anticipated growth) is a NEW variant over a NEW
+/// appended const — never an aliasing of an existing token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalKeyCustody {
+    /// The issuing key lives in an Apple Secure Enclave
+    /// ([`KEY_PROVENANCE_SE`]) — the byzantion/1.5 phone root.
+    SecureEnclave,
+    /// The issuing key lives in Android StrongBox
+    /// ([`KEY_PROVENANCE_STRONGBOX`]) — the planned Android root's hardware
+    /// tier. TEE-backed Keystore has NO token and is never aliased here.
+    StrongBox,
+}
+
+impl ExternalKeyCustody {
+    /// The wire provenance token. Private: the closed enum IS the surface.
+    fn provenance(self) -> u32 {
+        match self {
+            Self::SecureEnclave => KEY_PROVENANCE_SE,
+            Self::StrongBox => KEY_PROVENANCE_STRONGBOX,
+        }
+    }
+}
+
+/// Build the canonical, ready-to-sign [`CertPayload`] bytes for an external
+/// signer — [`MeshRoot::mint`]'s stamping discipline with the signature
+/// factored out, so the trust logic stays in this crate and only the
+/// signature happens on the platform side (Swift/SE now, Kotlin/StrongBox
+/// later).
+///
+/// Force-stamps `format_version`, `transport_key_kind`, `key_provenance`
+/// (from the closed [`ExternalKeyCustody`] — the signer self-attests its
+/// custody class per ADR 0016; this crate cannot and does not check the
+/// claim), and `issuer_key_sec1` (`issuer_pub_sec1`, the external signer's
+/// own public key — explicit self-rooting), exactly as `mint` does; refuses
+/// the forbidden key-slot unification at the source; and fails fast
+/// ([`CertError::BadRootKey`]) on an issuer key that does not parse as SEC1
+/// P-256 — a builder must not emit payload bytes that can never verify.
+///
+/// The returned bytes are the EXACT message to sign (P-256/ECDSA over
+/// SHA-256, 64-byte `r||s`); reattach the signature with [`assemble_cert`].
+pub fn external_cert_payload_bytes(
+    mut payload: CertPayload,
+    custody: ExternalKeyCustody,
+    issuer_pub_sec1: &[u8],
+) -> Result<Vec<u8>, CertError> {
+    parse_root(issuer_pub_sec1)?;
+    payload.format_version = FORMAT_VERSION;
+    payload.transport_key_kind = TRANSPORT_KEY_ED25519_IROH;
+    payload.key_provenance = custody.provenance();
+    payload.issuer_key_sec1 = issuer_pub_sec1.to_vec();
+    if !payload.capability_pubkey.is_empty() && payload.capability_pubkey == payload.endpoint_id {
+        return Err(CertError::UnifiedKeySlots);
+    }
+    Ok(payload.encode_to_vec())
+}
+
+/// Assemble a [`DeviceCert`] from externally-produced parts: the exact bytes
+/// [`external_cert_payload_bytes`] returned and the platform's 64-byte
+/// `r||s` signature over them. A pure constructor — deliberately NO
+/// validation: [`verify_cert`] is the one validator, and a partial check
+/// here would only invite trusting unverified assembly.
+pub fn assemble_cert(payload_bytes: Vec<u8>, sig64: Vec<u8>) -> DeviceCert {
+    DeviceCert {
+        payload: payload_bytes,
+        root_sig: sig64,
+    }
+}
+
+/// Build the canonical, ready-to-sign [`SnapshotPayload`] bytes for an
+/// external signer — [`MeshRoot::sign_snapshot`]'s shape with the signature
+/// factored out (byte-exact parity under a software key: RFC 6979 makes the
+/// full [`SignedSnapshot`] deterministic). Stamps [`SNAPSHOT_FORMAT_VERSION`]
+/// and the authority claim (`authority_pub_sec1`, the external signer's own
+/// public key), failing fast ([`CertError::BadRootKey`]) on an unparseable
+/// key.
+///
+/// `revocation` embeds an ALREADY-SIGNED [`RevocationList`]. There is
+/// deliberately no external revocation-payload builder: the byzantion/1.5
+/// provision is epoch 1 with no revocation, so the path has no consumer
+/// (recorded trigger: the first phone-driven revocation ceremony — likely
+/// coordinator-era).
+pub fn external_snapshot_payload_bytes(
+    epoch: u64,
+    certs: &[DeviceCert],
+    revocation: Option<RevocationList>,
+    authority_pub_sec1: &[u8],
+) -> Result<Vec<u8>, CertError> {
+    parse_root(authority_pub_sec1)?;
+    let payload = SnapshotPayload {
+        format_version: SNAPSHOT_FORMAT_VERSION,
+        epoch,
+        authority_key_sec1: authority_pub_sec1.to_vec(),
+        certs: certs.to_vec(),
+        revocation,
+    };
+    Ok(payload.encode_to_vec())
+}
+
+/// Assemble a [`SignedSnapshot`] from externally-produced parts: the exact
+/// bytes [`external_snapshot_payload_bytes`] returned and the platform's
+/// 64-byte `r||s` signature over them. A pure constructor, like
+/// [`assemble_cert`] — [`AuthorizedSet::from_snapshot`] is the validator.
+pub fn assemble_snapshot(payload_bytes: Vec<u8>, sig64: Vec<u8>) -> SignedSnapshot {
+    SignedSnapshot {
+        payload: payload_bytes,
+        root_sig: sig64,
     }
 }
 
@@ -1161,5 +1281,149 @@ mod tests {
             AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).err(),
             Some(CertError::BadSignature)
         );
+    }
+
+    // =========================================================================
+    // The external-signer mint API (byzantion/1.5): the same stamping
+    // discipline as mint/sign_snapshot, signature factored out. The
+    // format-identity and Production-admission arms live in
+    // tests/format_freeze_table.rs (+ the proptest sibling).
+    // =========================================================================
+
+    /// A fixed software signer standing in for the platform secure element —
+    /// shared between a [`MeshRoot`] and direct p256 signing so the parity
+    /// checks are byte-exact end-to-end (RFC 6979 determinism).
+    fn fixed_signing_key() -> SigningKey {
+        SigningKey::from_slice(&[0x42u8; 32]).unwrap()
+    }
+
+    #[test]
+    fn external_builder_stamps_like_mint_with_external_custody() {
+        let root = MeshRoot::generate();
+        let issuer = root.root_public_sec1();
+        // Caller-supplied stamped fields must be overwritten — in particular
+        // the external path cannot be talked INTO dev_software (the mirror of
+        // mint's cannot-be-talked-into-SE test).
+        let mut p = payload_for([7u8; 32], "dev-uuid");
+        p.format_version = 99;
+        p.transport_key_kind = 7;
+        p.key_provenance = KEY_PROVENANCE_DEV_SOFTWARE;
+        p.issuer_key_sec1 = vec![0xde, 0xad];
+        let bytes =
+            external_cert_payload_bytes(p, ExternalKeyCustody::SecureEnclave, &issuer).unwrap();
+        let decoded = CertPayload::decode(bytes.as_slice()).unwrap();
+        assert_eq!(decoded.format_version, FORMAT_VERSION);
+        assert_eq!(decoded.transport_key_kind, TRANSPORT_KEY_ED25519_IROH);
+        assert_eq!(decoded.key_provenance, KEY_PROVENANCE_SE);
+        assert_eq!(decoded.issuer_key_sec1, issuer);
+    }
+
+    #[test]
+    fn external_custody_enum_is_closed_over_exactly_the_two_hardware_tokens() {
+        let root = MeshRoot::generate();
+        let issuer = root.root_public_sec1();
+        // No wildcard arm: adding a variant fails compilation here, forcing
+        // the wire mapping (and the verifier matrix) to be revisited.
+        for custody in [
+            ExternalKeyCustody::SecureEnclave,
+            ExternalKeyCustody::StrongBox,
+        ] {
+            let expected = match custody {
+                ExternalKeyCustody::SecureEnclave => KEY_PROVENANCE_SE,
+                ExternalKeyCustody::StrongBox => KEY_PROVENANCE_STRONGBOX,
+            };
+            let bytes = external_cert_payload_bytes(payload_for([9u8; 32], "d9"), custody, &issuer)
+                .unwrap();
+            let decoded = CertPayload::decode(bytes.as_slice()).unwrap();
+            assert_eq!(decoded.key_provenance, expected);
+        }
+    }
+
+    #[test]
+    fn external_builders_refuse_unified_slots_and_garbage_keys() {
+        let root = MeshRoot::generate();
+        let id = [5u8; 32];
+        // mint's unified-slot guard, verbatim, at the external source.
+        let mut unified = payload_for(id, "d5");
+        unified.capability_pubkey = id.to_vec();
+        assert_eq!(
+            external_cert_payload_bytes(
+                unified,
+                ExternalKeyCustody::SecureEnclave,
+                &root.root_public_sec1()
+            ),
+            Err(CertError::UnifiedKeySlots)
+        );
+        // Fail fast on an issuer/authority key that can never verify.
+        assert_eq!(
+            external_cert_payload_bytes(
+                payload_for(id, "d5"),
+                ExternalKeyCustody::SecureEnclave,
+                b"not-a-sec1-key"
+            ),
+            Err(CertError::BadRootKey)
+        );
+        assert_eq!(
+            external_snapshot_payload_bytes(1, &[], None, b"not-a-sec1-key"),
+            Err(CertError::BadRootKey)
+        );
+    }
+
+    #[test]
+    fn externally_signed_cert_verifies_under_production() {
+        let signer = fixed_signing_key();
+        let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+        let bytes = external_cert_payload_bytes(
+            payload_for([8u8; 32], "d8"),
+            ExternalKeyCustody::SecureEnclave,
+            &issuer,
+        )
+        .unwrap();
+        let sig: Signature = signer.sign(&bytes);
+        let cert = assemble_cert(bytes, sig.to_bytes().to_vec());
+        let payload = verify_cert(&cert, &issuer, NOW, VerifierPolicy::Production).unwrap();
+        assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    }
+
+    #[test]
+    fn external_snapshot_builder_is_byte_exact_with_sign_snapshot() {
+        // One key drives both paths: sign_snapshot internally, and the
+        // external build-sign-assemble sequence with direct p256 signing.
+        // RFC 6979 makes equality byte-exact end-to-end, signature included.
+        let signing = fixed_signing_key();
+        let root = MeshRoot {
+            signing: signing.clone(),
+        };
+        let certs = vec![
+            mint_for(&root, [1u8; 32], "device-a"),
+            mint_for(&root, [2u8; 32], "device-b"),
+        ];
+
+        // No-revocation arm (the byzantion/1.5 provision shape).
+        let via_root = root.sign_snapshot(1, &certs, &[]);
+        let payload_bytes =
+            external_snapshot_payload_bytes(1, &certs, None, &root.root_public_sec1()).unwrap();
+        assert_eq!(payload_bytes, via_root.payload);
+        let sig: Signature = signing.sign(&payload_bytes);
+        assert_eq!(
+            assemble_snapshot(payload_bytes, sig.to_bytes().to_vec()),
+            via_root
+        );
+
+        // Revocation arm: the external builder embeds a PRE-SIGNED inner
+        // list (extracted from sign_snapshot's output — there is no external
+        // revocation builder, by decision).
+        let via_root2 = root.sign_snapshot(2, &certs, &["device-b"]);
+        let decoded = SnapshotPayload::decode(via_root2.payload.as_slice()).unwrap();
+        let pb2 = external_snapshot_payload_bytes(
+            2,
+            &certs,
+            decoded.revocation,
+            &root.root_public_sec1(),
+        )
+        .unwrap();
+        assert_eq!(pb2, via_root2.payload);
+        let sig2: Signature = signing.sign(&pb2);
+        assert_eq!(assemble_snapshot(pb2, sig2.to_bytes().to_vec()), via_root2);
     }
 }

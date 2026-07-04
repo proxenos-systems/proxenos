@@ -78,8 +78,25 @@ the consolidated rules in `docs/architecture/invariants.md` "Mesh coordinator
   absence-from-snapshot stops meaning "retired". Re-openable as a snapshot
   `format_version` bump — old verifiers reject-unknown and fail closed.
 - **Software roots sign RFC 6979 deterministic ECDSA** (ADR 0011); `MeshRoot` is
-  that software root — the phone Secure-Enclave root (H6, M1.5) replaces it
-  with format-identical cert output stamped `se`.
+  that software root — the phone Secure-Enclave root (H6, byzantion/1.5)
+  replaces it with format-identical cert output stamped `se`, built via the
+  external-signer mint API below.
+- **External-signer minting (byzantion/1.5) keeps the ⑥ stamping discipline**
+  when the issuing key lives in a platform secure element that signs outside
+  this process: `external_cert_payload_bytes` / `external_snapshot_payload_bytes`
+  force-stamp exactly what `mint` / `sign_snapshot` stamp (parity is
+  byte-exact under a software key — RFC 6979) and return the exact bytes to
+  sign; `assemble_cert` / `assemble_snapshot` reattach the platform's 64-byte
+  `r||s` signature. Custody crosses ONLY as the closed `ExternalKeyCustody`
+  enum (`se` / `strongbox`) — `dev_software` is structurally unrepresentable
+  in the external path (software roots use `MeshRoot`), and a raw-u32 custody
+  parameter is the hole this API must never grow. The builders fail fast on
+  an issuer/authority key that doesn't parse as SEC1 P-256. An
+  externally-signed revocation list is deliberately out of scope (no
+  consumer; recorded trigger: the first phone-driven revocation ceremony).
+  The committed golden vectors under `tests/vectors/` are the cross-language
+  conformance contract — fixed-key, `se`-stamped, byte-checked in the default
+  gate (which also pins the encoding against prost upgrades).
 - Trust decisions are the **consumer's**: an untrusted cache can store/serve
   the signed blobs, but `AuthorizedSet::from_snapshot` re-verifies everything
   against the pinned root under an explicitly-chosen policy, and callers

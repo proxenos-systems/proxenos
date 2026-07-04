@@ -4,15 +4,19 @@
 //! Deterministic table-driven cases for the byzantion/1.2 format-freeze
 //! guards — the sibling of `format_freeze_proptest.rs` (the repo's
 //! proptest+table convention): the provenance × policy matrix (freeze item ⑥)
-//! and a snapshot-tamper table (freeze item ⑤).
+//! and a snapshot-tamper table (freeze item ⑤). Since byzantion/1.5 also the
+//! external-signer mint API's format-identity/admission cases and the
+//! committed golden vectors (`tests/vectors/` — the cross-language
+//! conformance contract, byte-checked in the default gate).
 
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CertError, CertPayload, DeviceCert, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
-    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot, TRANSPORT_KEY_ED25519_IROH,
-    VerifierPolicy, verify_cert,
+    AuthorizedSet, CertError, CertPayload, DeviceCert, ExternalKeyCustody, FORMAT_VERSION,
+    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
+    SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, assemble_cert, assemble_snapshot,
+    external_cert_payload_bytes, external_snapshot_payload_bytes, verify_cert,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -203,4 +207,213 @@ fn snapshot_tamper_table_is_hard_err() {
         .err(),
         Some(CertError::BadRootKey)
     );
+}
+
+// =============================================================================
+// The external-signer mint API (byzantion/1.5).
+// =============================================================================
+
+/// H6's byte claim, hermetically: over identical fields and the same issuer
+/// key, the external(`se`/`strongbox`) payload and the `mint`(`dev_software`)
+/// payload differ at EXACTLY the tag-12 provenance varint — one byte, the
+/// value of prost's field-12 varint (key byte `(12 << 3) | 0 = 0x60`).
+#[test]
+fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
+    let root = MeshRoot::generate();
+    let issuer = root.root_public_sec1();
+    let mut fields = member_payload([42u8; 32], "device-p");
+    fields.capability_pubkey = [43u8; 32].to_vec();
+    let minted = root.mint(fields.clone()).unwrap();
+
+    for (custody, token) in [
+        (ExternalKeyCustody::SecureEnclave, KEY_PROVENANCE_SE),
+        (ExternalKeyCustody::StrongBox, KEY_PROVENANCE_STRONGBOX),
+    ] {
+        let external = external_cert_payload_bytes(fields.clone(), custody, &issuer).unwrap();
+        assert_eq!(external.len(), minted.payload.len());
+        let diffs: Vec<usize> = minted
+            .payload
+            .iter()
+            .zip(external.iter())
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(
+            diffs.len(),
+            1,
+            "{custody:?}: expected exactly one differing byte, got {diffs:?}"
+        );
+        let i = diffs[0];
+        assert_eq!(u32::from(minted.payload[i]), KEY_PROVENANCE_DEV_SOFTWARE);
+        assert_eq!(u32::from(external[i]), token);
+        assert_eq!(
+            external[i - 1],
+            0x60,
+            "the differing byte must be the value of the tag-12 varint"
+        );
+    }
+}
+
+/// An entirely externally-assembled chain (certs AND snapshot built via the
+/// payload builders, signed directly on p256, reattached with the
+/// assemblers) admits under `Production` — the wire path the phone root
+/// produces, end to end.
+#[test]
+fn externally_assembled_se_chain_admits_under_production() {
+    let signing = SigningKey::random(&mut rand_core::OsRng);
+    let issuer = signing.verifying_key().to_sec1_bytes().to_vec();
+    let a = [1u8; 32];
+    let b = [2u8; 32];
+    let mut certs = Vec::new();
+    for (id, dev) in [(a, "device-a"), (b, "device-b")] {
+        let bytes = external_cert_payload_bytes(
+            member_payload(id, dev),
+            ExternalKeyCustody::SecureEnclave,
+            &issuer,
+        )
+        .unwrap();
+        let sig: Signature = signing.sign(&bytes);
+        certs.push(assemble_cert(bytes, sig.to_bytes().to_vec()));
+    }
+    let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &issuer).unwrap();
+    let sig: Signature = signing.sign(&payload_bytes);
+    let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
+
+    let set =
+        AuthorizedSet::from_snapshot(&snapshot, &issuer, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!((set.len(), set.epoch()), (2, 1));
+    assert!(set.contains(&a) && set.contains(&b));
+}
+
+// =============================================================================
+// Golden vectors (byzantion/1.5) — the repo's first committed cross-language
+// conformance contract: fixed-key, se-stamped, externally assembled, RFC 6979
+// deterministic. The byte-compares pin the frozen encoding (including against
+// future prost upgrades); the admission check proves the committed artifacts
+// stay Production-valid. The Swift suite consumes the same files (payload
+// bytes verified via CryptoKit against root-pub.sec1).
+//
+// The committed bytes are the CONTRACT — regenerate only on a deliberate
+// vector change:
+//   cargo test -p proxenos-mesh-cert --test format_freeze_table \
+//     regenerate_golden_vectors -- --ignored
+// =============================================================================
+
+/// The fixed vector signing scalar — test-only, deliberately public. RFC 6979
+/// makes every signature below a pure function of (this key, the message).
+const VECTOR_SIGNING_SCALAR: [u8; 32] = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10,
+    0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20,
+];
+
+/// Vector validity window: fixed bounds bracketing the tests' fixed `NOW`, so
+/// the committed artifacts verify forever under the fixed clock.
+const VECTOR_NOT_BEFORE: u64 = 1_700_000_000;
+const VECTOR_NOT_AFTER: u64 = 4_000_000_000;
+
+fn vector_signer() -> SigningKey {
+    SigningKey::from_slice(&VECTOR_SIGNING_SCALAR).unwrap()
+}
+
+fn vector_fields(id: [u8; 32], device: &str, capability: Vec<u8>) -> CertPayload {
+    CertPayload {
+        endpoint_id: id.to_vec(),
+        device_uuid: device.to_string(),
+        user_id: "operator".to_string(),
+        role: "member".to_string(),
+        chain_depth: 1,
+        allowed_routes: vec![],
+        not_after_unix: VECTOR_NOT_AFTER,
+        format_version: 0,
+        capability_pubkey: capability,
+        transport_key_kind: 0,
+        not_before_unix: VECTOR_NOT_BEFORE,
+        key_provenance: 0,
+        issuer_key_sec1: vec![],
+    }
+}
+
+/// Deterministically rebuild every vector artifact from the in-code inputs.
+fn build_vector_artifacts() -> (Vec<u8>, DeviceCert, SignedSnapshot) {
+    let signer = vector_signer();
+    let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+    let members = [
+        ([0xA1u8; 32], "vector-device-a", [0xC1u8; 32].to_vec()),
+        ([0xB2u8; 32], "vector-device-b", vec![]),
+    ];
+    let certs: Vec<DeviceCert> = members
+        .iter()
+        .map(|(id, dev, cap)| {
+            let bytes = external_cert_payload_bytes(
+                vector_fields(*id, dev, cap.clone()),
+                ExternalKeyCustody::SecureEnclave,
+                &issuer,
+            )
+            .unwrap();
+            let sig: Signature = signer.sign(&bytes);
+            assemble_cert(bytes, sig.to_bytes().to_vec())
+        })
+        .collect();
+    let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &issuer).unwrap();
+    let sig: Signature = signer.sign(&payload_bytes);
+    let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
+    (issuer, certs.into_iter().next().unwrap(), snapshot)
+}
+
+#[test]
+fn golden_vectors_pin_the_frozen_encoding() {
+    let (issuer, cert_a, snapshot) = build_vector_artifacts();
+
+    // Byte-identity against the committed contract.
+    assert_eq!(
+        issuer.as_slice(),
+        &include_bytes!("vectors/root-pub.sec1")[..]
+    );
+    assert_eq!(
+        cert_a.payload.as_slice(),
+        &include_bytes!("vectors/cert-payload.bin")[..]
+    );
+    assert_eq!(
+        cert_a.root_sig.as_slice(),
+        &include_bytes!("vectors/cert-sig.bin")[..]
+    );
+    assert_eq!(
+        cert_a.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/cert.bin")[..]
+    );
+    assert_eq!(
+        snapshot.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/snapshot-1.bin")[..]
+    );
+
+    // The committed artifacts themselves verify and admit under Production —
+    // decoded from the files, not from the rebuild.
+    let committed_cert = DeviceCert::decode(&include_bytes!("vectors/cert.bin")[..]).unwrap();
+    let payload = verify_cert(&committed_cert, &issuer, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    let committed_snapshot =
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-1.bin")[..]).unwrap();
+    let set = AuthorizedSet::from_snapshot(
+        &committed_snapshot,
+        &issuer,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set.len(), set.epoch()), (2, 1));
+    assert!(set.contains(&[0xA1u8; 32]) && set.contains(&[0xB2u8; 32]));
+}
+
+#[test]
+#[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
+fn regenerate_golden_vectors() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (issuer, cert_a, snapshot) = build_vector_artifacts();
+    std::fs::write(dir.join("root-pub.sec1"), &issuer).unwrap();
+    std::fs::write(dir.join("cert-payload.bin"), &cert_a.payload).unwrap();
+    std::fs::write(dir.join("cert-sig.bin"), &cert_a.root_sig).unwrap();
+    std::fs::write(dir.join("cert.bin"), cert_a.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("snapshot-1.bin"), snapshot.encode_to_vec()).unwrap();
 }
