@@ -24,8 +24,8 @@ use proxenos_mesh_cert::SignedSnapshot;
 /// decisions happen in `AuthorizedSet::from_snapshot` against the pinned
 /// root.
 pub fn load_signed_snapshot(path: &Path) -> anyhow::Result<SignedSnapshot> {
-    let bytes =
-        std::fs::read(path).map_err(|e| anyhow::anyhow!("read snapshot {}: {e}", path.display()))?;
+    let bytes = std::fs::read(path)
+        .map_err(|e| anyhow::anyhow!("read snapshot {}: {e}", path.display()))?;
     SignedSnapshot::decode(bytes.as_slice())
         .map_err(|e| anyhow::anyhow!("decode snapshot {}: {e}", path.display()))
 }
