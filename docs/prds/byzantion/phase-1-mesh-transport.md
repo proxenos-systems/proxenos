@@ -1160,11 +1160,287 @@ dischargeable.
 > those pairs correctly); nothing under `Production` policy (M1.5's
 > Secure-Enclave root is the first).
 
-**M1.5 — iOS Secure-Enclave root (hardware-gated, discrete).** H6: the `mesh-root`
+**M1.5 — iOS Secure-Enclave root (hardware-gated, discrete; the LAST milestone —
+its close IS the phase close, `0.13.0`).** H6: the `mesh-root`
 iOS variant signs the **byte-identical** DeviceCert with a real Secure-Enclave
 P-256 key; admission behaves identically to the software-key path. Gated on M1.2
 (the frozen format is what must be byte-identical). This is the phone-root story
 becoming real hardware for the first time.
+**Spec resolved 2026-07-04 (operator sign-off on the recorded decisions,
+including the shared-core direction set by the ratified Android-app plan); the
+sub-sections below are the executable spec.** What lands where: an ADDITIVE
+external-signer mint API in `proxenos-mesh-cert` plus the repo's first
+committed golden vectors (default gate); a new top-level `ios/` tree — the
+**Proxenos Root** app and a quarantined C-ABI shim workspace (never main-gate,
+the spike-quarantine pattern); an `m15` runner in the spike workspace. **No new
+dependency anywhere in the workspace; ZERO wire change** — external assembly is
+already format-supported (the crate's own `RawRoot` tests assemble se-stamped
+certs outside `mint` and they pass `Production`). If ANY step appears to force
+a wire change, STOP: that is a cert/snapshot `format_version` / ADR event,
+never an M1.5 detail.
+
+*Resolved decisions (recorded here; ADR 0015 + invariants.md + CLAUDE.md +
+versioning.md are annotated at close — staged texts below):*
+
+- **The shared provisioning core (the Android decision, ratified 2026-07-04).**
+  An Android app is planned (with BOTH Android custody tiers in view), so the
+  security-critical components are ONE codebase, never per-platform
+  reimplementations: payload construction, the ⑥ stamping discipline,
+  cert/snapshot assembly, and verification stay in `proxenos-mesh-cert` — the
+  core IS the production crate, so verify is the production verifier. Only the
+  signature itself is platform code (SE = CryptoKit; Android = Keystore —
+  irreducibly native), behind a narrow platform-side signer abstraction (a
+  Swift protocol now, a Kotlin interface later): `sign(bytes) -> r||s(64)`,
+  `publicKeyX963()`, self-attested custody class. Android's two tiers map
+  honestly: StrongBox → the existing token 2; TEE-backed Keystore has NO token
+  today and is never aliased to `strongbox` (ADR 0016) — TEE support is a
+  deliberate future `KEY_PROVENANCE_TEE` const append + verifier upgrade
+  (0016's anticipated surgical growth, NOT a `format_version` bump). Rejected:
+  a pure-Swift encoder — with Android real it terminalizes into two native
+  reimplementations of a frozen format, a standing conformance surface the
+  M1.2 authority-identity rationale exists to avoid.
+- **The external-mint API (additive on the frozen crate; names indicative).**
+  `ExternalKeyCustody` — a CLOSED two-variant enum (`SecureEnclave` → `se`=1,
+  `StrongBox` → 2); `dev_software` is structurally UNREPRESENTABLE in the
+  external path (software roots use `MeshRoot`; a raw-u32 custody parameter is
+  the exact hole this API must never grow).
+  `external_cert_payload_bytes(payload, custody, issuer_pub_sec1)` force-stamps
+  `format_version` / `transport_key_kind` / `key_provenance` /
+  `issuer_key_sec1` and refuses unified slots — `mint`'s guards, verbatim —
+  and returns the exact bytes to sign; `assemble_cert(payload_bytes, sig64)`,
+  `external_snapshot_payload_bytes(epoch, certs, revocation)`, and
+  `assemble_snapshot(...)` complete the set (the snapshot builder matches
+  `sign_snapshot`'s shape, parity-tested — RFC 6979 determinism makes the
+  software-key parity check byte-exact end-to-end). An externally-signed
+  REVOCATION list is deliberately out of scope (no consumer: the M1.5
+  provision is epoch 1, no revocation; recorded trigger: the first
+  phone-driven revocation ceremony — likely coordinator-era).
+- **The FFI boundary — a hand-written C-ABI shim, pure bytes-in/bytes-out, NO
+  callbacks (ratified; UniFFI declined for now).** The platform drives the
+  sequence (build payload bytes → sign natively → assemble), so the shim is
+  ~6 pure functions over byte buffers (the payload builders, the assemblers, a
+  buffer-free; names indicative) behind a hand-authored header. It lives at
+  `ios/mesh-cert-ffi/` as its OWN Cargo workspace (the spike-quarantine
+  pattern), path-dep on `crates/proxenos-mesh-cert`: its mechanical
+  pointer/len `unsafe` stays OUT of the main workspace (the allowed-`unsafe`
+  set is UNCHANGED) and it carries NO trust logic — logic stays in the
+  gate-covered crate. No forcing function blocks the same C ABI serving
+  Android later (JNI glue — writable in Rust via the `jni` crate — or JNA).
+  **Recorded trigger to adopt UniFFI:** the Android app starts, or the FFI
+  surface outgrows the provisioning primitives.
+- **The app — in-repo `ios/` (ratified): "Proxenos Root", a root-provisioning
+  tool and nothing else.** Not the fleet UI (byzantion/phase-5), not
+  onboarding/recovery UX (ADR 0014's later-phase fork; `future/0035`), never a
+  harness (Amendment 04). Xcode target `ProxenosRoot`, the operator's personal
+  team, on-device deploy only. Authored Swift sources carry the AGPL-3.0-only
+  SPDX header in Swift comment flavor; the CI `license` find extends to
+  `ios/**/*.swift` in the commit that creates them. HA-CAA coverage already
+  spans the repo; the own-repo split the mobile-licensing decision anticipates
+  stays a recorded trigger (store distribution / the first outside
+  contribution). **The personal-team root is DISPOSABLE BY DESIGN (named
+  caveat, carried to the close text):** team migration to the PBC signer makes
+  SE keys unreachable (keychain access groups are team-prefixed) →
+  re-root/re-pair — ADR 0014's first-class outcome, accepted up front.
+- **SE mechanics (verified against the tree, not asserted).** Key: CryptoKit
+  `SecureEnclave.P256.Signing.PrivateKey` (P-256 is ADR 0011's
+  universal-secure-element-curve decision doing its job), persisted via its
+  SE-encrypted `dataRepresentation` — **the project's first DURABLE root**
+  (the software `MeshRoot` dies with its process; the phone root signs future
+  epochs without re-pairing). Custody attributes:
+  `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`; access control
+  `.privateKeyUsage + .userPresence` — deliberately NOT `.biometryCurrentSet`
+  (a Face ID re-enroll must not brick the root); one presence evaluation
+  authorizes a provision batch via a shared `LAContext`. Signing:
+  `signature(for:)` = ECDSA/SHA-256 over the message with hardware-TRNG k
+  (ADR 0011: RFC 6979 is the SOFTWARE-signer rule; the verify path is
+  k-agnostic plain ECDSA and enforces no low-S — confirmed in the pinned
+  `ecdsa` sources against `verify_sig`, lib.rs:483–490); `.rawRepresentation`
+  IS the stored 64-byte `r||s`; `x963Representation` IS the 65-byte
+  uncompressed SEC1 form the byte-equal issuer/authority claims pin. All
+  three wire forms align natively — no conversion layer exists to drift.
+- **The provision flow (the `mesh-root provision` mirror, custody-corrected).**
+  Device transport secrets are NOT generated on (or ever shown to) the phone:
+  `m15 prep` generates the device keys Mac-side (the m14 seeding pattern) and
+  emits a provisioning-request JSON of `{name, endpoint_id}` pairs; the
+  request travels to the phone (Files/AirDrop share sheet); the app mints one
+  cert per member (`device_uuid` = name, `user_id` = "operator", `role` =
+  "member", `chain_depth` = 1, validity default 30 d — the mesh-root
+  defaults) plus the epoch-1 snapshot, and exports `root-pub.sec1` +
+  `snapshot-1.bin` back the same way. The app needs no Ed25519 at all.
+- **Golden vectors — the repo's first committed cross-language conformance
+  contract (none exist today; mandatory under every strategy).** Three
+  layers: (1) Rust-side fixed-key vectors (the `RawRoot` pattern, se-stamped;
+  RFC 6979 makes the full expected `DeviceCert` byte-deterministic) committed
+  under `crates/proxenos-mesh-cert/tests/vectors/` and checked in the DEFAULT
+  gate — which also pins the encoding against future prost upgrades; (2) a
+  committed SWIFT-produced fixture (payload bytes + signature + pubkey,
+  software-key-signed) byte-compared AND `Production`-verified by a Rust gate
+  test — platform drift detection with no Swift in CI; (3) the Swift test
+  suite (operator-run `xcodebuild test`; software P-256 keys — the simulator
+  has no SE) consumes the same files both directions. Byte-identity is
+  claimed over PAYLOAD bytes; signatures are checked by VERIFY (ECDSA
+  signatures are never byte-comparable across k choices — CryptoKit software
+  signing is randomized, the SE too).
+- **fsn1 rollout + post-run posture (ratified).** The run redeploys fsn1
+  atomically (the M1.2 recipe) with the SE `root-pub.sec1` + snapshot and
+  `verifier_policy = "production"` — the relay's first Production posture.
+  AFTER the recorded run the relay is RESTORED to a software-root
+  `allow-dev-software` posture (the M1.1 restore precedent): byzantion/phase-2
+  is coordinator work — membership distribution is the thing under
+  development, and an SE root would put a phone ceremony inside every
+  snapshot-churn iteration. The SE artifacts are archived as evidence.
+  **Recorded graduation trigger:** fsn1 moves to a durable hardware root when
+  the phase-2 coordinator automates membership distribution (the phone signs,
+  the coordinator distributes — the ceremony amortized by tooling, not
+  absorbed as dev friction). A policy hybrid is incoherent — a foreign
+  software root fails the AUTHORITY match regardless of policy, and the phone
+  cannot mint `dev_software` — so graduation means SE + Production, whole.
+
+*Environment bring-up (an operator checklist at implementation start — a
+step-plan prerequisite, OFF the spec's critical path; detect, don't assume):*
+Xcode + CLT selected; the personal-team Apple ID signed into Xcode; iPhone
+Developer Mode + device pairing/trust; `rustup target add aarch64-apple-ios`.
+Interactive steps are handed to the operator (shell steps via `! <command>`,
+GUI steps as a checklist).
+
+*Test matrix (hermetic: `proxenos-mesh-cert` in the default gate; the Swift
+suite operator-run, never main-gate):*
+
+- The **format-identity test** (H6's byte claim, hermetically): external(`se`)
+  vs `mint`(`dev_software`) payload bytes over identical fields differ at
+  EXACTLY the tag-12 provenance varint.
+- External-mint guards: force-stamping parity with `mint` (issuer, versions,
+  kind); unified-slot refusal; the closed custody enum admits no third value;
+  snapshot-builder parity with `sign_snapshot` (byte-exact under a software
+  key via RFC 6979 determinism).
+- Vector layer 1: the fixed-key expected-bytes vectors verified — payload
+  bytes byte-equal, the signature verifies, and the full cert admits under
+  `Production` via `AuthorizedSet::from_snapshot`.
+- Vector layer 2 (lands with the ios/ part): the committed Swift fixture
+  byte-compared + `Production`-verified by a Rust gate test.
+- Test-binary budget: every new assertion rides the EXISTING
+  `format_freeze_table`/`_proptest` pair + unit tests — zero new test
+  binaries (the macOS budget).
+- Swift (operator-run): encode the vectors both directions; verify the
+  Rust-produced vector signature via CryptoKit.
+
+*The recorded live run (`results/M1.5.jsonl`, a new `m15` runner — the m13
+shape (spawn real proxd, parse the stable `mesh`-target events) plus a
+`verify` step; runtime-computed pass, deferred never masks pass; **the FIRST
+run recorded under `Production`** — every earlier milestone stated
+`AllowDevSoftware`):*
+
+Sequence: (0) prep — Mac-side device keys + the request JSON, plus a fresh
+SOFTWARE control provision (`mesh-root`, `dev_software` — self-contained,
+no m14 leftovers) for the negative arm; (1) the phone ceremony — SE root
+created (user presence), request imported, certs + the epoch-1 snapshot
+minted and exported; (2) verify — Mac-side verification of the ACTUAL
+exported artifacts with the production crate under `Production` (this
+replaces on-device self-verify: the consuming-side check is the claim that
+matters); (3) fsn1 redeployed (SE root, `"production"`); (4) two mac-local
+proxd (the M1.3 topology, connected through fsn1 from config — stated
+honestly, not relay-forced) with `verifier_policy` ABSENT from both `[mesh]`
+tables — **the Production default realized live for the first time**; a↔b
+Up; a stranger (valid keys, NOT in the set) dials DIRECT so the refusal
+attributes to the daemon's admission, not the relay (the M1.3 attribution
+discipline); (5) the NEGATIVE control, same run — daemon a re-pointed at the
+software control artifacts, policy still absent: the validly-signed
+`dev_software` snapshot installs an EMPTY membership (individually-invalid
+certs drop; `members=0` observed) and b's redial is refused; (6) restore —
+fsn1 back to the software posture (the ratified decision above), the SE
+artifacts archived.
+
+Falsifiable criteria — gating: `se_artifacts_verified_production` (every
+exported cert carries provenance `se`, the chain walks, the snapshot
+outer-verifies under `Production`); `payload_format_identity` (expected
+payload bytes constructed Mac-side with `se` + the phone's issuer pub are
+BYTE-EQUAL to the phone cert's embedded payload — the H6 comparison, live);
+`relay_production_installed` (the fsn1 event log shows `snapshot_installed`
+with the SE epoch under `policy=Production`); `production_policy_named`
+(every `mesh_started` line names `Production`, with the config key ABSENT);
+`se_admission_up` (a↔b Up under the SE root); `stranger_refused`;
+`dev_software_refused_under_production` (`members=0` + the refused redial).
+Recorded, non-gating: hardware identity (iPhone model, iOS version — the
+honest-close hardware naming), time-to-provision + user-presence UX notes,
+the artifact archive path, binary provenance, the restore confirmation.
+
+*Staged annotations (apply at M1.5 close = the PHASE close, verbatim; nothing
+below lands before the run is recorded):*
+
+- **ADR 0015** (the deferred-set bullet, after the M1.4 ✅): append
+  > ✅ **H6 discharged at byzantion/1.5 (close date) — the deferred set is
+  > complete:** an iOS Secure-Enclave P-256 root (Proxenos Root, `ios/`)
+  > minted a format-identical `se`-provenance chain and a minimal fleet
+  > admitted it under `Production` policy through the standing fsn1 relay —
+  > the first Production-policy live evidence; a `dev_software` control chain
+  > was refused under the same policy in the same run
+  > (`results/M1.5.jsonl`). byzantion/phase-1 CLOSES at `0.13.0`; close text
+  > in the PRD M1.5 section.
+- **invariants.md** — the freeze bullet's closing clause "(H6/M1.5 depends on
+  byte-stability)" becomes "(H6 discharged at byzantion/1.5 on the frozen
+  bytes — fielded SE-rooted certs exist; byte-stability remains the standing
+  contract)"; the verifier-policy bullet's closing parenthetical gains ", and
+  the first `Production` live evidence is byzantion/1.5
+  (`results/M1.5.jsonl`: SE-rooted admission + the dev_software refusal)".
+- **invariants.md** ADDs one bullet, full text:
+  > **External-signer minting keeps the ⑥ stamping discipline
+  > (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
+  > force-stamps `format_version`/`transport_key_kind`/`key_provenance`/
+  > `issuer_key_sec1` itself; custody crosses ONLY as the closed enum
+  > (`se`/`strongbox` — `dev_software` is structurally unrepresentable in
+  > the external path; software roots use `MeshRoot`), never a raw u32.
+  > Platform enclave layers sign and self-attest custody (Swift/SE now;
+  > Android later — StrongBox is token 2; TEE-tier custody requires a NEW
+  > appended token, never aliased to `strongbox`, ADR 0016); the C-ABI shim
+  > (`ios/mesh-cert-ffi`, its own workspace) is marshaling only — no trust
+  > logic outside the gate-covered crate, and the workspace allowed-`unsafe`
+  > set is unchanged. The committed vectors under
+  > `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language
+  > conformance contract; platform fixtures are verified in the DEFAULT
+  > gate.
+- **CLAUDE.md**: the mesh block gains ONE line — "external-signer minting
+  keeps the ⑥ stamping discipline (byzantion/1.5): custody is a closed enum,
+  the shim is marshaling-only, the committed vectors are the cross-language
+  conformance contract — full text in invariants.md"; the Status snapshot's
+  byzantion entry is REPLACED by the short CLOSED form (the maintenance
+  rule: 2–6 lines naming the five milestones, `0.13.0`, and the pointers);
+  the workspace-version citation moves to `0.13.0` in the SAME closing
+  commit (CI-enforced).
+- **versioning.md**: the existing `0.13.0` row drops its "PLANNED" marker
+  (the row is already written — the close only removes the marker).
+- **This PRD**: the Status header → CLOSED (close date, `0.13.0`); the
+  byzantion README phase table marks phase-1 closed. The spike doc's H6 row
+  is NOT back-edited (the M1.4 precedent — discharge evidence lands in the
+  PRD and the ADR annotation).
+
+*M1.5 non-goals:* no Android app (the core is BUILT FOR it — the Kotlin
+layer, the StrongBox exercise, and the TEE token decision belong to the
+Android plan); no UniFFI (trigger recorded); no store distribution,
+reproducible-builds attestation, or update channel (app-plan deliverables —
+this build is operator-personal-team, on-device); no custody ATTESTATION
+(provenance stays self-attested per ADR 0016 — App-Attest-style gating is
+managed-tier-only territory, invariants.md "Licensing & contribution"); no
+onboarding/recovery UX (ADR 0014's later fork; `future/0035`); no
+phone-driven revocation ceremony (epoch-1 provision only; trigger recorded);
+no depth≥2 / `AuthorityCert`; no coordinator (artifacts still move by
+file/share-sheet); no fleet UI (phase-5); no new audit kinds (stays 43), no
+new IPC tags, no proto/migration change, no new WORKSPACE dependency (and
+none planned Swift-side — the app is CryptoKit/SwiftUI + the shim); `mesh`
+stays OFF-by-default and the default `--workspace` gate grows no iroh
+dependency; NO version bump in the milestone's working commits — the CLOSE
+bumps to `0.13.0` (the phase-close rule, `docs/versioning.md`).
+
+*Exit (the executor verifies):* the external-mint API + vectors landed and
+the default gate green (format-identity, parity, and vector tests included);
+`ios/` builds and deploys to the operator's iPhone with SPDX headers + the
+CI license-find extension; the Swift fixture committed and its gate test
+green; `m15` building and unit-testing in the spike workspace (its own
+gate, as ever); the phone ceremony done on real SE hardware;
+`results/M1.5.jsonl` PASS on every gating criterion; fsn1 restored and the
+archive recorded; the staged annotations applied; **phase acceptance
+criteria 5 and 6 discharged — byzantion/phase-1 CLOSES at `0.13.0` in the
+closing merge commit** (CLAUDE.md citation in the same commit; `cargo clean`
+before the bump rebuild — the recorded convention).
 
 ## Normative invariants (what reviewers must protect)
 
