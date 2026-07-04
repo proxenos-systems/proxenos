@@ -1,0 +1,4 @@
+module ProxenosMeshCertFFI {
+    header "proxenos_mesh_cert_ffi.h"
+    export *
+}

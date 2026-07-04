@@ -363,13 +363,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: SPDX headers present on every crate source
-        # Every authored .rs under crates/ AND app/src-tauri (the control-plane
-        # app's Rust core, v1.0/8.3) must carry the AGPL-3.0-only SPDX header
+        # Every authored .rs under crates/, app/src-tauri (the control-plane
+        # app's Rust core, v1.0/8.3), AND ios/ (the mesh-cert-ffi shim
+        # workspace, byzantion/1.5) must carry the AGPL-3.0-only SPDX header
         # (docs/architecture/invariants.md -> "Licensing & contribution").
         # A file copied out of the repo then carries its license with it, so
         # cross-contamination into the proprietary service repo is visible.
         run: |
-          missing=$(find crates app/src-tauri -name '*.rs' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
+          missing=$(find crates app/src-tauri ios -name '*.rs' -print0 | xargs -0 grep -L 'SPDX-License-Identifier: AGPL-3.0-only' || true)
           if [ -n "$missing" ]; then
             echo "::error::Rust sources missing the AGPL-3.0-only SPDX header:"; echo "$missing"; exit 1
           fi
