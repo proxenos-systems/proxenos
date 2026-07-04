@@ -232,8 +232,149 @@ The v1.0 core is done; the near-term work broadens reach without changing the sh
   a systemd-user-service daemon lifecycle and the signed updater retained.
 - **Thinking-model controls** — first-class handling of reasoning/non-reasoning modes
   through the endpoint and routing.
-- **A networked mesh (v2)** — route inference across a fleet of your own machines, with
-  the identity, capability, and audit story preserved across the wire.
+- **A networked mesh** — route inference across a fleet of your own machines, with the
+  identity, capability, and audit story preserved across the wire. In progress as the
+  second product generation, **Byzantion** — the next section.
+
+## The mesh (Byzantion — in progress)
+
+v1.0 is deliberately single-machine. The second generation — **Byzantion**, the mesh —
+connects the machines you already own into one fleet: every daemon can reach every other
+daemon over an encrypted transport, so that later phases can route inference from the
+harness on your laptop to the GPU box in the other room with the same identity,
+capability, and audit story intact.
+
+The first phase of that track — the transport layer (`byzantion/phase-1`,
+[PRD](docs/prds/byzantion/phase-1-mesh-transport.md)) — is merged and live-proven
+through milestone 1.4; one milestone (the iOS Secure-Enclave root) remains before the
+phase closes. Later phases add the coordinator (membership distribution and discovery),
+cross-node attribution, and routing over the mesh. Everything sits behind an
+**OFF-by-default `mesh` cargo feature**: the default build takes no iroh dependency, and
+a mesh-enabled daemon starts its mesh half only when a `[mesh]` table is present in its
+config file.
+
+### What Proxenos builds on top of iroh
+
+The transport substrate is [iroh](https://www.iroh.computer)
+([ADR 0015](docs/decisions/0015-mesh-transport-iroh.md)): QUIC/TLS 1.3 sessions dialed
+by Ed25519 `EndpointId` — the address *is* the public key — with hole-punching and relay
+fallback. iroh authenticates *that you are talking to endpoint X*; it deliberately
+imposes no membership, authorization, or trust-root model. That missing layer is exactly
+what Proxenos builds — the parts that make a set of iroh endpoints *your* fleet:
+
+- **A phone-rooted trust plane** (`proxenos-mesh-cert`). A P-256 root key — held in
+  your phone's secure element in production — signs a `DeviceCert` per machine, binding
+  that machine's transport `EndpointId`: only the phone-rooted chain makes an
+  identity↔address binding authoritative (a future coordinator may *publish* a
+  name→`EndpointId` map, but never signs one). Membership travels as a root-signed
+  `SignedSnapshot` — certificates plus revocations under one signature, stamped with a
+  monotonic epoch that consumers install only if greater — and validates into the
+  `AuthorizedSet` every endpoint enforces. The certificate format is frozen
+  (byzantion/1.2), and three keys are kept structurally distinct: the P-256 root, the
+  Ed25519 transport identity, and a reserved capability-envelope key.
+- **Symmetric admission, before any application byte** (`proxenos-ipc`). At iroh's
+  `after_handshake`, a peer whose `EndpointId` is not in the validated, unrevoked
+  `AuthorizedSet` is rejected before any application data flows — on *both* sides of
+  every connection, dial-side included. The enforcement is structural: the seam's
+  constructors require the admission hook, so a hookless mesh endpoint cannot be built.
+- **Self-hosted, access-controlled relays.** Relay fallback never touches public relay
+  infrastructure: production relays are self-hosted `iroh-relay` with the same
+  membership enforced at the relay door, and a revoked peer's relay connection is
+  proactively disconnected. The relay is content-blind — traffic is QUIC/TLS 1.3
+  end-to-end between endpoints and the relay holds no session key — though, stated
+  plainly, its operator does see connection metadata.
+- **A daemon supervisor** (`proxenos-mesh`). Admission gates *new* connections; the
+  `proxd` supervisor kills *existing* ones — on a membership-epoch advance, live
+  connections whose peer left the set are torn down, in both directions. It also owns
+  presence, because iroh does no liveness detection: an application-level keepalive
+  drives an observation-based Up/Degraded/Gone presence machine, plus advisory path
+  telemetry (`path_report`) on an append-only observability contract.
+- **A reversible seam.** All of the above reaches iroh only through the `MeshTransport`
+  trait; the daemon's existing framed IPC rides any implementation of it. The trait is
+  ADR 0015's explicit hedge — if the transport bet fails, another substrate slots in
+  behind the seam without touching the trust plane.
+
+```mermaid
+flowchart TB
+    subgraph prox["Proxenos - the trust plane and the daemon"]
+        phone["Phone root key<br/>P-256, secure element"]
+        cert["DeviceCert<br/>binds a transport EndpointId"]
+        snap["SignedSnapshot: epoch N<br/>certs + revocations, one root signature"]
+        aset["AuthorizedSet"]
+        hook["AdmissionHook<br/>symmetric: dialer AND acceptor"]
+        sup["Mesh supervisor<br/>revocation teardown + keepalive/presence"]
+        seam["MeshTransport seam<br/>transport-reversibility hedge"]
+    end
+
+    subgraph ir["iroh - the connectivity substrate"]
+        ep["Endpoint<br/>Ed25519 EndpointId, QUIC/TLS 1.3, hole-punch"]
+        relay["Self-hosted iroh-relay<br/>access-controlled fallback"]
+    end
+
+    phone -->|"signs"| cert
+    cert -->|"gathered into"| snap
+    snap -->|"install only if the epoch is greater"| aset
+    aset -->|"admits new connections"| hook
+    aset -->|"epoch advance sweeps existing ones"| sup
+    aset -->|"membership at the relay door"| relay
+    hook -->|"gates after_handshake"| seam
+    sup --> seam
+    seam --> ep
+    ep <-->|"fallback when hole-punch fails"| relay
+```
+
+A connection's life, end to end — who does what:
+
+```mermaid
+sequenceDiagram
+    participant A as proxd A - dialer
+    participant R as Relay - self-hosted
+    participant B as proxd B - acceptor
+
+    Note over A,B: connect - iroh, relay-first for fast setup
+    A->>R: dial B by EndpointId
+    R->>B: QUIC handshake, relay-framed
+    Note over A,B: admission - Proxenos, both sides, before any application byte
+    B->>B: AdmissionHook: is A in the AuthorizedSet?
+    A->>A: AdmissionHook: is B in the AuthorizedSet?
+    Note over A,B: supervision - Proxenos owns presence, iroh does no liveness
+    A->>B: keepalive ping/pong + path_report each interval
+    Note over A,B: path upgrade - iroh hole-punches in the background
+    A-->>B: the QUIC connection migrates relay to direct UDP
+    Note over A,R: revocation - Proxenos: epoch N+1 omits B
+    A-xB: supervisor tears down the live connection
+    R--xB: relay proactively disconnects B
+```
+
+### Proven so far — and not
+
+Per the repo's honest-close discipline, what is proven says on which hardware
+(recorded 2026-07-04; the run-by-run detail is in the
+[phase-1 PRD](docs/prds/byzantion/phase-1-mesh-transport.md) close texts):
+
+- **Live-proven on a four-seat fleet:** an Apple-Silicon Mac on cellular CGNAT, two
+  x86_64 Linux machines on one home LAN, and a Hetzner cloud seat with a public
+  dual-stack address, all through the standing self-hosted relay
+  (`fsn1.relay.proxenos.systems`). Dialing is relay-first with a hole-punch upgrade;
+  the LAN and LAN↔cloud pairs then ran fully direct. A forced dual-stack UDP cut on
+  the cloud seat pushed its live connections onto the relay in under 30 s with no
+  connectivity loss, and they returned to direct after the cut lifted. The
+  CGNAT↔public pair hole-punched in 10 s and stayed direct.
+- **The relay tax, measured:** on the LAN pair, 5 ms round-trip direct vs 290 ms
+  through the (geographically distant) relay — why hole-punching is the default path
+  and the relay is the fallback.
+- **Findings, recorded rather than hidden:** the CGNAT↔NAT pairs never achieved a
+  direct path on the measured carrier pairing (the relay carried them correctly), and
+  the fleet contained a single home NAT — hole-punching between two independent home
+  NATs remains unmeasured.
+- **Not yet proven:** no Windows fleet seat (mesh transport-key custody is not yet
+  enforced there), and no run under the strict `Production` verifier policy — the
+  remaining milestone's Secure-Enclave root is the first hardware-rooted evidence.
+
+The normative rules live in
+[`docs/architecture/invariants.md`](docs/architecture/invariants.md) ("Mesh coordinator
+& device identity"); the decisions in ADRs 0010–0012 and 0014–0016 under
+[`docs/decisions/`](docs/decisions/).
 
 ## Project layout
 
@@ -256,6 +397,11 @@ proxenos/
 │   ├── proxenos-recipes/           # harness recipes                   (v1.0)
 │   ├── proxenos-routing/           # routing engine + aliases          (v1.0)
 │   ├── proxenos-endpoint/          # brokered inference endpoint       (v1.0)
+│   ├── proxenos-hcs/               # Windows HCS/HvSocket FFI binding  (v1.0, Windows)
+│   ├── proxenos-hcs-helper/        # binary: LocalSystem HCS helper    (v1.0, Windows)
+│   │
+│   ├── proxenos-mesh-cert/         # phone-rooted DeviceCert + AuthorizedSet (byzantion)
+│   ├── proxenos-mesh/              # mesh supervisor: presence + teardown    (byzantion)
 │   │
 │   ├── proxenos-store/             # sqlx pool, migrations (shared)
 │   ├── proxenos-ipc/               # UDS/vsock IPC (shared)
@@ -267,7 +413,7 @@ proxenos/
 │   ├── proxenos-agent-entrypoint/  # binary: in-sandbox PID-1
 │   ├── proxenos-doctor/            # environment diagnostics
 │   └── proxenos-test-client/       # CLI client: daemon test + operator surface
-└── app/                            # control-plane app (macOS in v1.0)
+└── app/                            # control-plane app (macOS + Linux)
     ├── src-tauri/                  # workspace member: proxenos-app (Tauri core)
     └── src/                        # Svelte 5 + TS frontend (Bun + Vite)
 ```
@@ -282,6 +428,8 @@ dependencies.
   compile-time query macros); `time` (never `chrono`).
 - **Sandboxing:** `libcontainer` from youki (pinned `=0.6.0`) on Linux; Apple
   Virtualization Framework via the vendored `arcbox-vz` crate on macOS.
+- **Mesh transport (in progress):** iroh — QUIC/TLS 1.3, dial-by-`EndpointId` — behind
+  an OFF-by-default `mesh` cargo feature; the default build takes no iroh dependency.
 - **`unsafe` is disallowed** except in four crates that genuinely need it —
   `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and `proxenos-hcs`
   (the Windows-only HCS / HvSocket FFI binding, `cfg(target_os="windows")`) — and every
@@ -302,8 +450,10 @@ release (see [`docs/future/0017-wasm-component-host.md`](docs/future/0017-wasm-c
 - Per-subsystem deep-dives under [`docs/architecture/`](docs/architecture/) —
   identity, capabilities, credentials, sandboxing, network policy, pool registry,
   backends, harness recipes, routing, endpoint, app.
-- [`docs/decisions/`](docs/decisions/) — Architectural Decision Records (ADR-0001…0010).
-- [`docs/prds/v1.0/README.md`](docs/prds/v1.0/README.md) — the v1.0 product phase plan.
+- [`docs/decisions/`](docs/decisions/) — Architectural Decision Records (ADR-0001…0016).
+- [`docs/prds/v1.0/README.md`](docs/prds/v1.0/README.md) — the v1.0 product phase plan;
+  [`docs/prds/byzantion/README.md`](docs/prds/byzantion/README.md) — the Byzantion
+  (mesh) phase plan.
 - [`docs/naming.md`](docs/naming.md) — the Proxenos naming story and spelling rules.
 - [`docs/history/founding-readme.md`](docs/history/founding-readme.md) — the original
   founding sketch, preserved for provenance.
