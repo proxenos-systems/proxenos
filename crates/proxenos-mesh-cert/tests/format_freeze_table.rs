@@ -405,6 +405,53 @@ fn golden_vectors_pin_the_frozen_encoding() {
     assert!(set.contains(&[0xA1u8; 32]) && set.contains(&[0xB2u8; 32]));
 }
 
+/// Vector layer 2 (byzantion/1.5): the SWIFT-PRODUCED fixture — payload
+/// bytes built on-simulator through the mesh-cert-ffi shim and signed with
+/// a CryptoKit software P-256 key (the `se` builder driven by a software
+/// key: the RawRoot pattern; custody is a self-attested claim and the
+/// fixture is a conformance artifact, never a trust artifact). Platform
+/// drift detection with no Swift in CI: the payload is byte-compared
+/// against a Rust rebuild over the same inputs (mirrored from
+/// `SwiftFixture` in ios/ProxenosRoot/ProxenosRootTests), and the
+/// signature is checked by VERIFY — CryptoKit software signing is
+/// randomized, so signatures are never byte-comparable.
+#[test]
+fn swift_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-root-pub.sec1")[..];
+    let swift_payload = &include_bytes!("vectors/swift-cert-payload.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-cert-sig.bin")[..];
+
+    // The Swift fixture inputs, mirrored byte-for-byte.
+    let rebuilt = external_cert_payload_bytes(
+        CertPayload {
+            endpoint_id: [0xE7u8; 32].to_vec(),
+            device_uuid: "swift-fixture-device".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: vec![],
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_payload);
+
+    // The Swift-signed cert verifies with the production verifier under
+    // Production policy — the consuming-side check that matters.
+    let cert = assemble_cert(swift_payload.to_vec(), swift_sig.to_vec());
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    assert_eq!(payload.device_uuid, "swift-fixture-device");
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
