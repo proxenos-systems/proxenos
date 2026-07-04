@@ -859,6 +859,231 @@ zero-knowledge framing (the go-with-mitigations posture: coordinator-mediated
 private discovery by default — verify the defaults actually configured). H3b:
 real-NAT relay-fallback numbers. Honest close text: what's proven on which
 hardware, per the repo convention.
+**Spec resolved 2026-07-03 (operator sign-off on the recorded decisions); the
+sub-sections below are the executable spec.** ONE production code change (the
+`path_report` emission in `crates/proxenos-mesh` + its hermetic test);
+everything else is harness (`m14`, spike workspace — never main-gate),
+provisioning, and recorded evidence. **No new dependency anywhere.** The fleet
+runs REAL mesh-built `proxd` configured by the `[mesh]` table alone — the
+graduated crates are what is measured; no spike-side transport paths.
+
+*Resolved decisions (recorded here; ADR 0015 + invariants.md + CLAUDE.md are
+annotated at close — staged texts below):*
+
+- **Fleet composition — five Unix seats; no Windows member.** `mac` (Apple
+  Silicon macOS, on cellular = the CGNAT seat), `odin` / `aurora` / `bazzite`
+  (x86_64 Linux, home LAN), `hetz` (a disposable Hetzner cx23, public
+  dual-stack IP — the M1.1 peer-box recipe, minus the firewall until the H3b
+  window). Windows was considered and EXCLUDED: Mjolnir would add platform
+  coverage but no NAT class (same home LAN), the mesh feature has never been
+  compiled on Windows, and transport-key custody is UNENFORCED there (the
+  `keyfile.rs` `cfg(not(unix))` skip — `future/0036`), which would put an
+  asterisk on the measured fleet's trust posture. **Named deferral (close text
+  carries it):** no Windows mesh member is proven; the recorded trigger is
+  `future/0036` platform key custody landing, which gates the first Windows
+  fleet seat (the platform-milestone convention).
+- **The pair-class map, stated honestly.** The three LAN boxes share ONE NAT,
+  so the 10 pairs cover four classes: same-NAT (LAN↔LAN ×3), NAT↔public
+  (LAN↔cloud ×3), CGNAT↔public (×1), CGNAT↔NAT (×3 — the ONLY true NAT↔NAT
+  hole-punch class in the pool). A second independent home NAT is a NAMED
+  LIMITATION of this fleet — recorded, not simulated (a synthetic
+  netns/masquerade NAT would be lab infrastructure measuring itself).
+- **Fresh provision + relay redeploy (operational prerequisite, never a test
+  dependency).** `~/m12-artifacts` holds four members and the root key was
+  never persisted, so the five-seat fleet means a FRESH `mesh-root provision`
+  (five node-named members, ONE snapshot at epoch 1 — no revocation scenario
+  in M1.4) into `~/m14-artifacts`, and the fsn1 relay redeployed atomically
+  with the new `root-pub.sec1` + snapshot (the M1.2 rollout recipe). Policy
+  per run: **`AllowDevSoftware`** (software roots; stated in the JSONL and
+  read from the five `mesh_started` lines; M1.5 is the first Production
+  evidence). Relay names travel as config, as ever.
+- **Per-pair direct-ratio targets — tiered by the physics; gate only where
+  the physics is solid.** A pair's direct ratio = the fraction of its
+  `path_report` samples with `path_kind=direct` inside the phase window,
+  excluding a **60 s settle margin** after the pair first reaches Up (the
+  relay-first dial + hole-punch upgrade window); a gating ratio criterion also
+  requires **≥ 30 samples** (an unevaluable criterion fails — deferred never
+  masks pass). Targets:
+
+  | class | pairs | expectation | criterion |
+  |---|---|---|---|
+  | LAN↔LAN (same NAT) | 3 | ~always-direct | **GATING ≥ 0.95** each |
+  | LAN↔cloud | 3 | ~always-direct | **GATING ≥ 0.95** each |
+  | CGNAT↔cloud | 1 | direct | recorded vs target ≥ 0.90, non-gating |
+  | CGNAT↔LAN | 3 | the hard pair | recorded finding, NO target |
+  | H3b block window | 3 | relay-forced | **GATING = 1.0** post-settle |
+
+  Cellular pairs GATE on connectivity/convergence only — the risk bullet's
+  letter: CGNAT relay-heavy ratios are findings to record, never failures to
+  hide. Also recorded per pair, non-gating: time-to-direct, hole-punch
+  success (the CGNAT↔LAN class), RTT median/p95 split by path kind, and
+  migration counts (harness-derived — below).
+- **`path_report` — the one production code change.** The supervisor emits
+  one `path_report{peer, direction, path_kind, rtt_ms, relay_url}` per
+  supervised connection per keepalive interval, values verbatim from
+  `MeshConn::path()` (`rtt_ms` here is the transport's smoothed RTT; the
+  keepalive RTT stays on `presence_changed`). Emission is **unconditional** —
+  tick-driven, never pong-gated: the samples must keep flowing exactly when
+  pongs fail (the H3b cut) and when nothing transitions (steady state, where
+  all the ratio data lives; `presence_changed` fires on transitions only, so
+  a hole-punch relay→direct upgrade after Up is invisible to it — why a new
+  event and not a field). Level: **`debug`** on target `mesh` — the contract
+  splits by role: lifecycle events (rare transitions) are `info`, periodic
+  telemetry is `debug`; harnesses already run `info,mesh=debug`. This appends
+  ONE name to the observability contract's event registry (append-only, like
+  the ALPN registry; recorded in the `proxenos-mesh` crate docs + the staged
+  invariants clause). **`PathMetrics.path_changes` stays a stateless 0** —
+  counting migrations in-process needs per-connection transport-layer state
+  for a consumer that does not exist; the harness derives migration counts by
+  diffing consecutive samples. Recorded trigger: the first in-process
+  consumer (phase-4 routing off path stability).
+- **The m14 harness — staged per-box runs + an offline aggregator.** A new
+  `m14` runner in the spike workspace (m13's `Daemon`/ANSI-strip/`Results`
+  machinery reused). Linux seats run proxd under `systemd-run` with output
+  appended to a per-box log file (`--backend memory`,
+  `--log-level info,mesh=debug`), staged and started over ssh; the boxes need
+  NOTHING during the measured windows. The Mac runs the phase driver: it
+  spawns the local proxd (only in the CGNAT window — below), stamps
+  phase-transition timestamps into a phases file, and issues the H3b firewall
+  flip (one ssh to hetz — public IP, reachable regardless of the tunnel).
+  Afterwards the per-box logs are collected (rsync) and `m14 aggregate`
+  windows them by the phase timestamps (**±30 s guard bands** absorb clock
+  skew; the boxes are NTP-synced; verify the tracing timestamp format before
+  writing the parser) and computes every criterion into
+  `spikes/iroh-mesh/results/M1.4.jsonl` (runtime-computed pass).
+- **The WireGuard corruption hazard (normative for the run design).** The
+  Mac participates from cellular with a WireGuard tunnel into the home LAN
+  available for orchestration. **The Mac's proxd NEVER runs while the tunnel
+  is up during a measured window**: the tunnel gives the Mac a LAN-subnet
+  address, iroh's path negotiation would find it, and a tunnel-borne "direct"
+  path measures WireGuard, not iroh NAT traversal — data that is corrupt
+  precisely because it looks good. The Mac daemon therefore runs ONLY in the
+  WG-down CGNAT window.
+- **Pair matrix — each pair has exactly ONE dialer; the CGNAT side always
+  dials.** `mac → {odin, aurora, bazzite, hetz}`; `odin → {aurora, bazzite,
+  hetz}`; `aurora → {bazzite, hetz}`; `bazzite → {hetz}`. LAN boxes never
+  dial mac (no redial black-hole when the Mac's window ends — inbound-only
+  peers are never redialed, by M1.3 design). **`direct_hints` deliberately
+  unset everywhere** — hints would presuppose the answer the run exists to
+  measure; every pair discovers its path via relay-assisted negotiation, the
+  product posture. Knobs: **production defaults** (keepalive 10 s × 2/4,
+  poll 5 s) — H4's numbers describe the shipped posture, and no kill
+  scenarios run, so the recorded idle-timeout-vs-keepalive caveat is moot
+  here. Sampling at the keepalive cadence gives ≥ 90 samples/pair over a
+  15-minute window.
+- **Phases, in order** (shakedown over the tunnel first; the CGNAT window
+  last): (0) stage — provision, relay redeploy, binaries, configs, a
+  LAN-shakedown smoke of the orchestration; (1) **steady state** ≥ 15 min —
+  the four non-mac daemons, 6 pairs measured; (2) **H3b** — block ≥ 10 min +
+  recovery ≥ 5 min (below); (3) **CGNAT window** ≥ 15 min — WG down, mac
+  daemon up, its 4 pairs measured; (4) collect + aggregate. Binary
+  distribution: build once on Odin for x86_64-Linux and distribute to the
+  LAN boxes + hetz (older-glibc→newer; the boxes need runtime
+  `libseccomp.so.2`); the Mac builds its own; provenance recorded in the
+  JSONL notes.
+- **H4 zero-knowledge evidence — three layers, and the relay operator's view
+  stated.** (1) The code posture is structural and cited:
+  `IrohTransport::bind` hard-codes `presets::Minimal` (no DHT, no DNS
+  publishing, no n0 discovery) and relay mode is config-derived only —
+  RE-VERIFIED against the tree at implementation start, recorded in the
+  JSONL notes. (2) **Dual pcap**: odin during the steady-state window (over
+  ssh) + the Mac during the CGNAT window; both name-scanned for n0 tokens
+  (`relay.iroh.network`, `*.iroh.link`, n0 DNS), both non-vacuous (the M1.1
+  discipline). (3) **`relay_attribution_fsn1_only` (gating)**: every relayed
+  `path_report` across all five nodes names the fsn1 relay — a fleet-wide
+  no-n0 check the pcaps alone cannot give. The relay operator's view is
+  stated, not implied: fsn1's `events.jsonl` window for the run is archived
+  as evidence — it enumerates which `EndpointId`s connected when (connection
+  metadata, content-blind: ADR 0012 §2's conceded envelope). That archive
+  plus the per-pair latency numbers IS the H4-measured deliverable.
+- **H3b — the mid-run firewall flip on the fleet's cloud seat.** During the
+  H3b window, hetz gets the committed dual-stack `block-udp` (v4 AND v6 —
+  the M1.1 IPv6-escape lesson; the forcing claim depends on it), making
+  direct QUIC physically impossible: (a) **live fallback** — the three
+  established LAN↔hetz connections must migrate direct→relay
+  (time-to-fallback = block-applied → first relay sample, recorded;
+  transient Degraded allowed, Gone is a failure); (b) **one fresh
+  relay-forced dial** — one LAN daemon is restarted mid-block so its hetz
+  pair re-establishes relay-only; (c) **recovery** — post-unblock, the pairs
+  return to direct (relay→direct transition observed; time recorded). The
+  Mac is not involved (its window comes later; mac↔hetz fallback is not
+  claimed).
+
+*Test matrix (hermetic: the CI mesh lane, unchanged lanes):*
+
+- `proxenos-mesh` endpoint-pair test (`bind_local`, the existing pattern):
+  `path_report` lines appear at the keepalive cadence with all five fields,
+  `path_kind=direct` on loopback, and emission continues across intervals
+  with NO pong flowing (the unconditional-emission property, driven at the
+  step-method level like the sweep-race test).
+- The existing matrix is untouched; no new test binaries (the report
+  assertions ride the existing endpoint-pair binaries — the macOS
+  test-binary budget).
+
+*The recorded live run (`results/M1.4.jsonl`, runtime-computed pass, deferred
+never masks pass; policy stated per run = `AllowDevSoftware`, software
+roots). Falsifiable criteria — gating:* `policy_named` (all five
+`mesh_started` lines), `steady_state_converged` (the 6 non-mac pairs Up
+within 120 s of the last non-mac start), `lan_lan_direct` ×3 and
+`lan_cloud_direct` ×3 (≥ 0.95 each, ≥ 30 samples, post-settle),
+`steady_state_stable` (no non-Up transition among the 6 pairs inside the
+window), `h3b_connectivity_held` (no Gone on the three LAN↔hetz pairs during
+the block; transient Degraded allowed), `h3b_relay_ratio` (= 1.0 post-settle
+during the block, each pair), `h3b_fallback_observed` (a direct→relay sample
+transition per pair; time recorded), `h3b_fresh_dial_relay` (the restarted
+daemon's hetz pair re-establishes relay-only mid-block),
+`h3b_recovery_direct` (relay→direct after unblock; time recorded),
+`cellular_converged` (mac's 4 pairs Up within 180 s of mac's `mesh_started`,
+WG down), `relay_attribution_fsn1_only`, `no_n0_pcap` (both captures,
+non-vacuous). *Recorded, non-gating:* `cellular_cloud_direct_ratio` (vs the
+≥ 0.90 target), `cellular_lan_direct_ratio` ×3 (+ hole-punch
+success/time-to-direct — the findings the risk bullet anticipates), per-pair
+RTT median/p95 by path kind, migration counts, the fsn1 `events.jsonl`
+archive reference, binary provenance, and the carrier/CGNAT note.
+
+*Staged annotations (apply at M1.4 close, verbatim; nothing below lands
+before the run is recorded):*
+
+- **ADR 0015** (the deferred-set bullet): append
+  > ✅ **H2 / H4-measured / H3b discharged at byzantion/1.4 (close date):**
+  > the five-seat Unix fleet run is recorded (`results/M1.4.jsonl`) —
+  > convergence, per-pair-class direct ratios (LAN/cloud gated ≥ 0.95;
+  > CGNAT recorded as findings), live relay fallback + recovery under a
+  > forced dual-stack UDP cut, dual-pcap zero-n0 + fsn1-only relay
+  > attribution, and the relay operator's metadata view archived (0012 §2's
+  > conceded envelope, measured). H6 (iOS Secure-Enclave root) remains —
+  > M1.5. Close text in the byzantion/phase-1 PRD M1.4 section.
+- **invariants.md** — the mesh-supervisor bullet gains one sentence:
+  > The observability contract's event registry is APPEND-ONLY;
+  > byzantion/1.4 appended the periodic advisory `path_report` (one per
+  > supervised connection per keepalive interval, target `mesh` at DEBUG —
+  > lifecycle events stay INFO), advisory telemetry only, never a state or
+  > routing input; `PathMetrics.path_changes` stays a stateless 0 until an
+  > in-process consumer arrives (byzantion/phase-4).
+- **CLAUDE.md**: the mesh bullet's supervisor line gains "; the
+  observability contract gained the periodic advisory `path_report` at
+  byzantion/1.4 (debug-level telemetry; the event registry is append-only)"
+  — and the Status snapshot's byzantion entry marks M1.4 done (next: 1.5).
+
+*M1.4 non-goals:* no topology/discovery change (the static `[mesh]` peer
+list stands — phase-2); no routing off path data or presence (phase-4 —
+`path_report` is advisory telemetry); no stateful `path_changes` (trigger
+recorded above); no Windows seat (`future/0036` custody gates the first
+one); no Production-policy live claim (M1.5); no multi-relay/redundancy; no
+coordinator; no new audit kinds (stays 43), no new IPC tags, no
+proto/migration change, no new dependency; `mesh` stays OFF-by-default and
+the default `--workspace` gate grows no iroh dependency; NO version bump
+(the phase closes at `0.13.0` — the next `0.x` minor, `docs/versioning.md`).
+
+*Exit (the executor verifies):* `path_report` landed with the hermetic
+cadence/unconditional-emission coverage and the mesh lane green; the fresh
+five-member provision + fsn1 redeploy done and recorded (epoch 1); `m14`
+(runner + aggregator) in the spike workspace, building and unit-testing in
+its own workspace; the staged run executed in phase order with the WG
+discipline held; `results/M1.4.jsonl` PASS on every gating criterion with
+the findings recorded; the pcaps + relay-events archive referenced from the
+JSONL; the staged annotations applied; phase acceptance criterion 4
+dischargeable.
 
 **M1.5 — iOS Secure-Enclave root (hardware-gated, discrete).** H6: the `mesh-root`
 iOS variant signs the **byte-identical** DeviceCert with a real Secure-Enclave
