@@ -77,7 +77,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   Amendment 03's `Requestor` enum (`Session`/`Kernel`, `#[non_exhaustive]` for
   v2's `FleetPeer` and later `Task`/`Sandbox`) is the *design* for the type that
   formalizes this at the mesh ingress (`future/0022`); it is **not yet a type in
-  the code** — the invariant is the threading path, not the enum's presence. The
+  the code** — the invariant is the threading path, not the enum's presence
+  (introduction triggers + the delegation/on-behalf-of attribution story:
+  `future/0040`). The
   IPC, broker, and routing surfaces must all accept and propagate the requestor
   as a non-optional parameter. **The inference/endpoint request path is
   attribution-bearing (v1.0/8r):** its structural attribution
