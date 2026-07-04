@@ -174,8 +174,11 @@ under `docs/architecture/`, close detail in commit bodies):
 the iroh graduation (ADR 0015, PR #47). **1.1 (Custom-relay ENTRY gate) DISCHARGED
 2026-07-03; 1.2 (cert-format freeze) DONE 2026-07-03 — the format is FROZEN; 1.3
 (daemon supervisor — `crates/proxenos-mesh`, teardown/presence) DONE 2026-07-03,
-live run recorded** — close texts in the PRD milestone sections. Next: 1.4/1.5
-hardware. No bump until close (→ `0.13.0`, the next minor — `docs/versioning.md`).
+live run recorded; 1.4 (fleet validation — `path_report` + the `m14` harness) DONE
+2026-07-04, the four-seat fleet run recorded PASS (`results/M1.4.jsonl`; the
+ratified fleet deviation + honest close text in the PRD)** — close texts in the
+PRD milestone sections. Next: 1.5 (iOS SE root) hardware. No bump until close
+(→ `0.13.0`, the next minor — `docs/versioning.md`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -700,7 +703,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
   directions on epoch advance (sweep every tick) and owns observation-based advisory
   presence; M1.3 connections carry keepalive only; `[mesh]` config is file-only,
   `verifier_policy` absent = Production; ALPNs are `proxenos/<service>/<version>`,
-  registry append-only — full text in invariants.md.
+  registry append-only; the observability contract gained the periodic advisory
+  `path_report` at byzantion/1.4 (debug-level telemetry; the event registry is
+  append-only) — full text in invariants.md.
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.

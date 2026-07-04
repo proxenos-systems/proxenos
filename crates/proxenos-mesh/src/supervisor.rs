@@ -169,6 +169,10 @@ pub(crate) enum Event {
     DialFailed { peer: MeshId, attempted: bool },
     /// A pong matched an outstanding ping.
     Pong { key: ConnKey, rtt: Duration },
+    /// A keepalive interval elapsed — emit the periodic `path_report`
+    /// telemetry for this connection (byzantion/1.4). Fired on EVERY tick,
+    /// unconditionally: never gated on pong state or presence transitions.
+    PathReportTick { key: ConnKey },
     /// A keepalive interval elapsed with the previous ping unanswered.
     MissedPing { key: ConnKey },
     /// The peer violated the keepalive protocol (unknown frame kind, or a
@@ -214,6 +218,15 @@ pub(crate) enum TapEvent {
         from: String,
         to: String,
         reason: String,
+    },
+    /// Mirrors the `path_report` log line's formatted values exactly (the
+    /// Display strings are the parsing contract; absent = `"-"`).
+    PathReport {
+        peer: MeshId,
+        direction: &'static str,
+        path_kind: &'static str,
+        rtt_ms: String,
+        relay_url: String,
     },
 }
 
@@ -505,6 +518,7 @@ impl SupervisorCore {
                     self.emit_presence(key.peer, "pong");
                 }
             }
+            Event::PathReportTick { key } => self.emit_path_report(key),
             Event::MissedPing { key } => {
                 let Some((step, misses)) = self.with_entry(key, |e| {
                     (e.machine.on_input(Input::MissedPing), e.machine.misses())
@@ -628,6 +642,45 @@ impl SupervisorCore {
         Some(entry)
     }
 
+    /// The periodic `path_report` telemetry (byzantion/1.4): one per
+    /// supervised connection per keepalive interval, values verbatim from
+    /// [`MeshConn::path`] read at emission time (`rtt_ms` is the transport's
+    /// smoothed RTT; the keepalive RTT stays on `presence_changed`). DEBUG on
+    /// target `mesh` — periodic telemetry, per the contract's level split.
+    /// Advisory only, never a state or routing input. A key no longer
+    /// registered is a late tick for a torn-down connection — dropped.
+    fn emit_path_report(&mut self, key: ConnKey) {
+        let Some((direction, m)) = self.with_entry(key, |e| (e.direction, e.conn.path())) else {
+            return;
+        };
+        let path_kind = path_kind_str(m.path_kind);
+        let rtt_ms = m
+            .rtt_ms
+            .map(|v| format!("{v:.1}"))
+            .unwrap_or_else(|| "-".to_string());
+        let relay_url = m.relay_url.unwrap_or_else(|| "-".to_string());
+        tracing::debug!(
+            target: "mesh",
+            peer = %hex(&key.peer),
+            direction = %direction,
+            path_kind = %path_kind,
+            rtt_ms = %rtt_ms,
+            relay_url = %relay_url,
+            "path_report"
+        );
+        #[cfg(test)]
+        self.tap(TapEvent::PathReport {
+            peer: key.peer,
+            direction: match direction {
+                Direction::WeDialed => "we_dialed",
+                Direction::TheyDialed => "they_dialed",
+            },
+            path_kind,
+            rtt_ms,
+            relay_url,
+        });
+    }
+
     /// Recompute the peer's derived presence and log `presence_changed` if it
     /// moved. `reason` is the observation that triggered the recompute.
     fn emit_presence(&mut self, peer: MeshId, reason: &str) {
@@ -680,6 +733,19 @@ fn backoff_delay(attempt: u32) -> Duration {
     let base_secs = (1u64 << (attempt - 1).min(6)).min(60);
     let jitter_ms = rand_core::RngCore::next_u64(&mut rand_core::OsRng) % (base_secs * 250 + 1);
     Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
+}
+
+/// The `path_report` log value for a [`PathKind`] — lowercase, the parsing
+/// contract for the live-run harnesses (exhaustive: a new kind extends this
+/// or fails to compile, never logs a guess).
+fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
+    use proxenos_ipc::PathKind;
+    match kind {
+        PathKind::Direct => "direct",
+        PathKind::Relay => "relay",
+        PathKind::Mixed => "mixed",
+        PathKind::Unknown => "unknown",
+    }
 }
 
 fn hex(bytes: &[u8; 32]) -> String {
@@ -1197,6 +1263,11 @@ mod tests {
                 TapEvent::Closed { peer, .. } | TapEvent::Presence { peer, .. } => {
                     assert_ne!(*peer, id_b, "unaffected peer must stay up: {ev:?}");
                 }
+                TapEvent::PathReport { peer, .. } => {
+                    // A report for d after the sweep would mean a supervised
+                    // connection survived the revocation.
+                    assert_ne!(*peer, id_d, "no telemetry for a torn-down peer: {ev:?}");
+                }
             }
         }
         assert!(
@@ -1509,11 +1580,13 @@ mod tests {
 
     /// A `MeshConn` stub for the deterministic core tests: records `close`
     /// calls; all IO pends or errs (the per-conn tasks exit or park — the
-    /// core under test never awaits them).
+    /// core under test never awaits them). `metrics` is what `path()`
+    /// reports (default: `PathMetrics::default()`).
     #[derive(Clone)]
     struct StubConn {
         peer: MeshId,
         closes: Arc<std::sync::Mutex<CloseRecord>>,
+        metrics: PathMetrics,
     }
 
     impl StubConn {
@@ -1521,6 +1594,13 @@ mod tests {
             Self {
                 peer,
                 closes: Arc::new(std::sync::Mutex::new(Vec::new())),
+                metrics: PathMetrics::default(),
+            }
+        }
+        fn with_metrics(peer: MeshId, metrics: PathMetrics) -> Self {
+            Self {
+                metrics,
+                ..Self::new(peer)
             }
         }
         fn closes(&self) -> Vec<(u32, Vec<u8>)> {
@@ -1537,7 +1617,7 @@ mod tests {
             PRESENCE_ALPN.to_vec()
         }
         fn path(&self) -> PathMetrics {
-            PathMetrics::default()
+            self.metrics.clone()
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             Err(MeshError::Stream("stub".into()))
@@ -1637,5 +1717,175 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .epoch();
         assert_eq!(epoch, 2, "install-iff-greater held");
+    }
+
+    /// byzantion/1.4 endpoint-pair half: `path_report`s arrive at the
+    /// keepalive cadence with all five fields, `path_kind=direct` on loopback
+    /// (`bind_local`, RelayMode::Disabled), no relay_url, and a real smoothed
+    /// RTT — on BOTH sides, with each side's registered direction.
+    #[tokio::test]
+    async fn path_report_at_keepalive_cadence_with_direct_loopback_fields() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let key_a = dir_a.path().join("mesh/transport.key");
+        let key_b = dir_b.path().join("mesh/transport.key");
+        let id_a = load_or_create_transport_key(&key_a).unwrap().endpoint_id();
+        let id_b = load_or_create_transport_key(&key_b).unwrap().endpoint_id();
+        let root = MeshRoot::generate();
+        let members = [(id_a, "dev-a"), (id_b, "dev-b")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let paths_a = write_paths(dir_a.path(), &root, &snap1);
+        let paths_b = write_paths(dir_b.path(), &root, &snap1);
+        let knobs = KeepaliveConfig {
+            interval: Duration::from_millis(50),
+            degraded_misses: 2,
+            gone_misses: 4,
+        };
+
+        let (mut tap_b, sup_b) = start_tapped(config(&paths_b, knobs, vec![])).await;
+        let b_hints = sup_b.bound_sockets();
+        let token_b = CancellationToken::new();
+        let run_b = tokio::spawn(sup_b.run(token_b.clone()));
+        let (mut tap_a, sup_a) = start_tapped(config(
+            &paths_a,
+            knobs,
+            vec![StaticPeer {
+                id: id_b,
+                relay_url: None,
+                hints: b_hints,
+            }],
+        ))
+        .await;
+        let token_a = CancellationToken::new();
+        let run_a = tokio::spawn(sup_a.run(token_a.clone()));
+
+        // Four reports per side = four keepalive ticks each — the cadence
+        // property is that they KEEP arriving, one per tick, while the pair
+        // just sits there Up (no transition ever fires between them).
+        for (tap, peer, direction, name) in [
+            (&mut tap_a, id_b, "we_dialed", "a"),
+            (&mut tap_b, id_a, "they_dialed", "b"),
+        ] {
+            for i in 0..4 {
+                let ev = await_tap(
+                    tap,
+                    "path_report",
+                    |e| matches!(e, TapEvent::PathReport { peer: p, .. } if *p == peer),
+                )
+                .await;
+                let TapEvent::PathReport {
+                    direction: d,
+                    path_kind,
+                    rtt_ms,
+                    relay_url,
+                    ..
+                } = ev
+                else {
+                    unreachable!()
+                };
+                assert_eq!(d, direction, "{name} report #{i} direction");
+                assert_eq!(
+                    path_kind, "direct",
+                    "{name} report #{i}: loopback is direct"
+                );
+                assert_eq!(relay_url, "-", "{name} report #{i}: no relay on loopback");
+                assert!(
+                    rtt_ms.parse::<f64>().is_ok_and(|v| v >= 0.0),
+                    "{name} report #{i}: selected-path RTT populated, got {rtt_ms:?}"
+                );
+            }
+        }
+
+        token_a.cancel();
+        run_a.await.unwrap();
+        token_b.cancel();
+        run_b.await.unwrap();
+    }
+
+    /// byzantion/1.4 step-method half (the sweep-race idiom): emission is
+    /// UNCONDITIONAL — with NO pong ever flowing, and even once the machine
+    /// has degraded, every `PathReportTick` still emits, with the values
+    /// verbatim from `path()`; a tick for a torn-down key emits nothing.
+    #[tokio::test]
+    async fn path_report_unconditional_without_pongs_and_verbatim_from_path() {
+        let sk_a = random_secret();
+        let (id_a, id_p) = (
+            *sk_a.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_a,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        let (tap_tx, mut tap) = mpsc::unbounded_channel();
+        let mut core = SupervisorCore {
+            transport,
+            authorized,
+            root_pub: root.root_public_sec1(),
+            policy: VerifierPolicy::AllowDevSoftware,
+            keepalive: inert_keepalive(),
+            static_peers: vec![],
+            registry: HashMap::new(),
+            last_presence: HashMap::new(),
+            redial: HashMap::new(),
+            last_snapshot_bytes: Some(snap1),
+            next_conn_id: 1,
+            tx,
+            tasks: JoinSet::new(),
+            tap: Some(tap_tx),
+        };
+
+        let stub = StubConn::with_metrics(
+            id_p,
+            PathMetrics {
+                path_kind: proxenos_ipc::PathKind::Relay,
+                rtt_ms: Some(12.34),
+                relay_url: Some("https://fsn1.relay.example".to_string()),
+                path_changes: 0,
+            },
+        );
+        core.register(Box::new(stub), Direction::WeDialed);
+        let key = ConnKey { peer: id_p, id: 1 };
+        while tap.try_recv().is_ok() {} // drain register's own tap events
+
+        let expected = TapEvent::PathReport {
+            peer: id_p,
+            direction: "we_dialed",
+            path_kind: "relay",
+            rtt_ms: "12.3".to_string(),
+            relay_url: "https://fsn1.relay.example".to_string(),
+        };
+        // Healthy, degraded after misses, still degrading — the tick emits
+        // identically at every point; no pong is ever fed.
+        for phase in ["fresh", "after_miss_1", "after_miss_2_degraded"] {
+            core.on_event(Event::PathReportTick { key });
+            assert_eq!(
+                tap.try_recv().ok().as_ref(),
+                Some(&expected),
+                "path_report emitted unconditionally ({phase})"
+            );
+            core.on_event(Event::MissedPing { key });
+            while tap.try_recv().is_ok() {} // presence transitions are not under test
+        }
+
+        // A late tick for a key that no longer exists (torn down / never
+        // registered) is dropped silently.
+        core.on_event(Event::PathReportTick {
+            key: ConnKey {
+                peer: id_p,
+                id: 999,
+            },
+        });
+        assert!(tap.try_recv().is_err(), "no report for an unknown key");
     }
 }

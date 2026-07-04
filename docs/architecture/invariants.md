@@ -1713,6 +1713,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/a2a/1` +
   `proxenos/inference/1` (reserved — wire-visible forever; reservation ≠
   binding; the A2A tunneling semantics stay a two-way door).
+  The observability contract's event registry is APPEND-ONLY;
+  byzantion/1.4 appended the periodic advisory `path_report` (one per
+  supervised connection per keepalive interval, target `mesh` at DEBUG —
+  lifecycle events stay INFO), advisory telemetry only, never a state or
+  routing input; `PathMetrics.path_changes` stays a stateless 0 until an
+  in-process consumer arrives (byzantion/phase-4).
 - **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.

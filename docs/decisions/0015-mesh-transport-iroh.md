@@ -184,6 +184,13 @@ criteria):
   > proactive revocation-disconnect, zero-n0 pcap, and the H3c cost model all recorded) —
   > `spikes/iroh-mesh/results/M1.1.jsonl`, PASS 18/18; close text in the byzantion/phase-1
   > PRD M1.1 section. H3a and H3c leave the deferred set above; H2/H4-measured/H6 remain.
+  > ✅ **H2 / H4-measured / H3b discharged at byzantion/1.4 (2026-07-04):** the four-seat
+  > Unix fleet run is recorded (`results/M1.4.jsonl`) — convergence, per-pair-class direct
+  > ratios (LAN/cloud gated ≥ 0.95; CGNAT recorded as findings), live relay fallback +
+  > recovery under a forced dual-stack UDP cut, dual-pcap zero-n0 + fsn1-only relay
+  > attribution, and the relay operator's metadata view archived (0012 §2's conceded
+  > envelope, measured). H6 (iOS Secure-Enclave root) remains — M1.5. Close text in the
+  > byzantion/phase-1 PRD M1.4 section.
 - **If a no-go had emerged** (e.g. `after_handshake` could not reject before app data), this
   ADR would be withdrawn, 0011/0012 would stand, and the `MeshTransport` seam would host a
   WireGuard/Noise implementation instead. H1 removed that branch.
