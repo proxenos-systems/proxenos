@@ -13,24 +13,14 @@ members = ["crates/*", "app/src-tauri"]
 exclude = ["third_party/arcbox-vz"]
 
 [workspace.package]
-# Per CLAUDE.md "Versioning conventions": we follow SemVer. Pre-1.0 (0.x)
-# while the public API is unstable -- minor for feature sets, patch for
-# fixes/housekeeping; 1.0.0 is the first stable release of the v1.0
-# product. Roadmap generations align with SemVer releases by design
-# (v1.0 -> 1.0.0, v1.1 -> 1.1.0, v2.0 -> 2.0.0). Within 0.x the minor
-# tracks the v1.0 phase number (0.N.0 at v1.0/phase-N close). History:
-# 0.0.2 foundation phase 3, 0.0.3 the foundation/v1.0 boundary, 0.0.4 a
-# housekeeping pass; 0.1.0 is v1.0/phase-1 (pool registry) close; 0.2.0 is
-# v1.0/phase-2 (oMLX backend adapter) close; 0.3.0 is v1.0/phase-3 close —
-# stamped at v1.0/4.5 when tag-60 (get_network_policy_for_recipe) resolved,
-# the early-shipped network-policy reconcile the convention anticipated;
-# 0.4.0 is v1.0/phase-4 (harness recipes) close; 0.5.0 is v1.0/phase-5
-# (hosted adapters) close; 0.6.0 phase-6 (routing); 0.7.0 phase-7
-# (inference endpoint); 0.8.0 is v1.0/phase-8 (control-plane app +
-# distribution) close — v1.0 feature-complete (not yet the public ship;
-# see docs/release-engineering-followups.md); 0.9.0 is v1.0/phase-9
-# (LM Studio backend) close — the first post-feature-complete phase-track
-# extension (a second local engine), still pre-1.0.
+# Per docs/versioning.md (short rule in CLAUDE.md "Versioning conventions"):
+# SemVer, pre-1.0 (0.x) until the first public release (the 1.0.0 cut is
+# deferred to the first external API-stability promise). A phase close bumps
+# the minor once, whichever track; patches are fixes/docs/housekeeping between
+# closes. The minor is NOT a phase index -- the phase<->version map is
+# docs/versioning.md's table. A bump must update CLAUDE.md's
+# "workspace version **X**" citation in the same commit
+# (proxenos-audit::docs_cite_current_workspace_version).
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.

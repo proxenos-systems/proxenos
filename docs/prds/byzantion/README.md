@@ -19,8 +19,9 @@ graduated into `crates/`).
 
 Roadmap↔SemVer: Byzantion ships as `2.0.0`, after `1.0.0`/`1.1.0`/`1.2.0` in SemVer
 order — but the *work* proceeds pre-1.0 deliberately (mesh groundwork parallelizes the
-v1.x extension phases; the phase-11 precedent). Pre-1.0, phase closes keep revving the
-0.x progress ledger.
+v1.x extension phases; the phase-11 precedent). Pre-1.0, a phase close bumps the next
+`0.x` minor — a monotonic marker, not a phase index
+([`docs/versioning.md`](../../versioning.md)).
 
 ## Phase plan
 

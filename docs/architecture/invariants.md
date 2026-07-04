@@ -1425,7 +1425,8 @@ following are normative.
 ## Build, image & versioning
 
 See also `docs/build/base-image.md`, `README.md` (Building from source),
-and the "Versioning conventions" section of `CLAUDE.md`.
+and `docs/versioning.md` (the full SemVer convention + the phase↔version table;
+CLAUDE.md "Versioning conventions" carries the short rule).
 
 - **`unsafe` is confined to a fixed, enumerated set of crates.** `unsafe` is
   disallowed except in **four** crates that genuinely need it —

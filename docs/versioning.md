@@ -1,0 +1,130 @@
+# Versioning
+
+> **Status:** Active convention. Recast 2026-07-03 — the `0.x` minor is **decoupled
+> from any phase index** (supersedes the 2026-07-02 cross-track-ledger reading and
+> the v1.0/phase-10 per-milestone patch experiment; both recorded under "One-time
+> artifacts" below).
+> **Related:** [`docs/naming.md`](naming.md) (generation codenames),
+> [`docs/prds/v1.0/pre-1.0-release-readiness.md`](prds/v1.0/pre-1.0-release-readiness.md)
+> (the defer-`1.0.0` decision record). CLAUDE.md carries the short rule; this file is
+> the full text + the history table.
+
+## The convention
+
+We follow [SemVer](https://semver.org/): the version reflects API stability and
+compatibility, not the roadmap generation. The workspace is **pre-1.0 (`0.x`)** — the
+public surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly
+what `0.y.z` signals — and every crate inherits the number via
+`version.workspace = true`.
+
+Within `0.x`:
+
+- **A phase close bumps the minor, once.** The bump lands in the phase's closing
+  commit (the merge to main), whichever track the phase belongs to. The minor is a
+  **monotonic progress marker, not a phase index**: `0.14.0` means "one phase closed
+  after `0.13.0`," nothing more. The phase↔version map is the table below — never
+  arithmetic on the digits.
+- **Patches (`0.N.x`) are fixes / docs / housekeeping** between phase closes. Never
+  bump per milestone — a workspace bump dirties every crate (a full rebuild), so
+  bumps stay rare and land at natural release points.
+- Nothing in code reads the digits beyond monotonic ordering: the app updater and the
+  Linux daemon-refresh guard need only "newer than"; `tools/selfhost` stamps builds by
+  git SHA. A bump therefore has exactly three obligations — stay monotonic, update the
+  CLAUDE.md citation in the same commit (see "CI lockstep"), and, at release time,
+  match a `v<version>` git tag.
+
+**`1.0.0` is the first stable public release** — NOT mere feature-completeness
+(reached at `0.8.0`). We deliberately stay `0.x` until the first external party we
+make an API-stability promise to; cutting earlier freezes the surface for no consumer
+(decision + trigger: `docs/prds/v1.0/pre-1.0-release-readiness.md`). **That cut also
+ends this entire `0.x` convention**: after `1.0.0`, strict SemVer — breaking → major,
+compatible feature → minor, fix → patch.
+
+## Roadmap generations ↔ SemVer
+
+Roadmap generations align with SemVer releases by design, so the two read together:
+**v1.0** (generation Α, "argos") ships as **`1.0.0`**; **v1.1** (Lemonade) / **v1.2**
+(vLLM) are backwards-compatible additions → **`1.1.0`** / **`1.2.0`**; **byzantion**
+(generation Β, mesh) is the next major generation → **`2.0.0`**. The generation
+codename names the roadmap generation ([`docs/naming.md`](naming.md)); the SemVer
+version is what ships. Dev-time `0.x` numbering is orthogonal to this mapping.
+
+## Why the minor is decoupled
+
+Through v1.0 the minor doubled as a phase ledger — `0.N.0` meant "v1.0/phase-N
+closed" — which was self-explanatory while v1.0 was the only product track. Byzantion's
+phases restart at 1, but the version cannot go backwards, so an owner call (2026-07-02)
+first continued the count cross-track (byzantion/phase-1 → `0.13.0`). That kept the
+ledger's mechanics but lost its point: reading `0.13.0` as "byzantion/phase-1" needs a
+lookup table either way, and the digits now suggested a meaning they no longer carried.
+Recast 2026-07-03: the ledger reading is **retired as of `0.12.0`** (v1.0/phase-12,
+the last version where minor = phase number held). From byzantion on, a phase close
+takes the next minor and the mapping lives in the table below. The change is
+deliberately the reversible direction — it emits the same numbers the ledger would
+have; only the documented meaning changed.
+
+## Phase ↔ version table
+
+Append-only; a phase-closing commit adds its row (patch batches extend or add a patch
+row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
+
+| Version | What it marks |
+|---|---|
+| `0.0.1` | foundation/phases 1–2 close (identity, capabilities) |
+| `0.0.2` | foundation/phase-3 close (credentials) |
+| `0.0.3` | v1-prelim housekeeping (the foundation → v1.0 boundary) |
+| `0.0.4` | doc census / housekeeping |
+| `0.1.0` | v1.0/phase-1 close (pool registry) |
+| `0.2.0` | v1.0/phase-2 close (oMLX adapter) |
+| `0.3.0` | v1.0/phase-3 close (network policy) — stamped at v1.0/4.5; see one-time artifacts |
+| `0.4.0` | v1.0/phase-4 close (harness recipes) |
+| `0.5.0` | v1.0/phase-5 close (hosted adapters) |
+| `0.6.0` | v1.0/phase-6 close (routing engine) |
+| `0.7.0` | v1.0/phase-7 close (unified inference endpoint) |
+| `0.8.0` | v1.0/phase-8 close (control-plane app + distribution) — v1.0 feature-complete |
+| `0.8.1`–`0.8.2` | patches: the 8r cleanup; CI/CD housekeeping |
+| `0.9.0` | v1.0/phase-9 close (LM Studio backend) |
+| `0.10.1`–`0.10.4` | v1.0/phase-10 (Linux app + AppImage) — per-milestone patches; the retired experiment |
+| `0.10.5`–`0.10.8` | patches: Linux-app polish; sandbox-capable selfhost; PR #41 remediation; pre-1.0 release readiness (the defer-`1.0.0` decision) |
+| `0.11.0` | v1.0/phase-11 close (Pi + OpenCode harnesses) |
+| `0.12.0` | v1.0/phase-12 close (Windows-native HCS sandbox) — last ledger-read version |
+| `0.12.1` | patch: post-phase-12 docs de-risk (`future/0031` Path B) |
+| `0.13.0` | byzantion/phase-1 close (mesh transport) — PLANNED; the first decoupled minor |
+
+## One-time artifacts
+
+- **v1.0/phase-3 shipped early.** The network-policy code landed during the `0.0.x`
+  line, ahead of phases 1–2, under the older patch-per-close scheme. The minor caught
+  up as phases closed in order: `0.3.0` is the retroactive marker where the
+  already-present code reconciled — stamped at v1.0/4.5, the milestone that closed
+  phase-3's last open item (tag-60). Between `0.1.0` and `0.3.0` the version
+  understated progress by that one phase — expected, and resolved at `0.3.0` as
+  anticipated.
+- **The v1.0/phase-10 per-milestone patch experiment (retired).** Phase-10 revved the
+  patch per milestone commit (`0.10.1`→`0.10.4`) and closed at its final-milestone
+  version rather than `0.N.0`. It was not repeated — phases 11 and 12 closed at
+  `0.11.0`/`0.12.0` with no per-milestone bumps — and is formally retired
+  (2026-07-03): the rebuild cost of a workspace bump buys nothing per-milestone that
+  `git log` doesn't already record. The `0.10.x` history stands.
+- **Foundation milestones predate the convention** — they bumped patch-only per phase
+  close (`0.0.1`–`0.0.4`); that history stands.
+- **The cross-track-ledger reading (2026-07-02, superseded 2026-07-03).** Recorded
+  above under "Why the minor is decoupled"; the byzantion phase-1 PRD's decision
+  entries carry the supersession note in place.
+
+## `capability_templates.introduced_in_version`
+
+Records the version era a capability template belongs to (the foundation phases-1+2
+set carries `"0.0.1"` retroactively; 0.0.2 templates `"0.0.2"`; `SandboxLifecycle`
+`"0.0.3"`; `PoolManage` `"0.1.0"`; `RecipeManage` `"0.4.0"`). A phase's templates take
+the **owning phase's close version**, hardcoded as per-template constants at authoring
+time (`proxenos-capabilities/src/seed.rs`) — a workspace bump never rewrites them.
+Forensic-only: nothing branches on the column at runtime.
+
+## CI lockstep (docs currency)
+
+`docs_cite_current_workspace_version` in `proxenos-audit` asserts that CLAUDE.md's
+status snapshot cites the literal phrase `workspace version **<CARGO_PKG_VERSION>**` —
+a version bump and the CLAUDE.md citation must land in the same commit, or
+`cargo test` fails. At release time, `release.yml` derives the `latest.json` download
+URLs from the Cargo.toml version and expects a matching `v<version>` git tag.

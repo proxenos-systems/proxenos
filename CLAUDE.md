@@ -175,7 +175,7 @@ the iroh graduation (ADR 0015, PR #47). **1.1 (Custom-relay ENTRY gate) DISCHARG
 2026-07-03; 1.2 (cert-format freeze) DONE 2026-07-03 — the format is FROZEN; 1.3
 (daemon supervisor — `crates/proxenos-mesh`, teardown/presence) DONE 2026-07-03,
 live run recorded** — close texts in the PRD milestone sections. Next: 1.4/1.5
-hardware. No bump until close (→ `0.13.0`).
+hardware. No bump until close (→ `0.13.0`, the next minor — `docs/versioning.md`).
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -187,52 +187,12 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.12.1** (a **post-phase-12
-docs de-risk** — the build-vs-adopt spike for the future Anthropic↔OpenAI
-reasoning-translation (`future/0031` Path B), folded into that note: **stopgap-and-wait;
-build-pairwise-natively-not-adopt if forced; never a permanent IR** — the reasoning gap
-is closing upstream (vLLM #33671 + llama.cpp #20090 already preserve thinking on native
-`/v1/messages`, Lemonade #2187 in-flight); a plain patch, no code/proto/migration
-change). It sits on `0.12.0` (the
-**v1.0/phase-12 close** — the native-Windows HCS Linux-UVM sandbox backend (the AVF
-twin, ADR 0013) + the recorded brokered LM Studio flagship on Mjolnir; `proxenos-hcs`
-the sole new allowed-`unsafe` crate; no new audit kind, no new IPC tag, no
-proto/migration), which sits on `0.11.0` (the **v1.0/phase-11 close** — the Pi + OpenCode
-brokered local-only harnesses; both seeded, both **AVF-validated in-sandbox
-2026-06-25** (the config-from-env heredoc + a brokered tool-call; OpenCode's local
-tool-calling gate passed, the Vercel-AI-SDK risk disproven on capable models); the
-youki Linux twin is the deferred device milestone; no new audit kinds, no
-proto/migration change), which sits on `0.10.8` (a **pre-1.0 release-readiness
-batch**, post-phase-10: the live
-recipe-launch test fix, a workspace-wide `publish = false` guardrail, a
-macOS-DMG Critic-off parity pin, `future/`-index currency, and — the
-load-bearing decision — **deferring the formal `1.0.0` SemVer cut to the first
-public release** (we stay `0.x` until then; see
-`docs/prds/v1.0/pre-1.0-release-readiness.md`)), `0.10.7` (a post-close **PR #41
-review-remediation patch
-batch**: LM Studio load-on-demand hardening, the upgrade-only Linux daemon-refresh
-guard, the interactive-broker air-gap warning, a release Critic-pane-off pin, CI
-`cargo nextest` on the app jobs, and a selfhost `--endpoint=` idempotency fix),
-`0.10.6` (a post-close
-patch batch making the `tools/selfhost` dogfood daemon **sandbox-capable** on Linux
-via an opt-in `SELFHOST_BASE_IMAGE` real-image build + a kind-agnostic
-`SELFHOST_BACKENDS` list + the `recipe launch` `--project/--work` →
-`--workspace/--harness` rename), and on `0.10.5` (a post-close **Linux-app-polish patch batch** on top of the phase-10
-close at `0.10.4`): the interactive-broker recipe variant + runbook (`future/0030`
-— interactive `claude` from the terminal pane brokers to a local pool), generic
-on-demand load management, the native KDE/GNOME XDG portal file picker
-(`future/0029`), the recipe mount-role rename project/work → workspace/harness,
-dropping `claude-code-local` as a canonical recipe, the stable bundled-`proxd` copy
-so the Linux login service survives the GUI exiting (the `$APPDIR` FUSE-mount fix),
-and Linux support for the `tools/selfhost` dogfood daemon. Phase-10 itself closed at `0.10.4` (v1.0/phase-10 —
-the Linux app + AppImage; the patch digit revs per milestone commit, M10.1→M10.4 =
-`0.10.1`→`0.10.4`: the Linux youki→LM Studio brokered flagship (recorded 2026-06-21), the
-`desktop`-feature Tauri Linux build + self-contained AppImage, the `systemd.rs`
-user-service lifecycle, and the AppImage/updater + close). The `0.8.x` line: phase-8 closed at `0.8.0`, the
-v1.0/8r review-remediation + multi-seat-seam-hardening cleanup at `0.8.1` (see
-[`docs/prds/v1.0/8r-cleanup-milestone.md`](docs/prds/v1.0/8r-cleanup-milestone.md)),
-and CI/CD housekeeping (cargo-nextest parallelism + the `serial-sandboxes` group,
-`scripts/gate.sh`, repo-committed Claude skills, the PR-review Action) at `0.8.2`.
+Registered audit kinds total **43**; workspace version **0.12.1** (a post-phase-12
+docs-de-risk patch on the v1.0/phase-12 close `0.12.0` — the `future/0031` Path B
+build-vs-adopt call: stopgap-and-wait, build-pairwise-natively-not-adopt if forced,
+never a permanent IR; detail in that note). The full version history — every phase
+close and patch batch back to `0.0.1` — is the phase↔version table in
+[`docs/versioning.md`](docs/versioning.md).
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
 as-builts, and the commit bodies (`git show <sha>` is verbose by design); this
@@ -292,81 +252,33 @@ qualify the track:
 
 ## Versioning conventions
 
-- **We follow [SemVer](https://semver.org/): the version reflects API stability and
-  compatibility, not the roadmap generation.** We are **pre-1.0 (`0.x`)** — the public
-  surface (IPC/proto, broker/sandbox APIs) is still changing, which is exactly what
-  `0.y.z` signals. **Within `0.x`, the minor digit is a cross-track phase-close ledger** (it tracked
-  the v1.0 phase number through 1–12; Byzantion phases continue the same count —
-  `byzantion/phase-1` closes at **`0.13.0`**, resolved 2026-07-02): bump to the next
-  `0.N.0` when a phase closes, whichever track; patches (`0.N.x`) are fixes / docs /
-  housekeeping during that phase's development. **Starting v1.0/phase-10 the patch digit tracks the
-  MILESTONE within the phase** (`0.<phase>.<milestone>`): each milestone commit revs the
-  patch (phase-10 runs `0.10.1`→`0.10.4` across its four milestone commits) and the phase
-  "closes" at its final-milestone version, not `0.N.0`. (Phases 1–9 closed at `0.N.0` with
-  patch-only housekeeping during development; that history stands.) The version is a
-  progress ledger — `0.5.0` means v1.0/phase-5 is done. `1.0.0` is the
-  **first stable public release** — NOT mere feature-completeness (reached at
-  `0.8.0`). The product is feature-complete and the surface de-facto stable, but we
-  deliberately **stay `0.x` and defer the `1.0.0` cut to the first public release**
-  (the first external party we make an API-stability promise to) — cutting earlier
-  freezes the surface for no consumer and spends the freedom to change it (decision +
-  trigger in `docs/prds/v1.0/pre-1.0-release-readiness.md`). The acceptance gate is in
-  `docs/prds/v1.0/README.md`. After `1.0.0`, strict SemVer: breaking → major,
-  compatible feature → minor, fix → patch. Applies to every crate using
-  `version.workspace = true`.
-- **Roadmap generations align with SemVer releases by design,** so the two read
-  together: **v1.0** (generation Α, "argos") ships as **`1.0.0`**; **v1.1** (Lemonade) /
-  **v1.2** (vLLM) are backwards-compatible additions → **`1.1.0`** / **`1.2.0`** (minor);
-  **byzantion** (generation Β, mesh — formerly labeled v2.0) is the next major
-  generation → **`2.0.0`**. The generation codename (or a closed track's legacy `vX.Y`
-  label) names the roadmap generation; the SemVer version is what ships.
-- **Progression** (the foundation milestones predate this convention — they bumped
-  patch-only per phase close, and that history stands): `0.0.1` (foundation 1–2) → `0.0.2`
-  (foundation 3) → `0.0.3` (`v1-prelim-housekeeping`) → `0.0.4` (doc-census / housekeeping)
-  → `0.1.0` (**v1.0/phase-1 close**, milestone 1.7 — the first **minor** under the
-  phase-tracked scheme) → `0.2.0` (**v1.0/phase-2 close**, milestone 2.5 — the oMLX backend
-  adapter) → `0.3.0` (**v1.0/phase-3 close**, stamped at v1.0/4.5 when tag-60 resolved — the
-  early-shipped network-policy reconcile, see the one-time artifact below) → `0.4.0`
-  (**v1.0/phase-4 close**, milestone 4.7 — harness recipes) → `0.5.0` (**v1.0/phase-5
-  close**, milestone 5.5 — hosted adapters) → `0.6.0` (**v1.0/phase-6 close**,
-  milestone 6.5 — routing engine + the bench trigger) → `0.7.0` (**v1.0/phase-7
-  close**, milestone 7.5 — the unified inference endpoint + the brokered flagship)
-  → `0.8.0` (**v1.0/phase-8 close** — the control-plane app + distribution;
-  v1.0 feature-complete) → `0.9.0` (**v1.0/phase-9 close** — the LM Studio
-  backend, the first post-feature-complete phase-track extension) → `0.10.1`–`0.10.4`
-  (**v1.0/phase-10** — the Linux app + AppImage; the first phase to rev the patch
-  digit per milestone (`0.<phase>.<milestone>`), closing at its final-milestone
-  version `0.10.4` rather than `0.N.0`) → `0.10.5` (a **post-close Linux-app-polish
-  patch batch** — `future/0030` interactive-broker recipe, the stable-`proxd`-copy
-  login-service fix, Linux `tools/selfhost`, + the on-demand load-mgmt / XDG portal
-  picker / recipe-mount rename / `claude-code-local` drop; a plain patch, the phase
-  stays closed at `0.10.4`) → `0.10.6` (a **post-close patch batch** — the
-  `tools/selfhost` dogfood daemon made **sandbox-capable** on Linux via the opt-in
-  `SELFHOST_BASE_IMAGE` real-image build + the kind-agnostic `SELFHOST_BACKENDS`
-  list, and the finished test-client `recipe launch` `--project/--work` →
-  `--workspace/--harness` rename; a plain patch, the phase stays closed at
-  `0.10.4`) → `0.10.7` (a **post-close PR #41 review-remediation patch batch** —
-  LM Studio load-on-demand hardening, the upgrade-only daemon-refresh guard, the
-  interactive-broker air-gap warning, the release Critic-off pin, CI nextest on
-  the app jobs, and the selfhost `--endpoint=` idempotency fix; a plain patch, the
-  phase stays closed at `0.10.4`) → `0.10.8` (the **pre-1.0 release-readiness
-  batch** — the live recipe-launch test fix, the workspace-wide `publish = false`
-  guardrail, the macOS-DMG Critic-off parity pin, `future/`-index currency, and the
-  decision to **defer the `1.0.0` cut to the first public release** (stay `0.x`); a
-  plain patch), and so on.
-- **One-time artifact — v1.0/phase-3 shipped early** (the network-policy code landed during
-  the `0.0.x` line, ahead of phases 1–2, under the older patch-per-close scheme; that history
-  stands). The minor caught up as phases closed in order: `0.3.0` is the retroactive marker
-  where phase-3's already-present code reconciled — stamped at v1.0/4.5, the milestone that
-  closed phase-3's last open item (tag-60). Between `0.1.0` and `0.3.0` the version
-  understated progress by that one already-shipped phase — expected, and **resolved at
-  `0.3.0`** as anticipated.
-- `capability_templates.introduced_in_version` records the version era a template belongs
-  to (foundation phases 1+2 set carries `"0.0.1"` retroactively; 0.0.2 templates `"0.0.2"`;
-  the `SandboxLifecycle` template `"0.0.3"`; the `PoolManage` template `"0.1.0"` and the
-  `RecipeManage` template `"0.4.0"` — each its owning phase's close version; phase-work
-  templates take the **owning phase's close version**). Forensic-only column — nothing
-  branches on it at runtime.
+Full text + the phase↔version history table: [`docs/versioning.md`](docs/versioning.md)
+(recast 2026-07-03 — the `0.x` minor decoupled from the phase index). The rules an
+agent must apply:
+
+- **We follow [SemVer](https://semver.org/): the version reflects API stability, not
+  the roadmap generation.** Pre-1.0 (`0.x`) until the first public release; every
+  crate inherits the number via `version.workspace = true`. `1.0.0` is the **first
+  stable public release** — NOT feature-completeness (reached at `0.8.0`); the cut is
+  deliberately deferred to the first external API-stability promise (decision +
+  trigger in `docs/prds/v1.0/pre-1.0-release-readiness.md`). After `1.0.0`, strict
+  SemVer — and the `0.x` rules below end with it.
+- **A phase close bumps the minor, once** — in the closing commit (merge to main),
+  whichever track. **Patches (`0.N.x`) are fixes / docs / housekeeping between
+  closes**, never per milestone (the v1.0/phase-10 per-milestone experiment is
+  retired; a workspace bump is a full rebuild, so bumps stay rare).
+- **The minor is a monotonic progress marker, NOT a phase index** — the "0.N.0 =
+  v1.0/phase-N" reading ended at `0.12.0`. `byzantion/phase-1` closes at `0.13.0`,
+  read as simply the next minor. The phase↔version map is the table in
+  `docs/versioning.md`, never arithmetic on the digits.
+- **Roadmap generations map to SemVer majors** (argos → `1.0.0`; v1.1/v1.2 →
+  `1.1.0`/`1.2.0`; byzantion → `2.0.0`): the codename names the generation, the
+  SemVer version is what ships.
+- A version bump updates CLAUDE.md's status-snapshot citation in the same commit
+  (CI-enforced: `docs_cite_current_workspace_version` in `proxenos-audit`).
+- `capability_templates.introduced_in_version` records the version era a template
+  belongs to (its owning phase's close version, hardcoded at authoring time).
+  Forensic-only — nothing branches on it at runtime.
 - Migrations were squashed into `0001_initial.sql` at the 0.0.1 → 0.0.2 boundary;
   the append-only invariant resets there (see invariants.md).
 
@@ -925,6 +837,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `docs/release-engineering-followups.md` — pre-1.0 release blockers.
 - `docs/naming.md` — the Proxenos naming story (metaphor + rename history) + the
   poleis generation-codename convention (rules, mapping, the 24-letter sketch).
+- `docs/versioning.md` — the SemVer convention (pre-1.0 rules, the decoupled `0.x`
+  minor) + the phase↔version history table.
 - Per-crate `crates/*/README.md` — usage docs, one crate at a time.
 - `git log --oneline` + `git show <sha>` — milestone progress and rationale
   (verbose by design).

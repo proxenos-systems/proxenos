@@ -41,9 +41,9 @@
 > end-of-phase (the repo's platform-milestone convention), and depend on the trunk
 > but not on each other.
 > **Version:** NO bump during the phase (bump-at-close only). Close version:
-> **`0.13.0`** — RESOLVED (owner call, 2026-07-02): the 0.x minor is a pure
-> progress ledger across phase *tracks*, Byzantion phases included; the CLAUDE.md
-> versioning text carries the clause.
+> **`0.13.0`** — the next `0.x` minor. (Recast 2026-07-03: the minor is decoupled
+> from any phase index — `docs/versioning.md`; supersedes the 2026-07-02
+> cross-track-ledger reading.)
 
 ## Phase summary
 
@@ -918,13 +918,17 @@ load-bearing ones for this phase:
 5. iOS Secure-Enclave-signed byte-identical cert admits (H6) — same honest-deferral
    rule.
 6. The gate stays green throughout; no version bump before close; close bumps to
-   **`0.13.0`** (the cross-track progress-ledger convention, resolved 2026-07-02).
+   **`0.13.0`** (the next `0.x` minor — the decoupled convention,
+   `docs/versioning.md`).
 
 ## Risks and open questions
 
 - **Close-version convention** — RESOLVED (owner call, 2026-07-02): the phase
   closes at `0.13.0`; the 0.x minor is a cross-track phase-close ledger (the
   "v1.0 phase number" reading of the minor digit is retired; CLAUDE.md updated).
+  SUPERSEDED (owner call, 2026-07-03): the ledger reading is itself retired —
+  `0.13.0` stands, read as simply the next minor; the convention + the
+  phase↔version history table now live in `docs/versioning.md`.
 - **iroh-relay's access-control API surface** — verified against docs at M1.1
   start, not asserted from memory. If the surface can't do proactive
   per-`ConnectionId` disconnect, the relay-side revocation complement needs a

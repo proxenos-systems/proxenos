@@ -54,7 +54,8 @@ Rules:
   that track.
 - Minor roadmap tracks (v1.1 Lemonade, v1.2 vLLM) ride *within* a generation;
   whether they take sub-names is decided if/when one opens.
-- Roadmap↔SemVer: Argos ships as `1.0.0`; Byzantion (mesh) as `2.0.0`.
+- Roadmap↔SemVer: Argos ships as `1.0.0`; Byzantion (mesh) as `2.0.0`. (Dev-time
+  `0.x` numbering is a separate, decoupled convention — [`versioning.md`](versioning.md).)
 
 Assigned:
 
