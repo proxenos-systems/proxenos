@@ -379,6 +379,23 @@ impl AuditPayload for proxenos_proto::audit::RouteDecidedPayload {
     const KIND: &'static str = "route.decided";
 }
 
+// mesh.*: the byzantion/2.1 daemon-side mesh lifecycle kinds —
+// coordinator-delivered membership makes mesh lifecycle
+// production-consequential on the seat (the M1.3 deferral's named trigger).
+// Kernel-initiated (all-None actors) until byzantion/phase-3 threads
+// Requestor::FleetPeer; emitted by the daemon's audit pump off the
+// supervisor's MeshEvent channel (proxenos-mesh stays audit-free — agora
+// shares that machinery and must never write a seat chain).
+impl AuditPayload for proxenos_proto::audit::MeshSnapshotInstalledPayload {
+    const KIND: &'static str = "mesh.snapshot_installed";
+}
+impl AuditPayload for proxenos_proto::audit::MeshSnapshotRejectedPayload {
+    const KIND: &'static str = "mesh.snapshot_rejected";
+}
+impl AuditPayload for proxenos_proto::audit::MeshPeerRemovedPayload {
+    const KIND: &'static str = "mesh.peer_removed";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -427,6 +444,9 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::RouteAliasSetPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RouteAliasRemovedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::RouteDecidedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshSnapshotInstalledPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshSnapshotRejectedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshPeerRemovedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for

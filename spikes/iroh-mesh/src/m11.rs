@@ -205,7 +205,7 @@ async fn bind_member(
     let map = relay_map(relay_url)?;
     match (force, hook) {
         (Force::UdpFirewall, Some(hook)) => Ok(Bound::Graduated(
-            IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false)
+            IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false, None)
                 .await
                 .map_err(|e| anyhow::anyhow!("graduated bind: {e}"))?,
         )),
@@ -429,7 +429,9 @@ fn run_cmd(cmd: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// A relay events JSONL dump (see `relay_access.rs`), parsed leniently.
+/// A relay events JSONL dump (the emitter graduated to
+/// `crates/proxenos-agora/src/access.rs` at byzantion/2.1; the closed M1.1
+/// scenarios keep parsing the recorded evidence unchanged), parsed leniently.
 struct RelayEvents(Vec<serde_json::Value>);
 
 impl RelayEvents {

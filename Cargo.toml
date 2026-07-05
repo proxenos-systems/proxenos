@@ -226,6 +226,28 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
 # quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
 iroh = "1"
+# byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
+# the spike's relay-server graduated into the workspace. Server-side only (the
+# `server` feature is enabled at the consumer); optional/feature-gated exactly
+# like iroh, so the default `--workspace` gate never compiles it while the full
+# transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
+# under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
+iroh-relay = "1"
+# byzantion/2.1 (the ratified mDNS rider): LAN address lookup. iroh 1.0
+# externalized mDNS — the 0.x in-tree `discovery-local-network` feature does
+# not exist; the mechanism is this adapter crate over the swarm-discovery
+# mDNS engine (both deny-vetted at 2.1 start). Link-local multicast by
+# protocol (224.0.0.251 / ff02::fb — routers never forward); admission is
+# untouched (address lookup feeds dial candidates only; after_handshake
+# still gates every connection). Wired in proxenos-ipc behind `mesh`;
+# default-ON when mesh is on, `lan_discovery = false` to disable.
+iroh-mdns-address-lookup = "0.4"
+# byzantion/2.1: rustls surfaces directly in proxenos-agora's relay TLS/ACME
+# assembly (ServerConfig builder with the ring provider — the spike relay's
+# posture, migrated). Already in the lock transitively via reqwest; this entry
+# only makes the direct use explicit. default-features off + ring, matching
+# the reqwest-selected provider.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
 proxenos-audit = { path = "crates/proxenos-audit" }
@@ -270,3 +292,19 @@ proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 # release (see the dep comment above re: upstream divergence from 0.1.6).
 [patch.crates-io]
 arcbox-vz = { path = "third_party/arcbox-vz" }
+
+# byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode
+# scalar math made the crypto-heavy mesh tests bind on ECDSA (the agora
+# install-gate proptest signs/verifies real snapshots per case: ~80 s at the
+# repo's 1024-case convention; ~4 s with these). Codegen-only — no semantic
+# change, release profile untouched.
+[profile.dev.package.p256]
+opt-level = 2
+[profile.dev.package.primeorder]
+opt-level = 2
+[profile.dev.package.elliptic-curve]
+opt-level = 2
+[profile.dev.package.crypto-bigint]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2

@@ -12,8 +12,14 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use anyhow::Context;
-use proxenos_mesh::{KeepaliveConfig, MeshConfig, StaticPeer, VerifierPolicy};
+use proxenos_audit::{AuditEvent, AuditLog, build_event};
+use proxenos_mesh::{
+    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, StaticPeer, VerifierPolicy,
+};
+use proxenos_proto::audit as audit_proto;
 
 use crate::config::MeshFileConfig;
 
@@ -55,6 +61,28 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
             hints,
         });
     }
+    let mut coordinators = Vec::new();
+    for (i, entry) in file
+        .coordinators
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+    {
+        let id = decode_hex32(&entry.endpoint_id).with_context(|| {
+            format!(
+                "[[mesh.coordinators]] entry {i}: endpoint_id must be 64 hex chars \
+                 (got {:?})",
+                entry.endpoint_id
+            )
+        })?;
+        coordinators.push(CoordinatorPeer {
+            id,
+            relay_url: entry.relay_url,
+            // No config key for coordinator hints (deliberate — see the
+            // CoordinatorPeer field docs).
+            hints: vec![],
+        });
+    }
     Ok(MeshConfig {
         root_pub_path: file
             .root_pub_path
@@ -75,8 +103,87 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `.max(1)`: the teardown-latency bound never busy-loops.
         poll_interval: Duration::from_secs(file.snapshot_poll_secs.unwrap_or(5).max(1)),
         static_peers,
+        coordinators,
+        // Absent = ON when [mesh] is present (the ratified rider); the
+        // explicit opt-out is `lan_discovery = false`.
+        lan_discovery: file.lan_discovery.unwrap_or(true),
         loopback_only: false,
+        // The audit pump's sender is wired by main (startup owns the
+        // channel); config resolution stays pure.
+        events: None,
     })
+}
+
+/// The audit pump (byzantion/2.1): consume the supervisor's [`MeshEvent`]
+/// feed and append the three `mesh.*` kinds — KERNEL-INITIATED (all-`None`
+/// actors, the probe-path idiom) until `Requestor::FleetPeer` threads real
+/// attribution (byzantion/phase-3). Append failures warn and keep pumping:
+/// audit pressure must never take the mesh down, and the chain's own
+/// verification catches gaps loudly.
+pub async fn audit_pump(
+    audit: Arc<dyn AuditLog>,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<MeshEvent>,
+) {
+    while let Some(ev) = rx.recv().await {
+        let event = audit_event_for(ev);
+        if let Err(e) = audit.append(event).await {
+            tracing::warn!(error = %e, "mesh audit append failed");
+        }
+    }
+    tracing::debug!("mesh audit pump stopped");
+}
+
+/// One [`MeshEvent`] → one kernel-initiated audit entry (all-`None` actors).
+fn audit_event_for(ev: MeshEvent) -> AuditEvent {
+    match ev {
+        MeshEvent::SnapshotInstalled {
+            epoch,
+            members,
+            authority_key_sec1,
+            source,
+        } => build_event(
+            audit_proto::MeshSnapshotInstalledPayload {
+                epoch,
+                members: u32::try_from(members).unwrap_or(u32::MAX),
+                authority_key_hex: hex(&authority_key_sec1),
+                source: source.to_string(),
+            },
+            None,
+            None,
+            None,
+            None,
+        ),
+        MeshEvent::SnapshotRejected { reason, source } => build_event(
+            audit_proto::MeshSnapshotRejectedPayload {
+                reason,
+                source: source.to_string(),
+            },
+            None,
+            None,
+            None,
+            None,
+        ),
+        MeshEvent::PeerRemoved { peer, epoch } => build_event(
+            audit_proto::MeshPeerRemovedPayload {
+                peer_endpoint_id: hex(&peer),
+                epoch,
+            },
+            None,
+            None,
+            None,
+            None,
+        ),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
 }
 
 fn decode_hex32(s: &str) -> Option<[u8; 32]> {
@@ -105,6 +212,8 @@ mod tests {
             keepalive_degraded_misses: None,
             keepalive_gone_misses: None,
             peers: None,
+            coordinators: None,
+            lan_discovery: None,
         }
     }
 
@@ -158,6 +267,99 @@ mod tests {
         let cfg = config_from_file(t, Path::new("/s")).unwrap();
         assert_eq!(cfg.poll_interval, Duration::from_secs(1));
         assert_eq!(cfg.keepalive.interval, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn defaults_enable_lan_discovery_and_no_coordinators() {
+        let cfg = config_from_file(empty_table(), Path::new("/s")).unwrap();
+        assert!(cfg.coordinators.is_empty());
+        assert!(cfg.lan_discovery, "absent = ON when [mesh] is present");
+
+        let mut t = empty_table();
+        t.lan_discovery = Some(false);
+        assert!(!config_from_file(t, Path::new("/s")).unwrap().lan_discovery);
+    }
+
+    #[test]
+    fn coordinators_convert_and_malformed_entries_refuse() {
+        use crate::config::MeshCoordinatorEntry;
+        let mut t = empty_table();
+        t.coordinators = Some(vec![
+            MeshCoordinatorEntry {
+                endpoint_id: "cc".repeat(32),
+                relay_url: Some("https://fsn1.relay.proxenos.systems".into()),
+            },
+            MeshCoordinatorEntry {
+                endpoint_id: "dd".repeat(32),
+                relay_url: None,
+            },
+        ]);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert_eq!(cfg.coordinators.len(), 2);
+        assert_eq!(cfg.coordinators[0].id, [0xcc; 32]);
+        assert_eq!(
+            cfg.coordinators[0].relay_url.as_deref(),
+            Some("https://fsn1.relay.proxenos.systems")
+        );
+        assert!(cfg.coordinators[1].relay_url.is_none());
+
+        let mut t = empty_table();
+        t.coordinators = Some(vec![MeshCoordinatorEntry {
+            endpoint_id: "nope".into(),
+            relay_url: None,
+        }]);
+        assert!(config_from_file(t, Path::new("/s")).is_err());
+    }
+
+    #[test]
+    fn mesh_events_convert_to_kernel_initiated_audit_entries() {
+        use prost::Message;
+        let ev = audit_event_for(MeshEvent::SnapshotInstalled {
+            epoch: 2,
+            members: 3,
+            authority_key_sec1: vec![0xab, 0xcd],
+            source: "coordinator",
+        });
+        assert_eq!(ev.kind, "mesh.snapshot_installed");
+        assert!(
+            ev.actor_user.is_none()
+                && ev.actor_session.is_none()
+                && ev.actor_task.is_none()
+                && ev.actor_sandbox.is_none(),
+            "kernel-initiated: all-None actors until FleetPeer (phase-3)"
+        );
+        let p = audit_proto::MeshSnapshotInstalledPayload::decode(ev.payload.as_slice()).unwrap();
+        assert_eq!(
+            (
+                p.epoch,
+                p.members,
+                p.authority_key_hex.as_str(),
+                p.source.as_str()
+            ),
+            (2, 3, "abcd", "coordinator")
+        );
+
+        let ev = audit_event_for(MeshEvent::SnapshotRejected {
+            reason: "verify: nope".into(),
+            source: "file",
+        });
+        assert_eq!(ev.kind, "mesh.snapshot_rejected");
+        let p = audit_proto::MeshSnapshotRejectedPayload::decode(ev.payload.as_slice()).unwrap();
+        assert_eq!(
+            (p.reason.as_str(), p.source.as_str()),
+            ("verify: nope", "file")
+        );
+
+        let ev = audit_event_for(MeshEvent::PeerRemoved {
+            peer: [0x11; 32],
+            epoch: 4,
+        });
+        assert_eq!(ev.kind, "mesh.peer_removed");
+        let p = audit_proto::MeshPeerRemovedPayload::decode(ev.payload.as_slice()).unwrap();
+        assert_eq!(
+            (p.peer_endpoint_id.as_str(), p.epoch),
+            ("11".repeat(32).as_str(), 4)
+        );
     }
 
     #[test]

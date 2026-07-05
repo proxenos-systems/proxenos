@@ -779,6 +779,17 @@ impl AuthorizedSet {
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
+
+    /// Iterate the authorized member `EndpointId`s (unordered).
+    ///
+    /// Read-only enumeration of the already-verified set — every trust
+    /// decision happened in [`from_snapshot`](Self::from_snapshot); this adds
+    /// none. byzantion/2.1's consumers: the coordinator's directory prune
+    /// (drop non-members on epoch advance) and the daemon's
+    /// once-per-peer-per-epoch removal diff (`mesh.peer_removed`).
+    pub fn member_ids(&self) -> impl Iterator<Item = &[u8; 32]> {
+        self.ids.iter()
+    }
 }
 
 #[cfg(test)]
@@ -837,6 +848,41 @@ mod tests {
             .map(|(id, dev)| mint_for(root, *id, dev))
             .collect();
         root.sign_snapshot(epoch, &certs, revoked)
+    }
+
+    #[test]
+    fn member_ids_enumerates_the_verified_set_and_supports_the_removal_diff() {
+        let root = MeshRoot::generate();
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        let members = [(a, "dev-a"), (b, "dev-b")];
+        let old = AuthorizedSet::from_snapshot(
+            &snapshot_for(&root, 1, &members, &[]),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+        let new = AuthorizedSet::from_snapshot(
+            &snapshot_for(&root, 2, &members, &["dev-b"]),
+            &root.root_public_sec1(),
+            NOW,
+            POLICY,
+        )
+        .unwrap();
+
+        let mut old_ids: Vec<_> = old.member_ids().copied().collect();
+        old_ids.sort();
+        assert_eq!(old_ids, vec![a, b]);
+
+        // The byzantion/2.1 consumer shape: old ∖ new = the departed peers
+        // (once per peer per epoch, never per connection).
+        let removed: Vec<_> = old
+            .member_ids()
+            .filter(|id| !new.contains(id))
+            .copied()
+            .collect();
+        assert_eq!(removed, vec![b]);
+        assert!(AuthorizedSet::default().member_ids().next().is_none());
     }
 
     #[test]

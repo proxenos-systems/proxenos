@@ -1,0 +1,81 @@
+# proxenos-agora — the ADR-0010 base coordinator (byzantion/2.1): the embedded
+# relay (graduated from spikes/iroh-mesh's relay-server), membership
+# distribution over the frozen SignedSnapshot format, and the advisory NodeAddr
+# directory, as ONE component with roles config-toggled. Library-first: the
+# binary is a thin shell so a proxd-embedded coordinator host stays possible
+# (recorded trigger: demonstrated prosumer demand).
+#
+# EMPTY under default features — everything is behind the `mesh` feature (the
+# proxenos-mesh idiom), so the default `--workspace` gate grows no
+# iroh/iroh-relay dependency. Built and tested via the CI mesh lane:
+#
+#   cargo nextest run -p proxenos-agora --features mesh
+#   cargo clippy -p proxenos-agora --features mesh --all-targets -- -D warnings
+
+[package]
+name = "proxenos-agora"
+description = "Proxenos base coordinator: embedded mesh relay + membership distribution + advisory directory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+mesh = [
+    "dep:anyhow",
+    "dep:iroh",
+    "dep:iroh-relay",
+    "dep:prost",
+    "dep:proxenos-ipc",
+    "proxenos-ipc/mesh",
+    "dep:proxenos-mesh",
+    "proxenos-mesh/mesh",
+    "dep:proxenos-mesh-cert",
+    "dep:rustls",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tokio",
+    "dep:tokio-util",
+    "dep:toml",
+    "dep:tracing",
+    "dep:tracing-subscriber",
+]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+iroh = { workspace = true, optional = true }
+iroh-relay = { workspace = true, features = ["server"], optional = true }
+prost = { workspace = true, optional = true }
+proxenos-ipc = { workspace = true, optional = true }
+proxenos-mesh = { workspace = true, optional = true }
+proxenos-mesh-cert = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+
+[dev-dependencies]
+# ClientRequest construction in the migrated relay-gate tests (post-handshake
+# request shape); test-tree only, exactly as in the spike.
+http = "1"
+proptest = { workspace = true }
+tempfile = { workspace = true }
+
+[[bin]]
+name = "proxenos-agora"
+path = "src/main.rs"
+required-features = ["mesh"]
+
+# The coordinator-half hermetic matrix — ONE consolidated integration binary
+# (endpoint pairs + the ZDR state-dir assertion + the install-gate
+# table/proptest pair as modules; the macOS test-binary budget).
+[[test]]
+name = "coord"
+required-features = ["mesh"]
