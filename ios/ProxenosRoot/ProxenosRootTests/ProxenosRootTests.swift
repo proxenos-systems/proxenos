@@ -70,24 +70,36 @@ struct VectorConformance {
 }
 
 struct SoftwareKeyFlow {
-    /// The whole provision flow on a software signer (the Swift twin of the
+    /// The whole ceremony flow on a software signer (the Swift twin of the
     /// Rust RawRoot pattern — the se builder driven by a software key).
-    /// Authoritative verification is Rust-side (`m15 verify`); here we
-    /// check the flow produces the right shapes and embeds the authority.
-    @Test func provisionFlowRoundTripsOnASoftwareKey() throws {
-        let request = ProvisionRequest(members: [
-            .init(name: "sim-a", endpointIDHex: String(repeating: "11", count: 32)),
-            .init(name: "sim-b", endpointIDHex: String(repeating: "22", count: 32)),
-        ])
+    /// Authoritative verification is Rust-side; here we check the flow
+    /// produces the right shapes, embeds the authority, and advances the
+    /// baseline.
+    @Test func ceremonyEngineRoundTripsOnASoftwareKey() throws {
+        let request = CeremonyRequest(
+            version: 1,
+            ceremonyID: "sim-ceremony-1",
+            members: [
+                .init(name: "sim-a", endpointIDHex: String(repeating: "11", count: 32)),
+                .init(name: "sim-b", endpointIDHex: String(repeating: "22", count: 32)),
+            ])
         let signer = SoftwareSigner()
-        let artifacts = try ProvisionFlow.provision(request: request, signer: signer)
+        let store = InMemoryBaselineStore(
+            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+        let artifacts = try CeremonyEngine.sign(
+            request: request, signer: signer, store: store)
 
+        #expect(artifacts.epoch == 1)
         #expect(artifacts.certCount == 2)
         #expect(artifacts.rootPublicKeyX963.count == 65)
         #expect(artifacts.rootPublicKeyX963.first == 0x04)  // uncompressed SEC1
-        #expect(!artifacts.snapshot1.isEmpty)
+        #expect(!artifacts.snapshot.isEmpty)
         // The snapshot payload embeds the authority claim byte-equal.
-        #expect(artifacts.snapshot1.range(of: artifacts.rootPublicKeyX963) != nil)
+        #expect(artifacts.snapshot.range(of: artifacts.rootPublicKeyX963) != nil)
+        // The baseline advanced on sign: epoch, membership, replay ledger.
+        #expect(store.baseline?.lastSignedEpoch == 1)
+        #expect(store.baseline?.members == request.members)
+        #expect(store.baseline?.signedRequestDigests[request.canonicalDigest] == 1)
     }
 
     /// The shim's guards surface as typed errors.
@@ -163,5 +175,28 @@ struct FixtureProduction {
         try payload.write(to: dir.appendingPathComponent("swift-cert-payload.bin"))
         try signature.write(to: dir.appendingPathComponent("swift-cert-sig.bin"))
         try signer.publicKeyX963.write(to: dir.appendingPathComponent("swift-root-pub.sec1"))
+
+        // The epoch-2 snapshot fixture (byzantion/2.3): built from the SAME
+        // fixture cert and signer in the SAME invocation, so a regeneration
+        // rewrites all four files consistently. The Rust gate test rebuilds
+        // the snapshot payload from the committed cert bytes (a pure
+        // function of committed files — the randomized cert signature is
+        // INSIDE them), byte-compares it, and Production-verifies the
+        // whole artifact at epoch 2.
+        let cert = try MeshCertFFI.assembleCert(
+            payloadBytes: payload, signatureRS64: signature)
+        let snapshotPayload = try MeshCertFFI.snapshotPayloadBytes(
+            epoch: 2,
+            encodedCerts: [cert],
+            authorityPublicKeyX963: signer.publicKeyX963)
+        let snapshotSignature = try signer.sign(snapshotPayload)
+        let snapshot = try MeshCertFFI.assembleSnapshot(
+            payloadBytes: snapshotPayload, signatureRS64: snapshotSignature)
+
+        let snapshotEcdsa = try P256.Signing.ECDSASignature(
+            rawRepresentation: snapshotSignature)
+        #expect(key.isValidSignature(snapshotEcdsa, for: snapshotPayload))
+
+        try snapshot.write(to: dir.appendingPathComponent("swift-snapshot-2.bin"))
     }
 }

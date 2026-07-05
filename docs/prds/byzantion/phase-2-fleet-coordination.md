@@ -493,6 +493,34 @@ annotations applied; phase acceptance criteria 1–3 dischargeable.
 **byzantion/2.3 — Proxenos Root: the epoch>1 ceremony + root-pub QR-display
 (hardware-gated, discrete).**
 
+> **Status: CLOSED 2026-07-05** (parts 1–5 on `feat/byzantion-2.3-root-ceremony`).
+> Layer 1: `snapshot-2.bin` pinned — the ceremony re-mint shape (cert A
+> retained, B omitted); regeneration left every pre-existing vector
+> byte-identical. App: the versioned ceremony request (v1,
+> reject-unknown-versions from birth; `ceremony_id` — see the recorded
+> deviation), the keychain baseline (the SE root blob's service +
+> accessibility class, one lifecycle), the diff screen vs the phone's OWN
+> baseline, sign at exactly `last_signed + 1` under one presence evaluation,
+> `snapshot-<epoch>.bin` export, the baseline-loss loud-warning +
+> manual-confirmation path, and the output-only root-pub QR + short
+> fingerprint. Layer 2: `swift-snapshot-2.bin` — the snapshot payload rebuilt
+> from the COMMITTED cert bytes, byte-compared, and `Production`-verified at
+> epoch 2 in the DEFAULT gate. Swift suite green on the simulator (26 cases,
+> software P-256; operator accepted the runs as the record); the full gate
+> PASSED. Device: deployed to the operator's iPhone 17 Pro (iOS 26.5.2) —
+> the loss path rendered as designed (the M1.5 root predates the baseline
+> store), the QR-sheet fingerprint matched the archived M1.5 root-pub by the
+> runbook recipe (`9ed0 16be c53d f028`), and NO signature was completed:
+> the real baseline stays unset, so 2.4's ceremony takes the one-time loss
+> path (confirm last-signed = 1) and its epoch-2 numbering holds.
+> RECORDED DEVIATION (operator-reviewed): the request carries a required
+> fresh `ceremony_id` folded into the replay digest — without it a
+> validity-refresh re-mint (identical membership, fresh validity windows)
+> would be indistinguishable from a replay and refused; the staged
+> annotation was applied with the matching one-line amendment. ZERO wire
+> change held: no proto/format/API/FFI change — Rust-side, tests + committed
+> vectors only. Workspace stays 0.13.0; kinds stay 46.
+
 *App scope (Swift, `ios/ProxenosRoot`; ZERO wire change — the external-mint
 API already builds arbitrary-epoch snapshots; if any step appears to force a
 wire change, STOP: format_version/ADR event):* load the existing SE root
@@ -565,6 +593,69 @@ CI-enforced; `cargo clean` before the bump rebuild — the recorded
 convention); the versioning.md `0.14.0` row drops its PLANNED marker; the
 honest-close list carries: no revocation ceremony, single-instance agora,
 multi-region identity open, and anything the runs surfaced.
+
+## The ceremony runbook (byzantion/2.3)
+
+The operator procedure for every epoch ceremony — 2.4's capstone runs
+exactly this against the real fleet. The transfer channel (AirDrop) is
+UNAUTHENTICATED by design; the ceremony's trust comes from the phone's own
+baseline (the diff + monotonic guard) and from step 5 — never from the
+channel.
+
+1. **Compose the request (Mac).** A v1 ceremony-request JSON: the FULL
+   desired membership, a fresh `ceremony_id` (`uuidgen`), no epoch, no
+   prior-snapshot context:
+
+   ```json
+   {
+     "version": 1,
+     "ceremony_id": "<uuidgen>",
+     "members": [
+       { "name": "mac",  "endpoint_id": "<64 lowercase hex>" },
+       { "name": "odin", "endpoint_id": "<64 lowercase hex>" }
+     ]
+   }
+   ```
+
+   Reusing an old request file is refused on-device (the replay ledger
+   names the epoch it signed); an unchanged fleet re-mints under a fresh
+   `ceremony_id` (the validity refresh).
+
+2. **Transfer.** AirDrop the JSON to the phone; open in Proxenos Root
+   (Import ceremony request).
+
+3. **Review the diff — against the phone's records, not the request's
+   claims.** The baseline line names the epoch it will sign
+   (`last_signed + 1`). Verify every `+`/`−`/`~` row against intent: an
+   unexpected re-addition is a membership rollback attempt; an unexpected
+   `~` is a key substitution. Decline by not signing.
+   *Baseline loss* (red warning): the app cannot show removals or
+   changes — confirm the last-signed epoch from operator records
+   (independent of the request), toggle the confirmation, and treat the
+   diff as untrustworthy: verify the full member list manually.
+
+4. **Approve & sign.** One presence evaluation (Face ID) authorizes the
+   whole batch re-mint. Export `root-pub.sec1` + `snapshot-<epoch>.bin`
+   via the share sheet back to the Mac.
+
+5. **The independent fingerprint comparison (MANDATORY — never skip).**
+   On the Mac, over the RECEIVED file:
+
+   ```
+   shasum -a 256 root-pub.sec1 | cut -c1-16
+   ```
+
+   On the phone: Root → "Show root key QR + fingerprint". The 16 hex
+   characters must match, compared by reading the phone screen — a
+   channel that is not the file transfer. For a byte-level check, scan
+   the QR with any external reader (the app only displays; scanning
+   stays out of the trust-critical app) and compare against
+   `xxd -p root-pub.sec1 | tr -d '\n'`. On any mismatch the artifacts
+   are discarded — the transfer channel was tampered with.
+
+6. **Distribute.** The exported snapshot feeds `coord-publish publish`
+   unchanged (the 2.2 leg); consumers install iff-greater after their own
+   verification. The phone's part ended at step 5.
 
 ## Staged annotations (applied at the named close, verbatim; nothing lands
 before the code/run it describes — EXCEPT the audit-kind counts, which are
@@ -645,13 +736,20 @@ as decided."
 
 > **The signer owns epoch monotonicity (byzantion/2.3).** Proxenos Root signs
 > exactly `last_signed + 1` against its own on-device baseline (epoch +
-> member list); a ceremony request carries desired membership only — never an
-> epoch, never prior-snapshot context — so the authority cannot be replayed
-> into signing a rollback, and the operator-approved diff is computed against
-> the phone's OWN records. On baseline loss the app warns loudly and requires
-> manual epoch confirmation; it never guesses. Root-pub QR-DISPLAY is the
-> ceremony channel authentication (output-only; QR-scanning stays out of the
-> trust-critical app).
+> member list); a ceremony request carries desired membership plus a fresh
+> ceremony id (replay identity, nothing more) — never an epoch, never
+> prior-snapshot context — so the authority cannot be replayed into signing a
+> rollback, and the operator-approved diff is computed against the phone's
+> OWN records. A replayed request artifact is refused mechanically (the
+> on-device ledger names the epoch it signed); an unchanged membership under
+> a fresh ceremony id is the validity-refresh re-mint, not a replay. On
+> baseline loss the app warns loudly and requires manual epoch confirmation;
+> it never guesses. Root-pub QR-DISPLAY is the ceremony channel
+> authentication (output-only; QR-scanning stays out of the trust-critical
+> app).
+>
+> *(As applied at the 2.3 close: the staged text's "desired membership only"
+> gained the ceremony-id clause — the recorded 2.3 deviation.)*
 
 *At 2.4 close (= the phase close):* CLAUDE.md: the byzantion status entry
 replaced by the short CLOSED form (2–6 lines; the maintenance rule) +

@@ -335,7 +335,11 @@ fn vector_fields(id: [u8; 32], device: &str, capability: Vec<u8>) -> CertPayload
 }
 
 /// Deterministically rebuild every vector artifact from the in-code inputs.
-fn build_vector_artifacts() -> (Vec<u8>, DeviceCert, SignedSnapshot) {
+/// The epoch-2 snapshot (byzantion/2.3) is the ceremony re-mint shape: the
+/// signer advances the epoch and re-issues membership — cert A retained,
+/// cert B omitted — pinning both the epoch varint and the membership-change
+/// encoding an external signer produces.
+fn build_vector_artifacts() -> (Vec<u8>, DeviceCert, SignedSnapshot, SignedSnapshot) {
     let signer = vector_signer();
     let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
     let members = [
@@ -358,12 +362,22 @@ fn build_vector_artifacts() -> (Vec<u8>, DeviceCert, SignedSnapshot) {
     let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &issuer).unwrap();
     let sig: Signature = signer.sign(&payload_bytes);
     let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
-    (issuer, certs.into_iter().next().unwrap(), snapshot)
+
+    let payload2 = external_snapshot_payload_bytes(2, &certs[..1], None, &issuer).unwrap();
+    let sig2: Signature = signer.sign(&payload2);
+    let snapshot2 = assemble_snapshot(payload2, sig2.to_bytes().to_vec());
+
+    (
+        issuer,
+        certs.into_iter().next().unwrap(),
+        snapshot,
+        snapshot2,
+    )
 }
 
 #[test]
 fn golden_vectors_pin_the_frozen_encoding() {
-    let (issuer, cert_a, snapshot) = build_vector_artifacts();
+    let (issuer, cert_a, snapshot, snapshot2) = build_vector_artifacts();
 
     // Byte-identity against the committed contract.
     assert_eq!(
@@ -386,6 +400,10 @@ fn golden_vectors_pin_the_frozen_encoding() {
         snapshot.encode_to_vec().as_slice(),
         &include_bytes!("vectors/snapshot-1.bin")[..]
     );
+    assert_eq!(
+        snapshot2.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/snapshot-2.bin")[..]
+    );
 
     // The committed artifacts themselves verify and admit under Production —
     // decoded from the files, not from the rebuild.
@@ -403,6 +421,20 @@ fn golden_vectors_pin_the_frozen_encoding() {
     .unwrap();
     assert_eq!((set.len(), set.epoch()), (2, 1));
     assert!(set.contains(&[0xA1u8; 32]) && set.contains(&[0xB2u8; 32]));
+
+    // The epoch-2 re-mint admits under Production and carries the omission:
+    // member A retained, member B gone.
+    let committed_snapshot2 =
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-2.bin")[..]).unwrap();
+    let set2 = AuthorizedSet::from_snapshot(
+        &committed_snapshot2,
+        &issuer,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set2.len(), set2.epoch()), (1, 2));
+    assert!(set2.contains(&[0xA1u8; 32]) && !set2.contains(&[0xB2u8; 32]));
 }
 
 /// Vector layer 2 (byzantion/1.5): the SWIFT-PRODUCED fixture — payload
@@ -450,6 +482,30 @@ fn swift_fixture_is_byte_identical_and_production_valid() {
     let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
     assert_eq!(payload.device_uuid, "swift-fixture-device");
+
+    // The epoch-2 snapshot fixture (byzantion/2.3) — the ceremony's
+    // epoch>1 bytes, produced through the shim on-simulator. The payload
+    // is rebuilt from the COMMITTED cert bytes (a pure function of
+    // committed files — the randomized cert signature lives inside them)
+    // and byte-compared; the outer signature is checked by verify; the
+    // whole artifact admits under Production at epoch 2.
+    let committed_snapshot2 =
+        SignedSnapshot::decode(&include_bytes!("vectors/swift-snapshot-2.bin")[..]).unwrap();
+    let rebuilt_payload =
+        external_snapshot_payload_bytes(2, std::slice::from_ref(&cert), None, swift_pub).unwrap();
+    assert_eq!(
+        rebuilt_payload.as_slice(),
+        committed_snapshot2.payload.as_slice()
+    );
+    let set = AuthorizedSet::from_snapshot(
+        &committed_snapshot2,
+        swift_pub,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set.len(), set.epoch()), (1, 2));
+    assert!(set.contains(&[0xE7u8; 32]));
 }
 
 #[test]
@@ -457,10 +513,11 @@ fn swift_fixture_is_byte_identical_and_production_valid() {
 fn regenerate_golden_vectors() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
     std::fs::create_dir_all(&dir).unwrap();
-    let (issuer, cert_a, snapshot) = build_vector_artifacts();
+    let (issuer, cert_a, snapshot, snapshot2) = build_vector_artifacts();
     std::fs::write(dir.join("root-pub.sec1"), &issuer).unwrap();
     std::fs::write(dir.join("cert-payload.bin"), &cert_a.payload).unwrap();
     std::fs::write(dir.join("cert-sig.bin"), &cert_a.root_sig).unwrap();
     std::fs::write(dir.join("cert.bin"), cert_a.encode_to_vec()).unwrap();
     std::fs::write(dir.join("snapshot-1.bin"), snapshot.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("snapshot-2.bin"), snapshot2.encode_to_vec()).unwrap();
 }
