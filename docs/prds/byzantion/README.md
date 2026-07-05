@@ -1,6 +1,6 @@
 # Byzantion — mesh phase plan (the second product generation)
 
-> **Status:** Active — phase-1 OPEN (2026-07-01); phases 2–6 are sketches.
+> **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phases 2–6 are sketches.
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -28,7 +28,7 @@ v1.x extension phases; the phase-11 precedent). Pre-1.0, a phase close bumps the
 Phase-1 is the serialized trunk (the transport one-way doors); phases 2–4 build on it
 in order; 5 and 6 ride the product layer. Detailed PRDs land per-phase as each opens.
 
-### byzantion/phase-1 — Mesh transport — **OPEN** ([PRD](phase-1-mesh-transport.md))
+### byzantion/phase-1 — Mesh transport — **CLOSED 2026-07-04, `0.13.0`** ([PRD](phase-1-mesh-transport.md))
 
 The iroh substrate made a proven transport layer: the self-hosted Custom-relay
 round-trip (the promoted **ENTRY gate** — no relay traversal was demonstrated in the

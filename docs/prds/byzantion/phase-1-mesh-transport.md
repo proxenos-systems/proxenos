@@ -1,7 +1,13 @@
 # PRD: byzantion/phase-1 — Mesh transport (iroh substrate, relay, cert freeze, daemon presence)
 
-> **Status:** OPEN (opened 2026-07-01, on the iroh graduation — ADR 0015 Accepted,
-> PR #47 merge `c478e84`). The substrate this phase builds on is already in-tree:
+> **Status: CLOSED 2026-07-04 at `0.13.0`.** Opened 2026-07-01 on the iroh
+> graduation (ADR 0015 Accepted, PR #47 merge `c478e84`); five milestones, each
+> with its close text in its milestone section — 1.1 custom-relay entry gate ·
+> 1.2 cert-format FREEZE · 1.3 daemon mesh supervisor · 1.4 four-seat fleet
+> validation · 1.5 iOS Secure-Enclave root (H6 discharged — the last of ADR
+> 0015's deferred set; the first `Production`-policy live evidence,
+> `results/M1.5.jsonl`).
+> The substrate this phase built on was already in-tree at open:
 > the `MeshTransport` seam + H1 `AdmissionHook` in `crates/proxenos-ipc` (behind the
 > OFF-by-default `mesh` cargo feature) and the DeviceCert/`AuthorizedSet` in
 > `crates/proxenos-mesh-cert`, with the spike retained at `spikes/iroh-mesh/` as the
@@ -1441,6 +1447,50 @@ archive recorded; the staged annotations applied; **phase acceptance
 criteria 5 and 6 discharged — byzantion/phase-1 CLOSES at `0.13.0` in the
 closing merge commit** (CLAUDE.md citation in the same commit; `cargo clean`
 before the bump rebuild — the recorded convention).
+
+> **M1.5 CLOSED 2026-07-04 — and the phase with it (`0.13.0`).** Landed as
+> five commits + the close: part 1 (`2c4e29f` — the external-signer mint API,
+> the repo's first committed golden vectors, the format-identity tests),
+> part 2a (`af9c15c` — the mesh-cert-ffi C-ABI shim, its own quarantined
+> workspace), part 2b (`472a4a6` — Proxenos Root, the Swift conformance
+> suite, the committed Swift fixture + its default-gate Rust test), part 3a
+> (`7f80036` — the m15 runner), part 3b (`280eade` — the recorded run).
+> **The recorded run (`results/M1.5.jsonl`, PASS on all seven gating
+> criteria):** the root was a REAL Secure Enclave — iPhone 17 Pro
+> (iPhone18,1), iOS 26.5.2, CryptoKit `SecureEnclave.P256`, Face ID user
+> presence; 2 certs + the epoch-1 snapshot minted in **3.1 s under ONE
+> presence evaluation** (the shared-`LAContext` batch design as specced).
+> The H6 byte claim held live — the phone's payloads byte-equal the
+> Mac-side production-builder rebuild; fsn1 served the SE root at
+> `members=2 epoch=1 policy=Production` (its FIRST Production posture);
+> a↔b admitted with `verifier_policy` ABSENT from both `[mesh]` tables —
+> the fail-closed default realized live for the first time; the stranger's
+> DIRECT loopback dial was refused with the admission gate's exact reason
+> bytes (`ApplicationClose` code 1, "unauthorized: endpoint not in mesh
+> membership" — daemon-attributed, never the relay); the `dev_software`
+> control chain installed `members=0` and b's redial was refused under the
+> same absent-key policy in the same run. fsn1 was RESTORED to the software
+> posture inside the run (recorded: `members=4 epoch=1
+> policy=AllowDevSoftware`); SE artifacts archived at
+> `fsn1:/etc/proxenos-relay/m15-se-artifacts` + `~/m15-artifacts` (Mac).
+> **Honest close — what is NOT proven:** the personal-team root is
+> DISPOSABLE BY DESIGN (team migration orphans the SE key → re-root/re-pair
+> — ADR 0014's first-class outcome, the named caveat carried); the
+> durable-root claim is HALF-proven — the keychain blob persists, but only
+> epoch 1 in one app session was exercised, and the app has NO epoch>1
+> signing flow yet (coordinator-era; the recorded phone-driven-ceremony
+> trigger covers it); user presence proves a TAP, not content — iOS has no
+> trusted display, so the phone APP is the trust boundary and its
+> smallness/zero-dependency auditability is the mitigation (the standing
+> argument for keeping Proxenos Root a separate, tiny app); the SE code
+> path has exactly one recorded exercise (the Swift suite runs software
+> keys — the simulator has no SE); the ceremony's AirDrop channel was not
+> independently authenticated (no root-fingerprint comparison step) — the
+> recorded fix direction is QR-DISPLAY of the root public key. Custody
+> stays self-attested (ADR 0016; attestation is managed-tier-only
+> territory). Phone-app packaging (one app vs two), root-pub QR-display,
+> and third-party model surfacing are recorded with their triggers in
+> `docs/future/0041`.
 
 ## Normative invariants (what reviewers must protect)
 

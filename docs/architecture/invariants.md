@@ -1658,9 +1658,26 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   against the pinned anchors and verifies with the resolved pinned key;
   `chain_depth` must be 1 (deeper chains fail closed until a future
   `format_version` defines intermediates; deliberately NO `AuthorityCert` type
-  yet). Fielded certs may exist from the freeze (H6/M1.5 depends on
-  byte-stability); any further trust-affecting change is a new cert/snapshot
-  `format_version`; pre-freeze artifacts re-mint, never convert.
+  yet). Fielded certs may exist from the freeze (H6 discharged at
+  byzantion/1.5 on the frozen bytes — fielded SE-rooted certs exist;
+  byte-stability remains the standing contract); any further trust-affecting
+  change is a new cert/snapshot `format_version`; pre-freeze artifacts
+  re-mint, never convert.
+- **External-signer minting keeps the ⑥ stamping discipline
+  (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
+  force-stamps `format_version`/`transport_key_kind`/`key_provenance`/
+  `issuer_key_sec1` itself; custody crosses ONLY as the closed enum
+  (`se`/`strongbox` — `dev_software` is structurally unrepresentable in
+  the external path; software roots use `MeshRoot`), never a raw u32.
+  Platform enclave layers sign and self-attest custody (Swift/SE now;
+  Android later — StrongBox is token 2; TEE-tier custody requires a NEW
+  appended token, never aliased to `strongbox`, ADR 0016); the C-ABI shim
+  (`ios/mesh-cert-ffi`, its own workspace) is marshaling only — no trust
+  logic outside the gate-covered crate, and the workspace allowed-`unsafe`
+  set is unchanged. The committed vectors under
+  `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language
+  conformance contract; platform fixtures are verified in the DEFAULT
+  gate.
 - **Authority/issuer identity is a claim, never a key source.** The
   `authority_key_sec1` (snapshot) and `issuer_key_sec1` (cert) fields say
   which pinned trust anchor to verify against: a verifier MUST resolve them
@@ -1678,7 +1695,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   config opt-in; recorded evidence names its policy (realized at
   byzantion/1.3: `[mesh] verifier_policy`, absent = `Production`; the opt-in
   is `"allow-dev-software"`, WARN-logged, and the mesh startup line names
-  the resolved policy).
+  the resolved policy, and the first `Production` live evidence is
+  byzantion/1.5 (`results/M1.5.jsonl`: SE-rooted admission + the
+  dev_software refusal)).
 - **Mesh transport is iroh behind the `MeshTransport` seam (ADR 0015).** QUIC/TLS 1.3,
   dial-by-`EndpointId`, hole-punch + relay fallback; the seam (`proxenos-ipc`'s
   OFF-by-default `mesh` feature) keeps the choice reversible. Admission is the H1

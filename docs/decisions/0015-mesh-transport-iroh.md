@@ -191,6 +191,14 @@ criteria):
   > attribution, and the relay operator's metadata view archived (0012 §2's conceded
   > envelope, measured). H6 (iOS Secure-Enclave root) remains — M1.5. Close text in the
   > byzantion/phase-1 PRD M1.4 section.
+  > ✅ **H6 discharged at byzantion/1.5 (2026-07-04) — the deferred set is
+  > complete:** an iOS Secure-Enclave P-256 root (Proxenos Root, `ios/`)
+  > minted a format-identical `se`-provenance chain and a minimal fleet
+  > admitted it under `Production` policy through the standing fsn1 relay —
+  > the first Production-policy live evidence; a `dev_software` control chain
+  > was refused under the same policy in the same run
+  > (`results/M1.5.jsonl`). byzantion/phase-1 CLOSES at `0.13.0`; close text
+  > in the PRD M1.5 section.
 - **If a no-go had emerged** (e.g. `after_handshake` could not reject before app data), this
   ADR would be withdrawn, 0011/0012 would stand, and the `MeshTransport` seam would host a
   WireGuard/Noise implementation instead. H1 removed that branch.

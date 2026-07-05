@@ -89,7 +89,7 @@ row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
 | `0.11.0` | v1.0/phase-11 close (Pi + OpenCode harnesses) |
 | `0.12.0` | v1.0/phase-12 close (Windows-native HCS sandbox) — last ledger-read version |
 | `0.12.1` | patch: post-phase-12 docs de-risk (`future/0031` Path B) |
-| `0.13.0` | byzantion/phase-1 close (mesh transport) — PLANNED; the first decoupled minor |
+| `0.13.0` | byzantion/phase-1 close (mesh transport) — the first decoupled minor |
 
 ## One-time artifacts
 

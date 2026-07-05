@@ -169,16 +169,14 @@ under `docs/architecture/`, close detail in commit bodies):
   criterion 8) are named-deferred. Deep-dive: `invariants.md` "Windows native
   sandbox" + the M12.x commit bodies.
 
-**Open: byzantion/phase-1 — mesh transport** (PRD
-`docs/prds/byzantion/phase-1-mesh-transport.md`; generation Β): opened 2026-07-01 on
-the iroh graduation (ADR 0015, PR #47). **1.1 (Custom-relay ENTRY gate) DISCHARGED
-2026-07-03; 1.2 (cert-format freeze) DONE 2026-07-03 — the format is FROZEN; 1.3
-(daemon supervisor — `crates/proxenos-mesh`, teardown/presence) DONE 2026-07-03,
-live run recorded; 1.4 (fleet validation — `path_report` + the `m14` harness) DONE
-2026-07-04, the four-seat fleet run recorded PASS (`results/M1.4.jsonl`; the
-ratified fleet deviation + honest close text in the PRD)** — close texts in the
-PRD milestone sections. Next: 1.5 (iOS SE root) hardware. No bump until close
-(→ `0.13.0`, the next minor — `docs/versioning.md`).
+**Closed: byzantion/phase-1 — mesh transport** (`0.13.0`; PRD
+`docs/prds/byzantion/phase-1-mesh-transport.md`; generation Β): the iroh substrate
+over five milestones — 1.1 custom-relay entry gate · 1.2 cert-format FREEZE ·
+1.3 daemon mesh supervisor (`crates/proxenos-mesh`) · 1.4 four-seat fleet
+validation (`results/M1.4.jsonl`) · 1.5 iOS Secure-Enclave root (`ios/` —
+Proxenos Root + the quarantined mesh-cert-ffi shim; H6 discharged, the FIRST
+`Production`-policy live evidence, `results/M1.5.jsonl`). Close texts in the PRD
+milestone sections; phase-2 (coordination) NOT opened.
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -190,10 +188,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **43**; workspace version **0.12.1** (a post-phase-12
-docs-de-risk patch on the v1.0/phase-12 close `0.12.0` — the `future/0031` Path B
-build-vs-adopt call: stopgap-and-wait, build-pairwise-natively-not-adopt if forced,
-never a permanent IR; detail in that note). The full version history — every phase
+Registered audit kinds total **43**; workspace version **0.13.0** (the
+byzantion/phase-1 close). The full version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
@@ -244,7 +240,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (OPEN) · 2 coordination · 3 identity · 4 routing · 5 UI · 6 billing (2–6 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination · 3 identity · 4 routing · 5 UI · 6 billing (2–6 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -706,6 +702,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   registry append-only; the observability contract gained the periodic advisory
   `path_report` at byzantion/1.4 (debug-level telemetry; the event registry is
   append-only) — full text in invariants.md.
+- External-signer minting keeps the ⑥ stamping discipline (byzantion/1.5): custody
+  is a closed enum, the shim (`ios/mesh-cert-ffi`, its own workspace) is
+  marshaling-only, and the committed vectors under
+  `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
+  contract — full text in invariants.md.
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.
