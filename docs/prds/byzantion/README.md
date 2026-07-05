@@ -38,16 +38,19 @@ epoch, symmetric admission enforced), the daemon-side connection supervisor
 doesn't own), then the hardware-gated evidence (fleet H2/H4-measured/H3b-NAT; iOS H6
 Secure-Enclave root) as discrete end-of-phase milestones.
 
-### byzantion/phase-2 — Fleet coordination (sketch)
+### byzantion/phase-2 — Fleet coordination — **OPEN 2026-07-04** ([PRD](phase-2-fleet-coordination.md))
 
-The coordinator: membership + discovery distribution over the frozen snapshot format
-(epoch over {certs, revocation}, delivered atomically), self-hostable, zero-knowledge
-(holds no keys, never signs bindings, may publish a `name→EndpointId` map — ADR 0012).
-The base coordinator is AGPL in-workspace; the multi-user/enterprise tier enters `ee/`
-here or later (ADR 0010). ADR 0005's split: transport (phase-1), then membership and
-discovery on top (this phase). Phase-1 forward requirement (the cross-node A2A
-confirmation, recorded in the M1.3 spec): the coordinator's `NodeAddr` schema carries
-per-service capability flags (presence / inference / a2a).
+The base coordinator **agora** (`proxenos-agora` — ADR 0010's one component:
+cert distribution + discovery + relay, the spike relay graduated into the
+workspace), membership distribution over the frozen snapshot format via
+`proxenos/coord/1` (push-on-change + poll backstop + bidirectional epoch
+reconciliation), the advisory NodeAddr directory (per-service capability flags —
+the phase-1 forward requirement; no member IPs), a RAM-only Zero-Data-Retention
+posture, the first mesh audit kinds (43 → 46), `ee/` scaffolding, and the
+Proxenos Root epoch>1 ceremony — closing with the capstone: the M1.5 SE root
+signing new epochs distributed by agora and fsn1 graduating to SE + `Production`
+permanently. Four milestones; close version `0.14.0`. All seven planning forks
+operator-ratified 2026-07-04 (the PRD's resolved-decisions ledger).
 
 ### byzantion/phase-3 — Cross-machine identity and audit (sketch)
 
