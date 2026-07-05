@@ -32,6 +32,9 @@ serde.workspace = true
 toml.workspace = true
 proxenos-store.workspace = true
 proxenos-audit.workspace = true
+# byzantion/2.1: the mesh audit pump builds the three mesh.* payloads
+# directly (promoted from dev-dependencies; already in the tree via kernel).
+proxenos-proto.workspace = true
 proxenos-identity.workspace = true
 proxenos-capabilities.workspace = true
 # TODO(post-release): gate `--backend memory` out of production
@@ -90,7 +93,6 @@ proxenos-hcs-helper.workspace = true
 wiremock = { workspace = true }
 anyhow.workspace = true
 prost.workspace = true
-proxenos-proto.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

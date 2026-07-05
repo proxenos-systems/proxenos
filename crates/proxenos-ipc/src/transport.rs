@@ -903,11 +903,8 @@ mod tests {
         }
         const TEST_SERVICE: &str = "proxenosv1-test";
         let (sk_a, sk_b, sk_c) = (random_secret(), random_secret(), random_secret());
-        let (id_a, id_b, id_c) = (
-            *sk_a.public().as_bytes(),
-            *sk_b.public().as_bytes(),
-            *sk_c.public().as_bytes(),
-        );
+        // The stranger's id deliberately never enters a cert.
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
         let root = MeshRoot::generate();
         let certs = vec![
             root.mint(member_payload(id_a, "dev-a")).unwrap(),

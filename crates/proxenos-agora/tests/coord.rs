@@ -735,6 +735,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         }],
         lan_discovery: false,
         loopback_only: true,
+        events: None,
     })
     .await
     .unwrap();

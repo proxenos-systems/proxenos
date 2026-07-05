@@ -128,6 +128,52 @@ impl std::fmt::Display for SnapshotSource {
     }
 }
 
+impl SnapshotSource {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Coordinator => "coordinator",
+        }
+    }
+}
+
+/// Consequential mesh lifecycle facts, surfaced for the daemon's audit pump
+/// (byzantion/2.1 — the three `mesh.*` kinds). The supervisor itself stays
+/// audit-free (no proxenos-audit edge; agora shares this machinery and must
+/// never write a seat's chain): the DAEMON consumes this channel and appends
+/// kernel-initiated entries (all-None actors) until `Requestor::FleetPeer`
+/// threads real attribution (byzantion/phase-3). Absent sender = the events
+/// are log-only (the hermetic-test and agora postures).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeshEvent {
+    /// A snapshot passed the ONE install gate.
+    SnapshotInstalled {
+        /// The installed epoch.
+        epoch: u64,
+        /// Authorized endpoints in the new set.
+        members: usize,
+        /// The pinned SEC1 anchor it verified against.
+        authority_key_sec1: Vec<u8>,
+        /// `"file"` | `"coordinator"` (append-only).
+        source: &'static str,
+    },
+    /// A candidate was refused (verification failure or rollback).
+    SnapshotRejected {
+        /// Operational text ("decode: …", "verify: …", "rollback_refused: …").
+        reason: String,
+        /// `"file"` | `"coordinator"` (append-only).
+        source: &'static str,
+    },
+    /// A peer left the set at an epoch advance — ONCE per peer per epoch
+    /// (the install-time old ∖ new diff), never per connection.
+    PeerRemoved {
+        /// The departed `EndpointId`.
+        peer: MeshId,
+        /// The epoch at which it departed.
+        epoch: u64,
+    },
+}
+
 /// Everything the supervisor needs to start. The daemon builds this from the
 /// `[mesh]` config table; tests build it directly with ms-scale knobs.
 pub struct MeshConfig {
@@ -162,6 +208,9 @@ pub struct MeshConfig {
     /// Bind loopback-only (the hermetic-test posture; the daemon always
     /// passes `false`).
     pub loopback_only: bool,
+    /// The consequential-event feed (see [`MeshEvent`]). The daemon wires
+    /// its audit pump here; `None` = log-only.
+    pub events: Option<mpsc::UnboundedSender<MeshEvent>>,
 }
 
 /// Why [`MeshSupervisor::start`] refused to bring the mesh up. All of these
@@ -325,6 +374,8 @@ pub(crate) struct SupervisorCore {
     /// Retained for the coordinator clients (fetch claims + the
     /// send-me-yours answer). Written ONLY by `try_install` on success.
     installed: Arc<RwLock<InstalledSnapshot>>,
+    /// The consequential-event feed (None = log-only).
+    events: Option<mpsc::UnboundedSender<MeshEvent>>,
     registry: HashMap<MeshId, Vec<SupervisedConn>>,
     last_presence: HashMap<MeshId, PeerPresence>,
     redial: HashMap<MeshId, RedialState>,
@@ -337,6 +388,14 @@ pub(crate) struct SupervisorCore {
 }
 
 impl SupervisorCore {
+    fn emit_event(&self, ev: MeshEvent) {
+        if let Some(tx) = &self.events {
+            // An unbounded send fails only when the daemon-side receiver is
+            // gone (shutdown); nothing to do but keep running.
+            let _ = tx.send(ev);
+        }
+    }
+
     fn thresholds(&self) -> Thresholds {
         Thresholds {
             degraded_misses: self.keepalive.degraded_misses,
@@ -380,6 +439,10 @@ impl SupervisorCore {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
+                self.emit_event(MeshEvent::SnapshotRejected {
+                    reason: format!("decode: {e}"),
+                    source: source.as_str(),
+                });
                 return false;
             }
         };
@@ -392,10 +455,14 @@ impl SupervisorCore {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
+                self.emit_event(MeshEvent::SnapshotRejected {
+                    reason: format!("verify: {e}"),
+                    source: source.as_str(),
+                });
                 return false;
             }
         };
-        let (epoch, members) = {
+        let (epoch, members, removed) = {
             let mut cur = self
                 .authorized
                 .write()
@@ -408,10 +475,19 @@ impl SupervisorCore {
                 // it holds strictly newer than the client's claim — a
                 // refusal here is a genuinely stale channel.
                 tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
+                self.emit_event(MeshEvent::SnapshotRejected {
+                    reason: format!("rollback_refused: current={current} candidate={cand}"),
+                    source: source.as_str(),
+                });
                 return false;
             }
+            let removed: Vec<MeshId> = cur
+                .member_ids()
+                .filter(|id| !candidate.contains(id))
+                .copied()
+                .collect();
             *cur = candidate;
-            (cur.epoch(), cur.len())
+            (cur.epoch(), cur.len(), removed)
         };
         {
             let mut installed = self
@@ -422,6 +498,15 @@ impl SupervisorCore {
             installed.epoch = epoch;
         }
         tracing::info!(target: "mesh", epoch, members, source = %source, "snapshot_installed");
+        self.emit_event(MeshEvent::SnapshotInstalled {
+            epoch,
+            members,
+            authority_key_sec1: self.root_pub.clone(),
+            source: source.as_str(),
+        });
+        for peer in removed {
+            self.emit_event(MeshEvent::PeerRemoved { peer, epoch });
+        }
         #[cfg(test)]
         self.tap(TapEvent::SnapshotInstalled {
             epoch,
@@ -996,6 +1081,7 @@ impl MeshSupervisor {
             local_id: endpoint_id,
             directory: HashMap::new(),
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            events: cfg.events,
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -1304,6 +1390,7 @@ mod tests {
             coordinators: vec![],
             lan_discovery: false,
             loopback_only: true,
+            events: None,
         }
     }
 
@@ -1866,6 +1953,7 @@ mod tests {
             local_id: id_a,
             directory: HashMap::new(),
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            events: None,
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -2039,6 +2127,7 @@ mod tests {
             local_id: id_a,
             directory: HashMap::new(),
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            events: None,
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -2508,9 +2597,11 @@ mod tests {
     }
 
     /// The one-gate arbitration table: exact sequences, exact outcomes,
-    /// exact source attribution (the proptest sibling below covers breadth).
+    /// exact source attribution — asserted on the MeshEvent feed exactly as
+    /// the daemon's audit pump consumes it (the proptest sibling below
+    /// covers breadth).
     #[tokio::test]
-    async fn one_gate_arbitrates_both_sources_by_highest_valid_epoch() {
+    async fn one_gate_arbitrates_both_sources_and_feeds_the_audit_events() {
         let dir = tempfile::tempdir().unwrap();
         let key_path = dir.path().join("mesh/transport.key");
         let id_a = load_or_create_transport_key(&key_path)
@@ -2518,22 +2609,48 @@ mod tests {
             .endpoint_id();
         let root = MeshRoot::generate();
         let members = [(id_a, "dev-a")];
-        let snap = |e: u64| snapshot_bytes(&root, e, &members, &[]);
-        let paths = write_paths(dir.path(), &root, &snap(1));
-        let cfg = config(&paths, inert_keepalive(), vec![]);
+        let snap = |e: u64, revoke: bool| {
+            let revoked: &[&str] = if revoke { &["dev-a"] } else { &[] };
+            snapshot_bytes(&root, e, &members, revoked)
+        };
+        let paths = write_paths(dir.path(), &root, &snap(1, false));
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+        cfg.events = Some(ev_tx);
         let (mut tap, mut sup) = start_tapped(cfg).await;
-        // start() already installed epoch 1 from the file (untapped — the
-        // tap attaches after start).
+        // start() installed epoch 1 from the file — the feed carries it
+        // (the tap does not; it attaches after start).
+        assert!(matches!(
+            ev_rx.try_recv(),
+            Ok(MeshEvent::SnapshotInstalled {
+                epoch: 1,
+                members: 1,
+                source: "file",
+                ..
+            })
+        ));
 
         // Coordinator delivers 3: installs. File rewrites to 2: refused
         // (rollback), set kept. Coordinator replays 3: refused. File jumps
         // to 5: installs — the gate is source-blind, the epoch decides.
-        sup.core
-            .on_event(Event::CoordinatorSnapshot { bytes: snap(3) });
-        sup.core.on_tick(Some(snap(2)));
-        sup.core
-            .on_event(Event::CoordinatorSnapshot { bytes: snap(3) });
-        sup.core.on_tick(Some(snap(5)));
+        // Then the coordinator delivers 6 REVOKING dev-a (peer_removed,
+        // once) and 7 with dev-a still revoked (NO second peer_removed —
+        // once per peer per epoch means once per DEPARTURE, not per epoch
+        // it stays gone).
+        sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: snap(3, false),
+        });
+        sup.core.on_tick(Some(snap(2, false)));
+        sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: snap(3, false),
+        });
+        sup.core.on_tick(Some(snap(5, false)));
+        sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: snap(6, true),
+        });
+        sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: snap(7, true),
+        });
 
         let mut installs = Vec::new();
         while let Ok(ev) = tap.try_recv() {
@@ -2541,16 +2658,86 @@ mod tests {
                 installs.push((epoch, source));
             }
         }
-        assert_eq!(installs, vec![(3, "coordinator"), (5, "file")]);
+        assert_eq!(
+            installs,
+            vec![
+                (3, "coordinator"),
+                (5, "file"),
+                (6, "coordinator"),
+                (7, "coordinator")
+            ]
+        );
+
+        // The audit feed, in order: installs, rejections (reasons the pump
+        // records verbatim), and EXACTLY ONE removal for dev-a.
+        let mut feed = Vec::new();
+        while let Ok(ev) = ev_rx.try_recv() {
+            feed.push(ev);
+        }
+        let authority = root.root_public_sec1();
+        assert_eq!(
+            feed,
+            vec![
+                MeshEvent::SnapshotInstalled {
+                    epoch: 3,
+                    members: 1,
+                    authority_key_sec1: authority.clone(),
+                    source: "coordinator",
+                },
+                MeshEvent::SnapshotRejected {
+                    reason: "rollback_refused: current=3 candidate=2".into(),
+                    source: "file",
+                },
+                MeshEvent::SnapshotRejected {
+                    reason: "rollback_refused: current=3 candidate=3".into(),
+                    source: "coordinator",
+                },
+                MeshEvent::SnapshotInstalled {
+                    epoch: 5,
+                    members: 1,
+                    authority_key_sec1: authority.clone(),
+                    source: "file",
+                },
+                MeshEvent::SnapshotInstalled {
+                    epoch: 6,
+                    members: 0,
+                    authority_key_sec1: authority.clone(),
+                    source: "coordinator",
+                },
+                MeshEvent::PeerRemoved {
+                    peer: id_a,
+                    epoch: 6,
+                },
+                MeshEvent::SnapshotInstalled {
+                    epoch: 7,
+                    members: 0,
+                    authority_key_sec1: authority,
+                    source: "coordinator",
+                },
+            ],
+            "exact feed incl. ONCE-per-departure peer_removed"
+        );
         assert_eq!(
             sup.core
                 .installed
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .epoch,
-            5,
+            7,
             "the retained snapshot tracks the gate"
         );
+
+        // A garbage candidate feeds a decode rejection.
+        sup.core.on_event(Event::CoordinatorSnapshot {
+            bytes: b"garbage".to_vec(),
+        });
+        assert!(matches!(
+            ev_rx.try_recv(),
+            Ok(MeshEvent::SnapshotRejected {
+                source: "coordinator",
+                ref reason,
+            }) if reason.starts_with("decode: ")
+        ));
     }
 
     mod source_arbitration_proptest {
@@ -2620,6 +2807,7 @@ mod tests {
                 registry: HashMap::new(),
                 last_presence: HashMap::new(),
                 redial: HashMap::new(),
+                events: None,
                 last_snapshot_bytes: None,
                 next_conn_id: 1,
                 tx,

@@ -56,7 +56,12 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   **40** (+`credential.resolved` with its emitter, `Broker::resolve_for_daemon`,
   v1.0/5.2) → **42** (+2 `route.alias_set`/`route.alias_removed` from the
   v1.0/phase-6 route-alias registry, v1.0/6.1) → **43** (+`route.decided`, the
-  per-decision kind, with its kernel emitter in `route_dry_run`, v1.0/6.3). New
+  per-decision kind, with its kernel emitter in `route_dry_run`, v1.0/6.3) →
+  **46** (+3 `mesh.snapshot_installed`/`mesh.snapshot_rejected`/
+  `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
+  supervisor's `MeshEvent` feed; kernel-initiated all-`None` actors until
+  `Requestor::FleetPeer`, byzantion/phase-3; `source ∈ {file, coordinator}`
+  append-only). New
   kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:

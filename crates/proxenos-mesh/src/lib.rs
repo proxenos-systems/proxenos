@@ -45,9 +45,14 @@
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
 //! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it) |
 //!
-//! # Observability contract (log-only; audit kinds stay 43)
+//! # Observability contract (tracing + the MeshEvent feed)
 //!
-//! The stable observable surface is structured tracing on target `mesh`. The
+//! The stable observable surface is structured tracing on target `mesh`
+//! plus, since byzantion/2.1, the OPTIONAL `MeshEvent` feed
+//! (`MeshConfig::events`) — the daemon's audit pump appends the three
+//! `mesh.*` kinds from it, kernel-initiated, while this crate stays
+//! audit-free (agora shares the machinery and never writes a seat chain).
+//! The
 //! event registry below is APPEND-ONLY (like the ALPN registry — the live-run
 //! harnesses parse these names forever) and splits by role: lifecycle events
 //! (rare transitions) are INFO, periodic telemetry is DEBUG (harnesses run
@@ -109,7 +114,8 @@ pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key, load
 pub use proxenos_mesh_cert::VerifierPolicy;
 #[cfg(feature = "mesh")]
 pub use supervisor::{
-    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshStartError, MeshSupervisor, StaticPeer,
+    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshSupervisor,
+    StaticPeer,
 };
 
 /// The ONE ALPN this supervisor binds (see the crate-level registry table).

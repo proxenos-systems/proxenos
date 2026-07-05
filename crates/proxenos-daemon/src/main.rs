@@ -933,8 +933,15 @@ async fn main() -> anyhow::Result<()> {
     // resolved verifier policy; everything after start rides the task loop.
     #[cfg(feature = "mesh")]
     if let Some(mesh_file) = mesh_file {
-        let cfg = mesh::config_from_file(mesh_file, &state_dir)
+        let mut cfg = mesh::config_from_file(mesh_file, &state_dir)
             .context("resolve the [mesh] config table")?;
+        // byzantion/2.1: the audit pump — the supervisor surfaces
+        // consequential lifecycle facts (snapshot installed/rejected, peer
+        // removed) and the DAEMON appends the three mesh.* kinds,
+        // kernel-initiated, onto the seat's chain.
+        let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
+        cfg.events = Some(events_tx);
+        tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
