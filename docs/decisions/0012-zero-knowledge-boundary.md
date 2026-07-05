@@ -1,6 +1,12 @@
 # ADR 0012 — The zero-knowledge boundary
 
 > **Status:** Accepted
+>
+> ✅ **Implemented at byzantion/2.1–2.2 (`proxenos-agora`):** the base
+> coordinator is built against this enumeration — the data inventory +
+> retention posture in the byzantion/phase-2 PRD is the per-component
+> realization; the recorded automated-distribution run is `results/M2.2.jsonl`.
+>
 > **Date:** 2026-06-24
 > **Resolves:** [ADR 0011](0011-device-cert-format-and-trust-chain.md) deferred
 > `mesh_ip` bind-vs-assign decision → **bind (N)**, via the addressing invariant

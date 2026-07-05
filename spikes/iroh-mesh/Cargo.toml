@@ -56,6 +56,15 @@ proxenos-proto = { path = "../../crates/proxenos-proto" }
 proxenos-ipc = { path = "../../crates/proxenos-ipc", features = ["mesh"] }
 proxenos-mesh-cert = { path = "../../crates/proxenos-mesh-cert" }
 
+# byzantion/2.2: coord-publish + the m22 harness drive the GRADUATED
+# `proxenos/coord/1` client surface (wire types, framing, COORD_ALPN) — the
+# recorded evidence exercises the code that ships, never a spike copy.
+proxenos-mesh = { path = "../../crates/proxenos-mesh", features = ["mesh"] }
+
+# byzantion/2.2: the m22 aggregator reads seat audit chains offline from the
+# collected `<state_dir>/state.db` files (spike-only dep; evidence reader).
+rusqlite = { version = "0.32", features = ["bundled"] }
+
 [[bin]]
 name = "proxd-mesh-probe"
 path = "src/bin/proxd_mesh_probe.rs"
@@ -84,3 +93,19 @@ path = "src/bin/m13.rs"
 [[bin]]
 name = "m14"
 path = "src/bin/m14.rs"
+
+# byzantion/2.2: the Mac-side publisher over `proxenos/coord/1` — the
+# ceremony's distribution leg (2.3's phone output plugs into `publish`
+# unchanged) + the `fetch` probe the m22 criteria read back.
+[[bin]]
+name = "coord-publish"
+path = "src/bin/coord_publish.rs"
+
+# byzantion/2.2: the M2.2 recorded-run harness — per-seat bundle prep
+# (coordinator-consumer config, derived dialing, the LONG poll), the Mac
+# drive phases (fleet-up gate, the epoch-2 publish, the ZDR restart leg, the
+# stamped fault-inject), and the offline aggregator computing the nine §2.2
+# criteria into results/M2.2.jsonl. Parsing contract pinned in src/m22.rs.
+[[bin]]
+name = "m22"
+path = "src/bin/m22.rs"
