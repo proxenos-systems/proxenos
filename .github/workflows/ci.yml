@@ -389,6 +389,25 @@ jobs:
             echo "::error::Swift sources missing the AGPL-3.0-only SPDX header:"; echo "$swift_missing"; exit 1
           fi
           echo "All crate and app sources carry the SPDX header."
+      - name: ee/ license boundary (both directions)
+        # byzantion/2.1 (ADR 0010): ee/ is the commercial tier's OWN
+        # workspace, governed by ee/COMMERCIAL-LICENSE.md. The one-way edge
+        # is enforced both ways: (1) nothing under ee/ may carry the AGPL
+        # SPDX header (the tier line is a license line — mixed headers in
+        # one tree is how boundaries rot); (2) nothing OUTSIDE ee/ may carry
+        # the commercial LicenseRef. The main-header sweep above already
+        # excludes ee/ by construction (it enumerates crates/, app/, ios/).
+        run: |
+          test -f ee/COMMERCIAL-LICENSE.md || { echo "::error::ee/COMMERCIAL-LICENSE.md missing"; exit 1; }
+          agpl_in_ee=$(grep -rl 'SPDX-License-Identifier: AGPL-3.0-only' ee/ || true)
+          if [ -n "$agpl_in_ee" ]; then
+            echo "::error::AGPL SPDX headers inside ee/ (the commercial tier):"; echo "$agpl_in_ee"; exit 1
+          fi
+          commercial_outside=$(grep -rl --exclude-dir=ee --exclude-dir=.git --exclude-dir=.github --exclude-dir=target 'SPDX-License-Identifier: LicenseRef-Proxenos-Commercial' . || true)
+          if [ -n "$commercial_outside" ]; then
+            echo "::error::commercial LicenseRef headers outside ee/:"; echo "$commercial_outside"; exit 1
+          fi
+          echo "ee/ boundary holds in both directions."
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: cargo-deny license gate
