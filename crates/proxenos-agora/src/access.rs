@@ -1,4 +1,8 @@
-//! The relay-side membership gate + revocation complement (byzantion/1.1).
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The relay-side membership gate + revocation complement (byzantion/1.1,
+//! graduated from `spikes/iroh-mesh` at byzantion/2.1).
 //!
 //! [`MeshAccessControl`] implements iroh-relay's `AccessControl` trait backed
 //! by the phone-rooted [`AuthorizedSet`] — relay admission = mesh membership,
@@ -15,13 +19,20 @@
 //! complement of H9's daemon-side teardown that ADR 0015's Consequences
 //! require.
 //!
-//! Every decision is appended as JSONL (the relay-side half of the M1.1
-//! evidence): `allow`, `deny`, `disconnect` (peer-initiated),
+//! The graduation adaptation (the ONE structural change from the spike): the
+//! gate no longer owns its `AuthorizedSet` — it holds the process-wide shared
+//! `Arc<RwLock<AuthorizedSet>>`, so relay admission and the coordinator half's
+//! served snapshot are in lockstep by construction (the PRD's fork-1
+//! rationale: ONE verified install gate across both halves).
+//!
+//! Every decision is appended as JSONL (the deployment-configurable
+//! operational event stream — a strict-ZDR deployment ships it off-box or
+//! disables it): `allow`, `deny`, `disconnect` (peer-initiated),
 //! `revocation_disconnect`, `snapshot_installed`, `snapshot_rollback_refused`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use iroh::EndpointId;
@@ -129,7 +140,9 @@ pub enum SweepOutcome {
 /// The AuthorizedSet-backed relay gate. See the module docs.
 #[derive(Debug)]
 pub struct MeshAccessControl {
-    authorized: RwLock<AuthorizedSet>,
+    /// The process-wide shared set (see the module docs on the graduation
+    /// adaptation). Never held across an await.
+    authorized: Arc<RwLock<AuthorizedSet>>,
     /// Live relay connections: endpoint → its (possibly several) connection
     /// ids. Maintained by `on_connect`/`on_disconnect`; the sweep diffs
     /// against THIS (only live connections can need disconnecting).
@@ -138,10 +151,11 @@ pub struct MeshAccessControl {
 }
 
 impl MeshAccessControl {
-    /// Gate against `initial`; append events to `events_path` when given.
-    pub fn new(initial: AuthorizedSet, events_path: Option<PathBuf>) -> Self {
+    /// Gate against the shared `authorized` set; append events to
+    /// `events_path` when given.
+    pub fn new(authorized: Arc<RwLock<AuthorizedSet>>, events_path: Option<PathBuf>) -> Self {
         Self {
-            authorized: RwLock::new(initial),
+            authorized,
             live: Mutex::new(HashMap::new()),
             events: EventLog { path: events_path },
         }
@@ -225,7 +239,7 @@ impl MeshAccessControl {
     /// admitted against the old set in the instant a revoking snapshot lands
     /// is momentarily invisible to a change-triggered sweep (either not yet in
     /// the live map, or not yet in `Clients`). Re-sweeping every tick bounds
-    /// that exposure to one `poll_secs`, closing the race without holding the
+    /// that exposure to one `sweep_secs`, closing the race without holding the
     /// membership check under the live lock (which would tangle lock order
     /// with `revoked_live`). A connection torn down here leaves the live map
     /// via `on_disconnect`, so a steady state re-sweeps to a no-op.
@@ -382,12 +396,16 @@ mod tests {
         .unwrap()
     }
 
+    fn gate_for(set: AuthorizedSet) -> MeshAccessControl {
+        MeshAccessControl::new(Arc::new(RwLock::new(set)), None)
+    }
+
     #[tokio::test]
     async fn member_allowed_and_registered_nonmember_denied() {
         let ids = test_ids(2);
         let (member, stranger) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
-        let gate = MeshAccessControl::new(set_for(&root, 1, &[(member, "dev-a")], &[]), None);
+        let gate = gate_for(set_for(&root, 1, &[(member, "dev-a")], &[]));
 
         assert!(matches!(
             gate.on_connect(&request_for(member)).await,
@@ -408,7 +426,7 @@ mod tests {
         let ids = test_ids(1);
         let member = ids[0];
         let root = MeshRoot::generate();
-        let gate = MeshAccessControl::new(set_for(&root, 1, &[(member, "dev-a")], &[]), None);
+        let gate = gate_for(set_for(&root, 1, &[(member, "dev-a")], &[]));
 
         // The same endpoint holds two concurrent relay connections.
         let first = request_for(member);
@@ -430,7 +448,7 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
         let members = [(a, "dev-a"), (b, "dev-b")];
-        let gate = MeshAccessControl::new(set_for(&root, 1, &members, &[]), None);
+        let gate = gate_for(set_for(&root, 1, &members, &[]));
         gate.on_connect(&request_for(a)).await;
         gate.on_connect(&request_for(b)).await;
 
@@ -447,7 +465,7 @@ mod tests {
                 assert_eq!(epoch, 2);
                 // `false`: the default Clients registry holds no real relay
                 // connection to shut down — the live end-to-end disconnect is
-                // the M1.1 evidence run's criterion.
+                // recorded-run territory (M1.1; re-proven at m22).
                 assert_eq!(disconnected, vec![(b, false)]);
             }
             other => panic!("expected install, got {other:?}"),
@@ -462,16 +480,16 @@ mod tests {
 
     #[tokio::test]
     async fn periodic_sweep_retries_until_the_revoked_endpoint_leaves_the_live_map() {
-        // The relay calls sweep() every poll tick (not only on snapshot
-        // change) to close the admit-vs-register race. A connection admitted
-        // in that window is still in the live map after the installing sweep
-        // ran, so a later sweep must re-target it — idempotently — until
-        // on_disconnect removes it.
+        // The relay calls sweep() every tick (not only on snapshot change) to
+        // close the admit-vs-register race. A connection admitted in that
+        // window is still in the live map after the installing sweep ran, so a
+        // later sweep must re-target it — idempotently — until on_disconnect
+        // removes it.
         let ids = test_ids(2);
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
         let members = [(a, "dev-a"), (b, "dev-b")];
-        let gate = MeshAccessControl::new(set_for(&root, 1, &members, &[]), None);
+        let gate = gate_for(set_for(&root, 1, &members, &[]));
         gate.on_connect(&request_for(a)).await;
         let b_req = request_for(b);
         gate.on_connect(&b_req).await;
@@ -481,7 +499,7 @@ mod tests {
         gate.install_and_sweep(set_for(&root, 2, &members, &["dev-b"]), &Clients::default());
         assert!(gate.live_endpoints().contains(&b));
 
-        // A no-change poll tick still re-sweeps b (the race-closing property).
+        // A no-change tick still re-sweeps b (the race-closing property).
         assert_eq!(gate.sweep(&Clients::default()), vec![(b, false)]);
         // a is unaffected across sweeps.
         assert!(gate.live_endpoints().contains(&a));
@@ -497,7 +515,7 @@ mod tests {
         let a = ids[0];
         let root = MeshRoot::generate();
         let members = [(a, "dev-a")];
-        let gate = MeshAccessControl::new(set_for(&root, 2, &members, &["dev-x"]), None);
+        let gate = gate_for(set_for(&root, 2, &members, &["dev-x"]));
 
         // A stale (lower-epoch) snapshot is refused…
         let stale = set_for(&root, 1, &members, &[]);
@@ -519,5 +537,38 @@ mod tests {
             }
         ));
         assert_eq!(gate.epoch(), 2);
+    }
+
+    /// The graduation adaptation: the gate reads the SHARED set — an install
+    /// performed by another consumer of the same `Arc` (the coordinator half's
+    /// door) is immediately what admission gates on, no copy to fall stale.
+    #[tokio::test]
+    async fn admission_follows_the_shared_set_written_by_another_consumer() {
+        let ids = test_ids(2);
+        let (a, b) = (ids[0], ids[1]);
+        let root = MeshRoot::generate();
+        let members = [(a, "dev-a"), (b, "dev-b")];
+        let shared = Arc::new(RwLock::new(set_for(&root, 1, &members, &[])));
+        let gate = MeshAccessControl::new(shared.clone(), None);
+
+        assert!(matches!(
+            gate.on_connect(&request_for(b)).await,
+            Access::Allow
+        ));
+
+        // Another holder of the Arc installs the epoch-2 revocation of b.
+        *shared.write().unwrap() = set_for(&root, 2, &members, &["dev-b"]);
+
+        // New admission refuses b, and the very next sweep kills its live
+        // connection — no install_and_sweep call on the gate itself needed.
+        assert!(matches!(
+            gate.on_connect(&request_for(b)).await,
+            Access::Deny { .. }
+        ));
+        assert_eq!(gate.sweep(&Clients::default()), vec![(b, false)]);
+        assert!(matches!(
+            gate.on_connect(&request_for(a)).await,
+            Access::Allow
+        ));
     }
 }

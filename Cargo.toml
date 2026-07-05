@@ -226,6 +226,19 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
 # quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
 iroh = "1"
+# byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
+# the spike's relay-server graduated into the workspace. Server-side only (the
+# `server` feature is enabled at the consumer); optional/feature-gated exactly
+# like iroh, so the default `--workspace` gate never compiles it while the full
+# transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
+# under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
+iroh-relay = "1"
+# byzantion/2.1: rustls surfaces directly in proxenos-agora's relay TLS/ACME
+# assembly (ServerConfig builder with the ring provider — the spike relay's
+# posture, migrated). Already in the lock transitively via reqwest; this entry
+# only makes the direct use explicit. default-features off + ring, matching
+# the reqwest-selected provider.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
 proxenos-audit = { path = "crates/proxenos-audit" }
