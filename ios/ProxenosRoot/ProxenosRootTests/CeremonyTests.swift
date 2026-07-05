@@ -197,6 +197,31 @@ struct MonotonicGuard {
         #expect(retried.epoch == 8)
         #expect(store.baseline?.lastSignedEpoch == 8)
     }
+
+    /// The corrupt-baseline recovery path (PR #56 review finding): a
+    /// present-but-undecodable baseline is LOSS — without the manual
+    /// confirmation the ceremony refuses; with it, it signs confirmed + 1
+    /// and the save heals the blob. The advertised recovery never
+    /// dead-ends.
+    @Test func corruptBaselineRecoversViaTheLossPath() throws {
+        let store = InMemoryBaselineStore(
+            baseline: Baseline(lastSignedEpoch: 3, members: [], signedRequestDigests: [:]))
+        store.corrupt = true
+        let req = request([member("a", "11")])
+
+        #expect(throws: CeremonyError.baselineMissing) {
+            _ = try CeremonyEngine.sign(
+                request: req, signer: SoftwareSigner(), store: store)
+        }
+        #expect(store.corrupt)
+
+        let artifacts = try CeremonyEngine.sign(
+            request: req, signer: SoftwareSigner(), store: store,
+            confirmedLastSignedEpoch: 5)
+        #expect(artifacts.epoch == 6)
+        #expect(!store.corrupt)
+        #expect(try store.load()?.lastSignedEpoch == 6)
+    }
 }
 
 struct DiffTable {

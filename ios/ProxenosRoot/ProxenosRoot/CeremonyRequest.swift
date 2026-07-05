@@ -163,6 +163,7 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case unversioned
     case unsupportedVersion(Int)
     case missingCeremonyID
+    case unreadable
     case empty
     case badName
     case badEndpointID(String)
@@ -178,6 +179,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
                 + "\(CeremonyRequest.supportedVersion))."
         case .missingCeremonyID:
             return "The request carries no ceremony_id — every ceremony needs a fresh one."
+        case .unreadable:
+            return "Could not open the request file — no read access was granted."
         case .empty:
             return "The request contains no members."
         case .badName:

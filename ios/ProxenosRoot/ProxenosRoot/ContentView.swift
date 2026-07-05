@@ -296,7 +296,7 @@ final class CeremonyModel {
         do {
             let url = try result.get()
             guard url.startAccessingSecurityScopedResource() else {
-                throw CeremonyRequestError.empty
+                throw CeremonyRequestError.unreadable
             }
             defer { url.stopAccessingSecurityScopedResource() }
             let loaded = try CeremonyRequest.load(from: url)

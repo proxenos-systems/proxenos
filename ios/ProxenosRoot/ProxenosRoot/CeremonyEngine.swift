@@ -43,7 +43,17 @@ enum CeremonyEngine {
         now: Date = Date(),
         validitySeconds: UInt64 = defaultValiditySeconds
     ) throws -> Artifacts {
-        let stored = try store.load()
+        // A corrupt baseline IS baseline loss (the UI has already warned with
+        // the corruption named): mapping it to absent here lets the
+        // confirmed-epoch fallback engage, and the post-sign save overwrites
+        // the undecodable blob — otherwise the advertised recovery path
+        // dead-ends on this re-load. Keychain hard errors still throw.
+        let stored: Baseline?
+        do {
+            stored = try store.load()
+        } catch BaselineStoreError.corrupt {
+            stored = nil
+        }
         guard
             let baseline = stored
                 ?? confirmedLastSignedEpoch.map({

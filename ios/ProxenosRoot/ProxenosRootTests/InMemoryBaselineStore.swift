@@ -12,13 +12,17 @@ import Foundation
 final class InMemoryBaselineStore: BaselineStore {
     var baseline: Baseline?
     var failNextSave = false
+    /// Simulates a present-but-undecodable keychain blob; a successful save
+    /// heals it, like the real store's overwrite.
+    var corrupt = false
 
     init(baseline: Baseline? = nil) {
         self.baseline = baseline
     }
 
     func load() throws -> Baseline? {
-        baseline
+        if corrupt { throw BaselineStoreError.corrupt }
+        return baseline
     }
 
     func save(_ baseline: Baseline) throws {
@@ -27,5 +31,6 @@ final class InMemoryBaselineStore: BaselineStore {
             throw BaselineStoreError.keychain(-1)
         }
         self.baseline = baseline
+        corrupt = false
     }
 }
