@@ -176,7 +176,13 @@ over five milestones — 1.1 custom-relay entry gate · 1.2 cert-format FREEZE �
 validation (`results/M1.4.jsonl`) · 1.5 iOS Secure-Enclave root (`ios/` —
 Proxenos Root + the quarantined mesh-cert-ffi shim; H6 discharged, the FIRST
 `Production`-policy live evidence, `results/M1.5.jsonl`). Close texts in the PRD
-milestone sections; phase-2 (coordination) NOT opened.
+milestone sections.
+
+**Open: byzantion/phase-2 — fleet coordination** (PRD
+`docs/prds/byzantion/phase-2-fleet-coordination.md`, the ratified seven-fork
+spec; close at `0.14.0`): 2.1 (proxenos-agora + the daemon consumer — the
+trunk) LANDED; 2.2 fsn1 cutover · 2.3 phone epoch>1 · 2.4 the durable-root
+capstone pending.
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -670,8 +676,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   alone doesn't permit proprietary relicensing; load-bearing for the dual-license.
 - Mesh/RoT coordinator is **in-repo** (ADR 0010): base coordinator AGPL in the
   workspace; the multi-user/enterprise tier in `ee/` (commercial `LicenseRef`,
-  source-available, excluded from the default build, entitlement-gated). `ee/` does
-  not exist yet — built in a later mesh phase.
+  source-available, excluded from the default build, entitlement-gated). `ee/` exists as of
+  byzantion/2.1 as scaffolding (no crates; `COMMERCIAL-LICENSE.md` governs; CI
+  enforces the boundary both directions; the tier's own workspace manifest +
+  the `deny.toml` `LicenseRef` arrive with the first crate).
 - License boundary is a **one-way edge**: `ee/` may depend on AGPL crates, **no AGPL
   crate may depend on `ee/`**; the zero-knowledge floor (cert/discovery/relay) stays
   AGPL, never in `ee/`. When `ee/` lands, `deny.toml` accepts its `LicenseRef`.
@@ -700,9 +708,18 @@ or change an invariant, write it **in full there** and add/update **one line** h
   directions on epoch advance (sweep every tick) and owns observation-based advisory
   presence; M1.3 connections carry keepalive only; `[mesh]` config is file-only,
   `verifier_policy` absent = Production; ALPNs are `proxenos/<service>/<version>`,
-  registry append-only; the observability contract gained the periodic advisory
-  `path_report` at byzantion/1.4 (debug-level telemetry; the event registry is
-  append-only) — full text in invariants.md.
+  registry append-only (`proxenos/coord/1` BOUND at byzantion/2.1); the
+  observability contract gained the periodic advisory `path_report` at
+  byzantion/1.4 (debug-level telemetry; the event registry is append-only);
+  byzantion/2.1 added the coordinator source beside the file source into the
+  ONE install gate, derived dialing (membership ∩ directory; static list =
+  override), and default-on mDNS (`lan_discovery = false` to disable; service
+  name `proxenosv1`, append-only) — full text in invariants.md.
+- The base coordinator `proxenos-agora` (byzantion/2.1) is distribution +
+  naming, never enforcement/signing — ordinary-member admission, RAM-only ZDR
+  state, verify-on-ingest + caller-owned install-iff-greater, push never the
+  only path, the directory advisory-only (no member IPs) — full text in
+  invariants.md.
 - External-signer minting keeps the ⑥ stamping discipline (byzantion/1.5): custody
   is a closed enum, the shim (`ios/mesh-cert-ffi`, its own workspace) is
   marshaling-only, and the committed vectors under

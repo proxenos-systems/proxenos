@@ -8,6 +8,10 @@
 
 Copyright (c) 2026 Dustin Douglas. All rights reserved.
 
+*(The repository-root [`COMMERCIAL-LICENSE.md`](../COMMERCIAL-LICENSE.md) is
+the prospectus — why a commercial license and whom to contact; THIS file is
+the grant that governs the `ee/` tree.)*
+
 This license governs all files in and under the `ee/` directory of this
 repository (the **"Commercial Software"**), including any file carrying the
 `SPDX-License-Identifier: LicenseRef-Proxenos-Commercial` header. The

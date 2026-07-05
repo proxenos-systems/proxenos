@@ -61,7 +61,8 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; kernel-initiated all-`None` actors until
   `Requestor::FleetPeer`, byzantion/phase-3; `source ∈ {file, coordinator}`
-  append-only). New
+  append-only; payload growth is append-only so requestor enrichment stays
+  additive). New
   kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
@@ -1533,8 +1534,12 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   workspace build**, and activates only against a valid entitlement JWT. The
   separate-repository + mere-aggregation structure of ADR 0009 decision point 2 is
   RETIRED; the surviving shield is the project's copyright ownership (the HA-CAA),
-  which is what makes the in-repo dual-license sound. (`ee/` does not exist yet — it
-  is built in a later mesh phase; these are the rules it lands under.)
+  which is what makes the in-repo dual-license sound. (`ee/` exists as of
+  byzantion/2.1 as scaffolding — README + `COMMERCIAL-LICENSE.md`, no crates;
+  the CI license job enforces the boundary both directions; the tier's OWN
+  workspace manifest arrives with the first crate, cargo refusing a
+  member-less workspace; root `deny.toml` learns the `LicenseRef` when that
+  first crate lands.)
 
 - **The license boundary is a one-way dependency edge.** `ee/` MAY depend on AGPL
   crates; **no AGPL crate (no `crates/*`, no app member) may depend on `ee/`**. The
@@ -1734,15 +1739,54 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`<state_dir>/mesh/transport.key`, 0600 enforced at startup, never
   logged; the at-rest wrap rides `future/0036`). Production ALPNs are
   namespaced `proxenos/<service>/<version>` and the registry is
-  APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/a2a/1` +
-  `proxenos/inference/1` (reserved — wire-visible forever; reservation ≠
-  binding; the A2A tunneling semantics stay a two-way door).
+  APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/coord/1`
+  (bound, byzantion/2.1 — agora's coordination service, spoken client-side
+  by the daemon); `proxenos/a2a/1` + `proxenos/inference/1` (reserved —
+  wire-visible forever; reservation ≠ binding; the A2A tunneling semantics
+  stay a two-way door).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —
   lifecycle events stay INFO), advisory telemetry only, never a state or
   routing input; `PathMetrics.path_changes` stays a stateless 0 until an
   in-process consumer arrives (byzantion/phase-4).
+  byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
+  plural, file-only) beside the file source — both feed the ONE caller-owned
+  install gate (highest valid epoch wins; the three snapshot events carry
+  the append-only `source ∈ {file, coordinator}` field, and the daemon's
+  audit pump appends the three `mesh.*` kinds off the supervisor's
+  `MeshEvent` feed, kernel-initiated); derived dialing from membership ∩
+  directory (the static list is the manual override); mDNS LAN discovery
+  default-on when mesh is on (`lan_discovery = false` to disable) — a
+  stated local-segment broadcast concession, admission-gated; the service
+  name `proxenosv1` is append-only like the ALPN registry.
+- **The base coordinator is distribution + naming — never enforcement, never
+  a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
+  ORDINARY member (its own transport key + phone-signed cert; no root key, no
+  other device's key) and serves the authority-keyed latest `SignedSnapshot`
+  over `proxenos/coord/1`. It verifies on ingest against its pinned anchor
+  and applies the caller-owned install-iff-greater — hygiene, not trust:
+  consumers ALWAYS re-verify against their own pinned root under their own
+  explicit policy (H9). Any member may publish (the artifact is
+  self-authenticating). Push-on-change is a latency optimization, NEVER the
+  only path — the poll is the reconcile backstop, and fetch reconciles BOTH
+  directions (a server behind a client's claimed epoch pulls from that
+  member). **Agora never persists received membership or directory state**:
+  RAM-only; boot state is deployment-injected and read-only to the service;
+  the event-log destination is deployment-configurable. The freshness
+  limitation is stated: withholding or a stale restart delays updates within
+  the poll/reconciliation bound; it can never forge, roll back, or re-admit
+  past consumers' own verification.
+- **The NodeAddr directory is advisory — never authorization, never
+  identity.** Entries are self-published about-self by members —
+  `{endpoint_id, services (ALPN-segment strings; the service-string registry
+  is append-only), relay_url, published_at}` — and NEVER carry member IPs
+  (`direct_hints` lives only in the operator's `[[mesh.peers]]` config).
+  Agora prunes non-members on every epoch advance. Names derive from the
+  VERIFIED snapshot (device_uuid→EndpointId is phone-signed in the cert) —
+  the published map is a view of signed membership, never a coordinator
+  assertion. Consumers MUST NOT gate authorization, admission, or identity on
+  directory content.
 - **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.

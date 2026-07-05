@@ -304,6 +304,18 @@ a real second region on real iroh docs.
 
 **byzantion/2.1 — proxenos-agora + the daemon consumer (the trunk).**
 
+> **Status: CLOSED 2026-07-05** (parts 1–5 + the close commit on
+> `feat/byzantion-2.1-agora`; exit criteria verified in the closing commit
+> body). Recorded deviations, all operator-visible: the mDNS mechanism is
+> the external `iroh-mdns-address-lookup` crate (iroh 1.0 ships no in-tree
+> mDNS — the recorded PRD risk resolved GO, deny-vetted) under the
+> Proxenos-scoped service name `proxenosv1` (the operator-ratified flip
+> from the `irohv1` default); table/proptest siblings live as modules
+> inside consolidated test binaries (the macOS test-binary budget,
+> operator-approved); ee/'s own workspace manifest arrives with the first
+> crate (cargo refuses a member-less workspace); `COMMERCIAL-LICENSE.md`
+> rides the close review for the ratified operator sign-off.
+
 *What lands where:* a NEW workspace crate `crates/proxenos-agora` (library +
 the `proxenos-agora` binary), empty under the default gate behind its own
 `mesh`-style feature (`mesh = ["proxenos-mesh/mesh", …]`; the default

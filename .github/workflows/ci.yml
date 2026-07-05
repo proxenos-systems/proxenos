@@ -399,11 +399,14 @@ jobs:
         # excludes ee/ by construction (it enumerates crates/, app/, ios/).
         run: |
           test -f ee/COMMERCIAL-LICENSE.md || { echo "::error::ee/COMMERCIAL-LICENSE.md missing"; exit 1; }
-          agpl_in_ee=$(grep -rl 'SPDX-License-Identifier: AGPL-3.0-only' ee/ || true)
+          # Header-anchored (comment-token line start): prose MENTIONS of a
+          # license id — the root COMMERCIAL-LICENSE.md prospectus, ee/'s own
+          # README — are legitimate; only a real SPDX HEADER crosses the line.
+          agpl_in_ee=$(grep -rlE '^[[:space:]]*(//|#|<!--|/\*|\*)[[:space:]]*SPDX-License-Identifier: AGPL-3.0-only' ee/ || true)
           if [ -n "$agpl_in_ee" ]; then
             echo "::error::AGPL SPDX headers inside ee/ (the commercial tier):"; echo "$agpl_in_ee"; exit 1
           fi
-          commercial_outside=$(grep -rl --exclude-dir=ee --exclude-dir=.git --exclude-dir=.github --exclude-dir=target 'SPDX-License-Identifier: LicenseRef-Proxenos-Commercial' . || true)
+          commercial_outside=$(grep -rlE --exclude-dir=ee --exclude-dir=.git --exclude-dir=.github --exclude-dir=target '^[[:space:]]*(//|#|<!--|/\*|\*)[[:space:]]*SPDX-License-Identifier: LicenseRef-Proxenos-Commercial' . || true)
           if [ -n "$commercial_outside" ]; then
             echo "::error::commercial LicenseRef headers outside ee/:"; echo "$commercial_outside"; exit 1
           fi
