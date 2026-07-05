@@ -385,14 +385,19 @@ fn drive_up(flags: &Flags) -> anyhow::Result<()> {
                 log_path.display()
             );
         }
+        // Parse, never substring-match: the raw log carries ANSI sequences
+        // INSIDE `k=v` pairs (tracing-subscriber colors piped output — the
+        // m13 lesson, re-learned live at m22 fleet-up: `to=up` never matches
+        // colored bytes; the parser strips first).
         let content = std::fs::read_to_string(&log_path).unwrap_or_default();
-        let started = content.contains("mesh_started");
-        let coord = content.contains("coordinator_connected");
+        let events = parse_log("mac", &content);
+        let started = events.iter().any(|e| e.event == "mesh_started");
+        let coord = events.iter().any(|e| e.event == "coordinator_connected");
         let ups: Vec<&str> = peer_ids
             .iter()
             .filter(|(_, id)| {
-                !content.lines().any(|l| {
-                    l.contains("presence_changed") && l.contains(id.as_str()) && l.contains("to=up")
+                !events.iter().any(|e| {
+                    e.event == "presence_changed" && e.f("peer") == id && e.f("to") == "up"
                 })
             })
             .map(|(n, _)| n.as_str())
@@ -670,14 +675,12 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         parse_relay_events(&std::fs::read_to_string(flags.require("relay-events")?)?);
 
     let mut events: Vec<Ev> = Vec::new();
-    let mut raw: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut ids = std::collections::HashMap::new();
     for node in NODES {
         let log_path = logs_dir.join(format!("{node}.log"));
         let content = std::fs::read_to_string(&log_path)
             .with_context(|| format!("read {}", log_path.display()))?;
         events.extend(parse_log(node, &content));
-        raw.insert(node.to_string(), content);
         ids.insert(node.to_string(), read_id(&artifacts, node)?);
     }
     events.extend(parse_log("fsn1", &journal));
@@ -712,6 +715,20 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     r.note(
         "cross-clock latencies (publish_sent = the Mac publisher's clock; installs = seat clocks): \
          NTP-synced boxes, ms-scale residue against a 15 s gate"
+            .to_string(),
+    );
+    r.note(
+        "finding (live vs hermetic): the omitted side did NOT see the survivors' code-2 close — \
+         CONNECTION_CLOSE delivery is best-effort and the revoked side degraded via keepalive to \
+         transport_error(\"timed out\") instead; its refused redials DO name the enforcing \
+         component explicitly: peer_closed(code=1, reason=\"unauthorized: endpoint not in mesh \
+         membership\"). Criterion 4's evidence model keys on the code-1 refusals + \
+         no-survivor-registration, not on code-2 reaching the revoked side"
+            .to_string(),
+    );
+    r.note(
+        "finding: cross-LAN mDNS lookup (Mac->Odin) did not resolve in the pre-run smoke; derived \
+         dialing rode the directory relay path throughout (mDNS untested-in-run, non-load-bearing)"
             .to_string(),
     );
     for (flag, label) in [
@@ -800,18 +817,43 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         serde_json::Value::Object(teardown_ts),
     );
 
-    // --- 4. omitted_redial_refused: no re-registration anywhere after the
-    // teardown, with a real observation span (>= 2 redial ticks).
+    // --- 4. omitted_redial_refused. The LIVE evidence model (run-surfaced,
+    // m22): the omitted side experiences the survivors' code-2 sweep as
+    // keepalive death (`transport_error("timed out")`) — the CONNECTION_CLOSE
+    // frame is best-effort and was not processed live (the hermetic runs see
+    // code=2; a recorded finding, not a defect). Its redials then complete a
+    // TRANSPORT handshake (registering transiently on ITS side) and die
+    // milliseconds later with the acceptor's admission close:
+    // `peer_closed(code=1, reason="unauthorized: endpoint not in mesh
+    // membership")` — the enforcing component naming itself. Gate:
+    //   (a) the cut reached the omitted seat (first presence-gone),
+    //   (b) >= 1 explicit code-1 refusal on the omitted seat after the cut,
+    //   (c) NO survivor ever registers the omitted peer post-teardown
+    //       (acceptor-side admission held — the enforcing component),
+    //   (d) the omitted seat HOLDS no connection: its last presence state
+    //       per survivor inside the window is gone,
+    //   (e) a real observation span (>= 2 redial ticks).
     let omitted_cut = events
         .iter()
         .filter(|e| {
             e.node == OMITTED
-                && e.event == "conn_closed"
-                && e.f("reason").starts_with("peer_closed(code=2")
+                && e.event == "presence_changed"
+                && e.f("to") == "gone"
                 && e.ts >= publish_sent - 5.0
         })
         .map(|e| e.ts)
         .min_by(f64::total_cmp);
+    let refused_dials = omitted_cut.map_or(0, |cut| {
+        events
+            .iter()
+            .filter(|e| {
+                e.node == OMITTED
+                    && e.event == "conn_closed"
+                    && e.f("reason").starts_with("peer_closed(code=1")
+                    && e.ts > cut
+            })
+            .count()
+    });
     let survivor_reregistered = survivors().any(|node| {
         events.iter().any(|e| {
             e.node == node
@@ -820,28 +862,37 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
                 && e.ts > last_teardown
         })
     });
-    let omitted_reregistered = omitted_cut.is_some_and(|cut| {
-        events
-            .iter()
-            .any(|e| e.node == OMITTED && e.event == "conn_registered" && e.ts > cut)
+    let omitted_holds_conn = omitted_cut.is_some_and(|_| {
+        survivors().any(|node| {
+            let last_state = events
+                .iter()
+                .filter(|e| {
+                    e.node == OMITTED
+                        && e.event == "presence_changed"
+                        && e.f("peer") == ids[node]
+                        && e.ts <= distribution_end
+                })
+                .max_by(|a, b| a.ts.total_cmp(&b.ts));
+            last_state.is_some_and(|e| e.f("to") != "gone")
+        })
     });
     let span_ok = omitted_cut.is_some_and(|cut| distribution_end - cut >= 2.0 * POLL_SECS as f64);
     r.assert_true(
         "M2.2.omitted_redial_refused",
-        omitted_cut.is_some() && !survivor_reregistered && !omitted_reregistered && span_ok,
+        omitted_cut.is_some()
+            && refused_dials >= 1
+            && !survivor_reregistered
+            && !omitted_holds_conn
+            && span_ok,
     );
-    let dial_failures = raw[OMITTED]
-        .lines()
-        .filter(|l| l.contains("mesh dial failed"))
-        .count();
     r.record(
         "M2.2.omitted_redial_detail",
         serde_json::json!({
             "omitted_cut_observed": omitted_cut.is_some(),
             "observation_span_s": omitted_cut.map(|c| (distribution_end - c).round()),
+            "admission_code1_refusals_on_omitted": refused_dials,
             "survivor_reregistered": survivor_reregistered,
-            "omitted_reregistered": omitted_reregistered,
-            "omitted_dial_failures_logged": dial_failures,
+            "omitted_holds_conn_at_window_end": omitted_holds_conn,
         }),
     );
 

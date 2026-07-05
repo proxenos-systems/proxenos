@@ -64,6 +64,7 @@ struct Args {
     agora_id: String,
     relay_url: Option<String>,
     lan: bool,
+    hints: Vec<std::net::SocketAddr>,
     claim_epoch: u64,
     policy: VerifierPolicy,
 }
@@ -77,6 +78,7 @@ fn parse_args() -> Args {
     let (mut snapshot, mut secret, mut root_pub, mut agora_id, mut relay_url) =
         (None, None, None, None, None);
     let mut lan = false;
+    let mut hints: Vec<std::net::SocketAddr> = Vec::new();
     let mut claim_epoch = 0u64;
     let mut policy = VerifierPolicy::AllowDevSoftware;
     while let Some(flag) = args.next() {
@@ -88,6 +90,7 @@ fn parse_args() -> Args {
             "--agora-id" => agora_id = Some(value()),
             "--relay-url" => relay_url = Some(value()),
             "--lan" => lan = true,
+            "--hint" => hints.push(value().parse().unwrap_or_else(|_| usage())),
             "--claim-epoch" => claim_epoch = value().parse().unwrap_or_else(|_| usage()),
             "--policy" => {
                 policy = match value().as_str() {
@@ -104,8 +107,8 @@ fn parse_args() -> Args {
     else {
         usage()
     };
-    if relay_url.is_none() && !lan {
-        eprintln!("need --relay-url and/or --lan to reach agora");
+    if relay_url.is_none() && !lan && hints.is_empty() {
+        eprintln!("need --relay-url, --lan, and/or --hint to reach agora");
         usage();
     }
     Args {
@@ -116,6 +119,7 @@ fn parse_args() -> Args {
         agora_id,
         relay_url,
         lan,
+        hints,
         claim_epoch,
         policy,
     }
@@ -225,10 +229,10 @@ async fn main() -> anyhow::Result<()> {
         match &args.relay_url {
             Some(url) => {
                 transport
-                    .dial_with_relay(agora_id, url, &[], COORD_ALPN)
+                    .dial_with_relay(agora_id, url, &args.hints, COORD_ALPN)
                     .await
             }
-            None => transport.dial(agora_id, &[], COORD_ALPN).await,
+            None => transport.dial(agora_id, &args.hints, COORD_ALPN).await,
         }
     };
     let conn: Arc<dyn MeshConn> = Arc::from(
