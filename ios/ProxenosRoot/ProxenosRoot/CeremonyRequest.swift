@@ -109,6 +109,37 @@ extension CeremonyRequest: Codable {
     }
 }
 
+extension Data {
+    init?(hexString: String) {
+        let chars = Array(hexString.utf8)
+        guard chars.count.isMultiple(of: 2) else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(chars.count / 2)
+        for index in stride(from: 0, to: chars.count, by: 2) {
+            guard let high = chars[index].hexNibble, let low = chars[index + 1].hexNibble else {
+                return nil
+            }
+            bytes.append(high << 4 | low)
+        }
+        self.init(bytes)
+    }
+
+    var hexString: String {
+        map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+extension UInt8 {
+    fileprivate var hexNibble: UInt8? {
+        switch self {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): return self - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): return self - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): return self - UInt8(ascii: "A") + 10
+        default: return nil
+        }
+    }
+}
+
 enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case unversioned
     case unsupportedVersion(Int)
