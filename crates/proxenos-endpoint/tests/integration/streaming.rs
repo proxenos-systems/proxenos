@@ -170,7 +170,7 @@ async fn counter_balances_after_stream_completes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mid_stream_death_propagates_without_retry() {
-    let (dead_url, dead_conns, _backend) = spawn_truncating_backend().await;
+    let (dead_url, dead_conns, kill, _backend) = spawn_truncating_backend().await;
     let mock = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/messages"))
@@ -198,11 +198,28 @@ async fn mid_stream_death_propagates_without_retry() {
         .send()
         .await
         .unwrap();
-    // The endpoint committed to the first backend (send() returned Ok → 200);
-    // the body then truncates. Consume it (it may end in an error) — the point is
-    // what does NOT happen next.
+    // The endpoint committed to the first backend (send() returned Ok → 200).
+    // Read the first relayed chunk BEFORE killing the backend: it proves the
+    // head + chunk were flushed to the client while the upstream still lived.
+    // (Killing earlier races that flush — hyper aborts the client connection
+    // headless when the upstream chunk and error land in one poll cycle.)
     assert_eq!(resp.status().as_u16(), 200);
-    let _ = resp.bytes().await;
+    let mut stream = resp.bytes_stream();
+    let first = stream.next().await;
+    assert!(
+        matches!(&first, Some(Ok(b)) if !b.is_empty()),
+        "the first chunk was relayed before the death: {first:?}"
+    );
+
+    // NOW the backend dies mid-stream. Consume the rest (it ends in a
+    // truncation error) — the point is what does NOT happen next.
+    kill.send(())
+        .expect("the truncating backend holds the stream open");
+    while let Some(item) = stream.next().await {
+        if item.is_err() {
+            break;
+        }
+    }
 
     assert_eq!(
         dead_conns.load(Ordering::SeqCst),
