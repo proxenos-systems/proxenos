@@ -295,12 +295,10 @@ fn swap_snapshot(state_dir: &Path, from: &Path) -> anyhow::Result<()> {
 }
 
 fn endpoint_hex(artifacts: &ArtifactsDir, name: &str) -> anyhow::Result<String> {
-    Ok(
-        std::fs::read_to_string(artifacts.endpoint_id_path(name))
-            .with_context(|| format!("read {}", artifacts.endpoint_id_path(name).display()))?
-            .trim()
-            .to_lowercase(),
-    )
+    Ok(std::fs::read_to_string(artifacts.endpoint_id_path(name))
+        .with_context(|| format!("read {}", artifacts.endpoint_id_path(name).display()))?
+        .trim()
+        .to_lowercase())
 }
 
 #[tokio::main]
@@ -414,9 +412,12 @@ async fn main() -> anyhow::Result<()> {
     // Restart b on the same state dir (same identity): presence recovers.
     let restart_mark = a.mark();
     b.spawn()?;
-    a.wait_line(restart_mark, "presence up for b after restart", conn_to, |l| {
-        l.contains("presence_changed") && l.contains(&id_b) && l.contains("to=up")
-    })
+    a.wait_line(
+        restart_mark,
+        "presence up for b after restart",
+        conn_to,
+        |l| l.contains("presence_changed") && l.contains(&id_b) && l.contains("to=up"),
+    )
     .await?;
     r.assert_true("M1.3.redial_after_restart_up", true);
 
@@ -445,21 +446,33 @@ async fn main() -> anyhow::Result<()> {
         .is_ok();
     r.assert_true("M1.3.we_dialed_closed_on_revoke", we_dialed_closed);
     let they_dialed_closed = a
-        .wait_line(swap_mark, "they_dialed d closed revoked", teardown_to, |l| {
-            l.contains("conn_closed")
-                && l.contains(&id_d)
-                && l.contains("direction=they_dialed")
-                && l.contains("revoked")
-        })
+        .wait_line(
+            swap_mark,
+            "they_dialed d closed revoked",
+            teardown_to,
+            |l| {
+                l.contains("conn_closed")
+                    && l.contains(&id_d)
+                    && l.contains("direction=they_dialed")
+                    && l.contains("revoked")
+            },
+        )
         .await
         .is_ok();
     r.assert_true("M1.3.they_dialed_closed_on_revoke", they_dialed_closed);
 
     // d OBSERVED the graceful close cause — code AND reason, verbatim.
     let cause_recorded = d
-        .wait_line(d_mark, "d records peer_closed(code=2, revoked)", teardown_to, |l| {
-            l.contains("conn_closed") && l.contains("peer_closed(code=2") && l.contains("revoked")
-        })
+        .wait_line(
+            d_mark,
+            "d records peer_closed(code=2, revoked)",
+            teardown_to,
+            |l| {
+                l.contains("conn_closed")
+                    && l.contains("peer_closed(code=2")
+                    && l.contains("revoked")
+            },
+        )
         .await
         .is_ok();
     r.assert_true("M1.3.graceful_close_cause_recorded", cause_recorded);

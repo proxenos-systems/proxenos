@@ -57,3 +57,6 @@ target
 # the source folder stays local until the branding settles.
 /proxenos_branding/
 
+
+# Xcode per-user state (byzantion/1.5 ios/ Proxenos Root project).
+xcuserdata/

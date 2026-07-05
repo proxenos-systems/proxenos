@@ -1,0 +1,42 @@
+# The byzantion/1.5 C-ABI shim over proxenos-mesh-cert's external-signer
+# mint API — marshaling ONLY: every stamp, guard, and verification lives in
+# the gate-covered crate; this layer converts C buffers to crate calls and
+# back for the platform enclave layers (Swift/SE now, Kotlin later).
+#
+# Its own workspace root (empty `[workspace]` table — the spike-quarantine
+# pattern, mirroring spikes/iroh-mesh) so the mechanical pointer/len `unsafe`
+# stays OUT of the main workspace's allowed-`unsafe` set and the main
+# acceptance gate never builds it. Built and tested explicitly:
+#
+#   cd ios/mesh-cert-ffi && cargo fmt --check && \
+#     cargo clippy --all-targets -- -D warnings && cargo test
+#   ./build-ios.sh   # device + simulator staticlibs -> XCFramework
+
+[workspace]
+
+[package]
+name = "proxenos-mesh-cert-ffi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+# staticlib for the Xcode link; lib so `cargo test` builds the test harness.
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+proxenos-mesh-cert = { path = "../../crates/proxenos-mesh-cert" }
+# The ABI moves ENCODED certs/snapshots (prost bytes) across the boundary —
+# the same encoding lib the crate itself commits to; no new encoding enters.
+prost = "0.13"
+
+[dev-dependencies]
+# The shim's round-trip tests play the external signer directly on p256.
+p256 = "0.13"
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[profile.release]
+# Linked into the iOS app: no unwinding across the FFI boundary, small code.
+panic = "abort"
+lto = true

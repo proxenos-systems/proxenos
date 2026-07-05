@@ -8,6 +8,10 @@
 //!    every outcome is a hard `Err` or a semantically identical set.
 //! 2. **Provenance closed enum** (freeze item ⑥): every `u32` outside the
 //!    known custody classes is rejected under BOTH verifier policies.
+//! 3. **External-mint format identity** (byzantion/1.5, H6's byte claim
+//!    generalized): over ARBITRARY payload fields, the external(`se`) and
+//!    `mint`(`dev_software`) payload bytes differ at exactly the tag-12
+//!    provenance varint.
 //!
 //! Default case count is 1024 per test (set in code so PR runs are
 //! deterministic). The `PROPTEST_CASES` environment variable still takes
@@ -20,9 +24,10 @@ use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CertError, CertPayload, DeviceCert, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
-    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot,
-    TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, verify_cert,
+    AuthorizedSet, CertError, CertPayload, DeviceCert, ExternalKeyCustody, FORMAT_VERSION,
+    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
+    SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, external_cert_payload_bytes,
+    verify_cert,
 };
 
 const CASES: u32 = 1024;
@@ -216,5 +221,71 @@ proptest! {
                 policy
             );
         }
+    }
+}
+
+// =============================================================================
+// 3. External-mint format identity (byzantion/1.5): for arbitrary payload
+//    fields, external(se) vs mint(dev_software) is exactly the tag-12 varint.
+// =============================================================================
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn external_se_and_mint_diff_is_exactly_the_provenance_byte(
+        endpoint in any::<[u8; 32]>(),
+        device in "[ -~]{0,24}",
+        user in "[ -~]{0,16}",
+        role in "[ -~]{0,16}",
+        routes in prop::collection::vec("[ -~]{0,20}", 0..3),
+        not_before in any::<u64>(),
+        not_after in any::<u64>(),
+        capability in proptest::option::of(any::<[u8; 32]>()),
+    ) {
+        let root = MeshRoot::generate();
+        // The unified-slot refusal is its own (deterministic) test; keep this
+        // property on the accepting path.
+        let mut capability = capability.map(|c| c.to_vec()).unwrap_or_default();
+        if capability == endpoint.to_vec() {
+            capability[0] ^= 0x01;
+        }
+        let fields = CertPayload {
+            endpoint_id: endpoint.to_vec(),
+            device_uuid: device,
+            user_id: user,
+            role,
+            chain_depth: 1,
+            allowed_routes: routes,
+            not_after_unix: not_after,
+            format_version: 0,
+            capability_pubkey: capability,
+            transport_key_kind: 0,
+            not_before_unix: not_before,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        };
+        let minted = root.mint(fields.clone()).unwrap();
+        let external = external_cert_payload_bytes(
+            fields,
+            ExternalKeyCustody::SecureEnclave,
+            &root.root_public_sec1(),
+        )
+        .unwrap();
+
+        prop_assert_eq!(external.len(), minted.payload.len());
+        let diffs: Vec<usize> = minted
+            .payload
+            .iter()
+            .zip(external.iter())
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| i)
+            .collect();
+        prop_assert_eq!(diffs.len(), 1, "expected exactly one differing byte, got {:?}", diffs);
+        let i = diffs[0];
+        prop_assert_eq!(u32::from(minted.payload[i]), KEY_PROVENANCE_DEV_SOFTWARE);
+        prop_assert_eq!(u32::from(external[i]), KEY_PROVENANCE_SE);
+        prop_assert_eq!(external[i - 1], 0x60u8); // prost's field-12 varint key
     }
 }

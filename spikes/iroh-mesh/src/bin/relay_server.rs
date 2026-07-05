@@ -132,9 +132,18 @@ async fn main() -> anyhow::Result<()> {
     })?;
     let snapshot_bytes = std::fs::read(&config.snapshot)
         .map_err(|e| anyhow::anyhow!("read snapshot {}: {e}", config.snapshot.display()))?;
-    let initial =
-        AuthorizedSet::from_snapshot(&load_signed_snapshot(&config.snapshot)?, &root_pub, now_unix(), policy)
-            .map_err(|e| anyhow::anyhow!("snapshot {} failed verification: {e}", config.snapshot.display()))?;
+    let initial = AuthorizedSet::from_snapshot(
+        &load_signed_snapshot(&config.snapshot)?,
+        &root_pub,
+        now_unix(),
+        policy,
+    )
+    .map_err(|e| {
+        anyhow::anyhow!(
+            "snapshot {} failed verification: {e}",
+            config.snapshot.display()
+        )
+    })?;
     if initial.is_empty() {
         // Safe (admits nobody) but almost certainly misconfigured — say so.
         tracing::warn!(
