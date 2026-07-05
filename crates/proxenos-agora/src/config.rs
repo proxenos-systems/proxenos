@@ -42,6 +42,8 @@ pub struct Config {
     pub events_jsonl: Option<PathBuf>,
     /// The relay role. Absent = relay off.
     pub relay: Option<RelaySection>,
+    /// The coordinator role (`proxenos/coord/1`). Absent = coordinator off.
+    pub coordinator: Option<CoordinatorSection>,
 }
 
 /// The config spelling of [`VerifierPolicy`].
@@ -85,6 +87,21 @@ pub struct TlsSection {
     pub cache_dir: PathBuf,
 }
 
+/// The coordinator role's endpoint config.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorSection {
+    /// The deployment-INJECTED transport key (64 hex chars, mode 0600).
+    /// Load-only: agora never generates its own identity — a fresh box
+    /// silently minting a key would mint an identity nobody certified.
+    pub transport_key: PathBuf,
+    /// Home-relay URLs for the coordinator endpoint (typically agora's own
+    /// relay half's public URL, so members reach the coord service through
+    /// it). Empty = relays disabled (the LAN-coordinator config).
+    #[serde(default)]
+    pub relay_urls: Vec<String>,
+}
+
 impl Config {
     /// Read and parse the config file.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
@@ -122,6 +139,40 @@ http_bind = "0.0.0.0:3340"
         assert!(cfg.events_jsonl.is_none());
         let relay = cfg.relay.expect("relay role on");
         assert!(relay.tls.is_none());
+        assert!(cfg.coordinator.is_none(), "coordinator role off");
+    }
+
+    #[test]
+    fn coordinator_section_parses_with_and_without_relays() {
+        // Both roles on — the fsn1 shape.
+        let cfg: Config = toml::from_str(
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:3340"
+[coordinator]
+transport_key = "/etc/proxenos-agora/transport.key"
+relay_urls = ["https://relay.example.org"]
+"#,
+        )
+        .unwrap();
+        let coord = cfg.coordinator.expect("coordinator on");
+        assert_eq!(coord.relay_urls, vec!["https://relay.example.org"]);
+
+        // Relay-less LAN coordinator — just a config (fork 1).
+        let cfg: Config = toml::from_str(
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[coordinator]
+transport_key = "/k"
+"#,
+        )
+        .unwrap();
+        assert!(cfg.relay.is_none());
+        let coord = cfg.coordinator.expect("coordinator on");
+        assert!(coord.relay_urls.is_empty(), "relays default off");
     }
 
     #[test]
@@ -165,6 +216,7 @@ boot_snapshot = "/s.bin"
         )
         .unwrap();
         assert!(cfg.relay.is_none());
+        assert!(cfg.coordinator.is_none());
     }
 
     #[test]
@@ -195,6 +247,14 @@ https_bind = "0.0.0.0:2"
 domain = "d"
 contact = "c"
 cache_dir = "/x"
+surprise = true
+"#,
+            // coordinator section
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[coordinator]
+transport_key = "/k"
 surprise = true
 "#,
         ] {

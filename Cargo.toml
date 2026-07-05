@@ -283,3 +283,19 @@ proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 # release (see the dep comment above re: upstream divergence from 0.1.6).
 [patch.crates-io]
 arcbox-vz = { path = "third_party/arcbox-vz" }
+
+# byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode
+# scalar math made the crypto-heavy mesh tests bind on ECDSA (the agora
+# install-gate proptest signs/verifies real snapshots per case: ~80 s at the
+# repo's 1024-case convention; ~4 s with these). Codegen-only — no semantic
+# change, release profile untouched.
+[profile.dev.package.p256]
+opt-level = 2
+[profile.dev.package.primeorder]
+opt-level = 2
+[profile.dev.package.elliptic-curve]
+opt-level = 2
+[profile.dev.package.crypto-bigint]
+opt-level = 2
+[profile.dev.package.sha2]
+opt-level = 2

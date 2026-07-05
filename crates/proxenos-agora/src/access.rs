@@ -12,23 +12,24 @@
 //!
 //! Its second job is the half the stock `iroh-relay` binary cannot do (its
 //! config-native access modes are all connect-time-only): on a snapshot
-//! refresh, [`MeshAccessControl::install_and_sweep`] diffs the rebuilt set
-//! against the LIVE connection registry (maintained via
-//! `on_connect`/`on_disconnect`) and proactively disconnects every connection
-//! whose endpoint left the set, via `Clients::disconnect` — the relay-side
-//! complement of H9's daemon-side teardown that ADR 0015's Consequences
-//! require.
+//! refresh, [`MeshAccessControl::sweep`] diffs the installed set against the
+//! LIVE connection registry (maintained via `on_connect`/`on_disconnect`)
+//! and proactively disconnects every connection whose endpoint left the set,
+//! via `Clients::disconnect` — the relay-side complement of H9's daemon-side
+//! teardown that ADR 0015's Consequences require.
 //!
 //! The graduation adaptation (the ONE structural change from the spike): the
 //! gate no longer owns its `AuthorizedSet` — it holds the process-wide shared
-//! `Arc<RwLock<AuthorizedSet>>`, so relay admission and the coordinator half's
-//! served snapshot are in lockstep by construction (the PRD's fork-1
-//! rationale: ONE verified install gate across both halves).
+//! `Arc<RwLock<AuthorizedSet>>`, and the install door lives in the ONE gate
+//! (`store::AgoraState::install`) both halves consume, so relay admission
+//! and the coordinator half's served snapshot are in lockstep by
+//! construction (the PRD's fork-1 rationale). The run loop sweeps this gate
+//! on every install AND on a periodic tick.
 //!
 //! Every decision is appended as JSONL (the deployment-configurable
 //! operational event stream — a strict-ZDR deployment ships it off-box or
 //! disables it): `allow`, `deny`, `disconnect` (peer-initiated),
-//! `revocation_disconnect`, `snapshot_installed`, `snapshot_rollback_refused`.
+//! `revocation_disconnect`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -110,33 +111,6 @@ fn hex(bytes: [u8; 32]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Outcome of [`MeshAccessControl::install_and_sweep`].
-#[derive(Debug)]
-pub enum SweepOutcome {
-    /// The candidate's snapshot epoch did not advance past the installed one
-    /// (install-iff-greater, byzantion/1.2) — the untrusted snapshot channel
-    /// cannot replay stale state to un-revoke, and a same-epoch different
-    /// snapshot is an authority error (publishing a change requires a new
-    /// epoch). A byte-identical re-read never reaches here (the caller's
-    /// unchanged-bytes check).
-    RollbackRefused {
-        /// The epoch of the currently installed set.
-        current_epoch: u64,
-        /// The (not greater) epoch the candidate carried.
-        candidate_epoch: u64,
-    },
-    /// The candidate was installed.
-    Installed {
-        /// Members in the new set.
-        members: usize,
-        /// The new set's snapshot epoch.
-        epoch: u64,
-        /// Live endpoints that left the set, with whether
-        /// `Clients::disconnect` found a connection to shut down.
-        disconnected: Vec<([u8; 32], bool)>,
-    },
-}
-
 /// The AuthorizedSet-backed relay gate. See the module docs.
 #[derive(Debug)]
 pub struct MeshAccessControl {
@@ -177,55 +151,6 @@ impl MeshAccessControl {
             .keys()
             .copied()
             .collect()
-    }
-
-    /// Install a rebuilt set (install-iff-greater on the snapshot epoch —
-    /// the byzantion/1.2 caller-owned rollback check) and proactively
-    /// disconnect every live connection whose endpoint is no longer a
-    /// member — the ADR 0015 relay-side revocation complement.
-    pub fn install_and_sweep(&self, candidate: AuthorizedSet, clients: &Clients) -> SweepOutcome {
-        {
-            let mut cur = self
-                .authorized
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            if candidate.epoch() <= cur.epoch() {
-                let outcome = SweepOutcome::RollbackRefused {
-                    current_epoch: cur.epoch(),
-                    candidate_epoch: candidate.epoch(),
-                };
-                drop(cur);
-                self.events.emit(
-                    "snapshot_rollback_refused",
-                    None,
-                    None,
-                    Some(format!("{outcome:?}")),
-                );
-                return outcome;
-            }
-            *cur = candidate;
-        }
-
-        let (members, epoch) = {
-            let set = self
-                .authorized
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            (set.len(), set.epoch())
-        };
-        self.events.emit(
-            "snapshot_installed",
-            None,
-            None,
-            Some(format!("members={members} epoch={epoch}")),
-        );
-
-        let disconnected = self.sweep(clients);
-        SweepOutcome::Installed {
-            members,
-            epoch,
-            disconnected,
-        }
     }
 
     /// Disconnect every live connection whose endpoint is not in the currently
@@ -400,6 +325,12 @@ mod tests {
         MeshAccessControl::new(Arc::new(RwLock::new(set)), None)
     }
 
+    fn shared_gate_for(set: AuthorizedSet) -> (Arc<RwLock<AuthorizedSet>>, MeshAccessControl) {
+        let shared = Arc::new(RwLock::new(set));
+        let gate = MeshAccessControl::new(shared.clone(), None);
+        (shared, gate)
+    }
+
     #[tokio::test]
     async fn member_allowed_and_registered_nonmember_denied() {
         let ids = test_ids(2);
@@ -448,28 +379,17 @@ mod tests {
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
         let members = [(a, "dev-a"), (b, "dev-b")];
-        let gate = gate_for(set_for(&root, 1, &members, &[]));
+        let (shared, gate) = shared_gate_for(set_for(&root, 1, &members, &[]));
         gate.on_connect(&request_for(a)).await;
         gate.on_connect(&request_for(b)).await;
 
-        // Revoke device-b at epoch 2 and install: the kill list is exactly B.
-        let candidate = set_for(&root, 2, &members, &["dev-b"]);
-        let outcome = gate.install_and_sweep(candidate, &Clients::default());
-        match outcome {
-            SweepOutcome::Installed {
-                members,
-                epoch,
-                disconnected,
-            } => {
-                assert_eq!(members, 1);
-                assert_eq!(epoch, 2);
-                // `false`: the default Clients registry holds no real relay
-                // connection to shut down — the live end-to-end disconnect is
-                // recorded-run territory (M1.1; re-proven at m22).
-                assert_eq!(disconnected, vec![(b, false)]);
-            }
-            other => panic!("expected install, got {other:?}"),
-        }
+        // The epoch-2 revocation of b lands through the shared set (the ONE
+        // install gate's write); the next sweep's kill list is exactly B.
+        *shared.write().unwrap() = set_for(&root, 2, &members, &["dev-b"]);
+        // `false`: the default Clients registry holds no real relay
+        // connection to shut down — the live end-to-end disconnect is
+        // recorded-run territory (M1.1; re-proven at m22).
+        assert_eq!(gate.sweep(&Clients::default()), vec![(b, false)]);
 
         // A subsequently-connecting revoked endpoint is denied at on_connect.
         assert!(matches!(
@@ -480,23 +400,24 @@ mod tests {
 
     #[tokio::test]
     async fn periodic_sweep_retries_until_the_revoked_endpoint_leaves_the_live_map() {
-        // The relay calls sweep() every tick (not only on snapshot change) to
-        // close the admit-vs-register race. A connection admitted in that
-        // window is still in the live map after the installing sweep ran, so a
-        // later sweep must re-target it — idempotently — until on_disconnect
+        // The relay sweeps every tick (not only on snapshot change) to close
+        // the admit-vs-register race. A connection admitted in that window is
+        // still in the live map after the installing sweep ran, so a later
+        // sweep must re-target it — idempotently — until on_disconnect
         // removes it.
         let ids = test_ids(2);
         let (a, b) = (ids[0], ids[1]);
         let root = MeshRoot::generate();
         let members = [(a, "dev-a"), (b, "dev-b")];
-        let gate = gate_for(set_for(&root, 1, &members, &[]));
+        let (shared, gate) = shared_gate_for(set_for(&root, 1, &members, &[]));
         gate.on_connect(&request_for(a)).await;
         let b_req = request_for(b);
         gate.on_connect(&b_req).await;
 
-        // Install the epoch-2 revocation; b was disconnected-attempted but
-        // (no real relay) stays in the live map.
-        gate.install_and_sweep(set_for(&root, 2, &members, &["dev-b"]), &Clients::default());
+        // The epoch-2 revocation installs; b was disconnect-attempted by the
+        // install-driven sweep but (no real relay) stays in the live map.
+        *shared.write().unwrap() = set_for(&root, 2, &members, &["dev-b"]);
+        assert_eq!(gate.sweep(&Clients::default()), vec![(b, false)]);
         assert!(gate.live_endpoints().contains(&b));
 
         // A no-change tick still re-sweeps b (the race-closing property).
@@ -507,36 +428,6 @@ mod tests {
         // Once b's connection ends, the steady-state sweep is a no-op.
         gate.on_disconnect(EndpointId::from_bytes(&b).unwrap(), b_req.connection_id());
         assert!(gate.sweep(&Clients::default()).is_empty());
-    }
-
-    #[tokio::test]
-    async fn stale_snapshot_cannot_roll_back_a_revocation() {
-        let ids = test_ids(1);
-        let a = ids[0];
-        let root = MeshRoot::generate();
-        let members = [(a, "dev-a")];
-        let gate = gate_for(set_for(&root, 2, &members, &["dev-x"]));
-
-        // A stale (lower-epoch) snapshot is refused…
-        let stale = set_for(&root, 1, &members, &[]);
-        assert!(matches!(
-            gate.install_and_sweep(stale, &Clients::default()),
-            SweepOutcome::RollbackRefused {
-                current_epoch: 2,
-                candidate_epoch: 1,
-            }
-        ));
-        // …and so is a SAME-epoch different snapshot (install-iff-greater:
-        // publishing a change requires advancing the epoch).
-        let same_epoch = set_for(&root, 2, &members, &[]);
-        assert!(matches!(
-            gate.install_and_sweep(same_epoch, &Clients::default()),
-            SweepOutcome::RollbackRefused {
-                current_epoch: 2,
-                candidate_epoch: 2,
-            }
-        ));
-        assert_eq!(gate.epoch(), 2);
     }
 
     /// The graduation adaptation: the gate reads the SHARED set — an install

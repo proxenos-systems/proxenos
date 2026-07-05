@@ -31,6 +31,7 @@
 //! | ALPN | status |
 //! |---|---|
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
+//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — agora's coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora`, spoken client-side by the daemon) |
 //! | `proxenos/a2a/1` | RESERVED name — no implementation (the A2A tunneling semantics stay a two-way door) |
 //! | `proxenos/inference/1` | RESERVED name — no implementation (byzantion/phase-4) |
 //!
@@ -80,6 +81,10 @@
 //! what was OBSERVED, never inferred.
 
 #[cfg(feature = "mesh")]
+pub mod coord;
+#[cfg(feature = "mesh")]
+pub mod endpoint;
+#[cfg(feature = "mesh")]
 mod keepalive;
 #[cfg(feature = "mesh")]
 mod keyfile;
@@ -89,7 +94,7 @@ pub mod presence;
 mod supervisor;
 
 #[cfg(feature = "mesh")]
-pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key};
+pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key, load_transport_key};
 /// Re-exported for the daemon wiring (the policy is part of [`MeshConfig`]'s
 /// surface; consumers should not need a direct proxenos-mesh-cert edge).
 #[cfg(feature = "mesh")]
@@ -100,6 +105,13 @@ pub use supervisor::{KeepaliveConfig, MeshConfig, MeshStartError, MeshSupervisor
 /// The ONE ALPN this supervisor binds (see the crate-level registry table).
 #[cfg(feature = "mesh")]
 pub const PRESENCE_ALPN: &[u8] = b"proxenos/presence/1";
+
+/// The coordination-service ALPN (byzantion/2.1; see the crate-level registry
+/// table). BOUND by `proxenos-agora`'s coordinator half; the daemon speaks it
+/// CLIENT-side only (dialed connections to configured coordinators — never
+/// bound on the daemon's own endpoint).
+#[cfg(feature = "mesh")]
+pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
 
 /// Application close code: daemon shutdown.
 #[cfg(feature = "mesh")]

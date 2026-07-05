@@ -804,13 +804,7 @@ impl MeshSupervisor {
                  chains are accepted (a dev/evidence posture, never production)"
             );
         }
-        let relay = if cfg.relay_urls.is_empty() {
-            iroh::RelayMode::Disabled
-        } else {
-            let map = iroh::RelayMap::try_from_iter(cfg.relay_urls.iter().map(String::as_str))
-                .map_err(|e| MeshStartError::RelayUrl(e.to_string()))?;
-            iroh::RelayMode::Custom(map)
-        };
+        let relay = crate::endpoint::relay_mode(&cfg.relay_urls)?;
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
         let transport = Arc::new(
             IrohTransport::bind(

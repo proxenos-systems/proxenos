@@ -29,11 +29,16 @@ mesh = [
     "dep:iroh",
     "dep:iroh-relay",
     "dep:prost",
+    "dep:proxenos-ipc",
+    "proxenos-ipc/mesh",
+    "dep:proxenos-mesh",
+    "proxenos-mesh/mesh",
     "dep:proxenos-mesh-cert",
     "dep:rustls",
     "dep:serde",
     "dep:serde_json",
     "dep:tokio",
+    "dep:tokio-util",
     "dep:toml",
     "dep:tracing",
     "dep:tracing-subscriber",
@@ -44,11 +49,14 @@ anyhow = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 iroh-relay = { workspace = true, features = ["server"], optional = true }
 prost = { workspace = true, optional = true }
+proxenos-ipc = { workspace = true, optional = true }
+proxenos-mesh = { workspace = true, optional = true }
 proxenos-mesh-cert = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
@@ -57,9 +65,17 @@ tracing-subscriber = { workspace = true, optional = true }
 # ClientRequest construction in the migrated relay-gate tests (post-handshake
 # request shape); test-tree only, exactly as in the spike.
 http = "1"
+proptest = { workspace = true }
 tempfile = { workspace = true }
 
 [[bin]]
 name = "proxenos-agora"
 path = "src/main.rs"
+required-features = ["mesh"]
+
+# The coordinator-half hermetic matrix — ONE consolidated integration binary
+# (endpoint pairs + the ZDR state-dir assertion + the install-gate
+# table/proptest pair as modules; the macOS test-binary budget).
+[[test]]
+name = "coord"
 required-features = ["mesh"]

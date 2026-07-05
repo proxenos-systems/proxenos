@@ -1,0 +1,648 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The coordinator-half hermetic matrix (byzantion/2.1): real iroh endpoint
+//! pairs over loopback (`bind_endpoint_local` — no relay, no discovery, no
+//! n0 contact), driving `proxenos/coord/1` end-to-end against a served
+//! [`AgoraState`], plus the install-gate table + proptest pair.
+//!
+//! ONE consolidated binary (the macOS test-binary budget; the matklad
+//! consolidation direction) — the table/proptest siblings live as modules
+//! here rather than as separate `tests/*_table.rs`/`*_proptest.rs` binaries.
+
+#![cfg(feature = "mesh")]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use prost::Message;
+use proxenos_agora::coord::serve;
+use proxenos_agora::store::{AgoraState, IngestSource, InstallOutcome};
+use proxenos_ipc::{AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshTransport};
+use proxenos_mesh::COORD_ALPN;
+use proxenos_mesh::coord::{
+    CoordRequest, CoordResponse, DirectoryPublish, DirectoryQuery, FetchRequest, NodeAddr, Notify,
+    PublishRequest, coord_request, coord_response, read_frame, write_frame,
+};
+use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot, VerifierPolicy};
+use tokio_util::sync::CancellationToken;
+
+const NEVER_EXPIRES: u64 = u64::MAX;
+/// Generous outer bound for every await (the ~20x multiplier discipline).
+const PATIENCE: Duration = Duration::from_secs(15);
+
+fn payload(id: [u8; 32], device: &str) -> CertPayload {
+    CertPayload {
+        endpoint_id: id.to_vec(),
+        device_uuid: device.to_string(),
+        user_id: "u".to_string(),
+        role: "member".to_string(),
+        chain_depth: 1,
+        allowed_routes: vec![],
+        not_after_unix: NEVER_EXPIRES,
+        format_version: 0, // stamped by mint
+        capability_pubkey: vec![],
+        transport_key_kind: 0, // stamped by mint
+        not_before_unix: 0,
+        key_provenance: 0,       // stamped by mint
+        issuer_key_sec1: vec![], // stamped by mint
+    }
+}
+
+fn snapshot_bytes(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str)],
+    revoked: &[&str],
+) -> Vec<u8> {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
+        .collect();
+    root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+}
+
+fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
+    AuthorizedSet::from_snapshot(
+        &SignedSnapshot::decode(bytes).unwrap(),
+        root_pub,
+        1_800_000_000,
+        VerifierPolicy::AllowDevSoftware,
+    )
+    .unwrap()
+}
+
+fn secret(seed: u8) -> iroh::SecretKey {
+    iroh::SecretKey::from_bytes(&[seed; 32])
+}
+
+/// Agora's own membership entry — agora is an ORDINARY MEMBER (its id is in
+/// every snapshot, exactly like the join-packet design), and symmetric
+/// admission means a dialing member's own hook must admit AGORA's id too.
+/// The id matches the `TestAgora` provisioned seed (0xaa × 32).
+fn agora_member() -> ([u8; 32], &'static str) {
+    (
+        *iroh::SecretKey::from_bytes(&[0xaa; 32]).public().as_bytes(),
+        "agora",
+    )
+}
+
+/// A served agora over loopback: state + endpoint + the serve task.
+struct TestAgora {
+    state: Arc<AgoraState>,
+    id: [u8; 32],
+    hints: Vec<std::net::SocketAddr>,
+    token: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TestAgora {
+    /// Boot an agora on `boot` bytes in `dir` (transport key provisioned at
+    /// `dir/transport.key` — the injected-key path).
+    async fn start(dir: &Path, root: &MeshRoot, boot: &[u8]) -> Self {
+        let key_path = dir.join("transport.key");
+        if !key_path.exists() {
+            // Provision (inject) a fixed identity: hex seed, mode 0600.
+            std::fs::write(&key_path, "aa".repeat(32)).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            }
+        }
+        let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+        let id = key.endpoint_id();
+        let shared = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let state = Arc::new(AgoraState::new(
+            root.root_public_sec1(),
+            VerifierPolicy::AllowDevSoftware,
+            shared.clone(),
+        ));
+        assert!(matches!(
+            state.install(boot, IngestSource::Boot),
+            InstallOutcome::Installed { .. }
+        ));
+        let transport = Arc::new(
+            proxenos_mesh::endpoint::bind_endpoint_local(&key, vec![COORD_ALPN.to_vec()], shared)
+                .await
+                .unwrap(),
+        );
+        let hints = transport.bound_sockets();
+        let token = CancellationToken::new();
+        let task = tokio::spawn(serve(
+            state.clone(),
+            transport,
+            Duration::from_millis(50),
+            token.child_token(),
+        ));
+        Self {
+            state,
+            id,
+            hints,
+            token,
+            task,
+        }
+    }
+
+    async fn stop(self) {
+        self.token.cancel();
+        let _ = self.task.await;
+    }
+}
+
+/// A member endpoint dialing the coord service.
+async fn member_conn(
+    seed: u8,
+    member_set: AuthorizedSet,
+    agora: &TestAgora,
+) -> (Arc<IrohTransport>, Arc<dyn MeshConn>) {
+    let transport = Arc::new(
+        IrohTransport::bind_local(
+            secret(seed),
+            vec![COORD_ALPN.to_vec()],
+            AdmissionHook::new(Arc::new(RwLock::new(member_set))),
+        )
+        .await
+        .unwrap(),
+    );
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        transport
+            .dial(agora.id, &agora.hints, COORD_ALPN)
+            .await
+            .unwrap(),
+    );
+    (transport, conn)
+}
+
+/// One request/response round-trip on a fresh stream.
+async fn request(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> CoordResponse {
+    tokio::time::timeout(PATIENCE, async {
+        let mut stream = conn.open_stream().await.unwrap();
+        write_frame(&mut stream, &req).await.unwrap();
+        read_frame(&mut stream).await.unwrap()
+    })
+    .await
+    .expect("coord round-trip timed out")
+}
+
+fn fetch(authority: &[u8], installed_epoch: u64) -> CoordRequest {
+    CoordRequest {
+        body: Some(coord_request::Body::Fetch(FetchRequest {
+            authority_key_sec1: authority.to_vec(),
+            installed_epoch,
+        })),
+    }
+}
+
+fn publish(snapshot: &[u8]) -> CoordRequest {
+    CoordRequest {
+        body: Some(coord_request::Body::Publish(PublishRequest {
+            snapshot: snapshot.to_vec(),
+        })),
+    }
+}
+
+/// Await the server-initiated Notify on a member's dialed connection.
+async fn await_notify(conn: &Arc<dyn MeshConn>) -> Notify {
+    tokio::time::timeout(PATIENCE, async {
+        let mut stream = conn.accept_stream().await.unwrap();
+        read_frame::<_, Notify>(&mut stream).await.unwrap()
+    })
+    .await
+    .expect("notify timed out")
+}
+
+#[tokio::test]
+async fn fetch_arms_over_the_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_a = *secret(1).public().as_bytes();
+    let members = [(id_a, "dev-a"), agora_member()];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+
+    let member_set = set_from(&snap1, &authority);
+    let (_t, conn) = member_conn(1, member_set, &agora).await;
+
+    // Behind (deny-all boot claim 0) → the stored bytes verbatim.
+    match request(&conn, fetch(&authority, 0)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
+        other => panic!("expected newer, got {other:?}"),
+    }
+    // Current → not-newer.
+    assert!(matches!(
+        request(&conn, fetch(&authority, 1)).await.body,
+        Some(coord_response::Body::NotNewer(_))
+    ));
+    // Ahead → the reconciliation arm.
+    assert!(matches!(
+        request(&conn, fetch(&authority, 7)).await.body,
+        Some(coord_response::Body::SendMeYours(_))
+    ));
+    // Unknown authority → refused.
+    assert!(matches!(
+        request(&conn, fetch(b"someone-else", 0)).await.body,
+        Some(coord_response::Body::FetchRefused(_))
+    ));
+
+    agora.stop().await;
+}
+
+#[tokio::test]
+async fn reconciliation_refeeds_a_stale_coordinator() {
+    // The ZDR stale-restart shape, hermetic: agora boots on STALE epoch-1
+    // state; a member that already installed epoch 2 polls, is told
+    // send-me-yours, publishes — agora installs and then serves epoch 2.
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_a = *secret(1).public().as_bytes();
+    let members = [(id_a, "dev-a"), agora_member()];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &[]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+
+    let (_t, conn) = member_conn(1, set_from(&snap2, &authority), &agora).await;
+
+    // The member's poll: its claim (2) is AHEAD of stale agora (1).
+    assert!(matches!(
+        request(&conn, fetch(&authority, 2)).await.body,
+        Some(coord_response::Body::SendMeYours(_))
+    ));
+    // The member re-feeds (every member is a re-feeder).
+    match request(&conn, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+    assert_eq!(agora.state.epoch(), 2);
+    // A probe fetch behind the new state gets epoch 2's bytes.
+    match request(&conn, fetch(&authority, 1)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap2),
+        other => panic!("expected newer, got {other:?}"),
+    }
+    // Idempotent re-publish is not an error; rollback is refused.
+    assert!(matches!(
+        request(&conn, publish(&snap2)).await.body,
+        Some(coord_response::Body::Installed(_))
+    ));
+    assert!(matches!(
+        request(&conn, publish(&snap1)).await.body,
+        Some(coord_response::Body::PublishRefused(_))
+    ));
+
+    agora.stop().await;
+}
+
+#[tokio::test]
+async fn publish_pushes_notify_and_tears_down_the_revoked_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let (id_a, id_b) = (
+        *secret(1).public().as_bytes(),
+        *secret(2).public().as_bytes(),
+    );
+    let members = [(id_a, "dev-a"), (id_b, "dev-b"), agora_member()];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+
+    let (_ta, conn_a) = member_conn(1, set_from(&snap1, &authority), &agora).await;
+    let (_tb, conn_b) = member_conn(2, set_from(&snap1, &authority), &agora).await;
+
+    // a publishes the revocation of b.
+    match request(&conn_a, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+
+    // The surviving member gets the push (fetches on the same path it polls
+    // on); the revoked member observes the lockstep teardown, not a notify.
+    let notify = await_notify(&conn_a).await;
+    assert_eq!(notify.epoch, 2);
+    assert_eq!(notify.authority_key_sec1, authority);
+    let cause = tokio::time::timeout(PATIENCE, conn_b.closed())
+        .await
+        .expect("revoked member's coord conn must close");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: 2,
+            reason: b"revoked".to_vec(),
+        }
+    );
+
+    // The revoked member's redial is refused at admission (its own stale
+    // hook still allows; the refusal is agora's).
+    let redial = IrohTransport::bind_local(
+        secret(2),
+        vec![COORD_ALPN.to_vec()],
+        AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
+    )
+    .await
+    .unwrap();
+    match redial.dial(agora.id, &agora.hints, COORD_ALPN).await {
+        Err(_) => {}
+        Ok(conn) => {
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("refused redial must die");
+            assert!(
+                matches!(cause, CloseCause::Peer { code: 1, .. }),
+                "the refusal is agora's admission reject: {cause:?}"
+            );
+        }
+    }
+
+    agora.stop().await;
+}
+
+#[tokio::test]
+async fn stranger_is_refused_at_admission_before_any_coord_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_a = *secret(1).public().as_bytes();
+    let snap1 = snapshot_bytes(&root, 1, &[(id_a, "dev-a"), agora_member()], &[]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+
+    // seed 9 is NOT in the membership.
+    let stranger = IrohTransport::bind_local(
+        secret(9),
+        vec![COORD_ALPN.to_vec()],
+        AdmissionHook::new(Arc::new(RwLock::new(set_from(
+            &snap1,
+            &root.root_public_sec1(),
+        )))),
+    )
+    .await
+    .unwrap();
+    match stranger.dial(agora.id, &agora.hints, COORD_ALPN).await {
+        Err(_) => {}
+        Ok(conn) => {
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("stranger conn must die");
+            assert!(matches!(cause, CloseCause::Peer { code: 1, .. }));
+        }
+    }
+
+    agora.stop().await;
+}
+
+#[tokio::test]
+async fn directory_publish_query_about_self_and_prune() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let (id_a, id_b) = (
+        *secret(1).public().as_bytes(),
+        *secret(2).public().as_bytes(),
+    );
+    let members = [(id_a, "dev-a"), (id_b, "dev-b"), agora_member()];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+
+    let (_ta, conn_a) = member_conn(1, set_from(&snap1, &authority), &agora).await;
+    let (_tb, conn_b) = member_conn(2, set_from(&snap1, &authority), &agora).await;
+
+    let entry = |id: [u8; 32], service: &str| NodeAddr {
+        endpoint_id: id.to_vec(),
+        services: vec![service.to_string()],
+        relay_url: None,
+        published_at_unix: 1_800_000_000,
+    };
+    let dir_publish = |e: NodeAddr| CoordRequest {
+        body: Some(coord_request::Body::DirPublish(DirectoryPublish {
+            entry: Some(e),
+        })),
+    };
+    let dir_query = CoordRequest {
+        body: Some(coord_request::Body::DirQuery(DirectoryQuery {})),
+    };
+
+    // About-self holds over the wire: a publishing b's entry is refused.
+    assert!(matches!(
+        request(&conn_a, dir_publish(entry(id_b, "presence")))
+            .await
+            .body,
+        Some(coord_response::Body::DirRefused(_))
+    ));
+    assert!(matches!(
+        request(&conn_a, dir_publish(entry(id_a, "presence")))
+            .await
+            .body,
+        Some(coord_response::Body::DirAck(_))
+    ));
+    assert!(matches!(
+        request(&conn_b, dir_publish(entry(id_b, "presence")))
+            .await
+            .body,
+        Some(coord_response::Body::DirAck(_))
+    ));
+    match request(&conn_a, dir_query.clone()).await.body {
+        Some(coord_response::Body::Listing(l)) => {
+            let mut ids: Vec<_> = l.entries.iter().map(|e| e.endpoint_id.clone()).collect();
+            ids.sort();
+            let mut expect = vec![id_a.to_vec(), id_b.to_vec()];
+            expect.sort();
+            assert_eq!(ids, expect);
+        }
+        other => panic!("expected listing, got {other:?}"),
+    }
+
+    // The epoch-2 revocation prunes b's entry.
+    request(&conn_a, publish(&snap2)).await;
+    let _ = await_notify(&conn_a).await;
+    match request(&conn_a, dir_query).await.body {
+        Some(coord_response::Body::Listing(l)) => {
+            assert_eq!(l.entries.len(), 1);
+            assert_eq!(l.entries[0].endpoint_id, id_a.to_vec());
+        }
+        other => panic!("expected listing, got {other:?}"),
+    }
+
+    agora.stop().await;
+}
+
+/// The ZDR assertion: after ingest traffic (publish, directory writes,
+/// notify), every file under agora's state directory is byte-identical and
+/// no new file appeared — received membership/directory state never touches
+/// durable storage.
+#[tokio::test]
+async fn state_dir_is_byte_unchanged_after_ingest_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_a = *secret(1).public().as_bytes();
+    let members = [(id_a, "dev-a"), agora_member()];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &[]);
+
+    // The full deploy layout: root-pub, boot snapshot, injected key.
+    std::fs::write(dir.path().join("root-pub.sec1"), root.root_public_sec1()).unwrap();
+    std::fs::write(dir.path().join("snapshot.bin"), &snap1).unwrap();
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+
+    let before = dir_contents(dir.path());
+    let (_t, conn) = member_conn(1, set_from(&snap2, &authority), &agora).await;
+    request(&conn, publish(&snap2)).await;
+    let _ = await_notify(&conn).await;
+    request(
+        &conn,
+        CoordRequest {
+            body: Some(coord_request::Body::DirPublish(DirectoryPublish {
+                entry: Some(NodeAddr {
+                    endpoint_id: id_a.to_vec(),
+                    services: vec!["presence".into()],
+                    relay_url: None,
+                    published_at_unix: 1,
+                }),
+            })),
+        },
+    )
+    .await;
+    assert_eq!(agora.state.epoch(), 2, "the ingest traffic really landed");
+
+    let after = dir_contents(dir.path());
+    assert_eq!(before, after, "agora must never persist received state");
+
+    agora.stop().await;
+}
+
+/// Every file under `dir` (recursively) → its bytes.
+fn dir_contents(dir: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                out.insert(path, bytes);
+            }
+        }
+    }
+    out
+}
+
+/// The install-gate invariant, deterministic table (the proptest sibling is
+/// below in `install_gate_proptest`).
+mod install_gate_table {
+    use super::*;
+
+    #[test]
+    fn epoch_sequences_resolve_to_the_highest_valid_epoch() {
+        let root = MeshRoot::generate();
+        let id = [1u8; 32];
+        let members = [(id, "dev-a")];
+        // (sequence of (epoch, revoke) installs, expected final epoch)
+        let cases: &[(&[(u64, bool)], u64)] = &[
+            (&[(1, false), (2, false), (3, false)], 3), // ascending
+            (&[(3, false), (1, false), (2, false)], 3), // stale replays refused
+            (&[(2, false), (2, true)], 2),              // equal-epoch change refused
+            (&[(5, false), (4, true), (5, true)], 5),   // nothing un-revokes 5
+            (&[(1, false), (10, false), (2, false)], 10),
+        ];
+        for (seq, expected) in cases {
+            let state = AgoraState::new(
+                root.root_public_sec1(),
+                VerifierPolicy::AllowDevSoftware,
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+            );
+            for (epoch, revoke) in seq.iter() {
+                let revoked: &[&str] = if *revoke { &["dev-a"] } else { &[] };
+                let bytes = snapshot_bytes(&root, *epoch, &members, revoked);
+                state.install(&bytes, IngestSource::Publish);
+            }
+            assert_eq!(state.epoch(), *expected, "sequence {seq:?}");
+        }
+    }
+}
+
+/// The proptest sibling: for ANY install sequence, the gate resolves to the
+/// running maximum epoch, classifies every outcome against the reference
+/// model, and never regresses.
+mod install_gate_proptest {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    /// The pinned root (SEC1) + the pre-signed snapshot per (epoch, revoke).
+    type Corpus = (Vec<u8>, HashMap<(u64, bool), Vec<u8>>);
+
+    /// One signing pass for the whole run (RFC 6979 signing is deterministic
+    /// but expensive; per-case minting made the test bind on ECDSA signing,
+    /// not on the gate under test).
+    fn corpus() -> &'static Corpus {
+        static CORPUS: OnceLock<Corpus> = OnceLock::new();
+        CORPUS.get_or_init(|| {
+            let root = MeshRoot::generate();
+            let members = [([1u8; 32], "dev-a")];
+            let mut snaps = HashMap::new();
+            for epoch in 1..12u64 {
+                for revoke in [false, true] {
+                    let revoked: &[&str] = if revoke { &["dev-a"] } else { &[] };
+                    snaps.insert(
+                        (epoch, revoke),
+                        snapshot_bytes(&root, epoch, &members, revoked),
+                    );
+                }
+            }
+            (root.root_public_sec1(), snaps)
+        })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+        #[test]
+        fn install_gate_is_monotone_and_classifies_exactly(
+            seq in proptest::collection::vec((1u64..12, any::<bool>()), 1..24)
+        ) {
+            let (root_pub, snaps) = corpus();
+            let state = AgoraState::new(
+                root_pub.clone(),
+                VerifierPolicy::AllowDevSoftware,
+                Arc::new(RwLock::new(AuthorizedSet::default())),
+            );
+            // Snapshot bytes are deterministic (RFC 6979 software signing),
+            // so equal (epoch, revoke) pairs are byte-identical.
+            let mut installed: Option<Vec<u8>> = None;
+            let mut max_epoch = 0u64;
+            for (epoch, revoke) in seq {
+                let bytes = snaps[&(epoch, revoke)].clone();
+                let outcome = state.install(&bytes, IngestSource::Publish);
+                match outcome {
+                    InstallOutcome::Installed { epoch: e, .. } => {
+                        prop_assert!(epoch > max_epoch, "installed a non-greater epoch");
+                        prop_assert_eq!(e, epoch);
+                        max_epoch = epoch;
+                        installed = Some(bytes);
+                    }
+                    InstallOutcome::AlreadyCurrent { epoch: e } => {
+                        prop_assert_eq!(e, max_epoch);
+                        prop_assert_eq!(Some(&bytes), installed.as_ref());
+                    }
+                    InstallOutcome::RollbackRefused { current, candidate } => {
+                        prop_assert_eq!(current, max_epoch);
+                        prop_assert_eq!(candidate, epoch);
+                        prop_assert!(epoch <= max_epoch);
+                    }
+                    InstallOutcome::Invalid { reason } => {
+                        return Err(TestCaseError::fail(format!(
+                            "honest snapshot rejected: {reason}"
+                        )));
+                    }
+                }
+                prop_assert_eq!(state.epoch(), max_epoch);
+            }
+        }
+    }
+}

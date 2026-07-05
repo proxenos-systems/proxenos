@@ -99,6 +99,42 @@ impl KeyfileError {
     }
 }
 
+/// Load the transport key at `path`, refusing to generate one — the
+/// injected-key custody posture (byzantion/2.1: agora's transport identity is
+/// deployment-provisioned; a service that silently minted its own key on a
+/// fresh box would mint a NEW identity nobody certified). Same permission and
+/// format checks as [`load_or_create_transport_key`]; an absent file is an
+/// error naming the provisioning requirement.
+pub fn load_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let mode = meta.mode();
+                if mode & 0o077 != 0 {
+                    return Err(KeyfileError::InsecurePermissions {
+                        path: path.display().to_string(),
+                        mode: mode & 0o777,
+                    });
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = &meta; // Windows ACL custody rides future/0036
+            load(path)
+        }
+        Err(e) => Err(KeyfileError::Io {
+            path: path.display().to_string(),
+            source: std::io::Error::new(
+                e.kind(),
+                format!(
+                    "{e} (this loader never generates a key; provision one — 64 hex chars encoding the Ed25519 seed, mode 0600)"
+                ),
+            ),
+        }),
+    }
+}
+
 /// Load the transport key at `path`, generating and persisting a fresh one on
 /// first startup. See the module docs for the custody discipline.
 pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
@@ -248,6 +284,41 @@ mod tests {
             load_or_create_transport_key(&path).unwrap_err(),
             KeyfileError::Malformed { .. }
         ));
+    }
+
+    #[test]
+    fn load_only_variant_never_generates_and_adopts_a_provisioned_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+
+        // Absent: refused with an error naming the provisioning requirement —
+        // the injected-key posture (a fresh box must not mint an identity).
+        let err = load_transport_key(&path).unwrap_err();
+        assert!(matches!(err, KeyfileError::Io { .. }));
+        assert!(err.to_string().contains("never generates"));
+        assert!(!path.exists(), "load-only must not create the file");
+
+        // Provisioned: adopts the identity, same checks as the create path.
+        let seed = [7u8; 32];
+        let expected = *iroh::SecretKey::from_bytes(&seed).public().as_bytes();
+        std::fs::write(&path, encode_hex(&seed)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(load_transport_key(&path).unwrap().endpoint_id(), expected);
+
+        // Loose permissions refused, exactly like the create path's loader.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+            assert!(matches!(
+                load_transport_key(&path).unwrap_err(),
+                KeyfileError::InsecurePermissions { mode: 0o640, .. }
+            ));
+        }
     }
 
     #[test]
