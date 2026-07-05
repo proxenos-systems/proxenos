@@ -315,38 +315,100 @@ async fn seed_session(pool: &sqlx::SqlitePool) -> (proxenos_types::UserId, Sessi
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-/// A raw-TCP backend that answers `200 text/event-stream` promising 1000 bytes
-/// but sends ~20 then ABRUPTLY closes — a backend that dies mid-stream (a
-/// truncated body the endpoint's reqwest stream surfaces as an error). Returns
-/// its `/v1` base URL + a counter of accepted connections (assert it stays 1: no
-/// failover after the first byte). The task self-terminates with the test.
-pub async fn spawn_truncating_backend() -> (String, Arc<AtomicUsize>, JoinHandle<()>) {
+/// Read one full HTTP/1.1 request (headers + `content-length` body) from `sock`.
+/// A raw backend that will CLOSE the socket must consume the entire request
+/// first: closing with unread inbound bytes sends RST, which can destroy the
+/// already-written response in flight — the endpoint's `send()` then fails
+/// before the first byte and legitimately fails over, which is not the path
+/// these tests probe.
+async fn read_full_request(sock: &mut TcpStream) {
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 2048];
+    loop {
+        match sock.read(&mut tmp).await {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+        }
+        let Some(headers_end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let content_length = String::from_utf8_lossy(&buf[..headers_end])
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        while buf.len() < headers_end + 4 + content_length {
+            match sock.read(&mut tmp).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            }
+        }
+        return;
+    }
+}
+
+/// A raw-TCP backend that answers `200 text/event-stream` promising 1000 bytes,
+/// sends one SSE event, then HOLDS the socket open until `kill` fires — at which
+/// point it ABRUPTLY closes, far short of the promised content-length (a backend
+/// that dies mid-stream; the endpoint's reqwest stream surfaces the truncation
+/// as an error). The explicit kill signal sequences the death AFTER the caller
+/// has observed the relayed head + first chunk: an unsignalled immediate close
+/// races the endpoint's client-side head flush — when the upstream chunk and
+/// error are both ready in one poll cycle, hyper aborts the client connection
+/// without flushing, and the test client's own `send()` fails
+/// (`IncompleteMessage`) before any invariant can be asserted (the CI flake this
+/// replaced). Returns the `/v1` base URL + a counter of accepted connections
+/// (assert it stays 1: no failover after the first byte) + the kill trigger.
+/// The task keeps accepting (and counting) after the death, so a would-be
+/// re-dial of this backend still moves the counter; it self-terminates with the
+/// test.
+pub async fn spawn_truncating_backend() -> (
+    String,
+    Arc<AtomicUsize>,
+    oneshot::Sender<()>,
+    JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let conns = Arc::new(AtomicUsize::new(0));
     let c = conns.clone();
+    let (kill, die) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
+        let Ok((mut sock, _)) = listener.accept().await else {
+            return;
+        };
+        c.fetch_add(1, Ordering::SeqCst);
+        read_full_request(&mut sock).await;
+        let _ = sock
+            .write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                  content-length: 1000\r\n\r\ndata: partial\n\n",
+            )
+            .await;
+        let _ = sock.flush().await;
+        // Hold the stream open until the test has seen the first chunk...
+        let _ = die.await;
+        // ...then die: drop `sock` before the promised content-length is
+        // satisfied. The request was fully read, so this is a clean FIN — the
+        // truncation, not an RST, is what the endpoint observes.
+        drop(sock);
         loop {
-            let Ok((mut sock, _)) = listener.accept().await else {
+            let Ok(_) = listener.accept().await else {
                 return;
             };
             c.fetch_add(1, Ordering::SeqCst);
-            let mut buf = [0u8; 2048];
-            let _ = sock.read(&mut buf).await; // drain the request
-            let _ = sock
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
-                      content-length: 1000\r\n\r\ndata: partial\n\n",
-                )
-                .await;
-            let _ = sock.flush().await;
-            // Drop `sock` before the promised content-length is satisfied.
         }
     });
-    (format!("http://{addr}/v1"), conns, task)
+    (format!("http://{addr}/v1"), conns, kill, task)
 }
 
 /// A raw-TCP backend that answers `200 text/event-stream` (`connection: close`,
