@@ -432,6 +432,30 @@ annotations applied at milestone close.
 **byzantion/2.2 — fsn1 cutover + the automated-distribution live run (m22,
 recorded; `AllowDevSoftware` stated — software roots).**
 
+> **Status: CLOSED 2026-07-05** (parts 1–2 on `feat/byzantion-2.2-fsn1-cutover`).
+> The cutover executed 19:41:33Z: fsn1 runs `proxenos-agora` (release x86_64)
+> as `proxenos-agora.service` — new `/etc/proxenos-agora` +
+> `/var/lib/proxenos-agora` layout beside the old (ACME cache carried over, no
+> re-issuance), the spike relay disabled-but-intact + a dated tarball as the
+> on-box archive/rollback; boot `members=6 epoch=1` (the fresh m22 provision —
+> agora + the publisher `pub` are members; the m14 identities are dead at the
+> relay); cutover probe recorded (`fetch newer epoch=1 verified=true` through
+> the relay). `results/M2.2.jsonl` PASS on all nine criteria (push 0.33–0.59 s
+> vs the 15 s gate at a 60 s poll; relay lockstep 0.25 s; re-feed 31.7 s;
+> both rejection flavors on mac's chain). Recorded deviations + findings, all
+> operator-visible: `mesh.snapshot_rejected` is structurally unproducible on a
+> seat over the healthy pipeline (file-tick dedup on last-read bytes; agora's
+> hygiene gate + the epoch-compared fetch), so the run carries a STAMPED
+> post-ZDR fault-inject phase on mac (garbage → decode reject; restore →
+> rollback reject; file ends byte-identical; named in the JSONL, no-touch
+> computed over the distribution+ZDR windows); live-vs-hermetic finding — the
+> survivors' code-2 sweep close did not surface on the omitted side
+> (best-effort CONNECTION_CLOSE; keepalive death instead), while its refused
+> redials name the enforcing component explicitly (`peer_closed(code=1,
+> "unauthorized: endpoint not in mesh membership")` — criterion 4's evidence
+> model keys on those); cross-LAN mDNS lookup did not resolve in the pre-run
+> smoke (derived dialing rode the directory relay path; non-load-bearing).
+
 *Operational (never a test dependency):* fsn1 redeploys `proxenos-agora`
 replacing the spike-built `relay-server` (the M1.2 atomic rollout recipe:
 stop → binary + config + root-pub + read-only boot snapshot → start; the

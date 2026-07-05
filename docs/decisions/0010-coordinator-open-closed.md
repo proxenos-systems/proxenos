@@ -1,6 +1,8 @@
 # ADR 0010 — Coordinator open/closed: the zero-knowledge boundary as the licensing line
 
-> **Status:** Accepted
+> **Status:** Accepted — ee/ scaffolding created at byzantion/2.1 (own
+> workspace, no crates); the base coordinator shipped AGPL in-workspace at
+> byzantion/2.1–2.2 as decided.
 > **Date:** 2026-06-23
 > **Amends:** [ADR 0009](0009-agpl-open-core-and-cla.md) decision point 2 (the
 > mesh/RoT control plane as a *separate, fully-closed* repository) — see
