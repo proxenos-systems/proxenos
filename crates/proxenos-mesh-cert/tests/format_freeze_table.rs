@@ -482,6 +482,30 @@ fn swift_fixture_is_byte_identical_and_production_valid() {
     let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
     assert_eq!(payload.device_uuid, "swift-fixture-device");
+
+    // The epoch-2 snapshot fixture (byzantion/2.3) — the ceremony's
+    // epoch>1 bytes, produced through the shim on-simulator. The payload
+    // is rebuilt from the COMMITTED cert bytes (a pure function of
+    // committed files — the randomized cert signature lives inside them)
+    // and byte-compared; the outer signature is checked by verify; the
+    // whole artifact admits under Production at epoch 2.
+    let committed_snapshot2 =
+        SignedSnapshot::decode(&include_bytes!("vectors/swift-snapshot-2.bin")[..]).unwrap();
+    let rebuilt_payload =
+        external_snapshot_payload_bytes(2, std::slice::from_ref(&cert), None, swift_pub).unwrap();
+    assert_eq!(
+        rebuilt_payload.as_slice(),
+        committed_snapshot2.payload.as_slice()
+    );
+    let set = AuthorizedSet::from_snapshot(
+        &committed_snapshot2,
+        swift_pub,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set.len(), set.epoch()), (1, 2));
+    assert!(set.contains(&[0xE7u8; 32]));
 }
 
 #[test]

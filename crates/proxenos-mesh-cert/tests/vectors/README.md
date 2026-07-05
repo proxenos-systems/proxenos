@@ -17,6 +17,7 @@ inputs in `../format_freeze_table.rs` (`VECTOR_SIGNING_SCALAR` + the
 | `swift-root-pub.sec1` | Layer 2 — the SWIFT-produced fixture's software P-256 public key (CryptoKit `x963Representation`) |
 | `swift-cert-payload.bin` | Layer 2 — payload bytes built on-simulator THROUGH the mesh-cert-ffi shim (`SwiftFixture` inputs in the ios test suite) |
 | `swift-cert-sig.bin` | Layer 2 — CryptoKit's 64-byte `r||s` signature over the payload (randomized k — checked by VERIFY, never byte-compared) |
+| `swift-snapshot-2.bin` | Layer 2 (byzantion/2.3) — the epoch-2 `SignedSnapshot` built on-simulator through the shim from the fixture cert; the payload is rebuilt Rust-side from the committed cert bytes and byte-compared, the artifact `Production`-verified at epoch 2 |
 
 `golden_vectors_pin_the_frozen_encoding` (default gate) byte-compares a fresh
 rebuild against these files and verifies/admits the committed artifacts under
@@ -37,6 +38,9 @@ The signing scalar is test-only and deliberately public.
 
 The `swift-*` files are produced by the operator-run Swift suite
 (`produceSwiftFixture` in `ios/ProxenosRoot/ProxenosRootTests`, pointed at
-this directory via `PROXENOS_FIXTURE_OUT_DIR`) and gate-checked Rust-side by
-`swift_fixture_is_byte_identical_and_production_valid` — payload
-byte-compared against a Rust rebuild, signature verified under `Production`.
+this directory via `PROXENOS_FIXTURE_OUT_DIR` — one invocation writes all
+four consistently) and gate-checked Rust-side by
+`swift_fixture_is_byte_identical_and_production_valid` — payloads
+byte-compared against Rust rebuilds, signatures verified under `Production`
+(the epoch-2 snapshot payload is rebuilt from the committed cert bytes, so
+the compare stays a pure function of committed files).

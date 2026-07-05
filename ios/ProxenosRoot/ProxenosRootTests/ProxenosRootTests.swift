@@ -174,5 +174,28 @@ struct FixtureProduction {
         try payload.write(to: dir.appendingPathComponent("swift-cert-payload.bin"))
         try signature.write(to: dir.appendingPathComponent("swift-cert-sig.bin"))
         try signer.publicKeyX963.write(to: dir.appendingPathComponent("swift-root-pub.sec1"))
+
+        // The epoch-2 snapshot fixture (byzantion/2.3): built from the SAME
+        // fixture cert and signer in the SAME invocation, so a regeneration
+        // rewrites all four files consistently. The Rust gate test rebuilds
+        // the snapshot payload from the committed cert bytes (a pure
+        // function of committed files — the randomized cert signature is
+        // INSIDE them), byte-compares it, and Production-verifies the
+        // whole artifact at epoch 2.
+        let cert = try MeshCertFFI.assembleCert(
+            payloadBytes: payload, signatureRS64: signature)
+        let snapshotPayload = try MeshCertFFI.snapshotPayloadBytes(
+            epoch: 2,
+            encodedCerts: [cert],
+            authorityPublicKeyX963: signer.publicKeyX963)
+        let snapshotSignature = try signer.sign(snapshotPayload)
+        let snapshot = try MeshCertFFI.assembleSnapshot(
+            payloadBytes: snapshotPayload, signatureRS64: snapshotSignature)
+
+        let snapshotEcdsa = try P256.Signing.ECDSASignature(
+            rawRepresentation: snapshotSignature)
+        #expect(key.isValidSignature(snapshotEcdsa, for: snapshotPayload))
+
+        try snapshot.write(to: dir.appendingPathComponent("swift-snapshot-2.bin"))
     }
 }
