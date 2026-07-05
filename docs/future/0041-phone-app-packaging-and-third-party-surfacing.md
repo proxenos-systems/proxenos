@@ -46,21 +46,102 @@ to the trust-critical app where the file flow already works — resist longer.
 Snapshot-export UX beyond this is likely obsoleted by the phase-2 coordinator
 (the phone signs, the coordinator distributes).
 
-## 3. Third-party model surfacing on the phone
+## 3. Third-party model surfacing — the reconciled plan (2026-07-04/05)
 
-The desired UX: once a phone joins the mesh, third-party LLM chat apps browse
-and use the mesh's models. The idiomatic shape is NOT a system model catalog
-(none exists for third-party providers as of the M1.5 close) but an
-**OpenAI-compatible localhost endpoint on the phone**, relaying over the mesh
-to proxd's phase-7 unified endpoint — third-party apps already speak "custom
-base URL" + `/v1/models`. The hard part is lifecycle: iOS suspends backgrounded
-apps, so persistence means a Network Extension packet-tunnel provider (the
-Tailscale pattern) — with the constraint that the mesh has NO overlay IP
-(ADR 0015): any IP/DNS illusion is a phone-LOCAL adapter at the edge, never
-mesh addressing. Invariant carried over: a loopback listener cannot attribute
-which app called — the DEVICE is the seat (the existing "seat boundary is the
-mesh ingress" posture; no per-app auth theater on localhost). This component
-is emphatically not Proxenos Root (see §1). Android likely lands first
-(foreground services / VpnService are friendlier). **Trigger:** the first
-mesh-client phone app (post-coordinator, when a phone can actually consume
-mesh inference).
+Two research rounds (a clean-context deep-dive on post-cutoff iOS facts +
+reconciliation against this repo's architecture) firmed the original sketch
+into the plan below. The operator's release call: **iOS 27 (September GM) is
+the vehicle for the third-party client feature** — the self-hosted/private
+`LanguageModel` provider next to the launch cloud providers is the mindshare
+play, and the original August target rolls into the Android v0 + iOS risk
+retirement.
+
+**Architecture.** A lean **phone-core** Rust crate over the EXISTING seam
+(`proxenos-ipc`'s `mesh` feature + `proxenos-mesh-cert`) behind a narrow
+C ABI — the proven `ios/mesh-cert-ffi` pattern; NOT proxd feature-gated down,
+NOT iroh-ffi's Swift bindings (one tokio runtime, one allocator, cert
+handling never in Swift — the jetsam budget and the TCB both want this).
+Hosted in an **NEPacketTunnelProvider** (the only sanctioned always-on
+runtime on unmanaged iOS; jetsam ceiling ~50 MB soft with reported ~15 MB
+regressions — treat as device-conditional). The adapter terminates HTTP
+itself on **127.0.0.1** (loopback is exempt from local-network prompts;
+inference traffic NEVER rides utun — no userspace TCP stack); hand-rolled
+brutally-strict HTTP/1.1 + SSE relay (no axum in the extension), and it
+forwards/synthesizes SSE keep-alive comments so long generations don't trip
+client idle timeouts. The iOS 27 **`ProxenosLanguageModel` provider package**
+wraps the loopback endpoint — SPM-distributed, no Apple gate, so the
+September review risk concentrates entirely in the NE app (TestFlight covers
+the developer audience if store review slips).
+
+**The device-token contract (accepted, precisely framed).** A single
+device-level bearer token is an **app-admission gate at the phone edge —
+never principal attribution**. The host-listener invariant (no token/seat/
+RBAC on proxd's listener; the IMDSv1 trap) governs proxd; the phone differs
+structurally (every installed app is a separate sandboxed principal on one
+shared loopback). The built-in self-test is ROTATION COST: rotating = change
+the string on the phone + re-paste in clients, nothing else moves; if
+rotation ever touches mesh state, logs, or anything per-app, attribution has
+crept in. Corollaries: ONE token per device (multiple tokens are per-app
+attribution by the back door); constant-time compare; the adapter STRIPS
+`Authorization` before anything crosses to the mesh path (the same posture
+as the phase-7 ingress rule — client auth dies at ingress); token-derived
+identifiers never leave the device; and the iOS 27 package's embedded
+pairing must resolve to the SAME device token, never mint per-app
+credentials — the SDK is the invisible violation point.
+**Load-bearing coupling:** the token's safety rests on the LOOPBACK-ONLY
+bind — chat apps sync provider configs to vendor clouds, so the token WILL
+leak off-device, harmlessly only while it is remotely useless. The deferred
+synthetic-IP/DNS item therefore carries a NAMED REOPENING CONDITION:
+un-deferring it puts the listener on a routable address and silently
+upgrades the knock into a remotely-usable credential — the token design
+must be revisited in the same decision.
+
+**Prerequisites and tracks.** The mesh cannot serve inference yet — M1.3
+bound only `proxenos/presence/1`; `proxenos/inference/1` is reserved,
+unbound. *Track A (the trunk):* byzantion/phase-2 coordination, then the
+inference-over-mesh service + the cross-node model namespace (phase-4). The
+namespace is **quasi-frozen the first time any external client reads
+`/v1/models`** (model IDs escape into saved configs, presets, and chat
+histories) — one-way-door treatment, its own ADR BEFORE any beta exposure;
+keep `:` out of the canonical namespace (slash-delimited vendor-style IDs
+are proven across clients; an Ollama-flavor surface can then render
+`name:tag` without a lossy bijection). *Track B (spike workspace, hardware —
+NE does not run in the simulator):* (1) skeleton NE tunnel embedding the
+phone-core — two concurrent streams through fsn1 relay fallback + a
+Wi-Fi→LTE migration, RSS high-water logged; >35 MB steady-state = redesign;
+**run on the OLDEST supported device** (tail device TBD — the limits vary by
+device and the tail is where an architecture-problem verdict comes from);
+(2) extension-bound loopback reached from a DIFFERENT app with the container
+app force-quit and the device locked — the day-one falsification test (the
+cross-app-loopback reachability is precedent-inferred, not documented);
+(3) end-to-end SSE through a real client — **single-upstream passthrough
+ONLY, native model IDs verbatim, no aggregation**: a spike that aggregates
+has invented a namespace under deadline pressure, the exact phase-4 failure
+mode being guarded. *Track C (September):* the provider package + the NE v1
+if Track B says engineering-problem. **The SPLICE is scheduled work, not
+GM-week discovery:** a named early-September window re-points the phone
+adapter from the spike ALPN onto the bound `proxenos/inference/1` + the real
+namespace. From now: a stub provider package compiled against each iOS 27
+beta (a scripted check on the dev Mac; hosted CI only once runners carry
+beta Xcode) so GM is a diff, not a port.
+
+**Resolved, no action:** the cert format needs NO change for any of this —
+`key_provenance` (issuer custody, where variance lives and grows) and
+`transport_key_kind` (the subject slot's type tag) are deliberately
+orthogonal, and every current transport key is software-resident Ed25519
+(the SE cannot hold Ed25519). The named trigger for revisiting: a
+hardware-custodied TRANSPORT key (e.g. a YubiHSM-backed Ed25519 signer on a
+server node) — genuinely new information, correctly a `format_version`/ADR
+event. Anticipated ISSUER tokens (tpm2, pkcs11, fido2, piv) finalize in
+`future/0038`.
+
+**Android:** the mesh-client app is the first real cross-app UX (no jetsam
+ceiling, no extension split): foreground service typed `specialUse` with the
+Play declaration — NOT `dataSync` (Android 15 caps it at 6 h per 24 h) —
+plus the battery-optimization exemption. Same two-app split as iOS (§1).
+VpnService buys nothing without an overlay IP; skip it.
+
+**Deferred-by-decision:** Ollama-native flavor + port 11434 squatting
+(decide at Track C beta); synthetic-IP/DNS mapping (only on demonstrated
+client demand — it drags in a TCP stack AND triggers the token reopening
+condition above). This component is emphatically not Proxenos Root (§1).
