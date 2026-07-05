@@ -309,6 +309,12 @@ impl Daemon {
             .arg("memory")
             .arg("--log-level")
             .arg("info,mesh=debug")
+            // The host IPC listener's default socket path is uid-scoped
+            // (`${XDG_RUNTIME_DIR:-$TMPDIR}/proxenos-<uid>.sock`), so
+            // co-located daemons would collide on ONE socket; a per-daemon
+            // XDG_RUNTIME_DIR isolates them. The mesh never uses the host
+            // listener — mesh behavior is unaffected.
+            .env("XDG_RUNTIME_DIR", &self.state_dir)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
