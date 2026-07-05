@@ -233,6 +233,15 @@ iroh = "1"
 # transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
 # under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
 iroh-relay = "1"
+# byzantion/2.1 (the ratified mDNS rider): LAN address lookup. iroh 1.0
+# externalized mDNS — the 0.x in-tree `discovery-local-network` feature does
+# not exist; the mechanism is this adapter crate over the swarm-discovery
+# mDNS engine (both deny-vetted at 2.1 start). Link-local multicast by
+# protocol (224.0.0.251 / ff02::fb — routers never forward); admission is
+# untouched (address lookup feeds dial candidates only; after_handshake
+# still gates every connection). Wired in proxenos-ipc behind `mesh`;
+# default-ON when mesh is on, `lan_discovery = false` to disable.
+iroh-mdns-address-lookup = "0.4"
 # byzantion/2.1: rustls surfaces directly in proxenos-agora's relay TLS/ACME
 # assembly (ServerConfig builder with the ring provider — the spike relay's
 # posture, migrated). Already in the lock transitively via reqwest; this entry

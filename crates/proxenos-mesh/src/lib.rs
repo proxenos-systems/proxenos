@@ -55,11 +55,17 @@
 //!
 //! Lifecycle (INFO):
 //! `mesh_started{policy, epoch, members, endpoint_id}`,
-//! `snapshot_installed{epoch, members}`,
-//! `snapshot_rollback_refused{current, candidate}`,
-//! `snapshot_rejected{error}` (WARN), `conn_registered{peer, direction}`,
+//! `snapshot_installed{epoch, members, source}`,
+//! `snapshot_rollback_refused{current, candidate, source}`,
+//! `snapshot_rejected{error, source}` (WARN),
+//! `conn_registered{peer, direction}`,
 //! `conn_closed{peer, direction, reason}`,
-//! `presence_changed{peer, from, to, reason}`.
+//! `presence_changed{peer, from, to, reason}`,
+//! `coordinator_connected{coordinator}` /
+//! `coordinator_disconnected{coordinator}` (byzantion/2.1 — the `source`
+//! field on the three snapshot events is byzantion/2.1's appended field,
+//! `source ∈ {file, coordinator}` append-only; field growth is additive,
+//! never a rename).
 //!
 //! Telemetry (DEBUG):
 //! `path_report{peer, direction, path_kind, rtt_ms, relay_url}`
@@ -83,6 +89,8 @@
 #[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
+mod coordinator;
+#[cfg(feature = "mesh")]
 pub mod endpoint;
 #[cfg(feature = "mesh")]
 mod keepalive;
@@ -100,7 +108,9 @@ pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key, load
 #[cfg(feature = "mesh")]
 pub use proxenos_mesh_cert::VerifierPolicy;
 #[cfg(feature = "mesh")]
-pub use supervisor::{KeepaliveConfig, MeshConfig, MeshStartError, MeshSupervisor, StaticPeer};
+pub use supervisor::{
+    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshStartError, MeshSupervisor, StaticPeer,
+};
 
 /// The ONE ALPN this supervisor binds (see the crate-level registry table).
 #[cfg(feature = "mesh")]
@@ -112,6 +122,32 @@ pub const PRESENCE_ALPN: &[u8] = b"proxenos/presence/1";
 /// bound on the daemon's own endpoint).
 #[cfg(feature = "mesh")]
 pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
+
+/// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
+/// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the
+/// local segment. APPEND-ONLY like the ALPN registry (wire-visible on every
+/// LAN forever; changing it partitions discovery between versions — a
+/// successor is `proxenosv2`, never an edit). Proxenos-scoped rather than
+/// the `irohv1` default so unrelated iroh apps neither see nor are seen by
+/// proxenos endpoints at the announcement layer; it discloses nothing the
+/// `proxenos/...` ALPNs don't already put on the wire. Addressing only —
+/// admission gates every discovered connection exactly as any other.
+#[cfg(feature = "mesh")]
+pub const LAN_DISCOVERY_SERVICE_NAME: &str = "proxenosv1";
+
+/// The advisory-directory SERVICE-STRING registry (byzantion/2.1; append-only
+/// like the ALPN registry — `NodeAddr.services` strings are ALPN middle
+/// segments, published fleet-wide):
+///
+/// | service string | status |
+/// |---|---|
+/// | `presence` | **bound** (byzantion/2.1 — the daemon's self-published flag; derived dialing targets entries advertising it) |
+///
+/// `inference` / `a2a` slots exist implicitly (the ALPN reservations) and
+/// stay UNPUBLISHED until their ALPNs bind (byzantion/phase-4; NO model IDs
+/// or namespace strings enter the directory before the phase-4 ADR).
+#[cfg(feature = "mesh")]
+pub const PRESENCE_SERVICE: &str = "presence";
 
 /// Application close code: daemon shutdown.
 #[cfg(feature = "mesh")]

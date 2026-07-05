@@ -88,9 +88,19 @@ pub struct MeshFileConfig {
     pub keepalive_degraded_misses: Option<u32>,
     /// Misses at which the keepalive verdict fires. Default 4.
     pub keepalive_gone_misses: Option<u32>,
-    /// The static dial list (`[[mesh.peers]]`) — the ONLY dial source
-    /// (derived full-mesh dialing is phase-2 discovery territory).
+    /// The static dial list (`[[mesh.peers]]`) — since byzantion/2.1 the
+    /// MANUAL OVERRIDE beside derived dialing (membership ∩ the coordinator
+    /// directory); a static entry for a peer wins over its derived one.
     pub peers: Option<Vec<MeshPeerEntry>>,
+    /// Configured coordinators (`[[mesh.coordinators]]`, byzantion/2.1 —
+    /// PLURAL from birth; a single agora ships). The daemon polls each for
+    /// membership over `proxenos/coord/1` and answers reconciliation.
+    pub coordinators: Option<Vec<MeshCoordinatorEntry>>,
+    /// mDNS LAN discovery (byzantion/2.1). **Absent = ON** when `[mesh]` is
+    /// present; `lan_discovery = false` disables the local-segment
+    /// announce/resolve (a stated broadcast concession, admission-gated so
+    /// safety-neutral).
+    pub lan_discovery: Option<bool>,
 }
 
 /// One `[[mesh.peers]]` entry.
@@ -103,6 +113,18 @@ pub struct MeshPeerEntry {
     pub relay_url: Option<String>,
     /// Direct `ip:port` address hints (LAN / same-host determinism).
     pub direct_hints: Option<Vec<String>>,
+}
+
+/// One `[[mesh.coordinators]]` entry. Deliberately NO `direct_hints` —
+/// coordinator addressing is relay-assisted or LAN-discovered; the static
+/// peer list remains the manual-hints mechanism.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MeshCoordinatorEntry {
+    /// The coordinator's Ed25519 `EndpointId`, 64 hex chars. Required.
+    pub endpoint_id: String,
+    /// The coordinator's home-relay URL (typically agora's own relay half).
+    pub relay_url: Option<String>,
 }
 
 /// Load `<state_dir>/config.toml`. An absent file is the ordinary case
@@ -329,6 +351,11 @@ mod tests {
         assert!(mesh.snapshot_poll_secs.is_none());
         assert!(mesh.verifier_policy.is_none());
         assert!(mesh.peers.is_none());
+        assert!(mesh.coordinators.is_none());
+        assert!(
+            mesh.lan_discovery.is_none(),
+            "absent = ON, applied at wiring"
+        );
     }
 
     #[test]
@@ -345,6 +372,14 @@ mod tests {
              keepalive_interval_secs = 5\n\
              keepalive_degraded_misses = 2\n\
              keepalive_gone_misses = 4\n\
+             lan_discovery = false\n\
+             \n\
+             [[mesh.coordinators]]\n\
+             endpoint_id = \"cc11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
+             relay_url = \"https://fsn1.relay.proxenos.systems\"\n\
+             \n\
+             [[mesh.coordinators]]\n\
+             endpoint_id = \"dd11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
              \n\
              [[mesh.peers]]\n\
              endpoint_id = \"aa11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
@@ -367,6 +402,14 @@ mod tests {
         );
         assert_eq!(mesh.verifier_policy.as_deref(), Some("allow-dev-software"));
         assert_eq!(mesh.keepalive_interval_secs, Some(5));
+        assert_eq!(mesh.lan_discovery, Some(false));
+        let coordinators = mesh.coordinators.unwrap();
+        assert_eq!(coordinators.len(), 2, "[[mesh.coordinators]] is PLURAL");
+        assert_eq!(
+            coordinators[0].relay_url.as_deref(),
+            Some("https://fsn1.relay.proxenos.systems")
+        );
+        assert!(coordinators[1].relay_url.is_none());
         let peers = mesh.peers.unwrap();
         assert_eq!(peers.len(), 2);
         assert_eq!(
@@ -388,6 +431,16 @@ mod tests {
         )
         .unwrap();
         assert!(load(dir.path()).is_err(), "unknown peer key must refuse");
+
+        std::fs::write(
+            dir.path().join("config.toml"),
+            "[[mesh.coordinators]]\nendpoint_id = \"00\"\ndirect_hints = []\n",
+        )
+        .unwrap();
+        assert!(
+            load(dir.path()).is_err(),
+            "coordinator entries have NO direct_hints (deliberate; refused)"
+        );
     }
 
     #[test]
@@ -417,6 +470,8 @@ mod tests {
                 keepalive_degraded_misses: None,
                 keepalive_gone_misses: None,
                 peers: None,
+                coordinators: None,
+                lan_discovery: None,
             }),
             ..FileConfig::default()
         };

@@ -100,6 +100,10 @@ pub struct CoordinatorSection {
     /// it). Empty = relays disabled (the LAN-coordinator config).
     #[serde(default)]
     pub relay_urls: Vec<String>,
+    /// mDNS LAN discovery for the coordinator endpoint. Absent = ON (the
+    /// relay-less LAN coordinator must be dialable without hints — members
+    /// resolve it by mDNS); a public deploy (fsn1) sets `false`.
+    pub lan_discovery: Option<bool>,
 }
 
 impl Config {

@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Context;
-use proxenos_mesh::{KeepaliveConfig, MeshConfig, StaticPeer, VerifierPolicy};
+use proxenos_mesh::{CoordinatorPeer, KeepaliveConfig, MeshConfig, StaticPeer, VerifierPolicy};
 
 use crate::config::MeshFileConfig;
 
@@ -55,6 +55,28 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
             hints,
         });
     }
+    let mut coordinators = Vec::new();
+    for (i, entry) in file
+        .coordinators
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+    {
+        let id = decode_hex32(&entry.endpoint_id).with_context(|| {
+            format!(
+                "[[mesh.coordinators]] entry {i}: endpoint_id must be 64 hex chars \
+                 (got {:?})",
+                entry.endpoint_id
+            )
+        })?;
+        coordinators.push(CoordinatorPeer {
+            id,
+            relay_url: entry.relay_url,
+            // No config key for coordinator hints (deliberate — see the
+            // CoordinatorPeer field docs).
+            hints: vec![],
+        });
+    }
     Ok(MeshConfig {
         root_pub_path: file
             .root_pub_path
@@ -75,6 +97,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `.max(1)`: the teardown-latency bound never busy-loops.
         poll_interval: Duration::from_secs(file.snapshot_poll_secs.unwrap_or(5).max(1)),
         static_peers,
+        coordinators,
+        // Absent = ON when [mesh] is present (the ratified rider); the
+        // explicit opt-out is `lan_discovery = false`.
+        lan_discovery: file.lan_discovery.unwrap_or(true),
         loopback_only: false,
     })
 }
@@ -105,6 +131,8 @@ mod tests {
             keepalive_degraded_misses: None,
             keepalive_gone_misses: None,
             peers: None,
+            coordinators: None,
+            lan_discovery: None,
         }
     }
 
@@ -158,6 +186,48 @@ mod tests {
         let cfg = config_from_file(t, Path::new("/s")).unwrap();
         assert_eq!(cfg.poll_interval, Duration::from_secs(1));
         assert_eq!(cfg.keepalive.interval, Duration::from_secs(1));
+    }
+
+    #[test]
+    fn defaults_enable_lan_discovery_and_no_coordinators() {
+        let cfg = config_from_file(empty_table(), Path::new("/s")).unwrap();
+        assert!(cfg.coordinators.is_empty());
+        assert!(cfg.lan_discovery, "absent = ON when [mesh] is present");
+
+        let mut t = empty_table();
+        t.lan_discovery = Some(false);
+        assert!(!config_from_file(t, Path::new("/s")).unwrap().lan_discovery);
+    }
+
+    #[test]
+    fn coordinators_convert_and_malformed_entries_refuse() {
+        use crate::config::MeshCoordinatorEntry;
+        let mut t = empty_table();
+        t.coordinators = Some(vec![
+            MeshCoordinatorEntry {
+                endpoint_id: "cc".repeat(32),
+                relay_url: Some("https://fsn1.relay.proxenos.systems".into()),
+            },
+            MeshCoordinatorEntry {
+                endpoint_id: "dd".repeat(32),
+                relay_url: None,
+            },
+        ]);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert_eq!(cfg.coordinators.len(), 2);
+        assert_eq!(cfg.coordinators[0].id, [0xcc; 32]);
+        assert_eq!(
+            cfg.coordinators[0].relay_url.as_deref(),
+            Some("https://fsn1.relay.proxenos.systems")
+        );
+        assert!(cfg.coordinators[1].relay_url.is_none());
+
+        let mut t = empty_table();
+        t.coordinators = Some(vec![MeshCoordinatorEntry {
+            endpoint_id: "nope".into(),
+            relay_url: None,
+        }]);
+        assert!(config_from_file(t, Path::new("/s")).is_err());
     }
 
     #[test]

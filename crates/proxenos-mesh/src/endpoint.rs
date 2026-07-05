@@ -17,12 +17,16 @@ use crate::supervisor::MeshStartError;
 /// Bind an iroh endpoint on `alpns` with the mandatory [`AdmissionHook`]
 /// over `authorized` (symmetric admission is structural — freeze item ④).
 /// Empty `relay_urls` → `RelayMode::Disabled`; never the n0 default.
+/// `lan_discovery = true` adds mDNS address lookup under
+/// [`LAN_DISCOVERY_SERVICE_NAME`](crate::LAN_DISCOVERY_SERVICE_NAME) — the
+/// ONE production service name (addressing only; admission unchanged).
 pub async fn bind_endpoint(
     key: &TransportKey,
     alpns: Vec<Vec<u8>>,
     relay_urls: &[String],
     authorized: Arc<RwLock<AuthorizedSet>>,
     loopback_only: bool,
+    lan_discovery: bool,
 ) -> Result<IrohTransport, MeshStartError> {
     let relay = relay_mode(relay_urls)?;
     Ok(IrohTransport::bind(
@@ -31,6 +35,7 @@ pub async fn bind_endpoint(
         relay,
         AdmissionHook::new(authorized),
         loopback_only,
+        lan_discovery.then_some(crate::LAN_DISCOVERY_SERVICE_NAME),
     )
     .await?)
 }

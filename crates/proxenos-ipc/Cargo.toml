@@ -13,7 +13,12 @@ default = []
 # behind it. OFF by default so the `--workspace` gate never compiles iroh's
 # large transitive tree (the app `desktop` feature precedent); CI keeps the
 # feature building via an explicit `--features mesh` step on the linux job.
-mesh = ["dep:iroh", "dep:async-trait", "dep:proxenos-mesh-cert"]
+mesh = [
+    "dep:iroh",
+    "dep:iroh-mdns-address-lookup",
+    "dep:async-trait",
+    "dep:proxenos-mesh-cert",
+]
 
 [dependencies]
 bytes.workspace = true
@@ -26,6 +31,10 @@ thiserror.workspace = true
 # transport; async-trait keeps `MeshTransport`/`MeshConn` dyn-compatible;
 # proxenos-mesh-cert supplies the `AuthorizedSet` the admission gate enforces.
 iroh = { workspace = true, optional = true }
+# byzantion/2.1: mDNS LAN address lookup (see the workspace-dep comment) —
+# wired at bind time when the caller passes a lan-discovery service name;
+# bind_local NEVER enables it (the hermetic no-broadcast posture).
+iroh-mdns-address-lookup = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 proxenos-mesh-cert = { workspace = true, optional = true }
 # `net`: UnixStream/UnixListener (unix) AND the Windows named-pipe + TcpStream

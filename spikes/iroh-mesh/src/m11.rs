@@ -205,7 +205,7 @@ async fn bind_member(
     let map = relay_map(relay_url)?;
     match (force, hook) {
         (Force::UdpFirewall, Some(hook)) => Ok(Bound::Graduated(
-            IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false)
+            IrohTransport::bind(secret, alpns, RelayMode::Custom(map), hook, false, None)
                 .await
                 .map_err(|e| anyhow::anyhow!("graduated bind: {e}"))?,
         )),

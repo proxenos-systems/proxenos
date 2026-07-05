@@ -646,3 +646,134 @@ mod install_gate_proptest {
         }
     }
 }
+
+/// The hermetic m22 core, cross-crate: a REAL `MeshSupervisor` consuming a
+/// REAL agora. The daemon boots on the epoch-1 join file; an external member
+/// publishes the epoch-2 revocation to agora; the daemon's supervised
+/// presence connection to the revoked peer tears down with ZERO consumer
+/// file touches (the file still holds epoch 1 — the update could only have
+/// arrived via the coordinator source).
+#[tokio::test]
+async fn daemon_supervisor_full_loop_via_real_agora() {
+    use proxenos_mesh::{
+        CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshSupervisor, PRESENCE_ALPN, StaticPeer,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+
+    // The daemon's identity comes from its (pre-created) transport key.
+    let sup_key_path = dir.path().join("sup/transport.key");
+    let id_sup = proxenos_mesh::load_or_create_transport_key(&sup_key_path)
+        .unwrap()
+        .endpoint_id();
+    let (id_b, id_ext) = (
+        *secret(2).public().as_bytes(),
+        *secret(3).public().as_bytes(),
+    );
+    let members = [
+        (id_sup, "dev-sup"),
+        (id_b, "dev-b"),
+        (id_ext, "dev-ext"),
+        agora_member(),
+    ];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-b"]);
+    let authority = root.root_public_sec1();
+
+    let agora_dir = dir.path().join("agora");
+    std::fs::create_dir_all(&agora_dir).unwrap();
+    let agora = TestAgora::start(&agora_dir, &root, &snap1).await;
+
+    // b: a raw presence peer the daemon static-dials.
+    let b = Arc::new(
+        IrohTransport::bind_local(
+            secret(2),
+            vec![PRESENCE_ALPN.to_vec()],
+            AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
+        )
+        .await
+        .unwrap(),
+    );
+    let (b_conn_tx, mut b_conn_rx) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let b = b.clone();
+        tokio::spawn(async move {
+            while let Ok(conn) = b.accept().await {
+                let _ = b_conn_tx.send(conn);
+            }
+        });
+    }
+
+    // The daemon: join file at epoch 1; poll far past PATIENCE so only the
+    // coordinator PUSH can deliver the revocation in time.
+    let root_pub_path = dir.path().join("sup/root-pub.sec1");
+    let snapshot_path = dir.path().join("sup/snapshot.bin");
+    std::fs::write(&root_pub_path, &authority).unwrap();
+    std::fs::write(&snapshot_path, &snap1).unwrap();
+    let sup = MeshSupervisor::start(MeshConfig {
+        root_pub_path,
+        snapshot_path: snapshot_path.clone(),
+        transport_key_path: sup_key_path,
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![],
+        keepalive: KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: Duration::from_secs(300),
+        static_peers: vec![StaticPeer {
+            id: id_b,
+            relay_url: None,
+            hints: b.bound_sockets(),
+        }],
+        coordinators: vec![CoordinatorPeer {
+            id: agora.id,
+            relay_url: None,
+            hints: agora.hints.clone(),
+        }],
+        lan_discovery: false,
+        loopback_only: true,
+    })
+    .await
+    .unwrap();
+    let token = CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    // The daemon dialed b (presence up).
+    let b_conn = tokio::time::timeout(PATIENCE, b_conn_rx.recv())
+        .await
+        .expect("daemon dials b")
+        .unwrap();
+
+    // The external member publishes the revocation to agora — ONE publish,
+    // zero per-consumer file operations.
+    let (_t_ext, ext_conn) = member_conn(3, set_from(&snap1, &authority), &agora).await;
+    match request(&ext_conn, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+
+    // agora → push-notify → the daemon fetches, installs (coordinator
+    // source), sweeps: b observes (2, "revoked").
+    let cause = tokio::time::timeout(PATIENCE, b_conn.closed())
+        .await
+        .expect("the revoked peer's presence conn must close");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: 2,
+            reason: b"revoked".to_vec(),
+        }
+    );
+
+    // Zero consumer file touches: the daemon's snapshot file still holds
+    // epoch 1 — the epoch-2 install could only have come via agora.
+    assert_eq!(std::fs::read(&snapshot_path).unwrap(), snap1);
+    assert_eq!(agora.state.epoch(), 2);
+
+    token.cancel();
+    run.await.unwrap();
+    agora.stop().await;
+}

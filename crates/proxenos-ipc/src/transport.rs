@@ -279,7 +279,7 @@ impl IrohTransport {
         alpns: Vec<Vec<u8>>,
         admission: AdmissionHook,
     ) -> Result<Self, MeshError> {
-        Self::bind(secret, alpns, RelayMode::Disabled, admission, true).await
+        Self::bind(secret, alpns, RelayMode::Disabled, admission, true, None).await
     }
 
     /// General bind on the `Minimal` preset. `relay` selects the relay
@@ -289,6 +289,15 @@ impl IrohTransport {
     /// is unrepresentable through the seam; see [`AdmissionHook`]). A fresh
     /// deny-all endpoint binds over an empty [`AuthorizedSet`] — the
     /// fail-closed boot posture — never without a hook.
+    ///
+    /// `lan_discovery` (byzantion/2.1, the ratified mDNS rider): a
+    /// `Some(service_name)` adds mDNS address lookup under that name —
+    /// link-local multicast by protocol, ADDRESSING ONLY (lookup feeds dial
+    /// candidates; `after_handshake` admission still gates every connection,
+    /// dial-side included). The name is wire-visible on the local segment
+    /// forever — callers pass a registry constant, never an ad-hoc string.
+    /// [`bind_local`](Self::bind_local) never enables it (hermetic tests
+    /// must not broadcast).
     ///
     /// The signature is the real guard; this doctest documents it and
     /// catches an `Option`/default creeping back:
@@ -303,6 +312,7 @@ impl IrohTransport {
     ///     iroh::endpoint::RelayMode::Disabled,
     ///     None,
     ///     true,
+    ///     None,
     /// )
     /// .await;
     /// # }
@@ -313,12 +323,19 @@ impl IrohTransport {
         relay: RelayMode,
         admission: AdmissionHook,
         loopback_only: bool,
+        lan_discovery: Option<&str>,
     ) -> Result<Self, MeshError> {
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret)
             .alpns(alpns)
             .relay_mode(relay)
             .hooks(admission);
+        if let Some(service_name) = lan_discovery {
+            builder = builder.address_lookup(
+                iroh_mdns_address_lookup::MdnsAddressLookup::builder()
+                    .service_name(service_name.to_string()),
+            );
+        }
         if loopback_only {
             builder = builder
                 .bind_addr((Ipv4Addr::LOCALHOST, 0))
@@ -859,5 +876,117 @@ mod tests {
             .unwrap();
         let denied = try_roundtrip(&b, a.local_id(), &a.bound_sockets()).await;
         assert!(denied.is_err(), "deny-all boot posture admitted a peer");
+    }
+
+    /// LIVE-gated (real mDNS multicast on the local segment — deliberately
+    /// never a default-gate dependency, and never a silent pass: the skip
+    /// prints loudly). Run:
+    ///
+    /// ```text
+    /// PROXENOS_MESH_LAN_DISCOVERY_LIVE=1 cargo nextest run -p proxenos-ipc \
+    ///     --features mesh lan_discovery
+    /// ```
+    ///
+    /// Proves the byzantion/2.1 rider end-to-end: a peer resolves with NO
+    /// hints and NO relay (mDNS address lookup under a TEST service name —
+    /// the production `proxenosv1` namespace is never polluted from test
+    /// runs), and admission still gates a discovered stranger (discovery
+    /// adds addressing, never authority).
+    #[tokio::test]
+    async fn lan_discovery_live_resolves_without_hints_and_admission_gates() {
+        if std::env::var_os("PROXENOS_MESH_LAN_DISCOVERY_LIVE").is_none() {
+            eprintln!(
+                "SKIPPED lan_discovery_live_resolves_without_hints_and_admission_gates: \
+                 set PROXENOS_MESH_LAN_DISCOVERY_LIVE=1 (broadcasts mDNS on the local segment)"
+            );
+            return;
+        }
+        const TEST_SERVICE: &str = "proxenosv1-test";
+        let (sk_a, sk_b, sk_c) = (random_secret(), random_secret(), random_secret());
+        let (id_a, id_b, id_c) = (
+            *sk_a.public().as_bytes(),
+            *sk_b.public().as_bytes(),
+            *sk_c.public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let certs = vec![
+            root.mint(member_payload(id_a, "dev-a")).unwrap(),
+            root.mint(member_payload(id_b, "dev-b")).unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let authorized = Arc::new(RwLock::new(set));
+        // Real-interface binds (mDNS advertises the bound addrs); the
+        // stranger ALSO discovers via mDNS — reaching the handshake is the
+        // point: the refusal must be admission, not addressing.
+        let a = IrohTransport::bind(
+            sk_a,
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::new(authorized.clone()),
+            false,
+            Some(TEST_SERVICE),
+        )
+        .await
+        .unwrap();
+        let b = IrohTransport::bind(
+            sk_b,
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::new(authorized.clone()),
+            false,
+            Some(TEST_SERVICE),
+        )
+        .await
+        .unwrap();
+        let c = IrohTransport::bind(
+            sk_c,
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::new(authorized),
+            false,
+            Some(TEST_SERVICE),
+        )
+        .await
+        .unwrap();
+
+        // The server side accepts (admission-gated) and holds.
+        tokio::spawn(async move {
+            while let Ok(conn) = a.accept().await {
+                tokio::spawn(async move {
+                    let _ = conn.closed().await;
+                });
+            }
+        });
+
+        // Member: NO hints, NO relay — the address came from mDNS alone.
+        let conn = tokio::time::timeout(Duration::from_secs(30), b.dial(id_a, &[], ALPN))
+            .await
+            .expect("mDNS resolve+dial timed out")
+            .expect("member dial via mDNS");
+        assert_eq!(conn.peer_id(), id_a);
+        conn.close(0, b"done");
+
+        // Stranger (valid endpoint, same service name, NOT in the set):
+        // discovery finds the address; admission refuses the connection.
+        match tokio::time::timeout(Duration::from_secs(30), c.dial(id_a, &[], ALPN)).await {
+            Err(_) => panic!("stranger dial should resolve via mDNS and be REFUSED, not hang"),
+            Ok(Err(_)) => {} // surfaced as a dial error
+            Ok(Ok(conn)) => {
+                let cause = tokio::time::timeout(Duration::from_secs(10), conn.closed())
+                    .await
+                    .expect("refused stranger conn must die");
+                assert!(
+                    matches!(cause, CloseCause::Peer { code: 1, .. }),
+                    "the refusal is admission: {cause:?}"
+                );
+            }
+        }
     }
 }

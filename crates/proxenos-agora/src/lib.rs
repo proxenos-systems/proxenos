@@ -159,6 +159,7 @@ mod run_loop {
                     &section.relay_urls,
                     shared.clone(),
                     false,
+                    section.lan_discovery.unwrap_or(true),
                 )
                 .await?,
             );

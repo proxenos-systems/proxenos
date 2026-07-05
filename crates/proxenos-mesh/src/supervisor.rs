@@ -29,9 +29,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use prost::Message;
-use proxenos_ipc::{
-    AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport,
-};
+use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
 use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, VerifierPolicy};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
@@ -65,11 +63,13 @@ impl Default for KeepaliveConfig {
     }
 }
 
-/// A statically-configured dial target (`[[mesh.peers]]`). The static list is
-/// the ONLY dial source — deriving "dial every member" from the
-/// `AuthorizedSet` is topology policy, i.e. phase-2 discovery territory.
-/// Membership still gates everything: a configured peer outside the set is
-/// skipped pre-dial AND refused symmetrically at admission.
+/// A statically-configured dial target (`[[mesh.peers]]`). Since
+/// byzantion/2.1 the static list is the MANUAL OVERRIDE beside derived
+/// dialing (`AuthorizedSet` ∩ the coordinator directory — entries
+/// advertising `presence`); a static entry for a peer wins over its derived
+/// entry (operator-supplied hints/relay beat directory data). Membership
+/// still gates everything: a configured peer outside the set is skipped
+/// pre-dial AND refused symmetrically at admission.
 #[derive(Debug, Clone)]
 pub struct StaticPeer {
     /// The peer's `EndpointId`.
@@ -78,6 +78,54 @@ pub struct StaticPeer {
     pub relay_url: Option<String>,
     /// Direct address hints (LAN / same-host determinism).
     pub hints: Vec<SocketAddr>,
+}
+
+/// A configured coordinator (`[[mesh.coordinators]]` — PLURAL from birth;
+/// multi-region/sibling agora is designed, deferred). The daemon DIALS
+/// coordinators on `proxenos/coord/1` (client-side only — never bound on
+/// the daemon endpoint) and feeds fetched snapshots into the ONE install
+/// gate beside the file source.
+#[derive(Debug, Clone)]
+pub struct CoordinatorPeer {
+    /// The coordinator's `EndpointId` (an ORDINARY member of the mesh —
+    /// admission gates it symmetrically like any peer).
+    pub id: MeshId,
+    /// The coordinator's home-relay URL, when reached through a relay
+    /// (typically agora's own relay half). Absent = LAN coordinator (mDNS
+    /// or direct reachability).
+    pub relay_url: Option<String>,
+    /// Direct address hints (same-host/hermetic determinism — the
+    /// StaticPeer precedent). The daemon's `[[mesh.coordinators]]` config
+    /// deliberately exposes NO such key: production coordinator addressing
+    /// is relay-assisted or LAN-discovered, never operator-listed IPs.
+    pub hints: Vec<SocketAddr>,
+}
+
+/// The latest successfully-installed snapshot, retained so coordinator
+/// clients can answer the `send-me-yours` reconciliation arm (every member
+/// is a re-feeder — the ZDR stale-coordinator recovery) and stamp their
+/// fetch claims. Bytes are the verified artifact exactly as installed.
+#[derive(Default)]
+pub(crate) struct InstalledSnapshot {
+    pub(crate) bytes: Option<Vec<u8>>,
+    pub(crate) epoch: u64,
+}
+
+/// Which channel handed bytes to the install gate (log + audit
+/// attribution; discriminants append-only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SnapshotSource {
+    File,
+    Coordinator,
+}
+
+impl std::fmt::Display for SnapshotSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File => write!(f, "file"),
+            Self::Coordinator => write!(f, "coordinator"),
+        }
+    }
 }
 
 /// Everything the supervisor needs to start. The daemon builds this from the
@@ -98,10 +146,19 @@ pub struct MeshConfig {
     /// Keepalive knobs.
     pub keepalive: KeepaliveConfig,
     /// Snapshot poll cadence — the teardown-latency bound (default 5 s,
-    /// clamped ≥ 1 s by the daemon).
+    /// clamped ≥ 1 s by the daemon). Also the coordinator fetch cadence
+    /// (`snapshot_poll_secs` is ONE knob for both sources).
     pub poll_interval: Duration,
-    /// The static dial list.
+    /// The static dial list (the manual override since byzantion/2.1).
     pub static_peers: Vec<StaticPeer>,
+    /// Configured coordinators (`[[mesh.coordinators]]`) — may be empty
+    /// (the byzantion/1.x file-only posture).
+    pub coordinators: Vec<CoordinatorPeer>,
+    /// mDNS LAN address lookup under the registry service name
+    /// (`lan_discovery`; the daemon defaults it ON when `[mesh]` is
+    /// present). Hermetic tests pass `false` — a broadcasting test is a
+    /// polluting test.
+    pub lan_discovery: bool,
     /// Bind loopback-only (the hermetic-test posture; the daemon always
     /// passes `false`).
     pub loopback_only: bool,
@@ -180,6 +237,16 @@ pub(crate) enum Event {
     KeepaliveViolation { key: ConnKey },
     /// The connection closed; the watcher reports the attributed cause.
     Closed { key: ConnKey, cause: CloseCause },
+    /// A coordinator client fetched newer snapshot bytes (byzantion/2.1) —
+    /// routed into the ONE install gate beside the file source; the
+    /// highest valid epoch wins by the install-iff-greater door, no
+    /// precedence machinery.
+    CoordinatorSnapshot { bytes: Vec<u8> },
+    /// A coordinator client's directory query result (advisory — feeds
+    /// derived dialing only; NEVER authorization, admission, or identity).
+    DirectoryListing {
+        entries: Vec<crate::coord::NodeAddr>,
+    },
 }
 
 struct SupervisedConn {
@@ -228,6 +295,16 @@ pub(crate) enum TapEvent {
         rtt_ms: String,
         relay_url: String,
     },
+    /// Mirrors `snapshot_installed{epoch, source}` (byzantion/2.1 — the
+    /// coordinator-source attribution the consumer tests assert on).
+    SnapshotInstalled {
+        epoch: u64,
+        source: &'static str,
+    },
+    /// The directory listing landed (derived-dialing input).
+    Directory {
+        ids: Vec<MeshId>,
+    },
 }
 
 /// The supervisor's single-threaded core. Every handler is a synchronous
@@ -240,6 +317,14 @@ pub(crate) struct SupervisorCore {
     policy: VerifierPolicy,
     keepalive: KeepaliveConfig,
     static_peers: Vec<StaticPeer>,
+    /// This endpoint's own id — derived dialing must never self-dial.
+    local_id: MeshId,
+    /// The latest directory listing (advisory; replaced wholesale per
+    /// query result). Value = (advertises-presence, relay_url).
+    directory: HashMap<MeshId, (bool, Option<String>)>,
+    /// Retained for the coordinator clients (fetch claims + the
+    /// send-me-yours answer). Written ONLY by `try_install` on success.
+    installed: Arc<RwLock<InstalledSnapshot>>,
     registry: HashMap<MeshId, Vec<SupervisedConn>>,
     last_presence: HashMap<MeshId, PeerPresence>,
     redial: HashMap<MeshId, RedialState>,
@@ -273,7 +358,7 @@ impl SupervisorCore {
     pub(crate) fn on_tick(&mut self, bytes: Option<Vec<u8>>) {
         if let Some(bytes) = bytes {
             if self.last_snapshot_bytes.as_deref() != Some(bytes.as_slice()) {
-                self.try_install(&bytes);
+                self.try_install(&bytes, SnapshotSource::File);
                 // Remember the bytes regardless of verdict: an unchanged
                 // (still-bad) file must not re-log every tick.
                 self.last_snapshot_bytes = Some(bytes);
@@ -283,16 +368,19 @@ impl SupervisorCore {
         self.reconcile_redials();
     }
 
-    /// Decode + verify + install-iff-greater. A hard verification `Err`
-    /// keeps the installed set (fail closed); an equal-or-lower epoch is
-    /// refused — the untrusted snapshot channel cannot replay stale state to
-    /// un-revoke (the caller-owned byzantion/1.2 contract).
-    fn try_install(&mut self, bytes: &[u8]) {
+    /// Decode + verify + install-iff-greater — the ONE install gate; the
+    /// file source and the coordinator source both land here (highest valid
+    /// epoch wins by construction; no precedence machinery). A hard
+    /// verification `Err` keeps the installed set (fail closed); an
+    /// equal-or-lower epoch is refused — the untrusted snapshot channel
+    /// cannot replay stale state to un-revoke (the caller-owned
+    /// byzantion/1.2 contract). Returns whether the candidate installed.
+    fn try_install(&mut self, bytes: &[u8], source: SnapshotSource) -> bool {
         let snapshot = match SignedSnapshot::decode(bytes) {
             Ok(s) => s,
             Err(e) => {
-                tracing::warn!(target: "mesh", error = %format!("decode: {e}"), "snapshot_rejected");
-                return;
+                tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
+                return false;
             }
         };
         let candidate = match AuthorizedSet::from_snapshot(
@@ -303,8 +391,8 @@ impl SupervisorCore {
         ) {
             Ok(c) => c,
             Err(e) => {
-                tracing::warn!(target: "mesh", error = %e, "snapshot_rejected");
-                return;
+                tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
+                return false;
             }
         };
         let (epoch, members) = {
@@ -315,13 +403,34 @@ impl SupervisorCore {
             if candidate.epoch() <= cur.epoch() {
                 let (current, cand) = (cur.epoch(), candidate.epoch());
                 drop(cur);
-                tracing::warn!(target: "mesh", current, candidate = cand, "snapshot_rollback_refused");
-                return;
+                // Steady-state sources don't spam this: the file path
+                // dedups unchanged bytes, and a coordinator only sends when
+                // it holds strictly newer than the client's claim — a
+                // refusal here is a genuinely stale channel.
+                tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
+                return false;
             }
             *cur = candidate;
             (cur.epoch(), cur.len())
         };
-        tracing::info!(target: "mesh", epoch, members, "snapshot_installed");
+        {
+            let mut installed = self
+                .installed
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            installed.bytes = Some(bytes.to_vec());
+            installed.epoch = epoch;
+        }
+        tracing::info!(target: "mesh", epoch, members, source = %source, "snapshot_installed");
+        #[cfg(test)]
+        self.tap(TapEvent::SnapshotInstalled {
+            epoch,
+            source: match source {
+                SnapshotSource::File => "file",
+                SnapshotSource::Coordinator => "coordinator",
+            },
+        });
+        true
     }
 
     /// Close every registered connection whose peer is not in the installed
@@ -349,13 +458,38 @@ impl SupervisorCore {
         }
     }
 
-    /// Schedule a dial for every static peer that is authorized, has no live
-    /// connection, and has no dial in flight. Revoked/absent peers are never
-    /// dialed (checked here AND re-checked pre-dial inside the task);
-    /// inbound-only peers are not in this list and are never redialed.
+    /// The current dial-target list: the static list (the manual override —
+    /// operator hints/relay beat directory data for the same peer), then
+    /// derived targets from `AuthorizedSet` ∩ directory entries advertising
+    /// `presence` (byzantion/2.1; full-mesh this phase — the recorded
+    /// trigger for smarter topology is fleet-scale pain / phase-4 routing).
+    /// Never self, never a non-member (membership re-checked per-candidate
+    /// in `reconcile_redials`, as always).
+    fn dial_targets(&self) -> Vec<StaticPeer> {
+        let mut targets = self.static_peers.clone();
+        let static_ids: std::collections::HashSet<MeshId> = targets.iter().map(|p| p.id).collect();
+        for (id, (presence, relay_url)) in &self.directory {
+            if *id == self.local_id || static_ids.contains(id) || !presence {
+                continue;
+            }
+            targets.push(StaticPeer {
+                id: *id,
+                relay_url: relay_url.clone(),
+                hints: vec![],
+            });
+        }
+        targets
+    }
+
+    /// Schedule a dial for every target (static + derived) that is
+    /// authorized, has no live connection, and has no dial in flight.
+    /// Revoked/absent peers are never dialed (checked here AND re-checked
+    /// pre-dial inside the task); inbound-only peers are not in this list
+    /// and are never redialed.
     fn reconcile_redials(&mut self) {
-        for i in 0..self.static_peers.len() {
-            let peer = self.static_peers[i].id;
+        let targets = self.dial_targets();
+        for target in targets {
+            let peer = target.id;
             if self.registry.get(&peer).is_some_and(|v| !v.is_empty()) {
                 continue;
             }
@@ -373,7 +507,6 @@ impl SupervisorCore {
             }
             state.inflight = true;
             let delay = backoff_delay(state.attempt);
-            let target = self.static_peers[i].clone();
             let transport = self.transport.clone();
             let authorized = self.authorized.clone();
             let tx = self.tx.clone();
@@ -556,6 +689,37 @@ impl SupervisorCore {
                 };
                 self.terminate(key, input, None);
             }
+            Event::CoordinatorSnapshot { bytes } => {
+                // The coordinator source into the ONE gate. On install,
+                // sweep IMMEDIATELY — a coordinator-delivered revocation
+                // must not wait out a poll tick (the every-tick sweep
+                // remains the load-bearing backstop).
+                if self.try_install(&bytes, SnapshotSource::Coordinator) {
+                    self.sweep();
+                }
+            }
+            Event::DirectoryListing { entries } => {
+                // Advisory, replaced wholesale; malformed ids are dropped
+                // (the directory can never widen anything — membership
+                // gates at dial AND admission).
+                self.directory = entries
+                    .into_iter()
+                    .filter_map(|e| {
+                        let id: MeshId = e.endpoint_id.as_slice().try_into().ok()?;
+                        Some((
+                            id,
+                            (
+                                e.services.iter().any(|s| s == crate::PRESENCE_SERVICE),
+                                e.relay_url,
+                            ),
+                        ))
+                    })
+                    .collect();
+                #[cfg(test)]
+                self.tap(TapEvent::Directory {
+                    ids: self.directory.keys().copied().collect(),
+                });
+            }
         }
     }
 
@@ -726,7 +890,7 @@ impl SupervisorCore {
 /// Exponential redial backoff: attempt 0 dials immediately; failures back off
 /// 1 s → 60 s (capped), jittered by up to +25% so a fleet of dialers does not
 /// synchronize.
-fn backoff_delay(attempt: u32) -> Duration {
+pub(crate) fn backoff_delay(attempt: u32) -> Duration {
     if attempt == 0 {
         return Duration::ZERO;
     }
@@ -748,7 +912,7 @@ fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
     }
 }
 
-fn hex(bytes: &[u8; 32]) -> String {
+pub(crate) fn hex(bytes: &[u8; 32]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::with_capacity(64), |mut s, b| {
         let _ = write!(s, "{b:02x}");
@@ -756,7 +920,7 @@ fn hex(bytes: &[u8; 32]) -> String {
     })
 }
 
-fn now_unix() -> u64 {
+pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -773,6 +937,11 @@ pub struct MeshSupervisor {
     snapshot_path: PathBuf,
     poll_interval: Duration,
     local_id: MeshId,
+    /// Configured coordinators — one client task each (spawned by `run`).
+    coordinators: Vec<CoordinatorPeer>,
+    /// This node's own home-relay URL (the first configured relay) — the
+    /// `relay_url` it self-publishes in its NodeAddr directory entry.
+    self_relay_url: Option<String>,
 }
 
 impl MeshSupervisor {
@@ -787,7 +956,7 @@ impl MeshSupervisor {
     ///    `RelayMap`, or `Disabled` when no relay is configured — never the
     ///    n0 default);
     /// 5. bind the endpoint on [`PRESENCE_ALPN`] only, with the
-    ///    [`AdmissionHook`] over the ONE shared set;
+    ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared set;
     /// 6. emit `mesh_started{policy, epoch, members, endpoint_id}` — the
     ///    startup line that names the resolved policy.
     pub async fn start(cfg: MeshConfig) -> Result<Self, MeshStartError> {
@@ -804,15 +973,15 @@ impl MeshSupervisor {
                  chains are accepted (a dev/evidence posture, never production)"
             );
         }
-        let relay = crate::endpoint::relay_mode(&cfg.relay_urls)?;
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
         let transport = Arc::new(
-            IrohTransport::bind(
-                key.secret(),
+            crate::endpoint::bind_endpoint(
+                &key,
                 vec![PRESENCE_ALPN.to_vec()],
-                relay,
-                AdmissionHook::new(authorized.clone()),
+                &cfg.relay_urls,
+                authorized.clone(),
                 cfg.loopback_only,
+                cfg.lan_discovery,
             )
             .await?,
         );
@@ -824,6 +993,9 @@ impl MeshSupervisor {
             policy: cfg.policy,
             keepalive: cfg.keepalive,
             static_peers: cfg.static_peers,
+            local_id: endpoint_id,
+            directory: HashMap::new(),
+            installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -859,6 +1031,8 @@ impl MeshSupervisor {
             snapshot_path: cfg.snapshot_path,
             poll_interval: cfg.poll_interval,
             local_id: endpoint_id,
+            coordinators: cfg.coordinators,
+            self_relay_url: cfg.relay_urls.first().cloned(),
         })
     }
 
@@ -881,8 +1055,33 @@ impl MeshSupervisor {
             mut rx,
             snapshot_path,
             poll_interval,
-            ..
+            local_id,
+            coordinators,
+            self_relay_url,
         } = self;
+
+        // One coordinator client per [[mesh.coordinators]] entry
+        // (byzantion/2.1): dial-side only, feeding the ONE install gate via
+        // Event::CoordinatorSnapshot; NOT supervised presence connections
+        // (no keepalive/presence machine — coordinator liveness is fetch
+        // success, and the register() PRESENCE_ALPN tripwire stays intact).
+        for target in coordinators {
+            core.tasks.spawn(crate::coordinator::client(
+                core.transport.clone(),
+                target,
+                core.root_pub.clone(),
+                crate::coord::NodeAddr {
+                    endpoint_id: local_id.to_vec(),
+                    services: vec![crate::PRESENCE_SERVICE.to_string()],
+                    relay_url: self_relay_url.clone(),
+                    published_at_unix: 0, // stamped per publish
+                },
+                core.installed.clone(),
+                poll_interval,
+                core.tx.clone(),
+                shutdown.clone(),
+            ));
+        }
 
         // The accept loop: every admitted inbound connection funnels to the
         // ONE registration point via Event::Accepted.
@@ -964,7 +1163,7 @@ impl MeshSupervisor {
 mod tests {
     use super::*;
     use crate::load_or_create_transport_key;
-    use proxenos_ipc::{MeshStream, PathMetrics};
+    use proxenos_ipc::{AdmissionHook, MeshStream, PathMetrics};
     use proxenos_mesh_cert::{CertPayload, MeshRoot};
     use std::path::Path;
 
@@ -1102,6 +1301,8 @@ mod tests {
             keepalive,
             poll_interval: Duration::from_millis(50),
             static_peers,
+            coordinators: vec![],
+            lan_discovery: false,
             loopback_only: true,
         }
     }
@@ -1262,6 +1463,9 @@ mod tests {
                     // connection survived the revocation.
                     assert_ne!(*peer, id_d, "no telemetry for a torn-down peer: {ev:?}");
                 }
+                // No coordinator is configured in this scenario; nothing to
+                // assert on the 2.1 events.
+                TapEvent::SnapshotInstalled { .. } | TapEvent::Directory { .. } => {}
             }
         }
         assert!(
@@ -1659,6 +1863,9 @@ mod tests {
             policy: VerifierPolicy::AllowDevSoftware,
             keepalive: inert_keepalive(),
             static_peers: vec![],
+            local_id: id_a,
+            directory: HashMap::new(),
+            installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -1829,6 +2036,9 @@ mod tests {
             policy: VerifierPolicy::AllowDevSoftware,
             keepalive: inert_keepalive(),
             static_peers: vec![],
+            local_id: id_a,
+            directory: HashMap::new(),
+            installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -1881,5 +2091,595 @@ mod tests {
             },
         });
         assert!(tap.try_recv().is_err(), "no report for an unknown key");
+    }
+
+    // ---- byzantion/2.1: the coordinator source, reconciliation, derived
+    // dialing, and the one-gate source arbitration ----
+
+    use crate::coord::{self, CoordRequest, CoordResponse, coord_request, coord_response};
+    use std::sync::Mutex as StdMutex;
+
+    /// A minimal in-test coordinator serving `proxenos/coord/1` from mutable
+    /// stub state. The code under test is the DAEMON-SIDE client; the real
+    /// server has its own matrix in proxenos-agora (right dependency
+    /// direction — agora depends on this crate, never the reverse).
+    #[derive(Default)]
+    struct StubState {
+        snapshot: Vec<u8>,
+        epoch: u64,
+        listing: Vec<coord::NodeAddr>,
+        received_publishes: Vec<Vec<u8>>,
+        received_dir_entries: Vec<coord::NodeAddr>,
+    }
+
+    fn stub_response(
+        state: &Arc<StdMutex<StubState>>,
+        authority: &[u8],
+        req: CoordRequest,
+    ) -> Option<CoordResponse> {
+        let body = match req.body? {
+            coord_request::Body::Fetch(f) => {
+                if f.authority_key_sec1 != authority {
+                    coord_response::Body::FetchRefused(coord::FetchRefused {
+                        reason: "unknown authority".into(),
+                    })
+                } else {
+                    let st = state.lock().unwrap();
+                    match f.installed_epoch.cmp(&st.epoch) {
+                        std::cmp::Ordering::Less => {
+                            coord_response::Body::Newer(coord::FetchNewer {
+                                snapshot: st.snapshot.clone(),
+                            })
+                        }
+                        std::cmp::Ordering::Equal => {
+                            coord_response::Body::NotNewer(coord::FetchNotNewer {})
+                        }
+                        std::cmp::Ordering::Greater => {
+                            coord_response::Body::SendMeYours(coord::FetchSendMeYours {})
+                        }
+                    }
+                }
+            }
+            coord_request::Body::Publish(pb) => {
+                state.lock().unwrap().received_publishes.push(pb.snapshot);
+                coord_response::Body::Installed(coord::PublishInstalled { epoch: 0 })
+            }
+            coord_request::Body::DirPublish(d) => {
+                if let Some(entry) = d.entry {
+                    state.lock().unwrap().received_dir_entries.push(entry);
+                }
+                coord_response::Body::DirAck(coord::DirectoryAck {})
+            }
+            coord_request::Body::DirQuery(_) => {
+                coord_response::Body::Listing(coord::DirectoryListing {
+                    entries: state.lock().unwrap().listing.clone(),
+                })
+            }
+        };
+        Some(CoordResponse { body: Some(body) })
+    }
+
+    /// Serve stub coordination on `transport`; a watch send pushes Notify to
+    /// every live connection (the push path under test).
+    fn spawn_stub_coord(
+        transport: Arc<IrohTransport>,
+        authority: Vec<u8>,
+        state: Arc<StdMutex<StubState>>,
+        notify_rx: tokio::sync::watch::Receiver<u64>,
+    ) {
+        tokio::spawn(async move {
+            loop {
+                let Ok(conn) = transport.accept().await else {
+                    return;
+                };
+                let conn: Arc<dyn MeshConn> = Arc::from(conn);
+                let state = state.clone();
+                let authority = authority.clone();
+                let mut rx = notify_rx.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            res = conn.accept_stream() => {
+                                let Ok(mut stream) = res else { return };
+                                let Ok(req) = coord::read_frame::<_, CoordRequest>(&mut stream).await else {
+                                    return;
+                                };
+                                let Some(resp) = stub_response(&state, &authority, req) else {
+                                    return;
+                                };
+                                if coord::write_frame(&mut stream, &resp).await.is_err() {
+                                    return;
+                                }
+                            }
+                            res = rx.changed() => {
+                                if res.is_err() { return; }
+                                let epoch = *rx.borrow_and_update();
+                                let Ok(mut stream) = conn.open_stream().await else { return };
+                                let _ = coord::write_frame(&mut stream, &coord::Notify {
+                                    authority_key_sec1: authority.clone(),
+                                    epoch,
+                                }).await;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    #[tokio::test]
+    async fn coordinator_source_installs_via_push_and_tears_down_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_s = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let (sk_d, sk_c) = (random_secret(), random_secret());
+        let (id_d, id_c) = (*sk_d.public().as_bytes(), *sk_c.public().as_bytes());
+        let root = MeshRoot::generate();
+        let members = [(id_s, "dev-s"), (id_d, "dev-d"), (id_c, "coordinator")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+
+        // The stub coordinator + the raw presence peer d.
+        let coord_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
+        let coord_transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_c,
+                vec![crate::COORD_ALPN.to_vec()],
+                AdmissionHook::new(coord_set.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let state = Arc::new(StdMutex::new(StubState {
+            snapshot: snap1.clone(),
+            epoch: 1,
+            ..Default::default()
+        }));
+        let (notify_tx, notify_rx) = tokio::sync::watch::channel(0u64);
+        spawn_stub_coord(
+            coord_transport.clone(),
+            root.root_public_sec1(),
+            state.clone(),
+            notify_rx,
+        );
+        let d = Arc::new(
+            IrohTransport::bind_local(
+                sk_d,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(coord_set),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut d_causes = spawn_close_reporter(d.clone());
+
+        // Poll deliberately way past PATIENCE: only the PUSH path can
+        // deliver the update in time — this test pins push, the poll
+        // backstop is the arbitration tests' territory.
+        let mut cfg = config(
+            &paths,
+            inert_keepalive(),
+            vec![StaticPeer {
+                id: id_d,
+                relay_url: None,
+                hints: d.bound_sockets(),
+            }],
+        );
+        cfg.poll_interval = Duration::from_secs(300);
+        cfg.coordinators = vec![CoordinatorPeer {
+            id: id_c,
+            relay_url: None,
+            hints: coord_transport.bound_sockets(),
+        }];
+        let (mut tap, sup) = start_tapped(cfg).await;
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        await_tap(
+            &mut tap,
+            "we_dialed d",
+            |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_d),
+        )
+        .await;
+
+        // The coordinator advances to epoch 2 (d revoked) and pushes.
+        {
+            let mut st = state.lock().unwrap();
+            st.snapshot = snap2.clone();
+            st.epoch = 2;
+        }
+        notify_tx.send(2).unwrap();
+
+        // Push → fetch → the ONE gate (source attributed) → immediate sweep.
+        let ev = await_tap(&mut tap, "snapshot_installed(coordinator)", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { .. })
+        })
+        .await;
+        assert!(
+            matches!(
+                ev,
+                TapEvent::SnapshotInstalled {
+                    epoch: 2,
+                    source: "coordinator"
+                }
+            ),
+            "the install attributes to the coordinator source: {ev:?}"
+        );
+        let ev = await_tap(
+            &mut tap,
+            "conn_closed(revoked) for d",
+            |e| matches!(e, TapEvent::Closed { peer, .. } if *peer == id_d),
+        )
+        .await;
+        assert!(matches!(ev, TapEvent::Closed { reason, .. } if reason == "revoked"));
+        let cause = tokio::time::timeout(PATIENCE, d_causes.recv())
+            .await
+            .expect("d observed the close")
+            .unwrap();
+        assert_eq!(
+            cause,
+            CloseCause::Peer {
+                code: 2,
+                reason: b"revoked".to_vec(),
+            }
+        );
+
+        // Zero consumer file touches: the snapshot file still holds epoch 1.
+        assert_eq!(
+            std::fs::read(&paths.snapshot).unwrap(),
+            snap1,
+            "the coordinator channel must never rewrite the consumer's file"
+        );
+
+        token.cancel();
+        run.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn client_refeeds_a_stale_coordinator_and_republishes_on_reconnect() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_s = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let sk_c = random_secret();
+        let id_c = *sk_c.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [(id_s, "dev-s"), (id_c, "coordinator")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let snap2 = snapshot_bytes(&root, 2, &members, &[]);
+        // The supervisor boots on epoch 2; the coordinator is STALE at 1.
+        let paths = write_paths(dir.path(), &root, &snap2);
+
+        let coord_set = Arc::new(RwLock::new(set_from(&snap2, &root.root_public_sec1())));
+        let coord_transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_c,
+                vec![crate::COORD_ALPN.to_vec()],
+                AdmissionHook::new(coord_set),
+            )
+            .await
+            .unwrap(),
+        );
+        let state = Arc::new(StdMutex::new(StubState {
+            snapshot: snap1,
+            epoch: 1,
+            listing: vec![coord::NodeAddr {
+                endpoint_id: vec![0xee; 32],
+                services: vec![crate::PRESENCE_SERVICE.into()],
+                relay_url: None,
+                published_at_unix: 1,
+            }],
+            ..Default::default()
+        }));
+        let (_notify_tx, notify_rx) = tokio::sync::watch::channel(0u64);
+        spawn_stub_coord(
+            coord_transport.clone(),
+            root.root_public_sec1(),
+            state.clone(),
+            notify_rx,
+        );
+
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.poll_interval = Duration::from_millis(100);
+        cfg.coordinators = vec![CoordinatorPeer {
+            id: id_c,
+            relay_url: None,
+            hints: coord_transport.bound_sockets(),
+        }];
+        let (mut tap, sup) = start_tapped(cfg).await;
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        // The first poll: claim 2 > stub 1 → send-me-yours → the client
+        // re-feeds the coordinator (every member is a re-feeder) — and its
+        // self-published NodeAddr landed on connect, presence only.
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                {
+                    let st = state.lock().unwrap();
+                    if st.received_publishes.contains(&snap2) && !st.received_dir_entries.is_empty()
+                    {
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("reconciliation publish + self-publish");
+        {
+            let st = state.lock().unwrap();
+            let entry = &st.received_dir_entries[0];
+            assert_eq!(entry.endpoint_id, id_s.to_vec(), "about-self");
+            assert_eq!(
+                entry.services,
+                vec![crate::PRESENCE_SERVICE.to_string()],
+                "presence ONLY — no other service string is published this phase"
+            );
+            assert!(entry.published_at_unix > 0, "publisher-stamped");
+        }
+
+        // The directory listing flowed into the derived-dialing input.
+        await_tap(
+            &mut tap,
+            "directory listing",
+            |e| matches!(e, TapEvent::Directory { ids } if ids.contains(&[0xee; 32])),
+        )
+        .await;
+
+        token.cancel();
+        run.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn derived_dial_targets_respect_presence_self_override_and_membership() {
+        // Deterministic, driven through the core's step methods.
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_self = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let (id_m, id_n, id_s, id_x) = ([1u8; 32], [2u8; 32], [3u8; 32], [4u8; 32]);
+        let root = MeshRoot::generate();
+        // Membership: self, M (presence), N (no presence), S (static too).
+        // X advertises presence but is NOT a member.
+        let members = [
+            (id_self, "dev-self"),
+            (id_m, "dev-m"),
+            (id_n, "dev-n"),
+            (id_s, "dev-s"),
+        ];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let static_hint: SocketAddr = "127.0.0.1:52400".parse().unwrap();
+        let cfg = config(
+            &paths,
+            inert_keepalive(),
+            vec![StaticPeer {
+                id: id_s,
+                relay_url: Some("https://static.example".into()),
+                hints: vec![static_hint],
+            }],
+        );
+        let (_tap, mut sup) = start_tapped(cfg).await;
+
+        let entry = |id: [u8; 32], services: Vec<&str>, relay: Option<&str>| coord::NodeAddr {
+            endpoint_id: id.to_vec(),
+            services: services.into_iter().map(String::from).collect(),
+            relay_url: relay.map(String::from),
+            published_at_unix: 1,
+        };
+        sup.core.on_event(Event::DirectoryListing {
+            entries: vec![
+                entry(id_self, vec!["presence"], None),
+                entry(id_m, vec!["presence"], Some("https://dir.example")),
+                entry(id_n, vec!["future-service"], None),
+                entry(id_s, vec!["presence"], Some("https://dir-s.example")),
+                entry(id_x, vec!["presence"], None),
+            ],
+        });
+
+        let targets = sup.core.dial_targets();
+        let find = |id: MeshId| targets.iter().find(|t| t.id == id);
+        // The static entry wins for S: operator hints + relay, exactly once.
+        let s = find(id_s).expect("static target present");
+        assert_eq!(s.relay_url.as_deref(), Some("https://static.example"));
+        assert_eq!(s.hints, vec![static_hint]);
+        assert_eq!(targets.iter().filter(|t| t.id == id_s).count(), 1);
+        // M derives with the directory relay; never self; no presence = no
+        // target.
+        let m = find(id_m).expect("derived member target");
+        assert_eq!(m.relay_url.as_deref(), Some("https://dir.example"));
+        assert!(m.hints.is_empty(), "the directory carries NO addresses");
+        assert!(find(id_self).is_none(), "never self-dial");
+        assert!(find(id_n).is_none(), "no presence advertised = no dial");
+        // X is a candidate at the target layer but MEMBERSHIP gates the
+        // dial: after a reconcile pass, no dial state exists for X (and one
+        // does for M).
+        sup.core.reconcile_redials();
+        assert!(
+            !sup.core.redial.contains_key(&id_x),
+            "a non-member is never dialed, presence or not"
+        );
+        assert!(sup.core.redial.contains_key(&id_m));
+    }
+
+    /// The one-gate arbitration table: exact sequences, exact outcomes,
+    /// exact source attribution (the proptest sibling below covers breadth).
+    #[tokio::test]
+    async fn one_gate_arbitrates_both_sources_by_highest_valid_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_a = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let root = MeshRoot::generate();
+        let members = [(id_a, "dev-a")];
+        let snap = |e: u64| snapshot_bytes(&root, e, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snap(1));
+        let cfg = config(&paths, inert_keepalive(), vec![]);
+        let (mut tap, mut sup) = start_tapped(cfg).await;
+        // start() already installed epoch 1 from the file (untapped — the
+        // tap attaches after start).
+
+        // Coordinator delivers 3: installs. File rewrites to 2: refused
+        // (rollback), set kept. Coordinator replays 3: refused. File jumps
+        // to 5: installs — the gate is source-blind, the epoch decides.
+        sup.core
+            .on_event(Event::CoordinatorSnapshot { bytes: snap(3) });
+        sup.core.on_tick(Some(snap(2)));
+        sup.core
+            .on_event(Event::CoordinatorSnapshot { bytes: snap(3) });
+        sup.core.on_tick(Some(snap(5)));
+
+        let mut installs = Vec::new();
+        while let Ok(ev) = tap.try_recv() {
+            if let TapEvent::SnapshotInstalled { epoch, source } = ev {
+                installs.push((epoch, source));
+            }
+        }
+        assert_eq!(installs, vec![(3, "coordinator"), (5, "file")]);
+        assert_eq!(
+            sup.core
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .epoch,
+            5,
+            "the retained snapshot tracks the gate"
+        );
+    }
+
+    mod source_arbitration_proptest {
+        use super::*;
+        use proptest::prelude::*;
+        use std::collections::HashMap as StdHashMap;
+        use std::sync::OnceLock;
+
+        /// Root pub + pre-signed snapshots per epoch + a shared transport
+        /// (bound once on a leaked runtime — the core's step methods are
+        /// sync; only the bind needs tokio).
+        struct Corpus {
+            root_pub: Vec<u8>,
+            snaps: StdHashMap<u64, Vec<u8>>,
+            transport: Arc<IrohTransport>,
+            local_id: MeshId,
+        }
+
+        fn corpus() -> &'static Corpus {
+            static C: OnceLock<Corpus> = OnceLock::new();
+            C.get_or_init(|| {
+                let rt = tokio::runtime::Runtime::new().unwrap();
+                let root = MeshRoot::generate();
+                let id = [1u8; 32];
+                let members = [(id, "dev-a")];
+                let snaps = (1..10u64)
+                    .map(|e| (e, snapshot_bytes(&root, e, &members, &[])))
+                    .collect();
+                let secret = random_secret();
+                let local_id = *secret.public().as_bytes();
+                let transport = rt.block_on(async {
+                    Arc::new(
+                        IrohTransport::bind_local(
+                            secret,
+                            vec![PRESENCE_ALPN.to_vec()],
+                            AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
+                        )
+                        .await
+                        .unwrap(),
+                    )
+                });
+                // Keep the endpoint's background tasks alive for the whole
+                // test process.
+                std::mem::forget(rt);
+                Corpus {
+                    root_pub: root.root_public_sec1(),
+                    snaps,
+                    transport,
+                    local_id,
+                }
+            })
+        }
+
+        fn bare_core(c: &Corpus) -> SupervisorCore {
+            let (tx, rx) = mpsc::channel(4);
+            drop(rx); // leaf sends are `let _` — nothing under test sends
+            SupervisorCore {
+                transport: c.transport.clone(),
+                authorized: Arc::new(RwLock::new(AuthorizedSet::default())),
+                root_pub: c.root_pub.clone(),
+                policy: VerifierPolicy::AllowDevSoftware,
+                keepalive: KeepaliveConfig::default(),
+                static_peers: vec![],
+                local_id: c.local_id,
+                directory: HashMap::new(),
+                installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+                registry: HashMap::new(),
+                last_presence: HashMap::new(),
+                redial: HashMap::new(),
+                last_snapshot_bytes: None,
+                next_conn_id: 1,
+                tx,
+                tasks: JoinSet::new(),
+                tap: None,
+            }
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(1024))]
+            #[test]
+            fn any_interleaving_resolves_to_the_highest_valid_epoch(
+                seq in proptest::collection::vec(
+                    (any::<bool>(), 1u64..10, any::<bool>()),
+                    1..16
+                )
+            ) {
+                let c = corpus();
+                let mut core = bare_core(c);
+                let mut model_epoch = 0u64;
+                let mut last_file: Option<Vec<u8>> = None;
+                for (i, (via_coordinator, epoch, garbage)) in seq.into_iter().enumerate() {
+                    let bytes = if garbage {
+                        // Unique per step so the file channel's
+                        // unchanged-bytes dedup never hides it.
+                        format!("garbage-{i}").into_bytes()
+                    } else {
+                        c.snaps[&epoch].clone()
+                    };
+                    if via_coordinator {
+                        core.on_event(Event::CoordinatorSnapshot { bytes: bytes.clone() });
+                        if !garbage && epoch > model_epoch {
+                            model_epoch = epoch;
+                        }
+                    } else {
+                        // The file channel: identical consecutive bytes are
+                        // skipped (the unchanged-file dedup), otherwise the
+                        // gate sees them.
+                        let seen = last_file.as_deref() == Some(bytes.as_slice());
+                        core.on_tick(Some(bytes.clone()));
+                        last_file = Some(bytes);
+                        if !seen && !garbage && epoch > model_epoch {
+                            model_epoch = epoch;
+                        }
+                    }
+                    let set_epoch = core
+                        .authorized
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .epoch();
+                    prop_assert_eq!(set_epoch, model_epoch);
+                    prop_assert_eq!(
+                        core.installed
+                            .read()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .epoch,
+                        model_epoch
+                    );
+                }
+            }
+        }
     }
 }
