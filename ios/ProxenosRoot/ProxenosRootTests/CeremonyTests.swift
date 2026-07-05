@@ -16,8 +16,10 @@ private func member(_ name: String, _ fill: String) -> CeremonyRequest.Member {
     .init(name: name, endpointIDHex: String(repeating: fill, count: 32))
 }
 
-private func request(_ members: [CeremonyRequest.Member]) -> CeremonyRequest {
-    CeremonyRequest(version: 1, members: members)
+private func request(
+    _ members: [CeremonyRequest.Member], id: String = "ceremony-fixed"
+) -> CeremonyRequest {
+    CeremonyRequest(version: 1, ceremonyID: id, members: members)
 }
 
 /// A signer whose presence evaluation fails (the cancelled-Face-ID shape):
@@ -92,6 +94,33 @@ struct MonotonicGuard {
         #expect(
             request([member("a", "11")]).canonicalDigest
                 != request([member("b", "11")]).canonicalDigest)
+        #expect(
+            request([member("a", "11")], id: "one").canonicalDigest
+                != request([member("a", "11")], id: "two").canonicalDigest)
+    }
+
+    /// The validity-refresh path: identical membership under a FRESH
+    /// ceremony id is a new ceremony (certs expire — a monthly re-mint
+    /// with an unchanged fleet must sign), while replaying the old
+    /// artifact stays refused.
+    @Test func identicalMembershipUnderAFreshIDSigns() throws {
+        let members = [member("a", "11"), member("b", "22")]
+        let signer = SoftwareSigner()
+        let store = InMemoryBaselineStore(
+            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+
+        let first = try CeremonyEngine.sign(
+            request: request(members, id: "ceremony-1"), signer: signer, store: store)
+        #expect(first.epoch == 1)
+
+        let refreshed = try CeremonyEngine.sign(
+            request: request(members, id: "ceremony-2"), signer: signer, store: store)
+        #expect(refreshed.epoch == 2)
+
+        #expect(throws: CeremonyError.alreadySigned(epoch: 1)) {
+            _ = try CeremonyEngine.sign(
+                request: request(members, id: "ceremony-1"), signer: signer, store: store)
+        }
     }
 
     /// Baseline loss without the manual confirmation: refused, never
@@ -227,8 +256,10 @@ struct RequestVersionTable {
         #"{"name": "a", "endpoint_id": ""# + String(repeating: "11", count: 32) + #""}"#
 
     @Test func version1Parses() throws {
-        let parsed = try decode(#"{"version": 1, "members": ["# + Self.goodMember + "]}")
+        let parsed = try decode(
+            #"{"version": 1, "ceremony_id": "c-1", "members": ["# + Self.goodMember + "]}")
         #expect(parsed.version == 1)
+        #expect(parsed.ceremonyID == "c-1")
         #expect(parsed.members.count == 1)
     }
 
@@ -236,28 +267,35 @@ struct RequestVersionTable {
     /// the m15-era unversioned request no longer imports.
     @Test func rejectionTable() {
         let m = Self.goodMember
+        let cid = #""ceremony_id": "c-1", "#
         let cases: [(json: String, expected: CeremonyRequestError)] = [
-            (#"{"members": ["# + m + "]}", .unversioned),
-            (#"{"version": 2, "members": ["# + m + "]}", .unsupportedVersion(2)),
-            (#"{"version": 0, "members": ["# + m + "]}", .unsupportedVersion(0)),
-            (#"{"version": 1, "members": []}"#, .empty),
+            (#"{"# + cid + #""members": ["# + m + "]}", .unversioned),
+            (#"{"version": 2, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(2)),
+            (#"{"version": 0, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(0)),
+            (#"{"version": 1, "members": ["# + m + "]}", .missingCeremonyID),
             (
-                #"{"version": 1, "members": [{"name": "a", "endpoint_id": "beef"}]}"#,
+                #"{"version": 1, "ceremony_id": "", "members": ["# + m + "]}",
+                .missingCeremonyID
+            ),
+            (#"{"version": 1, "# + cid + #""members": []}"#, .empty),
+            (
+                #"{"version": 1, "# + cid
+                    + #""members": [{"name": "a", "endpoint_id": "beef"}]}"#,
                 .badEndpointID("a")
             ),
             (
-                #"{"version": 1, "members": [{"name": "", "endpoint_id": ""#
+                #"{"version": 1, "# + cid + #""members": [{"name": "", "endpoint_id": ""#
                     + String(repeating: "11", count: 32) + #""}]}"#,
                 .badName
             ),
             (
-                #"{"version": 1, "members": ["# + m + ", "
+                #"{"version": 1, "# + cid + #""members": ["# + m + ", "
                     + #"{"name": "a", "endpoint_id": ""#
                     + String(repeating: "22", count: 32) + #""}]}"#,
                 .duplicateName("a")
             ),
             (
-                #"{"version": 1, "members": ["# + m + ", "
+                #"{"version": 1, "# + cid + #""members": ["# + m + ", "
                     + #"{"name": "b", "endpoint_id": ""#
                     + String(repeating: "11", count: 32) + #""}]}"#,
                 .duplicateEndpointID("b")

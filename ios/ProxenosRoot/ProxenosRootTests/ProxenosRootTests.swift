@@ -78,6 +78,7 @@ struct SoftwareKeyFlow {
     @Test func ceremonyEngineRoundTripsOnASoftwareKey() throws {
         let request = CeremonyRequest(
             version: 1,
+            ceremonyID: "sim-ceremony-1",
             members: [
                 .init(name: "sim-a", endpointIDHex: String(repeating: "11", count: 32)),
                 .init(name: "sim-b", endpointIDHex: String(repeating: "22", count: 32)),

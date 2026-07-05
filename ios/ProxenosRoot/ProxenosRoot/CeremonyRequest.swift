@@ -38,6 +38,12 @@ struct CeremonyRequest: Equatable {
     }
 
     let version: Int
+    /// The per-ceremony identity, composed fresh Mac-side (e.g. `uuidgen`).
+    /// Folded into the canonical digest, it is what distinguishes a REPLAY
+    /// (the same request artifact re-fed — refused) from a legitimate
+    /// validity-refresh re-mint (identical membership under a fresh id —
+    /// signs). It carries no epoch and no prior-snapshot context.
+    let ceremonyID: String
     let members: [Member]
 
     static func load(from url: URL) throws -> CeremonyRequest {
@@ -47,11 +53,16 @@ struct CeremonyRequest: Equatable {
 
     /// The canonical digest of this request for the on-device replay ledger:
     /// SHA-256 over a domain-separated, order-independent, length-prefixed
-    /// encoding of the membership, so a byte-shuffled or re-serialized copy
-    /// of an already-signed request is still recognized as the same ceremony.
-    /// Phone-internal only — it never crosses a language or wire boundary.
+    /// encoding of the ceremony id + membership, so a byte-shuffled or
+    /// re-serialized copy of an already-signed request is still recognized
+    /// as the same ceremony. Phone-internal only — it never crosses a
+    /// language or wire boundary.
     var canonicalDigest: String {
         var bytes = Data("proxenos-ceremony-request-v\(version)\u{0}".utf8)
+        let idBytes = Data(ceremonyID.utf8)
+        var idLen = UInt64(idBytes.count).bigEndian
+        withUnsafeBytes(of: &idLen) { bytes.append(contentsOf: $0) }
+        bytes.append(idBytes)
         let entries = members
             .map { member -> Data in
                 let name = Data(member.name.utf8)
@@ -73,6 +84,7 @@ struct CeremonyRequest: Equatable {
 extension CeremonyRequest: Codable {
     enum CodingKeys: String, CodingKey {
         case version
+        case ceremonyID = "ceremony_id"
         case members
     }
 
@@ -85,6 +97,12 @@ extension CeremonyRequest: Codable {
         }
         guard version == Self.supportedVersion else {
             throw CeremonyRequestError.unsupportedVersion(version)
+        }
+        guard
+            let ceremonyID = try container.decodeIfPresent(String.self, forKey: .ceremonyID),
+            !ceremonyID.isEmpty
+        else {
+            throw CeremonyRequestError.missingCeremonyID
         }
         let members = try container.decode([Member].self, forKey: .members)
         guard !members.isEmpty else { throw CeremonyRequestError.empty }
@@ -105,6 +123,7 @@ extension CeremonyRequest: Codable {
             }
         }
         self.version = version
+        self.ceremonyID = ceremonyID
         self.members = members
     }
 }
@@ -143,6 +162,7 @@ extension UInt8 {
 enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case unversioned
     case unsupportedVersion(Int)
+    case missingCeremonyID
     case empty
     case badName
     case badEndpointID(String)
@@ -156,6 +176,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
         case .unsupportedVersion(let version):
             return "Unknown request version \(version) (this app understands version "
                 + "\(CeremonyRequest.supportedVersion))."
+        case .missingCeremonyID:
+            return "The request carries no ceremony_id — every ceremony needs a fresh one."
         case .empty:
             return "The request contains no members."
         case .badName:
