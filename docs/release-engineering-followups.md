@@ -156,6 +156,16 @@ links here rather than carrying the detail inline.
   diff-size-driven — trimming PR size won't help; to cut it, change the plugin's
   model/agent-count, narrow the trigger, `paths-ignore` docs, or label-gate. No
   conflict with the unarmed CLA bot (separate concurrency group).
+  **2026-07-05 regression + response**: the review posted NOTHING from the
+  PR #49 run (2026-07-03 09:39Z) through #56 — an unpinned upstream change
+  (action `@v1` moving tag / plugin marketplace HEAD); two modes observed
+  (a new plugin step-1 "automated PR" haiku-gate early exit, and full runs
+  with 12–28 unenumerated denials that never post). Fix on main: main-loop
+  model pinned `claude-opus-4-8`, an `--append-system-prompt` countering
+  the automated-PR skip, and `show_full_output: true` for denial
+  enumeration — the repo is private today, but **turn `show_full_output`
+  OFF (or accept public transcripts) at go-public**. Validation = the
+  first substantive PR run after the fix lands.
 - **`ci.yml` `preflight` skip-job — THROWAWAY, remove at go-public (merge queue)**:
   the `preflight` job skips the redundant CI run on the post-merge push to `main`
   when the merge introduced nothing beyond the already-tested PR head

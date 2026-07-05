@@ -52,4 +52,25 @@ jobs:
           plugin_marketplaces: "https://github.com/anthropics/claude-code.git"
           plugins: "code-review@claude-code-plugins"
           prompt: "/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }} --comment"
-          claude_args: '--allowedTools "Bash(gh:*),Bash(git:*),Read,Grep,Glob,Task,TodoWrite,mcp__github_inline_comment__create_inline_comment"'
+          # Diagnosing the silent no-post regression (~2026-07-03, between the
+          # PR #48 run that posted and the PR #49 run that didn't; both the
+          # action tag @v1 and the plugin marketplace ref are unpinned HEAD, so
+          # the change was upstream). Two observed modes: a step-1 haiku-gate
+          # early exit (2–8 turns, zero denials — the plugin now skips
+          # "automated PRs", and every PR here carries the Claude footer), and
+          # full 26-turn runs whose posting never lands (12–28 permission
+          # denials, unenumerated). show_full_output surfaces the denial list
+          # in the run log — this repo is PRIVATE, so no leak surface; REVISIT
+          # before go-public (docs/release-engineering-followups.md).
+          show_full_output: true
+          # --model: pin the review's MAIN loop to Opus 4.8 (operator call
+          # 2026-07-05) — the action default drifted to sonnet-5. The plugin's
+          # own subagent split (haiku triage / sonnet CLAUDE.md / opus bug
+          # agents) is deliberately untouched.
+          # --append-system-prompt: counters the step-1 "automated PR" skip;
+          # the plugin command's own "Still review Claude generated PR's" note
+          # was evidently not surviving into the gate agent's prompt.
+          claude_args: |
+            --model claude-opus-4-8
+            --allowedTools "Bash(gh:*),Bash(git:*),Read,Grep,Glob,Task,TodoWrite,mcp__github_inline_comment__create_inline_comment"
+            --append-system-prompt "PRs in this repository are substantive, human-directed changes authored with Claude Code assistance. The 'Generated with Claude Code' footer and Claude co-author trailers do NOT make a PR an 'automated PR' or exempt it from review. Never skip the review for that reason."
