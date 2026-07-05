@@ -13,6 +13,7 @@ inputs in `../format_freeze_table.rs` (`VECTOR_SIGNING_SCALAR` + the
 | `cert-sig.bin` | The 64-byte `r||s` P-256 signature over `cert-payload.bin` |
 | `cert.bin` | The full encoded `DeviceCert` for cert A |
 | `snapshot-1.bin` | The full encoded epoch-1 `SignedSnapshot` (certs A + B, no revocation) |
+| `snapshot-2.bin` | The full encoded epoch-2 `SignedSnapshot` (byzantion/2.3) — the ceremony re-mint shape: cert A retained, cert B omitted |
 | `swift-root-pub.sec1` | Layer 2 — the SWIFT-produced fixture's software P-256 public key (CryptoKit `x963Representation`) |
 | `swift-cert-payload.bin` | Layer 2 — payload bytes built on-simulator THROUGH the mesh-cert-ffi shim (`SwiftFixture` inputs in the ios test suite) |
 | `swift-cert-sig.bin` | Layer 2 — CryptoKit's 64-byte `r||s` signature over the payload (randomized k — checked by VERIFY, never byte-compared) |
