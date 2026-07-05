@@ -181,9 +181,13 @@ milestone sections.
 **Open: byzantion/phase-2 — fleet coordination** (PRD
 `docs/prds/byzantion/phase-2-fleet-coordination.md`, the ratified seven-fork
 spec; close at `0.14.0`): 2.1 (proxenos-agora + the daemon consumer — the
-trunk) and 2.2 (fsn1 CUT OVER to agora 2026-07-05; the m22
+trunk), 2.2 (fsn1 CUT OVER to agora 2026-07-05; the m22
 automated-distribution run recorded — `results/M2.2.jsonl` PASS on all nine
-criteria) LANDED; 2.3 phone epoch>1 · 2.4 the durable-root capstone pending.
+criteria), and 2.3 (Proxenos Root epoch>1 ceremony: versioned ceremony
+request + on-device baseline/replay ledger + sign-at-`last_signed+1` +
+root-pub QR-display; epoch-2 golden vector + Swift snapshot fixture in the
+DEFAULT gate; ceremony runbook in the PRD) LANDED; 2.4 the durable-root
+capstone pending.
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete

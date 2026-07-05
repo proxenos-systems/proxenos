@@ -1787,6 +1787,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the published map is a view of signed membership, never a coordinator
   assertion. Consumers MUST NOT gate authorization, admission, or identity on
   directory content.
+- **The signer owns epoch monotonicity (byzantion/2.3).** Proxenos Root signs
+  exactly `last_signed + 1` against its own on-device baseline (epoch +
+  member list); a ceremony request carries desired membership plus a fresh
+  ceremony id (replay identity, nothing more) — never an epoch, never
+  prior-snapshot context — so the authority cannot be replayed into signing a
+  rollback, and the operator-approved diff is computed against the phone's
+  OWN records. A replayed request artifact is refused mechanically (the
+  on-device ledger names the epoch it signed); an unchanged membership under
+  a fresh ceremony id is the validity-refresh re-mint, not a replay. On
+  baseline loss the app warns loudly and requires manual epoch confirmation;
+  it never guesses. Root-pub QR-DISPLAY is the ceremony channel
+  authentication (output-only; QR-scanning stays out of the trust-critical
+  app).
 - **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.
