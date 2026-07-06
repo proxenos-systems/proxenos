@@ -364,13 +364,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`; don't
   change the producer.
 - Every consequential audit event carries a requestor (as built: the threaded
-  `(actor_user, …)` tuple + a requestor param, today a plain `SessionId`; the
-  `Requestor` enum is Amendment 03's design for the v2 mesh ingress, NOT yet a code
-  type — the invariant is the threading path). The inference/endpoint path is
-  attribution-bearing (v1.0/8r): the session-less `SessionId(Uuid::nil())` is a
-  single-user convenience, not licence to attribute without a principal — any
-  refactor keeps a threading path for a real principal (→ the v2
-  `Requestor::FleetPeer` envelope) to the routing decision + audit envelope.
+  `(actor_user, …)` tuple + the typed `Requestor` enum, a code type as of
+  byzantion/3.2 — `Session`/`Kernel`/`FleetPeer`, `#[non_exhaustive]`; the actor
+  tuple stays first-class, FleetPeer enrichment is append-only payload fields).
+  The inference/endpoint path is attribution-bearing (v1.0/8r): the session-less
+  `Requestor::Session(SessionId(Uuid::nil()))` is a single-user convenience, not
+  licence to attribute without a principal — any refactor keeps a threading path
+  for a real principal (the `Requestor::FleetPeer` envelope, live at the mesh
+  ingress) to the routing decision + audit envelope.
 - The `(actor_user, …)` identity tuple is first-class + threaded on every consequential
   record; no path collapses it to "the local operator" or assumes one user (Principle 1,
   v1.0/8r). `UserId` is the seat abstraction; multi-seat is additive, zero-migration.
@@ -411,9 +412,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   per-subsystem submodules under `crates/proxenos-kernel/src/dispatch/`) added no
   caller-type/recipe-id branching to the attribution path.
 - The seat boundary is the mesh ingress, NOT the host listener (v1.0/8r): per-principal
-  auth is the v2 `Requestor::FleetPeer` signed envelope (`future/0022`); a listener-local
-  token can't attribute a seat, so the host listener never gains token/seat/RBAC logic
-  and multi-seat infra disables it for mesh/UDS (the IMDSv1 trap).
+  auth is the `Requestor::FleetPeer` signed envelope (`future/0022` discharged — the
+  five-clause serving gate on `proxenos/a2a/1`, byzantion/3.2; the recorded-live proof
+  is the 3.4 capstone); a listener-local token can't attribute a seat, so the host
+  listener never gains token/seat/RBAC logic and multi-seat infra disables it for
+  mesh/UDS (the IMDSv1 trap).
 
 ### Credentials
 - `Secret` has no `Display` / `Serialize` / `PartialEq` / public-field access (four

@@ -454,6 +454,52 @@ committed + pinned; the dep addition recorded in the commit body; kinds still
 **byzantion/3.2 — the typed Requestor + the mesh ingress (the trunk close;
 hermetic + the CI mesh lane; kinds 46 → 49 in THIS commit).**
 
+> **Status: CLOSED 2026-07-06** (three commits on
+> `feat/byzantion-3.2-ingress`: the typed `Requestor` + the routing
+> widening; the fail-closed a2a substrate; tag 96 + the serving gate +
+> kinds 46 → 49 with doc lockstep in the same commit). Exit verified:
+> default gate green WITHOUT iroh; the grown mesh lane green — the
+> hermetic two-seat e2e (two full in-process seats: Store + audit chain +
+> kernel + supervisor + handler + dialer, software certs WITH capability
+> keys, `AllowDevSoftware` stated) covers the happy path with BOTH kinds
+> on the right chains + the local-chain-byte-unaffected assertion, every
+> refusal arm (audience-mismatch, expired, keyless-issuer, bad-signature,
+> `insufficient_grant`, `refused_grant_kind`, `unexpected_op`,
+> `malformed`, revoked-issuer-after-install) each producing
+> `mesh.envelope_denied` with the named reason, and the non-member
+> admission refusal; sweep-kills-in-flight-a2a and
+> a2a-never-moves-presence are proven at the mesh layer. The
+> endpoint-listener/egress-proxy diff is EMPTY (the sole
+> `proxenos-endpoint` change is the PRD-specced 2-line requestor wrap at
+> the routing entry). Recorded refinements within the resolved shapes:
+> `Requestor::FleetPeer` carries `{ device_uuid, endpoint_id,
+> on_behalf_of }` rather than Amendment 03's `node_id: NodeId` sketch
+> (the amendment predates ADR 0015's addressing dissolution; `NodeId`
+> stays the pool-registry name type); the `A2aHandler` signature carries
+> a per-request `AuthorizedSet` snapshot, so the daemon-side handler runs
+> clauses 1–5 AND owns all auditing while `proxenos-mesh` stays
+> audit-free; outbound minting runs INSIDE the supervisor loop (the
+> capability key never leaves it — the `A2aClient` handle over
+> `Event::A2aCall`; the kernel reaches it through the `PeerAuditDialer`
+> seam behind `Kernel.peer_audit: OnceLock`, set post-mesh-start); the
+> serving gate passes its OWN endpoint id to `verify_envelope` (the
+> clause-4 audience resolution exactly as the 3.1 vectors pin it — the
+> connection peer's endpoint is the `issuer_endpoint_id` audit datum,
+> never an enforcement input); `mesh.a2a_requested` fires after the gate
+> + a key-presence pre-check and before the dial (a keyless seat refuses
+> naming the keyfile with NO phantom audit; a dial failure still leaves
+> the true delegation record; the append is fail-closed);
+> `AuthorizedSet` gained the two narrow public accessors the outbound
+> mint genuinely forces (`device_uuid_of`/`endpoint_of` — public cert
+> claims only, per-member records stay crate-internal); the wire-level
+> `A2aRefused.reason` union adds `unexpected_op` (audited) and
+> `internal` (wire-only — an internal fault is NOT an envelope denial
+> and never audits `mesh.envelope_denied`); a non-UUID
+> `on_behalf_of_session` refuses as `malformed`. No new external
+> dependencies (workspace wiring only: `proxenos-proto` + `async-trait`
+> into the mesh features; `async-trait` promoted dev→main in the
+> kernel); no version bump (the 3.4 close's).
+
 *What lands where:* the `Requestor` enum in the types layer (`proxenos-types`;
 executor verifies the seam — it must be visible to kernel, routing, and audit
 without new dependency edges); `proxenos-kernel` dispatch threads it +
