@@ -1,6 +1,8 @@
 # PRD: byzantion/phase-2 — Fleet coordination (the base coordinator: agora, automated membership distribution, the durable-root graduation)
 
-> **Status: OPEN 2026-07-04.** Spec ratified in the phase-planning session
+> **Status: CLOSED 2026-07-06 at `0.14.0`** — all four milestones closed; the
+> 2.4 close text (= the phase close) is in its milestone section.
+> Spec ratified in the phase-planning session
 > (operator sign-off on all seven forks, 2026-07-04 — the resolved-decisions
 > ledger below); four milestones, the executable-spec pattern (each milestone
 > section IS the spec the implementation session executes; the `e92e273`
@@ -551,6 +553,42 @@ fingerprint-comparison step.
 
 **byzantion/2.4 — the CAPSTONE: the durable-root graduation run (m24,
 recorded; hardware-gated; its close IS the phase close, `0.14.0`).**
+
+> **Status: CLOSED 2026-07-06** (= the phase close). The recorded run
+> (`results/M2.4.jsonl` PASS — every gating criterion evaluated, zero
+> deferrals; window 01:30–02:07Z): the SAME M1.5 SE root (Loki iPhone 17
+> Pro; fingerprint `9ed0 16be c53d f028`, byte-equal issuer, both exports
+> `Production`-verified against the archived M1.5 root-pub) signed
+> **epoch 2** via the ONE-TIME loss path (operator confirmed last-signed=1;
+> 6 members incl. agora + pub; 0.7 s under one Face ID) and **epoch 3** via
+> the normal diff path (exactly "−hetz"; 0.5 s). Fleet mac/odin/frigg/hetz
+> (frigg the ratified deck replacement, operator input 2026-07-05) came up
+> through fsn1 with `verifier_policy` ABSENT everywhere; epoch 3 installed
+> `source=coordinator` on every survivor in 0.5–1.0 s against a 60 s poll,
+> seat files untouched, zero rejections; hetz torn down fleet-wide
+> (`reason=revoked`), its redials refused `code=1` naming the admission,
+> agora's relay sweep in lockstep at 328 ms. The replayed epoch-2 request
+> was refused ON-DEVICE naming epoch 2. fsn1 GRADUATED PERMANENTLY: boot
+> snapshot = the epoch-3 export; a restart re-served epoch 3 under
+> `Production` (`fetch newer epoch=3 verified=true`, re-probed at close);
+> the software-posture archive RETIRED on-box (spike-relay unit + binary +
+> config + state + tgz removed; `/root/m15-se-artifacts` preserved;
+> off-box copy in `~/m24-artifacts/fsn1-retired/`) — NO restore path
+> remains. RUN-SURFACED, fixed on-branch (`ddc2af3`, with tests; Swift
+> suite 34/34 green in-session): the app's alert path rendered
+> `String(describing:)`, so every designed `LocalizedError` message was
+> unreachable — the live refusal alerted the bare enum case
+> ("alreadySigned(epoch: 2)", verbatim in the JSONL). RUN-SURFACED,
+> recorded for the operator-led UX pass: post-sign the button re-arms as
+> "Approve & sign epoch N+1" — mechanically guarded by the replay ledger,
+> but a modal/dismiss flow is warranted. FINDING: the omitted side saw the
+> survivors' code-1 closes DIRECTLY this run (2.2 recorded keepalive
+> death) — both shapes are valid evidence. Honest-close (carried): NO
+> revocation ceremony ran (omission only — the epoch-3 re-mint simply
+> omits the cert; the revocation-list ceremony trigger stays intact);
+> single-instance agora (multi-region identity stays the recorded OPEN
+> question); `Requestor::FleetPeer` attribution stays byzantion/phase-3.
+> ZERO wire change held: no proto/format/API change; kinds stay 46.
 
 *What it proves — three phase-1 leftovers in one recorded run:* the
 durable-root gap (the SAME M1.5 SE root signs epochs 2 and 3), automated

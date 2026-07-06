@@ -178,16 +178,13 @@ Proxenos Root + the quarantined mesh-cert-ffi shim; H6 discharged, the FIRST
 `Production`-policy live evidence, `results/M1.5.jsonl`). Close texts in the PRD
 milestone sections.
 
-**Open: byzantion/phase-2 — fleet coordination** (PRD
-`docs/prds/byzantion/phase-2-fleet-coordination.md`, the ratified seven-fork
-spec; close at `0.14.0`): 2.1 (proxenos-agora + the daemon consumer — the
-trunk), 2.2 (fsn1 CUT OVER to agora 2026-07-05; the m22
-automated-distribution run recorded — `results/M2.2.jsonl` PASS on all nine
-criteria), and 2.3 (Proxenos Root epoch>1 ceremony: versioned ceremony
-request + on-device baseline/replay ledger + sign-at-`last_signed+1` +
-root-pub QR-display; epoch-2 golden vector + Swift snapshot fixture in the
-DEFAULT gate; ceremony runbook in the PRD) LANDED; 2.4 the durable-root
-capstone pending.
+**Closed: byzantion/phase-2 — fleet coordination** (`0.14.0`; PRD
+`docs/prds/byzantion/phase-2-fleet-coordination.md`): 2.1 `proxenos-agora` +
+the daemon consumer (kinds 43→46) · 2.2 fsn1 cutover + the m22 run
+(`results/M2.2.jsonl`) · 2.3 the Proxenos Root epoch>1 ceremony + QR · 2.4
+the graduation capstone (`results/M2.4.jsonl` PASS: the SAME M1.5 SE root
+signed epochs 2/3, agora distributed under `Production`, fsn1 PERMANENTLY
+SE + `Production`). Close texts in the PRD milestone sections.
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
@@ -199,8 +196,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **46**; workspace version **0.13.0** (the
-byzantion/phase-1 close; the count moved 43→46 with byzantion/2.1's three
+Registered audit kinds total **46**; workspace version **0.14.0** (the
+byzantion/phase-2 close; the count moved 43→46 with byzantion/2.1's three
 `mesh.*` kinds). The full version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
@@ -252,7 +249,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination · 3 identity · 4 routing · 5 UI · 6 billing (2–6 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity · 4 routing · 5 UI · 6 billing (3–6 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -725,6 +722,9 @@ or change an invariant, write it **in full there** and add/update **one line** h
   state, verify-on-ingest + caller-owned install-iff-greater, push never the
   only path, the directory advisory-only (no member IPs) — full text in
   invariants.md.
+- fsn1 is GRADUATED (byzantion/2.4): the standing relay runs the durable SE
+  root under `Production`, membership distributed by agora — the M1.2/M1.5
+  graduation trigger discharged (`results/M2.4.jsonl`).
 - External-signer minting keeps the ⑥ stamping discipline (byzantion/1.5): custody
   is a closed enum, the shim (`ios/mesh-cert-ffi`, its own workspace) is
   marshaling-only, and the committed vectors under
