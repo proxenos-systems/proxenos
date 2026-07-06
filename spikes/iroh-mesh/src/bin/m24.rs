@@ -1093,11 +1093,16 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     );
 
     // --- 6. phone_monotonic_guard_refused: the replayed epoch-2 request's
-    // on-device refusal, verbatim (the digest ledger names the epoch).
+    // on-device refusal, verbatim — the digest ledger names the epoch. The
+    // live run alerted the BARE ENUM CASE "alreadySigned(epoch: 2)" (the
+    // run-surfaced presentation bug, fixed on-branch: the catch sites
+    // rendered String(describing:), not the designed LocalizedError text);
+    // a post-fix rerun alerts the designed prose. Both name epoch 2.
     let replay_note = notes.get("replay_refused").cloned().unwrap_or_default();
     r.assert_true(
         "M2.4.phone_monotonic_guard_refused",
-        replay_note.contains("already signed as epoch 2"),
+        replay_note.contains("alreadySigned(epoch: 2)")
+            || replay_note.contains("already signed as epoch 2"),
     );
     r.record("M2.4.replay_refusal_text", serde_json::json!(replay_note));
 
@@ -1131,7 +1136,10 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     // --- 8. graduation_persisted: the post-restart agora boot names epoch 3
     // under Production, and the probe (claiming epoch 2) was served epoch 3
     // verified. Re-checked again at close, outside this aggregate.
+    // strip_ansi BEFORE matching k=v text — the raw journal colors the `=`
+    // inside `epoch=3` (the m13/m22 lesson; `boot_loads` strips, so must we).
     let grad_boot_line = journal.lines().any(|l| {
+        let l = iroh_mesh_spike::m14::strip_ansi(l);
         l.contains("membership boot state loaded")
             && l.contains("epoch=3")
             && l.contains("Production")
