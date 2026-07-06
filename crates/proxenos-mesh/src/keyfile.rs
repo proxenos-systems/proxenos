@@ -22,6 +22,16 @@
 //! the same shape as the spike provisioner's `<device>.secret` artifacts, so
 //! an operator can seed a daemon's identity by copying a provisioned secret
 //! into place (the live-run mechanism).
+//!
+//! Since byzantion/3.1 the same custody discipline covers the seat's
+//! **capability signing key** (`<state_dir>/mesh/capability.key` — the
+//! private half of the cert's tag-9 slot, [`load_capability_key`]): same
+//! file format, same 0600 refusal, same never-logged rule. Two deliberate
+//! differences from the transport key: it is OPTIONAL (absent = the
+//! outbound-refusal posture of the phase-3 rider — inbound serving and
+//! envelope verification need only cert slots), and it is NEVER generated
+//! here (a self-minted key no cert attests can sign nothing anyone accepts;
+//! keys are provisioned and enter certs at a ceremony).
 
 use std::io::Write;
 use std::path::Path;
@@ -62,11 +72,12 @@ impl TransportKey {
     }
 }
 
-/// Why the transport key could not be loaded or created.
+/// Why a mesh key (transport or capability — the message names the path)
+/// could not be loaded or created.
 #[derive(Debug, thiserror::Error)]
 pub enum KeyfileError {
     /// Reading, creating, or renaming the key file failed.
-    #[error("transport key io at {path}: {source}")]
+    #[error("mesh key io at {path}: {source}")]
     Io {
         /// The offending path.
         path: String,
@@ -75,7 +86,7 @@ pub enum KeyfileError {
     },
     /// The key file is group- or world-accessible — refused wholesale (the
     /// sshd posture); fix the mode (0600) or re-provision.
-    #[error("transport key at {path} is group/world-accessible (mode {mode:o}); refusing")]
+    #[error("mesh key at {path} is group/world-accessible (mode {mode:o}); refusing")]
     InsecurePermissions {
         /// The offending path.
         path: String,
@@ -83,7 +94,7 @@ pub enum KeyfileError {
         mode: u32,
     },
     /// The key file is not 64 hex chars encoding 32 bytes.
-    #[error("transport key at {path} is malformed (expected 64 hex chars)")]
+    #[error("mesh key at {path} is malformed (expected 64 hex chars)")]
     Malformed {
         /// The offending path.
         path: String,
@@ -108,19 +119,7 @@ impl KeyfileError {
 pub fn load_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let mode = meta.mode();
-                if mode & 0o077 != 0 {
-                    return Err(KeyfileError::InsecurePermissions {
-                        path: path.display().to_string(),
-                        mode: mode & 0o777,
-                    });
-                }
-            }
-            #[cfg(not(unix))]
-            let _ = &meta; // Windows ACL custody rides future/0036
+            check_permissions(path, &meta)?;
             load(path)
         }
         Err(e) => Err(KeyfileError::Io {
@@ -140,19 +139,7 @@ pub fn load_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
 pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, KeyfileError> {
     match std::fs::metadata(path) {
         Ok(meta) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                let mode = meta.mode();
-                if mode & 0o077 != 0 {
-                    return Err(KeyfileError::InsecurePermissions {
-                        path: path.display().to_string(),
-                        mode: mode & 0o777,
-                    });
-                }
-            }
-            #[cfg(not(unix))]
-            let _ = &meta; // Windows ACL custody rides future/0036
+            check_permissions(path, &meta)?;
             load(path)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => create(path),
@@ -160,12 +147,56 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
     }
 }
 
-fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
+/// Load the seat's OPTIONAL capability signing key at `path`
+/// (byzantion/3.1): `Ok(None)` when the file is absent — the outbound-refusal
+/// startup posture (a keyless seat serves a2a and verifies envelopes fine;
+/// the byzantion/3.2 outbound arm refuses loudly naming this file). This
+/// loader NEVER generates — see the module docs. A present file gets exactly
+/// the transport key's permission and format checks.
+pub fn load_capability_key(
+    path: &Path,
+) -> Result<Option<proxenos_mesh_cert::CapabilityKey>, KeyfileError> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            check_permissions(path, &meta)?;
+            let seed = read_seed(path)?;
+            Ok(Some(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(KeyfileError::io(path, e)),
+    }
+}
+
+/// The sshd-posture refusal: a group- or world-accessible key file is never
+/// read. (On Windows, ACL custody rides `future/0036`.)
+fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), KeyfileError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mode = meta.mode();
+        if mode & 0o077 != 0 {
+            return Err(KeyfileError::InsecurePermissions {
+                path: path.display().to_string(),
+                mode: mode & 0o777,
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (path, meta);
+    Ok(())
+}
+
+/// Read + decode the 64-hex seed file (permission check is the caller's).
+fn read_seed(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
     let text =
         Zeroizing::new(std::fs::read_to_string(path).map_err(|e| KeyfileError::io(path, e))?);
-    let seed = decode_hex32(text.trim()).ok_or_else(|| KeyfileError::Malformed {
+    decode_hex32(text.trim()).ok_or_else(|| KeyfileError::Malformed {
         path: path.display().to_string(),
-    })?;
+    })
+}
+
+fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
+    let seed = read_seed(path)?;
     Ok(TransportKey {
         secret: iroh::SecretKey::from_bytes(&seed),
     })
@@ -319,6 +350,54 @@ mod tests {
                 KeyfileError::InsecurePermissions { mode: 0o640, .. }
             ));
         }
+    }
+
+    #[test]
+    fn capability_key_is_optional_never_generated_and_provision_seeded() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("capability.key");
+
+        // Absent: Ok(None) — the outbound-refusal posture, NOT an error and
+        // NOT a generation (the file must not appear).
+        assert!(load_capability_key(&path).unwrap().is_none());
+        assert!(!path.exists(), "the capability loader must never create");
+
+        // Provisioned: adopts the key; the public half is a pure function of
+        // the seed (what the ceremony request will carry).
+        let seed = [9u8; 32];
+        let expected = proxenos_mesh_cert::CapabilityKey::from_seed(&seed).public_bytes();
+        std::fs::write(&path, encode_hex(&seed)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let key = load_capability_key(&path).unwrap().expect("provisioned");
+        assert_eq!(key.public_bytes(), expected);
+
+        // Loose permissions refused, exactly like the transport loaders.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+            assert!(matches!(
+                load_capability_key(&path).unwrap_err(),
+                KeyfileError::InsecurePermissions { mode: 0o640, .. }
+            ));
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+
+        // Malformed content refused.
+        std::fs::write(&path, "not hex").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert!(matches!(
+            load_capability_key(&path).unwrap_err(),
+            KeyfileError::Malformed { .. }
+        ));
     }
 
     #[test]

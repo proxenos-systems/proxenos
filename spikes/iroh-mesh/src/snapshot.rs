@@ -38,10 +38,13 @@ pub fn save_signed_snapshot(snapshot: &SignedSnapshot, path: &Path) -> anyhow::R
 
 /// The on-disk layout `mesh-root provision` emits and the relay/probe consume:
 /// `root-pub.sec1`, `<device>.secret` (hex Ed25519 seed), `<device>.endpoint-id`
-/// (hex, convenience), `snapshot-1.bin` (epoch 1 — everyone provisioned), and —
-/// when a staged revocation was requested — `snapshot-2.bin` (epoch 2 — one
-/// device revoked). Device iroh secrets are spike-grade key handling; the root
-/// key has no file here by design.
+/// (hex, convenience), `<device>.capability.key` / `<device>.capability.pub`
+/// (byzantion/3.1 — the capability keypair, hex; the `.key` file copies
+/// straight to a seat's `<state_dir>/mesh/capability.key`, the `.pub` feeds
+/// the ceremony-request composer), `snapshot-1.bin` (epoch 1 — everyone
+/// provisioned), and — when a staged revocation was requested —
+/// `snapshot-2.bin` (epoch 2 — one device revoked). Device secrets are
+/// spike-grade key handling; the root key has no file here by design.
 #[derive(Clone, Debug)]
 pub struct ArtifactsDir(pub PathBuf);
 
@@ -76,6 +79,19 @@ impl ArtifactsDir {
     /// operators wiring dials across machines).
     pub fn endpoint_id_path(&self, device: &str) -> PathBuf {
         self.0.join(format!("{device}.endpoint-id"))
+    }
+
+    /// `<device>.capability.key` — the device's capability signing seed, hex
+    /// (byzantion/3.1). Named after its destination: an operator copies it to
+    /// `<state_dir>/mesh/capability.key` (then `chmod 600`).
+    pub fn capability_secret_path(&self, device: &str) -> PathBuf {
+        self.0.join(format!("{device}.capability.key"))
+    }
+
+    /// `<device>.capability.pub` — the capability public key, hex (what the
+    /// ceremony request v2 carries into the cert's tag-9 slot).
+    pub fn capability_pub_path(&self, device: &str) -> PathBuf {
+        self.0.join(format!("{device}.capability.pub"))
     }
 
     /// `snapshot-<stage>.bin` (stage N is published at epoch N).

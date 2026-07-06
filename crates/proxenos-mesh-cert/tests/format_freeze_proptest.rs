@@ -24,10 +24,11 @@ use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CertError, CertPayload, DeviceCert, ExternalKeyCustody, FORMAT_VERSION,
-    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
-    SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, external_cert_payload_bytes,
-    verify_cert,
+    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
+    CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
+    ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
+    KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
+    external_cert_payload_bytes, mint_envelope, verify_cert, verify_envelope,
 };
 
 const CASES: u32 = 1024;
@@ -287,5 +288,121 @@ proptest! {
         prop_assert_eq!(u32::from(minted.payload[i]), KEY_PROVENANCE_DEV_SOFTWARE);
         prop_assert_eq!(u32::from(external[i]), KEY_PROVENANCE_SE);
         prop_assert_eq!(external[i - 1], 0x60u8); // prost's field-12 varint key
+    }
+}
+
+// =============================================================================
+// 4. The capability envelope (byzantion/3.1): arbitrary byte perturbations of
+//    a valid envelope never verify, and arbitrary well-shaped mints always
+//    verify and round-trip — the envelope-format halves of the freeze
+//    property. Deterministic clause-by-clause refusals live in the
+//    `envelope` module's unit tests; the golden-vector byte pins in the
+//    sibling table file.
+// =============================================================================
+
+struct EnvelopeFixture {
+    set: AuthorizedSet,
+    issuer_key: CapabilityKey,
+    envelope: CapabilityEnvelope,
+}
+
+const ENV_ISSUER_ENDPOINT: [u8; 32] = [21u8; 32];
+const ENV_AUDIENCE_ENDPOINT: [u8; 32] = [22u8; 32];
+
+fn envelope_fixture() -> &'static EnvelopeFixture {
+    static FIXTURE: std::sync::OnceLock<EnvelopeFixture> = std::sync::OnceLock::new();
+    FIXTURE.get_or_init(|| {
+        let root = MeshRoot::generate();
+        let issuer_key = CapabilityKey::generate();
+        let mut issuer_cert = member_payload(ENV_ISSUER_ENDPOINT, "env-issuer");
+        issuer_cert.capability_pubkey = issuer_key.public_bytes().to_vec();
+        let certs = vec![
+            root.mint(issuer_cert).unwrap(),
+            root.mint(member_payload(ENV_AUDIENCE_ENDPOINT, "env-audience"))
+                .unwrap(),
+        ];
+        let snapshot = root.sign_snapshot(1, &certs, &[]);
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let envelope = mint_envelope(
+            &issuer_key,
+            CapabilityEnvelopePayload {
+                format_version: 0, // stamped by mint
+                grant_payload: b"fixture-grant-opaque".to_vec(),
+                issuer_device_uuid: "env-issuer".to_string(),
+                audience_device_uuid: "env-audience".to_string(),
+                issued_at_unix: NOW - 60,
+                expires_at_unix: NOW - 60 + 3600,
+                on_behalf_of_session: "fixture-session".to_string(),
+            },
+        )
+        .unwrap();
+        EnvelopeFixture {
+            set,
+            issuer_key,
+            envelope,
+        }
+    })
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn envelope_byte_mutation_never_verifies(
+        idx in any::<usize>(),
+        xor in 1u8..=255,
+        target_sig in any::<bool>(),
+    ) {
+        let f = envelope_fixture();
+        // The untampered fixture verifies (the property's precondition).
+        prop_assert!(
+            verify_envelope(&f.envelope, &ENV_AUDIENCE_ENDPOINT, &f.set, NOW).is_ok()
+        );
+        let mut mutated = f.envelope.clone();
+        let buf = if target_sig { &mut mutated.sig } else { &mut mutated.payload };
+        let i = idx % buf.len();
+        buf[i] ^= xor;
+        prop_assert!(
+            verify_envelope(&mutated, &ENV_AUDIENCE_ENDPOINT, &f.set, NOW).is_err(),
+            "a perturbed envelope must never verify (idx {}, xor {:#x}, sig {})",
+            i, xor, target_sig
+        );
+    }
+
+    #[test]
+    fn arbitrary_valid_mints_verify_and_round_trip(
+        grant in prop::collection::vec(any::<u8>(), 1..64),
+        session in "[ -~]{1,40}",
+        // issued_at ∈ [NOW − 1000, NOW + skew]: never past the forward-skew
+        // bound; window > 1000 keeps expires_at strictly beyond NOW.
+        issued_backdate in 0u64..=1000 + ENVELOPE_FORWARD_SKEW_SECS,
+        window in 1001u64..=ENVELOPE_MAX_VALIDITY_SECS,
+    ) {
+        let f = envelope_fixture();
+        let issued = NOW + ENVELOPE_FORWARD_SKEW_SECS - issued_backdate;
+        let envelope = mint_envelope(
+            &f.issuer_key,
+            CapabilityEnvelopePayload {
+                format_version: 0, // stamped by mint
+                grant_payload: grant.clone(),
+                issuer_device_uuid: "env-issuer".to_string(),
+                audience_device_uuid: "env-audience".to_string(),
+                issued_at_unix: issued,
+                expires_at_unix: issued + window,
+                on_behalf_of_session: session.clone(),
+            },
+        )
+        .unwrap();
+        let verified = verify_envelope(&envelope, &ENV_AUDIENCE_ENDPOINT, &f.set, NOW)
+            .expect("a well-shaped mint inside the window must verify");
+        prop_assert_eq!(verified.grant_payload(), grant.as_slice());
+        prop_assert_eq!(verified.issuer_device_uuid(), "env-issuer");
+        prop_assert_eq!(verified.on_behalf_of_session(), session.as_str());
     }
 }

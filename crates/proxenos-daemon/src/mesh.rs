@@ -91,6 +91,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
             .snapshot_path
             .unwrap_or_else(|| mesh_dir.join("snapshot.bin")),
         transport_key_path: mesh_dir.join("transport.key"),
+        // byzantion/3.1: like transport.key, a fixed path under the mesh
+        // state dir — not a config key. Optional at startup (the phase-3
+        // rider); provisioned beside the transport secret.
+        capability_key_path: mesh_dir.join("capability.key"),
         policy,
         relay_urls: file.relay_urls.unwrap_or_default(),
         keepalive: KeepaliveConfig {

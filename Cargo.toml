@@ -77,6 +77,14 @@ async-trait = "0.1"
 # replaces it on iOS — H6, deferred).
 p256 = "0.13"
 rand_core = { version = "0.6", features = ["getrandom"] }
+# byzantion/3.1 (the phase-3 PRD's named dep rider): Ed25519 for the signed
+# capability envelope in proxenos-mesh-cert — the crate is always-built and
+# iroh-free, so it cannot lean on iroh's vendored dalek RCs (mesh-feature-only,
+# and pre-1.0 RCs are the wrong pin for an always-built trust crate). Stable
+# 2.x; default features (fast+std+zeroize — SigningKey zeroizes on drop);
+# BSD-3-Clause, deny-vetted. Adds a second dalek stack beside iroh's 3.0-rc in
+# the lock — warn-only under [bans] multiple-versions, same as iroh's own dupes.
+ed25519-dalek = "2"
 base64 = "0.22"
 # v1.0/1.5: parse + normalize operator-supplied backend endpoint URLs at
 # register time (the `(node, endpoint_url)` registry natural key).

@@ -15,7 +15,7 @@
 //! dials with.
 
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
-use proxenos_mesh_cert::{CertPayload, MeshRoot};
+use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
 use rand_core::{OsRng, RngCore};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,10 +26,12 @@ fn usage() -> ! {
         "usage: mesh-root provision --out <dir> --device <name>... \
          [--stranger <name>] [--revoke <name>] [--validity-secs <n>]\n\
          \n\
-         Emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id per\n\
-         device (strangers get a secret but no cert), snapshot-1.bin (epoch 1 —\n\
-         everyone provisioned), and — with --revoke — snapshot-2.bin (epoch 2 —\n\
-         that device revoked). The root private key is never written anywhere."
+         Emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
+         <name>.capability.key + <name>.capability.pub per device (strangers get\n\
+         keys but no cert), snapshot-1.bin (epoch 1 — everyone provisioned; member\n\
+         certs carry their capability pubkey in the tag-9 slot), and — with\n\
+         --revoke — snapshot-2.bin (epoch 2 — that device revoked). The root\n\
+         private key is never written anywhere."
     );
     std::process::exit(2);
 }
@@ -110,6 +112,17 @@ fn main() -> anyhow::Result<()> {
         let endpoint_id = *secret.public().as_bytes();
         std::fs::write(dir.secret_path(name), hex_encode(&seed))?;
         std::fs::write(dir.endpoint_id_path(name), hex_encode(&endpoint_id))?;
+        // byzantion/3.1: the distinct capability keypair, emitted for every
+        // device (strangers too — symmetric with the transport secret; a
+        // stranger's is the non-member-issuer negative-test artifact).
+        let mut cap_seed = [0u8; 32];
+        OsRng.fill_bytes(&mut cap_seed);
+        let cap_key = CapabilityKey::from_seed(&cap_seed);
+        std::fs::write(dir.capability_secret_path(name), hex_encode(&cap_seed))?;
+        std::fs::write(
+            dir.capability_pub_path(name),
+            hex_encode(&cap_key.public_bytes()),
+        )?;
         if minted {
             certs.push(root.mint(CertPayload {
                 endpoint_id: endpoint_id.to_vec(),
@@ -120,7 +133,10 @@ fn main() -> anyhow::Result<()> {
                 allowed_routes: vec![],
                 not_after_unix: now + args.validity_secs,
                 format_version: 0, // stamped by mint
-                capability_pubkey: vec![],
+                // byzantion/3.1: dev-provisioned certs attest the capability
+                // key emitted beside them — the self-consistent artifact set
+                // (the real fleet gets this via the epoch-4 ceremony).
+                capability_pubkey: cap_key.public_bytes().to_vec(),
                 transport_key_kind: 0, // stamped by mint
                 not_before_unix: 0,
                 key_provenance: 0,       // stamped by mint (dev_software)

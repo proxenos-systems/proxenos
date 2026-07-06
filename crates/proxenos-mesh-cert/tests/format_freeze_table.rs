@@ -13,10 +13,13 @@ use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CertError, CertPayload, DeviceCert, ExternalKeyCustody, FORMAT_VERSION,
-    KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
-    SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, assemble_cert, assemble_snapshot,
-    external_cert_payload_bytes, external_snapshot_payload_bytes, verify_cert,
+    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
+    CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
+    ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
+    ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
+    KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
+    assemble_cert, assemble_snapshot, external_cert_payload_bytes, external_snapshot_payload_bytes,
+    mint_envelope, verify_cert, verify_envelope,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -508,6 +511,141 @@ fn swift_fixture_is_byte_identical_and_production_valid() {
     assert!(set.contains(&[0xE7u8; 32]));
 }
 
+// =============================================================================
+// Capability-envelope golden vectors (byzantion/3.1) — the envelope format is
+// frozen the way the cert format was: from its first commit. Ed25519 (RFC
+// 8032) signing is deterministic, so the committed signature is a pure
+// function of (the fixture seed, the domain-separated message) — the sig pin
+// is therefore also the strongest domain-separation pin: changing the label
+// or dropping it would break the committed bytes.
+//
+// The envelope-vector world is built IN-MEMORY (deterministically, via the
+// external-signer machinery under the fixed P-256 vector scalar): the issuer
+// cert must carry the REAL fixture capability key, and the committed
+// cert-vector files — frozen with a dummy capability slot — are deliberately
+// untouched.
+// =============================================================================
+
+/// The fixed capability-key seed — test-only, deliberately public; continues
+/// the [`VECTOR_SIGNING_SCALAR`] byte pattern (0x21..=0x40).
+const VECTOR_CAPABILITY_SEED: [u8; 32] = [
+    0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30,
+    0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40,
+];
+
+const ENVELOPE_VECTOR_ISSUER: &str = "envelope-vector-issuer";
+const ENVELOPE_VECTOR_AUDIENCE: &str = "envelope-vector-audience";
+const ENVELOPE_VECTOR_AUDIENCE_ENDPOINT: [u8; 32] = [0xD2u8; 32];
+/// Fixed timestamps bracketing the tests' fixed `NOW` inside a default-TTL
+/// window, so the committed envelope verifies forever under the fixed clock.
+const ENVELOPE_VECTOR_ISSUED_AT: u64 = NOW - 3600;
+
+/// Deterministically rebuild the envelope vector artifacts: the fixture
+/// capability key, the two-member world it verifies against (issuer carrying
+/// the fixture key; the audience's empty slot proves verification needs only
+/// the ISSUER's), and the minted envelope.
+fn build_envelope_vector_artifacts() -> (CapabilityKey, AuthorizedSet, CapabilityEnvelope) {
+    let signer = vector_signer();
+    let authority = signer.verifying_key().to_sec1_bytes().to_vec();
+    let capability = CapabilityKey::from_seed(&VECTOR_CAPABILITY_SEED);
+
+    let members = [
+        (
+            [0xD1u8; 32],
+            ENVELOPE_VECTOR_ISSUER,
+            capability.public_bytes().to_vec(),
+        ),
+        (
+            ENVELOPE_VECTOR_AUDIENCE_ENDPOINT,
+            ENVELOPE_VECTOR_AUDIENCE,
+            vec![],
+        ),
+    ];
+    let certs: Vec<DeviceCert> = members
+        .iter()
+        .map(|(id, dev, cap)| {
+            let bytes = external_cert_payload_bytes(
+                vector_fields(*id, dev, cap.clone()),
+                ExternalKeyCustody::SecureEnclave,
+                &authority,
+            )
+            .unwrap();
+            let sig: Signature = signer.sign(&bytes);
+            assemble_cert(bytes, sig.to_bytes().to_vec())
+        })
+        .collect();
+    let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &authority).unwrap();
+    let sig: Signature = signer.sign(&payload_bytes);
+    let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
+    let set = AuthorizedSet::from_snapshot(&snapshot, &authority, NOW, VerifierPolicy::Production)
+        .unwrap();
+
+    let envelope = mint_envelope(
+        &capability,
+        CapabilityEnvelopePayload {
+            format_version: 0, // stamped by mint
+            grant_payload: b"vector-grant-opaque".to_vec(),
+            issuer_device_uuid: ENVELOPE_VECTOR_ISSUER.to_string(),
+            audience_device_uuid: ENVELOPE_VECTOR_AUDIENCE.to_string(),
+            issued_at_unix: ENVELOPE_VECTOR_ISSUED_AT,
+            expires_at_unix: ENVELOPE_VECTOR_ISSUED_AT + ENVELOPE_DEFAULT_TTL_SECS,
+            on_behalf_of_session: "00000000-1111-2222-3333-444444444444".to_string(),
+        },
+    )
+    .unwrap();
+
+    (capability, set, envelope)
+}
+
+#[test]
+fn envelope_domain_label_and_constants_are_pinned() {
+    // The exact label bytes are normative (the PRD pins them); the trailing
+    // zero byte is part of the label. The window/skew constants are the
+    // frozen verifier contract — moving any of these is a format event.
+    assert_eq!(ENVELOPE_DOMAIN_LABEL, b"proxenos-capability-envelope-v1\0");
+    assert_eq!(ENVELOPE_FORMAT_VERSION, 1);
+    assert_eq!(ENVELOPE_MAX_VALIDITY_SECS, 604_800);
+    assert_eq!(ENVELOPE_DEFAULT_TTL_SECS, 86_400);
+    assert_eq!(ENVELOPE_FORWARD_SKEW_SECS, 120);
+}
+
+#[test]
+fn envelope_golden_vectors_pin_the_frozen_encoding() {
+    let (capability, set, envelope) = build_envelope_vector_artifacts();
+
+    // Byte-identity against the committed contract.
+    assert_eq!(
+        capability.public_bytes().as_slice(),
+        &include_bytes!("vectors/capability-pub.bin")[..]
+    );
+    assert_eq!(
+        envelope.payload.as_slice(),
+        &include_bytes!("vectors/envelope-payload.bin")[..]
+    );
+    assert_eq!(
+        envelope.sig.as_slice(),
+        &include_bytes!("vectors/envelope-sig.bin")[..]
+    );
+    assert_eq!(
+        envelope.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/envelope.bin")[..]
+    );
+
+    // The committed artifact itself verifies — decoded from the file, not
+    // from the rebuild — presented by the audience's endpoint against the
+    // Production-validated set.
+    let committed =
+        CapabilityEnvelope::decode(&include_bytes!("vectors/envelope.bin")[..]).unwrap();
+    let verified = verify_envelope(&committed, &ENVELOPE_VECTOR_AUDIENCE_ENDPOINT, &set, NOW)
+        .expect("the committed envelope must verify under the fixed clock");
+    assert_eq!(verified.grant_payload(), b"vector-grant-opaque");
+    assert_eq!(verified.issuer_device_uuid(), ENVELOPE_VECTOR_ISSUER);
+    assert_eq!(
+        verified.on_behalf_of_session(),
+        "00000000-1111-2222-3333-444444444444"
+    );
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
@@ -520,4 +658,11 @@ fn regenerate_golden_vectors() {
     std::fs::write(dir.join("cert.bin"), cert_a.encode_to_vec()).unwrap();
     std::fs::write(dir.join("snapshot-1.bin"), snapshot.encode_to_vec()).unwrap();
     std::fs::write(dir.join("snapshot-2.bin"), snapshot2.encode_to_vec()).unwrap();
+
+    // The capability-envelope family (byzantion/3.1).
+    let (capability, _set, envelope) = build_envelope_vector_artifacts();
+    std::fs::write(dir.join("capability-pub.bin"), capability.public_bytes()).unwrap();
+    std::fs::write(dir.join("envelope-payload.bin"), &envelope.payload).unwrap();
+    std::fs::write(dir.join("envelope-sig.bin"), &envelope.sig).unwrap();
+    std::fs::write(dir.join("envelope.bin"), envelope.encode_to_vec()).unwrap();
 }

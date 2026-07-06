@@ -63,13 +63,27 @@
 //! `format_version` bump (old verifiers reject-unknown and fail closed).
 //!
 //! Graduated from `spikes/iroh-mesh` (the recorded H1/H9 evidence).
+//!
+//! Since byzantion/3.1 this crate also carries the **signed capability
+//! envelope** ([`CapabilityEnvelope`] and friends in the `envelope` module —
+//! the `future/0022` seam made real): a domain-separated Ed25519 artifact
+//! signed by the cert's distinct tag-9 capability key, golden-vectored beside
+//! the cert vectors. The frozen cert/snapshot format above is UNTOUCHED by it.
 #![deny(missing_docs)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use prost::Message;
+
+mod envelope;
+
+pub use envelope::{
+    CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, ENVELOPE_DEFAULT_TTL_SECS,
+    ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS,
+    ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, VerifiedEnvelope, mint_envelope, verify_envelope,
+};
 
 /// The cert-format version this crate mints and validates. Trust-affecting
 /// evolution (a new signature algorithm, a new transport-key kind, new
@@ -696,7 +710,21 @@ fn to_id32(v: &[u8]) -> Option<[u8; 32]> {
 #[derive(Clone, Default, Debug)]
 pub struct AuthorizedSet {
     ids: HashSet<[u8; 32]>,
+    /// Per-member cert facts the envelope verifier resolves against
+    /// (byzantion/3.1): device UUID → the cert-bound `EndpointId` + the tag-9
+    /// capability key. Retained from the same decode pass that builds `ids`
+    /// — a member appears in both or neither. Public material only. On a
+    /// (pathological) snapshot carrying two certs for one device UUID, the
+    /// later cert wins here, mirroring plain map insertion.
+    members: HashMap<String, MemberRecord>,
     epoch: u64,
+}
+
+/// One authorized member's cert-derived facts (see [`AuthorizedSet::members`]).
+#[derive(Clone, Debug)]
+pub(crate) struct MemberRecord {
+    pub(crate) endpoint_id: [u8; 32],
+    pub(crate) capability_pubkey: Vec<u8>,
 }
 
 impl AuthorizedSet {
@@ -742,6 +770,7 @@ impl AuthorizedSet {
             revoked_devices.extend(rev.revoked_device_uuids);
         }
         let mut ids = HashSet::new();
+        let mut members = HashMap::new();
         for cert in &payload.certs {
             if let Ok(cert_payload) = verify_cert(cert, root_public_sec1, now_unix, policy) {
                 if revoked_devices.contains(&cert_payload.device_uuid) {
@@ -749,13 +778,29 @@ impl AuthorizedSet {
                 }
                 if let Some(id) = to_id32(&cert_payload.endpoint_id) {
                     ids.insert(id);
+                    members.insert(
+                        cert_payload.device_uuid,
+                        MemberRecord {
+                            endpoint_id: id,
+                            capability_pubkey: cert_payload.capability_pubkey,
+                        },
+                    );
                 }
             }
         }
         Ok(Self {
             ids,
+            members,
             epoch: payload.epoch,
         })
+    }
+
+    /// The cert-derived facts for `device_uuid`, if it is an authorized
+    /// member — the envelope verifier's clause-2/clause-4 resolution source
+    /// (crate-internal: [`verify_envelope`] is the consumer; a public
+    /// accessor waits for a caller that needs one).
+    pub(crate) fn member(&self, device_uuid: &str) -> Option<&MemberRecord> {
+        self.members.get(device_uuid)
     }
 
     /// Whether `id` presented a valid, in-window cert for an unrevoked device.
