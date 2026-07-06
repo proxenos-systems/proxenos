@@ -2858,10 +2858,12 @@ dependencies = [
 name = "proxenos-mesh"
 version = "0.14.0"
 dependencies = [
+ "async-trait",
  "iroh",
  "prost",
  "proxenos-ipc",
  "proxenos-mesh-cert",
+ "proxenos-proto",
  "rand_core 0.6.4",
  "thiserror 2.0.18",
  "tokio",

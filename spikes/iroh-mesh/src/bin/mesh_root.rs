@@ -13,7 +13,16 @@
 //! A `--stranger` device gets an iroh secret but NO cert — the valid-key,
 //! non-member endpoint the "unauthorized refused at the relay" criterion
 //! dials with.
+//!
+//! `compose-request` (byzantion/3.3) composes the v2 ceremony request the
+//! REAL phone root signs, against an EXISTING fleet artifacts dir: existing
+//! transport secrets are preserved (the live fleet's endpoint ids must not
+//! change), missing ones are generated (the throwaway seat's path), and
+//! capability keypairs are read-or-generated beside each seat's transport
+//! artifacts — runbook step 1 and step 2 in one idempotent invocation.
 
+use iroh_mesh_spike::ceremony::ceremony_request_v2;
+use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
 use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
 use rand_core::{OsRng, RngCore};
@@ -25,13 +34,20 @@ fn usage() -> ! {
     eprintln!(
         "usage: mesh-root provision --out <dir> --device <name>... \
          [--stranger <name>] [--revoke <name>] [--validity-secs <n>]\n\
+       mesh-root compose-request --artifacts <dir> --member <name>... --out <file>\n\
          \n\
-         Emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
+         provision emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
          <name>.capability.key + <name>.capability.pub per device (strangers get\n\
          keys but no cert), snapshot-1.bin (epoch 1 — everyone provisioned; member\n\
          certs carry their capability pubkey in the tag-9 slot), and — with\n\
          --revoke — snapshot-2.bin (epoch 2 — that device revoked). The root\n\
-         private key is never written anywhere."
+         private key is never written anywhere.\n\
+         \n\
+         compose-request writes a VERSION-2 ceremony request (fresh ceremony_id,\n\
+         no epoch) for the named members, preserving existing transport secrets\n\
+         and reading-or-generating capability keypairs in <dir>. An existing\n\
+         --out file is preserved byte-identical (the on-device replay check\n\
+         re-imports that exact artifact)."
     );
     std::process::exit(2);
 }
@@ -44,11 +60,146 @@ struct Args {
     validity_secs: u64,
 }
 
-fn parse_args() -> Args {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("provision") {
+struct ComposeArgs {
+    artifacts: std::path::PathBuf,
+    members: Vec<String>,
+    out: std::path::PathBuf,
+}
+
+fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
+    let mut artifacts = None;
+    let mut members = Vec::new();
+    let mut out = None;
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().unwrap_or_else(|| usage());
+        match flag.as_str() {
+            "--artifacts" => artifacts = Some(value().into()),
+            "--member" => members.push(value()),
+            "--out" => out = Some(value().into()),
+            _ => usage(),
+        }
+    }
+    let (Some(artifacts), Some(out)) = (artifacts, out) else {
+        usage()
+    };
+    if members.is_empty() {
         usage();
     }
+    ComposeArgs {
+        artifacts,
+        members,
+        out,
+    }
+}
+
+/// Write with `create_new` + 0600 — key material never lands readable or
+/// silently overwrites an existing artifact.
+fn write_0600(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let mut f = opts
+        .open(path)
+        .map_err(|e| anyhow::anyhow!("create {}: {e}", path.display()))?;
+    std::io::Write::write_all(&mut f, bytes)?;
+    Ok(())
+}
+
+fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+    std::fs::create_dir_all(&args.artifacts)?;
+    let dir = ArtifactsDir(args.artifacts.clone());
+
+    let mut members: Vec<(String, String, String)> = Vec::new();
+    for name in &args.members {
+        // Transport identity: existing = preserved (the live fleet's
+        // endpoint ids must not change); missing = generated (the throwaway
+        // seat's path).
+        let endpoint_hex = if dir.secret_path(name).exists() {
+            let id = *dir.secret(name)?.public().as_bytes();
+            let hex = hex_encode(&id);
+            println!("{name}: endpoint_id={hex} (existing — preserved)");
+            hex
+        } else {
+            let mut seed = [0u8; 32];
+            OsRng.fill_bytes(&mut seed);
+            let secret = iroh::SecretKey::from_bytes(&seed);
+            let hex = hex_encode(secret.public().as_bytes());
+            write_0600(&dir.secret_path(name), hex_encode(&seed).as_bytes())?;
+            println!("{name}: endpoint_id={hex} (generated)");
+            hex
+        };
+        if !dir.endpoint_id_path(name).exists() {
+            std::fs::write(dir.endpoint_id_path(name), &endpoint_hex)?;
+        }
+
+        // Capability keypair: read-or-generate beside the transport
+        // artifacts (runbook step 1 — the `.key` file copies to a seat's
+        // <state_dir>/mesh/capability.key at distribution time).
+        let capability_hex = if dir.capability_secret_path(name).exists() {
+            let hex = std::fs::read_to_string(dir.capability_secret_path(name))?;
+            let seed: [u8; 32] = {
+                let bytes = (0..hex.trim().len())
+                    .step_by(2)
+                    .map(|i| u8::from_str_radix(&hex.trim()[i..i + 2], 16))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| {
+                        anyhow::anyhow!(
+                            "{}: not hex",
+                            dir.capability_secret_path(name).display()
+                        )
+                    })?;
+                bytes.try_into().map_err(|_| {
+                    anyhow::anyhow!(
+                        "{}: not 32 hex-encoded bytes",
+                        dir.capability_secret_path(name).display()
+                    )
+                })?
+            };
+            let hex = hex_encode(&CapabilityKey::from_seed(&seed).public_bytes());
+            println!("{name}: capability_pubkey={hex} (existing — preserved)");
+            hex
+        } else {
+            let mut seed = [0u8; 32];
+            OsRng.fill_bytes(&mut seed);
+            let key = CapabilityKey::from_seed(&seed);
+            let hex = hex_encode(&key.public_bytes());
+            write_0600(
+                &dir.capability_secret_path(name),
+                hex_encode(&seed).as_bytes(),
+            )?;
+            std::fs::write(dir.capability_pub_path(name), &hex)?;
+            println!("{name}: capability_pubkey={hex} (generated)");
+            hex
+        };
+        if !dir.capability_pub_path(name).exists() {
+            std::fs::write(dir.capability_pub_path(name), &capability_hex)?;
+        }
+
+        members.push((name.clone(), endpoint_hex, capability_hex));
+    }
+
+    if args.out.exists() {
+        println!(
+            "{}: existing — preserved byte-identical (the on-device replay \
+             check re-imports that exact artifact; delete it to compose fresh)",
+            args.out.display()
+        );
+        return Ok(());
+    }
+    let mut id_bytes = [0u8; 16];
+    OsRng.fill_bytes(&mut id_bytes);
+    let request = ceremony_request_v2(&uuid_v4(id_bytes), &members);
+    std::fs::write(&args.out, serde_json::to_vec_pretty(&request)?)?;
+    println!(
+        "wrote {} (version 2, {} members, fresh ceremony_id)",
+        args.out.display(),
+        members.len()
+    );
+    Ok(())
+}
+
+fn parse_provision_args(mut args: std::env::Args) -> Args {
     let mut out = None;
     let mut devices = Vec::new();
     let mut strangers = Vec::new();
@@ -87,7 +238,16 @@ fn parse_args() -> Args {
 }
 
 fn main() -> anyhow::Result<()> {
-    let args = parse_args();
+    let mut argv = std::env::args();
+    let _bin = argv.next();
+    match argv.next().as_deref() {
+        Some("provision") => provision(parse_provision_args(argv)),
+        Some("compose-request") => compose_request(parse_compose_args(argv)),
+        _ => usage(),
+    }
+}
+
+fn provision(args: Args) -> anyhow::Result<()> {
     std::fs::create_dir_all(&args.out)?;
     let dir = ArtifactsDir(args.out.clone());
 
