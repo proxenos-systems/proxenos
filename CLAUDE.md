@@ -724,7 +724,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   invariants.md.
 - fsn1 is GRADUATED (byzantion/2.4): the standing relay runs the durable SE
   root under `Production`, membership distributed by agora — the M1.2/M1.5
-  graduation trigger discharged (`results/M2.4.jsonl`).
+  graduation trigger discharged (`results/M2.4.jsonl`); never a posture
+  downgrade — full text in invariants.md.
 - External-signer minting keeps the ⑥ stamping discipline (byzantion/1.5): custody
   is a closed enum, the shim (`ios/mesh-cert-ffi`, its own workspace) is
   marshaling-only, and the committed vectors under

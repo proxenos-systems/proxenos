@@ -1800,6 +1800,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
+- **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
+  under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
+  graduation trigger (fsn1 moves to a durable hardware root when the
+  coordinator automates membership distribution; SE + `Production`, whole —
+  a policy hybrid is incoherent) is DISCHARGED: the SAME M1.5 Secure-Enclave
+  root signed epochs 2 and 3, agora distributed them fleet-wide, and
+  `verifier_policy` was absent everywhere (`results/M2.4.jsonl`). The rule
+  the graduation leaves behind: fsn1 never returns to a software root or an
+  explicit dev policy — the software-posture rollback was deliberately
+  retired on-box (no restore path exists); any membership change is a phone
+  ceremony (the signer owns epoch monotonicity) + agora distribution, or a
+  deployment-authored boot-file refresh — never a posture downgrade.
+  Re-rooting fsn1 onto a `dev_software` provision or re-adding
+  `verifier_policy = "allow-dev-software"` to its config is a structural
+  regression, not an ops action.
 - **v2 trust is hardware-rooted (ADR 0014 decision 1).** The enclave operational key is
   the root (depth-1); there is **no escrow secret in v2** — nothing exists that can be
   remotely exfiltrated to forge mesh trust.
