@@ -53,12 +53,21 @@ signing new epochs distributed by agora and fsn1 graduating to SE + `Production`
 permanently. Four milestones; close version `0.14.0`. All seven planning forks
 operator-ratified 2026-07-04 (the PRD's resolved-decisions ledger).
 
-### byzantion/phase-3 — Cross-machine identity and audit (sketch)
+### byzantion/phase-3 — Cross-machine identity and audit — **OPEN 2026-07-05** ([PRD](phase-3-cross-machine-identity.md))
 
-`Requestor::FleetPeer` — the signed cross-host capability envelope (`future/0022`,
-the third distinct key slot in the DeviceCert), mesh ingress into dispatch with full
-attribution threading (the v1.0/8r seat-boundary rule: per-principal auth is the mesh
-ingress, never the host listener).
+`Requestor::FleetPeer` made real: the signed cross-host capability envelope
+(`future/0022` — a new domain-separated signed artifact under the DeviceCert's
+third distinct key slot, golden-vectored from birth), the typed `Requestor`
+(`future/0040`'s named trigger fires), and the mesh ingress into dispatch —
+`proxenos/a2a/1` bound with the first cross-node operation, an envelope-gated
+cross-node audit read wrapping the SAME grant the local gate demands (the
+v1.0/8r seat-boundary rule discharged from paper: per-principal auth is the
+mesh ingress, never the host listener). The fleet re-keys at epoch 4 (ceremony
+request v2 — capability keys required per member); the m34 capstone records the
+cross-node call under `Production` + the SE root with FleetPeer attribution on
+the serving seat's chain. Audit kinds 46 → 49 at the 3.2 code commit. Four
+milestones; close version `0.15.0`. All six planning forks operator-ratified
+2026-07-05 (the PRD's resolved-decisions ledger).
 
 ### byzantion/phase-4 — Fleet-aware routing (sketch)
 
