@@ -20,7 +20,12 @@
 //! member's dialed connection and writes a single frame. The daemon endpoint
 //! never accepts coord *connections* (the supervisor `register()` ALPN
 //! tripwire stands: inbound coord streams on the daemon endpoint mean
-//! routing must grow deliberately — stop and re-ratify).
+//! routing must grow deliberately — stop and re-ratify). The DIRECTION of
+//! that re-ratification is already decided: embedding the coordinator
+//! SERVING half in proxd is the operator-ratified plan of record
+//! (`docs/future/0043` §7, 2026-07-06) — the design session that lands it
+//! grows this routing deliberately (ADR + this tripwire's removal) rather
+//! than re-litigating whether to.
 //!
 //! # Trust
 //!

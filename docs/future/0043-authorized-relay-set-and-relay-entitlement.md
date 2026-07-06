@@ -118,38 +118,44 @@ Work items this implies:
   ordinary network service; the "never inside a sandboxed package" rule is
   about `proxd` (it hosts sandboxes), not agora.
 
-## 7. Coordinator-in-proxd (operator question, recorded — split the halves)
+## 7. Coordinator-in-proxd — RATIFIED plan of record (operator, 2026-07-06)
 
 "Should agora fold into proxd as a mode, since proxd runs everywhere?" —
-half yes, half no, and it crosses a recorded tripwire:
+**decided: yes, for the coordinator half.** The operator ratified merging
+the coordinator SERVING half into proxd (or splitting `proxenos-agora` into
+serving-crate + binary, whichever is easier) as the pending plan of record —
+the inbound-coord-streams re-ratification is satisfied at the direction
+level; the design session that lands it writes the ADR/mechanics and grows
+the endpoint routing deliberately WITHOUT re-litigating whether to (open to
+reconsideration only if the design surfaces something real). The shape:
 
 - **Split agora's two halves.** The COORDINATOR half (verify-on-ingest,
-  serve-latest, push, directory — mesh-internal, RAM-only) is plausibly
-  embeddable: `proxenos-agora` is a crate; proxd could consume the serving
-  logic behind a config flag (`proxd --coordinator`-style), which answers
-  the LAN-only customer with zero extra deployables and composes with §2's
-  services flags (coordination becomes a ROLE any member may advertise —
-  resilience via the existing consistency-through-members property). The
-  RELAY half (iroh-relay embed, ACME/web-PKI, public 80/443, §5
-  entitlement) should NOT enter proxd: it is internet-facing infrastructure,
-  and today's split means the public box runs a component with no
-  credentials, no sandboxes, no capability engine — a minimal-blast-radius
-  posture worth keeping. The standalone agora binary stays the
-  infrastructure persona regardless.
-- **The recorded tripwire**: the byzantion/phase-2 PRD risks pinned that the
-  daemon deliberately accepts NO inbound `proxenos/coord/1` streams
-  (coordinator traffic is client-side precisely so the presence-endpoint
-  routing doesn't grow; "if implementation finds a need for inbound coord
-  streams on the daemon, stop and re-ratify — the assert is the tripwire").
-  Coordinator-serving inside proxd is exactly that — a re-ratification
-  decision, not a casual mode flag.
-- **ZDR inside a persistent daemon**: agora's never-persist-received-state
-  invariant is easy to hold in a process with no database; embedded in
-  proxd (durable store + audit chain by nature) it needs explicit structural
-  guarding. Design that guard before embedding.
+  serve-latest, push, directory — mesh-internal, RAM-only) embeds:
+  `proxenos-agora`'s serving logic consumed by proxd behind a config flag
+  (`proxd --coordinator`-style), which answers the LAN-only customer with
+  zero extra deployables and composes with §2's services flags
+  (coordination becomes a ROLE any member may advertise — resilience via
+  the existing consistency-through-members property). The RELAY half
+  (iroh-relay embed, ACME/web-PKI, public 80/443, §5 entitlement) does NOT
+  enter proxd: it is internet-facing infrastructure, and today's split
+  means the public box runs a component with no credentials, no sandboxes,
+  no capability engine — a minimal-blast-radius posture kept deliberately.
+  The standalone agora binary stays the infrastructure persona regardless.
+- **The tripwire, pre-ratified in direction**: the byzantion/phase-2 PRD
+  risks pinned that the daemon accepts NO inbound `proxenos/coord/1`
+  streams ("stop and re-ratify — the assert is the tripwire"; the doc
+  comment in `crates/proxenos-mesh/src/coord.rs` now points here). The
+  landing design session executes the deliberate routing growth: the ADR,
+  the endpoint-routing change, and the tripwire's removal.
+- **ZDR inside a persistent daemon** (the one design gate that could reopen
+  the decision): agora's never-persist-received-state invariant is easy to
+  hold in a process with no database; embedded in proxd (durable store +
+  audit chain by nature) it needs an explicit structural guard. Design the
+  guard FIRST; if no clean guard exists, that is the "something
+  encountered" that reopens the call.
 
-Decide alongside the §2 discovery work (an embedded coordinator you cannot
-discover transparently isn't worth embedding).
+Land it alongside the §2 discovery work (an embedded coordinator you
+cannot discover transparently isn't worth embedding).
 
 ## Triggers
 
