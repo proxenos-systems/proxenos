@@ -843,6 +843,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/{identity,capabilities,credentials,sandboxing,network-policy,pool-registry,backends,harness-recipes,routing,endpoint,app,linux-packaging}.md` —
   per-subsystem deep-dives. `docs/architecture/invariants.md` — the consolidated
   normative rules (full text behind this file's checklist).
+- `docs/architecture/mesh-cert-crypto-review.md` — validation that the mesh
+  device-trust crypto reuses standard, off-the-shelf primitives (no home-rolled
+  crypto) and maps every trust construct to established prior art (TUF, Nebula,
+  Tailnet Lock, iroh, FIDO2); carries the adversarial-review hardening notes.
 - `docs/architecture/landscape.md` — external systems (MS MXC, NVIDIA OpenShell) and
   the architectural-validation ledger; `strong-isolation-{linux-microvm,windows}.md` —
   pre-ADR sketches for the Linux micro-VM tier and the phased Windows-native port.
