@@ -115,7 +115,7 @@ pub(crate) async fn handle_route_dry_run(
         // live endpoint sets it; an operator what-if routes across both shapes).
         api_flavor: None,
         policy_override: routing_codec::proto_to_policy_preset_opt(req.policy_override),
-        requestor: session_id,
+        requestor: proxenos_types::Requestor::Session(session_id),
         prefill_decode_ratio: None,
         latency_budget_ms: None,
     };

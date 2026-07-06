@@ -26,7 +26,7 @@ use proxenos_routing::{
     ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool, RegistrySnapshot,
     RouteCandidate, RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
 };
-use proxenos_types::SessionId;
+use proxenos_types::{Requestor, SessionId};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -148,7 +148,7 @@ async fn dispatch_inner(
         required_modality: None,
         api_flavor: Some(flavor),
         policy_override: None,
-        requestor: SessionId(Uuid::nil()),
+        requestor: Requestor::Session(SessionId(Uuid::nil())),
         prefill_decode_ratio: None,
         latency_budget_ms: None,
     };

@@ -17,7 +17,7 @@ use proxenos_pools::{
     Residency, SovereigntyClass, ThroughputSample, TrustClassIsolation,
 };
 use proxenos_routing::{AliasTarget, PolicyPreset, RegistrySnapshot, RouteAlias, RouteRequest};
-use proxenos_types::{BackendInstanceId, NodeId, PoolId, SessionId};
+use proxenos_types::{BackendInstanceId, NodeId, PoolId, Requestor, SessionId};
 use uuid::Uuid;
 
 /// A deterministic backend id (`00000000-…-<n>`).
@@ -254,7 +254,7 @@ pub fn request(target: &str) -> RouteRequest {
         required_modality: None,
         api_flavor: None,
         policy_override: None,
-        requestor: sid(1),
+        requestor: Requestor::Session(sid(1)),
         prefill_decode_ratio: None,
         latency_budget_ms: None,
     }
