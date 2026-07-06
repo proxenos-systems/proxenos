@@ -8,7 +8,10 @@
 > adversarial review of the cert handling).
 > **Related:** `docs/architecture/mesh-cert-crypto-review.md` (the full review,
 > where this is hardening note 1); `crates/proxenos-mesh-cert` (the frozen
-> format); invariants.md "the cert format is FROZEN at byzantion/1.2".
+> format); invariants.md "the cert format is FROZEN at byzantion/1.2";
+> `0043-authorized-relay-set-and-relay-entitlement.md` (candidate co-trigger —
+> if the signed relay bucket forces a format bump, this hardening rides the
+> SAME bump; a new signed payload type makes domain separation more pressing).
 
 ## The observation
 

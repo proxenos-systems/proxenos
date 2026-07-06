@@ -68,9 +68,16 @@ as an advisory routing input, locality scoring made real.
 
 ### byzantion/phase-5 — Fleet UI (sketch)
 
-The control-plane app's fleet-management surface.
+The control-plane app's fleet-management surface. Recorded input: the
+relay-selection UX — which authorized regions/providers a fleet enables — is
+mutable policy under the phone-signed relay ceiling
+([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md)).
 
 ### byzantion/phase-6 — Billing and subscription (sketch)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
-cost model is the input; ADR 0005's pricing precondition).
+cost model is the input; ADR 0005's pricing precondition). Recorded direction:
+relay entitlement with zero customer identity — Apple receipt → a signed voucher
+bound to the mesh `root_pub_hash`, validated offline relay-side; the gate
+mechanism stays AGPL, the entitlement source is `ee/`
+([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md)).
