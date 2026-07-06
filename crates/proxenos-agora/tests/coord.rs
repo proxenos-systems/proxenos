@@ -715,6 +715,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         root_pub_path,
         snapshot_path: snapshot_path.clone(),
         transport_key_path: sup_key_path,
+        capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
         relay_urls: vec![],
         keepalive: KeepaliveConfig {

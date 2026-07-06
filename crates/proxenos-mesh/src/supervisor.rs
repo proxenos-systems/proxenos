@@ -30,13 +30,13 @@ use std::time::Duration;
 
 use prost::Message;
 use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
-use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, VerifierPolicy};
+use proxenos_mesh_cert::{AuthorizedSet, CapabilityKey, SignedSnapshot, VerifierPolicy};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::keepalive;
-use crate::keyfile::load_or_create_transport_key;
+use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
 use crate::{CLOSE_PROTOCOL_ERROR, PRESENCE_ALPN};
 
@@ -184,6 +184,13 @@ pub struct MeshConfig {
     pub snapshot_path: PathBuf,
     /// The transport secret (created 0600 on first startup — see `keyfile`).
     pub transport_key_path: PathBuf,
+    /// The seat's OPTIONAL capability signing key (byzantion/3.1 — the
+    /// private half of the cert's tag-9 slot; the daemon points this at
+    /// `<state_dir>/mesh/capability.key`). Loaded-if-present at startup,
+    /// NEVER generated (see `keyfile`); absent = the outbound-refusal
+    /// posture — inbound serving and envelope verification are unaffected
+    /// (they read cert slots, not this file).
+    pub capability_key_path: PathBuf,
     /// Verifier strictness (no default — every caller states its posture).
     pub policy: VerifierPolicy,
     /// Relay URLs → `RelayMode::Custom`; empty → `RelayMode::Disabled`.
@@ -1027,6 +1034,8 @@ pub struct MeshSupervisor {
     /// This node's own home-relay URL (the first configured relay) — the
     /// `relay_url` it self-publishes in its NodeAddr directory entry.
     self_relay_url: Option<String>,
+    /// The seat's capability signing key, when provisioned (byzantion/3.1).
+    capability_key: Option<CapabilityKey>,
 }
 
 impl MeshSupervisor {
@@ -1047,6 +1056,23 @@ impl MeshSupervisor {
     pub async fn start(cfg: MeshConfig) -> Result<Self, MeshStartError> {
         let key = load_or_create_transport_key(&cfg.transport_key_path)?;
         let endpoint_id = key.endpoint_id();
+        // byzantion/3.1: custody is enforced from birth (a present-but-open
+        // or malformed keyfile fails startup like the transport key), but the
+        // key itself is optional — the phase-3 rider's startup posture.
+        let capability_key = load_capability_key(&cfg.capability_key_path)?;
+        match &capability_key {
+            Some(cap) => tracing::info!(
+                target: "mesh",
+                capability_pub = %hex(&cap.public_bytes()),
+                "capability key loaded"
+            ),
+            None => tracing::info!(
+                target: "mesh",
+                path = %cfg.capability_key_path.display(),
+                "no capability key; outbound a2a (byzantion/3.2) will refuse \
+                 until one is provisioned"
+            ),
+        }
         let root_pub = std::fs::read(&cfg.root_pub_path).map_err(|e| MeshStartError::RootPub {
             path: cfg.root_pub_path.display().to_string(),
             source: e,
@@ -1119,7 +1145,16 @@ impl MeshSupervisor {
             local_id: endpoint_id,
             coordinators: cfg.coordinators,
             self_relay_url: cfg.relay_urls.first().cloned(),
+            capability_key,
         })
+    }
+
+    /// The seat's capability signing key, when provisioned — the
+    /// byzantion/3.2 daemon-internal envelope mint reads this; `None` is the
+    /// outbound-refusal posture (the phase-3 rider: the arm errors loudly
+    /// naming the keyfile).
+    pub fn capability_key(&self) -> Option<&CapabilityKey> {
+        self.capability_key.as_ref()
     }
 
     /// This endpoint's mesh identity (the loggable half of the key).
@@ -1144,6 +1179,9 @@ impl MeshSupervisor {
             local_id,
             coordinators,
             self_relay_url,
+            // Unused by the 3.1 loop — byzantion/3.2's outbound a2a arm is
+            // its consumer (the mint's signing key).
+            capability_key: _capability_key,
         } = self;
 
         // One coordinator client per [[mesh.coordinators]] entry
@@ -1382,6 +1420,7 @@ mod tests {
             root_pub_path: paths.root_pub.clone(),
             snapshot_path: paths.snapshot.clone(),
             transport_key_path: paths.key.clone(),
+            capability_key_path: paths.key.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
             relay_urls: vec![],
             keepalive,
@@ -1391,6 +1430,54 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn capability_key_custody_at_startup() {
+        // byzantion/3.1's startup posture: absent = Ok(None) — the
+        // outbound-refusal posture, never fatal; provisioned = loaded with
+        // the seed's public half; present-but-open = startup FAILS (custody
+        // is enforced from birth, the transport-key discipline).
+        let dir = tempfile::tempdir().unwrap();
+        let root = MeshRoot::generate();
+        let paths = write_paths(dir.path(), &root, b"");
+        let cap_path = paths.key.with_file_name("capability.key");
+
+        let sup = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]))
+            .await
+            .unwrap();
+        assert!(sup.capability_key().is_none());
+        assert!(!cap_path.exists(), "startup must never generate the key");
+        drop(sup);
+
+        let seed = [3u8; 32];
+        std::fs::create_dir_all(cap_path.parent().unwrap()).unwrap();
+        std::fs::write(&cap_path, hex(&seed)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let sup = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]))
+            .await
+            .unwrap();
+        let expected = proxenos_mesh_cert::CapabilityKey::from_seed(&seed).public_bytes();
+        assert_eq!(
+            sup.capability_key().map(|k| k.public_bytes()),
+            Some(expected)
+        );
+        drop(sup);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o640)).unwrap();
+            let err = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]))
+                .await
+                .err()
+                .expect("an open capability keyfile must fail startup");
+            assert!(matches!(err, MeshStartError::Keyfile(_)));
         }
     }
 

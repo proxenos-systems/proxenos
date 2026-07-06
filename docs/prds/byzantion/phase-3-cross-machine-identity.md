@@ -364,6 +364,29 @@ nothing envelope-shaped enters the coord protocol or the directory.
 **byzantion/3.1 — the capability envelope primitive + key custody (the trunk,
 hermetic, iroh-free).**
 
+> **Status: CLOSED 2026-07-05** (two commits on
+> `feat/byzantion-3.1-envelope`; exit criteria verified in the closing commit
+> bodies). The envelope module landed in `proxenos-mesh-cert` exactly as
+> specced (clauses 1–4 fail-closed; `EnvelopeError::reason()` carries the
+> append-only vocabulary from birth; `VerifiedEnvelope` has no public
+> constructor); vectors `envelope{,-payload,-sig}.bin` + `capability-pub.bin`
+> byte-pinned in the default gate beside the untouched cert vectors; the dep
+> is `ed25519-dalek 2.2.0` (stable — deliberately NOT iroh's vendored 3.0-rc;
+> deny-vetted). Recorded refinements within the indicative shapes, all
+> operator-visible: `verify_envelope` takes the presenting peer's
+> TLS-verified `EndpointId` and runs the clause-4 audience resolution
+> INSIDE the verifier (a caller cannot miscarry it); an unparseable issuer
+> capability slot maps to `bad_signature` and an empty/inverted window to
+> `malformed` (no new reason strings); `AuthorizedSet` retains crate-internal
+> per-member records (zero wire/API change); `KeyfileError` messages
+> generalized "transport key" → "mesh key" (shared loader, text only); the
+> provisioner emits `<name>.capability.{key,pub}` for every device AND
+> stamps member certs' tag-9 slot — a hair beyond the letter, recorded: the
+> dev artifact set is self-consistent (the real fleet gets populated slots
+> at the epoch-4 ceremony). Kinds stay 46; no version bump; the supervisor
+> holds `Option<CapabilityKey>` behind `capability_key()` (3.2's mint
+> source).
+
 *What lands where:* `proxenos-mesh-cert` gains the envelope module (payload +
 wrapper protos, mint/verify, the Ed25519 dep — the crate stays always-built and
 iroh-free); `crates/proxenos-mesh-cert/tests/vectors/` gains the envelope
