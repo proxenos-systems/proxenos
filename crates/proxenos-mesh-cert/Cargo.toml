@@ -8,10 +8,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# byzantion/3.1: Ed25519 signing/verify for the capability envelope (the
+# distinct cert-tag-9 key; ADR 0015's three-keys rule). See the workspace
+# manifest for the dep-rider rationale.
+ed25519-dalek.workspace = true
 p256 = { workspace = true }
 prost.workspace = true
 rand_core = { workspace = true }
 thiserror.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 # byzantion/1.2 freeze guards: snapshot-tamper + provenance-closed-enum

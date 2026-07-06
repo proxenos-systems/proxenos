@@ -1,4 +1,4 @@
-# Golden vectors (byzantion/1.5)
+# Golden vectors (byzantion/1.5; the envelope family byzantion/3.1)
 
 The repo's first committed cross-language conformance contract: fixed-key,
 `se`-stamped artifacts assembled via the external-signer mint API and signed
@@ -14,6 +14,10 @@ inputs in `../format_freeze_table.rs` (`VECTOR_SIGNING_SCALAR` + the
 | `cert.bin` | The full encoded `DeviceCert` for cert A |
 | `snapshot-1.bin` | The full encoded epoch-1 `SignedSnapshot` (certs A + B, no revocation) |
 | `snapshot-2.bin` | The full encoded epoch-2 `SignedSnapshot` (byzantion/2.3) — the ceremony re-mint shape: cert A retained, cert B omitted |
+| `capability-pub.bin` | byzantion/3.1 — the fixture capability key's 32-byte Ed25519 public half (`VECTOR_CAPABILITY_SEED`, the seed in code) |
+| `envelope-payload.bin` | byzantion/3.1 — the canonical `CapabilityEnvelopePayload` bytes (the signature covers `ENVELOPE_DOMAIN_LABEL \|\| payload` — the domain label is NOT in this file) |
+| `envelope-sig.bin` | byzantion/3.1 — the 64-byte Ed25519 (RFC 8032, deterministic) signature over the domain-separated message |
+| `envelope.bin` | byzantion/3.1 — the full encoded `CapabilityEnvelope`; `envelope_golden_vectors_pin_the_frozen_encoding` also verifies it end-to-end against a deterministic in-memory member set (the issuer cert carrying the fixture capability key — the committed cert vectors above are deliberately untouched: their dummy capability slot is part of THEIR frozen bytes) |
 | `swift-root-pub.sec1` | Layer 2 — the SWIFT-produced fixture's software P-256 public key (CryptoKit `x963Representation`) |
 | `swift-cert-payload.bin` | Layer 2 — payload bytes built on-simulator THROUGH the mesh-cert-ffi shim (`SwiftFixture` inputs in the ios test suite) |
 | `swift-cert-sig.bin` | Layer 2 — CryptoKit's 64-byte `r||s` signature over the payload (randomized k — checked by VERIFY, never byte-compared) |
