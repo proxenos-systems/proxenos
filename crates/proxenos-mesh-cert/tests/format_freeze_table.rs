@@ -15,7 +15,7 @@ use prost::Message;
 use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
     CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
-    ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
+    ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
     ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
     KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
     assemble_cert, assemble_snapshot, external_cert_payload_bytes, external_snapshot_payload_bytes,
@@ -646,6 +646,118 @@ fn envelope_golden_vectors_pin_the_frozen_encoding() {
     );
 }
 
+// =============================================================================
+// The epoch-4 re-key snapshot vector (byzantion/3.3) — the ceremony shape the
+// REAL epoch-4 re-mint produces: the SAME membership re-issued with EVERY
+// cert's tag-9 capability slot populated. Format-neutral by construction —
+// tag 9 is an already-fielded slot; the frozen cert/snapshot encodings and
+// every previously committed vector file are untouched (this family only
+// APPENDS `snapshot-4.bin`).
+// =============================================================================
+
+/// Member B's re-key capability seed — test-only, deliberately public;
+/// continues the fixture byte pattern after [`VECTOR_CAPABILITY_SEED`]
+/// (0x41..=0x60).
+const REKEY_CAPABILITY_SEED: [u8; 32] = [
+    0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50,
+    0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60,
+];
+
+/// Deterministically rebuild the epoch-4 re-key artifacts: cert A re-mints
+/// byte-identical to the committed epoch-1 cert (its slot was populated from
+/// birth; the fixed validity windows make the re-mint a byte-level no-op),
+/// while cert B — committed with an EMPTY slot — gains the fixture
+/// capability key. The epoch varint is 4 (the phone baseline 3 + 1).
+fn build_epoch4_rekey_artifacts() -> (Vec<u8>, CapabilityKey, SignedSnapshot) {
+    let signer = vector_signer();
+    let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+    let capability_b = CapabilityKey::from_seed(&REKEY_CAPABILITY_SEED);
+    let members = [
+        ([0xA1u8; 32], "vector-device-a", [0xC1u8; 32].to_vec()),
+        (
+            [0xB2u8; 32],
+            "vector-device-b",
+            capability_b.public_bytes().to_vec(),
+        ),
+    ];
+    let certs: Vec<DeviceCert> = members
+        .iter()
+        .map(|(id, dev, cap)| {
+            let bytes = external_cert_payload_bytes(
+                vector_fields(*id, dev, cap.clone()),
+                ExternalKeyCustody::SecureEnclave,
+                &issuer,
+            )
+            .unwrap();
+            let sig: Signature = signer.sign(&bytes);
+            assemble_cert(bytes, sig.to_bytes().to_vec())
+        })
+        .collect();
+    let payload = external_snapshot_payload_bytes(4, &certs, None, &issuer).unwrap();
+    let sig: Signature = signer.sign(&payload);
+    let snapshot4 = assemble_snapshot(payload, sig.to_bytes().to_vec());
+    (issuer, capability_b, snapshot4)
+}
+
+#[test]
+fn epoch4_rekey_snapshot_vector_pins_the_ceremony_shape() {
+    let (issuer, capability_b, snapshot4) = build_epoch4_rekey_artifacts();
+
+    // Byte-identity against the committed contract; the retained member's
+    // cert is byte-identical to the committed epoch-1 cert (the re-mint
+    // changed exactly one thing fleet-wide: the capability slots).
+    assert_eq!(
+        snapshot4.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/snapshot-4.bin")[..]
+    );
+    let cert_a = &include_bytes!("vectors/cert.bin")[..];
+    assert!(
+        snapshot4
+            .encode_to_vec()
+            .windows(cert_a.len())
+            .any(|w| w == cert_a)
+    );
+
+    // The committed artifact admits under Production at epoch 4 with the
+    // SAME membership as epoch 1 — zero members changed, keys added.
+    let committed = SignedSnapshot::decode(&include_bytes!("vectors/snapshot-4.bin")[..]).unwrap();
+    let set4 =
+        AuthorizedSet::from_snapshot(&committed, &issuer, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!((set4.len(), set4.epoch()), (2, 4));
+    assert!(set4.contains(&[0xA1u8; 32]) && set4.contains(&[0xB2u8; 32]));
+
+    // The functional half — the byzantion/3.4 positive arm's hermetic twin:
+    // an envelope minted under B's NEW capability key verifies against the
+    // epoch-4 set (audience A; the verifier passes its OWN endpoint).
+    let envelope = mint_envelope(
+        &capability_b,
+        CapabilityEnvelopePayload {
+            format_version: 0, // stamped by mint
+            grant_payload: b"epoch4-grant-opaque".to_vec(),
+            issuer_device_uuid: "vector-device-b".to_string(),
+            audience_device_uuid: "vector-device-a".to_string(),
+            issued_at_unix: ENVELOPE_VECTOR_ISSUED_AT,
+            expires_at_unix: ENVELOPE_VECTOR_ISSUED_AT + ENVELOPE_DEFAULT_TTL_SECS,
+            on_behalf_of_session: "00000000-1111-2222-3333-444444444444".to_string(),
+        },
+    )
+    .unwrap();
+    let verified = verify_envelope(&envelope, &[0xA1u8; 32], &set4, NOW)
+        .expect("the re-keyed issuer's envelope must verify against the epoch-4 set");
+    assert_eq!(verified.issuer_device_uuid(), "vector-device-b");
+
+    // The honest-by-construction sequencing (the byzantion/3 riders): the
+    // SAME envelope against the epoch-1 set — where B's committed cert
+    // carries an empty slot — refuses closed.
+    let snapshot1 = SignedSnapshot::decode(&include_bytes!("vectors/snapshot-1.bin")[..]).unwrap();
+    let set1 =
+        AuthorizedSet::from_snapshot(&snapshot1, &issuer, NOW, VerifierPolicy::Production).unwrap();
+    assert!(matches!(
+        verify_envelope(&envelope, &[0xA1u8; 32], &set1, NOW),
+        Err(EnvelopeError::IssuerHasNoCapabilityKey)
+    ));
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
@@ -665,4 +777,8 @@ fn regenerate_golden_vectors() {
     std::fs::write(dir.join("envelope-payload.bin"), &envelope.payload).unwrap();
     std::fs::write(dir.join("envelope-sig.bin"), &envelope.sig).unwrap();
     std::fs::write(dir.join("envelope.bin"), envelope.encode_to_vec()).unwrap();
+
+    // The epoch-4 re-key family (byzantion/3.3).
+    let (_, _, snapshot4) = build_epoch4_rekey_artifacts();
+    std::fs::write(dir.join("snapshot-4.bin"), snapshot4.encode_to_vec()).unwrap();
 }
