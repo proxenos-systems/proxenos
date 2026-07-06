@@ -1826,6 +1826,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
+- **The ceremony request schema is version 2 (byzantion/3.3): capability keys
+  are required per member.** Proxenos Root accepts v2 ONLY (v1 →
+  `unsupportedVersion`, loudly — the additive-field-on-v1 path was rejected
+  because the v1 decoder drops unknown fields silently); `capability_pubkey`
+  is 32-byte hex, required, and ≠ `endpoint_id` per member (pre-validated
+  on-phone; enforced at mint). The request stays epoch-free; the replay
+  digest folds the fresh `ceremony_id` as before. Capability-key custody is
+  the transport-key idiom: `<state_dir>/mesh/capability.key`, 0600, hex-seed,
+  never logged, at-rest wrap rides `future/0036`.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the

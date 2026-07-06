@@ -736,6 +736,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   marshaling-only, and the committed vectors under
   `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
   contract — full text in invariants.md.
+- The ceremony request schema is v2 (byzantion/3.3): `capability_pubkey` REQUIRED
+  per member (32-byte hex, ≠ `endpoint_id`); Proxenos Root accepts v2 ONLY (v1
+  refuses loudly naming the version); capability-key custody is the transport-key
+  idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in invariants.md.
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.

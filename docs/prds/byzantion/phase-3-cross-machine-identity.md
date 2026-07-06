@@ -597,6 +597,41 @@ milestone close; the endpoint-listener/egress-proxy diff is EMPTY (checked).
 **byzantion/3.3 — ceremony request v2 + the epoch-4 re-key (hardware-gated,
 discrete; depends on 3.1, not 3.2).**
 
+> **Status: CLOSED 2026-07-06** (four commits on
+> `feat/byzantion-3.3-ceremony-v2`: the epoch-4-shaped snapshot vector; the
+> v2 app + capability fixture; the spike v2 composer; this close). Exit
+> verified: the full simulator scheme green (the v2 decode/validate table —
+> 17 refusal rows incl. v1 → `unsupportedVersion(1)` naming version 2 —
+> the diff presentation cases incl. the epoch-4 shape, the replay-ledger
+> re-pin, the legacy-baseline additive decode); the fixture regen committed
+> (all six swift-* files from one `produceSwiftFixture` run; the
+> capability-cert case verified in the DEFAULT Rust gate); the REAL epoch-4
+> export produced on-device from a v2 request (Loki, the M1.5 SE root;
+> runbook steps 1–5 executed: the diff presented the five standing seats as
+> capability-key ADDITIONS beside one membership addition, zero removals;
+> the phone signed exactly `last_signed + 1 = 4`; the replay re-import
+> refused naming epoch 4; the step-5 fingerprint `9ed016bec53df028`, the
+> export byte-identical to the archived M1.5 root; additionally
+> tool-verified — Production admission at epoch 4, all six tag-9 slots
+> matching the provisioned keypairs, and an envelope minted under EACH
+> seat's provisioned capability secret verifying against the installed
+> set). The export stays local (`~/m24-artifacts/{request-epoch4.json,
+> snapshot-4.bin}`) — distribution is the m34 run's first act. Recorded
+> reconciliation (operator-ratified at kickoff): the epoch-4 request
+> carries SIX members — the five standing seats plus the `stray` throwaway
+> the 3.4 sequencing adds in epoch 4 and omits in epoch 5 — so the
+> on-device diff shows one membership addition beside the five key
+> additions (this section's "zero membership change" phrase described the
+> standing five; the two categories render distinctly, which is exactly
+> what the diff UX must make unmistakable). Also recorded:
+> `ios/mesh-cert-ffi` needed ZERO growth — the shim has marshaled the
+> capability slot since byzantion/1.5, so "marshaling growth only" resolved
+> to an empty diff; and the external-assembly verification found
+> `external_cert_payload_bytes` already passes tag 9 through untouched (no
+> src change anywhere in `proxenos-mesh-cert` — the milestone's Rust half
+> is tests + committed vectors only). No new deps, kinds stay 49, no
+> version bump (the 3.4 close's).
+
 *What lands where:* `ios/ProxenosRoot` — `CeremonyRequest` v2 (v2 ONLY;
 `capability_pubkey` required per member; the diff UX presents key
 addition/change per member distinctly from membership change; the on-phone
