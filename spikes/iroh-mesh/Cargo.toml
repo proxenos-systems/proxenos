@@ -109,3 +109,16 @@ path = "src/bin/coord_publish.rs"
 [[bin]]
 name = "m22"
 path = "src/bin/m22.rs"
+
+# byzantion/2.4: the capstone recorded-run harness — the durable-root
+# graduation. Prep (six transport keys + BOTH v1 ceremony requests), the
+# ceremony verify gate (the m15 verify core, epoch-parametric, + the
+# same-root-as-M1.5 byte check), Production seat bundles + the fsn1
+# graduation payload, the Mac drive phases (fleet-up, the epoch-3 publish,
+# the graduation restart+probe), and the offline aggregator computing the
+# §2.4 criteria into results/M2.4.jsonl. Composition + the v1
+# ceremony-request composer in src/m24.rs; parsers reused from src/m22.rs
+# (the 2.1 observability contract is unchanged at 2.4).
+[[bin]]
+name = "m24"
+path = "src/bin/m24.rs"

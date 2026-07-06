@@ -251,7 +251,7 @@ fn load_and_verify(
         &std::fs::read(&request_path)
             .with_context(|| format!("read {}", request_path.display()))?,
     )?;
-    verify_parts(&root_pub, &snapshot_bytes, &request, now_unix())
+    verify_parts(&root_pub, &snapshot_bytes, &request, 1, now_unix())
 }
 
 fn verify_cmd(flags: &Flags) -> anyhow::Result<()> {

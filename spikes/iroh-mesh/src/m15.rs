@@ -40,8 +40,8 @@ pub struct RequestMember {
 /// M1.5 gating criteria; `details` carries the honest per-cert notes).
 #[derive(Debug)]
 pub struct VerifyOutcome {
-    /// Snapshot outer-verifies under `Production`, epoch 1, and every
-    /// requested member's EndpointId is admitted.
+    /// Snapshot outer-verifies under `Production` at the EXPECTED epoch, and
+    /// every requested member's EndpointId is admitted.
     pub admitted: bool,
     /// Every cert walks (`verify_cert`, `Production`) with provenance `se`.
     pub provenance_all_se: bool,
@@ -93,11 +93,13 @@ const VALIDITY_CEILING_SECS: u64 = 31 * 24 * 3600;
 /// Verify phone-exported artifacts against the request. Malformed request
 /// entries are hard errors (the request is OUR artifact); everything about
 /// the phone exports degrades to a false-flag outcome with a detail line —
-/// the runner records, never panics.
+/// the runner records, never panics. `expected_epoch` is 1 for the m15
+/// provisioning run; the m24 ceremony exports verify at 2 and 3.
 pub fn verify_parts(
     root_pub: &[u8],
     snapshot_bytes: &[u8],
     request: &ProvisionRequest,
+    expected_epoch: u64,
     now: u64,
 ) -> anyhow::Result<VerifyOutcome> {
     let snap = match SignedSnapshot::decode(snapshot_bytes) {
@@ -118,7 +120,7 @@ pub fn verify_parts(
     };
 
     let mut details = Vec::new();
-    let mut admitted = set.epoch() == 1 && set.len() == request.members.len();
+    let mut admitted = set.epoch() == expected_epoch && set.len() == request.members.len();
     for member in &request.members {
         let id = hex_decode32(&member.endpoint_id)
             .with_context(|| format!("request member {}: bad endpoint_id hex", member.name))?;
@@ -208,7 +210,8 @@ pub fn verify_parts(
     }
 
     let snapshot_payload_identity =
-        external_snapshot_payload_bytes(1, &payload.certs, None, root_pub)? == snap.payload;
+        external_snapshot_payload_bytes(expected_epoch, &payload.certs, None, root_pub)?
+            == snap.payload;
 
     Ok(VerifyOutcome {
         admitted,
@@ -266,6 +269,7 @@ mod tests {
         signer: &SigningKey,
         members: &[(&str, [u8; 32])],
         role: &str,
+        epoch: u64,
     ) -> (Vec<u8>, Vec<u8>) {
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let certs: Vec<_> = members
@@ -281,7 +285,7 @@ mod tests {
                 assemble_cert(bytes, sig.to_bytes().to_vec())
             })
             .collect();
-        let payload = external_snapshot_payload_bytes(1, &certs, None, &issuer).unwrap();
+        let payload = external_snapshot_payload_bytes(epoch, &certs, None, &issuer).unwrap();
         let sig: Signature = signer.sign(&payload);
         let snap = assemble_snapshot(payload, sig.to_bytes().to_vec());
         (issuer, snap.encode_to_vec())
@@ -291,9 +295,22 @@ mod tests {
     fn phone_like_external_artifacts_pass() {
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let members = [("a", [1u8; 32]), ("b", [2u8; 32])];
-        let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member");
-        let out = verify_parts(&root_pub, &snap, &request(&members), NOW).unwrap();
+        let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 1);
+        let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
         assert!(out.all_ok(), "expected all-ok, got {out:?}");
+    }
+
+    #[test]
+    fn epoch_parametric_verify_matches_the_ceremony_epoch() {
+        // The m24 shape: an epoch-2 re-mint verifies at expected_epoch 2 and
+        // FAILS admitted at 1 (the epoch is a claim the verifier pins).
+        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let members = [("a", [1u8; 32]), ("b", [2u8; 32])];
+        let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 2);
+        let out = verify_parts(&root_pub, &snap, &request(&members), 2, NOW).unwrap();
+        assert!(out.all_ok(), "expected all-ok at epoch 2, got {out:?}");
+        let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
+        assert!(!out.admitted && !out.all_ok());
     }
 
     #[test]
@@ -308,7 +325,8 @@ mod tests {
             .map(|(name, id)| root.mint(phone_like_fields(name, *id, "member")).unwrap())
             .collect();
         let snap = root.sign_snapshot(1, &certs, &[]).encode_to_vec();
-        let out = verify_parts(&root.root_public_sec1(), &snap, &request(&members), NOW).unwrap();
+        let out =
+            verify_parts(&root.root_public_sec1(), &snap, &request(&members), 1, NOW).unwrap();
         assert!(!out.admitted && !out.provenance_all_se && !out.all_ok());
     }
 
@@ -318,8 +336,8 @@ mod tests {
         // default: fields flag AND the byte-identity rebuild both catch it.
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let members = [("a", [1u8; 32])];
-        let (root_pub, snap) = phone_like_artifacts(&signer, &members, "admin");
-        let out = verify_parts(&root_pub, &snap, &request(&members), NOW).unwrap();
+        let (root_pub, snap) = phone_like_artifacts(&signer, &members, "admin", 1);
+        let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
         assert!(out.admitted, "an se cert with an odd role still admits");
         assert!(!out.cert_fields_ok && !out.payload_identity && !out.all_ok());
     }

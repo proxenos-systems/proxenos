@@ -15,6 +15,7 @@ pub mod m11;
 pub mod m14;
 pub mod m15;
 pub mod m22;
+pub mod m24;
 pub mod metrics;
 pub mod results;
 pub mod snapshot;
