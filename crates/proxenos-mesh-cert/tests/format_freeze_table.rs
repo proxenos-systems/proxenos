@@ -511,6 +511,47 @@ fn swift_fixture_is_byte_identical_and_production_valid() {
     assert!(set.contains(&[0xE7u8; 32]));
 }
 
+/// The capability-key-bearing Swift fixture (byzantion/3.3): the epoch-4
+/// re-key's cert shape produced on-simulator through the shim with a
+/// populated tag-9 slot — same discipline as the base fixture (payload
+/// byte-compared against a Rust rebuild over the mirrored inputs; signature
+/// checked by VERIFY), plus the slot assertion that is the point: the
+/// capability key crosses the FFI and the external-assembly path intact.
+#[test]
+fn swift_capability_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-root-pub.sec1")[..];
+    let swift_payload = &include_bytes!("vectors/swift-cert-cap-payload.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-cert-cap-sig.bin")[..];
+
+    // The Swift fixture inputs, mirrored byte-for-byte.
+    let rebuilt = external_cert_payload_bytes(
+        CertPayload {
+            endpoint_id: [0xE8u8; 32].to_vec(),
+            device_uuid: "swift-fixture-device-cap".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: [0xD3u8; 32].to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_payload);
+
+    let cert = assemble_cert(swift_payload.to_vec(), swift_sig.to_vec());
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.device_uuid, "swift-fixture-device-cap");
+    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
+}
+
 // =============================================================================
 // Capability-envelope golden vectors (byzantion/3.1) — the envelope format is
 // frozen the way the cert format was: from its first commit. Ed25519 (RFC

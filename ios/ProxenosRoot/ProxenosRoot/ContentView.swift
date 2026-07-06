@@ -196,10 +196,38 @@ struct ContentView: View {
                     "\(change.oldEndpointIDHex.prefix(8))… → \(change.newEndpointIDHex.prefix(8))…",
                     .orange)
             }
+            ForEach(diff.capabilityKeyChanged, id: \.name) { change in
+                capabilityRow(change)
+            }
             if !diff.unchanged.isEmpty {
                 Text("\(diff.unchanged.count) unchanged")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// A capability-key event, worded — never just a marker: the epoch-4
+    /// re-key diff must read unmistakably as "key added" per member,
+    /// distinct from membership change and from endpoint-key change.
+    private func capabilityRow(_ change: MembershipDiff.CapabilityKeyChange) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(change.isAddition ? "+" : "~")
+                .font(.body.monospaced().bold())
+                .foregroundStyle(change.isAddition ? Color.blue : Color.orange)
+            VStack(alignment: .leading) {
+                Text(
+                    change.isAddition
+                        ? "\(change.name) — capability key added"
+                        : "\(change.name) — capability key changed")
+                Text(
+                    change.isAddition
+                        ? "\(change.newCapabilityPubkeyHex.prefix(16))…"
+                        : "\((change.oldCapabilityPubkeyHex ?? "").prefix(8))… → "
+                            + "\(change.newCapabilityPubkeyHex.prefix(8))…"
+                )
+                .font(.footnote.monospaced())
+                .foregroundStyle(.secondary)
             }
         }
     }

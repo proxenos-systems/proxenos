@@ -73,15 +73,23 @@ struct SoftwareKeyFlow {
     /// The whole ceremony flow on a software signer (the Swift twin of the
     /// Rust RawRoot pattern — the se builder driven by a software key).
     /// Authoritative verification is Rust-side; here we check the flow
-    /// produces the right shapes, embeds the authority, and advances the
-    /// baseline.
+    /// produces the right shapes, embeds the authority AND every member's
+    /// capability key, and advances the baseline.
     @Test func ceremonyEngineRoundTripsOnASoftwareKey() throws {
+        let capabilityA = Data(repeating: 0xD4, count: 32)
+        let capabilityB = Data(repeating: 0xD5, count: 32)
         let request = CeremonyRequest(
-            version: 1,
+            version: 2,
             ceremonyID: "sim-ceremony-1",
             members: [
-                .init(name: "sim-a", endpointIDHex: String(repeating: "11", count: 32)),
-                .init(name: "sim-b", endpointIDHex: String(repeating: "22", count: 32)),
+                .init(
+                    name: "sim-a",
+                    endpointIDHex: String(repeating: "11", count: 32),
+                    capabilityPubkeyHex: capabilityA.hexString),
+                .init(
+                    name: "sim-b",
+                    endpointIDHex: String(repeating: "22", count: 32),
+                    capabilityPubkeyHex: capabilityB.hexString),
             ])
         let signer = SoftwareSigner()
         let store = InMemoryBaselineStore(
@@ -94,12 +102,36 @@ struct SoftwareKeyFlow {
         #expect(artifacts.rootPublicKeyX963.count == 65)
         #expect(artifacts.rootPublicKeyX963.first == 0x04)  // uncompressed SEC1
         #expect(!artifacts.snapshot.isEmpty)
-        // The snapshot payload embeds the authority claim byte-equal.
+        // The snapshot payload embeds the authority claim byte-equal — and
+        // (byzantion/3.3) each cert embeds its member's capability key.
         #expect(artifacts.snapshot.range(of: artifacts.rootPublicKeyX963) != nil)
-        // The baseline advanced on sign: epoch, membership, replay ledger.
+        #expect(artifacts.snapshot.range(of: capabilityA) != nil)
+        #expect(artifacts.snapshot.range(of: capabilityB) != nil)
+        // The baseline advanced on sign: epoch, membership (capability keys
+        // recorded), replay ledger.
         #expect(store.baseline?.lastSignedEpoch == 1)
         #expect(store.baseline?.members == request.members)
         #expect(store.baseline?.signedRequestDigests[request.canonicalDigest] == 1)
+    }
+
+    /// A member without a capability key (unrepresentable via the v2
+    /// decode, but constructible in-app) fails the engine BEFORE anything
+    /// signs — the baseline never moves.
+    @Test func keylessMemberFailsBeforeTheBaselineMoves() {
+        let request = CeremonyRequest(
+            version: 2,
+            ceremonyID: "sim-ceremony-keyless",
+            members: [
+                .init(name: "sim-a", endpointIDHex: String(repeating: "11", count: 32))
+            ])
+        let store = InMemoryBaselineStore(
+            baseline: Baseline(lastSignedEpoch: 3, members: [], signedRequestDigests: [:]))
+        #expect(throws: CeremonyRequestError.missingCapabilityKey("sim-a")) {
+            _ = try CeremonyEngine.sign(
+                request: request, signer: SoftwareSigner(), store: store)
+        }
+        #expect(store.baseline?.lastSignedEpoch == 3)
+        #expect(store.baseline?.signedRequestDigests.isEmpty == true)
     }
 
     /// The shim's guards surface as typed errors.
@@ -144,6 +176,12 @@ private enum SwiftFixture {
     static let device = "swift-fixture-device"
     static let notBefore: UInt64 = 1_700_000_000
     static let notAfter: UInt64 = 4_000_000_000
+    /// The capability-key-bearing case (byzantion/3.3): the epoch-4
+    /// re-key's cert shape, produced through the shim with a populated
+    /// tag-9 slot.
+    static let capEndpoint = Data(repeating: 0xE8, count: 32)
+    static let capDevice = "swift-fixture-device-cap"
+    static let capability = Data(repeating: 0xD3, count: 32)
 }
 
 struct FixtureProduction {
@@ -198,5 +236,27 @@ struct FixtureProduction {
         #expect(key.isValidSignature(snapshotEcdsa, for: snapshotPayload))
 
         try snapshot.write(to: dir.appendingPathComponent("swift-snapshot-2.bin"))
+
+        // The capability-key-bearing cert case (byzantion/3.3): built with
+        // the SAME signer in the SAME invocation, so a regeneration rewrites
+        // all fixture files consistently. The Rust gate test byte-compares
+        // the payload (asserting the tag-9 slot carries the fixture key
+        // through the shim) and Production-verifies the signature.
+        let capPayload = try MeshCertFFI.certPayloadBytesSE(
+            endpointID: SwiftFixture.capEndpoint,
+            deviceUUID: SwiftFixture.capDevice,
+            userID: "operator",
+            role: "member",
+            chainDepth: 1,
+            notBeforeUnix: SwiftFixture.notBefore,
+            notAfterUnix: SwiftFixture.notAfter,
+            capabilityPubkey: SwiftFixture.capability,
+            issuerPublicKeyX963: signer.publicKeyX963)
+        let capSignature = try signer.sign(capPayload)
+        let capEcdsa = try P256.Signing.ECDSASignature(rawRepresentation: capSignature)
+        #expect(key.isValidSignature(capEcdsa, for: capPayload))
+
+        try capPayload.write(to: dir.appendingPathComponent("swift-cert-cap-payload.bin"))
+        try capSignature.write(to: dir.appendingPathComponent("swift-cert-cap-sig.bin"))
     }
 }

@@ -12,14 +12,27 @@ import Testing
 
 @testable import ProxenosRoot
 
-private func member(_ name: String, _ fill: String) -> CeremonyRequest.Member {
+/// A v2 member: the capability fill defaults to `c` + the endpoint fill's
+/// last character, so distinct endpoints get distinct capability keys and a
+/// re-cased endpoint fill re-cases its capability the same way.
+private func member(
+    _ name: String, _ fill: String, cap: String? = nil
+) -> CeremonyRequest.Member {
+    .init(
+        name: name,
+        endpointIDHex: String(repeating: fill, count: 32),
+        capabilityPubkeyHex: String(repeating: cap ?? "c\(fill.last!)", count: 32))
+}
+
+/// A pre-3.3 member as a stored baseline recorded it: no capability key.
+private func legacyMember(_ name: String, _ fill: String) -> CeremonyRequest.Member {
     .init(name: name, endpointIDHex: String(repeating: fill, count: 32))
 }
 
 private func request(
     _ members: [CeremonyRequest.Member], id: String = "ceremony-fixed"
 ) -> CeremonyRequest {
-    CeremonyRequest(version: 1, ceremonyID: id, members: members)
+    CeremonyRequest(version: 2, ceremonyID: id, members: members)
 }
 
 /// A signer whose presence evaluation fails (the cancelled-Face-ID shape):
@@ -86,7 +99,9 @@ struct MonotonicGuard {
     }
 
     /// Different membership, different digest — the ledger never
-    /// over-refuses.
+    /// over-refuses. Since v2, a request differing ONLY in a capability key
+    /// is a different ceremony, and the version lives in the digest's
+    /// domain prefix so v1 ledger entries can never collide with v2.
     @Test func distinctRequestsHaveDistinctDigests() {
         #expect(
             request([member("a", "11")]).canonicalDigest
@@ -97,6 +112,14 @@ struct MonotonicGuard {
         #expect(
             request([member("a", "11")], id: "one").canonicalDigest
                 != request([member("a", "11")], id: "two").canonicalDigest)
+        #expect(
+            request([member("a", "11", cap: "d1")]).canonicalDigest
+                != request([member("a", "11", cap: "d2")]).canonicalDigest)
+        let v1Twin = CeremonyRequest(
+            version: 1, ceremonyID: "ceremony-fixed", members: [legacyMember("a", "11")])
+        #expect(
+            v1Twin.canonicalDigest
+                != request([legacyMember("a", "11")]).canonicalDigest)
     }
 
     /// The validity-refresh path: identical membership under a FRESH
@@ -240,6 +263,16 @@ struct DiffTable {
                     oldEndpointIDHex: String(repeating: "33", count: 32),
                     newEndpointIDHex: String(repeating: "44", count: 32))
             ])
+        // The helper derives the capability fill from the endpoint fill, so
+        // the re-keyed endpoint also re-keys the capability — one member,
+        // two distinct key events, neither hidden in the other.
+        #expect(
+            diff.capabilityKeyChanged == [
+                .init(
+                    name: "rekey",
+                    oldCapabilityPubkeyHex: String(repeating: "c3", count: 32),
+                    newCapabilityPubkeyHex: String(repeating: "c4", count: 32))
+            ])
         #expect(diff.hasChanges)
     }
 
@@ -250,6 +283,9 @@ struct DiffTable {
         let diff = MembershipDiff.compute(baseline: [], requested: requested)
         #expect(diff.added == requested)
         #expect(diff.removed.isEmpty && diff.unchanged.isEmpty && diff.keyChanged.isEmpty)
+        // The new members' capability keys arrive as part of the addition —
+        // never double-counted as key events.
+        #expect(diff.capabilityKeyChanged.isEmpty)
     }
 
     /// Identical membership is a legitimate validity-refresh re-mint, not
@@ -261,14 +297,68 @@ struct DiffTable {
         #expect(diff.unchanged == members.sorted { $0.name < $1.name })
     }
 
-    /// Endpoint hex compares case-insensitively — a re-serialized request
-    /// must not fake a key change.
+    /// Endpoint AND capability hex compare case-insensitively — a
+    /// re-serialized request must not fake a key change. (The helper
+    /// re-cases the capability fill alongside the endpoint fill.)
     @Test func endpointHexCaseDoesNotFakeAKeyChange() {
         let diff = MembershipDiff.compute(
             baseline: [member("a", "aa")],
             requested: [member("a", "AA")])
         #expect(!diff.hasChanges)
         #expect(diff.unchanged.count == 1)
+    }
+
+    /// THE epoch-4 shape (byzantion/3.3): a keyless baseline re-keyed under
+    /// identical membership + one new seat. Every standing member is a
+    /// capability-key ADDITION — distinctly, never remove+re-add churn, and
+    /// never "unchanged"; the new seat is a membership addition only.
+    @Test func epoch4RekeyShowsKeyAdditionsDistinctFromMembershipChange() {
+        let baseline = [
+            legacyMember("mac", "11"), legacyMember("odin", "22"),
+            legacyMember("frigg", "33"),
+        ]
+        let requested = [
+            member("mac", "11"), member("odin", "22"), member("frigg", "33"),
+            member("stray", "44"),
+        ]
+        let diff = MembershipDiff.compute(baseline: baseline, requested: requested)
+
+        #expect(diff.added == [member("stray", "44")])
+        #expect(diff.removed.isEmpty)
+        #expect(diff.keyChanged.isEmpty)
+        #expect(diff.unchanged.isEmpty)
+        #expect(diff.capabilityKeyChanged.count == 3)
+        #expect(diff.capabilityKeyChanged.allSatisfy { $0.isAddition })
+        #expect(diff.capabilityKeyChanged.map(\.name) == ["frigg", "mac", "odin"])
+        #expect(diff.hasChanges)
+    }
+
+    /// A capability ROTATION (a recorded key replaced) is a change, not an
+    /// addition — the presentation distinguishes them.
+    @Test func capabilityRotationIsAChangeNotAnAddition() {
+        let diff = MembershipDiff.compute(
+            baseline: [member("a", "11", cap: "d1")],
+            requested: [member("a", "11", cap: "d2")])
+        #expect(
+            diff.capabilityKeyChanged == [
+                .init(
+                    name: "a",
+                    oldCapabilityPubkeyHex: String(repeating: "d1", count: 32),
+                    newCapabilityPubkeyHex: String(repeating: "d2", count: 32))
+            ])
+        #expect(diff.capabilityKeyChanged.allSatisfy { !$0.isAddition })
+        #expect(diff.unchanged.isEmpty && diff.keyChanged.isEmpty)
+    }
+
+    /// A member changing BOTH keys appears in both key lists — each list
+    /// describes one slot; neither swallows the other.
+    @Test func bothKeysChangedAppearsInBothLists() {
+        let diff = MembershipDiff.compute(
+            baseline: [member("a", "11", cap: "d1")],
+            requested: [member("a", "22", cap: "d2")])
+        #expect(diff.keyChanged.count == 1)
+        #expect(diff.capabilityKeyChanged.count == 1)
+        #expect(diff.added.isEmpty && diff.removed.isEmpty && diff.unchanged.isEmpty)
     }
 }
 
@@ -277,58 +367,152 @@ struct RequestVersionTable {
         try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
     }
 
-    private static let goodMember =
-        #"{"name": "a", "endpoint_id": ""# + String(repeating: "11", count: 32) + #""}"#
-
-    @Test func version1Parses() throws {
-        let parsed = try decode(
-            #"{"version": 1, "ceremony_id": "c-1", "members": ["# + Self.goodMember + "]}")
-        #expect(parsed.version == 1)
-        #expect(parsed.ceremonyID == "c-1")
-        #expect(parsed.members.count == 1)
+    /// A well-formed v2 member as JSON: distinct 32-byte endpoint and
+    /// capability keys.
+    private static func memberJSON(
+        _ name: String, endpoint: String, capability: String
+    ) -> String {
+        #"{"name": ""# + name + #"", "endpoint_id": ""# + String(repeating: endpoint, count: 32)
+            + #"", "capability_pubkey": ""# + String(repeating: capability, count: 32) + #""}"#
     }
 
-    /// Versioned from birth: absent and unknown versions are rejected —
-    /// the m15-era unversioned request no longer imports.
+    private static let goodMember = memberJSON("a", endpoint: "11", capability: "c1")
+
+    @Test func version2Parses() throws {
+        let parsed = try decode(
+            #"{"version": 2, "ceremony_id": "c-1", "members": ["# + Self.goodMember + "]}")
+        #expect(parsed.version == 2)
+        #expect(parsed.ceremonyID == "c-1")
+        #expect(parsed.members.count == 1)
+        #expect(try parsed.members[0].capabilityPubkey() == Data(repeating: 0xC1, count: 32))
+    }
+
+    /// Versioned from birth: absent and unknown versions are rejected — and
+    /// version 1 is now among the unknowns (byzantion/3.3: the v1 decoder
+    /// dropped unknown fields silently, so requiring capability keys HAD to
+    /// arrive as a version bump; the refusal names the required version).
+    /// The v2 capability-key rules pre-validate on-phone what mint enforces.
     @Test func rejectionTable() {
         let m = Self.goodMember
         let cid = #""ceremony_id": "c-1", "#
+        let v1Member =
+            #"{"name": "a", "endpoint_id": ""# + String(repeating: "11", count: 32) + #""}"#
         let cases: [(json: String, expected: CeremonyRequestError)] = [
             (#"{"# + cid + #""members": ["# + m + "]}", .unversioned),
-            (#"{"version": 2, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(2)),
-            (#"{"version": 0, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(0)),
-            (#"{"version": 1, "members": ["# + m + "]}", .missingCeremonyID),
             (
-                #"{"version": 1, "ceremony_id": "", "members": ["# + m + "]}",
+                #"{"version": 1, "# + cid + #""members": ["# + v1Member + "]}",
+                .unsupportedVersion(1)
+            ),
+            (#"{"version": 3, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(3)),
+            (#"{"version": 0, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(0)),
+            (#"{"version": 2, "members": ["# + m + "]}", .missingCeremonyID),
+            (
+                #"{"version": 2, "ceremony_id": "", "members": ["# + m + "]}",
                 .missingCeremonyID
             ),
-            (#"{"version": 1, "# + cid + #""members": []}"#, .empty),
+            (#"{"version": 2, "# + cid + #""members": []}"#, .empty),
             (
-                #"{"version": 1, "# + cid
-                    + #""members": [{"name": "a", "endpoint_id": "beef"}]}"#,
+                #"{"version": 2, "# + cid
+                    + #""members": [{"name": "a", "endpoint_id": "beef", "#
+                    + #""capability_pubkey": ""# + String(repeating: "c1", count: 32)
+                    + #""}]}"#,
                 .badEndpointID("a")
             ),
             (
-                #"{"version": 1, "# + cid + #""members": [{"name": "", "endpoint_id": ""#
-                    + String(repeating: "11", count: 32) + #""}]}"#,
+                #"{"version": 2, "# + cid + #""members": ["#
+                    + Self.memberJSON("", endpoint: "11", capability: "c1") + "]}",
                 .badName
             ),
             (
-                #"{"version": 1, "# + cid + #""members": ["# + m + ", "
-                    + #"{"name": "a", "endpoint_id": ""#
-                    + String(repeating: "22", count: 32) + #""}]}"#,
+                #"{"version": 2, "# + cid + #""members": ["# + m + ", "
+                    + Self.memberJSON("a", endpoint: "22", capability: "c2") + "]}",
                 .duplicateName("a")
             ),
             (
-                #"{"version": 1, "# + cid + #""members": ["# + m + ", "
-                    + #"{"name": "b", "endpoint_id": ""#
-                    + String(repeating: "11", count: 32) + #""}]}"#,
+                #"{"version": 2, "# + cid + #""members": ["# + m + ", "
+                    + Self.memberJSON("b", endpoint: "11", capability: "c2") + "]}",
                 .duplicateEndpointID("b")
+            ),
+            // The capability-key rules, one refusal per rule: absent, empty,
+            // malformed (non-hex, wrong length), endpoint-unified (case-
+            // insensitively), duplicated across members.
+            (
+                #"{"version": 2, "# + cid + #""members": ["# + v1Member + "]}",
+                .missingCapabilityKey("a")
+            ),
+            (
+                #"{"version": 2, "# + cid + #""members": [{"name": "a", "endpoint_id": ""#
+                    + String(repeating: "11", count: 32) + #"", "capability_pubkey": ""}]}"#,
+                .missingCapabilityKey("a")
+            ),
+            (
+                #"{"version": 2, "# + cid + #""members": [{"name": "a", "endpoint_id": ""#
+                    + String(repeating: "11", count: 32)
+                    + #"", "capability_pubkey": "beef"}]}"#,
+                .badCapabilityKey("a")
+            ),
+            (
+                #"{"version": 2, "# + cid + #""members": ["#
+                    + Self.memberJSON("a", endpoint: "11", capability: "zz") + "]}",
+                .badCapabilityKey("a")
+            ),
+            (
+                #"{"version": 2, "# + cid + #""members": ["#
+                    + Self.memberJSON("a", endpoint: "11", capability: "11") + "]}",
+                .capabilityEqualsEndpoint("a")
+            ),
+            (
+                #"{"version": 2, "# + cid + #""members": ["#
+                    + Self.memberJSON("a", endpoint: "aa", capability: "AA") + "]}",
+                .capabilityEqualsEndpoint("a")
+            ),
+            (
+                #"{"version": 2, "# + cid + #""members": ["# + m + ", "
+                    + Self.memberJSON("b", endpoint: "22", capability: "c1") + "]}",
+                .duplicateCapabilityKey("b")
             ),
         ]
         for (json, expected) in cases {
             #expect(throws: expected) { _ = try decode(json) }
         }
+    }
+
+    /// The wrong-version refusal NAMES the required version — the operator
+    /// holding a stale composer learns what to regenerate, not just "no".
+    @Test func versionRefusalNamesTheRequiredVersion() {
+        let text = presentableDescription(CeremonyRequestError.unsupportedVersion(1))
+        #expect(text.contains("version 1"))
+        #expect(text.contains("understands version 2"))
+    }
+}
+
+/// The additive on-phone baseline growth (byzantion/3.3): a pre-3.3 stored
+/// baseline — members without capability keys — still decodes; the field
+/// arrives nil and the next signed baseline records it.
+struct BaselineCompat {
+    @Test func legacyBaselineDecodesWithNilCapabilityKeys() throws {
+        let legacy = #"{"lastSignedEpoch": 3, "members": [{"name": "mac", "endpoint_id": ""#
+            + String(repeating: "11", count: 32)
+            + #""}], "signedRequestDigests": {"abc": 2}}"#
+        let baseline = try JSONDecoder().decode(Baseline.self, from: Data(legacy.utf8))
+        #expect(baseline.lastSignedEpoch == 3)
+        #expect(baseline.members == [legacyMember("mac", "11")])
+        #expect(baseline.members[0].capabilityPubkeyHex == nil)
+        #expect(baseline.signedRequestDigests == ["abc": 2])
+    }
+
+    /// Round-trip: a baseline whose members carry capability keys encodes
+    /// and decodes them (the post-epoch-4 stored shape).
+    @Test func keyedBaselineRoundTrips() throws {
+        let baseline = Baseline(
+            lastSignedEpoch: 4,
+            members: [member("mac", "11")],
+            signedRequestDigests: [:])
+        let decoded = try JSONDecoder().decode(
+            Baseline.self, from: JSONEncoder().encode(baseline))
+        #expect(decoded == baseline)
+        #expect(
+            decoded.members[0].capabilityPubkeyHex == String(repeating: "c1", count: 32))
     }
 }
 

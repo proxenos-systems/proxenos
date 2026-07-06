@@ -71,7 +71,10 @@ enum CeremonyEngine {
 
         // The mesh-root provision defaults, custody-corrected (M1.5):
         // user "operator", role "member", chain_depth 1, not_before 0,
-        // a fresh validity window per re-mint.
+        // a fresh validity window per re-mint. Since byzantion/3.3 every
+        // cert carries the member's capability key in the tag-9 slot — the
+        // v2 decode already validated it, so the shim's UnifiedKeySlots
+        // guard is unreachable from an imported request.
         let issuer = signer.publicKeyX963
         let notAfter = UInt64(now.timeIntervalSince1970) + validitySeconds
         var encodedCerts: [Data] = []
@@ -84,7 +87,7 @@ enum CeremonyEngine {
                 chainDepth: 1,
                 notBeforeUnix: 0,
                 notAfterUnix: notAfter,
-                capabilityPubkey: Data(),
+                capabilityPubkey: try member.capabilityPubkey(),
                 issuerPublicKeyX963: issuer)
             let cert = try MeshCertFFI.assembleCert(
                 payloadBytes: payload,
