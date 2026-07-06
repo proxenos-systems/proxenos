@@ -352,4 +352,21 @@ struct FingerprintConformance {
     }
 }
 
+/// The byzantion/2.4 run-surfaced presentation fix: the live replay refusal
+/// alerted "alreadySigned(epoch: 2)" — the bare enum case — because the
+/// model's catch sites rendered String(describing:), leaving every designed
+/// LocalizedError message unreachable.
+struct ErrorPresentation {
+    @Test func designedMessagesReachTheAlert() {
+        let text = presentableDescription(CeremonyError.alreadySigned(epoch: 2))
+        #expect(text.contains("already signed as epoch 2"))
+        #expect(!text.contains("alreadySigned("))
+    }
+
+    @Test func foreignErrorsKeepTheirRawDetail() {
+        struct Opaque: Error {}
+        #expect(presentableDescription(Opaque()).contains("Opaque"))
+    }
+}
+
 private let vectorsDir = ProcessInfo.processInfo.environment["PROXENOS_VECTORS_DIR"]

@@ -235,6 +235,16 @@ struct ContentView: View {
     }
 }
 
+/// The alert text for a thrown error: the designed message when the type
+/// carries one (every app error enum is `LocalizedError`), the raw
+/// description otherwise — foreign errors keep their debug detail.
+/// `String(describing:)` on a `LocalizedError` prints the bare enum case
+/// ("alreadySigned(epoch: 2)") and leaves every designed message unreachable
+/// — the byzantion/2.4 run-surfaced presentation bug.
+func presentableDescription(_ error: Error) -> String {
+    (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+}
+
 @Observable
 final class CeremonyModel {
     var rootExists = SecureEnclaveSigner.rootExists
@@ -288,7 +298,7 @@ final class CeremonyModel {
                     Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
             }
         } catch {
-            lastError = String(describing: error)
+            lastError = presentableDescription(error)
         }
     }
 
@@ -317,7 +327,7 @@ final class CeremonyModel {
             exportURLs = nil
             status = nil
         } catch {
-            lastError = String(describing: error)
+            lastError = presentableDescription(error)
         }
     }
 
@@ -359,7 +369,7 @@ final class CeremonyModel {
             baseline = try? store.load()
             baselineCorrupt = false
         } catch {
-            lastError = String(describing: error)
+            lastError = presentableDescription(error)
         }
     }
 }

@@ -1,6 +1,7 @@
 # Byzantion — mesh phase plan (the second product generation)
 
-> **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phases 2–6 are sketches.
+> **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
+> (2026-07-06, `0.14.0`); phases 3–6 are sketches.
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -38,7 +39,7 @@ epoch, symmetric admission enforced), the daemon-side connection supervisor
 doesn't own), then the hardware-gated evidence (fleet H2/H4-measured/H3b-NAT; iOS H6
 Secure-Enclave root) as discrete end-of-phase milestones.
 
-### byzantion/phase-2 — Fleet coordination — **OPEN 2026-07-04** ([PRD](phase-2-fleet-coordination.md))
+### byzantion/phase-2 — Fleet coordination — **CLOSED 2026-07-06, `0.14.0`** ([PRD](phase-2-fleet-coordination.md))
 
 The base coordinator **agora** (`proxenos-agora` — ADR 0010's one component:
 cert distribution + discovery + relay, the spike relay graduated into the
