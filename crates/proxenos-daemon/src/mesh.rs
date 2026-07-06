@@ -115,6 +115,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // The audit pump's sender is wired by main (startup owns the
         // channel); config resolution stays pure.
         events: None,
+        // The serving-side a2a handler is wired by main beside the events
+        // sender (it wraps the kernel, which config resolution never sees).
+        a2a_handler: None,
     })
 }
 

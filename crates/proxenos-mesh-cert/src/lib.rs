@@ -796,11 +796,33 @@ impl AuthorizedSet {
     }
 
     /// The cert-derived facts for `device_uuid`, if it is an authorized
-    /// member — the envelope verifier's clause-2/clause-4 resolution source
-    /// (crate-internal: [`verify_envelope`] is the consumer; a public
-    /// accessor waits for a caller that needs one).
+    /// member — the envelope verifier's clause-2/clause-4 resolution source.
+    /// Crate-internal: [`verify_envelope`] is the consumer; the two narrow
+    /// public accessors below ([`device_uuid_of`](Self::device_uuid_of) /
+    /// [`endpoint_of`](Self::endpoint_of)) expose only the device↔endpoint
+    /// binding, never the per-member record.
     pub(crate) fn member(&self, device_uuid: &str) -> Option<&MemberRecord> {
         self.members.get(device_uuid)
+    }
+
+    /// The device UUID whose installed cert binds `endpoint_id`, if any —
+    /// public cert claims only. Added at byzantion/3.2 for the outbound
+    /// envelope mint (the issuer stamps its OWN device UUID, resolved from
+    /// its endpoint identity against the installed set — the recorded
+    /// "caller that needs one").
+    pub fn device_uuid_of(&self, endpoint_id: &[u8; 32]) -> Option<&str> {
+        self.members
+            .iter()
+            .find(|(_, m)| &m.endpoint_id == endpoint_id)
+            .map(|(uuid, _)| uuid.as_str())
+    }
+
+    /// The cert-bound `EndpointId` for `device_uuid`, if it is an authorized
+    /// member — public cert claims only. Added at byzantion/3.2 for the
+    /// outbound a2a dial (the caller names a peer by its stable device UUID;
+    /// the transport dials the cert-bound endpoint).
+    pub fn endpoint_of(&self, device_uuid: &str) -> Option<[u8; 32]> {
+        self.members.get(device_uuid).map(|m| m.endpoint_id)
     }
 
     /// Whether `id` presented a valid, in-window cert for an unrevoked device.

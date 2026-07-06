@@ -5797,6 +5797,7 @@ dependencies = [
  "prost",
  "proxenos-ipc",
  "proxenos-mesh-cert",
+ "proxenos-proto",
  "rand_core 0.6.4",
  "tempfile",
  "thiserror 2.0.18",
