@@ -526,3 +526,51 @@ message MeshPeerRemovedPayload {
   string peer_endpoint_id = 1;   // the departed EndpointId (hex)
   uint64 epoch = 2;              // the epoch at which it departed
 }
+
+// AUDITED: kind = "mesh.a2a_requested"
+// byzantion/3.2: a local session delegated its authority across a node
+// boundary — the outbound query_peer_audit arm passed its session gate
+// (HOLDING the wrapped grant) and the seat's capability-key check, and an
+// envelope mint + a2a dial follows. REAL LOCAL ACTORS (actor_user +
+// actor_session — the caller who authorized the delegation); the audience +
+// op ride the payload. The `op` discriminant set is append-only:
+// "query_audit".
+message MeshA2aRequestedPayload {
+  string audience_device_uuid = 1;  // the serving seat the envelope names
+  string op = 2;                    // query_audit (append-only)
+}
+
+// AUDITED: kind = "mesh.a2a_served"
+// byzantion/3.2: this seat served a cross-node operation under a verified
+// capability envelope — the five-clause contract passed and the existing
+// query internals ran. Requestor::FleetPeer attribution rides these
+// APPEND-ONLY PAYLOAD FIELDS; the actor columns stay reserved for LOCAL
+// principals and are all-None here BY DESIGN, not by omission (the
+// future/0040 shape — no session is ever minted for a fleet peer).
+// `issuer_endpoint_id` is the TLS-verified connection peer (transport
+// ground truth); `issuer_device_uuid` + `on_behalf_of_session` come from
+// inside the signed envelope payload (non-forgeable attribution).
+message MeshA2aServedPayload {
+  string issuer_device_uuid = 1;    // the verified envelope issuer
+  string issuer_endpoint_id = 2;    // the presenting peer's EndpointId (hex)
+  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; never resolved locally)
+  string op = 4;                    // query_audit (append-only)
+  uint32 entries_returned = 5;      // how many entries the query internals returned
+}
+
+// AUDITED: kind = "mesh.envelope_denied"
+// byzantion/3.2: an a2a request was refused at the serving gate. `reason`
+// is APPEND-ONLY FROM BIRTH: the nine EnvelopeError strings
+// (unsupported_version, malformed, unknown_issuer,
+// issuer_has_no_capability_key, bad_signature, audience_mismatch,
+// not_yet_valid, expired, validity_window_exceeds_max — clauses 1-4) plus
+// the daemon's clause-5 vocabulary (refused_grant_kind,
+// insufficient_grant) and unexpected_op (the NETWORK_DENIAL_REASONS parity
+// rule). All-None actors (a foreign principal that failed verification is
+// attributed only by observation: the TLS-verified presenting endpoint +
+// the CLAIMED issuer when the payload decoded).
+message MeshEnvelopeDeniedPayload {
+  string reason = 1;                // the append-only denial vocabulary
+  string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
+  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
+}

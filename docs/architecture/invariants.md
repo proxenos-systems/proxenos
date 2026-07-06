@@ -59,10 +59,16 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   per-decision kind, with its kernel emitter in `route_dry_run`, v1.0/6.3) →
   **46** (+3 `mesh.snapshot_installed`/`mesh.snapshot_rejected`/
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
-  supervisor's `MeshEvent` feed; kernel-initiated all-`None` actors until
-  `Requestor::FleetPeer`, byzantion/phase-3; `source ∈ {file, coordinator}`
-  append-only; payload growth is append-only so requestor enrichment stays
-  additive). New
+  supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
+  kernel-initiated (all-`None` actors — they ARE kernel work);
+  `source ∈ {file, coordinator}` append-only; payload growth is append-only
+  so requestor enrichment stays additive) → **49** (+3
+  `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
+  byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
+  rides real local actors, `mesh.a2a_served` carries `Requestor::FleetPeer`
+  via append-only payload fields (actor columns stay reserved for local
+  principals), `mesh.envelope_denied` reasons are append-only; the `op`
+  discriminant set is append-only, currently `query_audit`). New
   kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
@@ -79,13 +85,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   path produces a consequential audit event without recording who the immediate
   requestor was. As built, the requestor rides the audit envelope's
   `(actor_user, actor_session, actor_task, actor_sandbox)` tuple plus a threaded
-  requestor parameter (today a plain `SessionId` — e.g. `RouteRequest.requestor`).
-  Amendment 03's `Requestor` enum (`Session`/`Kernel`, `#[non_exhaustive]` for
-  v2's `FleetPeer` and later `Task`/`Sandbox`) is the *design* for the type that
-  formalizes this at the mesh ingress (`future/0022`); it is **not yet a type in
-  the code** — the invariant is the threading path, not the enum's presence
-  (introduction triggers + the delegation/on-behalf-of attribution story:
-  `future/0040`). The
+  requestor parameter.
+  The `Requestor` enum IS a type in the code as of byzantion/3.2
+  (`Session`/`Kernel`/`FleetPeer`, `#[non_exhaustive]`; `Task`/`Sandbox`
+  stay v3+); it wraps the threading seam — the actor tuple stays first-class,
+  FleetPeer enrichment is append-only payload fields, and the routing entry
+  point's requestor parameter is the enum. The invariant is unchanged: no
+  consequential audit event without a threaded requestor (the
+  delegation/on-behalf-of attribution story: `future/0040`). The
   IPC, broker, and routing surfaces must all accept and propagate the requestor
   as a non-optional parameter. **The inference/endpoint request path is
   attribution-bearing (v1.0/8r):** its structural attribution
@@ -152,7 +159,10 @@ See also `docs/architecture/capabilities.md`,
   (`SandboxAttach`=91 — the one mode-switching RPC besides tag 50; see the
   sandboxing section); **`v1.0/phase-8` async jobs occupy 92–95**
   (`SubmitLaunchRecipe`=92, `SubmitCalibratePool`=93, `JobStatus`=94,
-  `JobList`=95). The
+  `JobList`=95); **the `byzantion/3.2` mesh-ingress RPC occupies 96**
+  (`QueryPeerAuditLog`=96 — the outbound cross-node audit read,
+  `SystemMetadata`-gated like its local twin at tag 13; the envelope mint is
+  daemon-internal, never a wire surface). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
@@ -1725,10 +1735,24 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   runs on EVERY poll tick, never only on snapshot change (the
   admit-vs-register race — exposure bounded to one poll interval); the
   daemon pins the caller-owned install-iff-greater epoch contract
-  (equal/lower refused, the set kept). M1.3 mesh connections carry the
-  presence protocol and NOTHING else — no dispatch, no session mint, no
-  attribution over the mesh until `future/0022`; unexpected streams are
-  closed unread. Presence (up/degraded/gone) is observation-based (the
+  (equal/lower refused, the set kept). **Mesh dispatch exists and is
+  envelope-gated (byzantion/3.2, `future/0022` discharged).** Supervised
+  connections carry presence, and — on `proxenos/a2a/1` only —
+  envelope-gated dispatch: every a2a operation presents a signed capability
+  envelope verified against the seat's OWN installed `AuthorizedSet` under
+  the five-clause contract (the phase-3 PRD's normative section), wrapping
+  the SAME grant the local gate demands. NO session is ever minted for a
+  fleet peer (`open_session` stays `local_os`-bound; the mesh ingress
+  attributes via `Requestor::FleetPeer` without one); envelopes never wrap
+  `CapabilityIssue`; cross-host re-delegation is default-deny
+  (`future/0006`/`0033` triggers recorded). The a2a ALPN is bound IFF a
+  handler is configured (fail-closed); presence connections still close
+  unexpected streams unread; inbound `proxenos/coord/1` remains prohibited
+  (`future/0043` §7 — byzantion/phase-4). The a2a stream semantics are a
+  two-way door behind the ALPN version; the envelope wire format is FROZEN
+  from birth (domain-separated signature, golden-vectored; a
+  trust-affecting change is a new envelope `format_version`).
+  Presence (up/degraded/gone) is observation-based (the
   `TerminationReason` idiom) and ADVISORY — never a routing input until
   byzantion/phase-4. Mesh configuration is the `[mesh]` table in
   `<state_dir>/config.toml` (file-only launch defaults; table presence =
@@ -1741,9 +1765,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   namespaced `proxenos/<service>/<version>` and the registry is
   APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/coord/1`
   (bound, byzantion/2.1 — agora's coordination service, spoken client-side
-  by the daemon); `proxenos/a2a/1` + `proxenos/inference/1` (reserved —
-  wire-visible forever; reservation ≠ binding; the A2A tunneling semantics
-  stay a two-way door).
+  by the daemon); `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
+  a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
+  (reserved — wire-visible forever; reservation ≠ binding). The directory
+  service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
+  self-published IFF the seat serves a2a; advisory only).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —

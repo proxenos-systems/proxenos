@@ -256,6 +256,59 @@ impl fmt::Display for NodeIdError {
 
 impl std::error::Error for NodeIdError {}
 
+/// The immediate requestor of a consequential operation — Amendment 03's
+/// Principle 14 made a type (byzantion/3.2; `future/0040` trigger 1).
+///
+/// Where the identity tuple says "this user is doing X", the requestor says
+/// "this specific entity, acting on that authority, is making this call right
+/// now". It WRAPS the existing threading seam additively: the
+/// `(actor_user, actor_session, actor_task, actor_sandbox)` audit columns stay
+/// first-class and stay reserved for **local** principals; a foreign
+/// principal's enrichment rides append-only audit *payload* fields, never the
+/// actor columns (the `future/0040` shape — the superseded
+/// `requestor_kind`/`requestor_id` columns are not resurrected).
+///
+/// `Task` / `Sandbox` variants stay v3+ (agent-OS work); the enum is
+/// `#[non_exhaustive]` so their arrival is non-breaking.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Requestor {
+    /// A direct call from a connected local client session. The session-less
+    /// HTTP inference path uses `Session(SessionId(Uuid::nil()))` — the
+    /// documented single-user convenience, not a licence to attribute
+    /// without a principal.
+    Session(SessionId),
+    /// A kernel-initiated operation (no external principal); `reason` names
+    /// the initiating subsystem/trigger for the audit trail.
+    Kernel {
+        /// What kernel work initiated the operation (e.g. a periodic task
+        /// name) — an audit datum, never branched on.
+        reason: String,
+    },
+    /// A verified fleet peer calling over the mesh ingress (`proxenos/a2a/1`),
+    /// its authority carried by a signed capability envelope — the v1.0/8r
+    /// seat boundary. No session is ever minted for a fleet peer; this
+    /// variant IS the attribution.
+    ///
+    /// Field shape deviation from Amendment 03's sketch
+    /// (`node_id: NodeId`), recorded at byzantion/3.2: the amendment predates
+    /// ADR 0015's dissolution of overlay addressing — the stable cross-node
+    /// identity is the device UUID (ADR 0011) and the transport ground truth
+    /// is the TLS-verified `EndpointId`, so the variant carries both;
+    /// [`NodeId`] remains the pool-registry name type.
+    FleetPeer {
+        /// The issuer's device UUID, resolved by envelope verification
+        /// against the serving seat's installed `AuthorizedSet`.
+        device_uuid: String,
+        /// The presenting peer's TLS-verified Ed25519 `EndpointId` bytes.
+        endpoint_id: [u8; 32],
+        /// The originating session on the issuer seat — a foreign UUID here,
+        /// an attribution datum never resolved locally. Inside the signed
+        /// envelope payload, so the attribution is non-forgeable end to end.
+        on_behalf_of: SessionId,
+    },
+}
+
 /// A 128-bit globally-unique identifier in canonical (RFC 4122 / string)
 /// byte order.
 ///

@@ -737,6 +737,9 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
+        // Agora's supervisor half never serves a2a (fail-closed: no handler,
+        // no ALPN — the byzantion/3.2 binding rule).
+        a2a_handler: None,
     })
     .await
     .unwrap();

@@ -5598,6 +5598,7 @@ name = "proxenos-daemon"
 version = "0.14.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clap",
  "gethostname",
  "prost",
@@ -5612,6 +5613,7 @@ dependencies = [
  "proxenos-ipc",
  "proxenos-kernel",
  "proxenos-mesh",
+ "proxenos-mesh-cert",
  "proxenos-pools",
  "proxenos-proto",
  "proxenos-recipes",
@@ -5797,6 +5799,7 @@ dependencies = [
  "prost",
  "proxenos-ipc",
  "proxenos-mesh-cert",
+ "proxenos-proto",
  "rand_core 0.6.4",
  "tempfile",
  "thiserror 2.0.18",

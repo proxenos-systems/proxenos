@@ -18,6 +18,8 @@ mesh = [
     "dep:proxenos-ipc",
     "proxenos-ipc/mesh",
     "dep:proxenos-mesh-cert",
+    "dep:proxenos-proto",
+    "dep:async-trait",
     "dep:iroh",
     "dep:tokio",
     "dep:tokio-util",
@@ -33,6 +35,11 @@ mesh = [
 [dependencies]
 proxenos-ipc = { workspace = true, optional = true }
 proxenos-mesh-cert = { workspace = true, optional = true }
+# byzantion/3.2: the a2a frames embed the existing QueryAuditLog wire shapes
+# (the op payloads are the IPC messages, verbatim — no re-modeling).
+proxenos-proto = { workspace = true, optional = true }
+# byzantion/3.2: the A2aHandler trait (the proxenos-ipc MeshConn precedent).
+async-trait = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
 tokio-util = { workspace = true, optional = true }

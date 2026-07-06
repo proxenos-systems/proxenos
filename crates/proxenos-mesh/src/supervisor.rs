@@ -30,15 +30,19 @@ use std::time::Duration;
 
 use prost::Message;
 use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
-use proxenos_mesh_cert::{AuthorizedSet, CapabilityKey, SignedSnapshot, VerifierPolicy};
-use tokio::sync::mpsc;
+use proxenos_mesh_cert::{
+    AuthorizedSet, CapabilityEnvelopePayload, CapabilityKey, ENVELOPE_DEFAULT_TTL_SECS,
+    SignedSnapshot, VerifierPolicy, mint_envelope,
+};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::a2a::{self, A2aCallError, A2aHandler, A2aQueryAuditResult, A2aRequest, a2a_request};
 use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
-use crate::{CLOSE_PROTOCOL_ERROR, PRESENCE_ALPN};
+use crate::{A2A_ALPN, CLOSE_PROTOCOL_ERROR, PRESENCE_ALPN};
 
 /// Keepalive knobs. The config file speaks integer seconds; this API takes
 /// [`Duration`]s so hermetic tests run ms-scale.
@@ -218,6 +222,12 @@ pub struct MeshConfig {
     /// The consequential-event feed (see [`MeshEvent`]). The daemon wires
     /// its audit pump here; `None` = log-only.
     pub events: Option<mpsc::UnboundedSender<MeshEvent>>,
+    /// The serving-side a2a dispatch seam (byzantion/3.2). **Fail-closed
+    /// binding**: the supervisor offers `proxenos/a2a/1` iff this is `Some`
+    /// — no handler, no ALPN, no a2a connections. The daemon injects its
+    /// kernel-wrapping handler; every other construction site (agora, the
+    /// hermetic helpers) passes `None` and never serves a2a.
+    pub a2a_handler: Option<Arc<dyn A2aHandler>>,
 }
 
 /// Why [`MeshSupervisor::start`] refused to bring the mesh up. All of these
@@ -303,12 +313,35 @@ pub(crate) enum Event {
     DirectoryListing {
         entries: Vec<crate::coord::NodeAddr>,
     },
+    /// An outbound a2a call (byzantion/3.2 — the daemon's [`crate::A2aClient`]
+    /// sends these): the loop owns the mint (capability key + installed-set
+    /// resolution) and spawns the dial/round-trip leg. `grant_payload` is the
+    /// capabilities codec's stable encoding, opaque here (the caller has
+    /// already performed the grant-kind pre-check).
+    A2aCall {
+        peer_device_uuid: String,
+        grant_payload: Vec<u8>,
+        on_behalf_of: String,
+        request: proxenos_proto::ipc::QueryAuditLogRequest,
+        reply: oneshot::Sender<Result<A2aQueryAuditResult, A2aCallError>>,
+    },
+}
+
+/// Which protocol a supervised connection negotiated — the byzantion/3.2
+/// ALPN routing discriminant. A2a connections share the registry (the epoch
+/// sweep covers them) but carry NO presence machinery: no pinger/attendant,
+/// and they never feed presence derivation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnKind {
+    Presence,
+    A2a,
 }
 
 struct SupervisedConn {
     id: u64,
     conn: Arc<dyn MeshConn>,
     direction: Direction,
+    kind: ConnKind,
     machine: ConnMachine,
     /// Advisory only (surfaced in logs beside `PathMetrics`) — never a state
     /// input.
@@ -383,6 +416,17 @@ pub(crate) struct SupervisorCore {
     installed: Arc<RwLock<InstalledSnapshot>>,
     /// The consequential-event feed (None = log-only).
     events: Option<mpsc::UnboundedSender<MeshEvent>>,
+    /// The serving-side a2a dispatch seam (byzantion/3.2). `Some` iff the
+    /// a2a ALPN is bound — fail-closed by construction (`start` offers the
+    /// ALPN iff a handler is configured).
+    a2a_handler: Option<Arc<dyn A2aHandler>>,
+    /// The seat's capability signing key (byzantion/3.1 custody; the
+    /// byzantion/3.2 outbound mint's source). `None` = the outbound-refusal
+    /// posture — inbound serving and envelope verification are unaffected.
+    capability_key: Option<CapabilityKey>,
+    /// The configured keyfile path — named in the outbound refusal so the
+    /// operator knows exactly what to provision (the phase-3 rider).
+    capability_key_path: PathBuf,
     registry: HashMap<MeshId, Vec<SupervisedConn>>,
     last_presence: HashMap<MeshId, PeerPresence>,
     redial: HashMap<MeshId, RedialState>,
@@ -582,7 +626,14 @@ impl SupervisorCore {
         let targets = self.dial_targets();
         for target in targets {
             let peer = target.id;
-            if self.registry.get(&peer).is_some_and(|v| !v.is_empty()) {
+            // A live PRESENCE connection suppresses the redial; an a2a-only
+            // entry must not (byzantion/3.2 — a request-scoped a2a conn is
+            // not presence coverage).
+            if self
+                .registry
+                .get(&peer)
+                .is_some_and(|v| v.iter().any(|c| c.kind == ConnKind::Presence))
+            {
                 continue;
             }
             let authorized = self
@@ -662,11 +713,49 @@ impl SupervisorCore {
 
     /// THE one registration point — `Event::Accepted` and `Event::Dialed`
     /// both funnel here, so both directions are supervised identically.
+    ///
+    /// Real ALPN routing since byzantion/3.2 (the deliberate, ratified growth
+    /// the M1.3 `debug_assert` reserved this site for): presence connections
+    /// get the full keepalive/presence machinery; a2a connections get a
+    /// closure watcher + the serving loop and NOTHING presence-shaped — they
+    /// share the registry so the epoch sweep tears them down like any other,
+    /// but never feed presence derivation. Any other ALPN is closed unread
+    /// (fail closed; the endpoint binds only known ALPNs, so reaching that
+    /// arm is a transport invariant violation, logged loudly).
     fn register(&mut self, conn: Box<dyn MeshConn>, direction: Direction) {
-        // The endpoint binds only the presence ALPN, so accept() cannot yield
-        // another one; this screams when a2a/inference ALPNs are eventually
-        // multiplexed onto this endpoint without growing routing here.
-        debug_assert_eq!(conn.alpn(), PRESENCE_ALPN);
+        let alpn = conn.alpn();
+        let kind = if alpn == PRESENCE_ALPN {
+            ConnKind::Presence
+        } else if alpn == A2A_ALPN {
+            ConnKind::A2a
+        } else {
+            tracing::warn!(
+                target: "mesh",
+                peer = %hex(&conn.peer_id()),
+                alpn = %String::from_utf8_lossy(&alpn),
+                "unexpected ALPN; closing unread"
+            );
+            conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
+            return;
+        };
+        // Fail closed: an a2a connection can only exist when the ALPN was
+        // offered, which start() gates on a configured handler — but a
+        // missing handler here must still refuse, never panic or hang.
+        let handler = match kind {
+            ConnKind::Presence => None,
+            ConnKind::A2a => match &self.a2a_handler {
+                Some(h) => Some(h.clone()),
+                None => {
+                    tracing::warn!(
+                        target: "mesh",
+                        peer = %hex(&conn.peer_id()),
+                        "a2a connection without a configured handler; closing"
+                    );
+                    conn.close(CLOSE_PROTOCOL_ERROR, b"a2a-not-served");
+                    return;
+                }
+            },
+        };
         let peer = conn.peer_id();
         let id = self.next_conn_id;
         self.next_conn_id += 1;
@@ -677,6 +766,7 @@ impl SupervisorCore {
             id,
             conn: conn.clone(),
             direction,
+            kind,
             machine,
             last_rtt: None,
         });
@@ -689,17 +779,33 @@ impl SupervisorCore {
                 Direction::TheyDialed => "they_dialed",
             },
         });
-        self.emit_presence(peer, "connected");
-        self.tasks.spawn(keepalive::pinger(
-            conn.clone(),
-            key,
-            self.keepalive.interval,
-            self.tx.clone(),
-        ));
-        self.tasks
-            .spawn(keepalive::attendant(conn.clone(), key, self.tx.clone()));
-        self.tasks
-            .spawn(keepalive::watcher(conn, key, self.tx.clone()));
+        match kind {
+            ConnKind::Presence => {
+                self.emit_presence(peer, "connected");
+                self.tasks.spawn(keepalive::pinger(
+                    conn.clone(),
+                    key,
+                    self.keepalive.interval,
+                    self.tx.clone(),
+                ));
+                self.tasks
+                    .spawn(keepalive::attendant(conn.clone(), key, self.tx.clone()));
+                self.tasks
+                    .spawn(keepalive::watcher(conn, key, self.tx.clone()));
+            }
+            ConnKind::A2a => {
+                // The watcher (protocol-neutral: awaits closure, reports the
+                // cause) keeps registry cleanup uniform; the serving loop
+                // handles request streams until the connection dies.
+                self.tasks
+                    .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
+                self.tasks.spawn(a2a::serve_conn(
+                    conn,
+                    handler.expect("a2a kind implies a configured handler"),
+                    self.authorized.clone(),
+                ));
+            }
+        }
         // Insert-then-check: a peer revoked between admission and this insert
         // is torn down immediately, by the SAME path the sweep uses. The
         // every-tick sweep remains the load-bearing guarantee.
@@ -812,7 +918,102 @@ impl SupervisorCore {
                     ids: self.directory.keys().copied().collect(),
                 });
             }
+            Event::A2aCall {
+                peer_device_uuid,
+                grant_payload,
+                on_behalf_of,
+                request,
+                reply,
+            } => self.handle_a2a_call(
+                peer_device_uuid,
+                grant_payload,
+                on_behalf_of,
+                request,
+                reply,
+            ),
         }
+    }
+
+    /// The outbound a2a leg's loop half (byzantion/3.2): refuse without a
+    /// capability key (naming the keyfile — the phase-3 rider), resolve
+    /// issuer + audience against the CURRENT installed set (the caller names
+    /// a stable device UUID; the cert binds the endpoint to dial), mint the
+    /// envelope HERE (the key never leaves the loop), then spawn the
+    /// dial/round-trip leg so the loop never blocks on the network.
+    fn handle_a2a_call(
+        &mut self,
+        peer_device_uuid: String,
+        grant_payload: Vec<u8>,
+        on_behalf_of: String,
+        request: proxenos_proto::ipc::QueryAuditLogRequest,
+        reply: oneshot::Sender<Result<A2aQueryAuditResult, A2aCallError>>,
+    ) {
+        let Some(key) = &self.capability_key else {
+            let _ = reply.send(Err(A2aCallError::NoCapabilityKey {
+                path: self.capability_key_path.clone(),
+            }));
+            return;
+        };
+        let (audience_endpoint, issuer_device_uuid) = {
+            let set = self
+                .authorized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            let Some(audience_endpoint) = set.endpoint_of(&peer_device_uuid) else {
+                drop(set);
+                let _ = reply.send(Err(A2aCallError::UnknownPeer(peer_device_uuid)));
+                return;
+            };
+            let Some(issuer) = set.device_uuid_of(&self.local_id) else {
+                drop(set);
+                let _ = reply.send(Err(A2aCallError::SelfNotInSet));
+                return;
+            };
+            (audience_endpoint, issuer.to_string())
+        };
+        let now = now_unix();
+        let payload = CapabilityEnvelopePayload {
+            format_version: 0, // stamped by mint
+            grant_payload,
+            issuer_device_uuid,
+            audience_device_uuid: peer_device_uuid,
+            issued_at_unix: now,
+            expires_at_unix: now + ENVELOPE_DEFAULT_TTL_SECS,
+            on_behalf_of_session: on_behalf_of,
+        };
+        let envelope = match mint_envelope(key, payload) {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = reply.send(Err(A2aCallError::Mint(e.reason())));
+                return;
+            }
+        };
+        // Address resolution mirrors derived dialing: a static entry is the
+        // manual override (operator hints/relay), else the directory's
+        // advisory relay URL. No path is also fine — iroh discovery may
+        // still connect; failures surface as Unreachable.
+        let (relay_url, hints) = match self.static_peers.iter().find(|p| p.id == audience_endpoint)
+        {
+            Some(p) => (p.relay_url.clone(), p.hints.clone()),
+            None => (
+                self.directory
+                    .get(&audience_endpoint)
+                    .and_then(|(_, relay)| relay.clone()),
+                vec![],
+            ),
+        };
+        let frame = A2aRequest {
+            envelope: Some(envelope),
+            op: Some(a2a_request::Op::QueryAudit(request)),
+        };
+        self.tasks.spawn(a2a::call(
+            self.transport.clone(),
+            audience_endpoint,
+            relay_url,
+            hints,
+            frame,
+            reply,
+        ));
     }
 
     /// Daemon shutdown: every supervised connection is closed
@@ -939,11 +1140,20 @@ impl SupervisorCore {
 
     /// Recompute the peer's derived presence and log `presence_changed` if it
     /// moved. `reason` is the observation that triggered the recompute.
+    /// Presence derives from PRESENCE connections only (byzantion/3.2): a2a
+    /// connections are request-scoped transport, never a liveness signal.
     fn emit_presence(&mut self, peer: MeshId, reason: &str) {
         let now = self
             .registry
             .get(&peer)
-            .map(|conns| derive_peer(conns.iter().map(|c| c.machine.health())))
+            .map(|conns| {
+                derive_peer(
+                    conns
+                        .iter()
+                        .filter(|c| c.kind == ConnKind::Presence)
+                        .map(|c| c.machine.health()),
+                )
+            })
             .unwrap_or(PeerPresence::Gone);
         let before = self
             .last_presence
@@ -1034,8 +1244,6 @@ pub struct MeshSupervisor {
     /// This node's own home-relay URL (the first configured relay) — the
     /// `relay_url` it self-publishes in its NodeAddr directory entry.
     self_relay_url: Option<String>,
-    /// The seat's capability signing key, when provisioned (byzantion/3.1).
-    capability_key: Option<CapabilityKey>,
 }
 
 impl MeshSupervisor {
@@ -1085,10 +1293,16 @@ impl MeshSupervisor {
             );
         }
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        // Fail-closed a2a binding (byzantion/3.2): the ALPN is offered iff a
+        // handler is configured — no handler, no a2a surface at all.
+        let mut alpns = vec![PRESENCE_ALPN.to_vec()];
+        if cfg.a2a_handler.is_some() {
+            alpns.push(A2A_ALPN.to_vec());
+        }
         let transport = Arc::new(
             crate::endpoint::bind_endpoint(
                 &key,
-                vec![PRESENCE_ALPN.to_vec()],
+                alpns,
                 &cfg.relay_urls,
                 authorized.clone(),
                 cfg.loopback_only,
@@ -1108,6 +1322,9 @@ impl MeshSupervisor {
             directory: HashMap::new(),
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
             events: cfg.events,
+            a2a_handler: cfg.a2a_handler,
+            capability_key,
+            capability_key_path: cfg.capability_key_path,
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -1145,16 +1362,26 @@ impl MeshSupervisor {
             local_id: endpoint_id,
             coordinators: cfg.coordinators,
             self_relay_url: cfg.relay_urls.first().cloned(),
-            capability_key,
         })
     }
 
-    /// The seat's capability signing key, when provisioned — the
-    /// byzantion/3.2 daemon-internal envelope mint reads this; `None` is the
-    /// outbound-refusal posture (the phase-3 rider: the arm errors loudly
-    /// naming the keyfile).
+    /// The seat's capability signing key, when provisioned — held by the
+    /// supervisor core (the byzantion/3.2 outbound mint runs INSIDE the
+    /// loop; the key never leaves it); `None` is the outbound-refusal
+    /// posture (the phase-3 rider: the arm errors loudly naming the
+    /// keyfile).
     pub fn capability_key(&self) -> Option<&CapabilityKey> {
-        self.capability_key.as_ref()
+        self.core.capability_key.as_ref()
+    }
+
+    /// The outbound a2a handle (byzantion/3.2): a clonable sender into the
+    /// supervisor loop, obtained between [`start`](Self::start) and
+    /// [`run`](Self::run) — the daemon wires it into its dispatch seam.
+    /// Calls refuse cleanly once the loop stops.
+    pub fn a2a_client(&self) -> crate::a2a::A2aClient {
+        crate::a2a::A2aClient {
+            tx: self.core.tx.clone(),
+        }
     }
 
     /// This endpoint's mesh identity (the loggable half of the key).
@@ -1179,16 +1406,20 @@ impl MeshSupervisor {
             local_id,
             coordinators,
             self_relay_url,
-            // Unused by the 3.1 loop — byzantion/3.2's outbound a2a arm is
-            // its consumer (the mint's signing key).
-            capability_key: _capability_key,
         } = self;
 
         // One coordinator client per [[mesh.coordinators]] entry
         // (byzantion/2.1): dial-side only, feeding the ONE install gate via
         // Event::CoordinatorSnapshot; NOT supervised presence connections
         // (no keepalive/presence machine — coordinator liveness is fetch
-        // success, and the register() PRESENCE_ALPN tripwire stays intact).
+        // success, and register()'s ALPN routing never sees them).
+        // The self-published services: `presence` always; `a2a` iff the
+        // handler is configured (byzantion/3.2 — advisory reachability only,
+        // the standing directory invariant: never authorization).
+        let mut services = vec![crate::PRESENCE_SERVICE.to_string()];
+        if core.a2a_handler.is_some() {
+            services.push(crate::A2A_SERVICE.to_string());
+        }
         for target in coordinators {
             core.tasks.spawn(crate::coordinator::client(
                 core.transport.clone(),
@@ -1196,7 +1427,7 @@ impl MeshSupervisor {
                 core.root_pub.clone(),
                 crate::coord::NodeAddr {
                     endpoint_id: local_id.to_vec(),
-                    services: vec![crate::PRESENCE_SERVICE.to_string()],
+                    services: services.clone(),
                     relay_url: self_relay_url.clone(),
                     published_at_unix: 0, // stamped per publish
                 },
@@ -1430,6 +1661,7 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
+            a2a_handler: None,
         }
     }
 
@@ -1479,6 +1711,383 @@ mod tests {
                 .expect("an open capability keyfile must fail startup");
             assert!(matches!(err, MeshStartError::Keyfile(_)));
         }
+    }
+
+    /// A recording stub handler: refuses everything with a fixed reason and
+    /// captures (peer, set epoch, envelope-present) per request.
+    struct StubHandler {
+        seen: std::sync::Mutex<Vec<(MeshId, u64, bool)>>,
+    }
+
+    impl StubHandler {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                seen: std::sync::Mutex::new(vec![]),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl crate::a2a::A2aHandler for StubHandler {
+        async fn handle(
+            &self,
+            peer: MeshId,
+            set: AuthorizedSet,
+            request: crate::a2a::A2aRequest,
+        ) -> crate::a2a::A2aResponse {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((peer, set.epoch(), request.envelope.is_some()));
+            crate::a2a::A2aResponse {
+                body: Some(crate::a2a::a2a_response::Body::Refused(
+                    crate::a2a::A2aRefused {
+                        reason: "stub".into(),
+                    },
+                )),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a2a_alpn_bound_iff_handler_configured_and_presence_unaffected() {
+        // Fail-closed binding (byzantion/3.2): no handler => the ALPN is not
+        // offered and an a2a dial cannot connect; with a handler, a member
+        // peer round-trips a request stream — and the a2a connection never
+        // moves presence (it is transport, not liveness).
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_p = random_secret();
+        let id_p = *sk_p.public().as_bytes();
+        let root = MeshRoot::generate();
+        let snap1 = snapshot_bytes(&root, 1, &[(id_s, "dev-s"), (id_p, "dev-p")], &[]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let peer_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
+        let p = Arc::new(
+            IrohTransport::bind_local(
+                sk_p,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(peer_set.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+
+        // Without a handler: the dial must fail (ALPN not offered).
+        let (mut tap, sup) = start_tapped(config(&paths, inert_keepalive(), vec![])).await;
+        let s_hints = sup.bound_sockets();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        let refused = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, A2A_ALPN)).await;
+        assert!(
+            matches!(refused, Ok(Err(_))),
+            "a2a dial without a configured handler must be refused"
+        );
+        token.cancel();
+        run.await.unwrap();
+
+        // With a handler: the round trip works, the handler sees the
+        // TLS-verified peer + the CURRENT set + the envelope, and no
+        // presence event fires for the a2a-only peer.
+        let handler = StubHandler::new();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.transport_key_path = dir.path().join("mesh2/transport.key");
+        cfg.a2a_handler = Some(handler.clone());
+        let (mut tap2, sup) = start_tapped(cfg).await;
+        let id_s2 = sup.local_id();
+        // dev-s2's cert: re-sign the world at epoch 2 including it (fresh
+        // supervisor, fresh key — the snapshot must admit the dialer too),
+        // and update P's admission set symmetrically (P's dial-side hook
+        // must admit id_s2).
+        let snap = snapshot_bytes(&root, 2, &[(id_s2, "dev-s2"), (id_p, "dev-p")], &[]);
+        std::fs::write(&paths.snapshot, &snap).unwrap();
+        *peer_set.write().unwrap() = set_from(&snap, &root.root_public_sec1());
+        let s_hints = sup.bound_sockets();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        // Wait out the poll that installs epoch 2 (admits dev-p), then dial.
+        await_tap(&mut tap2, "epoch-2 install", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
+        })
+        .await;
+        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s2, &s_hints, A2A_ALPN))
+            .await
+            .expect("a2a dial timed out")
+            .expect("a2a dial with a configured handler must be admitted");
+        let mut stream = conn.open_stream().await.unwrap();
+        let request = crate::a2a::A2aRequest {
+            envelope: Some(proxenos_mesh_cert::CapabilityEnvelope {
+                payload: vec![1],
+                sig: vec![2],
+            }),
+            op: Some(a2a_request::Op::QueryAudit(
+                proxenos_proto::ipc::QueryAuditLogRequest::default(),
+            )),
+        };
+        crate::coord::write_frame(&mut stream, &request)
+            .await
+            .unwrap();
+        let response: crate::a2a::A2aResponse =
+            tokio::time::timeout(PATIENCE, crate::coord::read_frame(&mut stream))
+                .await
+                .expect("a2a response timed out")
+                .unwrap();
+        match response.body {
+            Some(crate::a2a::a2a_response::Body::Refused(r)) => assert_eq!(r.reason, "stub"),
+            other => panic!("expected the stub refusal, got {other:?}"),
+        }
+        let seen = handler.seen.lock().unwrap().clone();
+        assert_eq!(seen, vec![(id_p, 2, true)]);
+
+        // The a2a connection registered (sweep coverage) but never fed
+        // presence: drain the tap and assert no presence event for dev-p.
+        drop(conn);
+        token.cancel();
+        run.await.unwrap();
+        let mut saw_registered = false;
+        while let Ok(ev) = tap2.try_recv() {
+            match ev {
+                TapEvent::Registered { peer, .. } if peer == id_p => saw_registered = true,
+                TapEvent::Presence { peer, .. } => {
+                    assert_ne!(peer, id_p, "an a2a connection must never move presence");
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            saw_registered,
+            "the a2a connection must register (sweep coverage)"
+        );
+        let _ = tap.try_recv();
+    }
+
+    #[tokio::test]
+    async fn sweep_kills_inflight_a2a_conn_on_epoch_advance() {
+        // The epoch sweep covers a2a connections like any other: a revoked
+        // peer's held-open a2a connection dies on the next poll tick with
+        // the revoked close code.
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_p = random_secret();
+        let id_p = *sk_p.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [(id_s, "dev-s"), (id_p, "dev-p")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let snap2 = snapshot_bytes(&root, 2, &members, &["dev-p"]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+        let peer_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
+        let p = Arc::new(
+            IrohTransport::bind_local(
+                sk_p,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(peer_set),
+            )
+            .await
+            .unwrap(),
+        );
+
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.a2a_handler = Some(StubHandler::new());
+        let (mut tap, sup) = start_tapped(cfg).await;
+        let s_hints = sup.bound_sockets();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, A2A_ALPN))
+            .await
+            .expect("a2a dial timed out")
+            .expect("member a2a dial must be admitted");
+        await_tap(
+            &mut tap,
+            "a2a registered",
+            |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_p),
+        )
+        .await;
+
+        // Revoke dev-p; the 50 ms poll installs + sweeps.
+        std::fs::write(&paths.snapshot, &snap2).unwrap();
+        let cause = tokio::time::timeout(PATIENCE, conn.closed())
+            .await
+            .expect("the sweep must close the in-flight a2a connection");
+        match cause {
+            CloseCause::Peer { code, .. } => assert_eq!(code, u64::from(crate::CLOSE_REVOKED)),
+            other => panic!("expected the revoked close, got {other:?}"),
+        }
+        token.cancel();
+        run.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn outbound_a2a_call_refuses_keyless_then_round_trips() {
+        // The outbound arm's postures, end to end at the mesh layer:
+        // keyless => NoCapabilityKey naming the keyfile (the phase-3 rider);
+        // self-not-in-set => SelfNotInSet; unknown peer => UnknownPeer;
+        // provisioned + both members => mint (issuer/audience/on_behalf_of
+        // verified by the serving side's decode) and the origin-tagged
+        // result comes back.
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_p = random_secret();
+        let id_p = *sk_p.public().as_bytes();
+        let root = MeshRoot::generate();
+        // Epoch 1 contains ONLY dev-p: the issuer resolves the audience but
+        // not itself (the SelfNotInSet posture); epoch 2 adds dev-s.
+        let snap1 = snapshot_bytes(&root, 1, &[(id_p, "dev-p")], &[]);
+        let snap2 = snapshot_bytes(&root, 2, &[(id_s, "dev-s"), (id_p, "dev-p")], &[]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+
+        // The raw seam peer serves a canned a2a result and reports what the
+        // request frame carried.
+        let full_set = Arc::new(RwLock::new(set_from(&snap2, &root.root_public_sec1())));
+        let p = Arc::new(
+            IrohTransport::bind_local(
+                sk_p,
+                vec![PRESENCE_ALPN.to_vec(), A2A_ALPN.to_vec()],
+                AdmissionHook::new(full_set),
+            )
+            .await
+            .unwrap(),
+        );
+        let (seen_tx, mut seen_rx) = mpsc::unbounded_channel();
+        {
+            let p = p.clone();
+            tokio::spawn(async move {
+                let mut held = vec![];
+                while let Ok(conn) = p.accept().await {
+                    if conn.alpn() != A2A_ALPN {
+                        held.push(conn); // hold presence redials open, inert
+                        continue;
+                    }
+                    let mut stream = conn.accept_stream().await.unwrap();
+                    let req: crate::a2a::A2aRequest =
+                        crate::coord::read_frame(&mut stream).await.unwrap();
+                    let payload = proxenos_mesh_cert::CapabilityEnvelopePayload::decode(
+                        req.envelope.as_ref().unwrap().payload.as_slice(),
+                    )
+                    .unwrap();
+                    let _ = seen_tx.send(payload);
+                    let resp = crate::a2a::A2aResponse {
+                        body: Some(crate::a2a::a2a_response::Body::QueryAudit(
+                            crate::a2a::A2aQueryAuditResult {
+                                origin_device_uuid: "dev-p".into(),
+                                response: Some(
+                                    proxenos_proto::ipc::QueryAuditLogResponse::default(),
+                                ),
+                            },
+                        )),
+                    };
+                    crate::coord::write_frame(&mut stream, &resp).await.unwrap();
+                    held.push(conn);
+                }
+            });
+        }
+
+        // Keyless supervisor: the refusal names the keyfile.
+        let static_p = vec![StaticPeer {
+            id: id_p,
+            relay_url: None,
+            hints: p.bound_sockets(),
+        }];
+        let cap_path = paths.key.with_file_name("capability.key");
+        let cfg = config(&paths, inert_keepalive(), static_p.clone());
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        let client = sup.a2a_client();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        let err = client
+            .query_peer_audit(
+                "dev-p".into(),
+                b"grant".to_vec(),
+                "session-1".into(),
+                proxenos_proto::ipc::QueryAuditLogRequest::default(),
+            )
+            .await
+            .unwrap_err();
+        match err {
+            crate::a2a::A2aCallError::NoCapabilityKey { path } => assert_eq!(path, cap_path),
+            other => panic!("expected NoCapabilityKey, got {other:?}"),
+        }
+        token.cancel();
+        run.await.unwrap();
+
+        // Provision the key; epoch 1 (audience-only) => SelfNotInSet.
+        let seed = [7u8; 32];
+        std::fs::write(&cap_path, hex(&seed)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let (mut tap, sup) = start_tapped(config(&paths, inert_keepalive(), static_p)).await;
+        let client = sup.a2a_client();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+        let err = client
+            .query_peer_audit(
+                "dev-p".into(),
+                b"grant".to_vec(),
+                "session-1".into(),
+                proxenos_proto::ipc::QueryAuditLogRequest::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::a2a::A2aCallError::SelfNotInSet),
+            "issuer outside its own set must refuse: {err:?}"
+        );
+
+        // Epoch 2 (both members): unknown peers refuse; dev-p round-trips.
+        std::fs::write(&paths.snapshot, &snap2).unwrap();
+        await_tap(&mut tap, "epoch-2 install", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
+        })
+        .await;
+        let err = client
+            .query_peer_audit(
+                "dev-nobody".into(),
+                b"grant".to_vec(),
+                "session-1".into(),
+                proxenos_proto::ipc::QueryAuditLogRequest::default(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, crate::a2a::A2aCallError::UnknownPeer(_)));
+
+        let result = tokio::time::timeout(
+            PATIENCE,
+            client.query_peer_audit(
+                "dev-p".into(),
+                b"grant".to_vec(),
+                "session-1".into(),
+                proxenos_proto::ipc::QueryAuditLogRequest::default(),
+            ),
+        )
+        .await
+        .expect("outbound a2a call timed out")
+        .expect("the provisioned two-member call must succeed");
+        assert_eq!(result.origin_device_uuid, "dev-p");
+        assert!(result.response.is_some());
+
+        // The serving side saw the minted envelope's attribution payload.
+        let payload = seen_rx.recv().await.expect("the peer saw the request");
+        assert_eq!(payload.issuer_device_uuid, "dev-s");
+        assert_eq!(payload.audience_device_uuid, "dev-p");
+        assert_eq!(payload.on_behalf_of_session, "session-1");
+        assert_eq!(payload.grant_payload, b"grant");
+        assert_eq!(
+            payload.expires_at_unix - payload.issued_at_unix,
+            proxenos_mesh_cert::ENVELOPE_DEFAULT_TTL_SECS
+        );
+
+        token.cancel();
+        run.await.unwrap();
     }
 
     #[tokio::test]
@@ -2041,6 +2650,9 @@ mod tests {
             directory: HashMap::new(),
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
             events: None,
+            a2a_handler: None,
+            capability_key: None,
+            capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -2072,6 +2684,7 @@ mod tests {
             id: 999,
             conn: Arc::new(raced.clone()),
             direction: Direction::TheyDialed,
+            kind: ConnKind::Presence,
             machine,
             last_rtt: None,
         });
@@ -2215,6 +2828,9 @@ mod tests {
             directory: HashMap::new(),
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
             events: None,
+            a2a_handler: None,
+            capability_key: None,
+            capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
@@ -2895,6 +3511,9 @@ mod tests {
                 last_presence: HashMap::new(),
                 redial: HashMap::new(),
                 events: None,
+                a2a_handler: None,
+                capability_key: None,
+                capability_key_path: PathBuf::new(),
                 last_snapshot_bytes: None,
                 next_conn_id: 1,
                 tx,

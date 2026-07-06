@@ -18,10 +18,19 @@ path = "src/main.rs"
 # config.toml with a `[mesh]` table (loudly, at startup) rather than silently
 # ignoring operator intent.
 [features]
-mesh = ["dep:proxenos-mesh", "proxenos-mesh/mesh"]
+mesh = [
+    "dep:proxenos-mesh",
+    "proxenos-mesh/mesh",
+    "dep:async-trait",
+    "dep:prost",
+]
 
 [dependencies]
 proxenos-mesh = { workspace = true, optional = true }
+# byzantion/3.2: the daemon's A2aHandler impl (async trait) + the unverified
+# issuer-claim decode on the denial path (prost::Message). Mesh-only.
+async-trait = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
 anyhow.workspace = true
 clap.workspace = true
 # v1.0/8.6: the launch-defaults config file (`<state_dir>/config.toml`)
@@ -88,6 +97,12 @@ gethostname.workspace = true
 proxenos-hcs-helper.workspace = true
 
 [dev-dependencies]
+# byzantion/3.2: the in-process two-seat a2a e2e (src/a2a.rs unit tests,
+# mesh feature) — cert/snapshot/capability-key fixtures (proxenos-mesh-cert
+# is always-built and iroh-free, so the default gate stays clean) + the
+# memory credential backend for the in-process kernels.
+proxenos-mesh-cert.workspace = true
+proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 # v1.0/8.2 jobs_e2e: a wiremock oMLX bench surface drives a REAL async
 # calibrate job end-to-end through the daemon socket.
 wiremock = { workspace = true }

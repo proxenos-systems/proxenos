@@ -111,6 +111,36 @@ pub enum Command {
     /// named-target table; `PoolManage`-gated (writes audited).
     #[command(subcommand)]
     RouteAlias(RouteAliasCommand),
+    /// Cross-node a2a operations over the mesh (byzantion/3.2).
+    #[command(subcommand)]
+    Peer(PeerCommand),
+}
+
+/// Cross-node a2a operations (byzantion/3.2 — the mesh ingress). Gated like
+/// their local twins: `peer audit` requires HOLDING `SystemMetadata` (the
+/// grant the envelope wraps — you cannot delegate what you do not hold) and
+/// a provisioned seat capability key; the daemon refuses loudly otherwise.
+#[derive(Debug, Subcommand)]
+pub enum PeerCommand {
+    /// Query a fleet peer's audit log over `proxenos/a2a/1` (tag 96). The
+    /// response is origin-tagged with the serving seat's device UUID;
+    /// fetched entries are never persisted locally.
+    Audit {
+        /// The serving seat's device UUID (resolved against THIS seat's
+        /// installed authorized set — never an address).
+        #[arg(long)]
+        device: String,
+        /// Return entries with `sequence > since`.
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+        /// Cap the number of entries returned (the serving seat also caps
+        /// at 10_000).
+        #[arg(long, default_value_t = 100)]
+        limit: u32,
+        /// Filter by `event_kind`. Empty string means no filter.
+        #[arg(long, default_value = "")]
+        kind: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -788,6 +818,36 @@ mod tests {
             }
             other => panic!("expected QueryAudit, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_peer_audit_with_filters_and_defaults() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "peer",
+            "audit",
+            "--device",
+            "dev-odin",
+            "--kind",
+            "mesh.a2a_served",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Peer(PeerCommand::Audit {
+                device,
+                since,
+                limit,
+                kind,
+            }) => {
+                assert_eq!(device, "dev-odin");
+                assert_eq!(since, 0);
+                assert_eq!(limit, 100);
+                assert_eq!(kind, "mesh.a2a_served");
+            }
+            other => panic!("expected Peer Audit, got {other:?}"),
+        }
+        // --device is required: naming the serving seat is not optional.
+        assert!(Args::try_parse_from(["proxenos-test-client", "peer", "audit"]).is_err());
     }
 
     #[test]

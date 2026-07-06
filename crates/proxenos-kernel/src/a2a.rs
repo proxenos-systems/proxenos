@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The kernel's a2a seams (byzantion/3.2 — the mesh ingress): the outbound
+//! [`PeerAuditDialer`] trait the daemon implements over its mesh supervisor,
+//! and the grant-side halves of the envelope contract that the mesh layers
+//! deliberately cannot perform (they never decode grants):
+//!
+//! - [`encode_delegated_grant`] — the MINT-side half of the double refusal:
+//!   envelopes never wrap `CapabilityIssue` (a remote peer cannot mint,
+//!   issue, or delegate onward; `future/0006` is the recorded trigger for
+//!   any remote-issuance design).
+//! - [`enforce_envelope_grant`] — clause 5 of the five-clause contract, run
+//!   by the serving handler on [`VerifiedEnvelope::grant_payload`] bytes
+//!   after mesh-cert verified clauses 1–4: the wrapped grant decodes, is not
+//!   `CapabilityIssue`, and dominates the operation's required grant under
+//!   the canonical [`Attenuable`] order — the SAME order the local session
+//!   gate uses, so the mesh ingress differs from the local path only in how
+//!   the grant arrives and how the requestor is attributed.
+//!
+//! The clause-5 reason strings (`refused_grant_kind`, `insufficient_grant`,
+//! and `malformed` for undecodable grant bytes — reusing the envelope
+//! vocabulary's string) are APPEND-ONLY from birth: they are
+//! `mesh.envelope_denied` payload vocabulary.
+//!
+//! [`VerifiedEnvelope::grant_payload`]: https://docs.rs/proxenos-mesh-cert
+
+use async_trait::async_trait;
+use proxenos_capabilities::{Attenuable, CapabilityGrant, codec};
+
+/// The origin-tagged result of a cross-node audit read: the serving seat's
+/// entries verbatim plus its device UUID — origin identity is added at
+/// AGGREGATION time, never stamped into any entry hash (Amendment 03), and
+/// the entries are NEVER persisted locally.
+pub struct PeerAuditReply {
+    /// The serving seat's device UUID.
+    pub origin_device_uuid: String,
+    /// The serving seat's entries, verbatim.
+    pub entries: Vec<proxenos_proto::ipc::AuditEntry>,
+}
+
+/// Why an outbound peer-audit call failed — the dispatch arm maps these onto
+/// the eight wire error codes (no new codes, the standing rule):
+/// `NoCapabilityKey`/`Unavailable` → `unavailable`, `UnknownPeer` →
+/// `not_found`, `Refused` → `permission_denied`, `Internal` → `internal`.
+#[derive(Debug)]
+pub enum PeerAuditError {
+    /// This seat has no capability signing key (the phase-3 rider's
+    /// outbound-refusal posture); `path` names the keyfile to provision.
+    NoCapabilityKey {
+        /// The configured keyfile path, for the operator-facing message.
+        path: String,
+    },
+    /// The named peer device is not in this seat's installed authorized set.
+    UnknownPeer(String),
+    /// The mesh/peer is unreachable (dial failure, timeout, supervisor
+    /// stopped, or this seat has no cert in its own installed set).
+    Unavailable(String),
+    /// The serving seat refused (envelope denial or insufficient grant);
+    /// carries the append-only denial reason.
+    Refused(String),
+    /// A structural fault (mint refusal, protocol violation).
+    Internal(String),
+}
+
+/// The outbound a2a seam: implemented by the daemon over its mesh
+/// supervisor's `A2aClient` and installed into [`crate::Kernel::peer_audit`]
+/// after mesh startup. The kernel side stays mesh-free: no iroh, no
+/// capability key — minting happens inside the mesh supervisor loop.
+#[async_trait]
+pub trait PeerAuditDialer: Send + Sync {
+    /// The fast, static outbound-readiness check (capability-key presence is
+    /// fixed per daemon run): lets the dispatch arm refuse loudly BEFORE
+    /// auditing `mesh.a2a_requested`, so a keyless seat produces no phantom
+    /// "delegation requested" record.
+    fn outbound_ready(&self) -> Result<(), PeerAuditError>;
+
+    /// The cross-node audit read: mint an envelope wrapping `grant_payload`
+    /// (already pre-checked by [`encode_delegated_grant`]) on behalf of
+    /// `on_behalf_of`, dial `peer_device_uuid` on `proxenos/a2a/1`, and
+    /// return the origin-tagged result.
+    async fn query_peer_audit(
+        &self,
+        peer_device_uuid: String,
+        grant_payload: Vec<u8>,
+        on_behalf_of: String,
+        since_sequence: u64,
+        limit: u32,
+        event_kind_filter: String,
+    ) -> Result<PeerAuditReply, PeerAuditError>;
+}
+
+/// Encode a grant for envelope delegation — the MINT-side half of the double
+/// refusal: `CapabilityIssue` never crosses a node boundary. Every outbound
+/// arm routes its grant through here (the pre-check the mesh-cert rustdoc
+/// assigns to the daemon-side caller).
+pub fn encode_delegated_grant(grant: &CapabilityGrant) -> Result<Vec<u8>, &'static str> {
+    if matches!(grant, CapabilityGrant::CapabilityIssue) {
+        return Err("refused_grant_kind");
+    }
+    Ok(codec::encode_grant(grant))
+}
+
+/// Clause 5 of the envelope contract (the serving side, after mesh-cert's
+/// clauses 1–4): decode the wrapped grant (`malformed` on undecodable
+/// bytes — the envelope vocabulary's string, reused), refuse
+/// `CapabilityIssue` (`refused_grant_kind` — the VERIFY-side half of the
+/// double refusal), and require `required ≤ wrapped` under the canonical
+/// [`Attenuable`] order (`insufficient_grant`). The returned strings are
+/// the append-only `mesh.envelope_denied` vocabulary.
+pub fn enforce_envelope_grant(
+    grant_payload: &[u8],
+    required: &CapabilityGrant,
+) -> Result<(), &'static str> {
+    let wrapped = codec::decode_grant(grant_payload).map_err(|_| "malformed")?;
+    if matches!(wrapped, CapabilityGrant::CapabilityIssue) {
+        return Err("refused_grant_kind");
+    }
+    if !required.is_at_most_as_permissive_as(&wrapped) {
+        return Err("insufficient_grant");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clause-5 table (the PRD 3.2 test matrix): CapabilityIssue refused
+    /// on BOTH sides, insufficiency refused (cross-variant grants are never
+    /// comparable), sufficiency passes (reflexivity), undecodable bytes are
+    /// malformed.
+    #[test]
+    fn clause_5_table() {
+        let required = CapabilityGrant::SystemMetadata;
+
+        // Sufficient: the envelope wraps the SAME grant the local gate
+        // demands (reflexivity under the canonical order).
+        let ok = encode_delegated_grant(&CapabilityGrant::SystemMetadata).unwrap();
+        assert!(enforce_envelope_grant(&ok, &required).is_ok());
+
+        // CapabilityIssue: refused at ENCODE (the mint-side half) …
+        assert_eq!(
+            encode_delegated_grant(&CapabilityGrant::CapabilityIssue).unwrap_err(),
+            "refused_grant_kind"
+        );
+        // … AND at VERIFY (the serving-side half), even when the bytes
+        // arrive from a mint that skipped the pre-check.
+        let smuggled = codec::encode_grant(&CapabilityGrant::CapabilityIssue);
+        assert_eq!(
+            enforce_envelope_grant(&smuggled, &required).unwrap_err(),
+            "refused_grant_kind"
+        );
+
+        // Insufficient: a cross-variant grant is never comparable, so it
+        // never dominates the required one.
+        let other = encode_delegated_grant(&CapabilityGrant::TaskManage).unwrap();
+        assert_eq!(
+            enforce_envelope_grant(&other, &required).unwrap_err(),
+            "insufficient_grant"
+        );
+
+        // Undecodable grant bytes: malformed (the reused envelope string).
+        assert_eq!(
+            enforce_envelope_grant(&[0xff, 0xff, 0xff], &required).unwrap_err(),
+            "malformed"
+        );
+        assert_eq!(
+            enforce_envelope_grant(&[], &required).unwrap_err(),
+            "malformed"
+        );
+    }
+}

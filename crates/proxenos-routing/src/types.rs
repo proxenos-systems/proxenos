@@ -12,7 +12,7 @@
 use proxenos_pools::Modality;
 use proxenos_pools::types::{capability_class_from_str, capability_class_str};
 use proxenos_pools::{BackendKind, CapabilityClass};
-use proxenos_types::{PoolId, SessionId};
+use proxenos_types::{PoolId, Requestor};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::RoutingError;
@@ -271,8 +271,9 @@ pub struct RouteRequest {
     /// Override the daemon/alias default preset for this request (the
     /// operator's what-if knob over `route_dry_run`).
     pub policy_override: Option<PolicyPreset>,
-    /// The session this request is attributed to (Principle 14).
-    pub requestor: SessionId,
+    /// The requestor this request is attributed to (Principle 14; the typed
+    /// enum as of byzantion/3.2 — local paths wrap `Requestor::Session`).
+    pub requestor: Requestor,
     /// **Reserved, unscored in v1.** Amendment 01's prefill/decode ratio.
     /// Defined now so phase-7 can score it without a type change; the engine
     /// ignores it in v1 (phase-7 cannot infer it reliably yet).

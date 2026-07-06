@@ -349,3 +349,244 @@ async fn missing_body_is_bad_request() {
     drop(conn);
     h.shutdown().await;
 }
+
+// =============================================================================
+// byzantion/3.2: the tag-96 outbound arm (query_peer_audit) — gate refusals,
+// error mapping, and the mesh.a2a_requested attribution, hermetic + iroh-free
+// (the mesh side is a stub PeerAuditDialer behind the kernel seam).
+// =============================================================================
+
+fn query_peer_audit_frame(req_id: u64, device: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::QueryPeerAudit(
+            proto::QueryPeerAuditLogRequest {
+                peer_device_uuid: device.to_string(),
+                since_sequence: 0,
+                limit: 0,
+                event_kind_filter: String::new(),
+            },
+        )),
+    }
+}
+
+/// A stub dialer: per-device outcomes, recorded calls (assertions run in the
+/// test body — a panic inside the spawned handler task would just kill the
+/// connection).
+struct StubDialer {
+    /// `Err(path)` = the keyless posture.
+    ready: Result<(), String>,
+    calls: std::sync::Mutex<Vec<(String, Vec<u8>, String)>>,
+}
+
+#[async_trait::async_trait]
+impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
+    fn outbound_ready(&self) -> Result<(), proxenos_kernel::a2a::PeerAuditError> {
+        match &self.ready {
+            Ok(()) => Ok(()),
+            Err(path) => {
+                Err(proxenos_kernel::a2a::PeerAuditError::NoCapabilityKey { path: path.clone() })
+            }
+        }
+    }
+
+    async fn query_peer_audit(
+        &self,
+        peer_device_uuid: String,
+        grant_payload: Vec<u8>,
+        on_behalf_of: String,
+        _since_sequence: u64,
+        _limit: u32,
+        _event_kind_filter: String,
+    ) -> Result<proxenos_kernel::a2a::PeerAuditReply, proxenos_kernel::a2a::PeerAuditError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((peer_device_uuid.clone(), grant_payload, on_behalf_of));
+        match peer_device_uuid.as_str() {
+            "dev-refuses" => Err(proxenos_kernel::a2a::PeerAuditError::Refused(
+                "insufficient_grant".to_string(),
+            )),
+            "dev-unknown" => Err(proxenos_kernel::a2a::PeerAuditError::UnknownPeer(
+                peer_device_uuid,
+            )),
+            _ => Ok(proxenos_kernel::a2a::PeerAuditReply {
+                origin_device_uuid: peer_device_uuid,
+                entries: vec![proto::AuditEntry {
+                    id: "remote-1".to_string(),
+                    sequence: 1,
+                    ..Default::default()
+                }],
+            }),
+        }
+    }
+}
+
+async fn expect_error(conn: &mut Connection, req_id: u64, code: &str) -> String {
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(frame.request_id, req_id);
+    match frame.body {
+        Some(proto::server_frame::Body::Error(e)) => {
+            assert_eq!(e.code, code, "message: {}", e.message);
+            e.message
+        }
+        other => panic!("expected Error({code}), got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn query_peer_audit_unavailable_without_mesh() {
+    // No dialer installed (a mesh-less seat): the arm answers unavailable —
+    // AFTER the session gate, so the wire surface is stable regardless of
+    // build features.
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    conn.send(&query_peer_audit_frame(2, "dev-anywhere"))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 2, error_codes::UNAVAILABLE).await;
+    assert!(
+        msg.contains("not configured"),
+        "the refusal names the posture: {msg}"
+    );
+    drop(conn);
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
+    // The phase-3 rider: a keyless seat refuses loudly NAMING the keyfile,
+    // BEFORE mesh.a2a_requested — no phantom delegation record.
+    let h = Harness::start().await;
+    let stub = Arc::new(StubDialer {
+        ready: Err("/state/mesh/capability.key".to_string()),
+        calls: std::sync::Mutex::new(vec![]),
+    });
+    h.kernel.peer_audit.set(stub.clone()).ok().unwrap();
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    conn.send(&query_peer_audit_frame(2, "dev-b"))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 2, error_codes::UNAVAILABLE).await;
+    assert!(
+        msg.contains("/state/mesh/capability.key"),
+        "the refusal names the keyfile: {msg}"
+    );
+    assert!(stub.calls.lock().unwrap().is_empty(), "no dial happened");
+
+    // No phantom mesh.a2a_requested on the chain.
+    conn.send(&query_audit_frame(3)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::QueryAudit(q)) => {
+            assert!(
+                q.entries
+                    .iter()
+                    .all(|e| e.event_kind != "mesh.a2a_requested"),
+                "a keyless refusal must not record a delegation"
+            );
+        }
+        other => panic!("expected QueryAudit, got {other:?}"),
+    }
+    drop(conn);
+    h.shutdown().await;
+}
+
+#[tokio::test]
+async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
+    use prost::Message as _;
+
+    let h = Harness::start().await;
+    let stub = Arc::new(StubDialer {
+        ready: Ok(()),
+        calls: std::sync::Mutex::new(vec![]),
+    });
+    h.kernel.peer_audit.set(stub.clone()).ok().unwrap();
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let session_id = match open.body {
+        Some(proto::server_frame::Body::OpenSession(r)) => r.session_id,
+        other => panic!("expected OpenSession, got {other:?}"),
+    };
+
+    // Empty device: bad_request, before any audit or dial.
+    conn.send(&query_peer_audit_frame(2, "")).await.unwrap();
+    expect_error(&mut conn, 2, error_codes::BAD_REQUEST).await;
+
+    // The happy path: origin-tagged entries straight through.
+    conn.send(&query_peer_audit_frame(3, "dev-remote"))
+        .await
+        .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(frame.request_id, 3);
+    match frame.body {
+        Some(proto::server_frame::Body::QueryPeerAudit(r)) => {
+            assert_eq!(r.origin_device_uuid, "dev-remote");
+            assert_eq!(r.entries.len(), 1);
+            assert_eq!(r.entries[0].id, "remote-1");
+        }
+        other => panic!("expected QueryPeerAudit, got {other:?}"),
+    }
+
+    // The serving seat's refusal maps to permission_denied with the
+    // append-only reason in the message; an unknown peer maps to not_found.
+    conn.send(&query_peer_audit_frame(4, "dev-refuses"))
+        .await
+        .unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::PERMISSION_DENIED).await;
+    assert!(msg.contains("insufficient_grant"), "reason surfaced: {msg}");
+    conn.send(&query_peer_audit_frame(5, "dev-unknown"))
+        .await
+        .unwrap();
+    expect_error(&mut conn, 5, error_codes::NOT_FOUND).await;
+
+    // Every dial carried the pre-encoded SystemMetadata grant (the
+    // mint-side half of the double refusal ran) + the calling session.
+    {
+        let calls = stub.calls.lock().unwrap();
+        assert_eq!(calls.len(), 3);
+        for (_, grant, on_behalf_of) in calls.iter() {
+            let decoded = proxenos_capabilities::decode_grant(grant).unwrap();
+            assert_eq!(
+                decoded,
+                proxenos_capabilities::CapabilityGrant::SystemMetadata
+            );
+            assert_eq!(on_behalf_of, &session_id);
+        }
+    }
+
+    // mesh.a2a_requested rides REAL local actors — one per attempted
+    // delegation (the empty-device bad_request produced none; the refused
+    // and unknown dials still recorded the authorized intent).
+    conn.send(&query_audit_frame(6)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    match frame.body {
+        Some(proto::server_frame::Body::QueryAudit(q)) => {
+            let requested: Vec<_> = q
+                .entries
+                .iter()
+                .filter(|e| e.event_kind == "mesh.a2a_requested")
+                .collect();
+            assert_eq!(requested.len(), 3);
+            for e in &requested {
+                assert_eq!(e.actor_session, session_id, "real local actors");
+                assert!(!e.actor_user.is_empty(), "real local actors");
+                let payload =
+                    proxenos_proto::audit::MeshA2aRequestedPayload::decode(e.payload.as_slice())
+                        .unwrap();
+                assert_eq!(payload.op, "query_audit");
+                assert!(!payload.audience_device_uuid.is_empty());
+            }
+        }
+        other => panic!("expected QueryAudit, got {other:?}"),
+    }
+    drop(conn);
+    h.shutdown().await;
+}

@@ -196,9 +196,10 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **46**; workspace version **0.14.0** (the
-byzantion/phase-2 close; the count moved 43→46 with byzantion/2.1's three
-`mesh.*` kinds). The full version history — every phase
+Registered audit kinds total **49**; workspace version **0.14.0** (the
+byzantion/phase-2 close — no bump until the byzantion/phase-3 close; the
+count moved 46→49 with byzantion/3.2's three a2a/envelope kinds). The full
+version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
@@ -356,20 +357,21 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `GENESIS_HASH` ↔ migration-0002 hex literal stay in lockstep
   (`genesis_hash_matches_computation` + `SqliteAuditLog::open` startup panic).
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds total
-  **46** (test `proto_audited_markers_match_registered_kinds`).
+  **49** (test `proto_audited_markers_match_registered_kinds`).
 - IPC error codes are append-only — exactly the **8** strings (`unauthenticated`,
   `bad_request`, `session_expired`, `not_found`, `unavailable`, `internal`,
   `permission_denied`, `revoked`); every `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`; don't
   change the producer.
 - Every consequential audit event carries a requestor (as built: the threaded
-  `(actor_user, …)` tuple + a requestor param, today a plain `SessionId`; the
-  `Requestor` enum is Amendment 03's design for the v2 mesh ingress, NOT yet a code
-  type — the invariant is the threading path). The inference/endpoint path is
-  attribution-bearing (v1.0/8r): the session-less `SessionId(Uuid::nil())` is a
-  single-user convenience, not licence to attribute without a principal — any
-  refactor keeps a threading path for a real principal (→ the v2
-  `Requestor::FleetPeer` envelope) to the routing decision + audit envelope.
+  `(actor_user, …)` tuple + the typed `Requestor` enum, a code type as of
+  byzantion/3.2 — `Session`/`Kernel`/`FleetPeer`, `#[non_exhaustive]`; the actor
+  tuple stays first-class, FleetPeer enrichment is append-only payload fields).
+  The inference/endpoint path is attribution-bearing (v1.0/8r): the session-less
+  `Requestor::Session(SessionId(Uuid::nil()))` is a single-user convenience, not
+  licence to attribute without a principal — any refactor keeps a threading path
+  for a real principal (the `Requestor::FleetPeer` envelope, live at the mesh
+  ingress) to the routing decision + audit envelope.
 - The `(actor_user, …)` identity tuple is first-class + threaded on every consequential
   record; no path collapses it to "the local operator" or assumes one user (Principle 1,
   v1.0/8r). `UserId` is the seat abstraction; multi-seat is additive, zero-migration.
@@ -387,7 +389,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   60–61, pool registry 70–79, recipes 80–84, routing 85–90 (`route_dry_run` 85,
   `calibrate_pool` 86, route-alias CRUD 87–90 — no new grant, `PoolManage`-gated),
   PTY attach 91 (v1.0/8.1 — the one mode-switching RPC besides tag 50), async
-  jobs 92–95 (v1.0/8.2) (+ grant variants: `NetworkPolicyGrant`
+  jobs 92–95 (v1.0/8.2), mesh a2a `query_peer_audit` 96 (byzantion/3.2)
+  (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
@@ -410,9 +413,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   per-subsystem submodules under `crates/proxenos-kernel/src/dispatch/`) added no
   caller-type/recipe-id branching to the attribution path.
 - The seat boundary is the mesh ingress, NOT the host listener (v1.0/8r): per-principal
-  auth is the v2 `Requestor::FleetPeer` signed envelope (`future/0022`); a listener-local
-  token can't attribute a seat, so the host listener never gains token/seat/RBAC logic
-  and multi-seat infra disables it for mesh/UDS (the IMDSv1 trap).
+  auth is the `Requestor::FleetPeer` signed envelope (`future/0022` discharged — the
+  five-clause serving gate on `proxenos/a2a/1`, byzantion/3.2; the recorded-live proof
+  is the 3.4 capstone); a listener-local token can't attribute a seat, so the host
+  listener never gains token/seat/RBAC logic and multi-seat infra disables it for
+  mesh/UDS (the IMDSv1 trap).
 
 ### Credentials
 - `Secret` has no `Display` / `Serialize` / `PartialEq` / public-field access (four

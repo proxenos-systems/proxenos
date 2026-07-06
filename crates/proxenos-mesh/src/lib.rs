@@ -20,9 +20,14 @@
 //!   liveness only — never a state input, never a routing input until
 //!   byzantion/phase-4.
 //!
-//! Scoped hard: M1.3 mesh connections carry the presence protocol and NOTHING
-//! else — no IPC dispatch, no session mint, no attribution over the mesh
-//! (`future/0022`); unexpected streams on the presence ALPN are closed unread.
+//! Scope (byzantion/3.2 — `future/0022` discharged): supervised connections
+//! carry presence, and — on `proxenos/a2a/1` only — envelope-gated dispatch
+//! through the injected `A2aHandler` (bound IFF a handler is configured;
+//! fail-closed). NO session is ever minted for a fleet peer; attribution is
+//! `Requestor::FleetPeer` via the signed envelope, threaded by the daemon's
+//! handler. Unexpected streams on the presence ALPN are still closed unread;
+//! inbound `proxenos/coord/1` remains prohibited (`future/0043` §7 —
+//! byzantion/phase-4).
 //!
 //! # ALPN registry (append-only — ALPN strings are wire-visible forever)
 //!
@@ -32,7 +37,7 @@
 //! |---|---|
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
 //! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — agora's coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora`, spoken client-side by the daemon) |
-//! | `proxenos/a2a/1` | RESERVED name — no implementation (the A2A tunneling semantics stay a two-way door) |
+//! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/inference/1` | RESERVED name — no implementation (byzantion/phase-4) |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
@@ -92,6 +97,8 @@
 //! what was OBSERVED, never inferred.
 
 #[cfg(feature = "mesh")]
+pub mod a2a;
+#[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
 mod coordinator;
@@ -107,20 +114,39 @@ pub mod presence;
 mod supervisor;
 
 #[cfg(feature = "mesh")]
+pub use a2a::{A2aCallError, A2aClient, A2aHandler, A2aRequest, A2aResponse};
+#[cfg(feature = "mesh")]
 pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key, load_transport_key};
 /// Re-exported for the daemon wiring (the policy is part of [`MeshConfig`]'s
 /// surface; consumers should not need a direct proxenos-mesh-cert edge).
 #[cfg(feature = "mesh")]
 pub use proxenos_mesh_cert::VerifierPolicy;
+/// Re-exported for the daemon's a2a handler (byzantion/3.2 — the serving
+/// gate runs clauses 1–4 via [`verify_envelope`] and clause 5 on
+/// [`VerifiedEnvelope::grant_payload`]; the `VerifierPolicy` precedent:
+/// consumers should not need a direct proxenos-mesh-cert edge).
+#[cfg(feature = "mesh")]
+pub use proxenos_mesh_cert::{
+    AuthorizedSet, CapabilityEnvelopePayload, EnvelopeError, VerifiedEnvelope, verify_envelope,
+};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshSupervisor,
     StaticPeer,
 };
 
-/// The ONE ALPN this supervisor binds (see the crate-level registry table).
+/// The presence ALPN — always bound by the supervisor (see the crate-level
+/// registry table).
 #[cfg(feature = "mesh")]
 pub const PRESENCE_ALPN: &[u8] = b"proxenos/presence/1";
+
+/// The agent-to-agent dispatch ALPN (byzantion/3.2; see the crate-level
+/// registry table). Bound by the supervisor IFF an [`A2aHandler`] is
+/// configured (fail-closed); every operation on it presents a signed
+/// capability envelope, verified on the serving seat against its own
+/// installed set.
+#[cfg(feature = "mesh")]
+pub const A2A_ALPN: &[u8] = b"proxenos/a2a/1";
 
 /// The coordination-service ALPN (byzantion/2.1; see the crate-level registry
 /// table). BOUND by `proxenos-agora`'s coordinator half; the daemon speaks it
@@ -148,12 +174,18 @@ pub const LAN_DISCOVERY_SERVICE_NAME: &str = "proxenosv1";
 /// | service string | status |
 /// |---|---|
 /// | `presence` | **bound** (byzantion/2.1 — the daemon's self-published flag; derived dialing targets entries advertising it) |
+/// | `a2a` | **bound** (byzantion/3.2 — self-published IFF the seat serves a2a; advisory reachability only, never authorization) |
 ///
-/// `inference` / `a2a` slots exist implicitly (the ALPN reservations) and
-/// stay UNPUBLISHED until their ALPNs bind (byzantion/phase-4; NO model IDs
-/// or namespace strings enter the directory before the phase-4 ADR).
+/// The `inference` slot exists implicitly (the ALPN reservation) and stays
+/// UNPUBLISHED until its ALPN binds (byzantion/phase-4; NO model IDs or
+/// namespace strings enter the directory before the phase-4 ADR).
 #[cfg(feature = "mesh")]
 pub const PRESENCE_SERVICE: &str = "presence";
+
+/// The a2a directory service string (byzantion/3.2; see the registry table
+/// above).
+#[cfg(feature = "mesh")]
+pub const A2A_SERVICE: &str = "a2a";
 
 /// Application close code: daemon shutdown.
 #[cfg(feature = "mesh")]
