@@ -9,6 +9,7 @@
 //! before the modules are written. They compile iff the facts hold.
 
 pub mod admission;
+pub mod ceremony;
 pub mod cert;
 pub mod coord;
 pub mod m11;
