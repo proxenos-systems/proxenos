@@ -159,7 +159,10 @@ See also `docs/architecture/capabilities.md`,
   (`SandboxAttach`=91 — the one mode-switching RPC besides tag 50; see the
   sandboxing section); **`v1.0/phase-8` async jobs occupy 92–95**
   (`SubmitLaunchRecipe`=92, `SubmitCalibratePool`=93, `JobStatus`=94,
-  `JobList`=95). The
+  `JobList`=95); **the `byzantion/3.2` mesh-ingress RPC occupies 96**
+  (`QueryPeerAuditLog`=96 — the outbound cross-node audit read,
+  `SystemMetadata`-gated like its local twin at tag 13; the envelope mint is
+  daemon-internal, never a wire surface). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
   `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
