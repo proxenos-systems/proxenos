@@ -14,6 +14,7 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod a2a;
 mod dispatch;
 mod error;
 pub mod error_codes;
@@ -133,6 +134,14 @@ pub struct Kernel {
     /// persisted, constructed internally by [`Kernel::new`] (no
     /// constructor churn).
     pub jobs: Arc<jobs::JobRegistry>,
+    /// The outbound a2a seam (byzantion/3.2 — the mesh ingress's dial-out
+    /// half). Set ONCE by the daemon after the mesh supervisor starts (the
+    /// kernel is built first; the handler wraps it; the dialer lands here —
+    /// no constructor churn, the `jobs` precedent); never set when mesh is
+    /// off, and the `query_peer_audit` arm answers `unavailable` then. The
+    /// kernel never sees iroh or the capability key — the dialer hides both
+    /// behind this trait (dependency direction preserved).
+    pub peer_audit: std::sync::OnceLock<Arc<dyn a2a::PeerAuditDialer>>,
 }
 
 impl Kernel {
@@ -172,6 +181,7 @@ impl Kernel {
             node,
             daemon_version,
             jobs: Arc::new(jobs::JobRegistry::new()),
+            peer_audit: std::sync::OnceLock::new(),
         }
     }
 }

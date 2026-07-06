@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Mesh-ingress dispatch — IPC tag 96 (byzantion/3.2): the OUTBOUND half of
+//! the cross-node audit read.
+//!
+//! The arm is session-gated EXACTLY like the local `QueryAudit` arm — on
+//! HOLDING `SystemMetadata`, the grant the envelope wraps (the attenuation
+//! principle: you cannot delegate what you do not hold). Minting is
+//! daemon-internal at the point of the call (no wire surface hands a caller
+//! a detached envelope — a recorded non-goal); the kernel reaches the mesh
+//! through the [`crate::a2a::PeerAuditDialer`] seam the daemon installs
+//! after mesh startup, so this module sees no iroh and no capability key.
+//!
+//! Ordering (the ratified shape): gate → outbound-readiness (a keyless seat
+//! refuses loudly NAMING the keyfile, producing no phantom audit) →
+//! `mesh.a2a_requested` with REAL local actors (the delegation record —
+//! fail-closed: an append failure refuses the call; authority must not
+//! cross a node boundary unaudited) → the dial. Errors map onto the eight
+//! wire codes only.
+
+use super::*;
+
+/// Handle `QueryPeerAuditLog` (tag 96).
+pub(crate) async fn handle_query_peer_audit(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    request_id: u64,
+    user: &proxenos_identity::User,
+    session_id: SessionId,
+    req: proto::QueryPeerAuditLogRequest,
+) -> Result<(), KernelError> {
+    if !require_session_grant(
+        kernel,
+        conn,
+        request_id,
+        user.id,
+        session_id,
+        &CapabilityGrant::SystemMetadata,
+        "query_peer_audit",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(dialer) = kernel.peer_audit.get() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "mesh a2a is not configured on this seat (no [mesh] config, or a mesh-less build)",
+        )
+        .await?;
+        return Ok(());
+    };
+    if let Err(e) = dialer.outbound_ready() {
+        return send_peer_audit_error(conn, request_id, e).await;
+    }
+    if req.peer_device_uuid.is_empty() {
+        send_error(
+            conn,
+            request_id,
+            error_codes::BAD_REQUEST,
+            "peer_device_uuid is required",
+        )
+        .await?;
+        return Ok(());
+    }
+    // The mint-side half of the double refusal (envelopes never wrap
+    // CapabilityIssue) — structurally satisfied here (the op's grant IS
+    // SystemMetadata), enforced anyway so every future outbound arm
+    // inherits the check by construction.
+    let grant_payload = match crate::a2a::encode_delegated_grant(&CapabilityGrant::SystemMetadata) {
+        Ok(bytes) => bytes,
+        Err(reason) => {
+            send_error(conn, request_id, error_codes::INTERNAL, reason).await?;
+            return Ok(());
+        }
+    };
+    // The delegation record — REAL local actors (the caller who authorized
+    // it), audited before the dial: a dial failure still leaves the true
+    // "an authorized delegation was requested" fact on the chain.
+    kernel
+        .audit
+        .append(proxenos_audit::build_event(
+            proxenos_proto::audit::MeshA2aRequestedPayload {
+                audience_device_uuid: req.peer_device_uuid.clone(),
+                op: "query_audit".to_string(),
+            },
+            Some(user.id),
+            Some(session_id),
+            None,
+            None,
+        ))
+        .await?;
+    match dialer
+        .query_peer_audit(
+            req.peer_device_uuid,
+            grant_payload,
+            session_id.to_string(),
+            req.since_sequence,
+            req.limit,
+            req.event_kind_filter,
+        )
+        .await
+    {
+        Ok(reply) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::QueryPeerAudit(
+                    proto::QueryPeerAuditLogResponse {
+                        origin_device_uuid: reply.origin_device_uuid,
+                        entries: reply.entries,
+                    },
+                )),
+            })
+            .await?;
+            Ok(())
+        }
+        Err(e) => send_peer_audit_error(conn, request_id, e).await,
+    }
+}
+
+/// Map a [`crate::a2a::PeerAuditError`] onto the eight wire codes (no new
+/// codes — the standing rule): provisioning/reachability → `unavailable`,
+/// an unknown peer device → `not_found`, the serving seat's refusal →
+/// `permission_denied` (the append-only denial reason rides the message),
+/// structural faults → `internal`.
+async fn send_peer_audit_error(
+    conn: &mut Connection,
+    request_id: u64,
+    err: crate::a2a::PeerAuditError,
+) -> Result<(), KernelError> {
+    use crate::a2a::PeerAuditError;
+    let (code, message) = match err {
+        PeerAuditError::NoCapabilityKey { path } => (
+            error_codes::UNAVAILABLE,
+            format!(
+                "no capability key at {path}: provision the seat's capability key to enable outbound a2a"
+            ),
+        ),
+        PeerAuditError::UnknownPeer(device) => (
+            error_codes::NOT_FOUND,
+            format!("peer device {device} is not in the installed authorized set"),
+        ),
+        PeerAuditError::Unavailable(msg) => (error_codes::UNAVAILABLE, msg),
+        PeerAuditError::Refused(reason) => (
+            error_codes::PERMISSION_DENIED,
+            format!("the serving seat refused: {reason}"),
+        ),
+        PeerAuditError::Internal(msg) => (error_codes::INTERNAL, msg),
+    };
+    send_error(conn, request_id, code, &message).await?;
+    Ok(())
+}

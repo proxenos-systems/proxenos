@@ -28,6 +28,7 @@
 //! | 60, 80–84 | [`recipes`] | harness recipes |
 //! | 85, 87–90 | [`routing`] | routing engine + route aliases |
 //! | 92–95 | [`jobs`] | async jobs |
+//! | 96 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) |
 //!
 //! **To add an RPC:** add the match arm in [`run_dispatch`] here, and the
 //! `handle_*` fn in the submodule for its tag range. Thread `Requestor`
@@ -82,6 +83,7 @@ use zeroize::Zeroizing;
 mod capabilities;
 mod credentials;
 mod jobs;
+mod mesh;
 mod pools;
 mod recipes;
 mod routing;
@@ -94,6 +96,7 @@ mod shared;
 use capabilities::*;
 use credentials::*;
 use jobs::*;
+use mesh::*;
 use pools::*;
 use recipes::*;
 use routing::*;
@@ -105,6 +108,44 @@ use shared::*;
 /// arbitrarily large vector of rows. Pinned conservatively under the
 /// 16 MiB frame cap so even maximally-sized payloads stay under it.
 const MAX_QUERY_LIMIT: u32 = 10_000;
+
+impl Kernel {
+    /// The `QueryAuditLog` internals in wire shape — shared VERBATIM by the
+    /// local tag-13 arm and the byzantion/3.2 a2a serving gate (the
+    /// async-jobs "the doors run the sync internals" precedent), so the mesh
+    /// ingress differs from the local path only in how the grant arrives and
+    /// how the requestor is attributed. The `MAX_QUERY_LIMIT` server cap
+    /// (10 000) is enforced here (`limit == 0` = the server default).
+    pub async fn query_audit_wire(
+        &self,
+        since_sequence: u64,
+        limit: u32,
+        event_kind_filter: String,
+    ) -> Result<proto::QueryAuditLogResponse, proxenos_audit::AuditError> {
+        let limit = if limit == 0 {
+            MAX_QUERY_LIMIT
+        } else {
+            limit.min(MAX_QUERY_LIMIT)
+        };
+        let event_kind = if event_kind_filter.is_empty() {
+            None
+        } else {
+            Some(event_kind_filter)
+        };
+        let entries = self
+            .audit
+            .query(AuditQuery {
+                since_sequence: Some(since_sequence),
+                limit: Some(limit),
+                event_kind,
+                ..Default::default()
+            })
+            .await?;
+        Ok(proto::QueryAuditLogResponse {
+            entries: entries.into_iter().map(audit_entry_to_proto).collect(),
+        })
+    }
+}
 
 /// Drive one connection's session lifecycle to completion.
 pub async fn handle_connection(
@@ -348,28 +389,9 @@ async fn run_dispatch(
                 {
                     continue;
                 }
-                let limit = if req.limit == 0 {
-                    MAX_QUERY_LIMIT
-                } else {
-                    req.limit.min(MAX_QUERY_LIMIT)
-                };
-                let event_kind = if req.event_kind_filter.is_empty() {
-                    None
-                } else {
-                    Some(req.event_kind_filter)
-                };
-                let entries = kernel
-                    .audit
-                    .query(AuditQuery {
-                        since_sequence: Some(req.since_sequence),
-                        limit: Some(limit),
-                        event_kind,
-                        ..Default::default()
-                    })
+                let resp = kernel
+                    .query_audit_wire(req.since_sequence, req.limit, req.event_kind_filter)
                     .await?;
-                let resp = proto::QueryAuditLogResponse {
-                    entries: entries.into_iter().map(audit_entry_to_proto).collect(),
-                };
                 conn.send(&proto::ServerFrame {
                     request_id,
                     body: Some(proto::server_frame::Body::QueryAudit(resp)),
@@ -467,6 +489,9 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::JobList(_)) => {
                 handle_job_list(kernel, conn, request_id, session_id).await?;
+            }
+            Some(proto::client_frame::Body::QueryPeerAudit(req)) => {
+                handle_query_peer_audit(kernel, conn, request_id, user, session_id, req).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};

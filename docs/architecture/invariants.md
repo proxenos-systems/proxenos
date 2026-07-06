@@ -62,7 +62,12 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   supervisor's `MeshEvent` feed; kernel-initiated all-`None` actors until
   `Requestor::FleetPeer`, byzantion/phase-3; `source ∈ {file, coordinator}`
   append-only; payload growth is append-only so requestor enrichment stays
-  additive). New
+  additive) → **49** (+3 `mesh.a2a_requested`/`mesh.a2a_served`/
+  `mesh.envelope_denied`, byzantion/3.2 — the mesh-ingress kinds:
+  `a2a_requested` rides REAL local actors, `a2a_served` carries
+  `Requestor::FleetPeer` via append-only payload fields, `envelope_denied`
+  reasons append-only from birth; the `op` discriminant set is append-only,
+  currently `query_audit`). New
   kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:

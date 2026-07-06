@@ -24,6 +24,9 @@ proxenos-routing.workspace = true
 # of which depends on the kernel — no cycle.
 proxenos-backends.workspace = true
 proxenos-sandbox.workspace = true
+# byzantion/3.2: the PeerAuditDialer trait (the outbound a2a seam the daemon
+# implements over its mesh supervisor) is async — promoted from dev-deps.
+async-trait.workspace = true
 prost.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -37,7 +40,4 @@ zeroize.workspace = true
 proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
-# recipe_launch tests: a fake SandboxRegistry impl (the trait is
-# #[async_trait]) over a raw-SQL-seeded session (the pools test shape).
-async-trait.workspace = true
 sqlx.workspace = true

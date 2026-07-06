@@ -96,6 +96,13 @@ message ClientFrame {
     SubmitCalibratePoolRequest submit_calibrate_pool = 93;
     JobStatusRequest job_status = 94;
     JobListRequest job_list = 95;
+    // ---- byzantion/3.2 (the mesh ingress — cross-node audit read) ----
+    // The outbound arm: session-gated on HOLDING SystemMetadata (the grant
+    // the envelope wraps — you cannot delegate what you do not hold), then
+    // a daemon-internal envelope mint + the a2a dial. No raw mint-envelope
+    // RPC exists (a recorded non-goal); minting happens only at the point
+    // of this call.
+    QueryPeerAuditLogRequest query_peer_audit = 96;
   }
 }
 
@@ -163,6 +170,8 @@ message ServerFrame {
     SubmitCalibratePoolResponse submit_calibrate_pool = 93;
     JobStatusResponse job_status = 94;
     JobListResponse job_list = 95;
+    // ---- byzantion/3.2 (the mesh ingress — cross-node audit read) ----
+    QueryPeerAuditLogResponse query_peer_audit = 96;
     Error error = 100;
     Event event = 101;
   }
@@ -211,6 +220,26 @@ message QueryAuditLogRequest {
 
 message QueryAuditLogResponse {
   repeated AuditEntry entries = 1;
+}
+
+// byzantion/3.2: the cross-node audit read (tag 96). The query fields mirror
+// QueryAuditLogRequest; `peer_device_uuid` names the serving seat by its
+// STABLE identity (ADR 0011 — the cert-bound endpoint is resolved against
+// the caller's installed set at dial time, never supplied on the wire).
+message QueryPeerAuditLogRequest {
+  string peer_device_uuid = 1;
+  uint64 since_sequence = 2;
+  uint32 limit = 3;
+  string event_kind_filter = 4;  // empty = all
+}
+
+// The origin-tagged result: entries verbatim from the serving seat, plus its
+// device UUID — origin identity is added at AGGREGATION time and is NEVER
+// stamped into any entry hash (Amendment 03's rule); fetched entries are
+// never persisted locally.
+message QueryPeerAuditLogResponse {
+  string origin_device_uuid = 1;
+  repeated AuditEntry entries = 2;
 }
 
 message AuditEntry {

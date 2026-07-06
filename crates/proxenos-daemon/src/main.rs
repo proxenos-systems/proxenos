@@ -10,6 +10,10 @@
 //! and discovery file), drain in-flight handlers (with a 30 s
 //! timeout), then close the store pool to flush WAL.
 
+// byzantion/3.2: the mesh-ingress halves — the kernel-wrapping A2aHandler
+// (the serving gate) + the PeerAuditDialer impl (the outbound seam).
+#[cfg(feature = "mesh")]
+mod a2a;
 mod cli;
 mod config;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
@@ -942,9 +946,31 @@ async fn main() -> anyhow::Result<()> {
         let (events_tx, events_rx) = tokio::sync::mpsc::unbounded_channel();
         cfg.events = Some(events_tx);
         tasks.spawn(mesh::audit_pump(audit.clone(), events_rx));
+        // byzantion/3.2: the serving-side a2a handler — the a2a ALPN binds
+        // IFF this is Some (fail-closed). The handler needs the seat's own
+        // endpoint id for the clause-4 audience resolution; the transport
+        // key is created here on first start and re-read by start() (the
+        // load is idempotent, same custody checks).
+        let local_id = proxenos_mesh::load_or_create_transport_key(&cfg.transport_key_path)
+            .context("load the mesh transport key")?
+            .endpoint_id();
+        cfg.a2a_handler = Some(std::sync::Arc::new(a2a::KernelA2aHandler::new(
+            kernel.clone(),
+            local_id,
+        )));
+        let capability_key_path = cfg.capability_key_path.clone();
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
+        // byzantion/3.2: the outbound dialer into the kernel's OnceLock seam
+        // (the kernel was built first; the handler wraps it; the dialer
+        // closes the loop). Capability-key presence is static per daemon run.
+        let dialer = a2a::MeshPeerAuditDialer::new(
+            supervisor.a2a_client(),
+            supervisor.capability_key().is_some(),
+            capability_key_path,
+        );
+        let _ = kernel.peer_audit.set(std::sync::Arc::new(dialer));
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }

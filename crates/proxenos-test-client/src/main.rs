@@ -82,6 +82,7 @@ async fn main() -> anyhow::Result<()> {
             .await?
         }
         cli::Command::RouteAlias(cmd) => route_alias_dispatch(&mut conn, cmd).await?,
+        cli::Command::Peer(cmd) => peer_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -180,6 +181,59 @@ async fn query_audit(
         )),
         Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
         other => Err(anyhow!("unexpected response to QueryAudit: {other:?}")),
+    }
+}
+
+/// The cross-node audit read (byzantion/3.2, tag 96). Output is
+/// origin-tagged: the serving seat's device UUID appears at the top level
+/// AND on every entry (origin identity is added at aggregation time, never
+/// inside the entries themselves — the Amendment 03 rule made visible).
+async fn peer_dispatch(conn: &mut Connection, cmd: &cli::PeerCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::PeerCommand::Audit {
+            device,
+            since,
+            limit,
+            kind,
+        } => {
+            let frame = proto::ClientFrame {
+                request_id: 3,
+                body: Some(proto::client_frame::Body::QueryPeerAudit(
+                    proto::QueryPeerAuditLogRequest {
+                        peer_device_uuid: device.clone(),
+                        since_sequence: *since,
+                        limit: *limit,
+                        event_kind_filter: kind.clone(),
+                    },
+                )),
+            };
+            conn.send(&frame).await.context("send QueryPeerAudit")?;
+            let resp: proto::ServerFrame = recv_or_eof(conn, "QueryPeerAudit").await?;
+            match resp.body {
+                Some(proto::server_frame::Body::QueryPeerAudit(q)) => {
+                    let entries: Vec<Value> = q
+                        .entries
+                        .iter()
+                        .map(|e| {
+                            let mut v = audit_entry_to_json(e);
+                            if let Value::Object(map) = &mut v {
+                                map.insert(
+                                    "origin_device_uuid".to_string(),
+                                    Value::String(q.origin_device_uuid.clone()),
+                                );
+                            }
+                            v
+                        })
+                        .collect();
+                    Ok(json!({
+                        "origin_device_uuid": q.origin_device_uuid,
+                        "entries": entries,
+                    }))
+                }
+                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+                other => Err(anyhow!("unexpected response to QueryPeerAudit: {other:?}")),
+            }
+        }
     }
 }
 

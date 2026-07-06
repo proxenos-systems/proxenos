@@ -126,7 +126,9 @@ pub use proxenos_mesh_cert::VerifierPolicy;
 /// [`VerifiedEnvelope::grant_payload`]; the `VerifierPolicy` precedent:
 /// consumers should not need a direct proxenos-mesh-cert edge).
 #[cfg(feature = "mesh")]
-pub use proxenos_mesh_cert::{AuthorizedSet, EnvelopeError, VerifiedEnvelope, verify_envelope};
+pub use proxenos_mesh_cert::{
+    AuthorizedSet, CapabilityEnvelopePayload, EnvelopeError, VerifiedEnvelope, verify_envelope,
+};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshSupervisor,

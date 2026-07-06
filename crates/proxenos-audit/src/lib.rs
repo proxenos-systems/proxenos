@@ -396,6 +396,25 @@ impl AuditPayload for proxenos_proto::audit::MeshPeerRemovedPayload {
     const KIND: &'static str = "mesh.peer_removed";
 }
 
+// mesh.a2a_* / mesh.envelope_*: the byzantion/3.2 mesh-ingress kinds — the
+// discharge of "all-None actors until Requestor::FleetPeer". The snapshot
+// pump events above legitimately STAY kernel-initiated (they ARE kernel
+// work); THESE carry the requestor: mesh.a2a_requested rides real local
+// actors (the delegating session), mesh.a2a_served carries
+// Requestor::FleetPeer via append-only payload fields (the actor columns
+// stay reserved for local principals), mesh.envelope_denied reasons are
+// append-only from birth. Emitted by the kernel dispatch arm (requested)
+// and the daemon's kernel-wrapping A2aHandler (served/denied).
+impl AuditPayload for proxenos_proto::audit::MeshA2aRequestedPayload {
+    const KIND: &'static str = "mesh.a2a_requested";
+}
+impl AuditPayload for proxenos_proto::audit::MeshA2aServedPayload {
+    const KIND: &'static str = "mesh.a2a_served";
+}
+impl AuditPayload for proxenos_proto::audit::MeshEnvelopeDeniedPayload {
+    const KIND: &'static str = "mesh.envelope_denied";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -447,6 +466,9 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::MeshSnapshotInstalledPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshSnapshotRejectedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshPeerRemovedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshEnvelopeDeniedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for

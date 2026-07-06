@@ -183,7 +183,7 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes
         .iter()
