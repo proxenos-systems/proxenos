@@ -68,7 +68,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   rides real local actors, `mesh.a2a_served` carries `Requestor::FleetPeer`
   via append-only payload fields (actor columns stay reserved for local
   principals), `mesh.envelope_denied` reasons are append-only; the `op`
-  discriminant set is append-only, currently `query_audit`). New
+  discriminant set is append-only, currently `query_audit`) → **51** (+2
+  `mesh.inference_served`/`mesh.inference_denied`, byzantion/4.3 — the
+  fleet inference data plane's per-STREAM serving record (the
+  `mesh.a2a_served` FleetPeer-in-payload shape, never coalesced) and its
+  per-event denial, whose reason vocabulary is the envelope strings + the
+  four fast-rejects, append-only from birth; the requester side
+  deliberately adds NO kind — `route.decided` already fires per request
+  with the remote attribution fields). New
   kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:

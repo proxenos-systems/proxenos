@@ -633,6 +633,10 @@ mod tests {
                 serve_inference,
             ))),
             advertise_inference: serve_inference,
+            // The a2a-focused harness serves no inference plane; the 4.3
+            // two-seat e2e (inference.rs tests) builds its own seats with a
+            // real handler.
+            inference_handler: None,
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let dialer = MeshPeerAuditDialer::new(

@@ -23,6 +23,8 @@ mesh = [
     "proxenos-mesh/mesh",
     "dep:async-trait",
     "dep:prost",
+    "dep:futures-util",
+    "dep:bytes",
 ]
 
 [dependencies]
@@ -31,6 +33,11 @@ proxenos-mesh = { workspace = true, optional = true }
 # issuer-claim decode on the denial path (prost::Message). Mesh-only.
 async-trait = { workspace = true, optional = true }
 prost = { workspace = true, optional = true }
+# byzantion/4.3: the mesh inference dialer adapts the frame pump's channel
+# into the endpoint's BoxStream response body; `bytes` names the serve-core
+# body type at the handler boundary. Mesh-only.
+futures-util = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
 anyhow.workspace = true
 clap.workspace = true
 # v1.0/8.6: the launch-defaults config file (`<state_dir>/config.toml`)

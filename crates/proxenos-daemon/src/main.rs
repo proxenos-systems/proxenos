@@ -18,6 +18,11 @@ mod cli;
 mod config;
 #[cfg(feature = "mesh")]
 mod fleet;
+// byzantion/4.3: the fleet inference data plane's daemon halves — the
+// serve-core-wrapping InferenceHandler (the serving gate) + the
+// MeshInferenceDialer impl over the supervisor (the outbound divert).
+#[cfg(feature = "mesh")]
+mod inference;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -426,6 +431,16 @@ async fn main() -> anyhow::Result<()> {
     );
     let fleet_view = Arc::new(proxenos_pools::FleetView::new(fleet_poll));
 
+    // byzantion/4.3: the outbound mesh-inference dialer — constructed EARLY
+    // (the EndpointState clones below must carry it) with an empty inner
+    // client; the supervisor handle lands post-start (the Kernel.peer_audit
+    // OnceLock precedent, one layer down). `Some` iff the same condition
+    // that lets remote candidates into the snapshot, so the divert arm is
+    // structurally dead everywhere else.
+    #[cfg(feature = "mesh")]
+    let mesh_inference_dialer = (mesh_file.is_some() && use_fleet_inference)
+        .then(|| std::sync::Arc::new(inference::SupervisorInferenceDialer::new()));
+
     let endpoint_state = proxenos_endpoint::EndpointState::new(
         pool_registry.clone(),
         route_alias_registry.clone(),
@@ -437,6 +452,13 @@ async fn main() -> anyhow::Result<()> {
         backend_adapters.clone(),
         use_fleet_inference.then(|| fleet_view.clone()),
     );
+    #[cfg(feature = "mesh")]
+    let endpoint_state = match &mesh_inference_dialer {
+        Some(dialer) => endpoint_state.with_mesh_dialer(
+            dialer.clone() as std::sync::Arc<dyn proxenos_endpoint::MeshInferenceDialer>
+        ),
+        None => endpoint_state,
+    };
 
     // The inference-channel sink (v1.0/7.4): injected into both sandbox
     // backends (the EgressProxy-injection pattern). `open()` spawns one
@@ -992,10 +1014,25 @@ async fn main() -> anyhow::Result<()> {
             local_id,
             cfg.advertise_inference,
         )));
+        // byzantion/4.3: the serving-side inference handler — the inference
+        // ALPN binds IFF this is Some (fail-closed). Wired from the SAME
+        // resolved value as the query_pools arm and the directory flag
+        // (`cfg.advertise_inference` = `[mesh].serve_inference`), so the
+        // bind, the flag, and both serving arms can never disagree.
+        if cfg.advertise_inference {
+            cfg.inference_handler = Some(std::sync::Arc::new(
+                inference::KernelInferenceHandler::new(endpoint_state.clone(), local_id),
+            ));
+        }
         let capability_key_path = cfg.capability_key_path.clone();
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
+        // byzantion/4.3: land the outbound handle into the dialer the
+        // endpoint state already carries (the divert seam goes live here).
+        if let Some(dialer) = &mesh_inference_dialer {
+            dialer.install(supervisor.inference_client());
+        }
         // byzantion/3.2: the outbound dialer into the kernel's OnceLock seam
         // (the kernel was built first; the handler wraps it; the dialer
         // closes the loop). Capability-key presence is static per daemon run.

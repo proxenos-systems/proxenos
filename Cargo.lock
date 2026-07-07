@@ -5599,7 +5599,9 @@ version = "0.15.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "bytes",
  "clap",
+ "futures-util",
  "gethostname",
  "prost",
  "proxenos-audit",

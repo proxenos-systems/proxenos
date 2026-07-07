@@ -122,6 +122,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // The serving-side a2a handler is wired by main beside the events
         // sender (it wraps the kernel, which config resolution never sees).
         a2a_handler: None,
+        inference_handler: None,
     })
 }
 

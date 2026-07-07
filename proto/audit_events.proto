@@ -590,3 +590,39 @@ message MeshEnvelopeDeniedPayload {
   string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
   string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
 }
+
+// AUDITED: kind = "mesh.inference_served"
+// byzantion/4.3: this seat served one fleet inference stream over
+// proxenos/inference/1 — the five-clause gate passed (required grant:
+// MeshInference with a pattern admitting the target pool's model), the
+// target validated local+routable, and the serve-core forwarded to the
+// local backend under the mesh_dispatch credential consumer. One record
+// per STREAM (never coalesced — inference is the product byte path), on
+// the mesh.a2a_served attribution shape: FleetPeer rides these
+// APPEND-ONLY PAYLOAD FIELDS, actor columns all-None BY DESIGN. Emitted
+// fail-closed BEFORE the response header crosses (an append failure
+// refuses the stream).
+message MeshInferenceServedPayload {
+  string issuer_device_uuid = 1;    // the verified envelope issuer
+  string issuer_endpoint_id = 2;    // the presenting peer's EndpointId (hex)
+  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; the nil UUID = the peer's daemon-initiated dispatch — ledger entry 5)
+  string pool_id = 4;               // the served pool
+  string model_variant_id = 5;      // the pool's model (the ONE rewrite's value)
+  bool streamed = 6;                // the client's stream flag, from the request header
+}
+
+// AUDITED: kind = "mesh.inference_denied"
+// byzantion/4.3: an inference stream was refused at the serving gate.
+// `reason` is APPEND-ONLY FROM BIRTH: the twelve envelope/clause-5
+// strings (the MeshEnvelopeDeniedPayload vocabulary: nine EnvelopeError
+// strings + refused_grant_kind + insufficient_grant + unexpected_op —
+// unexpected_op is vocabulary-shared, unreached on this plane) plus the
+// four fast-rejects (unknown_pool, not_routable, saturated,
+// hosted_excluded). Internal faults refuse `internal` ON THE WIRE without
+// this record (the phase-3 rule — an internal fault is not a denial).
+// Per-event, all-None actors (the MeshEnvelopeDeniedPayload discipline).
+message MeshInferenceDeniedPayload {
+  string reason = 1;                // the append-only denial vocabulary
+  string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
+  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
+}
