@@ -715,6 +715,54 @@ applied at close.
 **byzantion/4.3 — inference over the mesh (the one-way door; rides ADR
 0017; kinds 49 → 51 in THIS commit).**
 
+> **Status: CLOSED 2026-07-07** (three part-commits + this close on
+> `feat/byzantion-phase-4`; the default `--workspace` gate green WITHOUT
+> iroh, the mesh lanes (mesh/daemon/ipc/agora, tests + clippy + docs)
+> green, kinds 51 with the doc citations moved IN the part-3 code commit,
+> the endpoint host-listener + egress-proxy diffs verified EMPTY vs the
+> 4.2 close, no version bump). Landed as specced with the
+> executor-refined shapes, recorded: the **grant tag corrected 18 → 25**
+> (operator-ruled at kickoff: the oneof already ran 1–24 with
+> `checkpoint = 18`; append-only means next-free — the ledger, riders,
+> and staged texts carry the correction). The **serve-core split in two
+> layers** (spec-forced: clause 5b needs the RESOLVED `model_variant_id`,
+> and the endpoint crate cannot run clause 5 — it never depends on the
+> kernel): public `resolve_serve_target` (LIVE reads; unknown_pool /
+> not_routable / hosted_excluded) + `serve_target` (`saturated`
+> pre-enter, `malformed` parse) over the crate-private `serve_resolved`
+> engine the LOCAL axum path enters with SNAPSHOT objects — no
+> frozen-snapshot→live-read drift, no double reads, zero admission
+> checks on the local path (the 43 pre-existing endpoint tests passed
+> untouched before the new ones were added). **Clause 5 is two-phase**
+> (the contract's "clause 5 then pool validation" is literally
+> unsatisfiable — the pattern needs the pool): 5a decodes + kind-gates
+> BEFORE the lookup (a `PoolManage` wrap refuses `insufficient_grant`
+> without learning whether the pool exists), 5b pattern-checks after it.
+> The **serving relay always streams** (`serve_target(stream: true)`;
+> buffering happens once, at the requester's edge, so a began-response
+> death is the same 502 local or remote and `UpstreamBodyRead` stays
+> local-path-only); `InfHeader.stream` is the AUDITED value. The
+> **three-hop cancel needed three reset-awareness points** (the
+> disconnect test found the gap live): the requester's post-header
+> reader selects on receiver-closure, the serving relay holds a
+> split-stream read probe (post-`InfEnd`, ANY inbound completion is
+> reset/violation), and the daemon's relay feeder selects on
+> channel-closure — without them every hop only noticed the peer at its
+> next write and the cancel stalled to the idle timeout. `register()`
+> now takes `Arc<dyn MeshConn>` and the dial leg funnels its connection
+> back through `Event::InferenceOutbound` into the SAME ALPN ladder
+> (insert-then-check covers the mid-dial revocation race);
+> `mint_for_peer` is the extracted `handle_a2a_call` mint block (two
+> callers now). Shape errors reuse `malformed` (unparseable body /
+> pool-id / flavor / headers, and the 64 MiB collected-body sanity cap);
+> the flavor crosses as append-only strings. Idle registered inference
+> connections die to the untouched QUIC idle timeout and deregister via
+> their watcher (no keepalive pinger — `InfProgress` is the liveness
+> story; the requester dials per request). The heartbeat proof is
+> hermetic: a backend silent for 35 s served through the heartbeats PAST
+> the real, untouched ~30 s idle timeout (the deliberate slow test in
+> the mesh lane).
+
 *What lands where:* `proxenos-mesh` — `INFERENCE_ALPN` bound fail-closed,
 the frame protocol module, `ConnKind::Inference` registration both
 directions, the outbound dial/mint supervisor arm; `proxenos-endpoint` — the

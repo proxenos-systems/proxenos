@@ -1139,7 +1139,9 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   the resolver's bind-time narrowing — never caller-chosen — under the
   consumer discriminant **`"endpoint_dispatch"`**; the `credential.resolved`
   consumer set is now `["backend_probe", "pool_calibrate",
-  "endpoint_dispatch"]`, append-only (tripwired).
+  "endpoint_dispatch", "mesh_dispatch"]`, append-only (tripwired) — the
+  fourth member is the mesh serving path's bind-time attach
+  (byzantion/4.3).
 - **The model rewrite is the only body mutation; everything else forwards
   verbatim, both directions — headers included.** Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
@@ -1801,7 +1803,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (bound, byzantion/2.1 — agora's coordination service, spoken client-side
   by the daemon); `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
   a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
-  (reserved — wire-visible forever; reservation ≠ binding). The directory
+  (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
+  ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
+  chunked-symmetric framed streams with progress heartbeats; the stream
+  semantics stay a two-way door behind the ALPN version). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
@@ -1881,6 +1886,27 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `Production` and the durable SE root, refusal arms live. The host listener
   gained nothing (the standing invariant); per-principal authority crosses
   nodes ONLY as a signed envelope.
+- **The fleet inference data plane is envelope-gated and sweep-covered
+  (byzantion/4.3, ADR 0017).** Every inference stream presents a
+  `MeshInference`-wrapped envelope (grant tag 25, model-pattern-attenuable)
+  verified under the five-clause contract at stream START (per-op TTL
+  `INFERENCE_ENVELOPE_TTL_SECS`); stream LIFE is governed by the sweep —
+  inference connections register in the supervisor registry BOTH directions
+  (`ConnKind::Inference`) and a revoked peer's in-flight generation dies
+  mid-stream. The requester forwards the body VERBATIM (the ONE model
+  rewrite happens on the serving seat); the serving seat RE-RUNS the
+  ingress header strip and attaches only its OWN backend credential under
+  the appended `credential.resolved` consumer `mesh_dispatch`; hosted pools
+  are never offered cross-node (fail-closed both sides); fast-reject covers
+  saturation/validation ONLY (a cold pool serves through the load under
+  heartbeats); refusal reasons and frame tags are append-only from birth;
+  before-first-byte failover means before-`InfRespHeader` — after it,
+  verbatim, mid-stream death included. The supervisor loop never pumps
+  inference bytes. Daemon-initiated mints (`query_pools`, inference) carry
+  the nil-UUID `on_behalf_of` sentinel — an interpretation of the FROZEN
+  envelope format, never a change to it. The fleet model namespace is
+  native `model_variant_id` strings verbatim, union-merged, alias-mediated
+  (ADR 0018 — no node qualifiers, no synthetic IDs).
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the
