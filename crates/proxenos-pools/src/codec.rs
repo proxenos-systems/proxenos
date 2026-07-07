@@ -59,8 +59,9 @@ pub fn decode_pool(bytes: &[u8]) -> Result<Pool, PoolError> {
     proto_to_pool(proto::PoolProto::decode(bytes)?)
 }
 
-/// Project a [`CrossNodeBackendView`] to its proto form. (v1.0 never builds
-/// these; the converter exists so the v2.0 mesh wire path has it ready.)
+/// Project a [`CrossNodeBackendView`] to its proto form (byzantion/4.1 —
+/// wire-consumed by the `query_pools` a2a op at 4.2; the domain-side
+/// projection is [`BackendInstance::cross_node_view`]).
 pub fn cross_node_view_to_proto(v: &CrossNodeBackendView) -> proto::CrossNodeBackendViewProto {
     proto::CrossNodeBackendViewProto {
         id: v.id.to_string(),
@@ -70,10 +71,14 @@ pub fn cross_node_view_to_proto(v: &CrossNodeBackendView) -> proto::CrossNodeBac
         sovereignty_default: sovereignty_class_to_proto(v.sovereignty_default) as i32,
         trust_class_isolation: trust_class_isolation_to_proto(v.trust_class_isolation) as i32,
         reachability: reachability_to_proto(v.reachability) as i32,
+        concurrency_budget: v.concurrency_budget,
     }
 }
 
 /// Reconstruct a [`CrossNodeBackendView`] from its proto form.
+/// `concurrency_budget` passes through bare (`0` = unbounded — the
+/// [`BackendInstance`] semantics, not an Option sentinel), so a pre-4.1
+/// peer's view decodes as "no stated bound".
 pub fn proto_to_cross_node_view(
     p: proto::CrossNodeBackendViewProto,
 ) -> Result<CrossNodeBackendView, PoolError> {
@@ -85,6 +90,7 @@ pub fn proto_to_cross_node_view(
         sovereignty_default: proto_to_sovereignty_class(p.sovereignty_default)?,
         trust_class_isolation: proto_to_trust_class_isolation(p.trust_class_isolation)?,
         reachability: proto_to_reachability(p.reachability)?,
+        concurrency_budget: p.concurrency_budget,
     })
 }
 
@@ -828,20 +834,48 @@ mod tests {
 
     #[test]
     fn roundtrip_cross_node_view() {
-        let v = CrossNodeBackendView {
+        // A bounded and an unbounded budget both round-trip; `0` is a real
+        // value (unbounded), not a rejected Option sentinel.
+        for budget in [4_u32, 0] {
+            let v = CrossNodeBackendView {
+                id: bid(),
+                node: NodeId::local(),
+                kind: BackendKind::Vllm,
+                paging_policy: PagingPolicy::Pinned,
+                sovereignty_default: SovereigntyClass::HostedTrusted,
+                trust_class_isolation: TrustClassIsolation::Partitioned,
+                reachability: Reachability::Unreachable,
+                concurrency_budget: budget,
+            };
+            let bytes = cross_node_view_to_proto(&v).encode_to_vec();
+            let back = proto_to_cross_node_view(
+                proto::CrossNodeBackendViewProto::decode(&bytes[..]).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(back, v);
+        }
+    }
+
+    #[test]
+    fn pre_4_1_view_bytes_decode_budget_as_unbounded() {
+        // A view encoded WITHOUT tag 8 (a pre-4.1 peer) decodes with
+        // concurrency_budget == 0 — the honest "no stated bound".
+        let mut p = cross_node_view_to_proto(&CrossNodeBackendView {
             id: bid(),
             node: NodeId::local(),
-            kind: BackendKind::Vllm,
-            paging_policy: PagingPolicy::Pinned,
-            sovereignty_default: SovereigntyClass::HostedTrusted,
-            trust_class_isolation: TrustClassIsolation::Partitioned,
-            reachability: Reachability::Unreachable,
-        };
-        let bytes = cross_node_view_to_proto(&v).encode_to_vec();
+            kind: BackendKind::Mlx,
+            paging_policy: PagingPolicy::DemandPaged,
+            sovereignty_default: SovereigntyClass::Local,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            reachability: Reachability::Reachable,
+            concurrency_budget: 4,
+        });
+        p.concurrency_budget = 0; // simulate the absent field on the wire
+        let bytes = p.encode_to_vec();
         let back =
             proto_to_cross_node_view(proto::CrossNodeBackendViewProto::decode(&bytes[..]).unwrap())
                 .unwrap();
-        assert_eq!(back, v);
+        assert_eq!(back.concurrency_budget, 0);
     }
 
     #[test]

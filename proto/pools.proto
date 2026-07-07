@@ -268,6 +268,13 @@ message CrossNodeBackendViewProto {
   SovereigntyClassProto sovereignty_default = 5;
   TrustClassIsolationProto trust_class_isolation = 6;
   ReachabilityProto reachability = 7;
+  // Concurrent requests the backend tolerates before degrading (byzantion/4.1).
+  // `0` = unbounded — the BackendInstance.concurrency_budget semantics, NOT an
+  // Option sentinel (deliberately unlike the `0 = None` numeric-Option rule
+  // above): an absent field decodes as 0 = unbounded, which is exactly what a
+  // pre-4.1 peer's view should mean. Without this field a remote candidate
+  // would score permanent-max headroom.
+  uint32 concurrency_budget = 8;
 }
 
 // =============================================================================
