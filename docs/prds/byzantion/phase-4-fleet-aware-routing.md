@@ -584,6 +584,52 @@ committed as the standing regression bar; kinds still 49 everywhere; the
 **byzantion/4.2 — fleet pool visibility (the wire; hermetic + the CI mesh
 lane).**
 
+> **Status: CLOSED 2026-07-07** (three part-commits + this close on
+> `feat/byzantion-phase-4`; the default `--workspace` gate green WITHOUT
+> iroh, the mesh lanes (mesh/daemon/agora, tests + clippy + docs) green,
+> kinds 49 everywhere, no version bump). Landed as specced; the
+> executor-refined shapes, recorded: the **supervisor seam** landed as
+> request-response over the existing loop channel (`Event::PeerStatuses` →
+> `PeerStatus { device_uuid (set-resolved, fail-closed omit), endpoint_id,
+> present (Up|Degraded over PRESENCE conns), rtt_ms (transport-smoothed via
+> `conn.path()`), path_changes, advertises_inference }` behind
+> `MeshSupervisor::peer_status_client()`) — NOT a `MeshEvent` append: that
+> feed is 1:1 audit-bound in the daemon pump, and presence ticks must never
+> spam the chain; loop-owned state leaves only as point-in-time snapshots.
+> The **serving gate reordered op-match before clause 5** (spec-forced:
+> the required grant is per-op — query_audit → `SystemMetadata`,
+> query_pools → `PoolManage`; every pinned refusal arm is
+> order-insensitive), and a `serve_inference = false` seat refuses the
+> pools op as `unexpected_op` — an unserved op IS unexpected on that seat;
+> the denial-reason vocabulary gained nothing. The **per-op TTL table
+> lives in the typed `A2aClient` methods** (`query_peer_pools` pins
+> `FLEET_VIEW_ENVELOPE_TTL_SECS`; callers cannot mismatch an op and a
+> window); the nil-UUID `on_behalf_of` needed NO serving-side change (it
+> parses as a session UUID — the interpretation, not a format change).
+> The **pools projection** landed as `pool_cross_node_proto` (an
+> exhaustive destructure — a future `Pool` field is a compile error at the
+> projection until a crossing decision is made) producing the existing
+> `PoolProto`; ingest validation lives in `FleetView::ingest` (non-`Local`
+> rows reject row-wise, orphaned pools drop, counts surfaced via
+> `IngestOutcome`) with the origin check in the puller; presence loss
+> propagates ≤ one pass (`sync_presence`, never deleting) with the
+> 2×-cadence staleness fold as the backstop. The **puller** split
+> `pass()`/`pass_over()` (the two-seat harness has no coordinator, so the
+> real enumeration path never sees a directory `inference` flag there —
+> the core is driven directly; the enumeration path is covered by the
+> supervisor's deterministic status test + the presence-loss arm).
+> `MeshA2aServedPayload` appended `views_returned = 6` /
+> `pools_returned = 7`; the op-string vocabulary moved to consts in
+> `proxenos-kernel::a2a` with its append pin. The **`FleetView` is
+> constructed unconditionally** (tag 97 always answers; only the puller +
+> the two snapshot merges are config-gated), and each config key landed
+> beside its consumer (`serve_inference` with the serving arm;
+> `use_fleet_inference` + `fleet_view_poll_secs` with the puller — the one
+> commit-split deviation, gate-hygiene-motivated). Wire as allocated: a2a
+> op/body tag 3, IPC tag 97, `FleetPeerSliceProto`. The directory flag now
+> advertises the VISIBILITY half only until the 4.3 binding (the recorded
+> intra-phase state).
+
 *What lands where:* `proxenos-mesh` — a2a op tag 3 (`query_pools`), the
 supervisor presence + per-peer-RTT surfaces, the `inference` directory
 service string; `proxenos-pools` — the mesh-free `FleetView` store (RAM-only,

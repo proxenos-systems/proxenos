@@ -1766,8 +1766,22 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   from birth (domain-separated signature, golden-vectored; a
   trust-affecting change is a new envelope `format_version`).
   Presence (up/degraded/gone) is observation-based (the
-  `TerminationReason` idiom) and ADVISORY — never a routing input until
-  byzantion/phase-4. Mesh configuration is the `[mesh]` table in
+  `TerminationReason` idiom) and ADVISORY — a ROUTING INPUT as of
+  byzantion/4.2 (candidacy + near-miss only, never authorization: the
+  envelope at serve time and membership at admission stay the only
+  gates). Cross-node pool visibility is P2P over a2a (`query_pools`, the
+  `op` vocabulary append): the fleet view is RAM-ONLY,
+  `device_uuid`-keyed (the peer's `NodeId` is display-only — it is NOT
+  fleet-unique), verify-on-ingest (`Local`-sovereignty rows only), lost
+  on restart by design; pool/model metadata NEVER transits the
+  coordinator or the directory. `query_pools` serving/requesting audits
+  are COALESCED per (peer, boot) — the kernel-initiated puller rides
+  all-`None` actors BY DESIGN (the `mesh.snapshot_*` precedent; tag-96's
+  real-actors rule is unchanged for session-initiated ops); denials
+  audit per-event. Its envelope wraps `PoolManage` (the local pool-read
+  gate's grant) at the SHORT per-op TTL (`FLEET_VIEW_ENVELOPE_TTL_SECS`);
+  `PoolObserve` is the recorded org-tier split.
+  Mesh configuration is the `[mesh]` table in
   `<state_dir>/config.toml` (file-only launch defaults; table presence =
   mesh on; a mesh-less build refuses a `[mesh]` config loudly);
   `verifier_policy` absent = `Production` (the explicit dev opt-in is
@@ -1782,13 +1796,18 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
   (reserved — wire-visible forever; reservation ≠ binding). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
-  self-published IFF the seat serves a2a; advisory only).
+  self-published IFF the seat serves a2a; advisory only); `inference`
+  joined at byzantion/4.2 (self-published IFF the seat serves fleet
+  inference; advisory only — NO model IDs or namespace strings ever enter
+  the directory, ADR 0018).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —
   lifecycle events stay INFO), advisory telemetry only, never a state or
-  routing input; `PathMetrics.path_changes` stays a stateless 0 until an
-  in-process consumer arrives (byzantion/phase-4).
+  routing input; the in-process consumer arrived at byzantion/4.2:
+  per-peer smoothed RTT feeds the fleet view as the ADVISORY
+  `network_distance` input (telemetry semantics unchanged — advisory,
+  never a state or authorization input).
   byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
   plural, file-only) beside the file source — both feed the ONE caller-owned
   install gate (highest valid epoch wins; the three snapshot events carry
