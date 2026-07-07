@@ -954,9 +954,14 @@ async fn main() -> anyhow::Result<()> {
         let local_id = proxenos_mesh::load_or_create_transport_key(&cfg.transport_key_path)
             .context("load the mesh transport key")?
             .endpoint_id();
+        // byzantion/4.2: `[mesh].serve_inference` gates the query_pools op
+        // arm AND the `inference` directory flag — one resolved value
+        // (`cfg.advertise_inference`) feeds both, so the handler and the
+        // published flag can never disagree.
         cfg.a2a_handler = Some(std::sync::Arc::new(a2a::KernelA2aHandler::new(
             kernel.clone(),
             local_id,
+            cfg.advertise_inference,
         )));
         let capability_key_path = cfg.capability_key_path.clone();
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)

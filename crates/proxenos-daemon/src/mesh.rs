@@ -111,6 +111,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // Absent = ON when [mesh] is present (the ratified rider); the
         // explicit opt-out is `lan_discovery = false`.
         lan_discovery: file.lan_discovery.unwrap_or(true),
+        // Absent = OFF (byzantion/4.2 — the byte-identical-daemon default):
+        // the flag publishes only beside a configured a2a handler (the
+        // supervisor's honest-signal AND).
+        advertise_inference: file.serve_inference.unwrap_or(false),
         loopback_only: false,
         // The audit pump's sender is wired by main (startup owns the
         // channel); config resolution stays pure.
@@ -221,6 +225,7 @@ mod tests {
             peers: None,
             coordinators: None,
             lan_discovery: None,
+            serve_inference: None,
         }
     }
 
@@ -285,6 +290,18 @@ mod tests {
         let mut t = empty_table();
         t.lan_discovery = Some(false);
         assert!(!config_from_file(t, Path::new("/s")).unwrap().lan_discovery);
+    }
+
+    #[test]
+    fn serve_inference_defaults_off_and_opts_in() {
+        // byzantion/4.2: absent = OFF (the byte-identical-daemon default).
+        let cfg = config_from_file(empty_table(), Path::new("/s")).unwrap();
+        assert!(!cfg.advertise_inference, "absent = OFF");
+
+        let mut t = empty_table();
+        t.serve_inference = Some(true);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert!(cfg.advertise_inference);
     }
 
     #[test]

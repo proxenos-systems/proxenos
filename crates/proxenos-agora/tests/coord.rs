@@ -738,8 +738,10 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         loopback_only: true,
         events: None,
         // Agora's supervisor half never serves a2a (fail-closed: no handler,
-        // no ALPN — the byzantion/3.2 binding rule).
+        // no ALPN — the byzantion/3.2 binding rule), and never fleet
+        // inference either.
         a2a_handler: None,
+        advertise_inference: false,
     })
     .await
     .unwrap();

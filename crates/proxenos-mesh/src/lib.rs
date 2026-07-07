@@ -133,7 +133,7 @@ pub use proxenos_mesh_cert::{
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshSupervisor,
-    StaticPeer,
+    PeerStatus, PeerStatusClient, StaticPeer,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level
@@ -176,10 +176,7 @@ pub const LAN_DISCOVERY_SERVICE_NAME: &str = "proxenosv1";
 /// |---|---|
 /// | `presence` | **bound** (byzantion/2.1 — the daemon's self-published flag; derived dialing targets entries advertising it) |
 /// | `a2a` | **bound** (byzantion/3.2 — self-published IFF the seat serves a2a; advisory reachability only, never authorization) |
-///
-/// The `inference` slot exists implicitly (the ALPN reservation) and stays
-/// UNPUBLISHED until its ALPN binds (byzantion/phase-4; NO model IDs or
-/// namespace strings enter the directory before the phase-4 ADR).
+/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or namespace strings ever enter the directory (ADR 0018). Between the 4.2 and 4.3 closes the flag advertises the VISIBILITY half only — `query_pools` over a2a; the `proxenos/inference/1` ALPN binding lands at 4.3) |
 #[cfg(feature = "mesh")]
 pub const PRESENCE_SERVICE: &str = "presence";
 
@@ -187,6 +184,11 @@ pub const PRESENCE_SERVICE: &str = "presence";
 /// above).
 #[cfg(feature = "mesh")]
 pub const A2A_SERVICE: &str = "a2a";
+
+/// The inference directory service string (byzantion/4.2; see the registry
+/// table above — the fleet puller targets present peers advertising it).
+#[cfg(feature = "mesh")]
+pub const INFERENCE_SERVICE: &str = "inference";
 
 /// Application close code: daemon shutdown.
 #[cfg(feature = "mesh")]

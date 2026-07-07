@@ -538,13 +538,16 @@ message MeshPeerRemovedPayload {
 // byzantion/3.2: a local session delegated its authority across a node
 // boundary — the outbound query_peer_audit arm passed its session gate
 // (HOLDING the wrapped grant) and the seat's capability-key check, and an
-// envelope mint + a2a dial follows. REAL LOCAL ACTORS (actor_user +
-// actor_session — the caller who authorized the delegation); the audience +
-// op ride the payload. The `op` discriminant set is append-only:
-// "query_audit".
+// envelope mint + a2a dial follows. REAL LOCAL ACTORS for session-initiated
+// ops (actor_user + actor_session — the caller who authorized the
+// delegation); the kernel-initiated fleet-view puller (op=query_pools,
+// byzantion/4.2) rides ALL-NONE actors BY DESIGN (the mesh.snapshot_*
+// precedent) and is COALESCED: one record per (peer, daemon boot), never
+// per pull tick. The `op` discriminant set is append-only: "query_audit" |
+// "query_pools".
 message MeshA2aRequestedPayload {
   string audience_device_uuid = 1;  // the serving seat the envelope names
-  string op = 2;                    // query_audit (append-only)
+  string op = 2;                    // query_audit | query_pools (append-only)
 }
 
 // AUDITED: kind = "mesh.a2a_served"
@@ -557,12 +560,17 @@ message MeshA2aRequestedPayload {
 // `issuer_endpoint_id` is the TLS-verified connection peer (transport
 // ground truth); `issuer_device_uuid` + `on_behalf_of_session` come from
 // inside the signed envelope payload (non-forgeable attribution).
+// The op=query_pools arm (byzantion/4.2) is COALESCED: one record per
+// (peer, daemon boot) — the boundary crossing lands on the chain without
+// the 30-second pull cadence spamming it; denials stay per-event.
 message MeshA2aServedPayload {
   string issuer_device_uuid = 1;    // the verified envelope issuer
   string issuer_endpoint_id = 2;    // the presenting peer's EndpointId (hex)
-  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; never resolved locally)
-  string op = 4;                    // query_audit (append-only)
-  uint32 entries_returned = 5;      // how many entries the query internals returned
+  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; never resolved locally; the nil UUID = the peer's kernel-initiated puller)
+  string op = 4;                    // query_audit | query_pools (append-only)
+  uint32 entries_returned = 5;      // how many entries the query internals returned (0 for query_pools)
+  uint32 views_returned = 6;        // byzantion/4.2: cross-node backend views served (0 for query_audit)
+  uint32 pools_returned = 7;        // byzantion/4.2: pool projections served (0 for query_audit)
 }
 
 // AUDITED: kind = "mesh.envelope_denied"

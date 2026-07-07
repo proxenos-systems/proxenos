@@ -85,7 +85,7 @@ pub(crate) async fn handle_query_peer_audit(
         .append(proxenos_audit::build_event(
             proxenos_proto::audit::MeshA2aRequestedPayload {
                 audience_device_uuid: req.peer_device_uuid.clone(),
-                op: "query_audit".to_string(),
+                op: crate::a2a::A2A_OP_QUERY_AUDIT.to_string(),
             },
             Some(user.id),
             Some(session_id),
