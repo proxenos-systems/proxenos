@@ -65,6 +65,12 @@ proxenos-mesh = { path = "../../crates/proxenos-mesh", features = ["mesh"] }
 # collected `<state_dir>/state.db` files (spike-only dep; evidence reader).
 rusqlite = { version = "0.32", features = ["bundled"] }
 
+# byzantion/3.4: the m34 raw refusal arms wrap the PRODUCTION grant encoding
+# (`codec::encode_grant` — clause-5 evidence must present the shipped bytes,
+# never a spike re-encode). Spike-only path dep; the root workspace is
+# untouched.
+proxenos-capabilities = { path = "../../crates/proxenos-capabilities" }
+
 [[bin]]
 name = "proxd-mesh-probe"
 path = "src/bin/proxd_mesh_probe.rs"
@@ -122,3 +128,17 @@ path = "src/bin/m22.rs"
 [[bin]]
 name = "m24"
 path = "src/bin/m24.rs"
+
+# byzantion/3.4: the capstone recorded-run harness — the recorded cross-node
+# call. Prep (capability-key distribution, the co-located stray seat, the
+# odin/frigg delta bundles), the V2-AWARE ceremony verify gate (epochs 4/5,
+# populated tag-9 slots + the envelope round-trip), the Mac drive phases
+# (fleet-up, the epoch-4/5 publishes, the stray seat, the tag-96 reads with
+# chain captures, the raw a2a refusal arms, the agora boot-file refresh),
+# and the offline aggregator computing the §3.4 criteria into
+# results/M3.4.jsonl. Composition + the v2 verify core in src/m34.rs;
+# log/relay parsers reused from src/m22.rs (the observability contract is
+# unchanged at 3.4).
+[[bin]]
+name = "m34"
+path = "src/bin/m34.rs"
