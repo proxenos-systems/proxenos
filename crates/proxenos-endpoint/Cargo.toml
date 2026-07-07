@@ -38,6 +38,9 @@ serde_json.workspace = true
 # The nil-SessionId sentinel for the session-less endpoint RouteRequest.
 uuid.workspace = true
 tracing.workspace = true
+# byzantion/4.3: the object-safe `MeshInferenceDialer` trait (the outbound
+# mesh-inference seam; implemented daemon-side).
+async-trait.workspace = true
 
 # byzantion/4.2: the fleet-view merge stamps read-time for staleness folding.
 time.workspace = true
@@ -55,9 +58,6 @@ tempfile.workspace = true
 sqlx.workspace = true
 time.workspace = true
 wiremock.workspace = true
-# v1.0/0.10.5 Item 3: impl a recording fake `BackendAdapter` for the
-# load-on-demand seam test (the trait is `#[async_trait]`).
-async-trait.workspace = true
 # Decode the route.decided audit payload to assert the requestor-context.
 prost.workspace = true
 proxenos-proto.workspace = true

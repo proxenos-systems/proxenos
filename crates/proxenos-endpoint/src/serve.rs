@@ -1,0 +1,632 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The serve-core (byzantion/4.3): serve ONE named local pool, axum-free.
+//!
+//! The extraction of the per-candidate serving body out of `dispatch.rs` so
+//! the axum handlers and the mesh serving handler share one pipeline. The
+//! public entries ([`resolve_serve_target`] + [`serve_target`]) are the mesh
+//! serving seat's door: live registry reads (every stream start re-verifies
+//! against CURRENT state — the contract), the cross-node admission checks
+//! (`hosted_excluded`, `saturated`), then the shared engine. The LOCAL axum
+//! path enters one layer down at `serve_resolved` with snapshot-resolved
+//! objects — no admission checks, frozen-snapshot semantics, bit-preserving
+//! the pre-4.3 behavior (the existing endpoint suites are the regression
+//! bar).
+//!
+//! The engine, in order: RE-run the ingress strip (idempotent for the axum
+//! path — dispatch already stripped; defense-in-depth for the mesh path — a
+//! peer must never inject `authorization`/`x-api-key` under the serving
+//! seat's credential attach) → bind-time credential attach under the
+//! caller's consumer discriminant → advisory `ensure_loaded` → the ONE
+//! `model` rewrite (the serving seat's rewrite; a mesh requester forwards
+//! the body VERBATIM — one rewrite total across the fleet) →
+//! `RouterState::enter` → forward.
+
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+use axum::body::Bytes;
+use axum::http::{HeaderMap, header};
+use futures_util::{Stream, StreamExt};
+use proxenos_credentials::ResolveConsumer;
+use proxenos_pools::{
+    BackendInstance, BackendKind, Pool, PoolId, Reachability, Residency, SovereigntyClass,
+};
+use proxenos_routing::{ApiFlavor, InFlightGuard};
+use serde_json::Value;
+
+use crate::state::EndpointState;
+
+/// Anthropic's required API-version header value (mirrors the phase-5 adapter).
+pub(crate) const ANTHROPIC_VERSION: &str = "2023-06-01";
+
+/// The boxed error type carried by [`GuardedByteStream`] items — one wrapper
+/// serves both byte sources (reqwest on the local path, the mesh dialer's
+/// stream on the remote path).
+pub type ByteStreamError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Which daemon-internal consumer the serve attaches the backend's bind-time
+/// credential under (the `credential.resolved` discriminant — the client's
+/// key died at ingress on every path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServeConsumer {
+    /// The axum dispatch path — `"endpoint_dispatch"`.
+    EndpointDispatch,
+    /// The mesh serving handler — `"mesh_dispatch"` (byzantion/4.3).
+    MeshDispatch,
+}
+
+/// A resolved local serve target: the pool + its backend, read LIVE from the
+/// registry by [`resolve_serve_target`] (never from a routing snapshot — the
+/// mesh contract re-verifies against current state per stream).
+#[derive(Debug, Clone)]
+pub struct ServeTarget {
+    /// The target pool (its `model_variant_id` is the clause-5 pattern-check
+    /// input on the serving seat).
+    pub pool: Pool,
+    /// The pool's backend instance.
+    pub backend: BackendInstance,
+}
+
+/// A serve result, axum-free: upstream status + headers verbatim, and the
+/// body. Each edge shapes it for its own client (the axum wrapper keeps
+/// today's content-type-only response; the mesh handler pumps it into
+/// frames).
+pub struct ServeReply {
+    /// The upstream HTTP status, verbatim.
+    pub status: u16,
+    /// The upstream response headers, verbatim (each edge picks what its
+    /// client sees).
+    pub headers: HeaderMap,
+    /// The response body.
+    pub body: ServeBody,
+}
+
+/// The body half of a [`ServeReply`].
+pub enum ServeBody {
+    /// `stream: false` — fully read inside the core; the in-flight guard was
+    /// already released at read-completion (exactly the pre-4.3 buffered
+    /// life).
+    Buffered(Bytes),
+    /// `stream: true` — the in-flight guard rides inside; dropping the
+    /// stream (body complete OR consumer gone) aborts the upstream and
+    /// decrements.
+    Streamed(GuardedByteStream),
+}
+
+/// A byte stream that carries an [`InFlightGuard`] for its lifetime:
+/// dropping the stream (its body completes OR the consumer disconnects)
+/// drops the guard, which decrements the in-flight counter — the streaming
+/// half of the "balanced on every exit path" invariant. `poll_next`
+/// delegates to the boxed inner stream; boxing makes the wrapper `Unpin`,
+/// so no pin-projection is needed.
+pub struct GuardedByteStream {
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, ByteStreamError>> + Send>>,
+    _guard: InFlightGuard,
+}
+
+impl GuardedByteStream {
+    /// Wrap a byte source with the in-flight guard that must live exactly as
+    /// long as it.
+    pub(crate) fn new(
+        inner: impl Stream<Item = Result<Bytes, ByteStreamError>> + Send + 'static,
+        guard: InFlightGuard,
+    ) -> Self {
+        Self {
+            inner: Box::pin(inner),
+            _guard: guard,
+        }
+    }
+}
+
+impl Stream for GuardedByteStream {
+    type Item = Result<Bytes, ByteStreamError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner.as_mut().poll_next(cx)
+    }
+}
+
+/// Why a serve refused or failed. The [`ServeError::wire_reason`] /
+/// [`ServeError::failover_eligible`] / [`ServeError::audit_as_denied`]
+/// policy methods carry the byzantion/4.3 contract so the two edges (the
+/// axum failover walk, the mesh handler's `InfRefused` +
+/// `mesh.inference_denied` mapping) cannot diverge on semantics.
+///
+/// `Display` yields the exact pre-4.3 failover-detail strings (the
+/// chain-exhaustion 502 text is asserted by the standing endpoint suites).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ServeError {
+    /// The named pool does not exist locally (fast-reject `unknown_pool`;
+    /// remote pools never enter the SQLite registry, so this IS the
+    /// "exists locally" check).
+    UnknownPool,
+    /// The pool exists but is not routable — disabled, backend missing, or
+    /// backend unreachable (fast-reject `not_routable`; mirrors the
+    /// `list_routable_pools` predicate).
+    NotRoutable,
+    /// The pool's backend is not `Local` sovereignty — hosted pools are
+    /// never served cross-node (fast-reject `hosted_excluded`, fail-closed
+    /// on both sides; ADR 0017 item 5).
+    HostedExcluded,
+    /// `in_flight >= concurrency_budget` with a budget > 0 (fast-reject
+    /// `saturated`; an unbounded budget of 0 NEVER fast-rejects).
+    Saturated,
+    /// The request body is not valid JSON (wire reason `malformed` — the
+    /// envelope-string reuse; the serving seat must parse to rewrite).
+    MalformedBody,
+    /// The backend's bind-time credential could not be resolved (or is not
+    /// valid UTF-8). Before-first-byte: a failover walks on. Wire reason
+    /// `internal` (an internal fault, never audited as a denial).
+    CredentialUnavailable(String),
+    /// The forward failed before the first response byte. The failover arm.
+    /// Wire reason `internal`.
+    ConnectFailed(String),
+    /// Reading a buffered response body failed AFTER the response began —
+    /// never failed over / retried (decision 6); the caller returns its 502.
+    UpstreamBodyRead(String),
+    /// A structural fault (registry read failure). Wire reason `internal`,
+    /// never audited as a denial.
+    Internal(String),
+}
+
+impl ServeError {
+    /// The append-only mesh wire reason (the `InfRefused` /
+    /// `mesh.inference_denied` vocabulary — fast-rejects + `malformed`; every
+    /// internal fault collapses to `internal` on the wire).
+    pub fn wire_reason(&self) -> &'static str {
+        match self {
+            ServeError::UnknownPool => "unknown_pool",
+            ServeError::NotRoutable => "not_routable",
+            ServeError::HostedExcluded => "hosted_excluded",
+            ServeError::Saturated => "saturated",
+            ServeError::MalformedBody => "malformed",
+            ServeError::CredentialUnavailable(_)
+            | ServeError::ConnectFailed(_)
+            | ServeError::UpstreamBodyRead(_)
+            | ServeError::Internal(_) => "internal",
+        }
+    }
+
+    /// True iff a requester may walk its chain past this error — everything
+    /// that happens before the first response byte except structural faults.
+    /// [`ServeError::UpstreamBodyRead`] is the one after-first-byte arm:
+    /// never failed over.
+    pub fn failover_eligible(&self) -> bool {
+        matches!(
+            self,
+            ServeError::CredentialUnavailable(_) | ServeError::ConnectFailed(_)
+        )
+    }
+
+    /// True iff the mesh handler audits `mesh.inference_denied` for it: the
+    /// admission rejects + `malformed`. Internal faults refuse `internal` on
+    /// the wire WITHOUT the denied audit (the phase-3 rule).
+    pub fn audit_as_denied(&self) -> bool {
+        matches!(
+            self,
+            ServeError::UnknownPool
+                | ServeError::NotRoutable
+                | ServeError::HostedExcluded
+                | ServeError::Saturated
+                | ServeError::MalformedBody
+        )
+    }
+}
+
+impl std::fmt::Display for ServeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            // The detail-carrying arms yield EXACTLY the inner string — the
+            // failover walk's `last_err` and the chain-exhaustion 502 text
+            // are built from it and are asserted by the standing suites.
+            ServeError::CredentialUnavailable(s)
+            | ServeError::ConnectFailed(s)
+            | ServeError::UpstreamBodyRead(s)
+            | ServeError::Internal(s) => f.write_str(s),
+            other => f.write_str(other.wire_reason()),
+        }
+    }
+}
+
+impl std::error::Error for ServeError {}
+
+/// Resolve a pool id to a servable LOCAL target with LIVE registry reads —
+/// the mesh serving seat's validation half (every stream start re-verifies
+/// against CURRENT state, never a frozen snapshot). Rejects, in order:
+/// `unknown_pool` → `not_routable` (disabled / backend gone / unreachable —
+/// the `list_routable_pools` predicate) → `hosted_excluded` (non-`Local`
+/// sovereignty; hosted pools never serve cross-node).
+///
+/// The saturation check deliberately lives in [`serve_target`] instead —
+/// the serving handler runs its clause-5 pattern check between resolution
+/// and serving (the grant needs the resolved `model_variant_id`), and an
+/// insufficient grant must refuse ahead of a saturation report.
+pub async fn resolve_serve_target(
+    state: &EndpointState,
+    pool_id: &PoolId,
+) -> Result<ServeTarget, ServeError> {
+    let pool = state
+        .pool_registry
+        .get_pool(pool_id)
+        .await
+        .map_err(|e| ServeError::Internal(e.to_string()))?
+        .ok_or(ServeError::UnknownPool)?;
+    let backend = state
+        .pool_registry
+        .get_backend(&pool.backend_instance)
+        .await
+        .map_err(|e| ServeError::Internal(e.to_string()))?
+        .ok_or(ServeError::NotRoutable)?;
+    if !pool.enabled || backend.reachability != Reachability::Reachable {
+        return Err(ServeError::NotRoutable);
+    }
+    if backend.sovereignty_default != SovereigntyClass::Local {
+        return Err(ServeError::HostedExcluded);
+    }
+    Ok(ServeTarget { pool, backend })
+}
+
+/// Serve ONE resolved local target — the mesh serving seat's forwarding
+/// half. Runs the saturation fast-reject (pre-`enter`, so a parked stream
+/// on a budget-1 seat refuses), parses the body (`malformed`), then the
+/// shared engine (`serve_resolved`). A cold pool serves THROUGH
+/// `ensure_loaded` — residency never rejects on any path.
+pub async fn serve_target(
+    state: &EndpointState,
+    target: &ServeTarget,
+    flavor: ApiFlavor,
+    stream: bool,
+    headers: &HeaderMap,
+    body: &Bytes,
+    consumer: ServeConsumer,
+) -> Result<ServeReply, ServeError> {
+    // The fast-reject reads the SAME counter the serve raises (`enter`
+    // below) — mesh serves feed the serving seat's own headroom. budget == 0
+    // is unbounded and never fast-rejects (the contract). The LOCAL axum
+    // path never runs this check (it enters `serve_resolved` directly) —
+    // saturation admission is a mesh-gate concept, not a local behavior
+    // change.
+    let budget = target.backend.concurrency_budget;
+    if budget > 0 && state.router_state.in_flight(&target.backend.id) >= budget {
+        return Err(ServeError::Saturated);
+    }
+    let parsed: Value = serde_json::from_slice(body).map_err(|_| ServeError::MalformedBody)?;
+    serve_resolved(
+        state,
+        &target.pool,
+        &target.backend,
+        flavor,
+        stream,
+        headers,
+        &parsed,
+        consumer,
+    )
+    .await
+}
+
+/// The shared serving engine over an already-resolved `(pool, backend)`
+/// pair. NO admission checks (no saturation, no sovereignty) — the local
+/// axum path calls this with SNAPSHOT references, bit-preserving the
+/// pre-4.3 per-candidate behavior; the mesh path arrives through
+/// [`serve_target`] which ran them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn serve_resolved(
+    state: &EndpointState,
+    pool: &Pool,
+    backend: &BackendInstance,
+    flavor: ApiFlavor,
+    stream: bool,
+    headers: &HeaderMap,
+    body: &Value,
+    consumer: ServeConsumer,
+) -> Result<ServeReply, ServeError> {
+    // RE-run the ingress strip. Idempotent on the axum path (dispatch
+    // stripped at ingress); defense-in-depth on the mesh path — a peer must
+    // NEVER inject `authorization`/`x-api-key` under the serving seat's
+    // credential attach.
+    let forward_headers = strip_ingress_headers(headers.clone());
+
+    // Resolve the backend's bind-time credential iff it has one. The client's
+    // key already died at ingress (never read, never forwarded, never compared).
+    let secret = match &backend.credential {
+        Some(cid) => {
+            let resolve_consumer = match consumer {
+                ServeConsumer::EndpointDispatch => ResolveConsumer::EndpointDispatch {
+                    backend_id: backend.id.0.to_string(),
+                },
+                ServeConsumer::MeshDispatch => ResolveConsumer::MeshDispatch {
+                    backend_id: backend.id.0.to_string(),
+                },
+            };
+            match state
+                .credential_resolver
+                .resolve(*cid, &resolve_consumer)
+                .await
+            {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    tracing::warn!(error = %e, backend = %backend.id.0, "endpoint dispatch: credential resolve failed; skipping candidate");
+                    return Err(ServeError::CredentialUnavailable(
+                        "credential resolution failed".to_string(),
+                    ));
+                }
+            }
+        }
+        None => None,
+    };
+    let key: Option<&str> = match &secret {
+        Some(s) => match s.as_str() {
+            Ok(k) => Some(k),
+            Err(_) => {
+                return Err(ServeError::CredentialUnavailable(
+                    "backend credential is not valid UTF-8".to_string(),
+                ));
+            }
+        },
+        None => None,
+    };
+
+    // Load-on-demand (v1.0/0.10.5 Item 3, gate widened v1.0/0.10.7): a target
+    // whose ADVISORY residency is PagedOut OR Evictable may not actually be in
+    // memory — LM Studio reports a loaded model as Evictable (never Resident),
+    // and the snapshot is reconcile-stale, so a model JIT-evicted since the
+    // last probe reads Evictable. Ask the backend's adapter to load it before
+    // we forward. The adapter's own live check is the source of truth (and it
+    // memoizes a confirmed load, so this is not a per-request round-trip); the
+    // default impl is a no-op (oMLX/Anthropic/OpenAI untouched). The probe
+    // NEVER does this — only this demand path. The load is advisory: on error
+    // we log and forward anyway (a still-unloaded target then fails on its
+    // own, through the normal before-first-byte path). `routable = enabled AND
+    // reachable` is untouched — residency stays advisory; this is an
+    // inference-path action, not a routing gate. On the mesh path this is the
+    // serve-through-load arm: the peer waits under progress heartbeats, never
+    // a fast-reject.
+    if matches!(pool.residency, Residency::PagedOut | Residency::Evictable) {
+        if let Some(adapter) = state.adapters.iter().find(|a| a.kind() == backend.kind) {
+            if let Err(e) = adapter
+                .ensure_loaded(
+                    &backend.endpoint_url,
+                    secret.as_ref(),
+                    &pool.model_variant_id,
+                )
+                .await
+            {
+                tracing::warn!(
+                    error = %e,
+                    backend = %backend.id.0,
+                    model = %pool.model_variant_id,
+                    "ensure_loaded failed; forwarding anyway"
+                );
+            }
+        }
+    }
+
+    // The model rewrite — the ONLY body mutation; everything else verbatim.
+    // On the mesh path this is the ONE rewrite total: the requester forwarded
+    // the client body verbatim, so the serving seat's rewrite is the first
+    // and last.
+    let mut out_body = body.clone();
+    out_body["model"] = Value::String(pool.model_variant_id.clone());
+
+    // Hold the in-flight counter raised for this attempt. The guard rides the
+    // reply: it drops (decrementing) when the buffered response is read, or —
+    // for a stream — when the streamed body completes or the consumer
+    // disconnects. On a failover hop it drops at the early return below.
+    let guard = state.router_state.enter(pool.backend_instance);
+    let url = inference_url(&backend.endpoint_url, flavor);
+    let req = build_request(
+        &state.http,
+        &url,
+        backend.kind,
+        key,
+        &forward_headers,
+        &out_body,
+    );
+    let resp = match req.send().await {
+        // A response began (any status) → pass it through verbatim.
+        Ok(resp) => resp,
+        // Connection failure before the first byte → the caller may fail over.
+        Err(e) => {
+            tracing::warn!(error = %e, backend = %backend.id.0, "endpoint dispatch: forward failed before first byte; failing over");
+            return Err(ServeError::ConnectFailed(e.to_string()));
+        }
+    };
+
+    let status = resp.status().as_u16();
+    let resp_headers = resp.headers().clone();
+    let body = if stream {
+        // Move the guard into the streamed body so it lives exactly as long
+        // as the stream. A reqwest mid-stream error surfaces as a stream
+        // `Err` item (a truncated body to the consumer), never a retry
+        // (decision 6).
+        ServeBody::Streamed(GuardedByteStream::new(
+            resp.bytes_stream()
+                .map(|r| r.map_err(|e| Box::new(e) as ByteStreamError)),
+            guard,
+        ))
+    } else {
+        let bytes = resp.bytes().await.map_err(|e| {
+            tracing::warn!(error = %e, "endpoint dispatch: reading backend response body failed");
+            ServeError::UpstreamBodyRead("backend response body read failed".to_string())
+        })?;
+        // `guard` drops at the end of this function (the buffered body is read).
+        ServeBody::Buffered(bytes)
+    };
+    Ok(ServeReply {
+        status,
+        headers: resp_headers,
+        body,
+    })
+}
+
+/// Drop client auth + hop-by-hop/entity headers; everything else forwards
+/// verbatim to the selected backend (the live-found 7.4 fix: Claude Code's
+/// `anthropic-beta` headers gate fields it also puts in the BODY — e.g.
+/// `context_management` — so a forward that drops them turns a valid request
+/// into a 400 at the real API. The verbatim invariant always covered
+/// headers; 7.2's forward under-delivered).
+pub(crate) fn strip_ingress_headers(mut headers: HeaderMap) -> HeaderMap {
+    for name in [
+        // The ingress strip (decision 4).
+        header::AUTHORIZATION,
+        header::HeaderName::from_static("x-api-key"),
+        // Hop-by-hop + entity headers owned by the new hop.
+        header::HOST,
+        header::CONTENT_LENGTH,
+        header::CONTENT_TYPE,
+        header::ACCEPT_ENCODING,
+        header::CONNECTION,
+        header::TRANSFER_ENCODING,
+        header::TE,
+        header::TRAILER,
+        header::UPGRADE,
+        header::PROXY_AUTHENTICATE,
+        header::PROXY_AUTHORIZATION,
+        header::EXPECT,
+    ] {
+        headers.remove(name);
+    }
+    headers
+}
+
+/// Build the forward request: the caller's surviving headers (auth +
+/// hop-by-hop already stripped — see [`strip_ingress_headers`]),
+/// the rewritten JSON body, then per-**backend-kind** auth (the request
+/// flavor does not pick the auth scheme; the backend does). The client's own
+/// auth can never reappear or shadow the backend's — `authorization` /
+/// `x-api-key` never survive the strip, so the headers set here are
+/// the only auth on the wire; `anthropic-version` defaults only when the
+/// client didn't send one (the client knows which API shape it speaks).
+pub(crate) fn build_request(
+    http: &reqwest::Client,
+    url: &str,
+    kind: BackendKind,
+    key: Option<&str>,
+    forward_headers: &HeaderMap,
+    body: &Value,
+) -> reqwest::RequestBuilder {
+    let mut req = http.post(url).headers(forward_headers.clone()).json(body);
+    if let Some(key) = key {
+        req = match kind {
+            BackendKind::Anthropic => {
+                let mut req = req.header("x-api-key", key);
+                if !forward_headers.contains_key("anthropic-version") {
+                    req = req.header("anthropic-version", ANTHROPIC_VERSION);
+                }
+                req
+            }
+            _ => req.header(header::AUTHORIZATION, format!("Bearer {key}")),
+        };
+    }
+    req
+}
+
+/// The backend inference URL for a flavor — the "translate, never concatenate"
+/// rule (the third translation site): strip one trailing `/v1` from the stored
+/// `endpoint_url`, then append the flavor's canonical path. Correct across the
+/// stored conventions — oMLX `http://h/v1`, Anthropic `https://api.anthropic.com`,
+/// OpenRouter `https://openrouter.ai/api/v1`.
+pub(crate) fn inference_url(endpoint_url: &str, flavor: ApiFlavor) -> String {
+    let base = endpoint_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    let path = match flavor {
+        ApiFlavor::Anthropic => "/v1/messages",
+        ApiFlavor::OpenAiCompatible => "/v1/chat/completions",
+    };
+    format!("{base}{path}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inference_url_strips_one_v1_then_appends_flavor_path() {
+        // oMLX: endpoint_url stored WITH /v1.
+        assert_eq!(
+            inference_url("http://127.0.0.1:8080/v1", ApiFlavor::Anthropic),
+            "http://127.0.0.1:8080/v1/messages"
+        );
+        assert_eq!(
+            inference_url("http://127.0.0.1:8080/v1", ApiFlavor::OpenAiCompatible),
+            "http://127.0.0.1:8080/v1/chat/completions"
+        );
+        // Anthropic hosted: stored WITHOUT /v1.
+        assert_eq!(
+            inference_url("https://api.anthropic.com", ApiFlavor::Anthropic),
+            "https://api.anthropic.com/v1/messages"
+        );
+        // OpenRouter: a base path prefix + /v1 (the strip must not eat /api).
+        assert_eq!(
+            inference_url("https://openrouter.ai/api/v1", ApiFlavor::OpenAiCompatible),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
+        // A trailing slash is tolerated.
+        assert_eq!(
+            inference_url("http://h/v1/", ApiFlavor::Anthropic),
+            "http://h/v1/messages"
+        );
+    }
+
+    #[test]
+    fn serve_error_policy_methods_agree_with_the_contract() {
+        // wire_reason: the four fast-rejects + malformed are named; every
+        // internal-fault arm collapses to "internal".
+        assert_eq!(ServeError::UnknownPool.wire_reason(), "unknown_pool");
+        assert_eq!(ServeError::NotRoutable.wire_reason(), "not_routable");
+        assert_eq!(ServeError::HostedExcluded.wire_reason(), "hosted_excluded");
+        assert_eq!(ServeError::Saturated.wire_reason(), "saturated");
+        assert_eq!(ServeError::MalformedBody.wire_reason(), "malformed");
+        for e in [
+            ServeError::CredentialUnavailable("x".into()),
+            ServeError::ConnectFailed("x".into()),
+            ServeError::UpstreamBodyRead("x".into()),
+            ServeError::Internal("x".into()),
+        ] {
+            assert_eq!(e.wire_reason(), "internal");
+        }
+
+        // failover_eligible: exactly the pre-first-byte forward failures.
+        assert!(ServeError::CredentialUnavailable("x".into()).failover_eligible());
+        assert!(ServeError::ConnectFailed("x".into()).failover_eligible());
+        for e in [
+            ServeError::UnknownPool,
+            ServeError::NotRoutable,
+            ServeError::HostedExcluded,
+            ServeError::Saturated,
+            ServeError::MalformedBody,
+            ServeError::UpstreamBodyRead("x".into()),
+            ServeError::Internal("x".into()),
+        ] {
+            assert!(!e.failover_eligible(), "{e:?} must not fail over");
+        }
+
+        // audit_as_denied: admission rejects + malformed audit; internal
+        // faults never do (the phase-3 rule).
+        for e in [
+            ServeError::UnknownPool,
+            ServeError::NotRoutable,
+            ServeError::HostedExcluded,
+            ServeError::Saturated,
+            ServeError::MalformedBody,
+        ] {
+            assert!(e.audit_as_denied(), "{e:?} must audit as denied");
+        }
+        for e in [
+            ServeError::CredentialUnavailable("x".into()),
+            ServeError::ConnectFailed("x".into()),
+            ServeError::UpstreamBodyRead("x".into()),
+            ServeError::Internal("x".into()),
+        ] {
+            assert!(!e.audit_as_denied(), "{e:?} must not audit as denied");
+        }
+
+        // Display carries the failover-detail strings verbatim (the 502
+        // exhaustion text is built from them).
+        assert_eq!(ServeError::ConnectFailed("boom".into()).to_string(), "boom");
+        assert_eq!(ServeError::Saturated.to_string(), "saturated");
+    }
+}

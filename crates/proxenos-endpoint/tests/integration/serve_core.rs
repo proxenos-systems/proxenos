@@ -1,0 +1,991 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Direct serve-core tests (byzantion/4.3): the mesh serving seat's entry
+//! (`resolve_serve_target` + `serve_target`) and the requester-side remote
+//! divert (`forward_chain` → `MeshInferenceDialer`), driven with a fake
+//! dialer. The existing dispatch/streaming suites stay the local path's
+//! regression bar — everything here covers the NEW surfaces only.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::http::{HeaderMap, header};
+use futures_util::StreamExt;
+use futures_util::stream::{self, BoxStream};
+use proxenos_endpoint::{
+    Attribution, ByteStreamError, EndpointState, MeshDialError, MeshInferenceDialer,
+    MeshInferenceRequest, MeshInferenceResponse, ServeBody, ServeConsumer, ServeError,
+    resolve_serve_target, serve_connections, serve_target,
+};
+use proxenos_pools::{
+    Acceleration, BackendInstance, BackendInstanceId, BackendKind, BackendManagement,
+    BatchBehavior, ConcurrencyProfile, CostVector, FleetView, Modality, ModelFacts, NodeId,
+    PagingPolicy, Pool, PoolFilter, PoolId, PoolRegistry, Reachability, Residency,
+    SovereigntyClass, TrustClassIsolation,
+};
+use proxenos_routing::{ApiFlavor, PolicyPreset};
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::common::*;
+
+// =============================================================================
+// Helpers
+// =============================================================================
+
+/// Serve the endpoint over an ephemeral loopback port (the divert tests
+/// drive the full HTTP path so `forward_chain` runs for real).
+async fn serve(
+    state: EndpointState,
+) -> (
+    String,
+    CancellationToken,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = CancellationToken::new();
+    let handle = tokio::spawn(serve_connections(
+        listener,
+        Attribution::HostLoopback,
+        state,
+        shutdown.clone(),
+    ));
+    (format!("http://{addr}"), shutdown, handle)
+}
+
+/// A body with `model` + `stream` + fields the pipeline must never touch.
+fn body_bytes(model: &str, stream: bool) -> axum::body::Bytes {
+    axum::body::Bytes::from(
+        serde_json::to_vec(&json!({
+            "model": model,
+            "stream": stream,
+            "messages": [{"role": "user", "content": "hi"}],
+            "custom_field": 42,
+        }))
+        .unwrap(),
+    )
+}
+
+/// Headers a hostile peer might present: client auth (must die at the
+/// serve-core re-strip) + a survivor the backend must still see.
+fn peer_headers() -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert(header::AUTHORIZATION, "Bearer stolen".parse().unwrap());
+    h.insert("x-api-key", "sk-peer-injected".parse().unwrap());
+    h.insert("x-custom-echo", "survives".parse().unwrap());
+    h
+}
+
+/// The routable pool id a harness registration created for `backend`.
+async fn pool_id_of(h: &Harness, backend: &BackendInstanceId) -> PoolId {
+    h.pools
+        .list_routable_pools(PoolFilter::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.backend_instance == *backend)
+        .expect("registered pool is routable")
+        .id
+}
+
+/// A wiremock that answers 200 JSON and lets tests inspect what it received.
+/// Path-agnostic: tests that need several backends register distinct
+/// path-prefixed URLs against ONE server (the registry enforces one backend
+/// per `(endpoint_url, node)`).
+async fn mock_backend() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(&server)
+        .await;
+    server
+}
+
+/// Build a fleet view holding one remote peer with the given pools
+/// (`(pool_id, model, cost)` triples on one remote backend). The endpoint's
+/// `build_snapshot` merges it when `state.fleet_view` is `Some`.
+fn remote_fleet(
+    device_uuid: &str,
+    node: &str,
+    remote_backend: BackendInstanceId,
+    pools: &[(PoolId, &str, (f64, f64))],
+) -> Arc<FleetView> {
+    let backend = BackendInstance {
+        id: remote_backend,
+        node: NodeId::new(node).unwrap(),
+        kind: BackendKind::LmStudio,
+        paging_policy: PagingPolicy::DemandPaged,
+        // Never dialed by the requester — remote inference goes through the
+        // owning daemon (the endpoint_url stays node-local by contract; a
+        // TEST-N address here would scream if anything tried).
+        endpoint_url: "http://192.0.2.1:1/v1".to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 4,
+        concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+        batch_behavior: BatchBehavior::Neutral,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        reachability: Reachability::Reachable,
+        last_probed_at: None,
+        backend_version: None,
+        credential: None,
+        model_filter: vec![],
+    };
+    let view = backend.cross_node_view().expect("Local projects");
+    let pool_rows: Vec<Pool> = pools
+        .iter()
+        .map(|(id, model, cost)| Pool {
+            id: *id,
+            backend_instance: remote_backend,
+            node: NodeId::new(node).unwrap(),
+            model_variant_id: model.to_string(),
+            serving_variant: None,
+            model_facts: ModelFacts {
+                total_params: Some(8_000_000_000),
+                active_params: None,
+                context_window: Some(131_072),
+                modality: vec![Modality::Text],
+                quantization: None,
+                mtp_capable: false,
+                family: None,
+                size_bytes: None,
+            },
+            acceleration: Acceleration {
+                mtp_active: false,
+                draft_model: None,
+            },
+            cost_vector: CostVector {
+                input_usd_per_mtok: cost.0,
+                output_usd_per_mtok: cost.1,
+                free_tier_quota_tok: None,
+            },
+            residency: Residency::Resident,
+            effective_throughput: None,
+            enabled: true,
+            last_probed_at: None,
+        })
+        .collect();
+    let fleet = Arc::new(FleetView::new(Duration::from_secs(30)));
+    fleet.ingest(
+        device_uuid,
+        vec![view],
+        pool_rows,
+        Some(5),
+        time::OffsetDateTime::now_utc(),
+    );
+    fleet
+}
+
+fn bid(b: u8) -> BackendInstanceId {
+    let mut bytes = [0u8; 16];
+    bytes[15] = b;
+    BackendInstanceId(Uuid::from_bytes(bytes))
+}
+
+fn pid(p: u8) -> PoolId {
+    let mut bytes = [0u8; 16];
+    bytes[0] = 0xF0;
+    bytes[15] = p;
+    PoolId(Uuid::from_bytes(bytes))
+}
+
+// =============================================================================
+// resolve_serve_target — the validation half
+// =============================================================================
+
+#[tokio::test]
+async fn resolve_rejects_unknown_then_unroutable_then_hosted() {
+    let h = Harness::new().await;
+    let state = h.state(PolicyPreset::PreferLocal);
+
+    // unknown_pool: remote pools never enter the SQLite registry, so a
+    // random id IS the "exists locally" refusal.
+    let missing = PoolId(Uuid::new_v4());
+    assert!(matches!(
+        resolve_serve_target(&state, &missing).await,
+        Err(ServeError::UnknownPool)
+    ));
+
+    // not_routable: a pool whose backend went unreachable after discovery.
+    let dead = h
+        .register_backend(
+            "http://127.0.0.1:1/v1",
+            BackendKind::LmStudio,
+            "m-dead",
+            (1.0, 1.0),
+        )
+        .await;
+    let dead_pool = pool_id_of(&h, &dead).await;
+    h.pools
+        .record_backend_probe(&dead, false, None, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        resolve_serve_target(&state, &dead_pool).await,
+        Err(ServeError::NotRoutable)
+    ));
+
+    // hosted_excluded: a routable non-Local pool refuses fail-closed (the
+    // third belt — projection and ingest already exclude hosted rows).
+    let hosted = h
+        .register_backend_custom(
+            "http://127.0.0.1:2/v1",
+            BackendKind::Anthropic,
+            "m-hosted",
+            (1.0, 1.0),
+            Residency::Resident,
+            4,
+            SovereigntyClass::HostedTrusted,
+            None,
+        )
+        .await;
+    let hosted_pool = pool_id_of(&h, &hosted).await;
+    assert!(matches!(
+        resolve_serve_target(&state, &hosted_pool).await,
+        Err(ServeError::HostedExcluded)
+    ));
+
+    // Nothing above ever raised a counter.
+    assert_eq!(h.router_state.in_flight(&dead), 0);
+    assert_eq!(h.router_state.in_flight(&hosted), 0);
+}
+
+// =============================================================================
+// serve_target — saturation, budget-0, malformed, and the happy path
+// =============================================================================
+
+#[tokio::test]
+async fn saturated_fast_rejects_but_budget_zero_never_does() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+
+    // budget = 1 + one parked flight ⇒ saturated, pre-enter (the counter is
+    // untouched by the reject).
+    let b1 = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-budget1",
+            (1.0, 1.0),
+            Residency::Resident,
+            1,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    let p1 = pool_id_of(&h, &b1).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p1).await.unwrap();
+    h.router_state.set_in_flight(b1, 1);
+    let got = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-budget1", false),
+        ServeConsumer::MeshDispatch,
+    )
+    .await;
+    assert!(matches!(got, Err(ServeError::Saturated)));
+    assert_eq!(h.router_state.in_flight(&b1), 1, "reject never increments");
+    h.router_state.set_in_flight(b1, 0);
+
+    // budget = 0 is unbounded: a preposterous in-flight count still serves.
+    let b0 = h
+        .register_backend_custom(
+            &format!("{}/b0/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-budget0",
+            (1.0, 1.0),
+            Residency::Resident,
+            0,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    let p0 = pool_id_of(&h, &b0).await;
+    let target = resolve_serve_target(&state, &p0).await.unwrap();
+    h.router_state.set_in_flight(b0, 1000);
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-budget0", false),
+        ServeConsumer::MeshDispatch,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status, 200);
+    // The serve entered + dropped its own guard: net unchanged.
+    assert_eq!(h.router_state.in_flight(&b0), 1000);
+}
+
+#[tokio::test]
+async fn malformed_body_rejects_without_touching_the_backend() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-json",
+            (1.0, 1.0),
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let got = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &axum::body::Bytes::from_static(b"not json"),
+        ServeConsumer::MeshDispatch,
+    )
+    .await;
+    assert!(matches!(got, Err(ServeError::MalformedBody)));
+    assert!(server.received_requests().await.unwrap().is_empty());
+    assert_eq!(h.router_state.in_flight(&b), 0);
+}
+
+#[tokio::test]
+async fn serve_core_restrips_peer_auth_and_rewrites_model() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "the-real-variant",
+            (1.0, 1.0),
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+
+    // The mesh path never crossed the axum ingress strip — the serve-core
+    // re-strip is the ONLY thing between a hostile peer's headers and the
+    // backend.
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &peer_headers(),
+        &body_bytes("whatever-the-peer-sent", false),
+        ServeConsumer::MeshDispatch,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status, 200);
+
+    let reqs = server.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    let req = &reqs[0];
+    assert!(
+        req.headers.get(header::AUTHORIZATION).is_none(),
+        "peer authorization must die at the re-strip"
+    );
+    assert!(
+        req.headers.get("x-api-key").is_none(),
+        "peer x-api-key must die at the re-strip"
+    );
+    assert_eq!(
+        req.headers.get("x-custom-echo").unwrap(),
+        "survives",
+        "non-auth headers forward verbatim"
+    );
+
+    // The ONE model rewrite happened here, on the serving seat; every other
+    // body field is verbatim.
+    let sent: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+    assert_eq!(sent["model"], "the-real-variant");
+    assert_eq!(sent["custom_field"], 42);
+    assert_eq!(sent["messages"][0]["content"], "hi");
+    assert_eq!(h.router_state.in_flight(&b), 0, "guard balanced");
+}
+
+#[tokio::test]
+async fn consumer_discriminant_threads_to_credential_resolved() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+
+    // Two keyed backends with two distinct credentials — the resolver cache
+    // is per-credential, so each serve is a real store egress and audits.
+    let cred_mesh = h.enroll_test_credential(b"sk-mesh-secret").await;
+    let cred_local = h.enroll_test_credential(b"sk-local-secret").await;
+    let b_mesh = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-mesh-keyed",
+            (1.0, 1.0),
+            Residency::Resident,
+            4,
+            SovereigntyClass::Local,
+            Some(cred_mesh),
+        )
+        .await;
+    let b_local = h
+        .register_backend_custom(
+            &format!("{}/local/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-local-keyed",
+            (1.0, 1.0),
+            Residency::Resident,
+            4,
+            SovereigntyClass::Local,
+            Some(cred_local),
+        )
+        .await;
+    let state = h.state(PolicyPreset::PreferLocal);
+
+    for (pool_backend, model, consumer) in [
+        (&b_mesh, "m-mesh-keyed", ServeConsumer::MeshDispatch),
+        (&b_local, "m-local-keyed", ServeConsumer::EndpointDispatch),
+    ] {
+        let p = pool_id_of(&h, pool_backend).await;
+        let target = resolve_serve_target(&state, &p).await.unwrap();
+        let reply = serve_target(
+            &state,
+            &target,
+            ApiFlavor::OpenAiCompatible,
+            false,
+            &HeaderMap::new(),
+            &body_bytes(model, false),
+            consumer,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reply.status, 200);
+    }
+
+    // Decode every credential.resolved payload: one per consumer, each
+    // carrying its own backend id as context.
+    use prost::Message;
+    let mut seen: Vec<(String, String)> = h
+        .audit
+        .query(proxenos_audit::AuditQuery {
+            event_kind: Some("credential.resolved".to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let p = proxenos_proto::audit::CredentialResolvedPayload::decode(e.payload.as_slice())
+                .unwrap();
+            (p.consumer, p.context)
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        vec![
+            ("endpoint_dispatch".to_string(), b_local.0.to_string()),
+            ("mesh_dispatch".to_string(), b_mesh.0.to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cold_pool_serves_through_ensure_loaded() {
+    use proxenos_backends::{AdapterError, BackendAdapter, ProbeResult};
+    use proxenos_credentials::Secret;
+
+    /// Records `ensure_loaded` calls (the serve-through-load arm's witness).
+    struct RecordingAdapter {
+        loaded: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl BackendAdapter for RecordingAdapter {
+        fn kind(&self) -> BackendKind {
+            BackendKind::LmStudio
+        }
+
+        async fn probe(
+            &self,
+            _endpoint_url: &str,
+            _credential: Option<&Secret>,
+        ) -> Result<ProbeResult, AdapterError> {
+            Ok(ProbeResult {
+                reachable: false,
+                backend_version: None,
+                observed_memory_ceiling_bytes: None,
+                pools: Vec::new(),
+            })
+        }
+
+        async fn ensure_loaded(
+            &self,
+            _endpoint_url: &str,
+            _credential: Option<&Secret>,
+            model_variant_id: &str,
+        ) -> Result<(), AdapterError> {
+            self.loaded
+                .lock()
+                .unwrap()
+                .push(model_variant_id.to_string());
+            Ok(())
+        }
+    }
+
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    let b = h
+        .register_backend_custom(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "m-cold",
+            (1.0, 1.0),
+            Residency::Evictable,
+            4,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let loaded = Arc::new(Mutex::new(Vec::new()));
+    let adapters: Arc<[Box<dyn BackendAdapter>]> = Arc::from(vec![Box::new(RecordingAdapter {
+        loaded: loaded.clone(),
+    })
+        as Box<dyn BackendAdapter>]);
+    let state = h.state_with_adapters(PolicyPreset::PreferLocal, adapters);
+
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-cold", false),
+        ServeConsumer::MeshDispatch,
+    )
+    .await
+    .unwrap();
+
+    // Cold is never a reject: the request served THROUGH the load.
+    assert_eq!(reply.status, 200);
+    assert_eq!(loaded.lock().unwrap().as_slice(), ["m-cold".to_string()]);
+}
+
+#[tokio::test]
+async fn connect_failure_is_failover_eligible_and_balances() {
+    let h = Harness::new().await;
+    let b = h
+        .register_backend(
+            "http://127.0.0.1:1/v1",
+            BackendKind::LmStudio,
+            "m-conn",
+            (1.0, 1.0),
+        )
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let got = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-conn", false),
+        ServeConsumer::MeshDispatch,
+    )
+    .await;
+    let Err(e) = got else {
+        panic!("dead backend must fail")
+    };
+    assert!(matches!(e, ServeError::ConnectFailed(_)));
+    assert!(e.failover_eligible());
+    assert!(!e.audit_as_denied());
+    assert_eq!(h.router_state.in_flight(&b), 0, "guard dropped on the miss");
+}
+
+#[tokio::test]
+async fn streamed_reply_drop_balances_the_counter() {
+    let h = Harness::new().await;
+    let (url, observed_close, _task) = spawn_hold_open_backend().await;
+    let b = h
+        .register_backend(&url, BackendKind::LmStudio, "m-stream", (1.0, 1.0))
+        .await;
+    let p = pool_id_of(&h, &b).await;
+    let state = h.state(PolicyPreset::PreferLocal);
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        true,
+        &HeaderMap::new(),
+        &body_bytes("m-stream", true),
+        ServeConsumer::MeshDispatch,
+    )
+    .await
+    .unwrap();
+    let ServeBody::Streamed(mut s) = reply.body else {
+        panic!("stream=true must yield a streamed body")
+    };
+    // First chunk arrives; the flight is up.
+    let first = s.next().await.unwrap().unwrap();
+    assert!(!first.is_empty());
+    assert_eq!(h.router_state.in_flight(&b), 1);
+    // The consumer walks away mid-body: the guard must drop and the upstream
+    // must observe the abort.
+    drop(s);
+    for _ in 0..100 {
+        if h.router_state.in_flight(&b) == 0
+            && observed_close.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!(
+        "counter/upstream not drained: in_flight={} closed={}",
+        h.router_state.in_flight(&b),
+        observed_close.load(std::sync::atomic::Ordering::SeqCst)
+    );
+}
+
+// =============================================================================
+// The remote divert (forward_chain → MeshInferenceDialer), via the HTTP path
+// =============================================================================
+
+/// What the fake dialer records about the one request it saw.
+struct Recorded {
+    peer_device_uuid: String,
+    pool_id: PoolId,
+    model_variant_id: String,
+    stream: bool,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+    /// The requester's in-flight count for the remote backend, read INSIDE
+    /// the dial — proves the guard was entered before the dial.
+    in_flight_at_dial: u32,
+}
+
+enum DialBehavior {
+    /// Respond 200 with these body chunks.
+    Ok(Vec<Result<&'static [u8], &'static str>>),
+    Refuse(&'static str),
+}
+
+struct FakeDialer {
+    behavior: DialBehavior,
+    recorded: Mutex<Option<Recorded>>,
+    router_state: Arc<proxenos_routing::RouterState>,
+    remote_backend: BackendInstanceId,
+    dials: AtomicU32,
+}
+
+#[async_trait::async_trait]
+impl MeshInferenceDialer for FakeDialer {
+    async fn dial_inference(
+        &self,
+        request: MeshInferenceRequest,
+    ) -> Result<MeshInferenceResponse, MeshDialError> {
+        self.dials.fetch_add(1, Ordering::SeqCst);
+        *self.recorded.lock().unwrap() = Some(Recorded {
+            peer_device_uuid: request.peer_device_uuid,
+            pool_id: request.pool_id,
+            model_variant_id: request.model_variant_id,
+            stream: request.stream,
+            headers: request.headers,
+            body: request.body,
+            in_flight_at_dial: self.router_state.in_flight(&self.remote_backend),
+        });
+        match &self.behavior {
+            DialBehavior::Refuse(reason) => Err(MeshDialError::Refused(reason.to_string())),
+            DialBehavior::Ok(chunks) => {
+                let items: Vec<Result<axum::body::Bytes, ByteStreamError>> = chunks
+                    .iter()
+                    .map(|c| match c {
+                        Ok(bytes) => Ok(axum::body::Bytes::from_static(bytes)),
+                        Err(msg) => Err(Box::<dyn std::error::Error + Send + Sync>::from(
+                            msg.to_string(),
+                        )),
+                    })
+                    .collect();
+                let mut headers = HeaderMap::new();
+                headers.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+                let body: BoxStream<'static, Result<axum::body::Bytes, ByteStreamError>> =
+                    stream::iter(items).boxed();
+                Ok(MeshInferenceResponse {
+                    status: 200,
+                    headers,
+                    body,
+                })
+            }
+        }
+    }
+}
+
+const ODIN_UUID: &str = "0d3f-odin-device-uuid";
+
+#[tokio::test]
+async fn divert_forwards_verbatim_and_relays_the_reply() {
+    let h = Harness::new().await;
+    let remote_bid = bid(2);
+    let remote_pid = pid(2);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(remote_pid, "odin-only-model", (0.0, 0.0))],
+    );
+    let dialer = Arc::new(FakeDialer {
+        behavior: DialBehavior::Ok(vec![Ok(br#"{"ok":"remote"}"#)]),
+        recorded: Mutex::new(None),
+        router_state: h.router_state.clone(),
+        remote_backend: remote_bid,
+        dials: AtomicU32::new(0),
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer.clone());
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let sent = body_bytes("odin-only-model", false);
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("{base}/v1/chat/completions"))
+        .header(header::AUTHORIZATION, "Bearer client-key")
+        .header("x-custom-echo", "survives")
+        .body(sent.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let body = resp.bytes().await.unwrap();
+    assert_eq!(&body[..], br#"{"ok":"remote"}"#);
+
+    let rec = dialer.recorded.lock().unwrap().take().unwrap();
+    // VERBATIM: the exact client bytes, no requester-side rewrite.
+    assert_eq!(rec.body, sent);
+    // Post-strip: client auth died at ingress; survivors forward.
+    assert!(rec.headers.get(header::AUTHORIZATION).is_none());
+    assert_eq!(rec.headers.get("x-custom-echo").unwrap(), "survives");
+    // Threading: the origin's device UUID + the remote pool identity + the
+    // grant-mint input.
+    assert_eq!(rec.peer_device_uuid, ODIN_UUID);
+    assert_eq!(rec.pool_id, remote_pid);
+    assert_eq!(rec.model_variant_id, "odin-only-model");
+    assert!(!rec.stream);
+    // The advisory self-throttle: the flight was counted under the REMOTE
+    // BackendInstanceId before the dial...
+    assert_eq!(rec.in_flight_at_dial, 1);
+    // ...and balanced once the buffered reply was consumed.
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+
+    shutdown.cancel();
+}
+
+#[tokio::test]
+async fn divert_refusal_walks_the_chain_to_a_local_candidate() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    // Local candidate is EXPENSIVE, remote is free ⇒ under PreferCheapest
+    // the remote ranks first, so the refusal→walk-on is observable.
+    let local_b = h
+        .register_backend(
+            &format!("{}/v1", server.uri()),
+            BackendKind::LmStudio,
+            "shared-model",
+            (9.0, 9.0),
+        )
+        .await;
+    let remote_bid = bid(3);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(pid(3), "shared-model", (0.0, 0.0))],
+    );
+    let dialer = Arc::new(FakeDialer {
+        behavior: DialBehavior::Refuse("saturated"),
+        recorded: Mutex::new(None),
+        router_state: h.router_state.clone(),
+        remote_backend: remote_bid,
+        dials: AtomicU32::new(0),
+    });
+    let mut state = h.state(PolicyPreset::PreferCheapest);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer.clone());
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("shared-model", false))
+        .send()
+        .await
+        .unwrap();
+    // The refusal was before-first-byte: the chain walked on to the local
+    // candidate and the client never saw the miss.
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    // Both guards balanced: the remote miss dropped at the walk, the local
+    // serve at response completion.
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+    assert_eq!(h.router_state.in_flight(&local_b), 0);
+
+    shutdown.cancel();
+}
+
+#[tokio::test]
+async fn dialer_none_makes_the_remote_arm_structurally_dead() {
+    let h = Harness::new().await;
+    let remote_bid = bid(4);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(pid(4), "odin-only-model", (0.0, 0.0))],
+    );
+    // fleet_view set but NO dialer: the remote candidate is skipped like a
+    // local candidate whose backend vanished — the chain exhausts.
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("odin-only-model", false))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 502);
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+
+    shutdown.cancel();
+}
+
+#[tokio::test]
+async fn remote_mid_buffer_death_is_the_same_502_never_a_retry() {
+    let h = Harness::new().await;
+    let remote_bid = bid(5);
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        remote_bid,
+        &[(pid(5), "odin-only-model", (0.0, 0.0))],
+    );
+    let dialer = Arc::new(FakeDialer {
+        // The response BEGAN (InfRespHeader equivalent) then died mid-body.
+        behavior: DialBehavior::Ok(vec![Ok(b"{\"par"), Err("mesh stream truncated")]),
+        recorded: Mutex::new(None),
+        router_state: h.router_state.clone(),
+        remote_backend: remote_bid,
+        dials: AtomicU32::new(0),
+    });
+    let mut state = h.state(PolicyPreset::PreferLocal);
+    state.fleet_view = Some(fleet);
+    state = state.with_mesh_dialer(dialer.clone());
+
+    let (base, shutdown, _h1) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .body(body_bytes("odin-only-model", false))
+        .send()
+        .await
+        .unwrap();
+    // The buffered remote arm mirrors the local one: the began-response
+    // death is a 502, never a second dial.
+    assert_eq!(resp.status().as_u16(), 502);
+    assert_eq!(dialer.dials.load(Ordering::SeqCst), 1);
+    assert_eq!(h.router_state.in_flight(&remote_bid), 0);
+
+    shutdown.cancel();
+}
+
+// =============================================================================
+// /v1/models — the flag-gated fleet union (ADR 0018)
+// =============================================================================
+
+#[tokio::test]
+async fn models_union_is_flag_gated_and_dedups_by_exact_string() {
+    let h = Harness::new().await;
+    h.register_backend(
+        "http://127.0.0.1:1/v1",
+        BackendKind::LmStudio,
+        "shared-model",
+        (1.0, 1.0),
+    )
+    .await;
+
+    // Flag off (fleet_view None): local only — and byte-identical to a
+    // present-but-empty fleet view.
+    let (base_off, shutdown_off, _h1) = serve(h.state(PolicyPreset::PreferLocal)).await;
+    let off = reqwest::get(format!("{base_off}/v1/models"))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    shutdown_off.cancel();
+
+    let mut empty_state = h.state(PolicyPreset::PreferLocal);
+    empty_state.fleet_view = Some(Arc::new(FleetView::new(Duration::from_secs(30))));
+    let (base_empty, shutdown_empty, _h2) = serve(empty_state).await;
+    let empty = reqwest::get(format!("{base_empty}/v1/models"))
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    shutdown_empty.cancel();
+    assert_eq!(off, empty, "an empty fleet view is byte-identical to none");
+
+    // Flag on with a peer serving one shared + one exclusive model: the
+    // union dedups the shared id (exact string) and appends the exclusive.
+    let fleet = remote_fleet(
+        ODIN_UUID,
+        "odin",
+        bid(6),
+        &[
+            (pid(6), "shared-model", (0.0, 0.0)),
+            (pid(7), "odin-only-model", (0.0, 0.0)),
+        ],
+    );
+    let mut on_state = h.state(PolicyPreset::PreferLocal);
+    on_state.fleet_view = Some(fleet);
+    let (base_on, shutdown_on, _h3) = serve(on_state).await;
+    let on: serde_json::Value = reqwest::get(format!("{base_on}/v1/models"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    shutdown_on.cancel();
+    let ids: Vec<&str> = on["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids.iter().filter(|id| **id == "shared-model").count(),
+        1,
+        "exact-string dedup"
+    );
+    assert!(
+        ids.contains(&"odin-only-model"),
+        "the union lists the peer's exclusive model"
+    );
+}

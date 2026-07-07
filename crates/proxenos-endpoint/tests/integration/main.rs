@@ -11,4 +11,5 @@ mod common;
 mod dispatch_wiremock;
 mod host_listener;
 mod load_on_demand;
+mod serve_core;
 mod streaming;
