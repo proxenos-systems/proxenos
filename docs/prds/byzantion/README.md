@@ -2,9 +2,10 @@
 
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
-> CLOSED (2026-07-09, `0.16.0`); phases 5–7 are sketches (the discovery phase
-> was inserted as phase-5 at the phase-4 kickoff — fleet UI and billing
-> shifted to 6 and 7).
+> CLOSED (2026-07-09, `0.16.0`); phase-5 OPEN (PRD ratified 2026-07-07,
+> planned in parallel with phase-4's implementation); phases 6–7 are sketches
+> (the discovery phase was inserted as phase-5 at the phase-4 kickoff — fleet
+> UI and billing shifted to 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -89,19 +90,27 @@ the phase close at `0.16.0`. Deferred with recorded triggers: session/cache
 affinity (`future/0033` §4), hosted-cross-node, `PoolObserve`, envelope
 renewal.
 
-### byzantion/phase-5 — Fleet discovery & the embedded coordinator (sketch)
+### byzantion/phase-5 — Fleet discovery & the embedded coordinator — **OPEN** ([PRD](phase-5-fleet-discovery-and-embedded-coordinator.md), ratified 2026-07-07)
 
-`future/0043` §1–§4 + §7, re-placed here by the phase-4 kickoff (the phase-4
-PRD's ledger entry 1 — the routing phase's scope tripwire fired; §1–§4 were
-read at that kickoff as phase-3 instructed): the transparency requirement
-(adding a relay/region never requires per-seat config edits; static config
-demoted to bootstrap + override), the phone-signed authorized-relay-set
-ceiling with mutable selection policy beneath it (a possible
-`SNAPSHOT_FORMAT_VERSION` bump — an ADR event that `future/0042`'s domain
-separation rides), the multi-region agora identity decision (§3), and the
-coordinator-SERVING-half-into-proxd plan of record (§7 — the ADR, the
-deliberate endpoint-routing growth, the `register()` tripwire's removal, the
-ZDR-inside-a-persistent-daemon guard designed FIRST).
+`future/0043` §1–§4 + §7 executed (re-placed here by the phase-4 kickoff —
+the phase-4 PRD's ledger entry 1): the membership snapshot grows the
+phone-signed **authorized-relay-set ceiling** — mesh-cert format v2, the ONE
+format bump, with `future/0042`'s signature domain separation riding the
+same bump for all three root-signed types
+([ADR 0019](../../decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md));
+ceremony request v3 (relays REQUIRED, may be empty — LAN-only explicit);
+the ceiling enforced seat-side with mutable `relay_selection` beneath it,
+static relay/coordinator config demoted to bootstrap + override
+(within-posture changes apply live, zero restarts); and the coordinator
+SERVING half embedded in proxd behind `serve_coordinator` — the phase-2
+`register()` tripwire retired deliberately, the
+ZDR-inside-a-persistent-daemon guard designed FIRST and passed
+([ADR 0020](../../decisions/0020-embedded-coordinator-serving-in-proxd.md);
+the relay half NEVER enters proxd). Five milestones; the m55 capstone close
+is the phase close at `0.17.0`; audit kinds STAY 51. Deferred with recorded
+triggers: multi-region agora identity (§3 — a real second agora region),
+relay entitlement (§5 → phase-7), the selection UX (→ phase-6), agora OCI
+packaging.
 
 ### byzantion/phase-6 — Fleet UI (sketch)
 
