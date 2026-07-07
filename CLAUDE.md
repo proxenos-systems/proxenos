@@ -186,6 +186,15 @@ the graduation capstone (`results/M2.4.jsonl` PASS: the SAME M1.5 SE root
 signed epochs 2/3, agora distributed under `Production`, fsn1 PERMANENTLY
 SE + `Production`). Close texts in the PRD milestone sections.
 
+**Closed: byzantion/phase-3 — cross-machine identity** (`0.15.0`; PRD
+`docs/prds/byzantion/phase-3-cross-machine-identity.md`): 3.1 the capability
+envelope primitive (Ed25519, domain-separated, golden-vectored) · 3.2 the
+typed `Requestor` + the envelope-gated mesh ingress (`proxenos/a2a/1`, tag
+96, kinds 46→49) · 3.3 ceremony request v2 + the epoch-4 re-key · 3.4 the
+m34 capstone (`results/M3.4.jsonl` PASS: cross-node audit reads attributed
+via `FleetPeer`, refusal arms live, the fleet at epoch 5). Close texts in
+the PRD milestone sections.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -196,8 +205,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **49**; workspace version **0.14.0** (the
-byzantion/phase-2 close — no bump until the byzantion/phase-3 close; the
+Registered audit kinds total **49**; workspace version **0.15.0** (the
+byzantion/phase-3 close — no bump until the byzantion/phase-4 close; the
 count moved 46→49 with byzantion/3.2's three a2a/envelope kinds). The full
 version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
@@ -250,7 +259,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity · 4 routing · 5 UI · 6 billing (3–6 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing · 5 UI · 6 billing (4–6 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -414,10 +423,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   caller-type/recipe-id branching to the attribution path.
 - The seat boundary is the mesh ingress, NOT the host listener (v1.0/8r): per-principal
   auth is the `Requestor::FleetPeer` signed envelope (`future/0022` discharged — the
-  five-clause serving gate on `proxenos/a2a/1`, byzantion/3.2; the recorded-live proof
-  is the 3.4 capstone); a listener-local token can't attribute a seat, so the host
-  listener never gains token/seat/RBAC logic and multi-seat infra disables it for
-  mesh/UDS (the IMDSv1 trap).
+  five-clause serving gate on `proxenos/a2a/1`, byzantion/3.2; ENFORCED recorded-live
+  at byzantion/3.4, `results/M3.4.jsonl`); a listener-local token can't attribute a
+  seat, so the host listener never gains token/seat/RBAC logic and multi-seat infra
+  disables it for mesh/UDS (the IMDSv1 trap).
 
 ### Credentials
 - `Secret` has no `Display` / `Serialize` / `PartialEq` / public-field access (four
@@ -740,6 +749,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   per member (32-byte hex, ≠ `endpoint_id`); Proxenos Root accepts v2 ONLY (v1
   refuses loudly naming the version); capability-key custody is the transport-key
   idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in invariants.md.
+- The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
+  (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
+  attribution under `Production` + the durable SE root, refusal arms live; the
+  host listener gained nothing) — full text in invariants.md.
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.

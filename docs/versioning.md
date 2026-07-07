@@ -91,7 +91,7 @@ row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
 | `0.12.1` | patch: post-phase-12 docs de-risk (`future/0031` Path B) |
 | `0.13.0` | byzantion/phase-1 close (mesh transport) — the first decoupled minor |
 | `0.14.0` | byzantion/phase-2 close (fleet coordination: agora, the base coordinator; the durable-root graduation) |
-| `0.15.0` | **PLANNED** — byzantion/phase-3 close (cross-machine identity & audit: `Requestor::FleetPeer`, the signed capability envelope) |
+| `0.15.0` | byzantion/phase-3 close (cross-machine identity & audit: `Requestor::FleetPeer`, the signed capability envelope; the m34 capstone — the fleet at epoch 5) |
 
 ## One-time artifacts
 

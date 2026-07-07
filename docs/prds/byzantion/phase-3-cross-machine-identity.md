@@ -1,8 +1,10 @@
 # PRD: byzantion/phase-3 — Cross-machine identity and audit (Requestor::FleetPeer + the signed capability envelope)
 
-> **Status: OPEN** — spec ratified in the phase-planning session (operator
-> sign-off on all six forks, 2026-07-05 — the resolved-decisions ledger below);
-> four milestones, the executable-spec pattern (each milestone section IS the
+> **Status: CLOSED 2026-07-07 at `0.15.0`** (the byzantion/3.4 close IS the
+> phase close — the close text is the 3.4 milestone section's blockquote).
+> Spec was ratified in the phase-planning session (operator sign-off on all
+> six forks, 2026-07-05 — the resolved-decisions ledger below); four
+> milestones, the executable-spec pattern (each milestone section IS the
 > spec the implementation session executes; the `0556d93` precedent).
 > **Read first (verify against the tree — don't trust this PRD's summaries):**
 > `future/0022` (the envelope seam, decided-on-paper), `future/0040` (the typed
@@ -672,6 +674,40 @@ executed through step 5; the export is 3.4's input, not yet distributed).
 
 **byzantion/3.4 — the m34 capstone: the recorded cross-node call
 (recorded-live; the close IS the phase close at `0.15.0`).**
+
+> **Status: CLOSED 2026-07-07** (three commits on
+> `feat/byzantion-3.4-capstone`: the m34 runner; the recorded run; this
+> close — the phase close at `0.15.0`). Exit verified: `results/M3.4.jsonl`
+> PASS on every gating criterion, zero deferrals (policy + hardware named
+> per run; proxd `55f0b13` on all four seats): epoch 4 distributed
+> coordinator-source to EVERY seat incl. the throwaway (0.52–0.73 s push
+> on the durable seats under the 60 s poll; join files byte-untouched;
+> zero rejections); the tag-96 reads origin-tagged end-to-end (mac → odin
+> AND frigg); FleetPeer attribution on the serving chains (all-None actor
+> columns, payload-borne issuer + `on_behalf_of`) beside REAL actors on
+> the issuer's `mesh.a2a_requested`; the reading chain's hash sequence a
+> byte-identical prefix before/after the reads (nothing foreign appended —
+> origin tags never hashed); the refusal arms live on the serving chain
+> (`audience_mismatch` minted-for-odin-presented-to-frigg · `expired` ·
+> `insufficient_grant` — the same-grant probe: a TaskManage-wrapped
+> envelope refused where the SystemMetadata-wrapped ones served, beside
+> the local tag-13 read · `unknown_issuer` — the stray issuer SERVED under
+> epoch 4 then refused after the epoch-5 install, with the sweep half
+> recorded: survivor teardowns 0.5–0.7 s `reason=revoked`, 16 code-1
+> refused redials, relay `revocation_disconnect`, no re-registration,
+> 300 s span); the phone's monotonic guard held (the byte-identical
+> epoch-4 request refused on-device naming epoch 4; epoch 5 signed exactly
+> `last_signed + 1 = 5`). The keyless arm recorded as the named
+> hermetic-only descope. Run notes: the stray seat ran as a SECOND proxd
+> co-located on the Mac (isolated `XDG_RUNTIME_DIR` — seats are
+> daemon-scoped, not host-scoped); the raw arms presented as `pub` (a
+> member every epoch that never runs a daemon — the clause-4 audit-datum
+> semantics made visible); agora's boot file was refreshed to the epoch-5
+> export (deployment-authored, the graduated posture's sanctioned refresh)
+> and restart-probed (`fetch newer epoch=5 verified=true`). End state: the
+> durable five-member fleet at epoch 5, capability slots live. The one new
+> spike-only dep: `proxenos-capabilities` (the raw arms wrap the
+> PRODUCTION grant encoding). No workspace code change; kinds stay 49.
 
 > Sequencing within the run: distribute epoch 4 (phone → `coord-publish` →
 > agora → fleet, the m24 pipeline) → the positive arm → the refusal arms →
