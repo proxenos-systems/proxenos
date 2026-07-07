@@ -1096,6 +1096,18 @@ See also `docs/architecture/sandboxing.md`,
   bind-time credential, `PoolManage`-gated, plaintext never returned — see the
   `Broker::resolve_for_daemon` invariant above. Its `credential.resolved` egress
   is attributed to the distinct `pool_calibrate` consumer.
+- **The scorer factor set grew `network_distance` at byzantion/4.1**
+  (append-only growth: `locality` keeps its name as the SOVEREIGNTY
+  contribution with its original values; `RouteExplanation` and the
+  `route.decided` payload append fields, never rename). The **neutrality
+  property is normative**: any candidate set containing no mesh peer —
+  hosted included — ranks byte-identically to the pre-fleet engine
+  (table-pinned; the regression suite is the standing bar). Remote
+  candidates enter `decide()` only through the snapshot's remote-view side
+  (`CrossNodeBackendView`-typed — `endpoint_url` structurally absent; a
+  view is never widened into a `BackendInstance`). `FilterStage` gained
+  `PeerUnreachable` + `CapabilityGate` (append-only): presence gates
+  CANDIDACY with a named near-miss, never authorization.
 
 ---
 

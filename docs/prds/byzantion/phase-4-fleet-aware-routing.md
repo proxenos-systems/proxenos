@@ -470,6 +470,48 @@ START; the sweep governs stream LIFE).
 **byzantion/4.1 — routing generalization (the trunk head; pure-engine,
 hermetic, iroh-free).**
 
+> **Status: CLOSED 2026-07-06** (commits on
+> `feat/byzantion-4.1-routing-generalization`; the default `--workspace` gate
+> green, kinds 49 everywhere, no version bump). Landed as specced; the
+> executor-refined shapes, recorded:
+> the **neutrality construction is arithmetic, not approximate** — each
+> preset's locality weight is split EXACTLY IN HALF between `locality`
+> (sovereignty) and `network_distance`, and the scorer sums the pair FIRST;
+> with the hosted pin (`s_nd = s_locality` for every non-mesh candidate),
+> `w/2` being a power-of-two division makes the pair reproduce the pre-split
+> contribution `fl(w·x)` bit-for-bit, so the neutrality suite compares
+> `f64::to_bits` (a frozen `OldReferenceScorer` — the pre-4.1 scorer
+> verbatim, installed through the `RouteScorer` seam — is the "old engine";
+> `neutrality_table` + `neutrality_proptest`, 1024 arbitrary no-mesh
+> snapshots, plus `remote_table` for the new behavior). A 50/50 re-tune
+> re-derives the argument, never just the literals. **Filter order**:
+> TargetMatch → Flavor → ContextWindow → Modality → PeerUnreachable →
+> CapabilityGate → HostedGate (request-shape filters first — the more
+> informative attribution; absence beats scope for a dead peer; the hosted
+> gate keeps its "but for the flag" last position — no-mesh near-miss
+> reports are byte-identical too). **Structural origin**: the snapshot's
+> `remote_backends` map (`RemoteBackendEntry` = view + `origin_device_uuid`
+> + advisory `rtt_ms`/`present`) behind an internal `BackendRef`;
+> `backend_for` stays LOCAL-only (the 4.3 divert seam) and
+> `RouteCandidate.origin` carries the attribution the codec reads. The
+> fleet-use scope is a snapshot input (`fleet_use_patterns`,
+> `model_filter`-idiom prefixes; `None` = blanket — `CapabilityGate` never
+> fires until an operator scopes it; the config key that feeds it is 4.2+
+> material). The mesh-peer distance value is `REF/(REF + rtt/shape)` with a
+> log₂ body-size `shape` — constants non-normative (the normative properties
+> — monotone in RTT, monotone in body size, 0.5-neutral on unmeasured RTT —
+> are table-pinned). Wire appends as allocated:
+> `CrossNodeBackendViewProto.concurrency_budget = 8` (0 = unbounded, NOT an
+> Option sentinel — a pre-4.1 peer's view honestly decodes "no stated
+> bound"), `FilterStageProto` 6/7, `RouteExplanationProto.network_distance
+> = 8`, `RouteCandidateProto` 4/5, `RouteDecidedPayload` 9/10 (+ the
+> payload-shape tests). The serving-side projection fn landed as
+> `BackendInstance::cross_node_view() -> Option<…>` (field-by-field;
+> non-`Local` sovereignty → `None` — ledger entry 6's serving half,
+> wire-consumed at 4.2). The app's dry-run pane stays faithful
+> (`RouteFactors.network_distance` + regenerated bindings + the two stage
+> strings; both proto-enum render sites are compile-forced matches).
+
 *What lands where:* `proxenos-routing` — the snapshot's remote-view side,
 the locality split, the two new filter stages, the neutrality suite;
 `proxenos-pools` — the `CrossNodeBackendViewProto` `concurrency_budget`
