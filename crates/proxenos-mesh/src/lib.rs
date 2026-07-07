@@ -27,7 +27,8 @@
 //! `Requestor::FleetPeer` via the signed envelope, threaded by the daemon's
 //! handler. Unexpected streams on the presence ALPN are still closed unread;
 //! inbound `proxenos/coord/1` remains prohibited (`future/0043` §7 —
-//! byzantion/phase-4).
+//! byzantion/phase-5; re-placed at the phase-4 kickoff, the phase-4 PRD's
+//! ledger entry 1).
 //!
 //! # ALPN registry (append-only — ALPN strings are wire-visible forever)
 //!

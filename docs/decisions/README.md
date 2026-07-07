@@ -43,6 +43,8 @@ When the same change touches all three, write the ADR first (decision + rational
 | [0014](./0014-trust-posture-and-recovery-reservation.md) | Trust posture: hardware-rooted v2 launch, seed-escrow recovery reserved | Accepted |
 | [0015](./0015-mesh-transport-iroh.md) | Mesh transport: iroh / dial-by-EndpointId | Accepted |
 | [0016](./0016-cert-format-multi-authority-reservations.md) | Certificate format reservations for multi-authority, multi-provenance roots | Accepted |
+| [0017](./0017-fleet-inference-data-plane.md) | The fleet inference data plane (`proxenos/inference/1`) | Accepted |
+| [0018](./0018-cross-node-model-namespace.md) | The cross-node model namespace (native IDs verbatim, alias-mediated) | Accepted |
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
 

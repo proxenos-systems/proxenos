@@ -876,13 +876,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/architecture/licensing-and-contribution.md` — open-core/AGPL boundary, the
   copyright-ownership shield, dual-license + CLA (HA-CAA, §2.3 "any terms"), and the
   in-repo `ee/` license boundary (ADR 0010; full rules in `invariants.md`).
-- `docs/decisions/0001–0016-*.md` — ADRs (Rust; no local TCP; inference backends; v1
+- `docs/decisions/0001–0018-*.md` — ADRs (Rust; no local TCP; inference backends; v1
   product pivot; defer mesh to v2; sandboxed harnesses; sandbox-session authority
   hardening; rootless-by-default native-Linux backend; AGPL open-core + CLA;
   coordinator open/closed — the zero-knowledge licensing line; device-cert format +
   trust chain; zero-knowledge boundary; windows-native HCS UVM backend; trust
   posture + recovery reservation; mesh transport = iroh; cert-format reservations
-  for multi-authority/multi-provenance roots — the freeze checklist is seven items).
+  for multi-authority/multi-provenance roots — the freeze checklist is seven items;
+  the fleet inference data plane; the cross-node model namespace).
 - `docs/prds/v1.0/README.md` — canonical v1.0 phase plan; phase PRDs land at
   `docs/prds/v1.0/phase-N-*.md`. `docs/prds/byzantion/README.md` — the mesh
   (generation Β) phase plan (phase-1 OPEN).

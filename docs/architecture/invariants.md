@@ -1748,7 +1748,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (`future/0006`/`0033` triggers recorded). The a2a ALPN is bound IFF a
   handler is configured (fail-closed); presence connections still close
   unexpected streams unread; inbound `proxenos/coord/1` remains prohibited
-  (`future/0043` §7 — byzantion/phase-4). The a2a stream semantics are a
+  (`future/0043` §7 — byzantion/phase-5, re-placed at the phase-4 kickoff:
+  the phase-4 PRD's ledger entry 1). The a2a stream semantics are a
   two-way door behind the ALPN version; the envelope wire format is FROZEN
   from birth (domain-separated signature, golden-vectored; a
   trust-affecting change is a new envelope `format_version`).

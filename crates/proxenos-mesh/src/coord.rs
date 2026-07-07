@@ -226,7 +226,8 @@ pub struct DirectoryPublish {
 }
 
 /// Directory query (the full listing; fleet-scale pagination is a recorded
-/// non-need until byzantion/phase-4 topology work).
+/// non-need until fleet-scale topology work — byzantion/phase-5+, re-placed
+/// at the phase-4 kickoff; trigger: fleet-scale pain).
 #[derive(Clone, PartialEq, Message)]
 pub struct DirectoryQuery {}
 

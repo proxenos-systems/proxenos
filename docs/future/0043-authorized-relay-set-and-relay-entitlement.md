@@ -120,6 +120,14 @@ Work items this implies:
 
 ## 7. Coordinator-in-proxd — RATIFIED plan of record (operator, 2026-07-06)
 
+> **Placement update (2026-07-07, the byzantion/phase-4 kickoff):** §1–§4
+> were read at the phase-4 kickoff as the trigger below instructs; the
+> landing home for §1–§4 + §7 is now **byzantion/phase-5 "fleet discovery &
+> the embedded coordinator"** (the phase-4 PRD's resolved-decisions ledger,
+> entry 1 — the routing phase's scope tripwire fired; the plan of record
+> itself is unchanged). The byzantion README carries the restructured phase
+> plan.
+
 "Should agora fold into proxd as a mode, since proxd runs everywhere?" —
 **decided: yes, for the coordinator half.** The operator ratified merging
 the coordinator SERVING half into proxd (or splitting `proxenos-agora` into

@@ -1,8 +1,10 @@
 # Byzantion — mesh phase plan (the second product generation)
 
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
-> (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phases 4–6
-> are sketches.
+> (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4 OPEN
+> (PRD ratified 2026-07-07); phases 5–7 are sketches (the discovery phase was
+> inserted as phase-5 at the phase-4 kickoff — fleet UI and billing shifted to
+> 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -27,8 +29,8 @@ v1.x extension phases; the phase-11 precedent). Pre-1.0, a phase close bumps the
 
 ## Phase plan
 
-Phase-1 is the serialized trunk (the transport one-way doors); phases 2–4 build on it
-in order; 5 and 6 ride the product layer. Detailed PRDs land per-phase as each opens.
+Phase-1 is the serialized trunk (the transport one-way doors); phases 2–5 build on it
+in order; 6 and 7 ride the product layer. Detailed PRDs land per-phase as each opens.
 
 ### byzantion/phase-1 — Mesh transport — **CLOSED 2026-07-04, `0.13.0`** ([PRD](phase-1-mesh-transport.md))
 
@@ -70,20 +72,45 @@ the serving seat's chain. Audit kinds 46 → 49 at the 3.2 code commit. Four
 milestones; close version `0.15.0`. All six planning forks operator-ratified
 2026-07-05 (the PRD's resolved-decisions ledger).
 
-### byzantion/phase-4 — Fleet-aware routing (sketch)
+### byzantion/phase-4 — Fleet-aware routing — **OPEN** ([PRD](phase-4-fleet-aware-routing.md), ratified 2026-07-07)
 
 The routing engine generalizes off `host = local`: cross-node pool visibility
-(`CrossNodeBackendView` — `endpoint_url` never crosses a node boundary), mesh presence
-as an advisory routing input, locality scoring made real.
+P2P over a2a (`CrossNodeBackendView` finally constructed — `endpoint_url` never
+crosses a node boundary; the fleet view RAM-only, `device_uuid`-keyed), mesh
+presence + path RTT as ADVISORY routing inputs (the locality factor splits into
+sovereignty + network-distance under a byte-identical neutrality property for
+no-mesh candidate sets), and **`proxenos/inference/1` consumed** — the
+envelope-gated fleet inference data plane
+([ADR 0017](../../decisions/0017-fleet-inference-data-plane.md)) under the new
+`MeshInference` grant kind, with the cross-node model namespace frozen
+deliberately ([ADR 0018](../../decisions/0018-cross-node-model-namespace.md),
+`future/0041` Track A discharged). Four milestones; the m44 capstone close is
+the phase close at `0.16.0`. Deferred with recorded triggers: session/cache
+affinity (`future/0033` §4), hosted-cross-node, `PoolObserve`, envelope
+renewal.
 
-### byzantion/phase-5 — Fleet UI (sketch)
+### byzantion/phase-5 — Fleet discovery & the embedded coordinator (sketch)
+
+`future/0043` §1–§4 + §7, re-placed here by the phase-4 kickoff (the phase-4
+PRD's ledger entry 1 — the routing phase's scope tripwire fired; §1–§4 were
+read at that kickoff as phase-3 instructed): the transparency requirement
+(adding a relay/region never requires per-seat config edits; static config
+demoted to bootstrap + override), the phone-signed authorized-relay-set
+ceiling with mutable selection policy beneath it (a possible
+`SNAPSHOT_FORMAT_VERSION` bump — an ADR event that `future/0042`'s domain
+separation rides), the multi-region agora identity decision (§3), and the
+coordinator-SERVING-half-into-proxd plan of record (§7 — the ADR, the
+deliberate endpoint-routing growth, the `register()` tripwire's removal, the
+ZDR-inside-a-persistent-daemon guard designed FIRST).
+
+### byzantion/phase-6 — Fleet UI (sketch)
 
 The control-plane app's fleet-management surface. Recorded input: the
 relay-selection UX — which authorized regions/providers a fleet enables — is
 mutable policy under the phone-signed relay ceiling
 ([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md)).
 
-### byzantion/phase-6 — Billing and subscription (sketch)
+### byzantion/phase-7 — Billing and subscription (sketch)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
 cost model is the input; ADR 0005's pricing precondition). Recorded direction:
