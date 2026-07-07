@@ -39,6 +39,11 @@ pub struct EndpointState {
     /// dispatch to `ensure_loaded` a `PagedOut` target before forwarding
     /// (v1.0/0.10.5 Item 3); a no-op for backends without a load API.
     pub adapters: Arc<[Box<dyn BackendAdapter>]>,
+    /// The RAM-only fleet view (byzantion/4.2). `Some` IFF the operator
+    /// opted in (`[mesh].use_fleet_inference`) — the dispatch snapshot then
+    /// merges peers' pools; `None` keeps `build_snapshot` byte-identical to
+    /// the pre-fleet one.
+    pub fleet_view: Option<Arc<proxenos_pools::FleetView>>,
 }
 
 impl EndpointState {
@@ -54,6 +59,7 @@ impl EndpointState {
         default_preset: PolicyPreset,
         http: reqwest::Client,
         adapters: Arc<[Box<dyn BackendAdapter>]>,
+        fleet_view: Option<Arc<proxenos_pools::FleetView>>,
     ) -> Self {
         Self {
             pool_registry,
@@ -64,6 +70,7 @@ impl EndpointState {
             default_preset,
             http,
             adapters,
+            fleet_view,
         }
     }
 }

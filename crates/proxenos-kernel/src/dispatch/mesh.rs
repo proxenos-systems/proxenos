@@ -153,3 +153,77 @@ async fn send_peer_audit_error(
     send_error(conn, request_id, code, &message).await?;
     Ok(())
 }
+
+/// Handle `QueryFleetView` (tag 97, byzantion/4.2): the operator/CLI read
+/// of the RAM-only fleet view — origin-tagged and staleness-stamped, and
+/// strictly LOCAL (no dial, no mint; the puller feeds the view on its own
+/// cadence). Session-gated on HOLDING `PoolManage`, the same grant the
+/// local pool read demands (the phase-4 ledger's entry 3; `PoolObserve` is
+/// the recorded org-tier split, not built). Pools re-encode through the
+/// ordinary local descriptor codec — the node boundary already happened at
+/// ingest; this is a local IPC surface.
+pub(crate) async fn handle_query_fleet_view(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    request_id: u64,
+    user: &proxenos_identity::User,
+    session_id: SessionId,
+) -> Result<(), KernelError> {
+    if !require_session_grant(
+        kernel,
+        conn,
+        request_id,
+        user.id,
+        session_id,
+        &CapabilityGrant::PoolManage,
+        "query_fleet_view",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let Some(handle) = kernel.fleet_view.get() else {
+        send_error(
+            conn,
+            request_id,
+            error_codes::UNAVAILABLE,
+            "the fleet view is not configured on this seat",
+        )
+        .await?;
+        return Ok(());
+    };
+    let now = time::OffsetDateTime::now_utc();
+    let peers = handle
+        .view
+        .read(now)
+        .into_iter()
+        .map(|s| proto::FleetPeerSliceProto {
+            present: s.present,
+            rtt_ms: s.rtt_ms.unwrap_or(0),
+            fetched_at: s
+                .fetched_at
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default(),
+            age_secs: u64::try_from((now - s.fetched_at).whole_seconds().max(0)).unwrap_or(0),
+            views: s
+                .views
+                .iter()
+                .map(proxenos_pools::codec::cross_node_view_to_proto)
+                .collect(),
+            pools: s
+                .pools
+                .iter()
+                .map(proxenos_pools::codec::pool_to_proto)
+                .collect(),
+            device_uuid: s.device_uuid,
+        })
+        .collect();
+    conn.send(&proto::ServerFrame {
+        request_id,
+        body: Some(proto::server_frame::Body::QueryFleetView(
+            proto::QueryFleetViewResponse { peers },
+        )),
+    })
+    .await?;
+    Ok(())
+}

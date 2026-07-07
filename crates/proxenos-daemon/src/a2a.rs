@@ -570,6 +570,7 @@ mod tests {
         local_id: MeshId,
         dialer: MeshPeerAuditDialer,
         client: A2aClient,
+        status: proxenos_mesh::PeerStatusClient,
         token: CancellationToken,
         run: tokio::task::JoinHandle<()>,
         bound: Vec<std::net::SocketAddr>,
@@ -640,6 +641,7 @@ mod tests {
             cap_path,
         );
         let client = supervisor.a2a_client();
+        let status = supervisor.peer_status_client();
         let bound = supervisor.bound_sockets();
         let token = CancellationToken::new();
         let run = tokio::spawn(supervisor.run(token.clone()));
@@ -649,6 +651,7 @@ mod tests {
             local_id,
             dialer,
             client,
+            status,
             token,
             run,
             bound,
@@ -1333,9 +1336,140 @@ mod tests {
             Err(_) => panic!("a non-member a2a dial must not hang"),
         }
 
-        a.token.cancel();
+        // ---- The fleet puller (byzantion/4.2): pull → view → merge →
+        // decide, coalesced requested audit, presence loss → PeerUnreachable
+        // in a REAL dry-run ----
+        use proxenos_routing::{
+            DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot, RouteOutcome, RouteRequest,
+            RouterState, decide,
+        };
+        let fleet_view = Arc::new(proxenos_pools::FleetView::new(Duration::from_secs(30)));
+        let mut puller = crate::fleet::FleetPuller::new(
+            a.status.clone(),
+            a.client.clone(),
+            fleet_view.clone(),
+            a.kernel.audit.clone(),
+        );
+        // The harness has no coordinator, so the REAL enumeration path never
+        // sees an `inference` directory flag — drive the pass core with a
+        // fabricated status row (the recorded pass/pass_over split).
+        let b_status = proxenos_mesh::PeerStatus {
+            device_uuid: "dev-b".to_string(),
+            endpoint_id: b.local_id,
+            present: true,
+            rtt_ms: Some(5.2),
+            path_changes: 0,
+            advertises_inference: true,
+        };
+        puller.pass_over(vec![b_status.clone()]).await;
+        let slices = fleet_view.read(time::OffsetDateTime::now_utc());
+        assert_eq!(slices.len(), 1, "the pull landed a slice");
+        assert_eq!(slices[0].device_uuid, "dev-b");
+        assert!(slices[0].present);
+        assert_eq!(slices[0].rtt_ms, Some(5));
+        assert_eq!(slices[0].views.len(), 1, "the Local backend crossed");
+        assert_eq!(slices[0].pools.len(), 1, "the hosted pool did NOT cross");
+        assert_eq!(slices[0].pools[0].model_variant_id, "odin-model");
+        // A second pass re-pulls but audits NOTHING new: mesh.a2a_requested
+        // {op=query_pools} is coalesced per (peer, boot), all-None actors.
+        puller.pass_over(vec![b_status]).await;
+        let a_requested: Vec<_> = full_chain(&a.kernel)
+            .await
+            .into_iter()
+            .filter(|e| e.event_kind == "mesh.a2a_requested")
+            .filter(|e| {
+                audit_proto::MeshA2aRequestedPayload::decode(e.payload.as_slice())
+                    .map(|p| p.op == "query_pools")
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(
+            a_requested.len(),
+            1,
+            "exactly ONE mesh.a2a_requested{{op=query_pools}} per (peer, boot)"
+        );
+        assert!(
+            a_requested[0].actor_user.is_none() && a_requested[0].actor_session.is_none(),
+            "the kernel-initiated puller rides all-None actors BY DESIGN"
+        );
+        // The merged snapshot routes the remote-only model.
+        let route_request = RouteRequest {
+            target: "odin-model".to_string(),
+            allow_hosted: false,
+            min_context: None,
+            required_modality: None,
+            api_flavor: None,
+            policy_override: None,
+            requestor: proxenos_types::Requestor::Kernel {
+                reason: "fleet-view-test".to_string(),
+            },
+            prefill_decode_ratio: None,
+            latency_budget_ms: None,
+            request_bytes: None,
+        };
+        let mut snap = RegistrySnapshot::new(
+            vec![],
+            std::collections::HashMap::new(),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        );
+        snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
+        let out = decide(
+            &route_request,
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        );
+        let RouteOutcome::Decided(d) = out else {
+            panic!("expected Decided over the merged fleet view, got {out:?}");
+        };
+        let origin = d.chain[0].origin.as_ref().expect("remote origin stamped");
+        assert_eq!(origin.device_uuid, "dev-b");
+
+        // Presence loss: B goes down; A's status surface loses dev-b; the
+        // REAL pass() syncs the loss into the view; the merged dry-run
+        // explains itself with the PeerUnreachable near-miss.
         b.token.cancel();
-        a.run.await.unwrap();
         b.run.await.unwrap();
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
+            let peers = a.status.peers().await.unwrap();
+            let b_present = peers.iter().any(|p| p.device_uuid == "dev-b" && p.present);
+            if !b_present {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "dev-b must drop from A's status surface"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        puller.pass().await; // the REAL enumeration path
+        let slices = fleet_view.read(time::OffsetDateTime::now_utc());
+        assert_eq!(slices.len(), 1, "presence loss never deletes the slice");
+        assert!(!slices[0].present);
+        let mut snap = RegistrySnapshot::new(
+            vec![],
+            std::collections::HashMap::new(),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        );
+        snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
+        let out = decide(
+            &route_request,
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        );
+        let RouteOutcome::NoEligible(n) = out else {
+            panic!("expected NoEligible after presence loss, got {out:?}");
+        };
+        assert_eq!(n.near_misses.len(), 1);
+        assert_eq!(n.near_misses[0].eliminated_by, FilterStage::PeerUnreachable);
+
+        a.token.cancel();
+        a.run.await.unwrap();
     }
 }

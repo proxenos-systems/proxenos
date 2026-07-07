@@ -255,6 +255,7 @@ impl Harness {
             default_preset,
             http,
             adapters,
+            None,
         )
     }
 }

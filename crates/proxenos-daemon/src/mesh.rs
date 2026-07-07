@@ -226,6 +226,8 @@ mod tests {
             coordinators: None,
             lan_discovery: None,
             serve_inference: None,
+            use_fleet_inference: None,
+            fleet_view_poll_secs: None,
         }
     }
 

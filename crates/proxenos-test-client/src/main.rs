@@ -83,6 +83,7 @@ async fn main() -> anyhow::Result<()> {
         }
         cli::Command::RouteAlias(cmd) => route_alias_dispatch(&mut conn, cmd).await?,
         cli::Command::Peer(cmd) => peer_dispatch(&mut conn, cmd).await?,
+        cli::Command::Fleet(cmd) => fleet_dispatch(&mut conn, cmd).await?,
     };
     let _ = close_session(&mut conn).await;
 
@@ -232,6 +233,58 @@ async fn peer_dispatch(conn: &mut Connection, cmd: &cli::PeerCommand) -> anyhow:
                 }
                 Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
                 other => Err(anyhow!("unexpected response to QueryPeerAudit: {other:?}")),
+            }
+        }
+    }
+}
+
+/// The fleet-view read (byzantion/4.2, tag 97): THIS seat's RAM view,
+/// rendered per peer with presence + staleness. Views/pools counts keep the
+/// summary scannable; the pool rows carry the routable facts.
+async fn fleet_dispatch(conn: &mut Connection, cmd: &cli::FleetCommand) -> anyhow::Result<Value> {
+    match cmd {
+        cli::FleetCommand::View => {
+            let frame = proto::ClientFrame {
+                request_id: 3,
+                body: Some(proto::client_frame::Body::QueryFleetView(
+                    proto::QueryFleetViewRequest {},
+                )),
+            };
+            conn.send(&frame).await.context("send QueryFleetView")?;
+            let resp: proto::ServerFrame = recv_or_eof(conn, "QueryFleetView").await?;
+            match resp.body {
+                Some(proto::server_frame::Body::QueryFleetView(q)) => {
+                    let peers: Vec<Value> = q
+                        .peers
+                        .iter()
+                        .map(|p| {
+                            let pools: Vec<Value> = p
+                                .pools
+                                .iter()
+                                .map(|pool| {
+                                    json!({
+                                        "model_variant_id": pool.model_variant_id,
+                                        "node": pool.node,
+                                        "backend_instance": pool.backend_instance,
+                                        "enabled": pool.enabled,
+                                    })
+                                })
+                                .collect();
+                            json!({
+                                "device_uuid": p.device_uuid,
+                                "present": p.present,
+                                "rtt_ms": if p.rtt_ms == 0 { Value::Null } else { json!(p.rtt_ms) },
+                                "fetched_at": p.fetched_at,
+                                "age_secs": p.age_secs,
+                                "views": p.views.len(),
+                                "pools": pools,
+                            })
+                        })
+                        .collect();
+                    Ok(json!({ "peers": peers }))
+                }
+                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+                other => Err(anyhow!("unexpected response to QueryFleetView: {other:?}")),
             }
         }
     }

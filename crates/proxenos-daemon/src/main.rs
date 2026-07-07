@@ -16,6 +16,8 @@
 mod a2a;
 mod cli;
 mod config;
+#[cfg(feature = "mesh")]
+mod fleet;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -407,6 +409,23 @@ async fn main() -> anyhow::Result<()> {
         Arc::from(v)
     };
 
+    // byzantion/4.2: the RAM-only fleet view exists on EVERY seat (mesh-free,
+    // cheap, empty until the puller feeds it) so the tag-97 read always
+    // answers; only the puller and the snapshot merges are config-gated
+    // (`use_fleet_inference` — both defaults false ⇒ byte-identical behavior).
+    let use_fleet_inference = mesh_file
+        .as_ref()
+        .and_then(|m| m.use_fleet_inference)
+        .unwrap_or(false);
+    let fleet_poll = std::time::Duration::from_secs(
+        mesh_file
+            .as_ref()
+            .and_then(|m| m.fleet_view_poll_secs)
+            .unwrap_or(30)
+            .max(1), // the snapshot_poll_secs clamp twin — never busy-loop
+    );
+    let fleet_view = Arc::new(proxenos_pools::FleetView::new(fleet_poll));
+
     let endpoint_state = proxenos_endpoint::EndpointState::new(
         pool_registry.clone(),
         route_alias_registry.clone(),
@@ -416,6 +435,7 @@ async fn main() -> anyhow::Result<()> {
         default_route_preset,
         dispatch_http,
         backend_adapters.clone(),
+        use_fleet_inference.then(|| fleet_view.clone()),
     );
 
     // The inference-channel sink (v1.0/7.4): injected into both sandbox
@@ -792,6 +812,15 @@ async fn main() -> anyhow::Result<()> {
         node,
         env!("CARGO_PKG_VERSION"),
     ));
+    // byzantion/4.2: install the fleet view unconditionally (the peer_audit
+    // OnceLock idiom) — tag 97 always answers; the dry-run merge is gated
+    // on the operator's opt-in.
+    let _ = kernel
+        .fleet_view
+        .set(proxenos_kernel::a2a::FleetViewHandle {
+            view: fleet_view.clone(),
+            route_merge: use_fleet_inference,
+        });
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
@@ -976,6 +1005,30 @@ async fn main() -> anyhow::Result<()> {
             capability_key_path,
         );
         let _ = kernel.peer_audit.set(std::sync::Arc::new(dialer));
+        // byzantion/4.2: the fleet-view puller — a kernel periodic task on
+        // the reconcile_pools idiom (immediate first tick), gated on the
+        // operator's `use_fleet_inference` opt-in.
+        if use_fleet_inference {
+            let mut puller = fleet::FleetPuller::new(
+                supervisor.peer_status_client(),
+                supervisor.a2a_client(),
+                fleet_view.clone(),
+                audit.clone(),
+            );
+            let token = shutdown.clone();
+            tasks.spawn(async move {
+                let mut ticker = tokio::time::interval(fleet_poll);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => break,
+                        _ = ticker.tick() => puller.pass().await,
+                    }
+                }
+                tracing::debug!(target: "mesh", "fleet puller stopped");
+            });
+        }
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }

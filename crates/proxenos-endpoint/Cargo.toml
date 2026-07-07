@@ -39,6 +39,9 @@ serde_json.workspace = true
 uuid.workspace = true
 tracing.workspace = true
 
+# byzantion/4.2: the fleet-view merge stamps read-time for staleness folding.
+time.workspace = true
+
 [dev-dependencies]
 # Tests stand up real registries over a tempdir-backed `Store` (the project's
 # testing convention) + a real credential resolver (over an in-memory broker),

@@ -37,6 +37,21 @@ pub const A2A_OP_QUERY_AUDIT: &str = "query_audit";
 /// The `op` string for the fleet-view pool read (byzantion/4.2).
 pub const A2A_OP_QUERY_POOLS: &str = "query_pools";
 
+/// The daemon-installed handle to the RAM-only fleet view (byzantion/4.2):
+/// set ONCE into [`crate::Kernel::fleet_view`] at startup (the `peer_audit`
+/// OnceLock idiom — no constructor churn). The view itself is mesh-free
+/// ([`proxenos_pools::FleetView`]) and exists on EVERY seat — empty when the
+/// puller is off — so the tag-97 read always answers; only the routing
+/// merge is config-gated.
+pub struct FleetViewHandle {
+    /// The shared store the daemon's puller writes and the snapshot-merge
+    /// sites + tag 97 read.
+    pub view: std::sync::Arc<proxenos_pools::FleetView>,
+    /// `[mesh].use_fleet_inference`: gates the dry-run snapshot merge
+    /// (tag 97 reads the view regardless).
+    pub route_merge: bool,
+}
+
 /// The origin-tagged result of a cross-node audit read: the serving seat's
 /// entries verbatim plus its device UUID — origin identity is added at
 /// AGGREGATION time, never stamped into any entry hash (Amendment 03), and

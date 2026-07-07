@@ -590,3 +590,166 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
     drop(conn);
     h.shutdown().await;
 }
+
+// =============================================================================
+// byzantion/4.2: the tag-97 fleet-view read — gate refusals + the faithful
+// origin-tagged, staleness-stamped render, hermetic + iroh-free (the view
+// is mesh-free; the test installs the handle the daemon normally sets).
+// =============================================================================
+
+fn query_fleet_view_frame(req_id: u64) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::QueryFleetView(
+            proto::QueryFleetViewRequest {},
+        )),
+    }
+}
+
+#[tokio::test]
+async fn query_fleet_view_gates_and_renders_the_ram_view() {
+    use proxenos_pools::{
+        Acceleration, BackendKind, CostVector, CrossNodeBackendView, ModelFacts, PagingPolicy,
+        Pool, Reachability, Residency, SovereigntyClass, TrustClassIsolation,
+    };
+    use std::str::FromStr as _;
+
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    // Handle unset (kernel-level tests never install it): unavailable —
+    // AFTER the session gate, so the wire surface is stable regardless of
+    // build features (the tag-96 posture).
+    conn.send(&query_fleet_view_frame(2)).await.unwrap();
+    let msg = expect_error(&mut conn, 2, error_codes::UNAVAILABLE).await;
+    assert!(msg.contains("not configured"), "names the posture: {msg}");
+
+    // Install a view holding one ingested slice. route_merge stays false —
+    // tag 97 reads the view regardless (the merge gate is routing's).
+    let bid = proxenos_types::BackendInstanceId::from_str("00000000-0000-4000-8000-0000000000aa")
+        .unwrap();
+    let view = Arc::new(proxenos_pools::FleetView::new(
+        std::time::Duration::from_secs(30),
+    ));
+    view.ingest(
+        "dev-odin",
+        vec![CrossNodeBackendView {
+            id: bid,
+            node: proxenos_types::NodeId::from_str("odin").unwrap(),
+            kind: BackendKind::LmStudio,
+            paging_policy: PagingPolicy::DemandPaged,
+            sovereignty_default: SovereigntyClass::Local,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            reachability: Reachability::Reachable,
+            concurrency_budget: 2,
+        }],
+        vec![Pool {
+            id: proxenos_types::PoolId::from_str("00000000-0000-4000-8000-0000000000bb").unwrap(),
+            backend_instance: bid,
+            node: proxenos_types::NodeId::from_str("odin").unwrap(),
+            model_variant_id: "odin-model".to_string(),
+            serving_variant: None,
+            model_facts: ModelFacts {
+                total_params: None,
+                active_params: None,
+                context_window: Some(32_768),
+                modality: vec![],
+                quantization: None,
+                mtp_capable: false,
+                family: None,
+                size_bytes: None,
+            },
+            acceleration: Acceleration {
+                mtp_active: false,
+                draft_model: None,
+            },
+            cost_vector: CostVector {
+                input_usd_per_mtok: 0.0,
+                output_usd_per_mtok: 0.0,
+                free_tier_quota_tok: None,
+            },
+            residency: Residency::Evictable,
+            effective_throughput: None,
+            enabled: true,
+            last_probed_at: None,
+        }],
+        Some(12),
+        time::OffsetDateTime::now_utc(),
+    );
+    assert!(
+        h.kernel
+            .fleet_view
+            .set(proxenos_kernel::a2a::FleetViewHandle {
+                view,
+                route_merge: false,
+            })
+            .is_ok()
+    );
+
+    conn.send(&query_fleet_view_frame(3)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(frame.request_id, 3);
+    match frame.body {
+        Some(proto::server_frame::Body::QueryFleetView(q)) => {
+            assert_eq!(q.peers.len(), 1);
+            let p = &q.peers[0];
+            assert_eq!(p.device_uuid, "dev-odin", "origin-tagged");
+            assert!(p.present);
+            assert_eq!(p.rtt_ms, 12);
+            assert!(!p.fetched_at.is_empty(), "staleness-stamped");
+            assert!(p.age_secs < 30, "a fresh slice reads a small age");
+            assert_eq!(p.views.len(), 1);
+            assert_eq!(p.pools.len(), 1);
+            assert_eq!(p.pools[0].model_variant_id, "odin-model");
+        }
+        other => panic!("expected QueryFleetView, got {other:?}"),
+    }
+
+    // The gate arm: revoke the session's PoolManage capability over the
+    // wire, then the read refuses permission_denied (require_session_grant
+    // — the same grant the local pool read demands).
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let pool_manage_id = match frame.body {
+        Some(proto::server_frame::Body::ListCapabilities(l)) => l
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == "pool_manage")
+            .expect("the owner session holds PoolManage")
+            .id
+            .clone(),
+        other => panic!("expected ListCapabilities, got {other:?}"),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 5,
+        body: Some(proto::client_frame::Body::RevokeCapability(
+            proto::RevokeCapabilityRequest {
+                capability_id: pool_manage_id,
+                reason: "test".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::RevokeCapability(_))
+    ));
+    conn.send(&query_fleet_view_frame(6)).await.unwrap();
+    expect_error(&mut conn, 6, error_codes::PERMISSION_DENIED).await;
+
+    drop(conn);
+    h.shutdown().await;
+}

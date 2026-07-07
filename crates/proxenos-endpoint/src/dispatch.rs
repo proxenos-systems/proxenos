@@ -460,12 +460,14 @@ async fn build_snapshot(state: &EndpointState) -> Result<RegistrySnapshot, Strin
         .into_iter()
         .map(|a| (a.name.clone(), a))
         .collect();
-    Ok(RegistrySnapshot::new(
-        pools,
-        backends,
-        class_overrides,
-        aliases,
-    ))
+    let mut snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+    // byzantion/4.2: merge the fleet view when the operator opted in
+    // (`use_fleet_inference` — the daemon passes `Some` iff set). An empty
+    // view merges to a no-op.
+    if let Some(fleet) = &state.fleet_view {
+        snapshot.merge_fleet(&fleet.read(time::OffsetDateTime::now_utc()));
+    }
+    Ok(snapshot)
 }
 
 /// Emit `route.decided` for one request. The structural attribution (decision 5)

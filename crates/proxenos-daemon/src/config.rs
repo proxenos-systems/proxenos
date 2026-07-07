@@ -108,6 +108,14 @@ pub struct MeshFileConfig {
     /// startup, the fleet rollout is BINARY-BEFORE-CONFIG: deploy the 4.x
     /// proxd everywhere before writing this key into any seat's config.
     pub serve_inference: Option<bool>,
+    /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
+    /// the fleet-view puller and merges peers' pools into routing snapshots
+    /// (and, from 4.3, permits the remote divert).
+    pub use_fleet_inference: Option<bool>,
+    /// Fleet-view pull cadence in seconds. Default 30, clamped `.max(1)`
+    /// (the `snapshot_poll_secs` twin). Also fixes the view's staleness
+    /// window (2× this cadence).
+    pub fleet_view_poll_secs: Option<u64>,
 }
 
 /// One `[[mesh.peers]]` entry.
@@ -385,6 +393,8 @@ mod tests {
              keepalive_gone_misses = 4\n\
              lan_discovery = false\n\
              serve_inference = true\n\
+             use_fleet_inference = true\n\
+             fleet_view_poll_secs = 10\n\
              \n\
              [[mesh.coordinators]]\n\
              endpoint_id = \"cc11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
@@ -416,6 +426,8 @@ mod tests {
         assert_eq!(mesh.keepalive_interval_secs, Some(5));
         assert_eq!(mesh.lan_discovery, Some(false));
         assert_eq!(mesh.serve_inference, Some(true));
+        assert_eq!(mesh.use_fleet_inference, Some(true));
+        assert_eq!(mesh.fleet_view_poll_secs, Some(10));
         let coordinators = mesh.coordinators.unwrap();
         assert_eq!(coordinators.len(), 2, "[[mesh.coordinators]] is PLURAL");
         assert_eq!(
@@ -486,6 +498,8 @@ mod tests {
                 coordinators: None,
                 lan_discovery: None,
                 serve_inference: None,
+                use_fleet_inference: None,
+                fleet_view_poll_secs: None,
             }),
             ..FileConfig::default()
         };
