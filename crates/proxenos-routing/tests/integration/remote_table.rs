@@ -410,3 +410,119 @@ fn remote_headroom_follows_the_view_budget() {
     // budget 4, one in flight: 0.15 × 0.75.
     assert!((headroom_with(4, 1) - 0.1125).abs() < 1e-9);
 }
+
+// =============================================================================
+// The 4.2 merge chain: FleetView → read → merge_fleet → decide (the same
+// path both production snapshot-merge sites take).
+// =============================================================================
+
+/// A fresh peer slice merges and routes: the store's read feeds
+/// `merge_fleet`, the remote pool resolves through the remote map, and the
+/// decision carries the slice's origin + RTT.
+#[test]
+fn merge_fleet_routes_a_fresh_peer_slice() {
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let entry = RemoteBackendBuilder::new(bid(2), "odin", ODIN_UUID).build();
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(
+        ODIN_UUID,
+        vec![entry.view],
+        vec![
+            PoolBuilder::new(pid(2), bid(2), "odin-only-model")
+                .on_node("odin")
+                .build(),
+        ],
+        Some(12),
+        t0,
+    );
+
+    let mut snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-model").build())
+        .build();
+    snap.merge_fleet(&fv.read(t0 + time::Duration::seconds(1)));
+
+    let out = decide(
+        &request("odin-only-model"),
+        &snap,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::Decided(d) = out else {
+        panic!("expected Decided, got {out:?}");
+    };
+    assert_eq!(d.chain[0].pool_id, pid(2));
+    let origin = d.chain[0].origin.as_ref().expect("remote origin stamped");
+    assert_eq!(origin.device_uuid, ODIN_UUID);
+    assert_eq!(origin.node_name, "odin");
+}
+
+/// The presence-loss chain through the REAL store: sync marks the slice
+/// not-present, the merged pool stays visible, and the dry-run explains
+/// itself with the PeerUnreachable near-miss.
+#[test]
+fn merge_fleet_not_present_slice_near_misses_peer_unreachable() {
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let entry = RemoteBackendBuilder::new(bid(2), "odin", ODIN_UUID).build();
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(
+        ODIN_UUID,
+        vec![entry.view],
+        vec![
+            PoolBuilder::new(pid(2), bid(2), "odin-only-model")
+                .on_node("odin")
+                .build(),
+        ],
+        Some(12),
+        t0,
+    );
+    // The peer drops from presence (the puller pass's sync tail).
+    fv.sync_presence(&std::collections::HashMap::new());
+
+    let mut snap = SnapshotBuilder::new().build();
+    snap.merge_fleet(&fv.read(t0 + time::Duration::seconds(1)));
+
+    let out = decide(
+        &request("odin-only-model"),
+        &snap,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::NoEligible(n) = out else {
+        panic!("expected NoEligible, got {out:?}");
+    };
+    assert_eq!(n.near_misses.len(), 1);
+    assert_eq!(n.near_misses[0].pool_id, pid(2));
+    assert_eq!(n.near_misses[0].eliminated_by, FilterStage::PeerUnreachable);
+}
+
+/// A view id colliding with a LOCAL backend is skipped by the merge — local
+/// state is authoritative, and the pool resolves locally.
+#[test]
+fn merge_fleet_skips_a_view_colliding_with_a_local_backend() {
+    let fv = proxenos_pools::FleetView::new(std::time::Duration::from_secs(30));
+    let entry = RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID).build();
+    let t0 = time::OffsetDateTime::from_unix_timestamp(1_000).unwrap();
+    fv.ingest(ODIN_UUID, vec![entry.view], vec![], None, t0);
+
+    let mut snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "shared-model").build())
+        .build();
+    snap.merge_fleet(&fv.read(t0));
+
+    assert!(
+        !snap.remote_backends.contains_key(&bid(1)),
+        "a local id never enters the remote map"
+    );
+    let pool = snap.pools[0].clone();
+    assert!(
+        matches!(
+            snap.backend_ref_for(&pool),
+            Some(proxenos_routing::BackendRef::Local(_))
+        ),
+        "the colliding id resolves locally"
+    );
+}

@@ -27,7 +27,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use proxenos_pools::{
-    BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, Pool, SovereigntyClass,
+    BackendInstance, BackendKind, CapabilityClass, CrossNodeBackendView, PeerFleetSlice, Pool,
+    SovereigntyClass,
 };
 use proxenos_types::BackendInstanceId;
 
@@ -175,6 +176,35 @@ impl RegistrySnapshot {
     /// divert structural.
     pub fn backend_for(&self, pool: &Pool) -> Option<&BackendInstance> {
         self.backends.get(&pool.backend_instance)
+    }
+
+    /// Merge the fleet view into this snapshot (byzantion/4.2) — the ONE
+    /// place remote state enters a routing decision. Each slice's views land
+    /// in [`RegistrySnapshot::remote_backends`] as [`RemoteBackendEntry`]
+    /// (stamped with the slice's origin/presence/RTT) and its pools append
+    /// to [`RegistrySnapshot::pools`]. A view whose id collides with a LOCAL
+    /// backend is skipped — local state is authoritative (and
+    /// [`RegistrySnapshot::backend_ref_for`] would resolve it locally
+    /// anyway). `fleet_use_patterns` is untouched: the operator scope is a
+    /// separate input, not fleet-view state.
+    pub fn merge_fleet(&mut self, slices: &[PeerFleetSlice]) {
+        for slice in slices {
+            for view in &slice.views {
+                if self.backends.contains_key(&view.id) {
+                    continue;
+                }
+                self.remote_backends.insert(
+                    view.id,
+                    RemoteBackendEntry {
+                        view: view.clone(),
+                        origin_device_uuid: slice.device_uuid.clone(),
+                        rtt_ms: slice.rtt_ms,
+                        present: slice.present,
+                    },
+                );
+            }
+            self.pools.extend(slice.pools.iter().cloned());
+        }
     }
 
     /// The backend a pool sits on, local or remote (byzantion/4.1) — what the

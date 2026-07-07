@@ -70,6 +70,16 @@ pub const ENVELOPE_DEFAULT_TTL_SECS: u64 = 24 * 3600;
 /// (`issued_at ≤ now + skew`); anything further ahead is `not_yet_valid`.
 pub const ENVELOPE_FORWARD_SKEW_SECS: u64 = 120;
 
+/// The per-op envelope TTL for the fleet-view pull (`query_pools`,
+/// byzantion/4.2) — the first entry of the phase-4 per-op TTL table (the
+/// promised `future/0033` re-pin; mint-per-call dissolved the renewal dial).
+/// The wrapped grant is write-capable (`PoolManage`) and the mint is
+/// daemon-internal on a timer, so the window stays ~2× the default pull
+/// cadence: a standing 24 h bearer window minted every 30 s would be a
+/// standing over-delegation (envelopes are presenter-independent among
+/// members within their windows — the m34-proven property).
+pub const FLEET_VIEW_ENVELOPE_TTL_SECS: u64 = 120;
+
 /// The signed body of a capability envelope. Canonical bytes =
 /// `encode_to_vec()` (the [`crate::CertPayload`] discipline). Field tags are
 /// **append-only from birth**; the format is frozen from its first commit

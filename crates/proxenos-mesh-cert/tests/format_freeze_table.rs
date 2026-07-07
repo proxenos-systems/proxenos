@@ -16,10 +16,11 @@ use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
     CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
     ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
-    ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
-    KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
-    assemble_cert, assemble_snapshot, external_cert_payload_bytes, external_snapshot_payload_bytes,
-    mint_envelope, verify_cert, verify_envelope,
+    ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
+    KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot,
+    TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, assemble_cert, assemble_snapshot,
+    external_cert_payload_bytes, external_snapshot_payload_bytes, mint_envelope, verify_cert,
+    verify_envelope,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -648,6 +649,9 @@ fn envelope_domain_label_and_constants_are_pinned() {
     assert_eq!(ENVELOPE_MAX_VALIDITY_SECS, 604_800);
     assert_eq!(ENVELOPE_DEFAULT_TTL_SECS, 86_400);
     assert_eq!(ENVELOPE_FORWARD_SKEW_SECS, 120);
+    // The phase-4 per-op TTL table (byzantion/4.2): the fleet-view pull's
+    // short window is part of the frozen verifier-facing contract too.
+    assert_eq!(FLEET_VIEW_ENVELOPE_TTL_SECS, 120);
 }
 
 #[test]
