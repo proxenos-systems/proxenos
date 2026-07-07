@@ -161,6 +161,14 @@ fn reflexive_v1_phase_4_variants() {
     );
 }
 
+#[test]
+fn reflexive_byzantion_phase_4_variants() {
+    let g = CapabilityGrant::MeshInference {
+        model_patterns: vec!["qwen/*".into()],
+    };
+    assert!(g.is_at_most_as_permissive_as(&g));
+}
+
 // =============================================================================
 // Narrowing: a structurally smaller child should be ≤ parent;
 // a strict superset sibling should not.
@@ -282,6 +290,33 @@ fn mcp_tool_narrows_on_server_id_and_tools() {
     assert!(!other_server.is_at_most_as_permissive_as(&parent));
 }
 
+#[test]
+fn mesh_inference_narrows_on_model_patterns() {
+    let parent = CapabilityGrant::MeshInference {
+        model_patterns: vec!["**".into()],
+    };
+    let child = CapabilityGrant::MeshInference {
+        model_patterns: vec!["openai/gpt-oss-120b".into()],
+    };
+    assert!(child.is_at_most_as_permissive_as(&parent));
+    assert!(!parent.is_at_most_as_permissive_as(&child));
+
+    // A widened sibling (extra pattern) is not ≤ a single-pattern parent.
+    let widened = CapabilityGrant::MeshInference {
+        model_patterns: vec!["openai/gpt-oss-120b".into(), "qwen/**".into()],
+    };
+    let narrow_parent = CapabilityGrant::MeshInference {
+        model_patterns: vec!["openai/gpt-oss-120b".into()],
+    };
+    assert!(!widened.is_at_most_as_permissive_as(&narrow_parent));
+
+    // The empty child authorizes nothing — ≤ any parent.
+    let empty = CapabilityGrant::MeshInference {
+        model_patterns: vec![],
+    };
+    assert!(empty.is_at_most_as_permissive_as(&narrow_parent));
+}
+
 // =============================================================================
 // Cross-variant pairs are never comparable.
 // =============================================================================
@@ -319,6 +354,22 @@ fn cross_variant_pairs_are_never_comparable() {
             CapabilityGrant::CredentialManage,
         ),
         (CapabilityGrant::RecipeManage, CapabilityGrant::PoolManage),
+        // The byzantion/4.3 clause-5 refusal arm: a PoolManage wrap must
+        // never satisfy a MeshInference requirement, nor the reverse.
+        (
+            CapabilityGrant::MeshInference {
+                model_patterns: vec!["**".into()],
+            },
+            CapabilityGrant::PoolManage,
+        ),
+        (
+            CapabilityGrant::MeshInference {
+                model_patterns: vec!["**".into()],
+            },
+            CapabilityGrant::SandboxExec {
+                sandbox_patterns: vec!["**".into()],
+            },
+        ),
     ];
 
     for (a, b) in pairs {

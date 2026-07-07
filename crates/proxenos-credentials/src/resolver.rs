@@ -79,6 +79,18 @@ pub enum ResolveConsumer {
         /// forwarded request, carried as the audit `context`.
         backend_id: String,
     },
+    /// The byzantion/4.3 mesh serving path forwarding a peer's inference
+    /// request to a local backend. Distinct from
+    /// [`ResolveConsumer::EndpointDispatch`] so a mesh-origin backend
+    /// resolve is forensically distinguishable from a host-listener one
+    /// (phase-4 ledger entry 5). Same bind-time authority model: only the
+    /// selected backend's own `BackendConfig.credential` resolves — no
+    /// peer credential ever crosses the mesh.
+    MeshDispatch {
+        /// The selected `BackendInstanceId` whose credential is attached to
+        /// the forwarded request, carried as the audit `context`.
+        backend_id: String,
+    },
 }
 
 impl ResolveConsumer {
@@ -88,6 +100,7 @@ impl ResolveConsumer {
             ResolveConsumer::BackendProbe { .. } => "backend_probe",
             ResolveConsumer::PoolCalibrate { .. } => "pool_calibrate",
             ResolveConsumer::EndpointDispatch { .. } => "endpoint_dispatch",
+            ResolveConsumer::MeshDispatch { .. } => "mesh_dispatch",
         }
     }
 
@@ -98,7 +111,8 @@ impl ResolveConsumer {
         match self {
             ResolveConsumer::BackendProbe { backend_id }
             | ResolveConsumer::PoolCalibrate { backend_id }
-            | ResolveConsumer::EndpointDispatch { backend_id } => Some(backend_id.clone()),
+            | ResolveConsumer::EndpointDispatch { backend_id }
+            | ResolveConsumer::MeshDispatch { backend_id } => Some(backend_id.clone()),
         }
     }
 }

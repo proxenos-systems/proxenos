@@ -82,8 +82,8 @@ mod envelope;
 pub use envelope::{
     CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, ENVELOPE_DEFAULT_TTL_SECS,
     ENVELOPE_DOMAIN_LABEL, ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS,
-    ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, FLEET_VIEW_ENVELOPE_TTL_SECS, VerifiedEnvelope,
-    mint_envelope, verify_envelope,
+    ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError, FLEET_VIEW_ENVELOPE_TTL_SECS,
+    INFERENCE_ENVELOPE_TTL_SECS, VerifiedEnvelope, mint_envelope, verify_envelope,
 };
 
 /// The cert-format version this crate mints and validates. Trust-affecting

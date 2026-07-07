@@ -246,9 +246,11 @@ consequence: after a requester restart, remote-only models are unroutable
 until the first pull completes (~one cadence) — advisory state, honestly
 lossy.
 
-**5 — Authority: the NEW `MeshInference` grant kind (proto tag 18,
+**5 — Authority: the NEW `MeshInference` grant kind (proto tag 25;
 model-pattern attenuation only); the daemon-initiated mint is ratified
-explicitly.** Cross-node inference has no local grant to mirror — the host
+explicitly.** *(Tag corrected 18→25 at 4.3 implementation: the grant oneof
+already ran 1–24 with `checkpoint = 18` — append-only means next-free, and
+the planning text had miscounted from the a2a grants at 16/17.)* Cross-node inference has no local grant to mirror — the host
 listener is no-auth by design and sandbox authority is recipe pre-issuance —
 so the same-grant principle cannot apply and a purpose-built kind is minted:
 `MeshInference { model_patterns }`, deliberately minimal (the envelope's
@@ -344,7 +346,7 @@ IN THE SAME COMMIT as the 4.3 code (`docs_cite_current_*` lockstep).
 `query_pools = 3` (+ response body `query_pools = 3`); IPC `oneof body`:
 `query_fleet_view = 97` (the operator/CLI read of the RAM view,
 `PoolManage`-session-gated — the same grant the local pool read demands);
-capability grant oneof: `mesh_inference = 18`; `CrossNodeBackendViewProto`
+capability grant oneof: `mesh_inference = 25`; `CrossNodeBackendViewProto`
 appends `concurrency_budget` (next free tag) — without it a remote candidate
 scores permanent-max headroom (`budget == 0` = unbounded); `RouteRequest`
 appends the request byte-size input; `RouteDecidedPayload` appends the two
@@ -718,7 +720,7 @@ the frame protocol module, `ConnKind::Inference` registration both
 directions, the outbound dial/mint supervisor arm; `proxenos-endpoint` — the
 serve-core extraction (public, axum-free) + the `MeshInferenceDialer` seam +
 the structural-origin divert in `forward_chain` + the `/v1/models`
-fleet-merge; `proxenos-capabilities` — `MeshInference` (grant tag 18, kind
+fleet-merge; `proxenos-capabilities` — `MeshInference` (grant tag 25, kind
 string `mesh_inference`, pattern-subset attenuation arm + table/proptest
 pairs); `proxenos-daemon` — the serving-side inference handler (the
 `KernelA2aHandler` clone), config wiring; `proxenos-audit` — the two kinds
@@ -979,7 +981,7 @@ binding)" is REPLACED by:*
 
 > **The fleet inference data plane is envelope-gated and
 > sweep-covered (byzantion/4.3, ADR 0017).** Every inference stream
-> presents a `MeshInference`-wrapped envelope (grant tag 18,
+> presents a `MeshInference`-wrapped envelope (grant tag 25,
 > model-pattern-attenuable) verified under the five-clause contract at
 > stream START (per-op TTL `INFERENCE_ENVELOPE_TTL_SECS`); stream LIFE is
 > governed by the sweep — inference connections register in the supervisor
@@ -1056,7 +1058,7 @@ invariants.md ADDs the graduation line:
    near-miss as `PeerUnreachable`, never silently vanish, and never gate
    authorization. (4.1 + 4.2; evidence: the dry-run transition test.)
 4. `proxenos/inference/1` is BOUND fail-closed; streams are envelope-gated
-   at start under `MeshInference` (tag 18) and sweep-governed for life;
+   at start under `MeshInference` (tag 25) and sweep-governed for life;
    heartbeats keep silent windows alive past the untouched QUIC idle
    timeout; fast-reject covers saturation/validation only; failover is
    before-`InfRespHeader` only. (4.3; evidence: the mesh-lane matrix.)

@@ -375,6 +375,21 @@ pub enum CapabilityGrant {
     /// reads/manage/launch at distinguishable call sites so the split
     /// stays local.
     RecipeManage,
+
+    // ---- byzantion/phase-4 (fleet inference) ----
+    /// Authority to be served inference for matching models over the mesh
+    /// data plane (`proxenos/inference/1`). Deliberately minimal: the
+    /// model pattern is the ONLY attenuation axis — the capability
+    /// envelope's audience already scopes the peer, and unused lattice
+    /// axes are liability (byzantion/phase-4 ledger entry 5). Never
+    /// template-seeded; minted daemon-internal per call (the requester's
+    /// authorization source is the operator's `use_fleet_inference`
+    /// config opt-in) and enforced by the serving seat's five-clause
+    /// gate against the target pool's `model_variant_id`.
+    MeshInference {
+        /// Glob patterns over `model_variant_id`s this grant admits.
+        model_patterns: Vec<String>,
+    },
 }
 
 // =============================================================================
@@ -526,6 +541,11 @@ impl Attenuable for CapabilityGrant {
 
             // ---- v1.0/phase-4 (harness recipes) ----
             (RecipeManage, RecipeManage) => true,
+
+            // ---- byzantion/phase-4 (fleet inference) ----
+            (MeshInference { model_patterns: c }, MeshInference { model_patterns: p }) => c
+                .iter()
+                .all(|cp| p.iter().any(|pp| pattern_is_subset(cp, pp))),
 
             // Cross-variant pairs are never comparable.
             _ => false,

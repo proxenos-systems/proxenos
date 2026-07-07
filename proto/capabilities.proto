@@ -59,6 +59,9 @@ message CapabilityGrantProto {
 
     // ---- v1.0/phase-4 (harness recipes) ----
     UnitGrant recipe_manage = 24;
+
+    // ---- byzantion/phase-4 (fleet inference) ----
+    MeshInferenceGrant mesh_inference = 25;
   }
 }
 
@@ -123,6 +126,19 @@ message A2ATaskGrant {
 
 message MemoryNamespaceGrant {
   string namespace_prefix = 1;
+}
+
+// =============================================================================
+// byzantion/phase-4 — Fleet inference
+// =============================================================================
+
+// Authority to be served inference for matching models over the mesh
+// data plane (`proxenos/inference/1`). Carried inside a capability
+// envelope; the serving seat's five-clause gate checks a pattern here
+// admits the target pool's model_variant_id. The model pattern is the
+// only attenuation axis by design (phase-4 ledger entry 5).
+message MeshInferenceGrant {
+  repeated string model_patterns = 1;
 }
 
 // =============================================================================

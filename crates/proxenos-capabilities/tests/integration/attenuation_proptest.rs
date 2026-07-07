@@ -142,6 +142,14 @@ proptest! {
     }
 
     #[test]
+    fn mesh_inference_reflexive(model in "[a-z0-9/._-]{1,16}") {
+        let g = CapabilityGrant::MeshInference {
+            model_patterns: vec![model.to_string()],
+        };
+        prop_assert!(g.is_at_most_as_permissive_as(&g));
+    }
+
+    #[test]
     fn memory_grants_reflexive(prefix in ns_segment_strategy()) {
         for g in [
             CapabilityGrant::MemoryRead {
@@ -262,6 +270,17 @@ proptest! {
         };
         let child = CapabilityGrant::WasmModuleExec {
             module_patterns: vec![name.to_string()],
+        };
+        prop_assert!(child.is_at_most_as_permissive_as(&parent));
+    }
+
+    #[test]
+    fn mesh_inference_narrows_under_doublestar(model in "[a-z0-9/._-]{1,16}") {
+        let parent = CapabilityGrant::MeshInference {
+            model_patterns: vec!["**".into()],
+        };
+        let child = CapabilityGrant::MeshInference {
+            model_patterns: vec![model.to_string()],
         };
         prop_assert!(child.is_at_most_as_permissive_as(&parent));
     }
@@ -479,6 +498,11 @@ fn anchor_set() -> Vec<CapabilityGrant> {
         CapabilityGrant::PoolManage,
         // v1.0/phase-4 (harness recipes) — unit grant; same lockstep.
         CapabilityGrant::RecipeManage,
+        // byzantion/phase-4 (fleet inference) — same lockstep; the
+        // PoolManage pairing is the clause-5 refusal arm.
+        CapabilityGrant::MeshInference {
+            model_patterns: vec!["**".into()],
+        },
     ]
 }
 
