@@ -1,7 +1,8 @@
 # Byzantion — mesh phase plan (the second product generation)
 
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
-> (2026-07-06, `0.14.0`); phases 3–6 are sketches.
+> (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phases 4–6
+> are sketches.
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -53,7 +54,7 @@ signing new epochs distributed by agora and fsn1 graduating to SE + `Production`
 permanently. Four milestones; close version `0.14.0`. All seven planning forks
 operator-ratified 2026-07-04 (the PRD's resolved-decisions ledger).
 
-### byzantion/phase-3 — Cross-machine identity and audit — **OPEN 2026-07-05** ([PRD](phase-3-cross-machine-identity.md))
+### byzantion/phase-3 — Cross-machine identity and audit — **CLOSED 2026-07-07, `0.15.0`** ([PRD](phase-3-cross-machine-identity.md))
 
 `Requestor::FleetPeer` made real: the signed cross-host capability envelope
 (`future/0022` — a new domain-separated signed artifact under the DeviceCert's

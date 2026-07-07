@@ -1835,6 +1835,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   digest folds the fresh `ceremony_id` as before. Capability-key custody is
   the transport-key idiom: `<state_dir>/mesh/capability.key`, 0600, hex-seed,
   never logged, at-rest wrap rides `future/0036`.
+- **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
+  (v1.0/8r discharged from paper): the recorded m34 run
+  (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with
+  `Requestor::FleetPeer` attribution on the serving seat's chain under
+  `Production` and the durable SE root, refusal arms live. The host listener
+  gained nothing (the standing invariant); per-principal authority crosses
+  nodes ONLY as a signed envelope.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the
