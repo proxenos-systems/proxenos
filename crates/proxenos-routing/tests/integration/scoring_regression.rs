@@ -70,25 +70,32 @@ fn prefer_local_exact_totals() {
         other => panic!("expected Decided, got {other:?}"),
     };
 
-    // local-mid wins under PreferLocal (locality 0.40 dominates).
+    // local-mid wins under PreferLocal (the sovereignty + distance pair —
+    // the byzantion/4.1 half-split of the old 0.40 locality weight —
+    // dominates; the TOTALS are the pre-split literals, unchanged: the
+    // neutrality property).
     assert_eq!(chain[0].pool_id, pid(1));
     let e0 = &chain[0].explanation;
     approx(e0.residency, 0.25, "local residency"); // 0.25 × 1.0
-    approx(e0.locality, 0.40, "local locality"); // 0.40 × 1.0
+    approx(e0.locality, 0.20, "local locality"); // 0.20 × 1.0 (sovereignty half)
+    approx(e0.network_distance, 0.20, "local network_distance"); // 0.20 × 1.0 (local pin)
     approx(e0.cost, 0.05, "local cost"); // 0.05 × 1.0 (free)
     approx(e0.throughput, 0.05, "local throughput"); // 0.10 × 0.5 (None)
     approx(e0.headroom, 0.15, "local headroom"); // 0.15 × 1.0 (idle)
     approx(e0.capability, 0.0216384, "local capability"); // 0.05 × (0.4 + 0.2×32768/200000)
-    approx(e0.total, 0.9216384, "local total");
+    approx(e0.total, 0.9216384, "local total"); // pre-4.1 literal, unchanged
     approx(chain[0].score, e0.total, "score == total");
 
-    // hosted-frontier second: cost 0 (a free peer exists), locality halved.
+    // hosted-frontier second: cost 0 (a free peer exists), the sovereignty
+    // pair halved by the HostedTrusted sub-score (and the hosted pin mirrors
+    // it onto network_distance).
     assert_eq!(chain[1].pool_id, pid(2));
     let e1 = &chain[1].explanation;
-    approx(e1.locality, 0.20, "hosted locality"); // 0.40 × 0.5
+    approx(e1.locality, 0.10, "hosted locality"); // 0.20 × 0.5
+    approx(e1.network_distance, 0.10, "hosted network_distance"); // 0.20 × 0.5 (the pin)
     approx(e1.cost, 0.0, "hosted cost"); // 0.05 × 0.0 (min_cost == 0)
     approx(e1.capability, 0.05, "hosted capability"); // 0.05 × (0.8 + 0.2×1.0)
-    approx(e1.total, 0.70, "hosted total");
+    approx(e1.total, 0.70, "hosted total"); // pre-4.1 literal, unchanged
 }
 
 #[test]

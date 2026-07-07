@@ -281,6 +281,13 @@ pub struct RouteRequest {
     /// **Reserved, unscored in v1.** Amendment 01's latency requirement (a
     /// millisecond budget). Defined now, ignored by the v1 scorer.
     pub latency_budget_ms: Option<u32>,
+    /// The request body size in bytes (byzantion/4.1). Only live dispatch
+    /// sets it; scales the `network_distance` factor value for mesh-peer
+    /// candidates (a big-prefill request tolerates distance a short
+    /// interactive one doesn't — `future/0033` §3; the scaling is
+    /// factor-value-side, the weight tables stay static). `None` = unstated
+    /// (the dry-run path) — no shape scaling.
+    pub request_bytes: Option<u64>,
 }
 
 // =============================================================================
@@ -321,6 +328,10 @@ impl ResolvedKind {
 /// The hard-filter stage that eliminated a near-miss candidate (the
 /// [`NoEligiblePool`] report). The engine (6.2) populates these.
 ///
+/// Near-miss attribution goes to the FIRST failing stage; the engine's order
+/// is TargetMatch → Flavor → ContextWindow → Modality → PeerUnreachable →
+/// CapabilityGate → HostedGate (rationale in [`crate::engine`]).
+///
 /// `#[non_exhaustive]`: the filter pipeline may grow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -336,18 +347,33 @@ pub enum FilterStage {
     Modality,
     /// The pool is hosted and the request/alias did not set `allow_hosted`.
     HostedGate,
+    /// The pool's origin peer is `Gone` / its view slice is stale
+    /// (byzantion/4.1). Presence gates CANDIDACY with a named near-miss,
+    /// never authorization — an absent peer's pools stay in the snapshot and
+    /// explain themselves rather than silently vanishing.
+    PeerUnreachable,
+    /// The remote pool's model is outside the operator's configured fleet-use
+    /// scope ([`crate::RegistrySnapshot::fleet_use_patterns`], byzantion/4.1).
+    /// Never fires under the blanket default; it exists so scoped configs
+    /// explain themselves (the hosted-gate near-miss parity).
+    CapabilityGate,
 }
 
 /// Per-candidate score breakdown — every scoring factor's contribution. The
-/// engine (6.2) fills these; the fields are the six factors decision 5 fixes.
-/// Each is the weighted contribution (preset weight × the factor's sub-score),
-/// so the six sum to [`RouteExplanation::total`]; see [`crate::scorer`] for the
+/// engine (6.2) fills these; the fields are the six factors decision 5 fixes
+/// plus the `network_distance` factor byzantion/4.1 appended. Each is the
+/// weighted contribution (preset weight × the factor's sub-score), so the
+/// seven sum to [`RouteExplanation::total`]; see [`crate::scorer`] for the
 /// sub-score definitions and the weight tables.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RouteExplanation {
     /// Residency contribution (resident ▸ evictable ▸ paged_out ▸ not_served).
     pub residency: f64,
-    /// Locality contribution (Local sovereignty preferred).
+    /// Locality contribution — the SOVEREIGNTY factor as of byzantion/4.1
+    /// (Local sovereignty preferred; a mesh peer's pools arrive
+    /// sovereignty-`Local` and score as Local — your hardware, your trust
+    /// domain). Keeps its name and per-sovereignty sub-score values; the
+    /// network hop is [`RouteExplanation::network_distance`]'s job.
     pub locality: f64,
     /// Cost-vector contribution (probe-derived where it exists).
     pub cost: f64,
@@ -360,8 +386,28 @@ pub struct RouteExplanation {
     /// scoring-only, it never overrides the unclassified-from-class-floor
     /// *filtering* contract).
     pub capability: f64,
+    /// Network-distance contribution (byzantion/4.1, append-only growth —
+    /// the locality split's second half): 1.0-valued for local candidates,
+    /// pinned to the candidate's own locality sub-score for hosted ones (the
+    /// neutrality pin), RTT-and-request-shape-derived for mesh peers. Any
+    /// candidate set containing no mesh peer ranks byte-identically to the
+    /// pre-fleet engine (the normative neutrality property).
+    pub network_distance: f64,
     /// The weighted total (the value the chain is ordered by).
     pub total: f64,
+}
+
+/// Where a remote candidate lives: the attribution pair stamped onto a
+/// [`RouteCandidate`] whose backend resolved in the snapshot's remote map
+/// (byzantion/4.1). Rides the dry-run response and — for the selected
+/// candidate — the `route.decided` payload, append-only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteOrigin {
+    /// The owning peer's device UUID — the canonical mesh identity.
+    pub device_uuid: String,
+    /// The owning peer's self-reported node name. Decorative (display-only —
+    /// a `NodeId` is a hostname pin, NOT fleet-unique).
+    pub node_name: String,
 }
 
 /// One ranked candidate in a [`RouteDecision`]'s fallback chain.
@@ -373,6 +419,10 @@ pub struct RouteCandidate {
     pub score: f64,
     /// The per-factor breakdown.
     pub explanation: RouteExplanation,
+    /// The owning peer, when the candidate's backend resolved in the
+    /// snapshot's REMOTE map (byzantion/4.1) — structural origin, never a
+    /// node-name comparison. `None` = a local candidate.
+    pub origin: Option<RemoteOrigin>,
 }
 
 /// A successful routing decision: the resolved target, the chosen preset, and

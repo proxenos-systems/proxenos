@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! Remote-candidate scenario tables (byzantion/4.1): the engine ranks pools
+//! whose backends resolve in the snapshot's REMOTE map — access, locality,
+//! distance discrimination, the two new near-miss stages, target admission,
+//! and the appended `concurrency_budget` semantics. Snapshots are synthetic
+//! (the fleet view feeds real ones at byzantion/4.2).
+
+use crate::common::*;
+use proxenos_pools::CapabilityClass;
+use proxenos_routing::{
+    AliasTarget, DefaultScorer, FilterStage, PolicyPreset, RouteAlias, RouteOutcome, RouterState,
+    decide,
+};
+
+const ODIN_UUID: &str = "3f1d-odin-device-uuid";
+
+/// The access case: a model only a peer serves resolves and wins — the fleet
+/// is one inference surface. The winning candidate carries its structural
+/// origin (device UUID canonical, node name decorative).
+#[test]
+fn remote_only_model_resolves_and_wins_with_origin() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .remote_backend(RemoteBackendBuilder::new(bid(2), "odin", ODIN_UUID).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "local-model").build())
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "odin-only-model")
+                .on_node("odin")
+                .build(),
+        )
+        .build();
+
+    let out = decide(
+        &request("odin-only-model"),
+        &snap,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::Decided(d) = out else {
+        panic!("expected Decided, got {out:?}");
+    };
+    assert_eq!(d.chain.len(), 1);
+    assert_eq!(d.chain[0].pool_id, pid(2));
+    let origin = d.chain[0].origin.as_ref().expect("remote origin stamped");
+    assert_eq!(origin.device_uuid, ODIN_UUID);
+    assert_eq!(origin.node_name, "odin");
+    // A mesh peer's pool scores sovereignty-Local: the locality contribution
+    // is the full sovereignty half (0.20 × 1.0 under PreferLocal).
+    assert!((d.chain[0].explanation.locality - 0.20).abs() < 1e-9);
+    // RTT unmeasured ⇒ the distance factor is neutral (0.20 × 0.5).
+    assert!((d.chain[0].explanation.network_distance - 0.10).abs() < 1e-9);
+}
+
+/// The locality case: both seats serve the model, both routable and idle —
+/// local wins under PreferLocal (the local-preferred thesis; a mesh hop can
+/// never out-score the local 1.0 distance pin).
+#[test]
+fn local_wins_under_prefer_local_when_both_routable() {
+    for rtt in [None, Some(1), Some(50), Some(500)] {
+        let mut remote = RemoteBackendBuilder::new(bid(2), "odin", ODIN_UUID);
+        if let Some(ms) = rtt {
+            remote = remote.rtt_ms(ms);
+        }
+        let snap = SnapshotBuilder::new()
+            .backend(BackendBuilder::local(bid(1)).build())
+            .remote_backend(remote.build())
+            .pool(PoolBuilder::new(pid(1), bid(1), "shared-model").build())
+            .pool(
+                PoolBuilder::new(pid(2), bid(2), "shared-model")
+                    .on_node("odin")
+                    .build(),
+            )
+            .build();
+
+        let out = decide(
+            &request("shared-model"),
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        );
+        let RouteOutcome::Decided(d) = out else {
+            panic!("expected Decided, got {out:?}");
+        };
+        assert_eq!(d.chain.len(), 2, "both candidates rank (rtt {rtt:?})");
+        assert_eq!(
+            d.chain[0].pool_id,
+            pid(1),
+            "local first under PreferLocal (rtt {rtt:?})"
+        );
+        assert!(d.chain[0].origin.is_none());
+        assert!(d.chain[1].origin.is_some());
+    }
+}
+
+/// Distance discrimination: a near peer out-ranks a far peer, all else equal
+/// — the factor the pre-fleet engine had no opinion on.
+#[test]
+fn near_peer_outranks_far_peer() {
+    let snap = SnapshotBuilder::new()
+        .remote_backend(
+            RemoteBackendBuilder::new(bid(1), "near", "near-uuid")
+                .rtt_ms(5)
+                .build(),
+        )
+        .remote_backend(
+            RemoteBackendBuilder::new(bid(2), "far", "far-uuid")
+                .rtt_ms(200)
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "fleet-model")
+                .on_node("near")
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(2), bid(2), "fleet-model")
+                .on_node("far")
+                .build(),
+        )
+        .build();
+
+    let out = decide(
+        &request("fleet-model"),
+        &snap,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::Decided(d) = out else {
+        panic!("expected Decided, got {out:?}");
+    };
+    assert_eq!(d.chain[0].pool_id, pid(1), "near peer first");
+    assert!(
+        d.chain[0].explanation.network_distance > d.chain[1].explanation.network_distance,
+        "distance factor discriminates near vs far"
+    );
+}
+
+/// Request-shape scaling: the same far peer tolerates distance better under a
+/// large request (big prefill amortizes the hop — `future/0033` §3), and the
+/// scaling is monotone.
+#[test]
+fn large_requests_discount_distance() {
+    let make = |bytes: Option<u64>| {
+        let snap = SnapshotBuilder::new()
+            .remote_backend(
+                RemoteBackendBuilder::new(bid(1), "far", "far-uuid")
+                    .rtt_ms(200)
+                    .build(),
+            )
+            .pool(
+                PoolBuilder::new(pid(1), bid(1), "fleet-model")
+                    .on_node("far")
+                    .build(),
+            )
+            .build();
+        let mut req = request("fleet-model");
+        req.request_bytes = bytes;
+        match decide(
+            &req,
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        ) {
+            RouteOutcome::Decided(d) => d.chain[0].explanation.network_distance,
+            other => panic!("expected Decided, got {other:?}"),
+        }
+    };
+
+    let unstated = make(None);
+    let small = make(Some(2_000));
+    let large = make(Some(1_048_576));
+    assert!(
+        large > small,
+        "a 1 MiB body should discount the 200 ms hop over a 2 KB one ({large} vs {small})"
+    );
+    assert!(
+        small >= unstated - 1e-12,
+        "shape scaling is monotone from unstated"
+    );
+}
+
+/// A Gone peer's pools stay visible and near-miss as PeerUnreachable — named,
+/// never silently vanished (presence gates candidacy, not authorization).
+#[test]
+fn gone_peer_pools_near_miss_as_peer_unreachable() {
+    let snap = SnapshotBuilder::new()
+        .remote_backend(
+            RemoteBackendBuilder::new(bid(1), "frigg", "frigg-uuid")
+                .gone()
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "frigg-model")
+                .on_node("frigg")
+                .build(),
+        )
+        .build();
+
+    let out = decide(
+        &request("frigg-model"),
+        &snap,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::NoEligible(n) = out else {
+        panic!("expected NoEligible, got {out:?}");
+    };
+    assert_eq!(n.near_misses.len(), 1);
+    assert_eq!(n.near_misses[0].pool_id, pid(1));
+    assert_eq!(n.near_misses[0].eliminated_by, FilterStage::PeerUnreachable);
+}
+
+/// The fleet-use scope: an out-of-scope REMOTE model near-misses as
+/// CapabilityGate; a local pool of the same name is never scoped; and a dead
+/// peer wins attribution over scope (PeerUnreachable runs first).
+#[test]
+fn capability_gate_scopes_remote_only_and_loses_to_presence() {
+    // Out-of-scope remote-only model → CapabilityGate named.
+    let scoped = SnapshotBuilder::new()
+        .remote_backend(RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "other-model")
+                .on_node("odin")
+                .build(),
+        )
+        .fleet_use_patterns(&["allowed-"])
+        .build();
+    let out = decide(
+        &request("other-model"),
+        &scoped,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::NoEligible(n) = out else {
+        panic!("expected NoEligible, got {out:?}");
+    };
+    assert_eq!(n.near_misses[0].eliminated_by, FilterStage::CapabilityGate);
+
+    // An in-scope remote model routes (prefix match, the model_filter idiom).
+    let in_scope = SnapshotBuilder::new()
+        .remote_backend(RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID).build())
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "allowed-model")
+                .on_node("odin")
+                .build(),
+        )
+        .fleet_use_patterns(&["allowed-"])
+        .build();
+    assert!(matches!(
+        decide(
+            &request("allowed-model"),
+            &in_scope,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        ),
+        RouteOutcome::Decided(_)
+    ));
+
+    // The scope never gates a LOCAL pool.
+    let local_unscoped = SnapshotBuilder::new()
+        .backend(BackendBuilder::local(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "other-model").build())
+        .fleet_use_patterns(&["allowed-"])
+        .build();
+    assert!(matches!(
+        decide(
+            &request("other-model"),
+            &local_unscoped,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        ),
+        RouteOutcome::Decided(_)
+    ));
+
+    // A dead peer's out-of-scope pool: PeerUnreachable wins attribution.
+    let dead_and_scoped = SnapshotBuilder::new()
+        .remote_backend(
+            RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID)
+                .gone()
+                .build(),
+        )
+        .pool(
+            PoolBuilder::new(pid(1), bid(1), "other-model")
+                .on_node("odin")
+                .build(),
+        )
+        .fleet_use_patterns(&["allowed-"])
+        .build();
+    let out = decide(
+        &request("other-model"),
+        &dead_and_scoped,
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::NoEligible(n) = out else {
+        panic!("expected NoEligible, got {out:?}");
+    };
+    assert_eq!(
+        n.near_misses[0].eliminated_by,
+        FilterStage::PeerUnreachable,
+        "absence attribution beats scope attribution for a dead peer"
+    );
+}
+
+/// `Any` and class targets admit remote pools like local ones — and the
+/// unclassified-vs-class-floor rule is unchanged remotely (`Any` declares no
+/// floor; a floor still excludes an unclassified remote pool).
+#[test]
+fn any_and_class_targets_admit_remote_pools_floor_unchanged() {
+    let base = || {
+        SnapshotBuilder::new()
+            .remote_backend(RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID).build())
+            .pool(
+                PoolBuilder::new(pid(1), bid(1), "classified-model")
+                    .on_node("odin")
+                    .build(),
+            )
+            .pool(
+                PoolBuilder::new(pid(2), bid(1), "unclassified-model")
+                    .on_node("odin")
+                    .build(),
+            )
+            .class("classified-model", CapabilityClass::Mid)
+            .alias(RouteAlias {
+                name: "proxenos/default".to_string(),
+                target: AliasTarget::Any,
+                policy: None,
+                allow_hosted: false,
+            })
+            .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+    };
+
+    // Any: both remote pools admitted, unclassified included.
+    let out = decide(
+        &request("proxenos/default"),
+        &base().build(),
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::Decided(d) = out else {
+        panic!("expected Decided, got {out:?}");
+    };
+    assert_eq!(d.chain.len(), 2);
+
+    // Class floor: the classified remote pool matches; the unclassified one
+    // near-misses TargetMatch exactly as a local pool would (Amendment 07's
+    // conservative rule, unchanged by remoteness).
+    let out = decide(
+        &request("proxenos/mid"),
+        &base().build(),
+        &RouterState::new(),
+        &DefaultScorer,
+        PolicyPreset::PreferLocal,
+    );
+    let RouteOutcome::Decided(d) = out else {
+        panic!("expected Decided, got {out:?}");
+    };
+    assert_eq!(d.chain.len(), 1);
+    assert_eq!(d.chain[0].pool_id, pid(1));
+}
+
+/// The appended view `concurrency_budget` drives remote headroom: `0` =
+/// unbounded (max headroom even under load — exactly what a pre-4.1 peer's
+/// budget-less view means), a real budget saturates like a local one.
+#[test]
+fn remote_headroom_follows_the_view_budget() {
+    let headroom_with = |budget: u32, in_flight: u32| {
+        let snap = SnapshotBuilder::new()
+            .remote_backend(
+                RemoteBackendBuilder::new(bid(1), "odin", ODIN_UUID)
+                    .budget(budget)
+                    .build(),
+            )
+            .pool(
+                PoolBuilder::new(pid(1), bid(1), "fleet-model")
+                    .on_node("odin")
+                    .build(),
+            )
+            .build();
+        let state = RouterState::new();
+        state.set_in_flight(bid(1), in_flight);
+        match decide(
+            &request("fleet-model"),
+            &snap,
+            &state,
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        ) {
+            RouteOutcome::Decided(d) => d.chain[0].explanation.headroom,
+            other => panic!("expected Decided, got {other:?}"),
+        }
+    };
+
+    // budget 0 = unbounded: full headroom (0.15 × 1.0) regardless of load.
+    assert!((headroom_with(0, 50) - 0.15).abs() < 1e-9);
+    // budget 1, one in flight: saturated (0.15 × 0.0).
+    assert!(headroom_with(1, 1).abs() < 1e-9);
+    // budget 4, one in flight: 0.15 × 0.75.
+    assert!((headroom_with(4, 1) - 0.1125).abs() < 1e-9);
+}

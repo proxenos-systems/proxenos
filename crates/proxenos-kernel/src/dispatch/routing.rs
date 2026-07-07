@@ -118,6 +118,9 @@ pub(crate) async fn handle_route_dry_run(
         requestor: proxenos_types::Requestor::Session(session_id),
         prefill_decode_ratio: None,
         latency_budget_ms: None,
+        // The dry-run tool states no body size (byzantion/4.1) — the
+        // network-distance factor scores mesh peers without shape scaling.
+        request_bytes: None,
     };
 
     // Assemble the owned snapshot: routable pools, their backends (point-lookup

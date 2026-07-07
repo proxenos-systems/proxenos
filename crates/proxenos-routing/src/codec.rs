@@ -62,14 +62,16 @@ pub fn route_outcome_str(outcome: &RouteOutcome) -> &'static str {
 /// The requestor session is NOT here — it rides the `AuditEvent` envelope;
 /// `requestor_context` carries the v1.0/7.2 endpoint's STRUCTURAL attribution
 /// (`"host-loopback"` / `"sandbox:<id>"`), and is `""` for the session-based
-/// dry-run.
+/// dry-run. The byzantion/4.1 remote-attribution pair mirrors the SELECTED
+/// candidate's origin (both `""` for a local selection and for the
+/// no-eligible/unresolved outcomes).
 pub fn route_decided_payload(
     outcome: &RouteOutcome,
     target: &str,
     scorer: &str,
     requestor_context: &str,
 ) -> audit_proto::RouteDecidedPayload {
-    let (resolution, selected_pool_id, preset, candidate_count) = match outcome {
+    let (resolution, selected_pool_id, preset, candidate_count, remote_origin) = match outcome {
         RouteOutcome::Decided(d) => (
             d.resolution.kind_str().to_string(),
             d.chain
@@ -78,15 +80,26 @@ pub fn route_decided_payload(
                 .unwrap_or_default(),
             policy_preset_str(d.preset).to_string(),
             d.chain.len() as u32,
+            d.chain.first().and_then(|c| c.origin.clone()),
         ),
         RouteOutcome::NoEligible(n) => (
             n.resolution.kind_str().to_string(),
             String::new(),
             policy_preset_str(n.preset).to_string(),
             n.near_misses.len() as u32,
+            None,
         ),
-        RouteOutcome::Unresolved => ("unresolved".to_string(), String::new(), String::new(), 0),
+        RouteOutcome::Unresolved => (
+            "unresolved".to_string(),
+            String::new(),
+            String::new(),
+            0,
+            None,
+        ),
     };
+    let (remote_device_uuid, remote_node_name) = remote_origin
+        .map(|o| (o.device_uuid, o.node_name))
+        .unwrap_or_default();
     audit_proto::RouteDecidedPayload {
         target: target.to_string(),
         resolution,
@@ -96,6 +109,8 @@ pub fn route_decided_payload(
         candidate_count,
         scorer: scorer.to_string(),
         requestor_context: requestor_context.to_string(),
+        remote_device_uuid,
+        remote_node_name,
     }
 }
 
@@ -161,6 +176,8 @@ pub fn filter_stage_to_proto(s: FilterStage) -> proto::FilterStageProto {
         FilterStage::ContextWindow => P::FilterStageContextWindow,
         FilterStage::Modality => P::FilterStageModality,
         FilterStage::HostedGate => P::FilterStageHostedGate,
+        FilterStage::PeerUnreachable => P::FilterStagePeerUnreachable,
+        FilterStage::CapabilityGate => P::FilterStageCapabilityGate,
     }
 }
 
@@ -176,7 +193,8 @@ pub fn resolution_to_proto(r: &ResolvedKind) -> proto::ResolutionProto {
 // Decision / outcome converters
 // =============================================================================
 
-/// A [`RouteExplanation`] → its proto (field-for-field; the six factors + total).
+/// A [`RouteExplanation`] → its proto (field-for-field; the seven factors +
+/// total).
 pub fn route_explanation_to_proto(e: &RouteExplanation) -> proto::RouteExplanationProto {
     proto::RouteExplanationProto {
         residency: e.residency,
@@ -185,16 +203,25 @@ pub fn route_explanation_to_proto(e: &RouteExplanation) -> proto::RouteExplanati
         throughput: e.throughput,
         headroom: e.headroom,
         capability: e.capability,
+        network_distance: e.network_distance,
         total: e.total,
     }
 }
 
-/// A [`RouteCandidate`] → its proto.
+/// A [`RouteCandidate`] → its proto. The byzantion/4.1 remote-attribution
+/// pair is `""`/`""` for a local candidate (the wire `None` sentinel).
 pub fn route_candidate_to_proto(c: &RouteCandidate) -> proto::RouteCandidateProto {
+    let (remote_device_uuid, remote_node_name) = c
+        .origin
+        .as_ref()
+        .map(|o| (o.device_uuid.clone(), o.node_name.clone()))
+        .unwrap_or_default();
     proto::RouteCandidateProto {
         pool_id: c.pool_id.to_string(),
         score: c.score,
         explanation: Some(route_explanation_to_proto(&c.explanation)),
+        remote_device_uuid,
+        remote_node_name,
     }
 }
 
@@ -268,6 +295,7 @@ pub fn proto_to_route_alias(p: &proto::RouteAliasProto) -> Result<RouteAlias, Ro
 mod tests {
     use super::*;
     use crate::scorer::DEFAULT_SCORER_ID;
+    use crate::types::RemoteOrigin;
     use proxenos_pools::CapabilityClass;
     use proxenos_types::PoolId;
     use uuid::Uuid;
@@ -351,13 +379,16 @@ mod tests {
     fn route_decision_encodes_chain_and_factors() {
         // The rich-chain wire assertion (a backend-less daemon e2e can't make
         // routable pools, so this is where the Decided encoding is pinned).
+        // The second candidate is remote — the byzantion/4.1 attribution pair
+        // encodes; the first is local — both fields "".
         let explanation = RouteExplanation {
             residency: 0.25,
-            locality: 0.40,
+            locality: 0.20,
             cost: 0.05,
             throughput: 0.10,
             headroom: 0.15,
             capability: 0.05,
+            network_distance: 0.20,
             total: 1.00,
         };
         let decision = RouteDecision {
@@ -368,6 +399,7 @@ mod tests {
                     pool_id: pool_id(1),
                     score: 1.00,
                     explanation,
+                    origin: None,
                 },
                 RouteCandidate {
                     pool_id: pool_id(2),
@@ -376,6 +408,10 @@ mod tests {
                         total: 0.50,
                         ..explanation
                     },
+                    origin: Some(RemoteOrigin {
+                        device_uuid: "b32a…odin-uuid".to_string(),
+                        node_name: "odin".to_string(),
+                    }),
                 },
             ],
         };
@@ -390,10 +426,29 @@ mod tests {
         assert_eq!(p.chain[0].pool_id, pool_id(1).to_string());
         assert_eq!(p.chain[0].score, 1.00);
         let e = p.chain[0].explanation.as_ref().unwrap();
-        assert_eq!(e.locality, 0.40);
+        assert_eq!(e.locality, 0.20);
+        assert_eq!(e.network_distance, 0.20);
         assert_eq!(e.residency, 0.25);
         assert_eq!(e.total, 1.00);
+        assert_eq!(p.chain[0].remote_device_uuid, "");
+        assert_eq!(p.chain[0].remote_node_name, "");
         assert_eq!(p.chain[1].explanation.as_ref().unwrap().total, 0.50);
+        assert_eq!(p.chain[1].remote_device_uuid, "b32a…odin-uuid");
+        assert_eq!(p.chain[1].remote_node_name, "odin");
+    }
+
+    /// A zeroed explanation for payload-shape literals.
+    fn zero_explanation(total: f64) -> RouteExplanation {
+        RouteExplanation {
+            residency: 0.0,
+            locality: 0.0,
+            cost: 0.0,
+            throughput: 0.0,
+            headroom: 0.0,
+            capability: 0.0,
+            network_distance: 0.0,
+            total,
+        }
     }
 
     #[test]
@@ -405,15 +460,8 @@ mod tests {
             chain: vec![RouteCandidate {
                 pool_id: pool_id(7),
                 score: 0.9,
-                explanation: RouteExplanation {
-                    residency: 0.0,
-                    locality: 0.0,
-                    cost: 0.0,
-                    throughput: 0.0,
-                    headroom: 0.0,
-                    capability: 0.0,
-                    total: 0.9,
-                },
+                explanation: zero_explanation(0.9),
+                origin: None,
             }],
         });
         let pd = route_decided_payload(
@@ -431,6 +479,9 @@ mod tests {
         assert_eq!(pd.scorer, "default_v1");
         // v1.0/7.2: the endpoint's structural attribution rides this field.
         assert_eq!(pd.requestor_context, "host-loopback");
+        // byzantion/4.1: a local selection carries empty remote attribution.
+        assert_eq!(pd.remote_device_uuid, "");
+        assert_eq!(pd.remote_node_name, "");
 
         // NoEligible: no selected pool, but the preset that was in force IS
         // recorded (the override e2e arm depends on this), and the near-miss
@@ -460,5 +511,60 @@ mod tests {
             assert!(ROUTE_OUTCOMES.contains(&pd.outcome.as_str()));
             assert!(ROUTE_RESOLUTIONS.contains(&pd.resolution.as_str()));
         }
+    }
+
+    #[test]
+    fn route_decided_payload_carries_remote_attribution_of_the_selection() {
+        // byzantion/4.1 payload shape: the appended pair mirrors the SELECTED
+        // candidate (chain[0]) — a remote runner-up doesn't leak into it, and
+        // a remote winner stamps both fields.
+        let remote = RemoteOrigin {
+            device_uuid: "0d3f-odin-device-uuid".to_string(),
+            node_name: "odin".to_string(),
+        };
+        let remote_first = RouteOutcome::Decided(RouteDecision {
+            resolution: ResolvedKind::ExactModel("odin-only-model".to_string()),
+            preset: PolicyPreset::PreferLocal,
+            chain: vec![
+                RouteCandidate {
+                    pool_id: pool_id(1),
+                    score: 0.9,
+                    explanation: zero_explanation(0.9),
+                    origin: Some(remote.clone()),
+                },
+                RouteCandidate {
+                    pool_id: pool_id(2),
+                    score: 0.5,
+                    explanation: zero_explanation(0.5),
+                    origin: None,
+                },
+            ],
+        });
+        let p = route_decided_payload(&remote_first, "odin-only-model", DEFAULT_SCORER_ID, "");
+        assert_eq!(p.remote_device_uuid, "0d3f-odin-device-uuid");
+        assert_eq!(p.remote_node_name, "odin");
+
+        // Local winner, remote runner-up: the payload stays local-empty.
+        let local_first = RouteOutcome::Decided(RouteDecision {
+            resolution: ResolvedKind::Alias("proxenos/default".to_string()),
+            preset: PolicyPreset::PreferLocal,
+            chain: vec![
+                RouteCandidate {
+                    pool_id: pool_id(1),
+                    score: 0.9,
+                    explanation: zero_explanation(0.9),
+                    origin: None,
+                },
+                RouteCandidate {
+                    pool_id: pool_id(2),
+                    score: 0.5,
+                    explanation: zero_explanation(0.5),
+                    origin: Some(remote),
+                },
+            ],
+        });
+        let p = route_decided_payload(&local_first, "proxenos/default", DEFAULT_SCORER_ID, "");
+        assert_eq!(p.remote_device_uuid, "");
+        assert_eq!(p.remote_node_name, "");
     }
 }

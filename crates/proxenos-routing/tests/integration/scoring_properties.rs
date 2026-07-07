@@ -9,8 +9,8 @@
 use crate::common::*;
 use proxenos_pools::{CapabilityClass, Residency, SovereigntyClass};
 use proxenos_routing::{
-    AliasTarget, CandidateInput, DefaultScorer, PolicyPreset, RegistrySnapshot, RouteAlias,
-    RouteOutcome, RouteScorer, RouterState, decide,
+    AliasTarget, CandidateInput, CandidateOrigin, DefaultScorer, PolicyPreset, RegistrySnapshot,
+    RouteAlias, RouteOutcome, RouteScorer, RouterState, decide,
 };
 use proxenos_types::PoolId;
 
@@ -321,6 +321,8 @@ fn unclassified_ranks_below_classified_in_scorer() {
         class: Some(CapabilityClass::Small),
         total_params: None,
         context_window: Some(32_768),
+        origin: CandidateOrigin::Local,
+        request_bytes: None,
     };
     let mut unclassified = classified.clone();
     unclassified.pool_id = pid(2);
@@ -361,6 +363,8 @@ fn none_throughput_is_neutral_and_measured_slow_can_lose() {
         class: Some(CapabilityClass::Mid),
         total_params: None,
         context_window: Some(32_768),
+        origin: CandidateOrigin::Local,
+        request_bytes: None,
     };
     let mut b = a.clone();
     b.pool_id = pid(2);

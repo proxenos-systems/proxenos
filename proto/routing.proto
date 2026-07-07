@@ -46,6 +46,14 @@ enum FilterStageProto {
   FILTER_STAGE_HOSTED_GATE = 4;
   // v1.0/7.2: the pool's backend does not speak the request's API flavor.
   FILTER_STAGE_FLAVOR = 5;
+  // byzantion/4.1: the pool's origin peer is Gone / its view is stale.
+  // Presence gates CANDIDACY with a named near-miss, never authorization —
+  // an absent peer's pools stay visible and explain themselves.
+  FILTER_STAGE_PEER_UNREACHABLE = 6;
+  // byzantion/4.1: the remote pool's model is outside the operator's
+  // configured fleet-use scope. Never fires under the blanket default; it
+  // exists so scoped configs explain themselves.
+  FILTER_STAGE_CAPABILITY_GATE = 7;
 }
 
 // How a request's target string resolved: `kind` is "alias" | "model";
@@ -57,17 +65,21 @@ message ResolutionProto {
   string value = 2;
 }
 
-// Per-candidate score breakdown — the six weighted factor contributions plus
+// Per-candidate score breakdown — the weighted factor contributions plus
 // their sum (the value the chain is ordered by). Mirrors the Rust
-// RouteExplanation field-for-field; the six factors sum to `total`.
+// RouteExplanation field-for-field; the factors sum to `total`.
 message RouteExplanationProto {
   double residency = 1;
-  double locality = 2;
+  double locality = 2;   // the SOVEREIGNTY contribution as of byzantion/4.1
   double cost = 3;
   double throughput = 4;
   double headroom = 5;
   double capability = 6;
   double total = 7;
+  // byzantion/4.1 (append-only growth — never rename): the network-distance
+  // contribution the locality split added. locality keeps its name and its
+  // per-sovereignty sub-score values as the sovereignty factor.
+  double network_distance = 8;
 }
 
 // One ranked candidate in the fallback chain.
@@ -75,6 +87,11 @@ message RouteCandidateProto {
   string pool_id = 1;
   double score = 2;
   RouteExplanationProto explanation = 3;
+  // byzantion/4.1 remote attribution, both "" for a local candidate. The
+  // UUID is canonical (mesh identity); the node name is decorative
+  // (display-only — a NodeId is a hostname pin, NOT fleet-unique).
+  string remote_device_uuid = 4;
+  string remote_node_name = 5;
 }
 
 // A successful decision: how the target resolved, the preset that scored the

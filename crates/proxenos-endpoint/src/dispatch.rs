@@ -151,6 +151,10 @@ async fn dispatch_inner(
         requestor: Requestor::Session(SessionId(Uuid::nil())),
         prefill_decode_ratio: None,
         latency_budget_ms: None,
+        // byzantion/4.1: dispatch is the ONE setter of the body-size input —
+        // it scales the network-distance factor for mesh-peer candidates
+        // (big prefill tolerates distance; `future/0033` §3).
+        request_bytes: Some(body.len() as u64),
     };
     let snapshot = build_snapshot(state).await.map_err(|e| {
         tracing::warn!(error = %e, "endpoint dispatch: registry snapshot read failed");

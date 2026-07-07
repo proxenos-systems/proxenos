@@ -2882,16 +2882,24 @@ fn route_explanation_json(e: &routingproto::RouteExplanationProto) -> Value {
         "throughput": e.throughput,
         "headroom": e.headroom,
         "capability": e.capability,
+        "network_distance": e.network_distance,
         "total": e.total,
     })
 }
 
 fn route_candidate_json(c: &routingproto::RouteCandidateProto) -> Value {
-    json!({
+    let mut v = json!({
         "pool_id": c.pool_id,
         "score": c.score,
         "explanation": c.explanation.as_ref().map(route_explanation_json),
-    })
+    });
+    // byzantion/4.1 remote attribution: rendered only for remote candidates,
+    // so local dry-run output is byte-identical to the pre-fleet client.
+    if !c.remote_device_uuid.is_empty() {
+        v["remote_device_uuid"] = json!(c.remote_device_uuid);
+        v["remote_node_name"] = json!(c.remote_node_name);
+    }
+    v
 }
 
 fn near_miss_json(m: &routingproto::NearMissProto) -> Value {
@@ -2958,6 +2966,8 @@ fn filter_stage_str(i: i32) -> &'static str {
         P::FilterStageContextWindow => "context_window",
         P::FilterStageModality => "modality",
         P::FilterStageHostedGate => "hosted_gate",
+        P::FilterStagePeerUnreachable => "peer_unreachable",
+        P::FilterStageCapabilityGate => "capability_gate",
         P::FilterStageUnspecified => "unspecified",
     }
 }

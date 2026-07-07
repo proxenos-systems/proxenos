@@ -35,6 +35,9 @@
   const FACTORS = [
     { key: "residency", color: "#2e7d32" },
     { key: "locality", color: "#007ba7" },
+    // byzantion/4.1: the locality split's second half — beside locality so
+    // the sovereignty + distance pair reads together.
+    { key: "network_distance", color: "#00796b" },
     { key: "cost", color: "#9a6700" },
     { key: "throughput", color: "#7b1fa2" },
     { key: "headroom", color: "#455a64" },

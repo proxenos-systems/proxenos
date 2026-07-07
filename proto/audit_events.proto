@@ -489,6 +489,13 @@ message RouteDecidedPayload {
   uint32 candidate_count = 6;    // chain length (decided) / near-miss count (no_eligible) / 0
   string scorer = 7;             // who decided (append-only set)
   string requestor_context = 8;  // v1.0/7.2 endpoint structural attribution: host-loopback / sandbox:ID; "" for dry-run
+  // byzantion/4.1 remote attribution for the SELECTED candidate (append-only
+  // payload growth, not a new kind — the requester side of fleet routing
+  // deliberately rides route.decided). Both "" for a local selection (and for
+  // no_eligible/unresolved). The device UUID is canonical mesh identity; the
+  // node name is decorative (display-only, NOT fleet-unique).
+  string remote_device_uuid = 9;
+  string remote_node_name = 10;
 }
 
 // AUDITED: kind = "mesh.snapshot_installed"
