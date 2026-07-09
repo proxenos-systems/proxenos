@@ -39,6 +39,18 @@ pub struct EndpointState {
     /// dispatch to `ensure_loaded` a `PagedOut` target before forwarding
     /// (v1.0/0.10.5 Item 3); a no-op for backends without a load API.
     pub adapters: Arc<[Box<dyn BackendAdapter>]>,
+    /// The RAM-only fleet view (byzantion/4.2). `Some` IFF the operator
+    /// opted in (`[mesh].use_fleet_inference`) — the dispatch snapshot then
+    /// merges peers' pools; `None` keeps `build_snapshot` byte-identical to
+    /// the pre-fleet one.
+    pub fleet_view: Option<Arc<proxenos_pools::FleetView>>,
+    /// The outbound mesh-inference seam (byzantion/4.3). `Some` IFF the
+    /// daemon runs mesh with `use_fleet_inference` — the same condition that
+    /// lets remote candidates into the snapshot, so `None` makes the
+    /// `forward_chain` divert arm structurally dead. Installed via
+    /// [`EndpointState::with_mesh_dialer`] (the constructor stays
+    /// dialer-free — every pre-4.3 call site is untouched).
+    pub mesh_dialer: Option<Arc<dyn crate::mesh_dialer::MeshInferenceDialer>>,
 }
 
 impl EndpointState {
@@ -54,6 +66,7 @@ impl EndpointState {
         default_preset: PolicyPreset,
         http: reqwest::Client,
         adapters: Arc<[Box<dyn BackendAdapter>]>,
+        fleet_view: Option<Arc<proxenos_pools::FleetView>>,
     ) -> Self {
         Self {
             pool_registry,
@@ -64,6 +77,19 @@ impl EndpointState {
             default_preset,
             http,
             adapters,
+            fleet_view,
+            mesh_dialer: None,
         }
+    }
+
+    /// Install the outbound mesh-inference dialer (byzantion/4.3). Builder
+    /// style so [`EndpointState::new`]'s signature — and every mesh-less
+    /// call site — stays untouched.
+    pub fn with_mesh_dialer(
+        mut self,
+        dialer: Arc<dyn crate::mesh_dialer::MeshInferenceDialer>,
+    ) -> Self {
+        self.mesh_dialer = Some(dialer);
+        self
     }
 }

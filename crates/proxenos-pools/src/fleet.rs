@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Dustin Douglas
+
+//! The RAM-only fleet view (byzantion/4.2): what this seat currently knows
+//! about its mesh peers' pools.
+//!
+//! Remote state is deliberately NOT registry state (the phase-4 ledger's
+//! entry 4): persisting it would create a second pool write surface
+//! (corrupting the probe-only invariant) and point at likely-stale foreign
+//! state after any restart. The view lives here — the pools layer, below the
+//! mesh crate in the dependency graph, so both snapshot consumers (the
+//! endpoint's `build_snapshot` and the kernel's dry-run) read it without a
+//! mesh dependency — and it is **lost on restart by design**: after a
+//! requester restart, remote-only models are unroutable until the first pull
+//! completes (~one cadence). Verify-on-ingest, re-pulled on cadence — the
+//! agora-ZDR posture.
+//!
+//! Slices are keyed by the origin peer's `device_uuid` (canonical mesh
+//! identity); the peer's self-reported `NodeId` is a hostname-derived pin
+//! that is NOT fleet-unique and stays display-only. A peer that drops from
+//! presence keeps its slice — marked not-present, never deleted — so its
+//! pools stay visible to the routing engine and near-miss with an
+//! explanation (`PeerUnreachable`) instead of silently vanishing.
+
+use std::collections::HashMap;
+use std::sync::{PoisonError, RwLock};
+
+use time::OffsetDateTime;
+
+use crate::types::{CrossNodeBackendView, Pool, SovereigntyClass};
+
+/// One peer's ingested slice of the fleet view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PeerFleetSlice {
+    /// The origin peer's device UUID (canonical mesh identity — the slice
+    /// key, and the `origin_device_uuid` the snapshot merge stamps).
+    pub device_uuid: String,
+    /// The peer's backend projections (`Local`-sovereignty only — ingest
+    /// rejects the rest).
+    pub views: Vec<CrossNodeBackendView>,
+    /// The peer's pool descriptors, each resolving to one of `views`.
+    pub pools: Vec<Pool>,
+    /// When this slice was last replaced by a successful pull.
+    pub fetched_at: OffsetDateTime,
+    /// Advisory presence at the last sync. Reads fold freshness in on top
+    /// (see [`FleetView::read`]); candidacy only, never authorization.
+    pub present: bool,
+    /// Advisory smoothed round-trip time to the peer, in milliseconds.
+    /// `None` = unmeasured (the scorer treats it neutrally).
+    pub rtt_ms: Option<u32>,
+}
+
+/// What one [`FleetView::ingest`] call kept and rejected — the puller logs
+/// these (a non-zero reject count on a well-behaved fleet is worth a look).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IngestOutcome {
+    /// `Local`-sovereignty views accepted into the slice.
+    pub views_kept: usize,
+    /// Views rejected for claiming non-`Local` sovereignty (the requester
+    /// half of the phase-4 ledger's entry-6 fail-closed pair — the serving
+    /// side already refuses to project these).
+    pub views_rejected: usize,
+    /// Pools accepted (each resolves to an accepted view).
+    pub pools_kept: usize,
+    /// Pools dropped because their backend had no accepted view.
+    pub pools_dropped: usize,
+}
+
+/// The shared RAM-only store: `device_uuid → slice`, written by the daemon's
+/// fleet puller, read by both snapshot-merge sites and the `query_fleet_view`
+/// IPC surface. Time is injected (`now` parameters) so staleness is
+/// hermetically testable.
+#[derive(Debug)]
+pub struct FleetView {
+    /// A slice older than this reads as not-present (2× the pull cadence —
+    /// staleness is a latency miss under the standing advisory contract, so
+    /// one missed pull is tolerated and the second is not).
+    staleness: time::Duration,
+    inner: RwLock<HashMap<String, PeerFleetSlice>>,
+}
+
+impl FleetView {
+    /// Build a store for a puller running at `poll_interval`; the staleness
+    /// window is fixed at construction as 2× that cadence.
+    pub fn new(poll_interval: std::time::Duration) -> Self {
+        let staleness = time::Duration::try_from(poll_interval.saturating_mul(2))
+            .unwrap_or(time::Duration::MAX);
+        Self {
+            staleness,
+            inner: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Replace `device_uuid`'s slice WHOLESALE with a fresh pull result,
+    /// stamping `fetched_at = now` and `present = true`.
+    ///
+    /// Ingest validation happens here, row-wise and fail-closed: a view
+    /// claiming non-[`SovereigntyClass::Local`] sovereignty is rejected (a
+    /// hosted pool served cross-node would spend the serving seat's provider
+    /// credential — never offered, never accepted), and a pool whose backend
+    /// has no accepted view is dropped (it could not be reasoned about).
+    pub fn ingest(
+        &self,
+        device_uuid: &str,
+        views: Vec<CrossNodeBackendView>,
+        pools: Vec<Pool>,
+        rtt_ms: Option<u32>,
+        now: OffsetDateTime,
+    ) -> IngestOutcome {
+        let (kept_views, rejected): (Vec<_>, Vec<_>) = views
+            .into_iter()
+            .partition(|v| v.sovereignty_default == SovereigntyClass::Local);
+        let accepted_ids: std::collections::HashSet<_> = kept_views.iter().map(|v| v.id).collect();
+        let (kept_pools, dropped): (Vec<_>, Vec<_>) = pools
+            .into_iter()
+            .partition(|p| accepted_ids.contains(&p.backend_instance));
+        let outcome = IngestOutcome {
+            views_kept: kept_views.len(),
+            views_rejected: rejected.len(),
+            pools_kept: kept_pools.len(),
+            pools_dropped: dropped.len(),
+        };
+        let slice = PeerFleetSlice {
+            device_uuid: device_uuid.to_string(),
+            views: kept_views,
+            pools: kept_pools,
+            fetched_at: now,
+            present: true,
+            rtt_ms,
+        };
+        self.inner
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(device_uuid.to_string(), slice);
+        outcome
+    }
+
+    /// Sync advisory presence from the puller pass: every stored slice whose
+    /// peer appears in `present` refreshes its presence + RTT; every other
+    /// stored slice is marked not-present. Slices are NEVER deleted here —
+    /// an absent peer's pools stay visible and near-miss as unreachable.
+    pub fn sync_presence(&self, present: &HashMap<String, Option<u32>>) {
+        let mut inner = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        for (uuid, slice) in inner.iter_mut() {
+            match present.get(uuid) {
+                Some(rtt) => {
+                    slice.present = true;
+                    slice.rtt_ms = *rtt;
+                }
+                None => slice.present = false,
+            }
+        }
+    }
+
+    /// The one read surface (both snapshot-merge sites + `query_fleet_view`):
+    /// cloned slices with freshness folded into `present` — a slice staler
+    /// than the 2×-cadence window reads as not-present regardless of what
+    /// the last sync said. Sorted by `device_uuid` for deterministic output.
+    pub fn read(&self, now: OffsetDateTime) -> Vec<PeerFleetSlice> {
+        let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+        let mut slices: Vec<PeerFleetSlice> = inner
+            .values()
+            .map(|s| {
+                let fresh = now - s.fetched_at <= self.staleness;
+                PeerFleetSlice {
+                    present: s.present && fresh,
+                    ..s.clone()
+                }
+            })
+            .collect();
+        slices.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
+        slices
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{
+        Acceleration, BackendKind, CostVector, ModelFacts, PagingPolicy, Reachability, Residency,
+        TrustClassIsolation,
+    };
+    use proxenos_types::{BackendInstanceId, NodeId, PoolId};
+    use std::str::FromStr;
+
+    fn bid(n: u8) -> BackendInstanceId {
+        BackendInstanceId::from_str(&format!("00000000-0000-4000-8000-0000000000{n:02x}")).unwrap()
+    }
+    fn pid(n: u8) -> PoolId {
+        PoolId::from_str(&format!("00000000-0000-4000-8000-0000000001{n:02x}")).unwrap()
+    }
+
+    fn view(n: u8, sovereignty: SovereigntyClass) -> CrossNodeBackendView {
+        CrossNodeBackendView {
+            id: bid(n),
+            node: NodeId::from_str("odin").unwrap(),
+            kind: BackendKind::LmStudio,
+            paging_policy: PagingPolicy::DemandPaged,
+            sovereignty_default: sovereignty,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            reachability: Reachability::Reachable,
+            concurrency_budget: 2,
+        }
+    }
+
+    fn pool(n: u8, backend: u8, model: &str) -> Pool {
+        Pool {
+            id: pid(n),
+            backend_instance: bid(backend),
+            node: NodeId::from_str("odin").unwrap(),
+            model_variant_id: model.to_string(),
+            serving_variant: None,
+            model_facts: ModelFacts {
+                total_params: None,
+                active_params: None,
+                context_window: Some(32_768),
+                modality: vec![],
+                quantization: None,
+                mtp_capable: false,
+                family: None,
+                size_bytes: None,
+            },
+            acceleration: Acceleration {
+                mtp_active: false,
+                draft_model: None,
+            },
+            cost_vector: CostVector {
+                input_usd_per_mtok: 0.0,
+                output_usd_per_mtok: 0.0,
+                free_tier_quota_tok: None,
+            },
+            residency: Residency::Evictable,
+            effective_throughput: None,
+            enabled: true,
+            last_probed_at: None,
+        }
+    }
+
+    fn t(unix: i64) -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(unix).unwrap()
+    }
+
+    const POLL: std::time::Duration = std::time::Duration::from_secs(30);
+
+    #[test]
+    fn ingest_replaces_the_slice_wholesale() {
+        let fv = FleetView::new(POLL);
+        fv.ingest(
+            "dev-a",
+            vec![
+                view(1, SovereigntyClass::Local),
+                view(2, SovereigntyClass::Local),
+            ],
+            vec![pool(1, 1, "m1"), pool(2, 2, "m2")],
+            Some(12),
+            t(1000),
+        );
+        // The second pull replaces everything — nothing accumulates.
+        let outcome = fv.ingest(
+            "dev-a",
+            vec![view(3, SovereigntyClass::Local)],
+            vec![pool(3, 3, "m3")],
+            Some(15),
+            t(1030),
+        );
+        assert_eq!(outcome.views_kept, 1);
+        assert_eq!(outcome.pools_kept, 1);
+        let slices = fv.read(t(1031));
+        assert_eq!(slices.len(), 1);
+        assert_eq!(slices[0].device_uuid, "dev-a");
+        assert_eq!(slices[0].views.len(), 1);
+        assert_eq!(slices[0].views[0].id, bid(3));
+        assert_eq!(slices[0].pools.len(), 1);
+        assert_eq!(slices[0].pools[0].id, pid(3));
+        assert_eq!(slices[0].fetched_at, t(1030));
+        assert_eq!(slices[0].rtt_ms, Some(15));
+        assert!(slices[0].present);
+    }
+
+    #[test]
+    fn ingest_rejects_non_local_sovereignty_and_orphaned_pools() {
+        // Ledger entry 6's requester half: a view row claiming hosted
+        // sovereignty is rejected even though the serving side should never
+        // have projected it (belt and suspenders), and its pools drop with it.
+        let fv = FleetView::new(POLL);
+        let outcome = fv.ingest(
+            "dev-a",
+            vec![
+                view(1, SovereigntyClass::Local),
+                view(2, SovereigntyClass::HostedTrusted),
+                view(3, SovereigntyClass::HostedAggregator),
+            ],
+            vec![
+                pool(1, 1, "m1"),
+                pool(2, 2, "hosted-m"),
+                pool(3, 9, "orphan"),
+            ],
+            None,
+            t(1000),
+        );
+        assert_eq!(
+            outcome,
+            IngestOutcome {
+                views_kept: 1,
+                views_rejected: 2,
+                pools_kept: 1,
+                pools_dropped: 2,
+            }
+        );
+        let slices = fv.read(t(1001));
+        assert_eq!(slices[0].views.len(), 1);
+        assert_eq!(slices[0].views[0].id, bid(1));
+        assert_eq!(slices[0].pools.len(), 1);
+        assert_eq!(slices[0].pools[0].id, pid(1));
+    }
+
+    #[test]
+    fn sync_presence_marks_not_present_and_never_deletes() {
+        let fv = FleetView::new(POLL);
+        fv.ingest(
+            "dev-a",
+            vec![view(1, SovereigntyClass::Local)],
+            vec![pool(1, 1, "m1")],
+            Some(10),
+            t(1000),
+        );
+        // The peer drops from the present set: the slice stays, not-present.
+        fv.sync_presence(&HashMap::new());
+        let slices = fv.read(t(1001));
+        assert_eq!(slices.len(), 1, "presence loss never deletes a slice");
+        assert!(!slices[0].present);
+        assert_eq!(
+            slices[0].pools.len(),
+            1,
+            "pools stay visible for the near-miss"
+        );
+        // The peer returns: presence + RTT refresh without a re-pull.
+        let mut present = HashMap::new();
+        present.insert("dev-a".to_string(), Some(42));
+        fv.sync_presence(&present);
+        let slices = fv.read(t(1002));
+        assert!(slices[0].present);
+        assert_eq!(slices[0].rtt_ms, Some(42));
+    }
+
+    #[test]
+    fn a_slice_staler_than_twice_the_cadence_reads_not_present() {
+        let fv = FleetView::new(POLL);
+        fv.ingest(
+            "dev-a",
+            vec![view(1, SovereigntyClass::Local)],
+            vec![pool(1, 1, "m1")],
+            None,
+            t(1000),
+        );
+        // Exactly at the window: still fresh (one missed pull tolerated).
+        assert!(fv.read(t(1060))[0].present);
+        // One second past 2× the cadence: a latency miss — not-present.
+        assert!(!fv.read(t(1061))[0].present);
+        // Staleness folds in at read time only; a fresh re-pull recovers.
+        fv.ingest(
+            "dev-a",
+            vec![view(1, SovereigntyClass::Local)],
+            vec![pool(1, 1, "m1")],
+            None,
+            t(1100),
+        );
+        assert!(fv.read(t(1101))[0].present);
+    }
+
+    #[test]
+    fn read_is_sorted_by_device_uuid() {
+        let fv = FleetView::new(POLL);
+        for uuid in ["dev-c", "dev-a", "dev-b"] {
+            fv.ingest(
+                uuid,
+                vec![view(1, SovereigntyClass::Local)],
+                vec![],
+                None,
+                t(1000),
+            );
+        }
+        let order: Vec<_> = fv
+            .read(t(1001))
+            .into_iter()
+            .map(|s| s.device_uuid)
+            .collect();
+        assert_eq!(order, ["dev-a", "dev-b", "dev-c"]);
+    }
+}

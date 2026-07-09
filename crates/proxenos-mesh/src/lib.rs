@@ -39,7 +39,7 @@
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
 //! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — agora's coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora`, spoken client-side by the daemon) |
 //! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
-//! | `proxenos/inference/1` | RESERVED name — no implementation (byzantion/phase-4) |
+//! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
 //!
@@ -106,6 +106,8 @@ mod coordinator;
 #[cfg(feature = "mesh")]
 pub mod endpoint;
 #[cfg(feature = "mesh")]
+pub mod inference;
+#[cfg(feature = "mesh")]
 mod keepalive;
 #[cfg(feature = "mesh")]
 mod keyfile;
@@ -116,6 +118,11 @@ mod supervisor;
 
 #[cfg(feature = "mesh")]
 pub use a2a::{A2aCallError, A2aClient, A2aHandler, A2aRequest, A2aResponse};
+#[cfg(feature = "mesh")]
+pub use inference::{
+    InfHeader, InferenceClient, InferenceHandler, InferenceOutcome, RemoteInferenceReply,
+    RemoteInferenceRequest,
+};
 #[cfg(feature = "mesh")]
 pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key, load_transport_key};
 /// Re-exported for the daemon wiring (the policy is part of [`MeshConfig`]'s
@@ -133,7 +140,7 @@ pub use proxenos_mesh_cert::{
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshSupervisor,
-    StaticPeer,
+    PeerStatus, PeerStatusClient, StaticPeer,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level
@@ -156,6 +163,16 @@ pub const A2A_ALPN: &[u8] = b"proxenos/a2a/1";
 #[cfg(feature = "mesh")]
 pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
 
+/// The fleet inference data-plane ALPN (byzantion/4.3, ADR 0017; see the
+/// crate-level registry table). Bound by the supervisor IFF an
+/// [`InferenceHandler`] is configured (fail-closed — the a2a precedent);
+/// every stream presents a signed capability envelope, verified at stream
+/// START on the serving seat; stream LIFE is governed by the epoch sweep
+/// (inference connections register in the supervisor registry BOTH
+/// directions).
+#[cfg(feature = "mesh")]
+pub const INFERENCE_ALPN: &[u8] = b"proxenos/inference/1";
+
 /// The mDNS LAN-discovery service name (byzantion/2.1, the ratified rider) —
 /// announcements appear as `<endpoint-id>._proxenosv1._udp.local` on the
 /// local segment. APPEND-ONLY like the ALPN registry (wire-visible on every
@@ -176,10 +193,7 @@ pub const LAN_DISCOVERY_SERVICE_NAME: &str = "proxenosv1";
 /// |---|---|
 /// | `presence` | **bound** (byzantion/2.1 — the daemon's self-published flag; derived dialing targets entries advertising it) |
 /// | `a2a` | **bound** (byzantion/3.2 — self-published IFF the seat serves a2a; advisory reachability only, never authorization) |
-///
-/// The `inference` slot exists implicitly (the ALPN reservation) and stays
-/// UNPUBLISHED until its ALPN binds (byzantion/phase-4; NO model IDs or
-/// namespace strings enter the directory before the phase-4 ADR).
+/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or namespace strings ever enter the directory (ADR 0018). Since byzantion/4.3 the flag names BOTH halves: `query_pools` over a2a and the bound `proxenos/inference/1` data plane) |
 #[cfg(feature = "mesh")]
 pub const PRESENCE_SERVICE: &str = "presence";
 
@@ -187,6 +201,11 @@ pub const PRESENCE_SERVICE: &str = "presence";
 /// above).
 #[cfg(feature = "mesh")]
 pub const A2A_SERVICE: &str = "a2a";
+
+/// The inference directory service string (byzantion/4.2; see the registry
+/// table above — the fleet puller targets present peers advertising it).
+#[cfg(feature = "mesh")]
+pub const INFERENCE_SERVICE: &str = "inference";
 
 /// Application close code: daemon shutdown.
 #[cfg(feature = "mesh")]

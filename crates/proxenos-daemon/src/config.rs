@@ -101,6 +101,21 @@ pub struct MeshFileConfig {
     /// announce/resolve (a stated broadcast concession, admission-gated so
     /// safety-neutral).
     pub lan_discovery: Option<bool>,
+    /// Serve fleet inference (byzantion/4.2). **Absent = OFF** (the
+    /// byte-identical-daemon default): `true` serves the `query_pools` a2a
+    /// op and self-publishes the `inference` directory flag (and, from 4.3,
+    /// binds `proxenos/inference/1`). Because unknown keys refuse at
+    /// startup, the fleet rollout is BINARY-BEFORE-CONFIG: deploy the 4.x
+    /// proxd everywhere before writing this key into any seat's config.
+    pub serve_inference: Option<bool>,
+    /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
+    /// the fleet-view puller and merges peers' pools into routing snapshots
+    /// (and, from 4.3, permits the remote divert).
+    pub use_fleet_inference: Option<bool>,
+    /// Fleet-view pull cadence in seconds. Default 30, clamped `.max(1)`
+    /// (the `snapshot_poll_secs` twin). Also fixes the view's staleness
+    /// window (2× this cadence).
+    pub fleet_view_poll_secs: Option<u64>,
 }
 
 /// One `[[mesh.peers]]` entry.
@@ -356,6 +371,10 @@ mod tests {
             mesh.lan_discovery.is_none(),
             "absent = ON, applied at wiring"
         );
+        assert!(
+            mesh.serve_inference.is_none(),
+            "absent = OFF, applied at wiring (byzantion/4.2)"
+        );
     }
 
     #[test]
@@ -373,6 +392,9 @@ mod tests {
              keepalive_degraded_misses = 2\n\
              keepalive_gone_misses = 4\n\
              lan_discovery = false\n\
+             serve_inference = true\n\
+             use_fleet_inference = true\n\
+             fleet_view_poll_secs = 10\n\
              \n\
              [[mesh.coordinators]]\n\
              endpoint_id = \"cc11bb22cc33dd44ee55ff660011223344556677889900aabbccddeeff001122\"\n\
@@ -403,6 +425,9 @@ mod tests {
         assert_eq!(mesh.verifier_policy.as_deref(), Some("allow-dev-software"));
         assert_eq!(mesh.keepalive_interval_secs, Some(5));
         assert_eq!(mesh.lan_discovery, Some(false));
+        assert_eq!(mesh.serve_inference, Some(true));
+        assert_eq!(mesh.use_fleet_inference, Some(true));
+        assert_eq!(mesh.fleet_view_poll_secs, Some(10));
         let coordinators = mesh.coordinators.unwrap();
         assert_eq!(coordinators.len(), 2, "[[mesh.coordinators]] is PLURAL");
         assert_eq!(
@@ -472,6 +497,9 @@ mod tests {
                 peers: None,
                 coordinators: None,
                 lan_discovery: None,
+                serve_inference: None,
+                use_fleet_inference: None,
+                fleet_view_poll_secs: None,
             }),
             ..FileConfig::default()
         };

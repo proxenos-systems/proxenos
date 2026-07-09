@@ -23,18 +23,23 @@
 //!   arm refuses a keyless seat loudly — naming the keyfile — before any
 //!   audit or dial.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_kernel::Kernel;
-use proxenos_kernel::a2a::{PeerAuditDialer, PeerAuditError, PeerAuditReply};
+use proxenos_kernel::a2a::{
+    A2A_OP_QUERY_AUDIT, A2A_OP_QUERY_POOLS, PeerAuditDialer, PeerAuditError, PeerAuditReply,
+};
 use proxenos_mesh::a2a::{
-    A2aCallError, A2aClient, A2aHandler, A2aQueryAuditResult, A2aRefused, A2aRequest, A2aResponse,
-    a2a_request, a2a_response,
+    A2aCallError, A2aClient, A2aHandler, A2aQueryAuditResult, A2aQueryPoolsResult, A2aRefused,
+    A2aRequest, A2aResponse, a2a_request, a2a_response,
 };
 use proxenos_mesh::{AuthorizedSet, CapabilityEnvelopePayload, verify_envelope};
+use proxenos_pools::codec::{cross_node_view_to_proto, pool_cross_node_proto};
+use proxenos_pools::registry::PoolFilter;
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{Requestor, SessionId};
 
@@ -50,13 +55,28 @@ pub(crate) struct KernelA2aHandler {
     /// installed set), which is what makes an envelope minted for another
     /// seat useless here (`audience_mismatch`).
     local_endpoint_id: MeshId,
+    /// `[mesh].serve_inference` (byzantion/4.2): whether this seat serves
+    /// the `query_pools` op. Static per boot; `false` refuses the op as
+    /// `unexpected_op` (an unserved op IS unexpected on this seat).
+    serve_inference: bool,
+    /// The per-(peer, boot) coalescing set for `mesh.a2a_served
+    /// {op=query_pools}` (ledger entry 3): keyed by the VERIFIED issuer
+    /// device UUID; in-memory, lost on restart — which is exactly the
+    /// "(peer, boot)" key.
+    pools_served: Mutex<HashSet<String>>,
 }
 
 impl KernelA2aHandler {
-    pub(crate) fn new(kernel: Arc<Kernel>, local_endpoint_id: MeshId) -> Self {
+    pub(crate) fn new(
+        kernel: Arc<Kernel>,
+        local_endpoint_id: MeshId,
+        serve_inference: bool,
+    ) -> Self {
         Self {
             kernel,
             local_endpoint_id,
+            serve_inference,
+            pools_served: Mutex::new(HashSet::new()),
         }
     }
 
@@ -123,22 +143,38 @@ impl A2aHandler for KernelA2aHandler {
             Ok(v) => v,
             Err(e) => return self.deny(peer, &issuer_claim, e.reason()).await,
         };
-        // Clause 5: the wrapped grant decodes, is not CapabilityIssue, and
-        // dominates the SAME grant the local gate demands.
-        if let Err(reason) = proxenos_kernel::a2a::enforce_envelope_grant(
-            verified.grant_payload(),
-            &proxenos_capabilities::CapabilityGrant::SystemMetadata,
-        ) {
-            return self.deny(peer, verified.issuer_device_uuid(), reason).await;
-        }
-        let Some(a2a_request::Op::QueryAudit(query)) = request.op else {
+        // The op decides clause 5's required grant (byzantion/4.2 — each
+        // op's envelope must dominate the SAME grant the local gate for
+        // that read demands), so the op match precedes clause 5: the gate
+        // keeps all five clauses, ordered 1–4 → op → 5.
+        let Some(op) = request.op else {
             return self
                 .deny(peer, verified.issuer_device_uuid(), "unexpected_op")
                 .await;
         };
+        let required = match &op {
+            a2a_request::Op::QueryAudit(_) => {
+                proxenos_capabilities::CapabilityGrant::SystemMetadata
+            }
+            // An unserved op IS an unexpected op on this seat (fail-closed;
+            // `serve_inference` is static per boot, and the vocabulary
+            // gains no reason string for it).
+            a2a_request::Op::QueryPools(_) if !self.serve_inference => {
+                return self
+                    .deny(peer, verified.issuer_device_uuid(), "unexpected_op")
+                    .await;
+            }
+            a2a_request::Op::QueryPools(_) => proxenos_capabilities::CapabilityGrant::PoolManage,
+        };
+        if let Err(reason) =
+            proxenos_kernel::a2a::enforce_envelope_grant(verified.grant_payload(), &required)
+        {
+            return self.deny(peer, verified.issuer_device_uuid(), reason).await;
+        }
         // `on_behalf_of` is inside the signed payload (non-forgeable
         // attribution); a well-behaved mint always writes a session UUID,
-        // so a non-UUID value is a malformed payload.
+        // so a non-UUID value is a malformed payload. (The nil UUID parses:
+        // it is the kernel-initiated puller's sentinel, byzantion/4.2.)
         let Ok(on_behalf_of) = verified.on_behalf_of_session().parse::<uuid::Uuid>() else {
             return self
                 .deny(peer, verified.issuer_device_uuid(), "malformed")
@@ -153,9 +189,33 @@ impl A2aHandler for KernelA2aHandler {
             endpoint_id: peer,
             on_behalf_of: SessionId(on_behalf_of),
         };
+        // The origin tag — added at AGGREGATION time, never hashed into any
+        // entry. Clause 4 just resolved US as the audience in this set, so
+        // the lookup cannot miss; refuse internal rather than panic.
+        let Some(origin) = set.device_uuid_of(&self.local_endpoint_id) else {
+            return refused("internal");
+        };
+        let origin = origin.to_string();
 
-        // The EXISTING query internals, verbatim (the shared wire-shape
-        // door — MAX_QUERY_LIMIT included).
+        match op {
+            a2a_request::Op::QueryAudit(query) => {
+                self.serve_query_audit(query, requestor, origin).await
+            }
+            a2a_request::Op::QueryPools(_) => self.serve_query_pools(requestor, origin).await,
+        }
+    }
+}
+
+impl KernelA2aHandler {
+    /// The audit-read arm: the EXISTING query internals verbatim (the shared
+    /// wire-shape door — `MAX_QUERY_LIMIT` included), audited PER REQUEST
+    /// (the tag-96 session-initiated rule, unchanged at 4.2).
+    async fn serve_query_audit(
+        &self,
+        query: proxenos_proto::ipc::QueryAuditLogRequest,
+        requestor: Requestor,
+        origin: String,
+    ) -> A2aResponse {
         let response = match self
             .kernel
             .query_audit_wire(query.since_sequence, query.limit, query.event_kind_filter)
@@ -169,13 +229,6 @@ impl A2aHandler for KernelA2aHandler {
                 return refused("internal");
             }
         };
-        // The origin tag — added at AGGREGATION time, never hashed into
-        // entries. Clause 4 just resolved US as the audience in this set,
-        // so the lookup cannot miss; refuse internal rather than panic.
-        let Some(origin) = set.device_uuid_of(&self.local_endpoint_id) else {
-            return refused("internal");
-        };
-
         // mesh.a2a_served — the FleetPeer requestor rides these APPEND-ONLY
         // payload fields; the actor columns stay None BY DESIGN (reserved
         // for local principals). Fail closed: a request this consequential
@@ -186,14 +239,16 @@ impl A2aHandler for KernelA2aHandler {
             on_behalf_of,
         } = &requestor
         else {
-            unreachable!("constructed as FleetPeer above");
+            unreachable!("constructed as FleetPeer by the caller");
         };
         let served = audit_proto::MeshA2aServedPayload {
             issuer_device_uuid: device_uuid.clone(),
             issuer_endpoint_id: hex(endpoint_id),
             on_behalf_of_session: on_behalf_of.to_string(),
-            op: "query_audit".to_string(),
+            op: A2A_OP_QUERY_AUDIT.to_string(),
             entries_returned: u32::try_from(response.entries.len()).unwrap_or(u32::MAX),
+            views_returned: 0,
+            pools_returned: 0,
         };
         if let Err(e) = self
             .kernel
@@ -207,8 +262,101 @@ impl A2aHandler for KernelA2aHandler {
 
         A2aResponse {
             body: Some(a2a_response::Body::QueryAudit(A2aQueryAuditResult {
-                origin_device_uuid: origin.to_string(),
+                origin_device_uuid: origin,
                 response: Some(response),
+            })),
+        }
+    }
+
+    /// The fleet-view arm (byzantion/4.2): the explicit allowlist projection
+    /// — only `Local`-sovereignty backends project
+    /// ([`proxenos_pools::BackendInstance::cross_node_view`], ledger entry
+    /// 6's serving half), and pools cross only on a projecting backend,
+    /// through the documented field-by-field projection (never a reflexive
+    /// pool encode). The served set is the same routable set the local
+    /// snapshot uses: what this seat would route is what it offers.
+    async fn serve_query_pools(&self, requestor: Requestor, origin: String) -> A2aResponse {
+        let Requestor::FleetPeer {
+            device_uuid,
+            endpoint_id,
+            on_behalf_of,
+        } = &requestor
+        else {
+            unreachable!("constructed as FleetPeer by the caller");
+        };
+        // A pool-registry-less seat cannot serve pools: an internal absence,
+        // not an envelope denial (the query-internals-failure posture).
+        let Some(registry) = self.kernel.pool_registry.as_ref() else {
+            return refused("internal");
+        };
+        let backends = match registry.list_backends().await {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!(target: "mesh", error = %e, "a2a pools internals failed");
+                return refused("internal");
+            }
+        };
+        let routable = match registry.list_routable_pools(PoolFilter::default()).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(target: "mesh", error = %e, "a2a pools internals failed");
+                return refused("internal");
+            }
+        };
+        let mut projected_ids = HashSet::new();
+        let mut views = Vec::new();
+        for b in &backends {
+            if let Some(v) = b.cross_node_view() {
+                projected_ids.insert(v.id);
+                views.push(cross_node_view_to_proto(&v));
+            }
+        }
+        let pools: Vec<_> = routable
+            .iter()
+            .filter(|p| projected_ids.contains(&p.backend_instance))
+            .map(pool_cross_node_proto)
+            .collect();
+
+        // COALESCED serving audit (ledger entry 3): ONE mesh.a2a_served
+        // {op=query_pools} per (peer, boot) — the boundary crossing lands
+        // on the chain without the pull cadence spamming it. Fail closed:
+        // an append failure takes the peer back OFF the set, so the next
+        // request re-attempts the audit before anything is served.
+        let first_serve = self
+            .pools_served
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(device_uuid.clone());
+        if first_serve {
+            let served = audit_proto::MeshA2aServedPayload {
+                issuer_device_uuid: device_uuid.clone(),
+                issuer_endpoint_id: hex(endpoint_id),
+                on_behalf_of_session: on_behalf_of.to_string(),
+                op: A2A_OP_QUERY_POOLS.to_string(),
+                entries_returned: 0,
+                views_returned: u32::try_from(views.len()).unwrap_or(u32::MAX),
+                pools_returned: u32::try_from(pools.len()).unwrap_or(u32::MAX),
+            };
+            if let Err(e) = self
+                .kernel
+                .audit
+                .append(proxenos_audit::build_event(served, None, None, None, None))
+                .await
+            {
+                tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.a2a_served; refusing");
+                self.pools_served
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(device_uuid);
+                return refused("internal");
+            }
+        }
+
+        A2aResponse {
+            body: Some(a2a_response::Body::QueryPools(A2aQueryPoolsResult {
+                origin_device_uuid: origin,
+                views,
+                pools,
             })),
         }
     }
@@ -392,13 +540,18 @@ mod tests {
             broker.clone(),
         ));
         let adapters: Arc<[Box<dyn proxenos_backends::BackendAdapter>]> = Arc::from(Vec::new());
+        // A real pool registry (byzantion/4.2): the serving arm's gather
+        // surface; seats without seeded pools simply serve empty sets.
+        let pool_registry: Arc<dyn proxenos_pools::registry::PoolRegistry> = Arc::new(
+            proxenos_pools::SqlitePoolRegistry::new(store.pool().clone(), audit.clone()),
+        );
         let kernel = Arc::new(Kernel::new(
             identity,
             audit,
             capabilities,
             broker,
             None,
-            None,
+            Some(pool_registry),
             None,
             None,
             Arc::new(proxenos_routing::RouterState::new()),
@@ -416,19 +569,24 @@ mod tests {
         _store: Store,
         local_id: MeshId,
         dialer: MeshPeerAuditDialer,
+        client: A2aClient,
+        status: proxenos_mesh::PeerStatusClient,
         token: CancellationToken,
         run: tokio::task::JoinHandle<()>,
         bound: Vec<std::net::SocketAddr>,
     }
 
     /// Bring up one full seat: kernel + supervisor (handler configured, a2a
-    /// bound) + dialer, mesh state under `dir`.
+    /// bound) + dialer, mesh state under `dir`. `serve_inference` is the
+    /// seat's `[mesh].serve_inference` (byzantion/4.2 — gates the
+    /// query_pools arm).
     async fn seat(
         dir: &Path,
         root: &MeshRoot,
         snapshot: &[u8],
         cap_seed: Option<[u8; 32]>,
         static_peers: Vec<StaticPeer>,
+        serve_inference: bool,
     ) -> Seat {
         let mesh_dir = dir.join("mesh");
         std::fs::create_dir_all(&mesh_dir).unwrap();
@@ -469,7 +627,16 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: Some(Arc::new(KernelA2aHandler::new(kernel.clone(), local_id))),
+            a2a_handler: Some(Arc::new(KernelA2aHandler::new(
+                kernel.clone(),
+                local_id,
+                serve_inference,
+            ))),
+            advertise_inference: serve_inference,
+            // The a2a-focused harness serves no inference plane; the 4.3
+            // two-seat e2e (inference.rs tests) builds its own seats with a
+            // real handler.
+            inference_handler: None,
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let dialer = MeshPeerAuditDialer::new(
@@ -477,6 +644,8 @@ mod tests {
             supervisor.capability_key().is_some(),
             cap_path,
         );
+        let client = supervisor.a2a_client();
+        let status = supervisor.peer_status_client();
         let bound = supervisor.bound_sockets();
         let token = CancellationToken::new();
         let run = tokio::spawn(supervisor.run(token.clone()));
@@ -485,6 +654,8 @@ mod tests {
             _store: store,
             local_id,
             dialer,
+            client,
+            status,
             token,
             run,
             bound,
@@ -515,6 +686,64 @@ mod tests {
             .await
             .expect("a2a response timed out")
             .unwrap()
+    }
+
+    /// Seed a real session row (user + auth method + session) — operator-
+    /// attributed registry writes carry a session id with an FK into
+    /// `sessions(id)` (the pools registry-test fixture idiom).
+    async fn seed_session(pool: &sqlx::SqlitePool) -> SessionId {
+        use time::OffsetDateTime;
+        use time::format_description::well_known::Rfc3339;
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
+            .format(&Rfc3339)
+            .unwrap();
+        let user_id = uuid::Uuid::new_v4();
+        let auth_id = uuid::Uuid::new_v4();
+        let session_id = uuid::Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+             VALUES (?, ?, ?, 'active', ?, ?)",
+        )
+        .bind(user_id.to_string())
+        .bind(format!("user-{}", &user_id.to_string()[..8]))
+        .bind("A2a Fixture")
+        .bind(&now)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+             VALUES (?, ?, 'local_os', ?, ?)",
+        )
+        .bind(auth_id.to_string())
+        .bind(user_id.to_string())
+        .bind(format!("{{\"uid_or_sid\":\"{auth_id}\"}}"))
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+                client_host, opened_at, expires_at) \
+             VALUES (?, ?, ?, 'a2a-fixture', '0.0.0', 'localhost', ?, ?)",
+        )
+        .bind(session_id.to_string())
+        .bind(user_id.to_string())
+        .bind(auth_id.to_string())
+        .bind(&now)
+        .bind(&later)
+        .execute(pool)
+        .await
+        .unwrap();
+        SessionId(session_id)
+    }
+
+    fn pools_op() -> Option<proxenos_mesh::a2a::a2a_request::Op> {
+        Some(proxenos_mesh::a2a::a2a_request::Op::QueryPools(
+            proxenos_mesh::a2a::A2aQueryPoolsRequest {},
+        ))
     }
 
     fn query_op() -> Option<proxenos_mesh::a2a::a2a_request::Op> {
@@ -571,8 +800,10 @@ mod tests {
         let snap1 = snapshot_bytes(&root, 1, &members_epoch1);
         let snap2 = snapshot_bytes(&root, 2, &members_epoch2);
 
-        // B first (A's static hints need B's sockets).
-        let b = seat(dir_b.path(), &root, &snap1, Some(b_seed), vec![]).await;
+        // B first (A's static hints need B's sockets). B serves fleet
+        // inference (byzantion/4.2); A deliberately does NOT — its
+        // query_pools arm must refuse `unexpected_op`.
+        let b = seat(dir_b.path(), &root, &snap1, Some(b_seed), vec![], true).await;
         let a = seat(
             dir_a.path(),
             &root,
@@ -583,6 +814,7 @@ mod tests {
                 relay_url: None,
                 hints: b.bound.clone(),
             }],
+            false,
         )
         .await;
 
@@ -670,6 +902,153 @@ mod tests {
         );
         let verify = a.kernel.audit.verify_chain(false).await.unwrap();
         assert!(verify.valid);
+
+        // ---- query_pools (byzantion/4.2): the pull round-trip + the
+        // allowlist projection + the coalesced serving audit ----
+        // Seed B's registry through the real write surfaces: one Local
+        // backend with a routable pool, one Hosted backend with a pool
+        // that must NEVER cross a node boundary.
+        {
+            use proxenos_pools::registry::ProbedPool;
+            use proxenos_pools::{
+                Acceleration, BackendConfig, BackendKind, BackendManagement, BatchBehavior,
+                ConcurrencyProfile, CostVector, ModelFacts, PagingPolicy, Residency,
+                SovereigntyClass, TrustClassIsolation,
+            };
+            let registry = b.kernel.pool_registry.as_ref().unwrap();
+            // register_backend is operator-attributed and
+            // audit_entries.actor_session has an FK to sessions(id) — seed a
+            // real session on B (the pools registry-test fixture idiom).
+            let actor = seed_session(b._store.pool()).await;
+            let config = |kind, paging, sovereignty, url: &str| BackendConfig {
+                node: proxenos_types::NodeId::local(),
+                kind,
+                paging_policy: paging,
+                endpoint_url: url.to_string(),
+                memory_ceiling_bytes: None,
+                concurrency_budget: 2,
+                concurrency_profile: ConcurrencyProfile::ConcurrentOk,
+                batch_behavior: BatchBehavior::Neutral,
+                sovereignty_default: sovereignty,
+                trust_class_isolation: TrustClassIsolation::Shared,
+                backend_management: BackendManagement::External,
+                credential: None,
+                model_filter: vec![],
+            };
+            let base = config(
+                BackendKind::LmStudio,
+                PagingPolicy::DemandPaged,
+                SovereigntyClass::Local,
+                "http://127.0.0.1:1234/v1",
+            );
+            let hosted = config(
+                BackendKind::Anthropic,
+                PagingPolicy::Hosted,
+                SovereigntyClass::HostedTrusted,
+                "https://api.anthropic.com/v1",
+            );
+            let probed = |backend, model: &str| ProbedPool {
+                backend_instance: backend,
+                model_variant_id: model.to_string(),
+                serving_variant: None,
+                model_facts: ModelFacts {
+                    total_params: None,
+                    active_params: None,
+                    context_window: Some(32_768),
+                    modality: vec![],
+                    quantization: None,
+                    mtp_capable: false,
+                    family: None,
+                    size_bytes: None,
+                },
+                acceleration: Acceleration {
+                    mtp_active: false,
+                    draft_model: None,
+                },
+                cost_vector: CostVector {
+                    input_usd_per_mtok: 0.0,
+                    output_usd_per_mtok: 0.0,
+                    free_tier_quota_tok: None,
+                },
+                residency: Residency::Evictable,
+                effective_throughput: None,
+            };
+            let local_backend = registry.register_backend(base, actor).await.unwrap();
+            registry
+                .record_backend_probe(&local_backend, true, None, None)
+                .await
+                .unwrap();
+            registry
+                .upsert_pool_from_probe(probed(local_backend, "odin-model"))
+                .await
+                .unwrap();
+            let hosted_backend = registry.register_backend(hosted, actor).await.unwrap();
+            registry
+                .record_backend_probe(&hosted_backend, true, None, None)
+                .await
+                .unwrap();
+            registry
+                .upsert_pool_from_probe(probed(hosted_backend, "hosted-model"))
+                .await
+                .unwrap();
+        }
+        let pool_grant = encode_delegated_grant(&CapabilityGrant::PoolManage).unwrap();
+        let nil_session = uuid::Uuid::nil().to_string();
+        let pools_reply = tokio::time::timeout(
+            PATIENCE,
+            a.client
+                .query_peer_pools("dev-b".to_string(), pool_grant.clone(), nil_session.clone()),
+        )
+        .await
+        .expect("outbound query_pools timed out")
+        .expect("B serves inference; the pull must succeed");
+        assert_eq!(pools_reply.origin_device_uuid, "dev-b");
+        // The allowlist projection: the Local backend + its pool cross; the
+        // hosted pair is excluded STRUCTURALLY (cross_node_view() -> None,
+        // and CrossNodeBackendViewProto has no endpoint_url field to leak
+        // — absence BY TYPE, not by filtering).
+        assert_eq!(pools_reply.views.len(), 1);
+        assert_eq!(pools_reply.pools.len(), 1);
+        assert_eq!(pools_reply.pools[0].model_variant_id, "odin-model");
+        assert_eq!(
+            pools_reply.views[0].id,
+            pools_reply.pools[0].backend_instance
+        );
+        // A second pull serves again but audits NOTHING new: the serving
+        // audit is coalesced per (peer, boot).
+        let second = tokio::time::timeout(
+            PATIENCE,
+            a.client
+                .query_peer_pools("dev-b".to_string(), pool_grant.clone(), nil_session.clone()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(second.pools.len(), 1);
+        let b_chain_now = full_chain(&b.kernel).await;
+        let pools_served: Vec<audit_proto::MeshA2aServedPayload> = b_chain_now
+            .iter()
+            .filter(|e| e.event_kind == "mesh.a2a_served")
+            .map(|e| audit_proto::MeshA2aServedPayload::decode(e.payload.as_slice()).unwrap())
+            .filter(|p| p.op == "query_pools")
+            .collect();
+        assert_eq!(
+            pools_served.len(),
+            1,
+            "exactly ONE mesh.a2a_served{{op=query_pools}} per (peer, boot)"
+        );
+        assert_eq!(pools_served[0].issuer_device_uuid, "dev-a");
+        assert_eq!(pools_served[0].on_behalf_of_session, nil_session);
+        assert_eq!(pools_served[0].entries_returned, 0);
+        assert_eq!(pools_served[0].views_returned, 1);
+        assert_eq!(pools_served[0].pools_returned, 1);
+        assert!(
+            b_chain_now
+                .iter()
+                .filter(|e| e.event_kind == "mesh.a2a_served")
+                .all(|e| e.actor_user.is_none() && e.actor_session.is_none()),
+            "all-None actors BY DESIGN on every served record"
+        );
 
         // ---- The refusal arms, presented by live member C ----
         let c_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
@@ -795,6 +1174,70 @@ mod tests {
         let resp = present(&c_conn, None, query_op()).await;
         assert_eq!(refused_reason(&resp), "malformed");
 
+        // ---- The byzantion/4.2 query_pools refusal arms ----
+        // An expired SHORT-TTL envelope (the exact fleet-view window,
+        // lapsed): the pools op refuses `expired` like any other.
+        let short_ttl = proxenos_mesh_cert::FLEET_VIEW_ENVELOPE_TTL_SECS;
+        let env = mint(
+            &a_key,
+            "dev-a",
+            "dev-b",
+            encode_delegated_grant(&CapabilityGrant::PoolManage).unwrap(),
+            now - short_ttl - 60,
+            now - 60,
+        );
+        let resp = present(&c_conn, Some(env), pools_op()).await;
+        assert_eq!(refused_reason(&resp), "expired");
+
+        // Clause 5 is PER-OP: the audit-read grant wrapped around a pools
+        // op never dominates PoolManage.
+        let env = mint(
+            &a_key,
+            "dev-a",
+            "dev-b",
+            grant.clone(),
+            now - 60,
+            now + 3600,
+        );
+        let resp = present(&c_conn, Some(env), pools_op()).await;
+        assert_eq!(refused_reason(&resp), "insufficient_grant");
+
+        // An UNSERVING seat (A: serve_inference=false): a valid PoolManage
+        // envelope still refuses `unexpected_op` — an unserved op IS an
+        // unexpected op on this seat — and the denial audits on A's chain.
+        let ca_conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
+            tokio::time::timeout(
+                PATIENCE,
+                c_transport.dial(a.local_id, &a.bound, proxenos_mesh::A2A_ALPN),
+            )
+            .await
+            .expect("c dial to a timed out")
+            .expect("member C must be admitted at A"),
+        );
+        let b_key = CapabilityKey::from_seed(&b_seed);
+        let env = mint(
+            &b_key,
+            "dev-b",
+            "dev-a",
+            encode_delegated_grant(&CapabilityGrant::PoolManage).unwrap(),
+            now - 60,
+            now + 3600,
+        );
+        let resp = present(&ca_conn, Some(env), pools_op()).await;
+        assert_eq!(refused_reason(&resp), "unexpected_op");
+        let a_denied: Vec<audit_proto::MeshEnvelopeDeniedPayload> = full_chain(&a.kernel)
+            .await
+            .iter()
+            .filter(|e| e.event_kind == "mesh.envelope_denied")
+            .map(|e| audit_proto::MeshEnvelopeDeniedPayload::decode(e.payload.as_slice()).unwrap())
+            .collect();
+        assert!(
+            a_denied
+                .iter()
+                .any(|d| d.reason == "unexpected_op" && d.issuer_device_uuid == "dev-b"),
+            "the unserving seat audits the pools-op denial"
+        );
+
         // ---- revoked-issuer-after-install (clause (v) rides clause 2) ----
         // dev-e's envelope verifies under epoch 1 (served), then dies the
         // moment B installs epoch 2 — no new machinery, the same lookup.
@@ -897,9 +1340,140 @@ mod tests {
             Err(_) => panic!("a non-member a2a dial must not hang"),
         }
 
-        a.token.cancel();
+        // ---- The fleet puller (byzantion/4.2): pull → view → merge →
+        // decide, coalesced requested audit, presence loss → PeerUnreachable
+        // in a REAL dry-run ----
+        use proxenos_routing::{
+            DefaultScorer, FilterStage, PolicyPreset, RegistrySnapshot, RouteOutcome, RouteRequest,
+            RouterState, decide,
+        };
+        let fleet_view = Arc::new(proxenos_pools::FleetView::new(Duration::from_secs(30)));
+        let mut puller = crate::fleet::FleetPuller::new(
+            a.status.clone(),
+            a.client.clone(),
+            fleet_view.clone(),
+            a.kernel.audit.clone(),
+        );
+        // The harness has no coordinator, so the REAL enumeration path never
+        // sees an `inference` directory flag — drive the pass core with a
+        // fabricated status row (the recorded pass/pass_over split).
+        let b_status = proxenos_mesh::PeerStatus {
+            device_uuid: "dev-b".to_string(),
+            endpoint_id: b.local_id,
+            present: true,
+            rtt_ms: Some(5.2),
+            path_changes: 0,
+            advertises_inference: true,
+        };
+        puller.pass_over(vec![b_status.clone()]).await;
+        let slices = fleet_view.read(time::OffsetDateTime::now_utc());
+        assert_eq!(slices.len(), 1, "the pull landed a slice");
+        assert_eq!(slices[0].device_uuid, "dev-b");
+        assert!(slices[0].present);
+        assert_eq!(slices[0].rtt_ms, Some(5));
+        assert_eq!(slices[0].views.len(), 1, "the Local backend crossed");
+        assert_eq!(slices[0].pools.len(), 1, "the hosted pool did NOT cross");
+        assert_eq!(slices[0].pools[0].model_variant_id, "odin-model");
+        // A second pass re-pulls but audits NOTHING new: mesh.a2a_requested
+        // {op=query_pools} is coalesced per (peer, boot), all-None actors.
+        puller.pass_over(vec![b_status]).await;
+        let a_requested: Vec<_> = full_chain(&a.kernel)
+            .await
+            .into_iter()
+            .filter(|e| e.event_kind == "mesh.a2a_requested")
+            .filter(|e| {
+                audit_proto::MeshA2aRequestedPayload::decode(e.payload.as_slice())
+                    .map(|p| p.op == "query_pools")
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert_eq!(
+            a_requested.len(),
+            1,
+            "exactly ONE mesh.a2a_requested{{op=query_pools}} per (peer, boot)"
+        );
+        assert!(
+            a_requested[0].actor_user.is_none() && a_requested[0].actor_session.is_none(),
+            "the kernel-initiated puller rides all-None actors BY DESIGN"
+        );
+        // The merged snapshot routes the remote-only model.
+        let route_request = RouteRequest {
+            target: "odin-model".to_string(),
+            allow_hosted: false,
+            min_context: None,
+            required_modality: None,
+            api_flavor: None,
+            policy_override: None,
+            requestor: proxenos_types::Requestor::Kernel {
+                reason: "fleet-view-test".to_string(),
+            },
+            prefill_decode_ratio: None,
+            latency_budget_ms: None,
+            request_bytes: None,
+        };
+        let mut snap = RegistrySnapshot::new(
+            vec![],
+            std::collections::HashMap::new(),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        );
+        snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
+        let out = decide(
+            &route_request,
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        );
+        let RouteOutcome::Decided(d) = out else {
+            panic!("expected Decided over the merged fleet view, got {out:?}");
+        };
+        let origin = d.chain[0].origin.as_ref().expect("remote origin stamped");
+        assert_eq!(origin.device_uuid, "dev-b");
+
+        // Presence loss: B goes down; A's status surface loses dev-b; the
+        // REAL pass() syncs the loss into the view; the merged dry-run
+        // explains itself with the PeerUnreachable near-miss.
         b.token.cancel();
-        a.run.await.unwrap();
         b.run.await.unwrap();
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
+            let peers = a.status.peers().await.unwrap();
+            let b_present = peers.iter().any(|p| p.device_uuid == "dev-b" && p.present);
+            if !b_present {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "dev-b must drop from A's status surface"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        puller.pass().await; // the REAL enumeration path
+        let slices = fleet_view.read(time::OffsetDateTime::now_utc());
+        assert_eq!(slices.len(), 1, "presence loss never deletes the slice");
+        assert!(!slices[0].present);
+        let mut snap = RegistrySnapshot::new(
+            vec![],
+            std::collections::HashMap::new(),
+            std::collections::BTreeMap::new(),
+            std::collections::BTreeMap::new(),
+        );
+        snap.merge_fleet(&fleet_view.read(time::OffsetDateTime::now_utc()));
+        let out = decide(
+            &route_request,
+            &snap,
+            &RouterState::new(),
+            &DefaultScorer,
+            PolicyPreset::PreferLocal,
+        );
+        let RouteOutcome::NoEligible(n) = out else {
+            panic!("expected NoEligible after presence loss, got {out:?}");
+        };
+        assert_eq!(n.near_misses.len(), 1);
+        assert_eq!(n.near_misses[0].eliminated_by, FilterStage::PeerUnreachable);
+
+        a.token.cancel();
+        a.run.await.unwrap();
     }
 }

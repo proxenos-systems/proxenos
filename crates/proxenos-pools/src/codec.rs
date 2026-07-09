@@ -59,8 +59,9 @@ pub fn decode_pool(bytes: &[u8]) -> Result<Pool, PoolError> {
     proto_to_pool(proto::PoolProto::decode(bytes)?)
 }
 
-/// Project a [`CrossNodeBackendView`] to its proto form. (v1.0 never builds
-/// these; the converter exists so the v2.0 mesh wire path has it ready.)
+/// Project a [`CrossNodeBackendView`] to its proto form (byzantion/4.1 —
+/// wire-consumed by the `query_pools` a2a op at 4.2; the domain-side
+/// projection is [`BackendInstance::cross_node_view`]).
 pub fn cross_node_view_to_proto(v: &CrossNodeBackendView) -> proto::CrossNodeBackendViewProto {
     proto::CrossNodeBackendViewProto {
         id: v.id.to_string(),
@@ -70,10 +71,14 @@ pub fn cross_node_view_to_proto(v: &CrossNodeBackendView) -> proto::CrossNodeBac
         sovereignty_default: sovereignty_class_to_proto(v.sovereignty_default) as i32,
         trust_class_isolation: trust_class_isolation_to_proto(v.trust_class_isolation) as i32,
         reachability: reachability_to_proto(v.reachability) as i32,
+        concurrency_budget: v.concurrency_budget,
     }
 }
 
 /// Reconstruct a [`CrossNodeBackendView`] from its proto form.
+/// `concurrency_budget` passes through bare (`0` = unbounded — the
+/// [`BackendInstance`] semantics, not an Option sentinel), so a pre-4.1
+/// peer's view decodes as "no stated bound".
 pub fn proto_to_cross_node_view(
     p: proto::CrossNodeBackendViewProto,
 ) -> Result<CrossNodeBackendView, PoolError> {
@@ -85,7 +90,51 @@ pub fn proto_to_cross_node_view(
         sovereignty_default: proto_to_sovereignty_class(p.sovereignty_default)?,
         trust_class_isolation: proto_to_trust_class_isolation(p.trust_class_isolation)?,
         reachability: proto_to_reachability(p.reachability)?,
+        concurrency_budget: p.concurrency_budget,
     })
+}
+
+/// Project a [`Pool`] to its cross-node proto form — what the `query_pools`
+/// a2a response carries (byzantion/4.2; the pools half of the serving-side
+/// projection, beside [`BackendInstance::cross_node_view`]).
+///
+/// Field-by-field ON PURPOSE, through an exhaustive destructure (no `..`):
+/// a future [`Pool`] field is a compile error HERE until a deliberate
+/// decision is made whether it may cross a node boundary — never a reflexive
+/// [`encode_pool`]. Every current field crosses: a pool descriptor carries
+/// no URLs, credentials, or operator-local state (those live on
+/// [`BackendInstance`], whose view type omits them structurally).
+pub fn pool_cross_node_proto(p: &Pool) -> proto::PoolProto {
+    let Pool {
+        id,
+        backend_instance,
+        node,
+        model_variant_id,
+        serving_variant,
+        model_facts,
+        acceleration,
+        cost_vector,
+        residency,
+        effective_throughput,
+        enabled,
+        last_probed_at,
+    } = p;
+    proto::PoolProto {
+        id: id.to_string(),
+        backend_instance: backend_instance.to_string(),
+        node: node.to_string(),
+        model_variant_id: model_variant_id.clone(),
+        serving_variant: serving_variant.clone().unwrap_or_default(),
+        model_facts: Some(model_facts_to_proto(model_facts)),
+        acceleration: Some(acceleration_to_proto(acceleration)),
+        cost_vector: Some(cost_vector_to_proto(cost_vector)),
+        residency: residency_to_proto(*residency) as i32,
+        effective_throughput: effective_throughput
+            .as_ref()
+            .map(throughput_sample_to_proto),
+        enabled: *enabled,
+        last_probed_at: last_probed_at.clone().unwrap_or_default(),
+    }
 }
 
 // =============================================================================
@@ -168,7 +217,11 @@ pub fn pool_to_proto(p: &Pool) -> proto::PoolProto {
     }
 }
 
-fn proto_to_pool(p: proto::PoolProto) -> Result<Pool, PoolError> {
+/// Reconstruct a [`Pool`] from its proto form (re-runs [`Pool::validate`]).
+/// Public since byzantion/4.2: the fleet-view ingest decodes peers' pool
+/// rows through this fn, so foreign rows pass the same construction-time
+/// invariants as local ones (an invalid row drops, fail-closed).
+pub fn proto_to_pool(p: proto::PoolProto) -> Result<Pool, PoolError> {
     let pool = Pool {
         id: parse_pool_id(&p.id)?,
         backend_instance: parse_backend_id(&p.backend_instance)?,
@@ -826,22 +879,83 @@ mod tests {
         }
     }
 
+    /// The cross-node pool projection decides every field explicitly (the
+    /// exhaustive destructure in the fn is the compile-time tripwire; this
+    /// pins the per-field mapping so a projection change is a conscious diff).
+    #[test]
+    fn pool_cross_node_projection_decides_every_field() {
+        let p = sample_pool();
+        let proj = pool_cross_node_proto(&p);
+        assert_eq!(proj.id, p.id.to_string());
+        assert_eq!(proj.backend_instance, p.backend_instance.to_string());
+        assert_eq!(proj.node, p.node.to_string());
+        assert_eq!(proj.model_variant_id, p.model_variant_id);
+        assert_eq!(proj.serving_variant, "");
+        assert_eq!(proj.model_facts, Some(model_facts_to_proto(&p.model_facts)));
+        assert_eq!(
+            proj.acceleration,
+            Some(acceleration_to_proto(&p.acceleration))
+        );
+        assert_eq!(proj.cost_vector, Some(cost_vector_to_proto(&p.cost_vector)));
+        assert_eq!(proj.residency, residency_to_proto(p.residency) as i32);
+        assert_eq!(
+            proj.effective_throughput,
+            p.effective_throughput
+                .as_ref()
+                .map(throughput_sample_to_proto)
+        );
+        assert_eq!(proj.enabled, p.enabled);
+        assert_eq!(proj.last_probed_at, "2026-06-05T00:00:00Z");
+        // The projected form decodes back through the SAME validated door
+        // the fleet-view ingest uses.
+        let back = proto_to_pool(proj).unwrap();
+        assert_eq!(back, p);
+    }
+
     #[test]
     fn roundtrip_cross_node_view() {
-        let v = CrossNodeBackendView {
+        // A bounded and an unbounded budget both round-trip; `0` is a real
+        // value (unbounded), not a rejected Option sentinel.
+        for budget in [4_u32, 0] {
+            let v = CrossNodeBackendView {
+                id: bid(),
+                node: NodeId::local(),
+                kind: BackendKind::Vllm,
+                paging_policy: PagingPolicy::Pinned,
+                sovereignty_default: SovereigntyClass::HostedTrusted,
+                trust_class_isolation: TrustClassIsolation::Partitioned,
+                reachability: Reachability::Unreachable,
+                concurrency_budget: budget,
+            };
+            let bytes = cross_node_view_to_proto(&v).encode_to_vec();
+            let back = proto_to_cross_node_view(
+                proto::CrossNodeBackendViewProto::decode(&bytes[..]).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(back, v);
+        }
+    }
+
+    #[test]
+    fn pre_4_1_view_bytes_decode_budget_as_unbounded() {
+        // A view encoded WITHOUT tag 8 (a pre-4.1 peer) decodes with
+        // concurrency_budget == 0 — the honest "no stated bound".
+        let mut p = cross_node_view_to_proto(&CrossNodeBackendView {
             id: bid(),
             node: NodeId::local(),
-            kind: BackendKind::Vllm,
-            paging_policy: PagingPolicy::Pinned,
-            sovereignty_default: SovereigntyClass::HostedTrusted,
-            trust_class_isolation: TrustClassIsolation::Partitioned,
-            reachability: Reachability::Unreachable,
-        };
-        let bytes = cross_node_view_to_proto(&v).encode_to_vec();
+            kind: BackendKind::Mlx,
+            paging_policy: PagingPolicy::DemandPaged,
+            sovereignty_default: SovereigntyClass::Local,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            reachability: Reachability::Reachable,
+            concurrency_budget: 4,
+        });
+        p.concurrency_budget = 0; // simulate the absent field on the wire
+        let bytes = p.encode_to_vec();
         let back =
             proto_to_cross_node_view(proto::CrossNodeBackendViewProto::decode(&bytes[..]).unwrap())
                 .unwrap();
-        assert_eq!(back, v);
+        assert_eq!(back.concurrency_budget, 0);
     }
 
     #[test]

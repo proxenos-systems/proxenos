@@ -18,12 +18,14 @@
 
 pub mod codec;
 pub mod error;
+pub mod fleet;
 pub mod registry;
 pub mod registry_impl;
 mod store;
 pub mod types;
 
 pub use error::PoolError;
+pub use fleet::{FleetView, IngestOutcome, PeerFleetSlice};
 pub use registry::{BackendConfig, PoolFilter, PoolRegistry, ProbedPool};
 pub use registry_impl::SqlitePoolRegistry;
 pub use types::{

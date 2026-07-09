@@ -16,6 +16,13 @@
 mod a2a;
 mod cli;
 mod config;
+#[cfg(feature = "mesh")]
+mod fleet;
+// byzantion/4.3: the fleet inference data plane's daemon halves — the
+// serve-core-wrapping InferenceHandler (the serving gate) + the
+// MeshInferenceDialer impl over the supervisor (the outbound divert).
+#[cfg(feature = "mesh")]
+mod inference;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -407,6 +414,33 @@ async fn main() -> anyhow::Result<()> {
         Arc::from(v)
     };
 
+    // byzantion/4.2: the RAM-only fleet view exists on EVERY seat (mesh-free,
+    // cheap, empty until the puller feeds it) so the tag-97 read always
+    // answers; only the puller and the snapshot merges are config-gated
+    // (`use_fleet_inference` — both defaults false ⇒ byte-identical behavior).
+    let use_fleet_inference = mesh_file
+        .as_ref()
+        .and_then(|m| m.use_fleet_inference)
+        .unwrap_or(false);
+    let fleet_poll = std::time::Duration::from_secs(
+        mesh_file
+            .as_ref()
+            .and_then(|m| m.fleet_view_poll_secs)
+            .unwrap_or(30)
+            .max(1), // the snapshot_poll_secs clamp twin — never busy-loop
+    );
+    let fleet_view = Arc::new(proxenos_pools::FleetView::new(fleet_poll));
+
+    // byzantion/4.3: the outbound mesh-inference dialer — constructed EARLY
+    // (the EndpointState clones below must carry it) with an empty inner
+    // client; the supervisor handle lands post-start (the Kernel.peer_audit
+    // OnceLock precedent, one layer down). `Some` iff the same condition
+    // that lets remote candidates into the snapshot, so the divert arm is
+    // structurally dead everywhere else.
+    #[cfg(feature = "mesh")]
+    let mesh_inference_dialer = (mesh_file.is_some() && use_fleet_inference)
+        .then(|| std::sync::Arc::new(inference::SupervisorInferenceDialer::new()));
+
     let endpoint_state = proxenos_endpoint::EndpointState::new(
         pool_registry.clone(),
         route_alias_registry.clone(),
@@ -416,7 +450,15 @@ async fn main() -> anyhow::Result<()> {
         default_route_preset,
         dispatch_http,
         backend_adapters.clone(),
+        use_fleet_inference.then(|| fleet_view.clone()),
     );
+    #[cfg(feature = "mesh")]
+    let endpoint_state = match &mesh_inference_dialer {
+        Some(dialer) => endpoint_state.with_mesh_dialer(
+            dialer.clone() as std::sync::Arc<dyn proxenos_endpoint::MeshInferenceDialer>
+        ),
+        None => endpoint_state,
+    };
 
     // The inference-channel sink (v1.0/7.4): injected into both sandbox
     // backends (the EgressProxy-injection pattern). `open()` spawns one
@@ -792,6 +834,15 @@ async fn main() -> anyhow::Result<()> {
         node,
         env!("CARGO_PKG_VERSION"),
     ));
+    // byzantion/4.2: install the fleet view unconditionally (the peer_audit
+    // OnceLock idiom) — tag 97 always answers; the dry-run merge is gated
+    // on the operator's opt-in.
+    let _ = kernel
+        .fleet_view
+        .set(proxenos_kernel::a2a::FleetViewHandle {
+            view: fleet_view.clone(),
+            route_merge: use_fleet_inference,
+        });
 
     // On Unix the UDS listener also writes a discovery file; on Windows the
     // named-pipe name is well-known (`default_pipe_name()`), so there is no
@@ -954,14 +1005,34 @@ async fn main() -> anyhow::Result<()> {
         let local_id = proxenos_mesh::load_or_create_transport_key(&cfg.transport_key_path)
             .context("load the mesh transport key")?
             .endpoint_id();
+        // byzantion/4.2: `[mesh].serve_inference` gates the query_pools op
+        // arm AND the `inference` directory flag — one resolved value
+        // (`cfg.advertise_inference`) feeds both, so the handler and the
+        // published flag can never disagree.
         cfg.a2a_handler = Some(std::sync::Arc::new(a2a::KernelA2aHandler::new(
             kernel.clone(),
             local_id,
+            cfg.advertise_inference,
         )));
+        // byzantion/4.3: the serving-side inference handler — the inference
+        // ALPN binds IFF this is Some (fail-closed). Wired from the SAME
+        // resolved value as the query_pools arm and the directory flag
+        // (`cfg.advertise_inference` = `[mesh].serve_inference`), so the
+        // bind, the flag, and both serving arms can never disagree.
+        if cfg.advertise_inference {
+            cfg.inference_handler = Some(std::sync::Arc::new(
+                inference::KernelInferenceHandler::new(endpoint_state.clone(), local_id),
+            ));
+        }
         let capability_key_path = cfg.capability_key_path.clone();
         let supervisor = proxenos_mesh::MeshSupervisor::start(cfg)
             .await
             .context("start the mesh supervisor")?;
+        // byzantion/4.3: land the outbound handle into the dialer the
+        // endpoint state already carries (the divert seam goes live here).
+        if let Some(dialer) = &mesh_inference_dialer {
+            dialer.install(supervisor.inference_client());
+        }
         // byzantion/3.2: the outbound dialer into the kernel's OnceLock seam
         // (the kernel was built first; the handler wraps it; the dialer
         // closes the loop). Capability-key presence is static per daemon run.
@@ -971,6 +1042,30 @@ async fn main() -> anyhow::Result<()> {
             capability_key_path,
         );
         let _ = kernel.peer_audit.set(std::sync::Arc::new(dialer));
+        // byzantion/4.2: the fleet-view puller — a kernel periodic task on
+        // the reconcile_pools idiom (immediate first tick), gated on the
+        // operator's `use_fleet_inference` opt-in.
+        if use_fleet_inference {
+            let mut puller = fleet::FleetPuller::new(
+                supervisor.peer_status_client(),
+                supervisor.a2a_client(),
+                fleet_view.clone(),
+                audit.clone(),
+            );
+            let token = shutdown.clone();
+            tasks.spawn(async move {
+                let mut ticker = tokio::time::interval(fleet_poll);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => break,
+                        _ = ticker.tick() => puller.pass().await,
+                    }
+                }
+                tracing::debug!(target: "mesh", "fleet puller stopped");
+            });
+        }
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }

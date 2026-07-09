@@ -40,6 +40,9 @@ pub struct Harness {
     pub audit: Arc<dyn AuditLog>,
     pub pools: Arc<SqlitePoolRegistry>,
     pub aliases: Arc<SqliteRouteAliasRegistry>,
+    /// The broker behind `resolver` — the serve-core consumer-threading
+    /// tests enroll real credentials through it (byzantion/4.3).
+    pub broker: Arc<dyn Broker>,
     pub resolver: Arc<CredentialResolver>,
     /// The shared in-flight counter `state()` feeds — query it to assert the
     /// streaming counter-balance invariant.
@@ -71,7 +74,7 @@ impl Harness {
             capabilities.clone(),
             audit.clone(),
         ));
-        let resolver = Arc::new(CredentialResolver::new(broker));
+        let resolver = Arc::new(CredentialResolver::new(broker.clone()));
         let pools = Arc::new(SqlitePoolRegistry::new(store.pool().clone(), audit.clone()));
         let aliases = Arc::new(SqliteRouteAliasRegistry::new(
             store.pool().clone(),
@@ -84,6 +87,7 @@ impl Harness {
             audit,
             pools,
             aliases,
+            broker,
             resolver,
             router_state: Arc::new(RouterState::new()),
             actor,
@@ -157,19 +161,48 @@ impl Harness {
         cost: (f64, f64),
         residency: Residency,
     ) -> BackendInstanceId {
+        self.register_backend_custom(
+            url,
+            kind,
+            model,
+            cost,
+            residency,
+            4,
+            SovereigntyClass::Local,
+            None,
+        )
+        .await
+    }
+
+    /// Full-knob registration for the serve-core tests (byzantion/4.3):
+    /// explicit concurrency budget (the `saturated` fast-reject input),
+    /// sovereignty (the `hosted_excluded` arm), and bind-time credential
+    /// (the consumer-threading arm).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn register_backend_custom(
+        &self,
+        url: &str,
+        kind: BackendKind,
+        model: &str,
+        cost: (f64, f64),
+        residency: Residency,
+        concurrency_budget: u32,
+        sovereignty: SovereigntyClass,
+        credential: Option<proxenos_types::CredentialId>,
+    ) -> BackendInstanceId {
         let cfg = BackendConfig {
             node: NodeId::local(),
             kind,
             paging_policy: PagingPolicy::DemandPaged,
             endpoint_url: url.to_string(),
             memory_ceiling_bytes: None,
-            concurrency_budget: 4,
+            concurrency_budget,
             concurrency_profile: ConcurrencyProfile::ConcurrentOk,
             batch_behavior: BatchBehavior::Neutral,
-            sovereignty_default: SovereigntyClass::Local,
+            sovereignty_default: sovereignty,
             trust_class_isolation: TrustClassIsolation::Shared,
             backend_management: BackendManagement::External,
-            credential: None,
+            credential,
             model_filter: vec![],
         };
         let backend = self.pools.register_backend(cfg, self.actor).await.unwrap();
@@ -207,6 +240,56 @@ impl Harness {
             .await
             .unwrap();
         backend
+    }
+
+    /// Enroll a real credential through the broker (over the in-memory
+    /// backend) so a keyed backend's bind-time resolve succeeds — the
+    /// serve-core consumer-threading tests assert the `credential.resolved`
+    /// discriminant per [`proxenos_endpoint::ServeConsumer`].
+    pub async fn enroll_test_credential(&self, secret: &[u8]) -> proxenos_types::CredentialId {
+        let cap = self
+            .capabilities
+            .issue(
+                proxenos_capabilities::CapabilityGrant::CredentialManage,
+                proxenos_capabilities::CapabilityBinding::Session(self.actor),
+                self.user,
+                self.actor,
+                None,
+                "serve-core credential seed".to_string(),
+            )
+            .await
+            .unwrap();
+        let pass = self
+            .capabilities
+            .check(
+                cap.id,
+                &proxenos_capabilities::CapabilityGrant::CredentialManage,
+                proxenos_capabilities::CheckContext {
+                    calling_task: None,
+                    calling_session: self.actor,
+                    calling_sandbox: None,
+                    operation_summary: "serve-core credential seed".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        self.broker
+            .enroll(
+                pass,
+                self.user,
+                "test-backend".to_string(),
+                proxenos_credentials::CredentialKind::ApiKey,
+                // Unique per call: the broker refuses duplicate
+                // (provider, label) pairs.
+                format!("serve-core-{}", Uuid::new_v4()),
+                vec![],
+                proxenos_credentials::Secret::new(secret.to_vec()),
+                None,
+                self.actor,
+            )
+            .await
+            .unwrap()
+            .id
     }
 
     /// Seed an exact-model alias (`name` → `model`), so a client can send `name`
@@ -255,6 +338,7 @@ impl Harness {
             default_preset,
             http,
             adapters,
+            None,
         )
     }
 }

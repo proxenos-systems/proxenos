@@ -257,8 +257,10 @@ pub struct RouteAlias {
     pub allow_hosted: bool,
 }
 
-/// The six-factor score breakdown for one dry-run candidate (each a
-/// weighted contribution; `total` is their sum — the ranking key).
+/// The score breakdown for one dry-run candidate (each a weighted
+/// contribution; `total` is their sum — the ranking key). Seven factors as
+/// of byzantion/4.1: `locality` is the sovereignty contribution and
+/// `network_distance` the appended split half.
 #[derive(Debug, Clone, Copy, Serialize, TS)]
 #[ts(export, export_to = "../../src/lib/bindings/")]
 pub struct RouteFactors {
@@ -268,6 +270,7 @@ pub struct RouteFactors {
     pub throughput: f64,
     pub headroom: f64,
     pub capability: f64,
+    pub network_distance: f64,
     pub total: f64,
 }
 
@@ -290,7 +293,8 @@ pub struct NearMissView {
     /// Pool id (join key).
     pub pool_id: String,
     /// Filter-stage discriminant (`"target_match"`, `"context_window"`,
-    /// `"modality"`, `"hosted_gate"`, `"flavor"`).
+    /// `"modality"`, `"hosted_gate"`, `"flavor"`, `"peer_unreachable"`,
+    /// `"capability_gate"`).
     pub eliminated_by: String,
 }
 

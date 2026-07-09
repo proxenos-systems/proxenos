@@ -23,7 +23,9 @@ mod channel;
 mod dispatch;
 mod error;
 mod handlers;
+mod mesh_dialer;
 mod models;
+mod serve;
 mod state;
 
 use std::net::SocketAddr;
@@ -40,7 +42,17 @@ use tokio_util::sync::CancellationToken;
 pub use attribution::Attribution;
 pub use channel::{ChannelAddr, ChannelListener};
 pub use error::EndpointError;
+pub use mesh_dialer::{
+    MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse,
+};
 pub use models::models_list_body;
+// The serve-core (byzantion/4.3): the axum-free "serve ONE named local pool"
+// surface the daemon's mesh serving handler drives; the axum handlers wrap
+// the same engine internally.
+pub use serve::{
+    ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
+    ServeTarget, resolve_serve_target, serve_target,
+};
 pub use state::EndpointState;
 // The wire flavor lives in the routing crate (the filter owner); re-exported here
 // so the endpoint's public error surface (`EndpointError`) is self-contained.

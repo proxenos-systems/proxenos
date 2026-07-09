@@ -142,6 +142,12 @@ pub struct Kernel {
     /// kernel never sees iroh or the capability key — the dialer hides both
     /// behind this trait (dependency direction preserved).
     pub peer_audit: std::sync::OnceLock<Arc<dyn a2a::PeerAuditDialer>>,
+    /// The RAM-only fleet view (byzantion/4.2). Set ONCE by the daemon at
+    /// startup (the `peer_audit` idiom); the view is mesh-free and present
+    /// on every daemon — empty when the puller is off — so the tag-97 read
+    /// always answers; unset only in kernel-level tests, where the arm
+    /// answers `unavailable`.
+    pub fleet_view: std::sync::OnceLock<a2a::FleetViewHandle>,
 }
 
 impl Kernel {
@@ -182,6 +188,7 @@ impl Kernel {
             daemon_version,
             jobs: Arc::new(jobs::JobRegistry::new()),
             peer_audit: std::sync::OnceLock::new(),
+            fleet_view: std::sync::OnceLock::new(),
         }
     }
 }

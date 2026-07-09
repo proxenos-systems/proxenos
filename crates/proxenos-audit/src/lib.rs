@@ -415,6 +415,21 @@ impl AuditPayload for proxenos_proto::audit::MeshEnvelopeDeniedPayload {
     const KIND: &'static str = "mesh.envelope_denied";
 }
 
+// mesh.inference_*: the byzantion/4.3 fleet-inference data-plane kinds —
+// per-STREAM serving records on the mesh.a2a_served attribution shape
+// (FleetPeer rides append-only payload fields; actor columns all-None BY
+// DESIGN), and per-event denials whose reason vocabulary is the envelope
+// strings + the four fast-rejects, append-only from birth. Emitted by the
+// daemon's serve-core-wrapping InferenceHandler; the requester side
+// deliberately adds NO kind (route.decided already fires per request and
+// carries the remote attribution fields).
+impl AuditPayload for proxenos_proto::audit::MeshInferenceServedPayload {
+    const KIND: &'static str = "mesh.inference_served";
+}
+impl AuditPayload for proxenos_proto::audit::MeshInferenceDeniedPayload {
+    const KIND: &'static str = "mesh.inference_denied";
+}
+
 /// All audit event kinds that have a registered [`AuditPayload`] type
 /// at compile time. Kept in lockstep with the `// AUDITED` markers in
 /// `proto/audit_events.proto`; see
@@ -469,6 +484,8 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshEnvelopeDeniedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshInferenceServedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshInferenceDeniedPayload as AuditPayload>::KIND,
 ];
 
 /// Append-only reason-string set for
@@ -500,8 +517,12 @@ pub const POOL_REMOVAL_REASONS: &[&str] = &["backend_removed", "probe_unserved"]
 /// Mirrors the payload's comment block in `proto/audit_events.proto`.
 /// Adding a consumer here is permitted; renaming or removing one is
 /// forbidden by the audit-stability invariant.
-pub const CREDENTIAL_RESOLVE_CONSUMERS: &[&str] =
-    &["backend_probe", "pool_calibrate", "endpoint_dispatch"];
+pub const CREDENTIAL_RESOLVE_CONSUMERS: &[&str] = &[
+    "backend_probe",
+    "pool_calibrate",
+    "endpoint_dispatch",
+    "mesh_dispatch",
+];
 
 /// Build an [`AuditEvent`] from a typed payload. Encodes the payload via
 /// `prost::Message::encode_to_vec` and stamps the event kind from

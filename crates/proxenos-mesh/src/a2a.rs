@@ -57,7 +57,7 @@ pub struct A2aRequest {
     #[prost(message, optional, tag = "1")]
     pub envelope: Option<CapabilityEnvelope>,
     /// The requested operation (absent/unknown = refused).
-    #[prost(oneof = "a2a_request::Op", tags = "2")]
+    #[prost(oneof = "a2a_request::Op", tags = "2, 3")]
     pub op: Option<a2a_request::Op>,
 }
 
@@ -66,11 +66,14 @@ pub mod a2a_request {
     /// One operation kind.
     #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Op {
-        /// The cross-node audit read (byzantion/3.2's first — and only —
-        /// op): the existing `QueryAuditLog` shapes, served under envelope
-        /// authority.
+        /// The cross-node audit read (byzantion/3.2's first op): the
+        /// existing `QueryAuditLog` shapes, served under envelope authority.
         #[prost(message, tag = "2")]
         QueryAudit(proxenos_proto::ipc::QueryAuditLogRequest),
+        /// The fleet-view pool read (byzantion/4.2): the serving seat's
+        /// cross-node backend views + pool projections.
+        #[prost(message, tag = "3")]
+        QueryPools(super::A2aQueryPoolsRequest),
     }
 }
 
@@ -78,7 +81,7 @@ pub mod a2a_request {
 #[derive(Clone, PartialEq, Message)]
 pub struct A2aResponse {
     /// The response body (absent = protocol error on the serving side).
-    #[prost(oneof = "a2a_response::Body", tags = "1, 2")]
+    #[prost(oneof = "a2a_response::Body", tags = "1, 2, 3")]
     pub body: Option<a2a_response::Body>,
 }
 
@@ -94,6 +97,9 @@ pub mod a2a_response {
         /// unexpected op). `reason` is the append-only denial vocabulary.
         #[prost(message, tag = "2")]
         Refused(super::A2aRefused),
+        /// The pool read succeeded (byzantion/4.2).
+        #[prost(message, tag = "3")]
+        QueryPools(super::A2aQueryPoolsResult),
     }
 }
 
@@ -121,6 +127,31 @@ pub struct A2aRefused {
     /// Why (append-only vocabulary).
     #[prost(string, tag = "1")]
     pub reason: String,
+}
+
+/// The fleet-view pool read request (byzantion/4.2). Deliberately empty:
+/// the serving seat decides what projects (the explicit allowlist); a
+/// requester never scopes another seat's offer.
+#[derive(Clone, PartialEq, Message)]
+pub struct A2aQueryPoolsRequest {}
+
+/// A successful fleet-view pool read: the serving seat's cross-node backend
+/// views (structurally `endpoint_url`-free — the view proto has no such
+/// field to leak) and its pool projections, plus the origin identity added
+/// at aggregation time (the [`A2aQueryAuditResult`] discipline).
+#[derive(Clone, PartialEq, Message)]
+pub struct A2aQueryPoolsResult {
+    /// The serving seat's device UUID (the fleet-view slice key on the
+    /// requesting side).
+    #[prost(string, tag = "1")]
+    pub origin_device_uuid: String,
+    /// The serving seat's `Local`-sovereignty backend projections.
+    #[prost(message, repeated, tag = "2")]
+    pub views: Vec<proxenos_proto::pools::CrossNodeBackendViewProto>,
+    /// The pools on those backends, through the documented field-by-field
+    /// projection (never a reflexive pool encode).
+    #[prost(message, repeated, tag = "3")]
+    pub pools: Vec<proxenos_proto::pools::PoolProto>,
 }
 
 /// The serving-side dispatch seam: injected via
@@ -235,13 +266,67 @@ impl A2aClient {
         on_behalf_of: String,
         request: proxenos_proto::ipc::QueryAuditLogRequest,
     ) -> Result<A2aQueryAuditResult, A2aCallError> {
+        match self
+            .call(
+                peer_device_uuid,
+                grant_payload,
+                on_behalf_of,
+                proxenos_mesh_cert::ENVELOPE_DEFAULT_TTL_SECS,
+                a2a_request::Op::QueryAudit(request),
+            )
+            .await?
+        {
+            a2a_response::Body::QueryAudit(r) => Ok(r),
+            _ => Err(A2aCallError::Protocol("unexpected response body".into())),
+        }
+    }
+
+    /// The outbound fleet-view pool read (byzantion/4.2): same envelope
+    /// discipline as [`Self::query_peer_audit`], at the SHORT per-op TTL
+    /// ([`proxenos_mesh_cert::FLEET_VIEW_ENVELOPE_TTL_SECS`] — a
+    /// write-capable `PoolManage` grant never rides a standing 24 h bearer
+    /// window; the mint is daemon-internal on a timer). `on_behalf_of` is
+    /// the nil-UUID sentinel for the kernel-initiated puller.
+    pub async fn query_peer_pools(
+        &self,
+        peer_device_uuid: String,
+        grant_payload: Vec<u8>,
+        on_behalf_of: String,
+    ) -> Result<A2aQueryPoolsResult, A2aCallError> {
+        match self
+            .call(
+                peer_device_uuid,
+                grant_payload,
+                on_behalf_of,
+                proxenos_mesh_cert::FLEET_VIEW_ENVELOPE_TTL_SECS,
+                a2a_request::Op::QueryPools(A2aQueryPoolsRequest {}),
+            )
+            .await?
+        {
+            a2a_response::Body::QueryPools(r) => Ok(r),
+            _ => Err(A2aCallError::Protocol("unexpected response body".into())),
+        }
+    }
+
+    /// The shared loop round-trip: per-op TTLs live in the typed methods
+    /// above (protocol policy — a caller cannot mismatch an op and a
+    /// window), and each method narrows the returned body arm.
+    async fn call(
+        &self,
+        peer_device_uuid: String,
+        grant_payload: Vec<u8>,
+        on_behalf_of: String,
+        ttl_secs: u64,
+        op: a2a_request::Op,
+    ) -> Result<a2a_response::Body, A2aCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::A2aCall {
                 peer_device_uuid,
                 grant_payload,
                 on_behalf_of,
-                request,
+                ttl_secs,
+                op,
                 reply,
             })
             .await
@@ -252,14 +337,15 @@ impl A2aClient {
 
 /// The outbound leg: dial, one request stream, close. Spawned by the
 /// supervisor loop (which minted `frame`'s envelope); the reply channel
-/// carries the outcome back to the dispatch arm.
+/// carries the outcome back to the dispatch arm. Op-agnostic since
+/// byzantion/4.2 — the typed [`A2aClient`] methods narrow the body.
 pub(crate) async fn call(
     transport: Arc<IrohTransport>,
     peer: MeshId,
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
     frame: A2aRequest,
-    reply: oneshot::Sender<Result<A2aQueryAuditResult, A2aCallError>>,
+    reply: oneshot::Sender<Result<a2a_response::Body, A2aCallError>>,
 ) {
     let _ = reply.send(call_inner(transport, peer, relay_url, hints, frame).await);
 }
@@ -270,7 +356,7 @@ async fn call_inner(
     relay_url: Option<String>,
     hints: Vec<SocketAddr>,
     frame: A2aRequest,
-) -> Result<A2aQueryAuditResult, A2aCallError> {
+) -> Result<a2a_response::Body, A2aCallError> {
     let dial = async {
         match &relay_url {
             Some(url) => transport.dial_with_relay(peer, url, &hints, A2A_ALPN).await,
@@ -294,8 +380,8 @@ async fn call_inner(
             .map_err(|_| A2aCallError::Unreachable("response timed out".into()))?
             .map_err(|e| A2aCallError::Unreachable(e.to_string()))?;
         match response.body {
-            Some(a2a_response::Body::QueryAudit(r)) => Ok(r),
             Some(a2a_response::Body::Refused(r)) => Err(A2aCallError::Refused(r.reason)),
+            Some(body) => Ok(body),
             None => Err(A2aCallError::Protocol("missing response body".into())),
         }
     }
@@ -311,22 +397,30 @@ mod tests {
     use super::*;
 
     /// Round-trip every a2a frame arm through the shared framing — the
-    /// encode/decode contract (the coord.rs test idiom).
+    /// encode/decode contract (the coord.rs test idiom). A new op or body
+    /// arm MUST be added here (the wire tags are append-only from birth).
     #[tokio::test]
     async fn frames_round_trip_every_arm() {
-        let request = A2aRequest {
-            envelope: Some(CapabilityEnvelope {
-                payload: vec![1, 2, 3],
-                sig: vec![9; 64],
-            }),
-            op: Some(a2a_request::Op::QueryAudit(
-                proxenos_proto::ipc::QueryAuditLogRequest {
-                    since_sequence: 7,
-                    limit: 100,
-                    event_kind_filter: "mesh.a2a_served".into(),
-                },
-            )),
+        let envelope = CapabilityEnvelope {
+            payload: vec![1, 2, 3],
+            sig: vec![9; 64],
         };
+        let requests = vec![
+            A2aRequest {
+                envelope: Some(envelope.clone()),
+                op: Some(a2a_request::Op::QueryAudit(
+                    proxenos_proto::ipc::QueryAuditLogRequest {
+                        since_sequence: 7,
+                        limit: 100,
+                        event_kind_filter: "mesh.a2a_served".into(),
+                    },
+                )),
+            },
+            A2aRequest {
+                envelope: Some(envelope),
+                op: Some(a2a_request::Op::QueryPools(A2aQueryPoolsRequest {})),
+            },
+        ];
         let responses = vec![
             A2aResponse {
                 body: Some(a2a_response::Body::QueryAudit(A2aQueryAuditResult {
@@ -339,12 +433,34 @@ mod tests {
                     reason: "insufficient_grant".into(),
                 })),
             },
+            A2aResponse {
+                body: Some(a2a_response::Body::QueryPools(A2aQueryPoolsResult {
+                    origin_device_uuid: "dev-b".into(),
+                    views: vec![proxenos_proto::pools::CrossNodeBackendViewProto {
+                        id: "00000000-0000-4000-8000-000000000001".into(),
+                        node: "odin".into(),
+                        kind: 1,
+                        paging_policy: 2,
+                        sovereignty_default: 1,
+                        trust_class_isolation: 1,
+                        reachability: 1,
+                        concurrency_budget: 4,
+                    }],
+                    pools: vec![proxenos_proto::pools::PoolProto {
+                        id: "00000000-0000-4000-8000-000000000002".into(),
+                        model_variant_id: "some-model".into(),
+                        ..Default::default()
+                    }],
+                })),
+            },
         ];
 
         let (mut a, mut b) = tokio::io::duplex(64 * 1024);
-        write_frame(&mut a, &request).await.unwrap();
-        let got: A2aRequest = read_frame(&mut b).await.unwrap();
-        assert_eq!(got, request);
+        for req in &requests {
+            write_frame(&mut a, req).await.unwrap();
+            let got: A2aRequest = read_frame(&mut b).await.unwrap();
+            assert_eq!(&got, req);
+        }
         for resp in &responses {
             write_frame(&mut b, resp).await.unwrap();
             let got: A2aResponse = read_frame(&mut a).await.unwrap();

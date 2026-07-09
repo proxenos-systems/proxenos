@@ -493,6 +493,9 @@ async fn run_dispatch(
             Some(proto::client_frame::Body::QueryPeerAudit(req)) => {
                 handle_query_peer_audit(kernel, conn, request_id, user, session_id, req).await?;
             }
+            Some(proto::client_frame::Body::QueryFleetView(_)) => {
+                handle_query_fleet_view(kernel, conn, request_id, user, session_id).await?;
+            }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
                 conn.send(&proto::ServerFrame {

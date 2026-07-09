@@ -403,6 +403,36 @@ impl BackendInstance {
         }
         Ok(())
     }
+
+    /// The serving-side projection to what a remote node is allowed to see
+    /// (byzantion/4.1; wire-consumed by the `query_pools` a2a op at 4.2).
+    ///
+    /// Field-by-field on purpose — never a reflexive encode — so a future
+    /// `BackendInstance` field requires a deliberate decision here before it
+    /// can cross a node boundary. `endpoint_url` and `memory_ceiling_bytes`
+    /// have no destination field (the [`CrossNodeBackendView`] omission is
+    /// structural); `credential` / `model_filter` / `backend_management` /
+    /// probe bookkeeping are node-local operator state and do not project.
+    ///
+    /// Returns `None` for any non-[`SovereigntyClass::Local`] backend: hosted
+    /// pools are never offered cross-node (serving one would spend this
+    /// seat's provider credential on a peer's behalf — fail-closed on both
+    /// sides; the requester's ingest independently rejects non-`Local` rows).
+    pub fn cross_node_view(&self) -> Option<CrossNodeBackendView> {
+        if self.sovereignty_default != SovereigntyClass::Local {
+            return None;
+        }
+        Some(CrossNodeBackendView {
+            id: self.id,
+            node: self.node.clone(),
+            kind: self.kind,
+            paging_policy: self.paging_policy,
+            sovereignty_default: self.sovereignty_default,
+            trust_class_isolation: self.trust_class_isolation,
+            reachability: self.reachability,
+            concurrency_budget: self.concurrency_budget,
+        })
+    }
 }
 
 // =============================================================================
@@ -486,15 +516,21 @@ impl Pool {
 
 /// The projection a remote node is allowed to see. STRUCTURALLY omits
 /// `endpoint_url` and the memory ceiling — there is no URL field to leak, so a
-/// remote node can never dial the owning node's loopback. v1.0 never builds
-/// these (single node); the type exists so the v2.0 mesh work has the safe
-/// projection from day one. There is deliberately no `From<BackendInstance>`
-/// projection path in v1.
+/// remote node can never dial the owning node's loopback. Dormant through
+/// v1.0 (single node); byzantion/4.1 makes it live: the routing engine ranks
+/// remote candidates through this type, and the serving seat constructs it
+/// via [`BackendInstance::cross_node_view`] — the ONE sanctioned projection
+/// path (an explicit fn, deliberately not a `From` impl, so a future
+/// `BackendInstance` field requires a deliberate projection decision to
+/// cross a node boundary). A view is never widened back into a
+/// [`BackendInstance`] — there is no `endpoint_url` to invent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CrossNodeBackendView {
     /// Stable identifier.
     pub id: BackendInstanceId,
-    /// The owning node.
+    /// The owning node. Display-only across a node boundary (a `NodeId` is a
+    /// hostname-derived pin, NOT fleet-unique — mesh identity is the peer's
+    /// `device_uuid`).
     pub node: NodeId,
     /// The engine / provider.
     pub kind: BackendKind,
@@ -506,6 +542,11 @@ pub struct CrossNodeBackendView {
     pub trust_class_isolation: TrustClassIsolation,
     /// Advisory reachability.
     pub reachability: Reachability,
+    /// Concurrent requests the backend tolerates before degrading
+    /// (byzantion/4.1). `0` = unbounded, the [`BackendInstance`] semantics —
+    /// NOT an Option sentinel; a pre-4.1 peer's view decodes as `0` and
+    /// honestly means "no stated bound".
+    pub concurrency_budget: u32,
 }
 
 // =============================================================================
@@ -784,6 +825,35 @@ mod tests {
             measured_at_concurrency: 0,
         });
         assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn cross_node_view_projects_local_field_by_field() {
+        let b = valid_backend();
+        let v = b.cross_node_view().expect("Local backend projects");
+        assert_eq!(v.id, b.id);
+        assert_eq!(v.node, b.node);
+        assert_eq!(v.kind, b.kind);
+        assert_eq!(v.paging_policy, b.paging_policy);
+        assert_eq!(v.sovereignty_default, b.sovereignty_default);
+        assert_eq!(v.trust_class_isolation, b.trust_class_isolation);
+        assert_eq!(v.reachability, b.reachability);
+        assert_eq!(v.concurrency_budget, b.concurrency_budget);
+    }
+
+    #[test]
+    fn cross_node_view_excludes_hosted_structurally() {
+        // Ledger entry 6 (byzantion/phase-4): hosted pools are never offered
+        // cross-node — the projection is the serving-side half of the
+        // fail-closed pair.
+        for s in [
+            SovereigntyClass::HostedTrusted,
+            SovereigntyClass::HostedAggregator,
+        ] {
+            let mut b = valid_backend();
+            b.sovereignty_default = s;
+            assert!(b.cross_node_view().is_none(), "{s:?} must not project");
+        }
     }
 
     #[test]

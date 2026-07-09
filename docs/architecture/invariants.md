@@ -68,7 +68,14 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   rides real local actors, `mesh.a2a_served` carries `Requestor::FleetPeer`
   via append-only payload fields (actor columns stay reserved for local
   principals), `mesh.envelope_denied` reasons are append-only; the `op`
-  discriminant set is append-only, currently `query_audit`). New
+  discriminant set is append-only, currently `query_audit`) → **51** (+2
+  `mesh.inference_served`/`mesh.inference_denied`, byzantion/4.3 — the
+  fleet inference data plane's per-STREAM serving record (the
+  `mesh.a2a_served` FleetPeer-in-payload shape, never coalesced) and its
+  per-event denial, whose reason vocabulary is the envelope strings + the
+  four fast-rejects, append-only from birth; the requester side
+  deliberately adds NO kind — `route.decided` already fires per request
+  with the remote attribution fields). New
   kinds extend the registry; they never rename or renumber.
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
@@ -162,11 +169,17 @@ See also `docs/architecture/capabilities.md`,
   `JobList`=95); **the `byzantion/3.2` mesh-ingress RPC occupies 96**
   (`QueryPeerAuditLog`=96 — the outbound cross-node audit read,
   `SystemMetadata`-gated like its local twin at tag 13; the envelope mint is
-  daemon-internal, never a wire surface). The
+  daemon-internal, never a wire surface); **the `byzantion/4.2` fleet-view
+  read occupies 97** (`QueryFleetView`=97 — the LOCAL read of the RAM-only
+  fleet view, `PoolManage`-gated like the local pool read; a local read, not
+  a peer dial — the peer pull is daemon-internal, never a wire surface). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
-  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
-  the `recipe_manage = 24` unit-grant variant. The
+  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
+  the `recipe_manage = 24` unit-grant variant, and `byzantion/4.3` the
+  `mesh_inference = 25` variant (`MeshInference { model_patterns }` — the fleet
+  inference data plane's envelope wrap; `SandboxExec`-shaped pattern-subset
+  attenuation; never template-seeded — the owner set stays 8). The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only.
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit
@@ -1096,6 +1109,18 @@ See also `docs/architecture/sandboxing.md`,
   bind-time credential, `PoolManage`-gated, plaintext never returned — see the
   `Broker::resolve_for_daemon` invariant above. Its `credential.resolved` egress
   is attributed to the distinct `pool_calibrate` consumer.
+- **The scorer factor set grew `network_distance` at byzantion/4.1**
+  (append-only growth: `locality` keeps its name as the SOVEREIGNTY
+  contribution with its original values; `RouteExplanation` and the
+  `route.decided` payload append fields, never rename). The **neutrality
+  property is normative**: any candidate set containing no mesh peer —
+  hosted included — ranks byte-identically to the pre-fleet engine
+  (table-pinned; the regression suite is the standing bar). Remote
+  candidates enter `decide()` only through the snapshot's remote-view side
+  (`CrossNodeBackendView`-typed — `endpoint_url` structurally absent; a
+  view is never widened into a `BackendInstance`). `FilterStage` gained
+  `PeerUnreachable` + `CapabilityGate` (append-only): presence gates
+  CANDIDACY with a named near-miss, never authorization.
 
 ---
 
@@ -1120,7 +1145,9 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   the resolver's bind-time narrowing — never caller-chosen — under the
   consumer discriminant **`"endpoint_dispatch"`**; the `credential.resolved`
   consumer set is now `["backend_probe", "pool_calibrate",
-  "endpoint_dispatch"]`, append-only (tripwired).
+  "endpoint_dispatch", "mesh_dispatch"]`, append-only (tripwired) — the
+  fourth member is the mesh serving path's bind-time attach
+  (byzantion/4.3).
 - **The model rewrite is the only body mutation; everything else forwards
   verbatim, both directions — headers included.** Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
@@ -1754,8 +1781,22 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   from birth (domain-separated signature, golden-vectored; a
   trust-affecting change is a new envelope `format_version`).
   Presence (up/degraded/gone) is observation-based (the
-  `TerminationReason` idiom) and ADVISORY — never a routing input until
-  byzantion/phase-4. Mesh configuration is the `[mesh]` table in
+  `TerminationReason` idiom) and ADVISORY — a ROUTING INPUT as of
+  byzantion/4.2 (candidacy + near-miss only, never authorization: the
+  envelope at serve time and membership at admission stay the only
+  gates). Cross-node pool visibility is P2P over a2a (`query_pools`, the
+  `op` vocabulary append): the fleet view is RAM-ONLY,
+  `device_uuid`-keyed (the peer's `NodeId` is display-only — it is NOT
+  fleet-unique), verify-on-ingest (`Local`-sovereignty rows only), lost
+  on restart by design; pool/model metadata NEVER transits the
+  coordinator or the directory. `query_pools` serving/requesting audits
+  are COALESCED per (peer, boot) — the kernel-initiated puller rides
+  all-`None` actors BY DESIGN (the `mesh.snapshot_*` precedent; tag-96's
+  real-actors rule is unchanged for session-initiated ops); denials
+  audit per-event. Its envelope wraps `PoolManage` (the local pool-read
+  gate's grant) at the SHORT per-op TTL (`FLEET_VIEW_ENVELOPE_TTL_SECS`);
+  `PoolObserve` is the recorded org-tier split.
+  Mesh configuration is the `[mesh]` table in
   `<state_dir>/config.toml` (file-only launch defaults; table presence =
   mesh on; a mesh-less build refuses a `[mesh]` config loudly);
   `verifier_policy` absent = `Production` (the explicit dev opt-in is
@@ -1768,15 +1809,23 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   (bound, byzantion/2.1 — agora's coordination service, spoken client-side
   by the daemon); `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
   a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
-  (reserved — wire-visible forever; reservation ≠ binding). The directory
+  (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
+  ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
+  chunked-symmetric framed streams with progress heartbeats; the stream
+  semantics stay a two-way door behind the ALPN version). The directory
   service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
-  self-published IFF the seat serves a2a; advisory only).
+  self-published IFF the seat serves a2a; advisory only); `inference`
+  joined at byzantion/4.2 (self-published IFF the seat serves fleet
+  inference; advisory only — NO model IDs or namespace strings ever enter
+  the directory, ADR 0018).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —
   lifecycle events stay INFO), advisory telemetry only, never a state or
-  routing input; `PathMetrics.path_changes` stays a stateless 0 until an
-  in-process consumer arrives (byzantion/phase-4).
+  routing input; the in-process consumer arrived at byzantion/4.2:
+  per-peer smoothed RTT feeds the fleet view as the ADVISORY
+  `network_distance` input (telemetry semantics unchanged — advisory,
+  never a state or authorization input).
   byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
   plural, file-only) beside the file source — both feed the ONE caller-owned
   install gate (highest valid epoch wins; the three snapshot events carry
@@ -1843,6 +1892,35 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `Production` and the durable SE root, refusal arms live. The host listener
   gained nothing (the standing invariant); per-principal authority crosses
   nodes ONLY as a signed envelope.
+- **The fleet inference data plane is envelope-gated and sweep-covered
+  (byzantion/4.3, ADR 0017).** Every inference stream presents a
+  `MeshInference`-wrapped envelope (grant tag 25, model-pattern-attenuable)
+  verified under the five-clause contract at stream START (per-op TTL
+  `INFERENCE_ENVELOPE_TTL_SECS`); stream LIFE is governed by the sweep —
+  inference connections register in the supervisor registry BOTH directions
+  (`ConnKind::Inference`) and a revoked peer's in-flight generation dies
+  mid-stream. The requester forwards the body VERBATIM (the ONE model
+  rewrite happens on the serving seat); the serving seat RE-RUNS the
+  ingress header strip and attaches only its OWN backend credential under
+  the appended `credential.resolved` consumer `mesh_dispatch`; hosted pools
+  are never offered cross-node (fail-closed both sides); fast-reject covers
+  saturation/validation ONLY (a cold pool serves through the load under
+  heartbeats); refusal reasons and frame tags are append-only from birth;
+  before-first-byte failover means before-`InfRespHeader` — after it,
+  verbatim, mid-stream death included. The supervisor loop never pumps
+  inference bytes. Daemon-initiated mints (`query_pools`, inference) carry
+  the nil-UUID `on_behalf_of` sentinel — an interpretation of the FROZEN
+  envelope format, never a change to it. The fleet model namespace is
+  native `model_variant_id` strings verbatim, union-merged, alias-mediated
+  (ADR 0018 — no node qualifiers, no synthetic IDs).
+- **Fleet-aware routing is recorded-live as of byzantion/4.4**
+  (`results/M4.4.jsonl`): the brokered flagship served cross-node under
+  `Production` + the durable SE root — remote candidates ranked by the
+  neutrality-pinned engine, dispatched over `proxenos/inference/1` with
+  FleetPeer attribution on the serving chain, the epoch sweep killing a
+  revoked peer's generation mid-stream, and the coordinator learning
+  nothing. The host listener gained nothing; the egress proxy is untouched;
+  `endpoint_url` never crossed a node boundary.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the

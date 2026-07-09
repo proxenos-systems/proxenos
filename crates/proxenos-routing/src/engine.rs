@@ -17,25 +17,41 @@
 //! 2. **Resolve the preset and the gate:** preset = request override ▸ alias
 //!    policy ▸ the daemon default; `allow_hosted` = the request's flag OR the
 //!    resolved alias's flag.
-//! 3. **Hard filters**, per pool, in order — target match, context-window fit,
-//!    modality, then the hosted gate **last** so a hosted pool that clears the
-//!    first three is attributed to [`FilterStage::HostedGate`] ("would have
-//!    matched but for the flag"). The first failing stage is recorded as a
-//!    [`NearMiss`].
+//! 3. **Hard filters**, per pool, in order — target match, flavor,
+//!    context-window fit, modality, peer presence, the fleet-use scope, then
+//!    the hosted gate **last** so a hosted pool that clears the rest is
+//!    attributed to [`FilterStage::HostedGate`] ("would have matched but for
+//!    the flag"). The first failing stage is recorded as a [`NearMiss`].
 //! 4. **Score** the survivors through the [`RouteScorer`], rank by `total`
 //!    descending with a pool-id-lexicographic tie-break, and return the chain.
+//!
+//! ## Stage order (byzantion/4.1)
+//!
+//! The two fleet stages sit between the request-shape filters and the hosted
+//! gate: the request-shape filters (target/flavor/context/modality) run first
+//! because their attribution is the more informative one — "this pool
+//! wouldn't serve your request regardless of where it lives";
+//! [`FilterStage::PeerUnreachable`] runs before
+//! [`FilterStage::CapabilityGate`] so a dead peer's pools are attributed to
+//! absence rather than scope (presence is the more actionable near-miss for
+//! an out-of-scope pool on a dead peer); [`FilterStage::HostedGate`] stays
+//! literally last, preserving its documented "would have matched but for the
+//! flag" contract. The two fleet stages fire only for remote pools and the
+//! hosted gate only for hosted ones, so near-miss reports for no-mesh
+//! candidate sets are byte-identical to the pre-fleet engine (the neutrality
+//! property covers eliminations too, not just scores).
 
 use std::collections::BTreeSet;
 
-use proxenos_pools::{BackendInstance, CapabilityClass, Pool, SovereigntyClass};
+use proxenos_pools::{CapabilityClass, Pool, SovereigntyClass};
 
 use crate::derive::derive_class;
-use crate::scorer::{CandidateInput, RouteScorer};
-use crate::snapshot::RegistrySnapshot;
+use crate::scorer::{CandidateInput, CandidateOrigin, RouteScorer};
+use crate::snapshot::{BackendRef, RegistrySnapshot};
 use crate::state::RouterState;
 use crate::types::{
-    AliasTarget, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, Resolution, ResolvedKind,
-    RouteCandidate, RouteDecision, RouteRequest, flavor_admits_kind, resolve,
+    AliasTarget, FilterStage, NearMiss, NoEligiblePool, PolicyPreset, RemoteOrigin, Resolution,
+    ResolvedKind, RouteCandidate, RouteDecision, RouteRequest, flavor_admits_kind, resolve,
 };
 
 /// The terminal outcome of a routing decision. All three are *normal* results
@@ -94,15 +110,17 @@ pub fn decide(
         .unwrap_or(default_preset);
     let allow_hosted = request.allow_hosted || alias_allow_hosted;
 
-    // 3. Hard filters: collect survivors as scorer inputs, eliminations as
-    //    near-misses (first failing stage).
+    // 3. Hard filters: collect survivors as scorer inputs (with their remote
+    //    origin, index-parallel), eliminations as near-misses (first failing
+    //    stage).
     let mut survivors: Vec<CandidateInput> = Vec::new();
+    let mut origins: Vec<Option<RemoteOrigin>> = Vec::new();
     let mut near_misses: Vec<NearMiss> = Vec::new();
     for pool in &snapshot.pools {
-        // A pool whose backend is absent from the snapshot cannot be reasoned
-        // about (sovereignty / headroom unknown); drop it silently — a
-        // well-formed kernel snapshot never produces this.
-        let Some(backend) = snapshot.backend_for(pool) else {
+        // A pool whose backend is absent from BOTH snapshot maps cannot be
+        // reasoned about (sovereignty / headroom unknown); drop it silently —
+        // a well-formed kernel snapshot never produces this.
+        let Some(backend) = snapshot.backend_ref_for(pool) else {
             continue;
         };
         let class = derive_class(
@@ -112,8 +130,25 @@ pub fn decide(
                 .copied(),
             &pool.model_facts,
         );
-        match evaluate_pool(pool, backend, &target, request, allow_hosted, class, state) {
-            Ok(candidate) => survivors.push(candidate),
+        match evaluate_pool(
+            pool,
+            &backend,
+            &target,
+            request,
+            allow_hosted,
+            class,
+            state,
+            snapshot.fleet_use_patterns.as_deref(),
+        ) {
+            Ok(candidate) => {
+                // Structural origin: which map the backend resolved in, never
+                // a node-name comparison (a NodeId is not fleet-unique).
+                origins.push(backend.remote().map(|r| RemoteOrigin {
+                    device_uuid: r.origin_device_uuid.clone(),
+                    node_name: r.view.node.to_string(),
+                }));
+                survivors.push(candidate);
+            }
             Err(stage) => near_misses.push(NearMiss {
                 pool_id: pool.id,
                 eliminated_by: stage,
@@ -137,10 +172,12 @@ pub fn decide(
     let mut chain: Vec<RouteCandidate> = survivors
         .iter()
         .zip(explanations)
-        .map(|(c, explanation)| RouteCandidate {
+        .zip(origins)
+        .map(|((c, explanation), origin)| RouteCandidate {
             pool_id: c.pool_id,
             score: explanation.total,
             explanation,
+            origin,
         })
         .collect();
     chain.sort_by(|a, b| {
@@ -157,16 +194,19 @@ pub fn decide(
 }
 
 /// Run the hard filters against one pool in order, returning the scorer input on
-/// a full pass or the first stage that eliminated it. The hosted gate is last so
-/// a hosted pool that otherwise matches reports [`FilterStage::HostedGate`].
+/// a full pass or the first stage that eliminated it (order rationale in the
+/// module docs). The hosted gate is last so a hosted pool that otherwise
+/// matches reports [`FilterStage::HostedGate`].
+#[allow(clippy::too_many_arguments)] // the pure pipeline's full input set, called once
 fn evaluate_pool(
     pool: &Pool,
-    backend: &BackendInstance,
+    backend: &BackendRef<'_>,
     target: &AliasTarget,
     request: &RouteRequest,
     allow_hosted: bool,
     class: Option<CapabilityClass>,
     state: &RouterState,
+    fleet_use_patterns: Option<&[String]>,
 ) -> Result<CandidateInput, FilterStage> {
     // Stage 1 — target match.
     match target {
@@ -199,7 +239,7 @@ fn evaluate_pool(
     // speak it. Checked early — a target-matched pool on a wrong-flavor backend
     // reports `Flavor`, not a later stage.
     if let Some(flavor) = request.api_flavor {
-        if !flavor_admits_kind(flavor, backend.kind) {
+        if !flavor_admits_kind(flavor, backend.kind()) {
             return Err(FilterStage::Flavor);
         }
     }
@@ -220,22 +260,50 @@ fn evaluate_pool(
         }
     }
 
-    // Stage 5 — the fail-closed hosted gate.
-    if backend.sovereignty_default != SovereigntyClass::Local && !allow_hosted {
+    // Stage 5 — peer presence (byzantion/4.1, remote pools only): candidacy,
+    // never authorization. A Gone peer's pool stays visible and near-misses
+    // here rather than vanishing.
+    if let Some(remote) = backend.remote() {
+        if !remote.present {
+            return Err(FilterStage::PeerUnreachable);
+        }
+
+        // Stage 6 — the operator's fleet-use scope (byzantion/4.1, remote
+        // pools only; the model_filter prefix idiom). Blanket default
+        // (`None`) admits everything, so this never fires until an operator
+        // scopes fleet use.
+        if let Some(patterns) = fleet_use_patterns {
+            if !patterns
+                .iter()
+                .any(|p| pool.model_variant_id.starts_with(p.as_str()))
+            {
+                return Err(FilterStage::CapabilityGate);
+            }
+        }
+    }
+
+    // Stage 7 — the fail-closed hosted gate (last: "would have matched but
+    // for the flag").
+    if backend.sovereignty() != SovereigntyClass::Local && !allow_hosted {
         return Err(FilterStage::HostedGate);
     }
 
     Ok(CandidateInput {
         pool_id: pool.id,
         residency: pool.residency,
-        sovereignty: backend.sovereignty_default,
+        sovereignty: backend.sovereignty(),
         blended_cost: pool.cost_vector.input_usd_per_mtok + pool.cost_vector.output_usd_per_mtok,
         throughput: pool.effective_throughput.map(|t| t.tok_per_s),
-        concurrency_budget: backend.concurrency_budget,
+        concurrency_budget: backend.concurrency_budget(),
         in_flight: state.in_flight(&pool.backend_instance),
         class,
         total_params: pool.model_facts.total_params,
         context_window: pool.model_facts.context_window,
+        origin: match backend.remote() {
+            None => CandidateOrigin::Local,
+            Some(r) => CandidateOrigin::MeshPeer { rtt_ms: r.rtt_ms },
+        },
+        request_bytes: request.request_bytes,
     })
 }
 

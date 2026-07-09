@@ -150,8 +150,9 @@ message HandleUseDeniedPayload {
 // the credential's owner. `consumer` is an append-only discriminant set
 // (CREDENTIAL_RESOLVE_CONSUMERS in proxenos-audit, starts
 // 'backend_probe', + 'pool_calibrate' at v1.0/6.4, + 'endpoint_dispatch'
-// at v1.0/7.2); `context` is consumer-specific (all three: the
-// BackendInstanceId), empty when none.
+// at v1.0/7.2, + 'mesh_dispatch' at byzantion/4.3 — the mesh serving
+// path's bind-time attach); `context` is consumer-specific (all four:
+// the BackendInstanceId), empty when none.
 message CredentialResolvedPayload {
   string credential_id = 1;
   string consumer = 2;
@@ -489,6 +490,13 @@ message RouteDecidedPayload {
   uint32 candidate_count = 6;    // chain length (decided) / near-miss count (no_eligible) / 0
   string scorer = 7;             // who decided (append-only set)
   string requestor_context = 8;  // v1.0/7.2 endpoint structural attribution: host-loopback / sandbox:ID; "" for dry-run
+  // byzantion/4.1 remote attribution for the SELECTED candidate (append-only
+  // payload growth, not a new kind — the requester side of fleet routing
+  // deliberately rides route.decided). Both "" for a local selection (and for
+  // no_eligible/unresolved). The device UUID is canonical mesh identity; the
+  // node name is decorative (display-only, NOT fleet-unique).
+  string remote_device_uuid = 9;
+  string remote_node_name = 10;
 }
 
 // AUDITED: kind = "mesh.snapshot_installed"
@@ -531,13 +539,16 @@ message MeshPeerRemovedPayload {
 // byzantion/3.2: a local session delegated its authority across a node
 // boundary — the outbound query_peer_audit arm passed its session gate
 // (HOLDING the wrapped grant) and the seat's capability-key check, and an
-// envelope mint + a2a dial follows. REAL LOCAL ACTORS (actor_user +
-// actor_session — the caller who authorized the delegation); the audience +
-// op ride the payload. The `op` discriminant set is append-only:
-// "query_audit".
+// envelope mint + a2a dial follows. REAL LOCAL ACTORS for session-initiated
+// ops (actor_user + actor_session — the caller who authorized the
+// delegation); the kernel-initiated fleet-view puller (op=query_pools,
+// byzantion/4.2) rides ALL-NONE actors BY DESIGN (the mesh.snapshot_*
+// precedent) and is COALESCED: one record per (peer, daemon boot), never
+// per pull tick. The `op` discriminant set is append-only: "query_audit" |
+// "query_pools".
 message MeshA2aRequestedPayload {
   string audience_device_uuid = 1;  // the serving seat the envelope names
-  string op = 2;                    // query_audit (append-only)
+  string op = 2;                    // query_audit | query_pools (append-only)
 }
 
 // AUDITED: kind = "mesh.a2a_served"
@@ -550,12 +561,17 @@ message MeshA2aRequestedPayload {
 // `issuer_endpoint_id` is the TLS-verified connection peer (transport
 // ground truth); `issuer_device_uuid` + `on_behalf_of_session` come from
 // inside the signed envelope payload (non-forgeable attribution).
+// The op=query_pools arm (byzantion/4.2) is COALESCED: one record per
+// (peer, daemon boot) — the boundary crossing lands on the chain without
+// the 30-second pull cadence spamming it; denials stay per-event.
 message MeshA2aServedPayload {
   string issuer_device_uuid = 1;    // the verified envelope issuer
   string issuer_endpoint_id = 2;    // the presenting peer's EndpointId (hex)
-  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; never resolved locally)
-  string op = 4;                    // query_audit (append-only)
-  uint32 entries_returned = 5;      // how many entries the query internals returned
+  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; never resolved locally; the nil UUID = the peer's kernel-initiated puller)
+  string op = 4;                    // query_audit | query_pools (append-only)
+  uint32 entries_returned = 5;      // how many entries the query internals returned (0 for query_pools)
+  uint32 views_returned = 6;        // byzantion/4.2: cross-node backend views served (0 for query_audit)
+  uint32 pools_returned = 7;        // byzantion/4.2: pool projections served (0 for query_audit)
 }
 
 // AUDITED: kind = "mesh.envelope_denied"
@@ -570,6 +586,42 @@ message MeshA2aServedPayload {
 // attributed only by observation: the TLS-verified presenting endpoint +
 // the CLAIMED issuer when the payload decoded).
 message MeshEnvelopeDeniedPayload {
+  string reason = 1;                // the append-only denial vocabulary
+  string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
+  string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)
+}
+
+// AUDITED: kind = "mesh.inference_served"
+// byzantion/4.3: this seat served one fleet inference stream over
+// proxenos/inference/1 — the five-clause gate passed (required grant:
+// MeshInference with a pattern admitting the target pool's model), the
+// target validated local+routable, and the serve-core forwarded to the
+// local backend under the mesh_dispatch credential consumer. One record
+// per STREAM (never coalesced — inference is the product byte path), on
+// the mesh.a2a_served attribution shape: FleetPeer rides these
+// APPEND-ONLY PAYLOAD FIELDS, actor columns all-None BY DESIGN. Emitted
+// fail-closed BEFORE the response header crosses (an append failure
+// refuses the stream).
+message MeshInferenceServedPayload {
+  string issuer_device_uuid = 1;    // the verified envelope issuer
+  string issuer_endpoint_id = 2;    // the presenting peer's EndpointId (hex)
+  string on_behalf_of_session = 3;  // the originating session on the issuer seat (foreign; the nil UUID = the peer's daemon-initiated dispatch — ledger entry 5)
+  string pool_id = 4;               // the served pool
+  string model_variant_id = 5;      // the pool's model (the ONE rewrite's value)
+  bool streamed = 6;                // the client's stream flag, from the request header
+}
+
+// AUDITED: kind = "mesh.inference_denied"
+// byzantion/4.3: an inference stream was refused at the serving gate.
+// `reason` is APPEND-ONLY FROM BIRTH: the twelve envelope/clause-5
+// strings (the MeshEnvelopeDeniedPayload vocabulary: nine EnvelopeError
+// strings + refused_grant_kind + insufficient_grant + unexpected_op —
+// unexpected_op is vocabulary-shared, unreached on this plane) plus the
+// four fast-rejects (unknown_pool, not_routable, saturated,
+// hosted_excluded). Internal faults refuse `internal` ON THE WIRE without
+// this record (the phase-3 rule — an internal fault is not a denial).
+// Per-event, all-None actors (the MeshEnvelopeDeniedPayload discipline).
+message MeshInferenceDeniedPayload {
   string reason = 1;                // the append-only denial vocabulary
   string presenting_endpoint_id = 2;  // the TLS-verified connection peer (hex)
   string issuer_device_uuid = 3;    // the CLAIMED issuer ("" when the payload never decoded)

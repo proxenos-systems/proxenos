@@ -103,6 +103,12 @@ message ClientFrame {
     // RPC exists (a recorded non-goal); minting happens only at the point
     // of this call.
     QueryPeerAuditLogRequest query_peer_audit = 96;
+    // ---- byzantion/4.2 (fleet pool visibility — the RAM-view read) ----
+    // Session-gated on HOLDING PoolManage (the grant the fleet-view
+    // envelope wraps — the same grant the local pool read demands; the
+    // recorded org-tier split is PoolObserve, not built). Reads the LOCAL
+    // RAM view only: no dial, no mint, empty when the puller is off.
+    QueryFleetViewRequest query_fleet_view = 97;
   }
 }
 
@@ -172,6 +178,8 @@ message ServerFrame {
     JobListResponse job_list = 95;
     // ---- byzantion/3.2 (the mesh ingress — cross-node audit read) ----
     QueryPeerAuditLogResponse query_peer_audit = 96;
+    // ---- byzantion/4.2 (fleet pool visibility) ----
+    QueryFleetViewResponse query_fleet_view = 97;
     Error error = 100;
     Event event = 101;
   }
@@ -240,6 +248,29 @@ message QueryPeerAuditLogRequest {
 message QueryPeerAuditLogResponse {
   string origin_device_uuid = 1;
   repeated AuditEntry entries = 2;
+}
+
+// byzantion/4.2: the operator/CLI read of the RAM-only fleet view (tag 97).
+// Deliberately empty: the view is read whole (tens of peers at most) and a
+// requester never scopes what a peer offered.
+message QueryFleetViewRequest {}
+
+// One peer's slice of the RAM view — origin-tagged (device_uuid) and
+// staleness-stamped (fetched_at/age_secs). `present` folds freshness in: a
+// slice staler than 2x the pull cadence reads not-present. Advisory
+// candidacy state, never authorization.
+message FleetPeerSliceProto {
+  string device_uuid = 1;   // the origin tag (canonical mesh identity)
+  bool present = 2;         // presence AND freshness folded (advisory)
+  uint32 rtt_ms = 3;        // advisory smoothed RTT in ms; 0 = unmeasured
+  string fetched_at = 4;    // RFC 3339 'Z' — when the slice last replaced
+  uint64 age_secs = 5;      // now - fetched_at at answer time
+  repeated proxenos.pools.v1.CrossNodeBackendViewProto views = 6;
+  repeated proxenos.pools.v1.PoolProto pools = 7;
+}
+
+message QueryFleetViewResponse {
+  repeated FleetPeerSliceProto peers = 1;
 }
 
 message AuditEntry {

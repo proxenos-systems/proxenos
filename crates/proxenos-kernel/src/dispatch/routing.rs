@@ -118,6 +118,9 @@ pub(crate) async fn handle_route_dry_run(
         requestor: proxenos_types::Requestor::Session(session_id),
         prefill_decode_ratio: None,
         latency_budget_ms: None,
+        // The dry-run tool states no body size (byzantion/4.1) — the
+        // network-distance factor scores mesh peers without shape scaling.
+        request_bytes: None,
     };
 
     // Assemble the owned snapshot: routable pools, their backends (point-lookup
@@ -153,7 +156,15 @@ pub(crate) async fn handle_route_dry_run(
         Ok(list) => list.into_iter().map(|a| (a.name.clone(), a)).collect(),
         Err(e) => return map_route_error_to_wire(conn, request_id, e).await,
     };
-    let snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+    let mut snapshot = RegistrySnapshot::new(pools, backends, class_overrides, aliases);
+    // byzantion/4.2: merge the fleet view when the operator opted in
+    // (`use_fleet_inference`). An empty view merges to a no-op, so the
+    // opt-out dry-run is byte-identical to the pre-fleet one.
+    if let Some(handle) = kernel.fleet_view.get() {
+        if handle.route_merge {
+            snapshot.merge_fleet(&handle.view.read(time::OffsetDateTime::now_utc()));
+        }
+    }
 
     // Decide over the (read-only, empty in 6.3) RouterState.
     let scorer = DefaultScorer;

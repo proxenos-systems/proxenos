@@ -18,6 +18,14 @@ table tests; since v1.0/phase-7 the brokered endpoint
 ([`endpoint.md`](endpoint.md)) dispatches live traffic over the chain and feeds
 `RouterState`.
 
+**byzantion/4.1 generalized the engine off `host = local`**: the snapshot grew
+a remote-view side (mesh peers' pools, `CrossNodeBackendView`-typed —
+`endpoint_url` structurally absent), the `locality` factor split into
+sovereignty + network-distance under the normative **neutrality property**
+(below), and presence/fleet-scope joined the hard filters as named near-miss
+stages. The engine stays pure and iroh-free; the fleet view that feeds real
+remote snapshots arrives at byzantion/4.2, the dispatch divert at 4.3.
+
 Design basis: [Amendment 01](amendments/01-worker-pools.md)'s routing dimensions
 and [Amendment 07](amendments/07-paging-policy-and-residency.md)'s normative
 routing contract (stale residency is a latency miss, not an error; class floors
@@ -40,15 +48,26 @@ four stages:
    OpenRouter ids are also `vendor/model`-shaped). The three outcomes map 1:1
    onto `RouteOutcome::{Decided, NoEligible, Unresolved}`.
 2. **Hard filters** over `list_routable_pools` (enabled AND on a reachable
-   backend): target match (a class floor with **unclassified pools excluded**,
-   or an exact `model_variant_id`); `context_window` fit (request `min_context`
-   vs facts — `None` facts is a conservative *fail* for a stated requirement,
-   and a *pass* when unstated); modality; and **the hosted gate** (below).
+   backend), in order: target match (a class floor with **unclassified pools
+   excluded**, or an exact `model_variant_id`); flavor; `context_window` fit
+   (request `min_context` vs facts — `None` facts is a conservative *fail* for
+   a stated requirement, and a *pass* when unstated); modality;
+   **`PeerUnreachable`** (byzantion/4.1 — the pool's origin peer is gone:
+   presence gates *candidacy* with a named near-miss, never authorization);
+   **`CapabilityGate`** (byzantion/4.1 — the remote pool's model is outside
+   the operator's fleet-use scope; never fires under the blanket default); and
+   **the hosted gate** (below) last. The request-shape filters run first
+   (their attribution is the more informative one), absence beats scope for a
+   dead peer, and the hosted gate keeps its "would have matched but for the
+   flag" position — the two fleet stages fire only for remote pools, so
+   near-miss reports for no-mesh sets are unchanged.
 3. **Score** the survivors via the `RouteScorer` trait — the default impl is the
    preset's weight table (below).
 4. **Emit** a `RouteDecision`: the ranked `chain` (the explicit fallback list),
-   each candidate carrying its `RouteExplanation` (every factor's contribution),
-   and the resolved-target record — or a `NoEligiblePool` carrying the near-miss
+   each candidate carrying its `RouteExplanation` (every factor's contribution)
+   and — for a remote candidate — its structural origin (the owning peer's
+   `device_uuid`, canonical; the node name, display-only), and the
+   resolved-target record — or a `NoEligiblePool` carrying the near-miss
    explanations (which `FilterStage` eliminated each almost-candidate; hosted
    near-misses name `FilterStage::HostedGate`).
 
@@ -61,6 +80,21 @@ pools, their backends (a point-lookup map), the per-model class overrides, and
 the aliases. Tens of pools; a fresh snapshot per decide is the deliberate
 simplicity choice over a borrowed live query (recorded in the PRD's open
 questions). The engine never touches the registry or the network itself.
+
+**The remote side (byzantion/4.1).** The snapshot carries a second backend
+map: remote pools merge into `pools` (a `Pool` already carries `node` and no
+`endpoint_url`) and their backends resolve as `RemoteBackendEntry` — a
+[`CrossNodeBackendView`](pool-registry.md) plus the advisory presence + RTT
+the fleet view stamps, keyed by the owning peer's `device_uuid` (a `NodeId`
+is a hostname pin, NOT fleet-unique — display-only everywhere). The engine
+reasons over both maps through an internal `BackendRef`; a view is **never
+widened into a `BackendInstance`** — there is no `endpoint_url` to invent,
+and `backend_for` (the dispatch-side lookup that reaches `endpoint_url`)
+stays local-only, which is what keeps the byzantion/4.3 divert structural.
+The view's `concurrency_budget` (appended at 4.1, `0` = unbounded) feeds the
+headroom factor — a pre-4.1 peer's budget-less view honestly means "no
+stated bound". Until 4.2 feeds the fleet view, only synthetic test snapshots
+populate the remote side.
 
 ## The fail-closed hosted gate
 
@@ -103,16 +137,18 @@ vector summing to 1.0; `total = Σ wᵢ·sᵢ`; ties break **pool-id-lexicograph
 **within-candidate normalization** (request-relative, self-calibrating;
 deterministic because the candidate set is fixed per request).
 
-The six factors (`RouteExplanation` carries each contribution):
+The seven factors (`RouteExplanation` carries each contribution;
+`network_distance` appended at byzantion/4.1 — the fields never rename):
 
 | Factor | Sub-score |
 |---|---|
 | `residency` | resident 1.0 · evictable 0.75 · paged_out 0.25 · not_served 0.0 (hosted is always resident ⇒ 1.0) |
-| `locality` | Local 1.0 · HostedTrusted 0.5 · HostedAggregator 0.25 (discriminates only when the gate is open) |
+| `locality` | **the SOVEREIGNTY factor** (byzantion/4.1): Local 1.0 · HostedTrusted 0.5 · HostedAggregator 0.25 — a mesh peer's pools arrive sovereignty-`Local` (your hardware, your trust domain) and score 1.0 |
 | `cost` | blended = input + output \$/mtok; `≤ 0` (free/local/unknown) → 1.0; else `min(blended)/blended` over candidates (a free peer drives paid pools to 0) |
 | `throughput` | `None` → 0.5 neutral; else `this / max(measured)`; no measured candidate → all 0.5 |
 | `headroom` | `budget == 0` → 1.0; else `((budget − in_flight) / budget)` clamped to `[0,1]` |
 | `capability` | class base (frontier 0.8 · large 0.6 · mid 0.4 · small 0.2 · unclassified 0.1) + a `[0,0.2]` size bonus (`total_params`, else `context_window`, normalized within candidates) |
+| `network_distance` | (byzantion/4.1) local 1.0 · hosted = its own `locality` sub-score (**the neutrality pin**) · mesh peer RTT-and-request-shape-derived (`None` RTT → 0.5 neutral; a bigger request body discounts the same RTT — big prefill amortizes the hop, `future/0033` §3; the scaling is factor-value-side, the weight tables stay static) |
 
 The `capability` factor was **added at 6.2**: the original five factors could
 not express `PreferLargestModel` — none of residency/locality/cost/throughput/
@@ -122,12 +158,35 @@ excludes unclassified pools from class floors (unchanged, normative), while
 scoring merely *ranks* eligible candidates, scoring an unclassified pool at a
 floor (conservative in the same spirit, never an upgrade).
 
+**The locality split and the neutrality property (byzantion/4.1, normative).**
+One axis used to do double duty: "local" meant both *in my trust domain* and
+*zero network hops*, which a mesh peer breaks (sovereignty-equivalent to
+Local, network-distant — `future/0033` §3). The split keeps `locality`'s name
+and per-sovereignty sub-score values as the sovereignty factor and appends
+`network_distance`; each preset's pre-split locality weight is divided
+**exactly in half** between the two. The halving is deliberate arithmetic,
+not taste: `w/2` is a power-of-two division (exact, commutes with IEEE-754
+rounding), so with the hosted pin (`s_nd = s_locality` for every non-mesh
+candidate) the pair `(w/2)·x + (w/2)·x` reproduces the pre-split contribution
+`fl(w·x)` **bit-for-bit**, and the scorer sums the pair first to preserve the
+old addition sequence. Hence the neutrality property: **any candidate set
+containing no mesh peer — hosted included — produces byte-identical totals
+and ranking to the pre-fleet engine.** The new factor only discriminates
+where the old engine had no opinion (between mesh peers). Pinned by the
+standing regression bar (`neutrality_table` + `neutrality_proptest`,
+`f64::to_bits` comparisons against the frozen pre-4.1 reference scorer); a
+re-tune that changes the 50/50 split must re-derive the argument, not just
+the literals.
+
 The four presets (columns sum to 1.0; `PROXENOS_ROUTE_POLICY` /
-`--route-policy` sets the daemon default, a request or alias may override):
+`--route-policy` sets the daemon default, a request or alias may override;
+the locality/network_distance rows are the byzantion/4.1 half-split of the
+pre-split locality weights 0.40 / 0.05 / 0.20 / 0.10):
 
 | Factor | PreferLocal *(default)* | PreferFastest | PreferCheapest | PreferLargestModel |
 |---|---|---|---|---|
-| locality   | **0.40** | 0.05 | 0.20 | 0.10 |
+| locality   | **0.20** | 0.025 | 0.10 | 0.05 |
+| network_distance | **0.20** | 0.025 | 0.10 | 0.05 |
 | residency  | 0.25 | 0.30 | 0.15 | 0.15 |
 | headroom   | 0.15 | 0.20 | 0.10 | 0.10 |
 | throughput | 0.10 | **0.40** | 0.00 | 0.05 |
@@ -320,6 +379,11 @@ The rules this subsystem must not break (full text in
    `scorer` discriminant set is append-only.
 7. **Routing performs no memory admission** — backend self-enforcement is
    authoritative.
+8. **The neutrality property (byzantion/4.1)** — any candidate set containing
+   no mesh peer ranks byte-identically to the pre-fleet engine; remote
+   candidates enter only through the snapshot's remote-view side (a
+   `CrossNodeBackendView` is never widened into a `BackendInstance`); presence
+   gates candidacy with a named near-miss, never authorization.
 
 ## Testing
 
@@ -337,6 +401,15 @@ The rules this subsystem must not break (full text in
   tags, the 1.6 pattern).
 - **6.4** — the wiremock bench (trigger → poll → record, visible via `get_pool`;
   hosted typed-`Unsupported`) + one `#[ignore]`d live bench against a real oMLX.
+- **byzantion/4.1** — the neutrality suite, the standing regression bar:
+  `neutrality_table` (the ported scenario slice — all-local, local+hosted
+  gate-closed/open — compared bit-for-bit against the frozen
+  `OldReferenceScorer` across every preset, plus the ported pre-split exact
+  totals) and `neutrality_proptest` (arbitrary no-mesh snapshots, new ≡ old);
+  `remote_table` (access / locality / near-vs-far / shape scaling /
+  `PeerUnreachable` + `CapabilityGate` near-misses / target admission / the
+  view-budget headroom semantics); the `route.decided` payload-shape tests for
+  the appended remote-attribution pair.
 - Count guards at **43**; the scorer-set tripwire.
 
 ## What's deferred
@@ -354,7 +427,12 @@ The rules this subsystem must not break (full text in
   code-defined; phase-8's app *selects* among presets and edits aliases, it does
   not author scorers.
 - **Hosted throughput measurement; embedding routing** (no embedding pools exist
-  — the phase-2 generative filter); **mesh / cross-node routing** (Amendment 07).
+  — the phase-2 generative filter).
+- ~~**Mesh / cross-node routing** (Amendment 07)~~ — **the engine half shipped
+  at byzantion/4.1** (remote candidates, the locality split, the two
+  candidacy stages); the fleet-view feed is byzantion/4.2, the dispatch
+  divert over `proxenos/inference/1` is 4.3
+  (`prds/byzantion/phase-4-fleet-aware-routing.md`).
 - **Generic async status for long RPCs** (calibrate, recipe_launch) →
   [`future/0018`](../future/0018-async-long-rpc-status.md).
 - **An operator-perturbation `pool.calibrated` audit kind** — append-only when

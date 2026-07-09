@@ -114,6 +114,20 @@ pub enum Command {
     /// Cross-node a2a operations over the mesh (byzantion/3.2).
     #[command(subcommand)]
     Peer(PeerCommand),
+    /// Fleet-view operations (byzantion/4.2): the LOCAL RAM view of mesh
+    /// peers' pools (no dial - the daemon's puller feeds it on cadence).
+    #[command(subcommand)]
+    Fleet(FleetCommand),
+}
+
+/// Fleet-view operations (byzantion/4.2). `fleet view` reads THIS seat's
+/// RAM-only view (tag 97) - `PoolManage`-session-gated, the same grant the
+/// local pool read demands; origin-tagged and staleness-stamped, empty when
+/// `[mesh].use_fleet_inference` is off.
+#[derive(Debug, Subcommand)]
+pub enum FleetCommand {
+    /// Render per-peer pools with presence + staleness.
+    View,
 }
 
 /// Cross-node a2a operations (byzantion/3.2 — the mesh ingress). Gated like
@@ -848,6 +862,12 @@ mod tests {
         }
         // --device is required: naming the serving seat is not optional.
         assert!(Args::try_parse_from(["proxenos-test-client", "peer", "audit"]).is_err());
+    }
+
+    #[test]
+    fn parses_fleet_view() {
+        let args = Args::try_parse_from(["proxenos-test-client", "fleet", "view"]).unwrap();
+        assert!(matches!(args.command, Command::Fleet(FleetCommand::View)));
     }
 
     #[test]

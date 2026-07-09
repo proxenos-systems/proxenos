@@ -10,6 +10,7 @@ export type NearMissView = {
 pool_id: string, 
 /**
  * Filter-stage discriminant (`"target_match"`, `"context_window"`,
- * `"modality"`, `"hosted_gate"`, `"flavor"`).
+ * `"modality"`, `"hosted_gate"`, `"flavor"`, `"peer_unreachable"`,
+ * `"capability_gate"`).
  */
 eliminated_by: string, };

@@ -51,7 +51,18 @@ pub async fn list_models(State(state): State<EndpointState>) -> Result<Json<Valu
         })?;
 
     let alias_names: Vec<String> = aliases.into_iter().map(|a| a.name).collect();
-    let model_ids: Vec<String> = pools.into_iter().map(|p| p.model_variant_id).collect();
+    let mut model_ids: Vec<String> = pools.into_iter().map(|p| p.model_variant_id).collect();
+    // byzantion/4.3: the fleet union (ADR 0018 — native `model_variant_id`
+    // strings verbatim, deduplicated by exact string in `models_list_body`'s
+    // first-occurrence pass). `Some` IFF `use_fleet_inference`; `None` keeps
+    // the body byte-identical to the single-node one. An absent peer's
+    // models still list — routing explains with the `PeerUnreachable`
+    // near-miss; the listing doesn't pre-hide.
+    if let Some(fleet) = &state.fleet_view {
+        for slice in fleet.read(time::OffsetDateTime::now_utc()) {
+            model_ids.extend(slice.pools.into_iter().map(|p| p.model_variant_id));
+        }
+    }
     Ok(Json(models_list_body(&alias_names, &model_ids)))
 }
 

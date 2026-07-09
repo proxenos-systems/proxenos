@@ -56,6 +56,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         NetworkPolicy(_) => "network_policy",
         PoolManage => "pool_manage",
         RecipeManage => "recipe_manage",
+        MeshInference { .. } => "mesh_inference",
     }
 }
 
@@ -198,6 +199,11 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         }),
         CapabilityGrant::PoolManage => V::PoolManage(unit()),
         CapabilityGrant::RecipeManage => V::RecipeManage(unit()),
+        CapabilityGrant::MeshInference { model_patterns } => {
+            V::MeshInference(proto::MeshInferenceGrant {
+                model_patterns: model_patterns.clone(),
+            })
+        }
     };
     proto::CapabilityGrantProto {
         variant: Some(variant),
@@ -308,6 +314,9 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         }
         V::PoolManage(_) => CapabilityGrant::PoolManage,
         V::RecipeManage(_) => CapabilityGrant::RecipeManage,
+        V::MeshInference(g) => CapabilityGrant::MeshInference {
+            model_patterns: g.model_patterns,
+        },
     })
 }
 
@@ -667,6 +676,16 @@ mod tests {
     }
 
     #[test]
+    fn roundtrip_mesh_inference() {
+        roundtrip(CapabilityGrant::MeshInference {
+            model_patterns: vec!["qwen/*".into(), "openai/gpt-oss-120b".into()],
+        });
+        roundtrip(CapabilityGrant::MeshInference {
+            model_patterns: vec![],
+        });
+    }
+
+    #[test]
     fn binding_kind_strs_roundtrip() {
         for k in [
             BindingKind::SessionBound,
@@ -689,6 +708,16 @@ mod tests {
         assert_eq!(
             grant_kind_str(&CapabilityGrant::RecipeManage),
             "recipe_manage"
+        );
+    }
+
+    #[test]
+    fn mesh_inference_discriminant_is_stable() {
+        assert_eq!(
+            grant_kind_str(&CapabilityGrant::MeshInference {
+                model_patterns: vec![]
+            }),
+            "mesh_inference"
         );
     }
 }

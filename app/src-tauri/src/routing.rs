@@ -47,6 +47,8 @@ fn filter_stage_str(i: i32) -> String {
         F::FilterStageModality => "modality",
         F::FilterStageHostedGate => "hosted_gate",
         F::FilterStageFlavor => "flavor",
+        F::FilterStagePeerUnreachable => "peer_unreachable",
+        F::FilterStageCapabilityGate => "capability_gate",
         F::FilterStageUnspecified => "unspecified",
     }
     .to_string()
@@ -91,6 +93,7 @@ fn outcome_view(resp: &proto::RouteDryRunResponse) -> DryRunOutcome {
                             throughput: e.throughput,
                             headroom: e.headroom,
                             capability: e.capability,
+                            network_distance: e.network_distance,
                             total: e.total,
                         }),
                     })
@@ -296,13 +299,16 @@ mod tests {
                     score: 0.93,
                     explanation: Some(routingproto::RouteExplanationProto {
                         residency: 0.25,
-                        locality: 0.4,
+                        locality: 0.2,
                         cost: 0.05,
                         throughput: 0.05,
                         headroom: 0.15,
                         capability: 0.03,
+                        network_distance: 0.2,
                         total: 0.93,
                     }),
+                    remote_device_uuid: String::new(),
+                    remote_node_name: String::new(),
                 }],
             })),
         };

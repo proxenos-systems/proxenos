@@ -1,10 +1,11 @@
 # PRD: byzantion/phase-4 — Fleet-aware routing (cross-node pools + the mesh inference data plane)
 
-> **Status: OPEN** (spec ratified in the phase-planning session — operator
-> sign-off on all nine forks, 2026-07-07 — the resolved-decisions ledger
-> below); four milestones, the executable-spec pattern (each milestone
-> section IS the spec the implementation session executes; the `5d90608`
-> precedent). Two ADRs ride this PRD and were ratified with it:
+> **Status: CLOSED 2026-07-09 at `0.16.0`** (the byzantion/4.4 close IS the
+> phase close — the close text is the 4.4 milestone section's blockquote).
+> Spec was ratified in the phase-planning session (operator sign-off on all
+> nine forks, 2026-07-07 — the resolved-decisions ledger below); four
+> milestones, the executable-spec pattern (each milestone section IS the
+> spec the implementation session executes; the `5d90608` precedent). Two ADRs ride this PRD and were ratified with it:
 > [ADR 0017](../../decisions/0017-fleet-inference-data-plane.md) (the
 > inference data plane — the `proxenos/inference/1` one-way door) and
 > [ADR 0018](../../decisions/0018-cross-node-model-namespace.md) (the
@@ -246,9 +247,11 @@ consequence: after a requester restart, remote-only models are unroutable
 until the first pull completes (~one cadence) — advisory state, honestly
 lossy.
 
-**5 — Authority: the NEW `MeshInference` grant kind (proto tag 18,
+**5 — Authority: the NEW `MeshInference` grant kind (proto tag 25;
 model-pattern attenuation only); the daemon-initiated mint is ratified
-explicitly.** Cross-node inference has no local grant to mirror — the host
+explicitly.** *(Tag corrected 18→25 at 4.3 implementation: the grant oneof
+already ran 1–24 with `checkpoint = 18` — append-only means next-free, and
+the planning text had miscounted from the a2a grants at 16/17.)* Cross-node inference has no local grant to mirror — the host
 listener is no-auth by design and sandbox authority is recipe pre-issuance —
 so the same-grant principle cannot apply and a purpose-built kind is minted:
 `MeshInference { model_patterns }`, deliberately minimal (the envelope's
@@ -344,7 +347,7 @@ IN THE SAME COMMIT as the 4.3 code (`docs_cite_current_*` lockstep).
 `query_pools = 3` (+ response body `query_pools = 3`); IPC `oneof body`:
 `query_fleet_view = 97` (the operator/CLI read of the RAM view,
 `PoolManage`-session-gated — the same grant the local pool read demands);
-capability grant oneof: `mesh_inference = 18`; `CrossNodeBackendViewProto`
+capability grant oneof: `mesh_inference = 25`; `CrossNodeBackendViewProto`
 appends `concurrency_budget` (next free tag) — without it a remote candidate
 scores permanent-max headroom (`budget == 0` = unbounded); `RouteRequest`
 appends the request byte-size input; `RouteDecidedPayload` appends the two
@@ -470,6 +473,48 @@ START; the sweep governs stream LIFE).
 **byzantion/4.1 — routing generalization (the trunk head; pure-engine,
 hermetic, iroh-free).**
 
+> **Status: CLOSED 2026-07-06** (commits on
+> `feat/byzantion-4.1-routing-generalization`; the default `--workspace` gate
+> green, kinds 49 everywhere, no version bump). Landed as specced; the
+> executor-refined shapes, recorded:
+> the **neutrality construction is arithmetic, not approximate** — each
+> preset's locality weight is split EXACTLY IN HALF between `locality`
+> (sovereignty) and `network_distance`, and the scorer sums the pair FIRST;
+> with the hosted pin (`s_nd = s_locality` for every non-mesh candidate),
+> `w/2` being a power-of-two division makes the pair reproduce the pre-split
+> contribution `fl(w·x)` bit-for-bit, so the neutrality suite compares
+> `f64::to_bits` (a frozen `OldReferenceScorer` — the pre-4.1 scorer
+> verbatim, installed through the `RouteScorer` seam — is the "old engine";
+> `neutrality_table` + `neutrality_proptest`, 1024 arbitrary no-mesh
+> snapshots, plus `remote_table` for the new behavior). A 50/50 re-tune
+> re-derives the argument, never just the literals. **Filter order**:
+> TargetMatch → Flavor → ContextWindow → Modality → PeerUnreachable →
+> CapabilityGate → HostedGate (request-shape filters first — the more
+> informative attribution; absence beats scope for a dead peer; the hosted
+> gate keeps its "but for the flag" last position — no-mesh near-miss
+> reports are byte-identical too). **Structural origin**: the snapshot's
+> `remote_backends` map (`RemoteBackendEntry` = view + `origin_device_uuid`
+> + advisory `rtt_ms`/`present`) behind an internal `BackendRef`;
+> `backend_for` stays LOCAL-only (the 4.3 divert seam) and
+> `RouteCandidate.origin` carries the attribution the codec reads. The
+> fleet-use scope is a snapshot input (`fleet_use_patterns`,
+> `model_filter`-idiom prefixes; `None` = blanket — `CapabilityGate` never
+> fires until an operator scopes it; the config key that feeds it is 4.2+
+> material). The mesh-peer distance value is `REF/(REF + rtt/shape)` with a
+> log₂ body-size `shape` — constants non-normative (the normative properties
+> — monotone in RTT, monotone in body size, 0.5-neutral on unmeasured RTT —
+> are table-pinned). Wire appends as allocated:
+> `CrossNodeBackendViewProto.concurrency_budget = 8` (0 = unbounded, NOT an
+> Option sentinel — a pre-4.1 peer's view honestly decodes "no stated
+> bound"), `FilterStageProto` 6/7, `RouteExplanationProto.network_distance
+> = 8`, `RouteCandidateProto` 4/5, `RouteDecidedPayload` 9/10 (+ the
+> payload-shape tests). The serving-side projection fn landed as
+> `BackendInstance::cross_node_view() -> Option<…>` (field-by-field;
+> non-`Local` sovereignty → `None` — ledger entry 6's serving half,
+> wire-consumed at 4.2). The app's dry-run pane stays faithful
+> (`RouteFactors.network_distance` + regenerated bindings + the two stage
+> strings; both proto-enum render sites are compile-forced matches).
+
 *What lands where:* `proxenos-routing` — the snapshot's remote-view side,
 the locality split, the two new filter stages, the neutrality suite;
 `proxenos-pools` — the `CrossNodeBackendViewProto` `concurrency_budget`
@@ -541,6 +586,52 @@ committed as the standing regression bar; kinds still 49 everywhere; the
 
 **byzantion/4.2 — fleet pool visibility (the wire; hermetic + the CI mesh
 lane).**
+
+> **Status: CLOSED 2026-07-07** (three part-commits + this close on
+> `feat/byzantion-phase-4`; the default `--workspace` gate green WITHOUT
+> iroh, the mesh lanes (mesh/daemon/agora, tests + clippy + docs) green,
+> kinds 49 everywhere, no version bump). Landed as specced; the
+> executor-refined shapes, recorded: the **supervisor seam** landed as
+> request-response over the existing loop channel (`Event::PeerStatuses` →
+> `PeerStatus { device_uuid (set-resolved, fail-closed omit), endpoint_id,
+> present (Up|Degraded over PRESENCE conns), rtt_ms (transport-smoothed via
+> `conn.path()`), path_changes, advertises_inference }` behind
+> `MeshSupervisor::peer_status_client()`) — NOT a `MeshEvent` append: that
+> feed is 1:1 audit-bound in the daemon pump, and presence ticks must never
+> spam the chain; loop-owned state leaves only as point-in-time snapshots.
+> The **serving gate reordered op-match before clause 5** (spec-forced:
+> the required grant is per-op — query_audit → `SystemMetadata`,
+> query_pools → `PoolManage`; every pinned refusal arm is
+> order-insensitive), and a `serve_inference = false` seat refuses the
+> pools op as `unexpected_op` — an unserved op IS unexpected on that seat;
+> the denial-reason vocabulary gained nothing. The **per-op TTL table
+> lives in the typed `A2aClient` methods** (`query_peer_pools` pins
+> `FLEET_VIEW_ENVELOPE_TTL_SECS`; callers cannot mismatch an op and a
+> window); the nil-UUID `on_behalf_of` needed NO serving-side change (it
+> parses as a session UUID — the interpretation, not a format change).
+> The **pools projection** landed as `pool_cross_node_proto` (an
+> exhaustive destructure — a future `Pool` field is a compile error at the
+> projection until a crossing decision is made) producing the existing
+> `PoolProto`; ingest validation lives in `FleetView::ingest` (non-`Local`
+> rows reject row-wise, orphaned pools drop, counts surfaced via
+> `IngestOutcome`) with the origin check in the puller; presence loss
+> propagates ≤ one pass (`sync_presence`, never deleting) with the
+> 2×-cadence staleness fold as the backstop. The **puller** split
+> `pass()`/`pass_over()` (the two-seat harness has no coordinator, so the
+> real enumeration path never sees a directory `inference` flag there —
+> the core is driven directly; the enumeration path is covered by the
+> supervisor's deterministic status test + the presence-loss arm).
+> `MeshA2aServedPayload` appended `views_returned = 6` /
+> `pools_returned = 7`; the op-string vocabulary moved to consts in
+> `proxenos-kernel::a2a` with its append pin. The **`FleetView` is
+> constructed unconditionally** (tag 97 always answers; only the puller +
+> the two snapshot merges are config-gated), and each config key landed
+> beside its consumer (`serve_inference` with the serving arm;
+> `use_fleet_inference` + `fleet_view_poll_secs` with the puller — the one
+> commit-split deviation, gate-hygiene-motivated). Wire as allocated: a2a
+> op/body tag 3, IPC tag 97, `FleetPeerSliceProto`. The directory flag now
+> advertises the VISIBILITY half only until the 4.3 binding (the recorded
+> intra-phase state).
 
 *What lands where:* `proxenos-mesh` — a2a op tag 3 (`query_pools`), the
 supervisor presence + per-peer-RTT surfaces, the `inference` directory
@@ -625,12 +716,60 @@ applied at close.
 **byzantion/4.3 — inference over the mesh (the one-way door; rides ADR
 0017; kinds 49 → 51 in THIS commit).**
 
+> **Status: CLOSED 2026-07-07** (three part-commits + this close on
+> `feat/byzantion-phase-4`; the default `--workspace` gate green WITHOUT
+> iroh, the mesh lanes (mesh/daemon/ipc/agora, tests + clippy + docs)
+> green, kinds 51 with the doc citations moved IN the part-3 code commit,
+> the endpoint host-listener + egress-proxy diffs verified EMPTY vs the
+> 4.2 close, no version bump). Landed as specced with the
+> executor-refined shapes, recorded: the **grant tag corrected 18 → 25**
+> (operator-ruled at kickoff: the oneof already ran 1–24 with
+> `checkpoint = 18`; append-only means next-free — the ledger, riders,
+> and staged texts carry the correction). The **serve-core split in two
+> layers** (spec-forced: clause 5b needs the RESOLVED `model_variant_id`,
+> and the endpoint crate cannot run clause 5 — it never depends on the
+> kernel): public `resolve_serve_target` (LIVE reads; unknown_pool /
+> not_routable / hosted_excluded) + `serve_target` (`saturated`
+> pre-enter, `malformed` parse) over the crate-private `serve_resolved`
+> engine the LOCAL axum path enters with SNAPSHOT objects — no
+> frozen-snapshot→live-read drift, no double reads, zero admission
+> checks on the local path (the 43 pre-existing endpoint tests passed
+> untouched before the new ones were added). **Clause 5 is two-phase**
+> (the contract's "clause 5 then pool validation" is literally
+> unsatisfiable — the pattern needs the pool): 5a decodes + kind-gates
+> BEFORE the lookup (a `PoolManage` wrap refuses `insufficient_grant`
+> without learning whether the pool exists), 5b pattern-checks after it.
+> The **serving relay always streams** (`serve_target(stream: true)`;
+> buffering happens once, at the requester's edge, so a began-response
+> death is the same 502 local or remote and `UpstreamBodyRead` stays
+> local-path-only); `InfHeader.stream` is the AUDITED value. The
+> **three-hop cancel needed three reset-awareness points** (the
+> disconnect test found the gap live): the requester's post-header
+> reader selects on receiver-closure, the serving relay holds a
+> split-stream read probe (post-`InfEnd`, ANY inbound completion is
+> reset/violation), and the daemon's relay feeder selects on
+> channel-closure — without them every hop only noticed the peer at its
+> next write and the cancel stalled to the idle timeout. `register()`
+> now takes `Arc<dyn MeshConn>` and the dial leg funnels its connection
+> back through `Event::InferenceOutbound` into the SAME ALPN ladder
+> (insert-then-check covers the mid-dial revocation race);
+> `mint_for_peer` is the extracted `handle_a2a_call` mint block (two
+> callers now). Shape errors reuse `malformed` (unparseable body /
+> pool-id / flavor / headers, and the 64 MiB collected-body sanity cap);
+> the flavor crosses as append-only strings. Idle registered inference
+> connections die to the untouched QUIC idle timeout and deregister via
+> their watcher (no keepalive pinger — `InfProgress` is the liveness
+> story; the requester dials per request). The heartbeat proof is
+> hermetic: a backend silent for 35 s served through the heartbeats PAST
+> the real, untouched ~30 s idle timeout (the deliberate slow test in
+> the mesh lane).
+
 *What lands where:* `proxenos-mesh` — `INFERENCE_ALPN` bound fail-closed,
 the frame protocol module, `ConnKind::Inference` registration both
 directions, the outbound dial/mint supervisor arm; `proxenos-endpoint` — the
 serve-core extraction (public, axum-free) + the `MeshInferenceDialer` seam +
 the structural-origin divert in `forward_chain` + the `/v1/models`
-fleet-merge; `proxenos-capabilities` — `MeshInference` (grant tag 18, kind
+fleet-merge; `proxenos-capabilities` — `MeshInference` (grant tag 25, kind
 string `mesh_inference`, pattern-subset attenuation arm + table/proptest
 pairs); `proxenos-daemon` — the serving-side inference handler (the
 `KernelA2aHandler` clone), config wiring; `proxenos-audit` — the two kinds
@@ -737,6 +876,63 @@ diffs EMPTY (checked); the 4.3 staged annotations applied at close.
 
 **byzantion/4.4 — the m44 capstone: the fleet serves the flagship
 (recorded-live; the close IS the phase close at `0.16.0`).**
+
+> **Status: CLOSED 2026-07-09** (run + close on the phase-long
+> `feat/byzantion-phase-4`; ONE PR for the whole phase — the phase close at
+> `0.16.0`). Exit verified: `results/M4.4.jsonl` PASS on every gating
+> criterion, zero deferrals (policy + hardware named per run; proxd
+> `a9008fd` on all four seats; the fingerprint recipe `9ed016bec53df028`
+> both passes): the AVF brokered flagship (Claude Code in a real AVF
+> sandbox on mac, `requestor_context = sandbox:<id>`) served by odin's
+> LM Studio cross-node over `proxenos/inference/1` (reply "proxenos", SSE
+> intact end-to-end; the host-loopback corroboration recorded beside it);
+> ONE rewrite on the serving seat (request `m44/flagship` → served AND
+> response `openai/gpt-oss-120b`); FleetPeer attribution on odin's
+> `mesh.inference_served` (all-None actor columns, payload-borne issuer,
+> the nil `on_behalf_of` sentinel) beside mac's attributed `route.decided`;
+> locality `chain[0]` local under PreferLocal (a 36-candidate alias
+> dry-run); the refusal arms live on odin's chain (`insufficient_grant` ·
+> `expired` · `unknown_pool` · `saturated` with mac's failover walking on,
+> `candidate_count ≥ 2`); the presence near-miss `peer_unreachable` naming
+> frigg's pool (named, not vanished; candidates returned on restart); the
+> revocation arm — the throwaway's in-flight generation DIED on the
+> epoch-8 install (survivor teardowns 0.53–0.59 s `reason=revoked` on all
+> three seats, 62 code-1 refused redials + the relay
+> `revocation_disconnect`, no re-registration, an 8.8 h observation span);
+> the phone's monotonic guard held (the epoch-6 AND epoch-7 byte-identical
+> replays refused on-device; every epoch signed exactly `last_signed + 1`);
+> the coordinator learned NOTHING (zero inference/pool/model/endpoint_url
+> strings across its journal + relay events; the boot file byte-equal to
+> the epoch-5 export for the whole arms window, refreshed 5→8 only at the
+> graduation, probe `fetch newer epoch=8 verified=true`).
+> **Honest-descope (named, none masking the PASS):** (1) epoch 7 was
+> signed on-device but its snapshot export was LOST to a replay-import
+> (`docs/future/0044`) — the run advanced to epoch **8** for the
+> revocation (`INFERENCE_EPOCHS = (6, 8)`; the guard intact, 7 = the
+> phantom); the end state is the durable five at epoch **8**, not 7.
+> (2) The revocation severance landed in the BEFORE-first-byte window —
+> the cold 120B prefill outran the pre-publish hold, so the client-side
+> evidence is the dispatch-failover error body (mac's endpoint WARN names
+> the severed dispatch), not cut content bytes; the sweep teardown of the
+> live in-flight generation is fully recorded, and the mid-CONTENT
+> sub-flavor stays covered by the 4.3 mesh-lane sweep-kills-in-flight
+> test. (3) `no_new_coordinator_knowledge` was RESTRUCTURED at aggregate
+> time: the directory before/after diff was unsatisfiable as choreographed
+> (agora exposes no directory dump carrying the flag — itself evidence of
+> the floor); the recorded fold is the STRONGER negative assertion over
+> everything agora persists, plus the boot-file byte-equality. (4) The
+> query_pools coalescing fold was recalibrated to the actual
+> per-(server-boot, peer) semantics (2 rows = 1 odin boot × 2 pollers
+> across hours of 10 s pulls; the coalesced rows sample the FIRST pull,
+> which preceded odin's pool probe — counts 0 there, the view content
+> proven consumer-side). Run notes: the run resumed across an operator
+> break with the fleet live (the 8.8 h span is the honest window);
+> saturation used the external `pub`-park lever (per-backend headroom, the
+> scorer's locality untouched); the mac seat restarted once mid-run
+> (config keys appended). End state: the durable five at epoch 8, fleet
+> inference live (seat keys retained), odin's budget restored, mac's pool
+> re-enabled, the throwaway revoked + removed. No workspace code change;
+> kinds stay **51**.
 
 > Sequencing within the run: rollout (binary-before-config, all seats on
 > the 4.3 proxd; frigg provisioned with a real local engine; odin's
@@ -891,7 +1087,7 @@ binding)" is REPLACED by:*
 
 > **The fleet inference data plane is envelope-gated and
 > sweep-covered (byzantion/4.3, ADR 0017).** Every inference stream
-> presents a `MeshInference`-wrapped envelope (grant tag 18,
+> presents a `MeshInference`-wrapped envelope (grant tag 25,
 > model-pattern-attenuable) verified under the five-clause contract at
 > stream START (per-op TTL `INFERENCE_ENVELOPE_TTL_SECS`); stream LIFE is
 > governed by the sweep — inference connections register in the supervisor
@@ -968,7 +1164,7 @@ invariants.md ADDs the graduation line:
    near-miss as `PeerUnreachable`, never silently vanish, and never gate
    authorization. (4.1 + 4.2; evidence: the dry-run transition test.)
 4. `proxenos/inference/1` is BOUND fail-closed; streams are envelope-gated
-   at start under `MeshInference` (tag 18) and sweep-governed for life;
+   at start under `MeshInference` (tag 25) and sweep-governed for life;
    heartbeats keep silent windows alive past the untouched QUIC idle
    timeout; fast-reject covers saturation/validation only; failover is
    before-`InfRespHeader` only. (4.3; evidence: the mesh-lane matrix.)
