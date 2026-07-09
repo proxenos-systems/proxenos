@@ -188,3 +188,23 @@ links here rather than carrying the detail inline.
   and runs `scripts/gate.sh avf` — the SAME entry point the hook uses, so no new test
   infra. That promotes the local-only safety net into a real CI gate, and the
   pre-push hook can then relax from block to warn.
+- **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
+  spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
+  outside `cargo build/clippy/test --workspace` and the `--features mesh` mesh lane) so
+  iroh's large transitive tree + the `unstable-custom-transports` feature stay out of the
+  root `Cargo.lock`. The cost of that quarantine: the recorded-run harnesses (`m11`…`m44`)
+  have **no compile gate**, so they silently rot when the graduated product wire evolves.
+  This bit at byzantion/4.4: byzantion/4.2 grew the a2a response oneof with `QueryPools`,
+  which left the CLOSED `m34` bin's `present()` match non-exhaustive — undetected until the
+  4.4 work ran `cargo build` on the whole spike and found it wouldn't compile at all
+  (fixed with a one-line match arm in the 4.4 spike commit). Before release, add a
+  lightweight **`spike-build`** CI job (`cargo build` + `cargo clippy` the spike on the
+  existing `ubuntu-latest` runner, `--manifest-path spikes/iroh-mesh/Cargo.toml`) so this
+  class of rot is caught at the PR that introduces the wire change. This is the
+  low-commitment, reversible fix — NOT a full workspace graduation (which would drag iroh +
+  the unstable feature into every workspace build, the exact pollution the quarantine
+  prevents; and the harnesses can't be CI-*run* anyway — they drive a live fleet + a phone).
+  The product mesh code (`proxenos-mesh`/`-endpoint`/`-daemon`/`-agora`/`-mesh-cert`) is
+  already graduated + gated by the mesh lane; the trigger to graduate a further spike
+  component stays what it's always been — *it needs to ship as a product crate* (the
+  `proxenos-agora` precedent at byzantion/2.1).

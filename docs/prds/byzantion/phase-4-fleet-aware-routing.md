@@ -1,10 +1,11 @@
 # PRD: byzantion/phase-4 — Fleet-aware routing (cross-node pools + the mesh inference data plane)
 
-> **Status: OPEN** (spec ratified in the phase-planning session — operator
-> sign-off on all nine forks, 2026-07-07 — the resolved-decisions ledger
-> below); four milestones, the executable-spec pattern (each milestone
-> section IS the spec the implementation session executes; the `5d90608`
-> precedent). Two ADRs ride this PRD and were ratified with it:
+> **Status: CLOSED 2026-07-09 at `0.16.0`** (the byzantion/4.4 close IS the
+> phase close — the close text is the 4.4 milestone section's blockquote).
+> Spec was ratified in the phase-planning session (operator sign-off on all
+> nine forks, 2026-07-07 — the resolved-decisions ledger below); four
+> milestones, the executable-spec pattern (each milestone section IS the
+> spec the implementation session executes; the `5d90608` precedent). Two ADRs ride this PRD and were ratified with it:
 > [ADR 0017](../../decisions/0017-fleet-inference-data-plane.md) (the
 > inference data plane — the `proxenos/inference/1` one-way door) and
 > [ADR 0018](../../decisions/0018-cross-node-model-namespace.md) (the
@@ -875,6 +876,63 @@ diffs EMPTY (checked); the 4.3 staged annotations applied at close.
 
 **byzantion/4.4 — the m44 capstone: the fleet serves the flagship
 (recorded-live; the close IS the phase close at `0.16.0`).**
+
+> **Status: CLOSED 2026-07-09** (run + close on the phase-long
+> `feat/byzantion-phase-4`; ONE PR for the whole phase — the phase close at
+> `0.16.0`). Exit verified: `results/M4.4.jsonl` PASS on every gating
+> criterion, zero deferrals (policy + hardware named per run; proxd
+> `a9008fd` on all four seats; the fingerprint recipe `9ed016bec53df028`
+> both passes): the AVF brokered flagship (Claude Code in a real AVF
+> sandbox on mac, `requestor_context = sandbox:<id>`) served by odin's
+> LM Studio cross-node over `proxenos/inference/1` (reply "proxenos", SSE
+> intact end-to-end; the host-loopback corroboration recorded beside it);
+> ONE rewrite on the serving seat (request `m44/flagship` → served AND
+> response `openai/gpt-oss-120b`); FleetPeer attribution on odin's
+> `mesh.inference_served` (all-None actor columns, payload-borne issuer,
+> the nil `on_behalf_of` sentinel) beside mac's attributed `route.decided`;
+> locality `chain[0]` local under PreferLocal (a 36-candidate alias
+> dry-run); the refusal arms live on odin's chain (`insufficient_grant` ·
+> `expired` · `unknown_pool` · `saturated` with mac's failover walking on,
+> `candidate_count ≥ 2`); the presence near-miss `peer_unreachable` naming
+> frigg's pool (named, not vanished; candidates returned on restart); the
+> revocation arm — the throwaway's in-flight generation DIED on the
+> epoch-8 install (survivor teardowns 0.53–0.59 s `reason=revoked` on all
+> three seats, 62 code-1 refused redials + the relay
+> `revocation_disconnect`, no re-registration, an 8.8 h observation span);
+> the phone's monotonic guard held (the epoch-6 AND epoch-7 byte-identical
+> replays refused on-device; every epoch signed exactly `last_signed + 1`);
+> the coordinator learned NOTHING (zero inference/pool/model/endpoint_url
+> strings across its journal + relay events; the boot file byte-equal to
+> the epoch-5 export for the whole arms window, refreshed 5→8 only at the
+> graduation, probe `fetch newer epoch=8 verified=true`).
+> **Honest-descope (named, none masking the PASS):** (1) epoch 7 was
+> signed on-device but its snapshot export was LOST to a replay-import
+> (`docs/future/0044`) — the run advanced to epoch **8** for the
+> revocation (`INFERENCE_EPOCHS = (6, 8)`; the guard intact, 7 = the
+> phantom); the end state is the durable five at epoch **8**, not 7.
+> (2) The revocation severance landed in the BEFORE-first-byte window —
+> the cold 120B prefill outran the pre-publish hold, so the client-side
+> evidence is the dispatch-failover error body (mac's endpoint WARN names
+> the severed dispatch), not cut content bytes; the sweep teardown of the
+> live in-flight generation is fully recorded, and the mid-CONTENT
+> sub-flavor stays covered by the 4.3 mesh-lane sweep-kills-in-flight
+> test. (3) `no_new_coordinator_knowledge` was RESTRUCTURED at aggregate
+> time: the directory before/after diff was unsatisfiable as choreographed
+> (agora exposes no directory dump carrying the flag — itself evidence of
+> the floor); the recorded fold is the STRONGER negative assertion over
+> everything agora persists, plus the boot-file byte-equality. (4) The
+> query_pools coalescing fold was recalibrated to the actual
+> per-(server-boot, peer) semantics (2 rows = 1 odin boot × 2 pollers
+> across hours of 10 s pulls; the coalesced rows sample the FIRST pull,
+> which preceded odin's pool probe — counts 0 there, the view content
+> proven consumer-side). Run notes: the run resumed across an operator
+> break with the fleet live (the 8.8 h span is the honest window);
+> saturation used the external `pub`-park lever (per-backend headroom, the
+> scorer's locality untouched); the mac seat restarted once mid-run
+> (config keys appended). End state: the durable five at epoch 8, fleet
+> inference live (seat keys retained), odin's budget restored, mac's pool
+> re-enabled, the throwaway revoked + removed. No workspace code change;
+> kinds stay **51**.
 
 > Sequencing within the run: rollout (binary-before-config, all seats on
 > the 4.3 proxd; frigg provisioned with a real local engine; odin's

@@ -195,6 +195,16 @@ m34 capstone (`results/M3.4.jsonl` PASS: cross-node audit reads attributed
 via `FleetPeer`, refusal arms live, the fleet at epoch 5). Close texts in
 the PRD milestone sections.
 
+**Closed: byzantion/phase-4 — fleet-aware routing** (`0.16.0`; PRD
+`docs/prds/byzantion/phase-4-fleet-aware-routing.md`; ADRs 0017/0018): 4.1
+the engine's fleet factors (neutrality-pinned) · 4.2 `query_pools` + the
+RAM-only fleet view · 4.3 inference over the mesh (`proxenos/inference/1`
+BOUND, `MeshInference` grant tag 25, kinds 49→51) · 4.4 the m44 capstone
+(`results/M4.4.jsonl` PASS on all 11: the AVF brokered flagship served by
+odin cross-node under `Production` + the SE root; the fleet at epoch 8 —
+epoch 7 = the `future/0044` phantom). Close texts in the PRD milestone
+sections.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -205,8 +215,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.15.0** (the
-byzantion/phase-3 close — no bump until the byzantion/phase-4 close; the
+Registered audit kinds total **51**; workspace version **0.16.0** (the
+byzantion/phase-4 close — no bump until the byzantion/phase-5 close; the
 count moved 49→51 with byzantion/4.3's two `mesh.inference_*` kinds). The full
 version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
@@ -259,7 +269,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing · 5 UI · 6 billing (4–6 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery · 6 UI · 7 billing (5–7 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -753,6 +763,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the
   host listener gained nothing) — full text in invariants.md.
+- The fleet inference data plane is envelope-gated and sweep-covered
+  (byzantion/4.3, ADR 0017 — `proxenos/inference/1`, the `MeshInference` grant
+  at tag 25, ONE rewrite on the serving seat, hosted never offered cross-node)
+  and recorded-live at byzantion/4.4 (`results/M4.4.jsonl` — the brokered
+  flagship served cross-node under `Production` + the SE root; the sweep killed
+  a revoked peer's in-flight generation; the coordinator learned nothing) —
+  full text in invariants.md (the routing-engine neutrality + presence-as-input
+  lines live there too, from 4.1/4.2).
 - Authorization vs policy (ADR 0012): the cert binds authorization (`role`,
   `allowed_routes`, chain position; rare, signed); mutable operational policy lives in
   the coordinator/`ee/` layer and changes without re-issue.

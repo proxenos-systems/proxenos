@@ -1907,6 +1907,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   envelope format, never a change to it. The fleet model namespace is
   native `model_variant_id` strings verbatim, union-merged, alias-mediated
   (ADR 0018 — no node qualifiers, no synthetic IDs).
+- **Fleet-aware routing is recorded-live as of byzantion/4.4**
+  (`results/M4.4.jsonl`): the brokered flagship served cross-node under
+  `Production` + the durable SE root — remote candidates ranked by the
+  neutrality-pinned engine, dispatched over `proxenos/inference/1` with
+  FleetPeer attribution on the serving chain, the epoch sweep killing a
+  revoked peer's generation mid-stream, and the coordinator learning
+  nothing. The host listener gained nothing; the egress proxy is untouched;
+  `endpoint_url` never crossed a node boundary.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the

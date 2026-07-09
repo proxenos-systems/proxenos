@@ -1121,6 +1121,10 @@ async fn present(conn: &Arc<dyn MeshConn>, envelope: CapabilityEnvelope) -> anyh
             r.origin_device_uuid,
             r.response.map(|resp| resp.entries.len()).unwrap_or(0)
         ),
+        // byzantion/4.2 grew the a2a response oneof with query_pools; this
+        // closed m34 arm only presents query_audit, so a query_pools reply is
+        // a protocol surprise. Kept exhaustive so the spike workspace builds.
+        Some(a2a_response::Body::QueryPools(_)) => "protocol:unexpected-query-pools".to_string(),
         None => "protocol:missing-body".to_string(),
     })
 }

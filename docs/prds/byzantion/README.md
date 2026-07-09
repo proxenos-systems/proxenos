@@ -1,10 +1,10 @@
 # Byzantion — mesh phase plan (the second product generation)
 
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
-> (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4 OPEN
-> (PRD ratified 2026-07-07); phases 5–7 are sketches (the discovery phase was
-> inserted as phase-5 at the phase-4 kickoff — fleet UI and billing shifted to
-> 6 and 7).
+> (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
+> CLOSED (2026-07-09, `0.16.0`); phases 5–7 are sketches (the discovery phase
+> was inserted as phase-5 at the phase-4 kickoff — fleet UI and billing
+> shifted to 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -72,7 +72,7 @@ the serving seat's chain. Audit kinds 46 → 49 at the 3.2 code commit. Four
 milestones; close version `0.15.0`. All six planning forks operator-ratified
 2026-07-05 (the PRD's resolved-decisions ledger).
 
-### byzantion/phase-4 — Fleet-aware routing — **OPEN** ([PRD](phase-4-fleet-aware-routing.md), ratified 2026-07-07)
+### byzantion/phase-4 — Fleet-aware routing — **CLOSED 2026-07-09, `0.16.0`** ([PRD](phase-4-fleet-aware-routing.md))
 
 The routing engine generalizes off `host = local`: cross-node pool visibility
 P2P over a2a (`CrossNodeBackendView` finally constructed — `endpoint_url` never
