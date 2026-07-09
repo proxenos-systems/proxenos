@@ -169,11 +169,17 @@ See also `docs/architecture/capabilities.md`,
   `JobList`=95); **the `byzantion/3.2` mesh-ingress RPC occupies 96**
   (`QueryPeerAuditLog`=96 — the outbound cross-node audit read,
   `SystemMetadata`-gated like its local twin at tag 13; the envelope mint is
-  daemon-internal, never a wire surface). The
+  daemon-internal, never a wire surface); **the `byzantion/4.2` fleet-view
+  read occupies 97** (`QueryFleetView`=97 — the LOCAL read of the RAM-only
+  fleet view, `PoolManage`-gated like the local pool read; a local read, not
+  a peer dial — the peer pull is daemon-internal, never a wire surface). The
   network-policy work also added the `NetworkPolicyGrant` `CapabilityGrant` variant at
   `network_policy = 22` in the `oneof variant` (append-only, per the rule above);
-  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant and `v1.0/phase-4`
-  the `recipe_manage = 24` unit-grant variant. The
+  `v1.0/phase-1` added the `pool_manage = 23` unit-grant variant, `v1.0/phase-4`
+  the `recipe_manage = 24` unit-grant variant, and `byzantion/4.3` the
+  `mesh_inference = 25` variant (`MeshInference { model_patterns }` — the fleet
+  inference data plane's envelope wrap; `SandboxExec`-shaped pattern-subset
+  attenuation; never template-seeded — the owner set stays 8). The
   `ExecCommandProto` / `ExecutionReportProto` tags in `proto/sandbox.proto` are
   likewise append-only.
 - **Async jobs add no authority and no audit kinds (v1.0/8.2).** The submit

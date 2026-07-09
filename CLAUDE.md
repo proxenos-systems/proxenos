@@ -408,9 +408,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
   60–61, pool registry 70–79, recipes 80–84, routing 85–90 (`route_dry_run` 85,
   `calibrate_pool` 86, route-alias CRUD 87–90 — no new grant, `PoolManage`-gated),
   PTY attach 91 (v1.0/8.1 — the one mode-switching RPC besides tag 50), async
-  jobs 92–95 (v1.0/8.2), mesh a2a `query_peer_audit` 96 (byzantion/3.2)
+  jobs 92–95 (v1.0/8.2), mesh a2a `query_peer_audit` 96 (byzantion/3.2),
+  fleet-view read `query_fleet_view` 97 (byzantion/4.2 — a local
+  `PoolManage`-gated read, not a peer dial)
   (+ grant variants: `NetworkPolicyGrant`
-  at 22, `pool_manage` at 23, `recipe_manage` at 24); `ExecCommandProto` /
+  at 22, `pool_manage` at 23, `recipe_manage` at 24, `mesh_inference` at 25 —
+  byzantion/4.3, never template-seeded); `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
