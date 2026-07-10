@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Integration tests for [`proxenos_kernel::recipe_launch`] over a real
 //! capability engine, audit log, and recipe registry (tempdir SQLite) with

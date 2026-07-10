@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The shared ingest verification edge: decode + verify snapshot bytes
 //! against the PINNED anchor under the configured policy. Every intake

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/0.10.5 Item 3 — the load-on-demand SEAM. Dispatch asks a `PagedOut`
 //! target's backend adapter to [`BackendAdapter::ensure_loaded`] BEFORE

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Pool/backend status commands (v1.0/8.4) — thin wrappers over the
 //! pool-registry RPCs (tags 72/74/77/78/79), projected to the pane

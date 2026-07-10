@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! `proxenos-agora` — the base-coordinator binary (a thin shell over the
 //! library's `run`; see the crate docs for the component's contract).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Named-pipe security descriptor from an SDDL string (v1.0/phase-12 M12.5b,
 //! Windows).

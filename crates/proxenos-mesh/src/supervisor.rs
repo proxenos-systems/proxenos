@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The mesh connection supervisor: the connection registry (ONE registration
 //! point covering both directions), the snapshot poll/install/sweep loop, the

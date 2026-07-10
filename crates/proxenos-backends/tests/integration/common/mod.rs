@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Shared harness for the registry-backed tests: the 2.4 `reconcile_pools`
 //! tests (a scripted fake adapter) and the 2.5 wiremock end-to-end test (the

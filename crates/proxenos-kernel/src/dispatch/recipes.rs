@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Harness-recipe dispatch — IPC tags 80–84 + tag-60 (v1.0/phase-4).
 

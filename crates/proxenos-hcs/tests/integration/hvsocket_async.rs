@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Resolves the M12.3 empirical transport question (v1.0/phase-12): does tokio's
 //! reactor drive a real `AF_HYPERV` socket adopted via `tokio::net::TcpStream::from_std`?

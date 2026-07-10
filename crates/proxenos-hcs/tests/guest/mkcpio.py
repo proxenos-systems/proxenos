@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Dustin Douglas
+# Copyright 2026 Proxenos Systems PBC
 #
 # Emit a single-file newc cpio archive (the kernel initramfs format) without
 # depending on the `cpio` binary, so the smoke guest builds with no apt/root.

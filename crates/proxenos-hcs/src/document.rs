@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! A typed SchemaVersion-2.1 compute-system-document builder. Pure: the HCS field
 //! names live in one place (the `#[serde(rename_all = "PascalCase")]` structs) so

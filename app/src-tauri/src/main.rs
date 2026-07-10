@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Proxenos control-plane app binary (v1.0/8.3). The Tauri runtime half is
 //! behind the `desktop` feature (macOS + Linux as of v1.0/10.2); a no-feature

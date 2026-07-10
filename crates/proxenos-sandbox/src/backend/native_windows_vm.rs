@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! [`NativeWindowsVmBackend`] — native sandbox creation via the Windows Host
 //! Compute Service (HCS) over a Linux UVM. The structural twin of the macOS AVF

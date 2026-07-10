@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The coordinator-half hermetic matrix (byzantion/2.1): real iroh endpoint
 //! pairs over loopback (`bind_endpoint_local` — no relay, no discovery, no

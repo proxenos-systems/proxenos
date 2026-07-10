@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Linux daemon-lifecycle helper (v1.0/10.2–10.3): register `proxd` as a
 //! per-user **systemd user service** so the daemon runs at login — the Linux

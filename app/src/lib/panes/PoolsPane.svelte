@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      Pool/backend status (v1.0/8.4): the backends table with advisory
      reachability, the sortable pools table (residency / class /

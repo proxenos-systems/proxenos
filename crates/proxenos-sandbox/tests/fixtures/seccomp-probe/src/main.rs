@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Static-pie musl binary that runs inside a Proxenos sandbox via
 //! `exec_in` to verify 4.4b's security boundaries hold at runtime.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Conversions between the [`crate::types`] domain types and the
 //! prost-generated `proxenos.pools.v1` messages used as the storage and wire

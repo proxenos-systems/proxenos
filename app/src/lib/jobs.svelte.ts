@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 // Shared async-job state (runes module). The Rust job watcher emits a
 // `job-changed` Tauri event per state change; one app-level listener

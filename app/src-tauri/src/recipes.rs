@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Recipe commands (v1.0/8.5) — list/save/remove over the existing
 //! recipe RPCs (tags 80–83), async launch via the 8.2 submit door

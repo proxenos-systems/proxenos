@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Phase 3 end-to-end test: walk the full credential lifecycle
 //! through the IPC wire protocol against a real `proxd`

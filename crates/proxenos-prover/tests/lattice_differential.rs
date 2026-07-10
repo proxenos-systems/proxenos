@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Differential test: the SMT encoding in `proxenos_prover::lattice_smt` is
 //! an independent second implementation of the host-pattern lattice, checked

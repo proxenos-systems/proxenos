@@ -83,14 +83,16 @@ construction (see §3).
 4. **Docs finalization** *(done)*. `future/` index brought current (0031 added /
    Lemonade-deferred; 0030 corrected to resolved); this PRD reframed; the
    version-coupled doc statements move with the `0.10.8` bump.
-5. **Copyright headers — DEFERRED (decision recorded).** The PBC is formed
-   (**Proxenos Systems PBC**) but post-incorporation: the Technology Assignment
-   Agreement (TAA) assigning the founder's IP to the PBC is **not yet executed**,
-   and clean title is the prerequisite for the header change. Per the owner,
-   headers **stay `Copyright … Dustin Douglas`**; the workspace-wide flip to
-   **Proxenos Systems PBC** is tracked as a **high-priority pre-release item**
-   (`docs/release-engineering-followups.md`, the licensing / go-public bullet,
-   item 2), to be done on TAA execution.
+5. **Copyright headers — done (`0.16.1`).** *(Original deferral, recorded here
+   at `0.10.8`: the PBC was formed but the founder→PBC IP assignment was not yet
+   executed, and clean title is the prerequisite for the header change — so
+   headers stayed `Copyright … Dustin Douglas`, tracked as the high-priority
+   pre-release item in `docs/release-engineering-followups.md` item 2.)*
+   Superseded 2026-07-09: the assignment was effected by **RSPA §2 ("Purchase;
+   Assignment of IP and Other Assets"), executed 2026-06-22** (Exhibit C
+   Excluded IP: "None") — the anticipated standalone TAA proved unnecessary —
+   and the workspace-wide flip to **Proxenos Systems PBC** landed at `0.16.1`
+   with a CI holder-line check.
 6. **Release artifacts — DEFERRED to the public-release cut.** The macOS DMG
    (notarized) + Linux AppImage (EGL-repacked, type-2 runtime) + updater manifests
    are produced at the **release that cuts `1.0.0`**, not at `0.10.8` — they are a

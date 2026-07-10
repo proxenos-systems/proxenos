@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Dustin Douglas
+# Copyright 2026 Proxenos Systems PBC
 #
 # Build the throwaway smoke guest: a static /init (the connect-from-guest probe)
 # and a single-file initramfs. Run on a Linux box with gcc (a devbox, or WSL).

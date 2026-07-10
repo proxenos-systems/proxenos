@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The byzantion/1.5 C-ABI shim over `proxenos-mesh-cert`'s external-signer
 //! mint API — **marshaling only**: every stamp, guard, and verification

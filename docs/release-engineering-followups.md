@@ -105,17 +105,22 @@ links here rather than carrying the detail inline.
   (the make-or-break selection — without it the assignment cannot be dual-licensed),
   then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
   `arm: true` + branch protection); no external PRs are accepted until armed.
-  (2) **Entity / IP assignment — HIGH PRIORITY (copyright headers gated on this)**:
-  the PBC is **formed** (**Proxenos Systems PBC**) but post-incorporation — the
-  **Technology Assignment Agreement (TAA)** that assigns the founder's copyright
-  (plus all HA-CAA-assigned contributions; the CLA's "successors and assigns" keeps
-  existing signatures valid) to the PBC is **not yet executed**. Until it is, source
-  headers deliberately stay `Copyright <year> Dustin Douglas` (the v1.0.0 closeout
-  left them as-is — clean title is the prerequisite). On execution: flip every
-  `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems PBC**
-  and update `NOTICE` / copyright-holder references — a manual sweep, since the CI
-  `license` job checks the SPDX tag, not the holder name. (3) **Commercial-license finalization** — counsel/sales finalize
-  `COMMERCIAL-LICENSE.md` terms + `<COMMERCIAL_CONTACT>`; nothing sells until the
+  (2) **Entity / IP assignment — RESOLVED at `0.16.1` (2026-07-09)**: the PBC is
+  **formed** (**Proxenos Systems PBC**, a Delaware public benefit corporation) and
+  the founder→PBC IP assignment is **executed** — not via the standalone
+  **Technology Assignment Agreement (TAA)** this item anticipated, but via **§2
+  ("Purchase; Assignment of IP and Other Assets") of the founder's Restricted
+  Stock Purchase Agreement, executed 2026-06-22**: the founder's entire right,
+  title and interest in the Technology, all Derivatives, all Intellectual
+  Property Rights and Embodiments, with Exhibit C (Excluded IP) = "None" (the
+  HA-CAA's "successors and assigns" keeps existing CLA signatures valid). Clean
+  title established, the `0.16.1` sweep flipped every
+  `// Copyright … Dustin Douglas` header workspace-wide to **Proxenos Systems
+  PBC**, updated `NOTICE` / copyright-holder references, and armed a CI holder
+  check — the `license` job now enforces the holder line beside the SPDX tag.
+  (3) **Commercial-license finalization** — counsel/sales finalize
+  `COMMERCIAL-LICENSE.md` terms (the contact was filled with
+  dustin@proxenos.systems at `0.16.1`); nothing sells until the
   CLA is in force. (4) **SECURITY.md activation** — fill `<SECURITY_CONTACT>`;
   enable GitHub private vulnerability reporting. (5) **Trademark + domains** — file
   the "Proxenos" mark (clearance search first, software/computing class) and reserve

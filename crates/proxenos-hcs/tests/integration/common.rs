@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Shared helpers for the Windows-only, opt-in HCS live-UVM integration tests
 //! (`hcs_smoke` + `hvsocket_async`). Both boot a throwaway Linux UVM the same way,

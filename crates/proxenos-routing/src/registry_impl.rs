@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The SQLite-backed [`RouteAliasRegistry`] implementation (v1.0/phase-6
 //! milestone 6.1).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The property formulation of the byzantion/4.1 neutrality bar: over
 //! ARBITRARY no-mesh snapshots and requests, `decide()` with the live scorer

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The relay-side membership gate + revocation complement (byzantion/1.1,
 //! graduated from `spikes/iroh-mesh` at byzantion/2.1).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The v1.0/phase-9 end-to-end probe test: the *real* [`LmStudioAdapter`] probing
 //! a `wiremock` server that serves the committed 2026-06-20 `/api/v1/models`

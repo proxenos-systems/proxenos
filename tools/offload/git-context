@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Dustin Douglas
+# Copyright 2026 Proxenos Systems PBC
 #
 # Emit labeled context for local commit/PR drafting so the few-shot style
 # examples (recent commits) are not conflated with the change being described.

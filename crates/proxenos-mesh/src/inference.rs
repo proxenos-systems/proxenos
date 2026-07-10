@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The `proxenos/inference/1` data plane (byzantion/4.3, ADR 0017) — the
 //! fleet inference wire, consuming the ALPN reserved since byzantion/1.3.

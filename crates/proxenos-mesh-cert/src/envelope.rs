@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The signed capability envelope (byzantion/3.1 — `future/0022` made real):
 //! the wrapper that makes a remote principal's authority non-forgeable when it

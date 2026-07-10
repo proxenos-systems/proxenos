@@ -389,6 +389,21 @@ jobs:
             echo "::error::Swift sources missing the AGPL-3.0-only SPDX header:"; echo "$swift_missing"; exit 1
           fi
           echo "All crate and app sources carry the SPDX header."
+      - name: Copyright holder is Proxenos Systems PBC on every authored source
+        # 0.16.1: the founder->PBC IP assignment is executed (RSPA section 2,
+        # 2026-06-22), so the holder line is enforced beside the SPDX tag over
+        # the same file set (would have caught the one drifted header). The
+        # year-range alternation admits future "2026-20NN" headers.
+        run: |
+          holder_missing=$(find crates app/src-tauri ios -name '*.rs' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          if [ -n "$holder_missing" ]; then
+            echo "::error::Rust sources missing the Proxenos Systems PBC holder line:"; echo "$holder_missing"; exit 1
+          fi
+          swift_missing=$(find ios -name '*.swift' -print0 | xargs -0 grep -LE 'Copyright [0-9]{4}(-[0-9]{4})? Proxenos Systems PBC' || true)
+          if [ -n "$swift_missing" ]; then
+            echo "::error::Swift sources missing the Proxenos Systems PBC holder line:"; echo "$swift_missing"; exit 1
+          fi
+          echo "All crate and app sources carry the PBC holder line."
       - name: ee/ license boundary (both directions)
         # byzantion/2.1 (ADR 0010): ee/ is the commercial tier's OWN
         # workspace, governed by ee/COMMERCIAL-LICENSE.md. The one-way edge

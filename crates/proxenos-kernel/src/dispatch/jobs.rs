@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Async-job dispatch — IPC tags 92–95 (v1.0/8.2): the submit doors plus
 //! the connection-free operation bodies behind both the sync and job doors.

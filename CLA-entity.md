@@ -16,9 +16,9 @@ options unambiguous and reviewable.
 
 **Parties**
 
-- The Project (assignee): `<LEGAL_ENTITY_NAME>` (`<ENTITY_JURISDICTION>`) — at
-  present the individual **Dustin Douglas**, **and its successors and assigns**.
-  <!-- COUNSEL: confirm the holder/entity and the "successors and assigns" wording. -->
+- The Project (assignee): **Proxenos Systems PBC** (a Delaware public benefit
+  corporation), **and its successors and assigns**.
+  <!-- COUNSEL: confirm the "successors and assigns" wording. -->
 - The Contributing Entity: `<CONTRIBUTOR_ORG>`, signing through an authorized
   representative, binding the organization and its designated employees'
   Contributions.
@@ -38,7 +38,7 @@ options unambiguous and reviewable.
    patent license over its Contributions. <!-- COUNSEL: confirm. -->
 
 **Authorized signer:** `<SIGNER_NAME / TITLE>` · **Effective date:**
-`<EFFECTIVE_DATE>` · **Contact:** `<CONTACT_EMAIL>`
+`<EFFECTIVE_DATE>` · **Contact:** dustin@proxenos.systems
 
 <!-- COUNSEL: Replace this scaffold wholesale with the official Harmony HA-CAA
      (Entity), §2.3 "any" outbound, reviewed and finalized. Informational only until then. -->

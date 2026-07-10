@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The `route.decided` feed command (v1.0/8.4) — a thin cursor read
 //! over `QueryAuditLog` (tag 13, `SystemMetadata`-gated by the session

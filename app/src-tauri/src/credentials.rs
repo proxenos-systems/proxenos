@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Credential commands (v1.0/8.5) — enroll/rotate/revoke/list over the
 //! existing broker RPCs (tags 30–33), plus the per-credential usage

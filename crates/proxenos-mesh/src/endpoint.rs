@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Endpoint binding over the transport seam — shared by the daemon
 //! supervisor and agora's coordinator half (byzantion/2.1), so the iroh

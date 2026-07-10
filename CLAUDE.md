@@ -215,9 +215,10 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.16.0** (the
-byzantion/phase-4 close — no bump until the byzantion/phase-5 close; the
-count moved 49→51 with byzantion/4.3's two `mesh.inference_*` kinds). The full
+Registered audit kinds total **51**; workspace version **0.16.1** (the
+post-phase-4 housekeeping patch — the copyright-holder flip to Proxenos Systems
+PBC + the identity/signing switch; the minor stays until the byzantion/phase-5
+close; the count moved 49→51 with byzantion/4.3's two `mesh.inference_*` kinds). The full
 version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).

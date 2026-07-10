@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The presence keepalive protocol: a fixed 9-byte frame
 //! (`kind u8 (1 = ping, 2 = pong) | seq u64 BE`) over two long-lived

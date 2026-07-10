@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The scoring *contract* — semantic properties of the four presets, pinned
 //! independently of the exact weight numbers. A re-tune edits a weight table and

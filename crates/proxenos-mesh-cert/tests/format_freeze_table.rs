@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Deterministic table-driven cases for the byzantion/1.2 format-freeze
 //! guards — the sibling of `format_freeze_proptest.rs` (the repo's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Build the OCI runtime spec ([`Spec`]) that libcontainer reads
 //! from the sandbox's bundle directory.

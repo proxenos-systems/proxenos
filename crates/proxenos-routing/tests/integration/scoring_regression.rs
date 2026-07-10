@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Numeric regression — exact weighted totals for one fixed snapshot under two
 //! presets, hand-computed from the weight tables and the sub-score definitions.

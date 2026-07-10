@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Routing commands (v1.0/8.4) — the alias editor's CRUD (tags
 //! 87/88/89) and the dry-run explain view (tag 85), projected to the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/7.2 non-streaming dispatch end-to-end over `wiremock` backends — the
 //! phase's center of mass: both flavors, the model rewrite + client-key strip

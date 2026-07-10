@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Inputs and the live duplex handle of an interactive PTY exec
 //! ([`SandboxRegistry::attach_in`](crate::registry::SandboxRegistry::attach_in),

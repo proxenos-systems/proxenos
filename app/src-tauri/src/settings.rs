@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Settings-pane support commands (v1.0/8.6): the read-only facts the
 //! Settings pane shows. No daemon surface and no authority — `app_version`

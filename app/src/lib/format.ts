@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 // Presentation helpers: the wire carries append-only discriminant
 // strings and RFC 3339 timestamps; everything reader-facing maps here.

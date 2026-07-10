@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! In-memory [`StorageBackend`] implementation for unit tests, e2e
 //! tests, and any code path that should not touch the OS keychain.

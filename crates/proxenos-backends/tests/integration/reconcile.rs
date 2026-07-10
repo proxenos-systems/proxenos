@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! `reconcile_pools` against a real `SqlitePoolRegistry` (tempdir) driven by a
 //! scripted fake adapter — no HTTP. Covers the reconcile behaviors:

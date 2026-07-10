@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The kernel's a2a seams (byzantion/3.2 — the mesh ingress): the outbound
 //! [`PeerAuditDialer`] trait the daemon implements over its mesh supervisor,

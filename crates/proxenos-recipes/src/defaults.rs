@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The v1.0 default recipes the daemon seeds at first start (v1.0/phase-4
 //! milestone 4.6; the brokered seed added at v1.0/7.4).

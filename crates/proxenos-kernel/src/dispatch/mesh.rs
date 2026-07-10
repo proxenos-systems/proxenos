@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Mesh-ingress dispatch — IPC tag 96 (byzantion/3.2): the OUTBOUND half of
 //! the cross-node audit read.

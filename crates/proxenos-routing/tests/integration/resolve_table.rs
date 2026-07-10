@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Deterministic tests for alias resolution (v1.0/6.1, decision 2): the
 //! total-ordered **registered alias name ▸ exact known model ▸ NotFound**, and

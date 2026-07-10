@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only
- * Copyright 2026 Dustin Douglas
+ * Copyright 2026 Proxenos Systems PBC
  *
  * proxenos_mesh_cert_ffi.h — the byzantion/1.5 C ABI over proxenos-mesh-cert's
  * external-signer mint API. Marshaling only: every stamp, guard, and

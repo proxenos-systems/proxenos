@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Per-HCS-UVM supervisor task — the Windows analog of
 //! `super::vm_supervisor_task` (macOS/AVF) and `super::supervisor_task`

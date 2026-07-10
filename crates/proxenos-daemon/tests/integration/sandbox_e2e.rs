@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Milestone 4.8 end-to-end test: exercise the host-facing
 //! sandbox-management RPCs (`SandboxCreate`/`Destroy`/`Signal`/

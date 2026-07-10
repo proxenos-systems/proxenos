@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! `prost` encode/decode for [`HarnessRecipe`] (the `recipes` table's
 //! `descriptor_blob` and the recipe-RPC wire form).

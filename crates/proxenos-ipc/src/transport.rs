@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The mesh transport seam (ADR 0015) — `MeshTransport` / `MeshConn` /
 //! [`MeshStream`] — with [`IrohTransport`] behind it.

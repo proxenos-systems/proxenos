@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The control-plane shell: sidebar nav + pane area. Panes live in
      src/lib/panes/ and share the daemon-connection state module
