@@ -99,19 +99,18 @@ future-format-robustness observations, listed with their trigger so they are
 not lost.
 
 1. **No explicit cryptographic domain separation** across the three signed
-   message types. The single P-256 root key signs `CertPayload`,
-   `SnapshotPayload`, and `RevocationPayload` as plain ECDSA over raw prost
-   bytes with **no context/type prefix**, and the outer wrappers are
-   byte-identical `{payload, sig}`. Cross-type signature confusion is prevented
-   today only *incidentally* — by protobuf field-1 wire-type divergence plus
-   the requirement that the pinned key appear verbatim at a fixed tag. It is
-   not exploitable (an attacker cannot get the root to sign chosen bytes;
-   `sign_raw` is test-only), but the property is emergent from the frozen
-   layout rather than designed in. *This is the one item not acknowledged
-   anywhere else.* An explicit per-type domain-separation prefix would make it
-   guaranteed and survive a future `format_version` that realigned a field —
-   and because the format is frozen, adding it is itself a `format_version`
-   bump.
+   message types — **DISCHARGED at byzantion/5.1 (ADR 0019, `future/0042`
+   Resolved)**: all three root-signed types now sign
+   `LABEL || payload_bytes` under per-type, per-version, NUL-terminated
+   labels, and cross-type separation is by construction (tested, including
+   the contrived-payload arms). The v1-era observation, kept for the record:
+   the single P-256 root key signed `CertPayload`, `SnapshotPayload`, and
+   `RevocationPayload` as plain ECDSA over raw prost bytes with no
+   context/type prefix, and cross-type confusion was prevented only
+   *incidentally* — by protobuf field-1 wire-type divergence plus the
+   pinned-key-at-a-fixed-tag requirement. Not exploitable, but emergent
+   rather than designed in; the fix rode the v2 format bump exactly as the
+   recorded trigger instructed.
 2. **`key_provenance` is self-attested, not hardware-attested.**
    `VerifierPolicy::Production` rejects the *claim* `dev_software`, but a
    software key routed through the Secure-Enclave entry point is stamped `se`

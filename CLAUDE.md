@@ -270,7 +270,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery · 6 UI · 7 billing (5–7 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (OPEN — PRD + ADRs 0019/0020 ratified; 5.1 closed) · 6 UI · 7 billing (6–7 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -731,8 +731,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
   relays are self-hosted + access-controlled (n0 is never a production path; the
   Custom-relay round-trip is a mesh-phase entry gate — DISCHARGED 2026-07-03).
-  The cert format is FROZEN at byzantion/1.2 (all seven items; cert-hash revocation
-  declined; authority/issuer refs are claims, never key sources; verifier policy is
+  The cert/snapshot formats are v2 as of byzantion/5.1 (ADR 0019 — per-type domain
+  labels, the signed authorized-relay set at snapshot tag 6, strict v2-only
+  verifiers with the v1 vectors as refusal fixtures; the byzantion/1.2 freeze
+  discipline + all seven items stand, cert-hash revocation stays declined;
+  authority/issuer refs are claims, never key sources; verifier policy is
   strictness-only — full text in invariants.md).
 - The proxd mesh supervisor (byzantion/1.3) tears down revoked live connections both
   directions on epoch advance (sweep every tick) and owns observation-based advisory

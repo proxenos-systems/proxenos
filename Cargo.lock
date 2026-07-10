@@ -5821,6 +5821,8 @@ dependencies = [
  "prost",
  "rand_core 0.6.4",
  "thiserror 2.0.18",
+ "tracing",
+ "url",
  "zeroize",
 ]
 

@@ -1673,9 +1673,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   software-key downgrade from "impersonate an endpoint" to "forge capability grants").
   Ed25519 was rejected as the cert/ROOT algorithm because no secure element reliably
   implements it — iroh's Ed25519 *transport* identity does not reopen that decision.
-- **The cert format is FROZEN at byzantion/1.2 — all seven checklist items decided
-  and enforced in `proxenos-mesh-cert` (ADR 0015 as amended by ADR 0016).** The
-  resolved shapes: ① the type-tagged transport-key slot; ② **cert-hash revocation
+- **The cert format was FROZEN at byzantion/1.2 — all seven checklist items decided
+  and enforced in `proxenos-mesh-cert` (ADR 0015 as amended by ADR 0016); succeeded
+  by format v2 at byzantion/5.1 (the next bullet) with every ①–⑦ decision standing.**
+  The resolved shapes: ① the type-tagged transport-key slot; ② **cert-hash revocation
   DECLINED** — device-scoped revocation stays the only revocation namespace;
   retiring a superseded cert is *omitting it from the next snapshot* (atomic with
   provisioning the replacement; resurrection-by-replay blocked by the epoch).
@@ -1712,6 +1713,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   byte-stability remains the standing contract); any further trust-affecting
   change is a new cert/snapshot `format_version`; pre-freeze artifacts
   re-mint, never convert.
+- The cert/snapshot formats are **v2 as of byzantion/5.1 (ADR 0019)**:
+  every root-signed type (cert, snapshot, revocation) signs
+  `LABEL || payload` under a per-type, per-version, NUL-terminated
+  domain label (`future/0042` discharged — separation by construction,
+  not field-layout accident); the snapshot payload carries the
+  **authorized-relay set** (`RelayEntry { name, url, roles, region }`,
+  tag 6 — authorization + service metadata, NEVER mesh peers; roles are
+  closed bitflags, per-bit ignore-unknown; the empty set is the
+  LAN-only posture). Verifiers are STRICT v2-only (v1 refused loudly by
+  name — the retained v1 vectors are executable refusal fixtures). The
+  byzantion/1.2 freeze DISCIPLINE continues at v2 verbatim: tags and
+  label constants are append-only, verifiers reject unknown versions,
+  and any further trust-affecting change is a v3 + a new ADR
+  (`0042`-class riders fold in). The capability envelope is untouched
+  (`ENVELOPE_FORMAT_VERSION` 1 — already domain-separated).
 - **External-signer minting keeps the ⑥ stamping discipline
   (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
   force-stamps `format_version`/`transport_key_kind`/`key_provenance`/
