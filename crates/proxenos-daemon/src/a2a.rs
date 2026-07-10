@@ -616,6 +616,7 @@ mod tests {
             capability_key_path: cap_path.clone(),
             policy: VerifierPolicy::AllowDevSoftware,
             relay_urls: vec![],
+            relay_selection: None,
             keepalive: KeepaliveConfig {
                 interval: Duration::from_secs(600),
                 degraded_misses: 2,
@@ -637,6 +638,7 @@ mod tests {
             // two-seat e2e (inference.rs tests) builds its own seats with a
             // real handler.
             inference_handler: None,
+            serve_coordinator: false,
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let dialer = MeshPeerAuditDialer::new(

@@ -2,8 +2,32 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The P-256 mesh DeviceCert (ADR 0011 field model) — **without `mesh_ip`**,
-//! format **FROZEN at byzantion/1.2** (the seven-item checklist of ADR 0015 as
-//! amended by ADR 0016).
+//! format **v2 as of byzantion/5.1 (ADR 0019)**, succeeding the byzantion/1.2
+//! freeze (the seven-item checklist of ADR 0015 as amended by ADR 0016; every
+//! v1 decision stands — the freeze DISCIPLINE continues at v2 verbatim:
+//! append-only tags and label constants, reject-unknown verifiers, any further
+//! trust-affecting change is a v3 + a new ADR).
+//!
+//! The v2 bump carries exactly two things (ADR 0019):
+//!
+//! - **Signature domain separation** (`future/0042` discharged whole): every
+//!   root-signed type — cert, snapshot, revocation — signs
+//!   `LABEL || payload_bytes` under a per-type, per-version, NUL-terminated
+//!   label ([`CERT_DOMAIN_LABEL`] / [`SNAPSHOT_DOMAIN_LABEL`] /
+//!   [`REVOCATION_DOMAIN_LABEL`] — the capability-envelope precedent).
+//!   Cross-type confusion is now blocked by construction, not by the v1
+//!   field-layout accident. The wire containers (`{payload, sig}`) are
+//!   unchanged; the capability envelope is untouched
+//!   ([`ENVELOPE_FORMAT_VERSION`] stays 1 — already domain-separated).
+//! - **The authorized relay set** ([`RelayEntry`],
+//!   [`SnapshotPayload::relays`] at tag 6): the phone-signed ceiling on whose
+//!   relay infrastructure may observe the ADR 0012 §2 conceded metadata
+//!   envelope. Relay entries are authorization + service metadata, **never
+//!   mesh peers**; the EMPTY set is the LAN-only posture, signed and explicit.
+//!
+//! Verifiers are **strict v2-only**: v1 artifacts refuse loudly by name
+//! (`Unsupported…FormatVersion`, the consumer keeps its installed set) — the
+//! committed v1 golden vectors are retained as executable refusal fixtures.
 //!
 //! Per ADR 0015: the cert binds the Ed25519 iroh `EndpointId` as the
 //! transport-identity slot; the addressing anchor is
@@ -17,9 +41,9 @@
 //! Root signing is P-256/ECDSA, deterministic (RFC 6979, `ecdsa`'s default) —
 //! the software stand-in for the phone Secure Enclave root (ADR 0011); a real
 //! platform secure element signs through the external-signer mint API
-//! ([`ExternalKeyCustody`], [`external_cert_payload_bytes`] — byzantion/1.5):
-//! the stamping discipline stays in this crate, only the signature comes from
-//! outside. This crate is deliberately iroh-free (pure trust logic); the
+//! ([`ExternalKeyCustody`], [`external_cert_signing_bytes`] — byzantion/1.5,
+//! moved to signing-bytes names at byzantion/5.1): the stamping discipline
+//! stays in this crate, only the signature comes from outside. This crate is deliberately iroh-free (pure trust logic); the
 //! transport that consumes it lives behind `proxenos-ipc`'s `mesh` feature.
 //!
 //! The byzantion/1.2 freeze items this crate enforces:
@@ -90,13 +114,47 @@ pub use envelope::{
 /// evolution (a new signature algorithm, a new transport-key kind, new
 /// semantics for an existing field) is a new version — ADR 0011's sole
 /// migration hook; an unknown version is rejected, never silently ignored.
-pub const FORMAT_VERSION: u32 = 1;
+/// **2 as of byzantion/5.1 (ADR 0019)**: the signed message gained the
+/// [`CERT_DOMAIN_LABEL`] prefix; v1 certs refuse loudly by name.
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The snapshot-format version [`MeshRoot::sign_snapshot`] stamps and
 /// [`AuthorizedSet::from_snapshot`] validates. Versioned from birth,
 /// reject-unknown (ADR 0011's principle) — this is also freeze item ②'s
 /// reversibility hook and the future channel for chain intermediates.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 1;
+/// **2 as of byzantion/5.1 (ADR 0019)**: the signed message gained the
+/// [`SNAPSHOT_DOMAIN_LABEL`] prefix and the payload gained the
+/// authorized-relay set ([`SnapshotPayload::relays`], tag 6); v1 snapshots
+/// refuse loudly by name.
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 2;
+
+// NOTE: domain labels are per-type, per-version, NUL-terminated, and
+// APPEND-ONLY-VERSIONED (the ENVELOPE_DOMAIN_LABEL precedent): a v3 appends
+// NEW constants beside these — an existing label value is never edited.
+
+/// The domain-separation label for [`CertPayload`] signatures (byzantion/5.1,
+/// ADR 0019): the signed message is `CERT_DOMAIN_LABEL || payload_bytes`,
+/// never the bare payload. The trailing NUL is part of the label.
+pub const CERT_DOMAIN_LABEL: &[u8] = b"proxenos-device-cert-v2\0";
+
+/// The domain-separation label for [`SnapshotPayload`] signatures — see
+/// [`CERT_DOMAIN_LABEL`].
+pub const SNAPSHOT_DOMAIN_LABEL: &[u8] = b"proxenos-membership-snapshot-v2\0";
+
+/// The domain-separation label for [`RevocationPayload`] signatures — see
+/// [`CERT_DOMAIN_LABEL`]. `RevocationPayload` has no version field of its own
+/// (it versions WITH the snapshot it travels inside); its separation is by
+/// its own label, not by container.
+pub const REVOCATION_DOMAIN_LABEL: &[u8] = b"proxenos-revocation-list-v2\0";
+
+/// [`RelayEntry::roles`] bit: the entry is an authorized RELAY — the only bit
+/// v2 mints. Bit 2 (`0b10`) is documented-reserved for a future `coord` role;
+/// role-bit growth is a const append, NOT a format bump (the ADR 0016
+/// key-provenance token idiom). Verifiers treat unknown bits per-bit
+/// ignore-unknown — the fail-closed direction for a GRANT (an old verifier
+/// merely declines to use the new service; an entry with NO known bit
+/// contributes nothing and drops).
+pub const RELAY_ROLE_RELAY: u32 = 1;
 
 /// [`CertPayload::transport_key_kind`] discriminant: the transport-identity
 /// slot holds a 32-byte Ed25519 iroh `EndpointId` (ADR 0015). The only kind
@@ -234,12 +292,46 @@ pub struct RevocationList {
     pub root_sig: Vec<u8>,
 }
 
+/// One authorized-relay entry in the phone-signed ceiling (byzantion/5.1,
+/// ADR 0019 — `future/0043` §2/§4). Authorization + service metadata, **never
+/// a mesh peer**: a relay cannot dial, cannot be dialed as a peer, and never
+/// enters admission — the relay data plane stays web-PKI. What the set binds
+/// is *whose infrastructure may observe the ADR 0012 §2 conceded metadata
+/// envelope*. Field tags are append-only from birth; any
+/// authorization-semantic field growth is a format bump (a future *advisory*
+/// field is an additive append).
+#[derive(Clone, PartialEq, Message)]
+pub struct RelayEntry {
+    /// The stable human handle — the diff/display/selection key (URLs may
+    /// rotate under a name by ceremony). Mint requires non-empty and unique.
+    #[prost(string, tag = "1")]
+    pub name: String,
+    /// The enforcement key: signed as the exact string, compared seat-side as
+    /// parsed-URL equality, never raw strings. Mint enforces the canonical
+    /// form (https, non-empty host, no trailing dot, no
+    /// userinfo/query/fragment; unique after parse).
+    #[prost(string, tag = "2")]
+    pub url: String,
+    /// Closed bitflags ([`RELAY_ROLE_RELAY`] is the only bit v2 mints; bit 2
+    /// documented-reserved for `coord`). Builders force-stamp — the proto3
+    /// default 0 grants nothing, so a builder bypass fails closed.
+    #[prost(uint32, tag = "3")]
+    pub roles: u32,
+    /// Advisory display/grouping tag (e.g. `eu-fsn1`), never enforcement.
+    /// Empty = unspecified.
+    #[prost(string, tag = "4")]
+    pub region: String,
+}
+
 /// The signed body of a membership snapshot (freeze item ⑤): epoch, cert set,
 /// and revocation as ONE atomic signed unit — a cache cannot mix-and-match new
 /// revocation with an old cert set. Inner artifacts keep their individual
 /// signatures (shapes append-only; every granularity stays independently
-/// verifiable through an untrusted cache). Field tags are append-only and
-/// **frozen at byzantion/1.2**.
+/// verifiable through an untrusted cache). Field tags are append-only —
+/// tags 1–5 **frozen at byzantion/1.2**, tag 6 appended at byzantion/5.1
+/// under the v2 version bump (the snapshot's one-signature atomicity is what
+/// keeps membership and the relay ceiling from skewing under an untrusted
+/// cache).
 #[derive(Clone, PartialEq, Message)]
 pub struct SnapshotPayload {
     /// See [`SNAPSHOT_FORMAT_VERSION`]. Unknown versions are rejected, never
@@ -268,6 +360,12 @@ pub struct SnapshotPayload {
     /// The revocation state as of this epoch, if any device is revoked.
     #[prost(message, optional, tag = "5")]
     pub revocation: Option<RevocationList>,
+    /// The authorized-relay ceiling (byzantion/5.1, ADR 0019). Relays-only —
+    /// never mesh peers; coordinators are members serving a
+    /// self-authenticating artifact and have no authorization for a ceiling
+    /// to bind. The EMPTY set is the LAN-only posture, signed and explicit.
+    #[prost(message, repeated, tag = "6")]
+    pub relays: Vec<RelayEntry>,
 }
 
 /// A membership snapshot = canonical [`SnapshotPayload`] bytes + the P-256
@@ -368,6 +466,17 @@ pub enum CertError {
     /// The snapshot's `format_version` is not one this validator implements.
     #[error("unsupported snapshot format_version")]
     UnsupportedSnapshotFormatVersion,
+    /// A relay entry failed mint-time validation (the canonical-form rules,
+    /// name/URL uniqueness) — an honest phone never emits a bad entry, so the
+    /// builders refuse at the source (the force-stamp discipline). The reason
+    /// string is diagnostic, not a stable vocabulary.
+    #[error("invalid relay entry at mint: {0}")]
+    InvalidRelayEntry(String),
+    /// Externally-signed bytes do not start with the expected domain label —
+    /// a stale or cross-typed signer output. Marshaling validation, not
+    /// trust: the one validator is still verify/from_snapshot.
+    #[error("signing bytes do not carry the expected domain label")]
+    SigningBytesLabelMismatch,
 }
 
 /// A mesh root signer: a P-256 signing key that mints DeviceCerts and signs
@@ -379,7 +488,7 @@ pub enum CertError {
 /// honestly claim secure-element custody. The phone Secure-Enclave root (H6,
 /// byzantion/1.5) replaces it with format-identical cert output stamped
 /// [`KEY_PROVENANCE_SE`], built via the external-signer mint API
-/// ([`external_cert_payload_bytes`] + [`assemble_cert`]).
+/// ([`external_cert_signing_bytes`] + [`assemble_cert_from_signing_bytes`]).
 pub struct MeshRoot {
     signing: SigningKey,
 }
@@ -417,7 +526,7 @@ impl MeshRoot {
             return Err(CertError::UnifiedKeySlots);
         }
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
         Ok(DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -430,11 +539,40 @@ impl MeshRoot {
     /// and — when any device is revoked — an inner [`RevocationList`] whose
     /// doc-deprecated `seq` equals `epoch`. Epoch discipline is the caller's:
     /// publish monotonically from 1.
+    ///
+    /// The relay ceiling is EMPTY (the LAN-only posture) — the shape every
+    /// pre-phase-5 caller meant; a relay-bearing snapshot is
+    /// [`sign_snapshot_with_relays`](Self::sign_snapshot_with_relays).
     pub fn sign_snapshot(
         &self,
         epoch: u64,
         certs: &[DeviceCert],
         revoked_device_uuids: &[&str],
+    ) -> SignedSnapshot {
+        self.sign_snapshot_inner(epoch, certs, revoked_device_uuids, Vec::new())
+    }
+
+    /// [`sign_snapshot`](Self::sign_snapshot) with an authorized-relay
+    /// ceiling (byzantion/5.1, ADR 0019). Entries are validated + role-stamped
+    /// at mint (the canonical-form rules; see [`RelayEntry`]) — malformed
+    /// input refuses, an honest signer never emits a bad entry.
+    pub fn sign_snapshot_with_relays(
+        &self,
+        epoch: u64,
+        certs: &[DeviceCert],
+        revoked_device_uuids: &[&str],
+        relays: &[RelayEntry],
+    ) -> Result<SignedSnapshot, CertError> {
+        let stamped = validate_and_stamp_relays(relays)?;
+        Ok(self.sign_snapshot_inner(epoch, certs, revoked_device_uuids, stamped))
+    }
+
+    fn sign_snapshot_inner(
+        &self,
+        epoch: u64,
+        certs: &[DeviceCert],
+        revoked_device_uuids: &[&str],
+        relays: Vec<RelayEntry>,
     ) -> SignedSnapshot {
         let revocation = if revoked_device_uuids.is_empty() {
             None
@@ -447,9 +585,10 @@ impl MeshRoot {
             authority_key_sec1: self.root_public_sec1(),
             certs: certs.to_vec(),
             revocation,
+            relays,
         };
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
         SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -465,7 +604,7 @@ impl MeshRoot {
             revoked_device_uuids: revoked_device_uuids.iter().map(|s| s.to_string()).collect(),
         };
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(REVOCATION_DOMAIN_LABEL, &bytes));
         RevocationList {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -474,11 +613,12 @@ impl MeshRoot {
 
     /// Sign an arbitrary cert payload WITHOUT the mint-time
     /// stamping/validation — test-only, for exercising verify-side rejection
-    /// of payloads a well-behaved root would never emit.
+    /// of payloads a well-behaved root would never emit. Signs under the
+    /// correct v2 label so exactly the perturbed semantics are under test.
     #[cfg(test)]
     fn sign_raw_for_tests(&self, payload: &CertPayload) -> DeviceCert {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
         DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -488,10 +628,12 @@ impl MeshRoot {
     /// Sign an arbitrary snapshot payload WITHOUT the stamping — test-only,
     /// for exercising verify-side rejection (authority mismatch, alien
     /// versions, tampered inner artifacts under a valid outer signature).
+    /// Signs under the correct v2 label, like
+    /// [`sign_raw_for_tests`](Self::sign_raw_for_tests).
     #[cfg(test)]
     fn sign_snapshot_raw_for_tests(&self, payload: &SnapshotPayload) -> SignedSnapshot {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
         SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
@@ -529,11 +671,14 @@ impl ExternalKeyCustody {
     }
 }
 
-/// Build the canonical, ready-to-sign [`CertPayload`] bytes for an external
+/// Build the canonical, ready-to-sign SIGNING BYTES for an external cert
 /// signer — [`MeshRoot::mint`]'s stamping discipline with the signature
 /// factored out, so the trust logic stays in this crate and only the
 /// signature happens on the platform side (Swift/SE now, Kotlin/StrongBox
-/// later).
+/// later). Renamed from the v1 `external_cert_payload_bytes` at
+/// byzantion/5.1: what it returns is now the LABELED message
+/// ([`CERT_DOMAIN_LABEL`]` || payload_bytes`), and the name says so — a
+/// stale caller fails at compile/link, loudly.
 ///
 /// Force-stamps `format_version`, `transport_key_kind`, `key_provenance`
 /// (from the closed [`ExternalKeyCustody`] — the signer self-attests its
@@ -542,11 +687,13 @@ impl ExternalKeyCustody {
 /// own public key — explicit self-rooting), exactly as `mint` does; refuses
 /// the forbidden key-slot unification at the source; and fails fast
 /// ([`CertError::BadRootKey`]) on an issuer key that does not parse as SEC1
-/// P-256 — a builder must not emit payload bytes that can never verify.
+/// P-256 — a builder must not emit bytes that can never verify.
 ///
 /// The returned bytes are the EXACT message to sign (P-256/ECDSA over
-/// SHA-256, 64-byte `r||s`); reattach the signature with [`assemble_cert`].
-pub fn external_cert_payload_bytes(
+/// SHA-256, 64-byte `r||s`) — the platform signs them opaquely, zero trust
+/// logic crosses; reattach the signature with
+/// [`assemble_cert_from_signing_bytes`].
+pub fn external_cert_signing_bytes(
     mut payload: CertPayload,
     custody: ExternalKeyCustody,
     issuer_pub_sec1: &[u8],
@@ -559,60 +706,193 @@ pub fn external_cert_payload_bytes(
     if !payload.capability_pubkey.is_empty() && payload.capability_pubkey == payload.endpoint_id {
         return Err(CertError::UnifiedKeySlots);
     }
-    Ok(payload.encode_to_vec())
+    Ok(labeled(CERT_DOMAIN_LABEL, &payload.encode_to_vec()))
 }
 
 /// Assemble a [`DeviceCert`] from externally-produced parts: the exact bytes
-/// [`external_cert_payload_bytes`] returned and the platform's 64-byte
-/// `r||s` signature over them. A pure constructor — deliberately NO
-/// validation: [`verify_cert`] is the one validator, and a partial check
-/// here would only invite trusting unverified assembly.
-pub fn assemble_cert(payload_bytes: Vec<u8>, sig64: Vec<u8>) -> DeviceCert {
-    DeviceCert {
-        payload: payload_bytes,
+/// [`external_cert_signing_bytes`] returned and the platform's 64-byte
+/// `r||s` signature over them. Validates + strips the known label
+/// (marshaling, not trust — a mismatched label means a stale or cross-typed
+/// signer output and is an error) and stores the bare payload; every trust
+/// decision stays in [`verify_cert`], the one validator.
+pub fn assemble_cert_from_signing_bytes(
+    signing_bytes: Vec<u8>,
+    sig64: Vec<u8>,
+) -> Result<DeviceCert, CertError> {
+    Ok(DeviceCert {
+        payload: strip_label(&signing_bytes, CERT_DOMAIN_LABEL)?,
         root_sig: sig64,
-    }
+    })
 }
 
-/// Build the canonical, ready-to-sign [`SnapshotPayload`] bytes for an
-/// external signer — [`MeshRoot::sign_snapshot`]'s shape with the signature
-/// factored out (byte-exact parity under a software key: RFC 6979 makes the
-/// full [`SignedSnapshot`] deterministic). Stamps [`SNAPSHOT_FORMAT_VERSION`]
-/// and the authority claim (`authority_pub_sec1`, the external signer's own
-/// public key), failing fast ([`CertError::BadRootKey`]) on an unparseable
-/// key.
+/// Build the canonical, ready-to-sign SIGNING BYTES for an external snapshot
+/// signer — [`MeshRoot::sign_snapshot_with_relays`]'s shape with the
+/// signature factored out (byte-exact parity under a software key: RFC 6979
+/// makes the full [`SignedSnapshot`] deterministic). Renamed from the v1
+/// `external_snapshot_payload_bytes` at byzantion/5.1 (returns
+/// [`SNAPSHOT_DOMAIN_LABEL`]` || payload_bytes`) and gains the relay set —
+/// validated + role-stamped at mint exactly like the internal path. Stamps
+/// [`SNAPSHOT_FORMAT_VERSION`] and the authority claim (`authority_pub_sec1`,
+/// the external signer's own public key), failing fast
+/// ([`CertError::BadRootKey`]) on an unparseable key.
 ///
 /// `revocation` embeds an ALREADY-SIGNED [`RevocationList`]. There is
 /// deliberately no external revocation-payload builder: the byzantion/1.5
 /// provision is epoch 1 with no revocation, so the path has no consumer
 /// (recorded trigger: the first phone-driven revocation ceremony — likely
 /// coordinator-era).
-pub fn external_snapshot_payload_bytes(
+pub fn external_snapshot_signing_bytes(
     epoch: u64,
     certs: &[DeviceCert],
     revocation: Option<RevocationList>,
+    relays: &[RelayEntry],
     authority_pub_sec1: &[u8],
 ) -> Result<Vec<u8>, CertError> {
     parse_root(authority_pub_sec1)?;
+    let relays = validate_and_stamp_relays(relays)?;
     let payload = SnapshotPayload {
         format_version: SNAPSHOT_FORMAT_VERSION,
         epoch,
         authority_key_sec1: authority_pub_sec1.to_vec(),
         certs: certs.to_vec(),
         revocation,
+        relays,
     };
-    Ok(payload.encode_to_vec())
+    Ok(labeled(SNAPSHOT_DOMAIN_LABEL, &payload.encode_to_vec()))
 }
 
 /// Assemble a [`SignedSnapshot`] from externally-produced parts: the exact
-/// bytes [`external_snapshot_payload_bytes`] returned and the platform's
-/// 64-byte `r||s` signature over them. A pure constructor, like
-/// [`assemble_cert`] — [`AuthorizedSet::from_snapshot`] is the validator.
-pub fn assemble_snapshot(payload_bytes: Vec<u8>, sig64: Vec<u8>) -> SignedSnapshot {
-    SignedSnapshot {
-        payload: payload_bytes,
+/// bytes [`external_snapshot_signing_bytes`] returned and the platform's
+/// 64-byte `r||s` signature over them. Validates + strips the known label,
+/// like [`assemble_cert_from_signing_bytes`] —
+/// [`AuthorizedSet::from_snapshot`] is the validator.
+pub fn assemble_snapshot_from_signing_bytes(
+    signing_bytes: Vec<u8>,
+    sig64: Vec<u8>,
+) -> Result<SignedSnapshot, CertError> {
+    Ok(SignedSnapshot {
+        payload: strip_label(&signing_bytes, SNAPSHOT_DOMAIN_LABEL)?,
         root_sig: sig64,
+    })
+}
+
+fn strip_label(signing_bytes: &[u8], label: &[u8]) -> Result<Vec<u8>, CertError> {
+    signing_bytes
+        .strip_prefix(label)
+        .map(<[u8]>::to_vec)
+        .ok_or(CertError::SigningBytesLabelMismatch)
+}
+
+/// The exact signed message for a root-signed type: `label || payload_bytes`
+/// (byzantion/5.1, ADR 0019 — the envelope module's `domain_separated` idiom;
+/// the envelope keeps its own label and helper).
+fn labeled(label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
+    let mut msg = Vec::with_capacity(label.len() + payload_bytes.len());
+    msg.extend_from_slice(label);
+    msg.extend_from_slice(payload_bytes);
+    msg
+}
+
+/// The pinned canonical-form rules for a relay URL (the ADR 0019 rider):
+/// parseable https URL, non-empty host, no trailing dot (iroh's `RelayUrl`
+/// treats `host.` and `host` as DIFFERENT urls), no userinfo/query/fragment.
+/// Returns the parsed URL — its normalized form is the uniqueness key
+/// (parsed equality, never raw strings).
+fn relay_url_canonical(raw: &str) -> Result<url::Url, &'static str> {
+    let parsed: url::Url = raw.parse().map_err(|_| "unparseable URL")?;
+    if parsed.scheme() != "https" {
+        return Err("scheme must be https");
     }
+    match parsed.host_str() {
+        None | Some("") => return Err("missing host"),
+        Some(host) if host.ends_with('.') => return Err("trailing dot in host"),
+        Some(_) => {}
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("userinfo not allowed");
+    }
+    if parsed.query().is_some() {
+        return Err("query not allowed");
+    }
+    if parsed.fragment().is_some() {
+        return Err("fragment not allowed");
+    }
+    Ok(parsed)
+}
+
+/// Validate + stamp a relay set at mint: every entry is force-stamped
+/// `roles = `[`RELAY_ROLE_RELAY`] (caller-supplied roles are overwritten —
+/// the mint stamping discipline; the proto3 default 0 grants nothing, so a
+/// builder bypass fails closed); names must be non-empty and unique; URLs
+/// must pass the canonical form and be unique AFTER parse. Malformed input
+/// REFUSES — an honest phone never emits a bad entry.
+fn validate_and_stamp_relays(relays: &[RelayEntry]) -> Result<Vec<RelayEntry>, CertError> {
+    let mut seen_names: HashSet<&str> = HashSet::new();
+    let mut seen_urls: HashSet<url::Url> = HashSet::new();
+    let mut stamped = Vec::with_capacity(relays.len());
+    for entry in relays {
+        if entry.name.is_empty() {
+            return Err(CertError::InvalidRelayEntry("empty name".into()));
+        }
+        if !seen_names.insert(&entry.name) {
+            return Err(CertError::InvalidRelayEntry(format!(
+                "duplicate name {:?}",
+                entry.name
+            )));
+        }
+        let parsed = relay_url_canonical(&entry.url).map_err(|reason| {
+            CertError::InvalidRelayEntry(format!("{reason} ({:?})", entry.url))
+        })?;
+        if !seen_urls.insert(parsed) {
+            return Err(CertError::InvalidRelayEntry(format!(
+                "duplicate URL after parse ({:?})",
+                entry.url
+            )));
+        }
+        stamped.push(RelayEntry {
+            roles: RELAY_ROLE_RELAY,
+            ..entry.clone()
+        });
+    }
+    Ok(stamped)
+}
+
+/// The verify-side relay parse — fail-closed is ceiling-SHRINK: entries with
+/// no known role bit, a non-canonical URL, or a duplicate name (keep-first,
+/// deterministic) DROP with a WARN — the individually-invalid-cert idiom
+/// applied to the grant direction. Only reached under a validly-signed v2
+/// snapshot; an honest phone never emits a droppable entry (mint refuses).
+fn parse_relay_entries(relays: &[RelayEntry]) -> Vec<RelayEntry> {
+    let mut seen_names: HashSet<&str> = HashSet::new();
+    let mut accepted = Vec::with_capacity(relays.len());
+    for entry in relays {
+        if entry.roles & RELAY_ROLE_RELAY == 0 {
+            tracing::warn!(
+                name = %entry.name,
+                roles = entry.roles,
+                "relay entry dropped: no known role bit"
+            );
+            continue;
+        }
+        if let Err(reason) = relay_url_canonical(&entry.url) {
+            tracing::warn!(
+                name = %entry.name,
+                url = %entry.url,
+                reason,
+                "relay entry dropped: non-canonical URL"
+            );
+            continue;
+        }
+        if !seen_names.insert(&entry.name) {
+            tracing::warn!(
+                name = %entry.name,
+                "relay entry dropped: duplicate name (keep-first)"
+            );
+            continue;
+        }
+        accepted.push(entry.clone());
+    }
+    accepted
 }
 
 fn parse_root(root_public_sec1: &[u8]) -> Result<VerifyingKey, CertError> {
@@ -644,18 +924,27 @@ pub fn verify_cert(
 ) -> Result<CertPayload, CertError> {
     let payload =
         CertPayload::decode(cert.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
+    // The version gate runs BEFORE the signature check (byzantion/5.1): a v1
+    // artifact must refuse loudly BY NAME — under labeled signing it would
+    // otherwise surface as BadSignature (the label is what its preimage
+    // lacks). Error-code selection on an unverified payload; fail closed
+    // either way.
+    if payload.format_version != FORMAT_VERSION {
+        return Err(CertError::UnsupportedFormatVersion);
+    }
     let anchor = parse_root(root_public_sec1)?;
-    // Resolution: with v1's single pinned anchor, "find the anchor whose
+    // Resolution: with a single pinned anchor, "find the anchor whose
     // bytes equal the claim" degenerates to one byte-comparison. A cert
     // validly signed by the pinned root but claiming a different issuer MUST
     // fail here — that this check gates is what the wrong-issuer test proves.
     if payload.issuer_key_sec1.as_slice() != root_public_sec1 {
         return Err(CertError::UnknownIssuer);
     }
-    verify_sig(&anchor, &cert.payload, &cert.root_sig)?;
-    if payload.format_version != FORMAT_VERSION {
-        return Err(CertError::UnsupportedFormatVersion);
-    }
+    verify_sig(
+        &anchor,
+        &labeled(CERT_DOMAIN_LABEL, &cert.payload),
+        &cert.root_sig,
+    )?;
     if payload.transport_key_kind != TRANSPORT_KEY_ED25519_IROH {
         return Err(CertError::UnsupportedTransportKeyKind);
     }
@@ -685,13 +974,19 @@ pub fn verify_cert(
 
 /// Verify a revocation list chains to the root; return its decoded payload.
 /// (The revocation shape predates the issuer claim and stays append-only; it
-/// travels inside the snapshot, whose authority claim covers the container.)
+/// travels inside the snapshot, whose authority claim covers the container.
+/// It has no version field — it versions WITH the snapshot; its signature is
+/// domain-separated by [`REVOCATION_DOMAIN_LABEL`], its own label.)
 pub fn verify_revocation(
     list: &RevocationList,
     root_public_sec1: &[u8],
 ) -> Result<RevocationPayload, CertError> {
     let anchor = parse_root(root_public_sec1)?;
-    verify_sig(&anchor, &list.payload, &list.root_sig)?;
+    verify_sig(
+        &anchor,
+        &labeled(REVOCATION_DOMAIN_LABEL, &list.payload),
+        &list.root_sig,
+    )?;
     RevocationPayload::decode(list.payload.as_slice()).map_err(|_| CertError::BadPayload)
 }
 
@@ -719,6 +1014,8 @@ pub struct AuthorizedSet {
     /// later cert wins here, mirroring plain map insertion.
     members: HashMap<String, MemberRecord>,
     epoch: u64,
+    /// The verified relay ceiling (byzantion/5.1) — see [`Self::relays`].
+    relay_entries: Vec<RelayEntry>,
 }
 
 /// One authorized member's cert-derived facts (see [`AuthorizedSet::members`]).
@@ -757,14 +1054,20 @@ impl AuthorizedSet {
     ) -> Result<Self, CertError> {
         let payload = SnapshotPayload::decode(snapshot.payload.as_slice())
             .map_err(|_| CertError::BadPayload)?;
+        // Version gate BEFORE the signature check — a v1 snapshot refuses
+        // loudly BY NAME (see the same ordering note in [`verify_cert`]).
+        if payload.format_version != SNAPSHOT_FORMAT_VERSION {
+            return Err(CertError::UnsupportedSnapshotFormatVersion);
+        }
         let anchor = parse_root(root_public_sec1)?;
         if payload.authority_key_sec1.as_slice() != root_public_sec1 {
             return Err(CertError::SnapshotAuthorityMismatch);
         }
-        verify_sig(&anchor, &snapshot.payload, &snapshot.root_sig)?;
-        if payload.format_version != SNAPSHOT_FORMAT_VERSION {
-            return Err(CertError::UnsupportedSnapshotFormatVersion);
-        }
+        verify_sig(
+            &anchor,
+            &labeled(SNAPSHOT_DOMAIN_LABEL, &snapshot.payload),
+            &snapshot.root_sig,
+        )?;
         let mut revoked_devices: HashSet<String> = HashSet::new();
         if let Some(list) = &payload.revocation {
             let rev = verify_revocation(list, root_public_sec1)?;
@@ -793,7 +1096,17 @@ impl AuthorizedSet {
             ids,
             members,
             epoch: payload.epoch,
+            relay_entries: parse_relay_entries(&payload.relays),
         })
+    }
+
+    /// The verified authorized-relay ceiling this set was built from
+    /// (byzantion/5.1 — empty for the default set AND for the signed LAN-only
+    /// posture; the two are distinguishable by [`epoch`](Self::epoch)).
+    /// Entries carry the exact signed URL strings; the seat layer parses them
+    /// to `RelayUrl` for enforcement — this crate stays iroh-free.
+    pub fn relays(&self) -> &[RelayEntry] {
+        &self.relay_entries
     }
 
     /// The cert-derived facts for `device_uuid`, if it is an authorized
@@ -1344,6 +1657,7 @@ mod tests {
             authority_key_sec1: root.root_public_sec1(),
             certs: vec![cert],
             revocation: None,
+            relays: vec![],
         };
         let forged = foreign.sign_snapshot_raw_for_tests(&forged_payload);
         assert_eq!(
@@ -1361,6 +1675,7 @@ mod tests {
             authority_key_sec1: root.root_public_sec1(),
             certs: vec![mint_for(&root, [32u8; 32], "device-a")],
             revocation: None,
+            relays: vec![],
         };
         let snap = root.sign_snapshot_raw_for_tests(&alien);
         assert_eq!(
@@ -1389,6 +1704,7 @@ mod tests {
             authority_key_sec1: root.root_public_sec1(),
             certs: vec![cert],
             revocation: foreign_payload.revocation,
+            relays: vec![],
         };
         let snap = root.sign_snapshot_raw_for_tests(&mixed);
         assert_eq!(
@@ -1424,8 +1740,10 @@ mod tests {
         p.key_provenance = KEY_PROVENANCE_DEV_SOFTWARE;
         p.issuer_key_sec1 = vec![0xde, 0xad];
         let bytes =
-            external_cert_payload_bytes(p, ExternalKeyCustody::SecureEnclave, &issuer).unwrap();
-        let decoded = CertPayload::decode(bytes.as_slice()).unwrap();
+            external_cert_signing_bytes(p, ExternalKeyCustody::SecureEnclave, &issuer).unwrap();
+        // The signing bytes are the LABELED message; the payload follows.
+        let payload = bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap();
+        let decoded = CertPayload::decode(payload).unwrap();
         assert_eq!(decoded.format_version, FORMAT_VERSION);
         assert_eq!(decoded.transport_key_kind, TRANSPORT_KEY_ED25519_IROH);
         assert_eq!(decoded.key_provenance, KEY_PROVENANCE_SE);
@@ -1446,9 +1764,10 @@ mod tests {
                 ExternalKeyCustody::SecureEnclave => KEY_PROVENANCE_SE,
                 ExternalKeyCustody::StrongBox => KEY_PROVENANCE_STRONGBOX,
             };
-            let bytes = external_cert_payload_bytes(payload_for([9u8; 32], "d9"), custody, &issuer)
+            let bytes = external_cert_signing_bytes(payload_for([9u8; 32], "d9"), custody, &issuer)
                 .unwrap();
-            let decoded = CertPayload::decode(bytes.as_slice()).unwrap();
+            let decoded =
+                CertPayload::decode(bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap()).unwrap();
             assert_eq!(decoded.key_provenance, expected);
         }
     }
@@ -1461,7 +1780,7 @@ mod tests {
         let mut unified = payload_for(id, "d5");
         unified.capability_pubkey = id.to_vec();
         assert_eq!(
-            external_cert_payload_bytes(
+            external_cert_signing_bytes(
                 unified,
                 ExternalKeyCustody::SecureEnclave,
                 &root.root_public_sec1()
@@ -1470,7 +1789,7 @@ mod tests {
         );
         // Fail fast on an issuer/authority key that can never verify.
         assert_eq!(
-            external_cert_payload_bytes(
+            external_cert_signing_bytes(
                 payload_for(id, "d5"),
                 ExternalKeyCustody::SecureEnclave,
                 b"not-a-sec1-key"
@@ -1478,7 +1797,7 @@ mod tests {
             Err(CertError::BadRootKey)
         );
         assert_eq!(
-            external_snapshot_payload_bytes(1, &[], None, b"not-a-sec1-key"),
+            external_snapshot_signing_bytes(1, &[], None, &[], b"not-a-sec1-key"),
             Err(CertError::BadRootKey)
         );
     }
@@ -1487,14 +1806,14 @@ mod tests {
     fn externally_signed_cert_verifies_under_production() {
         let signer = fixed_signing_key();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
-        let bytes = external_cert_payload_bytes(
+        let bytes = external_cert_signing_bytes(
             payload_for([8u8; 32], "d8"),
             ExternalKeyCustody::SecureEnclave,
             &issuer,
         )
         .unwrap();
         let sig: Signature = signer.sign(&bytes);
-        let cert = assemble_cert(bytes, sig.to_bytes().to_vec());
+        let cert = assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap();
         let payload = verify_cert(&cert, &issuer, NOW, VerifierPolicy::Production).unwrap();
         assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
     }
@@ -1515,12 +1834,17 @@ mod tests {
 
         // No-revocation arm (the byzantion/1.5 provision shape).
         let via_root = root.sign_snapshot(1, &certs, &[]);
-        let payload_bytes =
-            external_snapshot_payload_bytes(1, &certs, None, &root.root_public_sec1()).unwrap();
-        assert_eq!(payload_bytes, via_root.payload);
-        let sig: Signature = signing.sign(&payload_bytes);
+        let signing_bytes =
+            external_snapshot_signing_bytes(1, &certs, None, &[], &root.root_public_sec1())
+                .unwrap();
         assert_eq!(
-            assemble_snapshot(payload_bytes, sig.to_bytes().to_vec()),
+            signing_bytes,
+            labeled(SNAPSHOT_DOMAIN_LABEL, &via_root.payload),
+            "the external signing bytes must be exactly the labeled internal payload"
+        );
+        let sig: Signature = signing.sign(&signing_bytes);
+        assert_eq!(
+            assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap(),
             via_root
         );
 
@@ -1529,15 +1853,315 @@ mod tests {
         // revocation builder, by decision).
         let via_root2 = root.sign_snapshot(2, &certs, &["device-b"]);
         let decoded = SnapshotPayload::decode(via_root2.payload.as_slice()).unwrap();
-        let pb2 = external_snapshot_payload_bytes(
+        let sb2 = external_snapshot_signing_bytes(
             2,
             &certs,
             decoded.revocation,
+            &[],
             &root.root_public_sec1(),
         )
         .unwrap();
-        assert_eq!(pb2, via_root2.payload);
-        let sig2: Signature = signing.sign(&pb2);
-        assert_eq!(assemble_snapshot(pb2, sig2.to_bytes().to_vec()), via_root2);
+        assert_eq!(sb2, labeled(SNAPSHOT_DOMAIN_LABEL, &via_root2.payload));
+        let sig2: Signature = signing.sign(&sb2);
+        assert_eq!(
+            assemble_snapshot_from_signing_bytes(sb2, sig2.to_bytes().to_vec()).unwrap(),
+            via_root2
+        );
+
+        // Relay arm: the external builder and sign_snapshot_with_relays are
+        // byte-exact over the same relay set too.
+        let relays = [fsn1_relay_entry()];
+        let via_root3 = root
+            .sign_snapshot_with_relays(3, &certs, &[], &relays)
+            .unwrap();
+        let sb3 =
+            external_snapshot_signing_bytes(3, &certs, None, &relays, &root.root_public_sec1())
+                .unwrap();
+        assert_eq!(sb3, labeled(SNAPSHOT_DOMAIN_LABEL, &via_root3.payload));
+    }
+
+    // =========================================================================
+    // byzantion/5.1: domain separation + the relay ceiling.
+    // =========================================================================
+
+    /// The fsn1-shaped relay entry (the standing region) — roles deliberately
+    /// 0 so the force-stamp is what the assertions observe.
+    fn fsn1_relay_entry() -> RelayEntry {
+        RelayEntry {
+            name: "fsn1".to_string(),
+            url: "https://fsn1.relay.proxenos.systems".to_string(),
+            roles: 0,
+            region: "eu-fsn1".to_string(),
+        }
+    }
+
+    #[test]
+    fn relay_ceiling_roundtrips_and_roles_are_force_stamped() {
+        let root = MeshRoot::generate();
+        let cert = mint_for(&root, [40u8; 32], "device-a");
+        let snap = root
+            .sign_snapshot_with_relays(1, std::slice::from_ref(&cert), &[], &[fsn1_relay_entry()])
+            .unwrap();
+        let set =
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).unwrap();
+        assert_eq!(set.relays().len(), 1);
+        let entry = &set.relays()[0];
+        assert_eq!(entry.name, "fsn1");
+        assert_eq!(entry.url, "https://fsn1.relay.proxenos.systems");
+        assert_eq!(entry.region, "eu-fsn1");
+        // The builder — not the caller — granted the role bit.
+        assert_eq!(entry.roles, RELAY_ROLE_RELAY);
+
+        // The empty set (sign_snapshot's shape) is the signed LAN-only
+        // posture and roundtrips as exactly that.
+        let lan_only = root.sign_snapshot(2, std::slice::from_ref(&cert), &[]);
+        let set2 =
+            AuthorizedSet::from_snapshot(&lan_only, &root.root_public_sec1(), NOW, POLICY).unwrap();
+        assert!(set2.relays().is_empty());
+        assert!(AuthorizedSet::default().relays().is_empty());
+    }
+
+    #[test]
+    fn relay_mint_validation_refuses_malformed_entries() {
+        let root = MeshRoot::generate();
+        let entry = |name: &str, url: &str| RelayEntry {
+            name: name.to_string(),
+            url: url.to_string(),
+            roles: 0,
+            region: String::new(),
+        };
+        let bad_sets: &[(&str, Vec<RelayEntry>)] = &[
+            ("empty name", vec![entry("", "https://r.example.com")]),
+            ("http scheme", vec![entry("r", "http://r.example.com")]),
+            ("unparseable", vec![entry("r", "not a url")]),
+            ("trailing dot", vec![entry("r", "https://r.example.com.")]),
+            ("userinfo", vec![entry("r", "https://user@r.example.com")]),
+            ("query", vec![entry("r", "https://r.example.com/?x=1")]),
+            ("fragment", vec![entry("r", "https://r.example.com/#frag")]),
+            (
+                "duplicate name",
+                vec![
+                    entry("r", "https://a.example.com"),
+                    entry("r", "https://b.example.com"),
+                ],
+            ),
+            (
+                // url::Url normalizes case + the empty path — parsed equality
+                // catches what raw string compare would miss.
+                "duplicate URL after parse",
+                vec![
+                    entry("a", "https://R.Example.Com"),
+                    entry("b", "https://r.example.com/"),
+                ],
+            ),
+        ];
+        for (case, relays) in bad_sets {
+            let got = root.sign_snapshot_with_relays(1, &[], &[], relays);
+            assert!(
+                matches!(got, Err(CertError::InvalidRelayEntry(_))),
+                "{case}: expected InvalidRelayEntry, got {got:?}"
+            );
+            // The external builder enforces the SAME rules at the source.
+            let got_ext =
+                external_snapshot_signing_bytes(1, &[], None, relays, &root.root_public_sec1());
+            assert!(
+                matches!(got_ext, Err(CertError::InvalidRelayEntry(_))),
+                "{case} (external): expected InvalidRelayEntry, got {got_ext:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn verify_side_relay_drop_rules_shrink_never_error() {
+        // Inside a VALIDLY-SIGNED snapshot, individually-bad relay entries
+        // drop (ceiling-shrink is the fail-closed direction for a grant) —
+        // never a hard error, and never admission.
+        let root = MeshRoot::generate();
+        let cert = mint_for(&root, [41u8; 32], "device-a");
+        let good = RelayEntry {
+            roles: RELAY_ROLE_RELAY,
+            ..fsn1_relay_entry()
+        };
+        let payload = SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            certs: vec![cert],
+            revocation: None,
+            relays: vec![
+                good.clone(),
+                // No known role bit (proto3 default 0 grants nothing).
+                RelayEntry {
+                    name: "no-bit".to_string(),
+                    url: "https://no-bit.example.com".to_string(),
+                    roles: 0,
+                    region: String::new(),
+                },
+                // An unknown FUTURE bit alone contributes nothing either
+                // (per-bit ignore-unknown; bit 2 is the reserved coord bit).
+                RelayEntry {
+                    name: "future-bit".to_string(),
+                    url: "https://future.example.com".to_string(),
+                    roles: 2,
+                    region: String::new(),
+                },
+                // Non-canonical URL.
+                RelayEntry {
+                    name: "bad-url".to_string(),
+                    url: "http://plain.example.com".to_string(),
+                    roles: RELAY_ROLE_RELAY,
+                    region: String::new(),
+                },
+                // Duplicate name — keep-first, drop-later.
+                RelayEntry {
+                    name: "fsn1".to_string(),
+                    url: "https://impostor.example.com".to_string(),
+                    roles: RELAY_ROLE_RELAY,
+                    region: String::new(),
+                },
+            ],
+        };
+        let snap = root.sign_snapshot_raw_for_tests(&payload);
+        let set =
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).unwrap();
+        assert_eq!(set.relays(), &[good]);
+        // Membership is untouched by relay-entry trouble.
+        assert_eq!(set.len(), 1);
+
+        // A known bit ORed with an unknown one still grants the known role.
+        let mixed = SnapshotPayload {
+            relays: vec![RelayEntry {
+                roles: RELAY_ROLE_RELAY | 4,
+                ..fsn1_relay_entry()
+            }],
+            epoch: 2,
+            ..payload
+        };
+        let snap2 = root.sign_snapshot_raw_for_tests(&mixed);
+        let set2 =
+            AuthorizedSet::from_snapshot(&snap2, &root.root_public_sec1(), NOW, POLICY).unwrap();
+        assert_eq!(set2.relays().len(), 1);
+    }
+
+    #[test]
+    fn cross_type_label_separation_is_by_construction() {
+        // The future/0042 property, now guaranteed rather than emergent: the
+        // ONLY difference between these artifacts and valid ones is which
+        // label the signature covers — every pre-signature gate passes, so
+        // rejection proves the label separation itself.
+        let root = MeshRoot::generate();
+
+        // A fully-valid v2 cert payload, signed under the SNAPSHOT label:
+        // decode ok, version ok, issuer resolves — the signature check under
+        // the CERT label MUST be what refuses it.
+        let cert_payload = valid_raw_payload(&root, [50u8; 32], "d50");
+        let bytes = cert_payload.encode_to_vec();
+        let sig: Signature = root.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
+        let cross_cert = DeviceCert {
+            payload: bytes,
+            root_sig: sig.to_bytes().to_vec(),
+        };
+        assert_eq!(
+            verify_cert(&cross_cert, &root.root_public_sec1(), NOW, POLICY),
+            Err(CertError::BadSignature)
+        );
+
+        // And the mirror: a fully-valid v2 snapshot payload signed under the
+        // CERT label.
+        let snap_payload = SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            certs: vec![mint_for(&root, [51u8; 32], "d51")],
+            revocation: None,
+            relays: vec![],
+        };
+        let bytes = snap_payload.encode_to_vec();
+        let sig: Signature = root.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
+        let cross_snap = SignedSnapshot {
+            payload: bytes,
+            root_sig: sig.to_bytes().to_vec(),
+        };
+        assert_eq!(
+            AuthorizedSet::from_snapshot(&cross_snap, &root.root_public_sec1(), NOW, POLICY).err(),
+            Some(CertError::BadSignature)
+        );
+
+        // The bare (v1-style, unlabeled) preimage fails the same way — a
+        // labeled verifier never accepts an unprefixed artifact (no theater).
+        let cert_payload2 = valid_raw_payload(&root, [52u8; 32], "d52");
+        let bytes2 = cert_payload2.encode_to_vec();
+        let bare_sig: Signature = root.signing.sign(&bytes2);
+        let bare_cert = DeviceCert {
+            payload: bytes2,
+            root_sig: bare_sig.to_bytes().to_vec(),
+        };
+        assert_eq!(
+            verify_cert(&bare_cert, &root.root_public_sec1(), NOW, POLICY),
+            Err(CertError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn assemble_from_signing_bytes_validates_the_label() {
+        let signer = fixed_signing_key();
+        let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
+        let cert_bytes = external_cert_signing_bytes(
+            payload_for([8u8; 32], "d8"),
+            ExternalKeyCustody::SecureEnclave,
+            &issuer,
+        )
+        .unwrap();
+        let sig: Signature = signer.sign(&cert_bytes);
+        let sig64 = sig.to_bytes().to_vec();
+
+        // Cross-typed assembly refuses: cert signing bytes are not snapshot
+        // signing bytes.
+        assert_eq!(
+            assemble_snapshot_from_signing_bytes(cert_bytes.clone(), sig64.clone()).err(),
+            Some(CertError::SigningBytesLabelMismatch)
+        );
+        // Bare payload bytes (a stale v1-era signer) refuse too.
+        let bare = cert_bytes[CERT_DOMAIN_LABEL.len()..].to_vec();
+        assert_eq!(
+            assemble_cert_from_signing_bytes(bare, sig64.clone()).err(),
+            Some(CertError::SigningBytesLabelMismatch)
+        );
+        // The well-formed path strips the label and stores the bare payload.
+        let cert = assemble_cert_from_signing_bytes(cert_bytes.clone(), sig64).unwrap();
+        assert_eq!(
+            cert.payload.as_slice(),
+            &cert_bytes[CERT_DOMAIN_LABEL.len()..]
+        );
+    }
+
+    #[test]
+    fn v1_format_version_is_refused_by_name() {
+        // The strict-v2 contract at the unit level (the committed v1 golden
+        // vectors are the integration-level twin in format_freeze_table.rs):
+        // version 1 refuses NAMING THE VERSION ERROR, not BadSignature —
+        // the version gate runs before the signature check.
+        let root = MeshRoot::generate();
+        let mut v1 = valid_raw_payload(&root, [53u8; 32], "d53");
+        v1.format_version = 1;
+        let cert = root.sign_raw_for_tests(&v1);
+        assert_eq!(
+            verify_cert(&cert, &root.root_public_sec1(), NOW, POLICY),
+            Err(CertError::UnsupportedFormatVersion)
+        );
+
+        let snap_payload = SnapshotPayload {
+            format_version: 1,
+            epoch: 1,
+            authority_key_sec1: root.root_public_sec1(),
+            certs: vec![],
+            revocation: None,
+            relays: vec![],
+        };
+        let snap = root.sign_snapshot_raw_for_tests(&snap_payload);
+        assert_eq!(
+            AuthorizedSet::from_snapshot(&snap, &root.root_public_sec1(), NOW, POLICY).err(),
+            Some(CertError::UnsupportedSnapshotFormatVersion)
+        );
     }
 }

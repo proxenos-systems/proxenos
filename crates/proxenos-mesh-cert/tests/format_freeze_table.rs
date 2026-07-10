@@ -1,29 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Deterministic table-driven cases for the byzantion/1.2 format-freeze
-//! guards — the sibling of `format_freeze_proptest.rs` (the repo's
-//! proptest+table convention): the provenance × policy matrix (freeze item ⑥)
-//! and a snapshot-tamper table (freeze item ⑤). Since byzantion/1.5 also the
-//! external-signer mint API's format-identity/admission cases and the
-//! committed golden vectors (`tests/vectors/` — the cross-language
-//! conformance contract, byte-checked in the default gate).
+//! Deterministic table-driven cases for the format-freeze guards
+//! (byzantion/1.2, continued at v2 by byzantion/5.1 — ADR 0019) — the sibling
+//! of `format_freeze_proptest.rs` (the repo's proptest+table convention): the
+//! provenance × policy matrix (freeze item ⑥) and a snapshot-tamper table
+//! (freeze item ⑤). Since byzantion/1.5 also the external-signer mint API's
+//! format-identity/admission cases and the committed golden vectors
+//! (`tests/vectors/` — the cross-language conformance contract, byte-checked
+//! in the default gate). Since byzantion/5.1 the committed **v1** vectors are
+//! RETAINED as executable REFUSAL fixtures (strict v2-only verifiers), with
+//! new v2 vectors — including the relay-ceiling shapes — beside them.
 
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
-    CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
+    AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
+    CertError, CertPayload, DeviceCert, ENVELOPE_DEFAULT_TTL_SECS, ENVELOPE_DOMAIN_LABEL,
     ENVELOPE_FORMAT_VERSION, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS, EnvelopeError,
     ExternalKeyCustody, FLEET_VIEW_ENVELOPE_TTL_SECS, FORMAT_VERSION, INFERENCE_ENVELOPE_TTL_SECS,
     KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MeshRoot,
-    SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy, assemble_cert, assemble_snapshot,
-    external_cert_payload_bytes, external_snapshot_payload_bytes, mint_envelope, verify_cert,
+    RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL, RelayEntry, SNAPSHOT_DOMAIN_LABEL,
+    SNAPSHOT_FORMAT_VERSION, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
+    assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
+    external_cert_signing_bytes, external_snapshot_signing_bytes, mint_envelope, verify_cert,
     verify_envelope,
 };
 
 const NOW: u64 = 1_800_000_000;
+
+/// The exact v2 signed message — `label || payload` (the crate's private
+/// helper, mirrored for the raw signers external tests must build).
+fn labeled(label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
+    let mut msg = label.to_vec();
+    msg.extend_from_slice(payload_bytes);
+    msg
+}
 
 fn member_payload(id: [u8; 32], device: &str) -> CertPayload {
     CertPayload {
@@ -63,12 +76,25 @@ impl RawRoot {
 
     fn sign_cert(&self, payload: &CertPayload) -> DeviceCert {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
         DeviceCert {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
         }
     }
+}
+
+/// Pin the v2 label bytes and version constants — the normative values from
+/// ADR 0019 (the trailing NUL is part of each label). Moving any of these is
+/// a format event; a v3 appends NEW constants, never edits these.
+#[test]
+fn v2_domain_labels_and_version_constants_are_pinned() {
+    assert_eq!(CERT_DOMAIN_LABEL, b"proxenos-device-cert-v2\0");
+    assert_eq!(SNAPSHOT_DOMAIN_LABEL, b"proxenos-membership-snapshot-v2\0");
+    assert_eq!(REVOCATION_DOMAIN_LABEL, b"proxenos-revocation-list-v2\0");
+    assert_eq!(FORMAT_VERSION, 2);
+    assert_eq!(SNAPSHOT_FORMAT_VERSION, 2);
+    assert_eq!(RELAY_ROLE_RELAY, 1);
 }
 
 // =============================================================================
@@ -221,6 +247,8 @@ fn snapshot_tamper_table_is_hard_err() {
 /// key, the external(`se`/`strongbox`) payload and the `mint`(`dev_software`)
 /// payload differ at EXACTLY the tag-12 provenance varint — one byte, the
 /// value of prost's field-12 varint (key byte `(12 << 3) | 0 = 0x60`).
+/// Since byzantion/5.1 the external builder returns the LABELED signing
+/// bytes; the format identity is a property of the payload underneath.
 #[test]
 fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
     let root = MeshRoot::generate();
@@ -233,7 +261,8 @@ fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
         (ExternalKeyCustody::SecureEnclave, KEY_PROVENANCE_SE),
         (ExternalKeyCustody::StrongBox, KEY_PROVENANCE_STRONGBOX),
     ] {
-        let external = external_cert_payload_bytes(fields.clone(), custody, &issuer).unwrap();
+        let signing_bytes = external_cert_signing_bytes(fields.clone(), custody, &issuer).unwrap();
+        let external = signing_bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap();
         assert_eq!(external.len(), minted.payload.len());
         let diffs: Vec<usize> = minted
             .payload
@@ -260,9 +289,10 @@ fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
 }
 
 /// An entirely externally-assembled chain (certs AND snapshot built via the
-/// payload builders, signed directly on p256, reattached with the
-/// assemblers) admits under `Production` — the wire path the phone root
-/// produces, end to end.
+/// signing-bytes builders, signed directly on p256, reattached with the
+/// label-stripping assemblers) admits under `Production` — the wire path the
+/// phone root produces, end to end. The snapshot carries a relay entry, so
+/// the ceiling survives the external path too.
 #[test]
 fn externally_assembled_se_chain_admits_under_production() {
     let signing = SigningKey::random(&mut rand_core::OsRng);
@@ -271,35 +301,47 @@ fn externally_assembled_se_chain_admits_under_production() {
     let b = [2u8; 32];
     let mut certs = Vec::new();
     for (id, dev) in [(a, "device-a"), (b, "device-b")] {
-        let bytes = external_cert_payload_bytes(
+        let bytes = external_cert_signing_bytes(
             member_payload(id, dev),
             ExternalKeyCustody::SecureEnclave,
             &issuer,
         )
         .unwrap();
         let sig: Signature = signing.sign(&bytes);
-        certs.push(assemble_cert(bytes, sig.to_bytes().to_vec()));
+        certs.push(assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap());
     }
-    let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &issuer).unwrap();
-    let sig: Signature = signing.sign(&payload_bytes);
-    let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
+    let relays = [RelayEntry {
+        name: "fsn1".to_string(),
+        url: "https://fsn1.relay.proxenos.systems".to_string(),
+        roles: 0, // force-stamped by the builder
+        region: "eu-fsn1".to_string(),
+    }];
+    let signing_bytes = external_snapshot_signing_bytes(1, &certs, None, &relays, &issuer).unwrap();
+    let sig: Signature = signing.sign(&signing_bytes);
+    let snapshot =
+        assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap();
 
     let set =
         AuthorizedSet::from_snapshot(&snapshot, &issuer, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!((set.len(), set.epoch()), (2, 1));
     assert!(set.contains(&a) && set.contains(&b));
+    assert_eq!(set.relays().len(), 1);
+    assert_eq!(set.relays()[0].roles, RELAY_ROLE_RELAY);
 }
 
 // =============================================================================
-// Golden vectors (byzantion/1.5) — the repo's first committed cross-language
-// conformance contract: fixed-key, se-stamped, externally assembled, RFC 6979
-// deterministic. The byte-compares pin the frozen encoding (including against
-// future prost upgrades); the admission check proves the committed artifacts
-// stay Production-valid. The Swift suite consumes the same files (payload
-// bytes verified via CryptoKit against root-pub.sec1).
+// Golden vectors (byzantion/1.5; v2 family byzantion/5.1) — the repo's first
+// committed cross-language conformance contract: fixed-key, se-stamped,
+// externally assembled, RFC 6979 deterministic. The byte-compares pin the v2
+// encoding (including against future prost upgrades); the admission check
+// proves the committed artifacts stay Production-valid. The RETAINED v1
+// files are executable refusal fixtures (strict v2-only verifiers — see
+// v1_vectors_are_executable_refusal_fixtures). The Swift suite consumes the
+// v2 files (payload bytes verified via CryptoKit against root-pub.sec1).
 //
 // The committed bytes are the CONTRACT — regenerate only on a deliberate
-// vector change:
+// vector change (writes ONLY the v2 + envelope families; the v1 files are
+// frozen history and never rewritten):
 //   cargo test -p proxenos-mesh-cert --test format_freeze_table \
 //     regenerate_golden_vectors -- --ignored
 // =============================================================================
@@ -338,12 +380,31 @@ fn vector_fields(id: [u8; 32], device: &str, capability: Vec<u8>) -> CertPayload
     }
 }
 
-/// Deterministically rebuild every vector artifact from the in-code inputs.
-/// The epoch-2 snapshot (byzantion/2.3) is the ceremony re-mint shape: the
-/// signer advances the epoch and re-issues membership — cert A retained,
-/// cert B omitted — pinning both the epoch varint and the membership-change
-/// encoding an external signer produces.
-fn build_vector_artifacts() -> (Vec<u8>, DeviceCert, SignedSnapshot, SignedSnapshot) {
+/// The fsn1-shaped vector relay entry (the standing region's real shape from
+/// the PRD runbook) — roles deliberately 0: the builder's force-stamp is
+/// part of what the committed bytes pin.
+fn vector_relay_entry() -> RelayEntry {
+    RelayEntry {
+        name: "fsn1".to_string(),
+        url: "https://fsn1.relay.proxenos.systems".to_string(),
+        roles: 0,
+        region: "eu-fsn1".to_string(),
+    }
+}
+
+/// Deterministically rebuild every v2 vector artifact from the in-code
+/// inputs. Three snapshot shapes pin the v2 encoding: epoch 1 with the
+/// fsn1-shaped relay entry (the first-v2-ceremony shape), epoch 2 as the
+/// ceremony re-mint — cert A retained, cert B omitted, ceiling carried —
+/// pinning both the epoch varint and the membership-change encoding, and
+/// the empty-relays LAN-only shape.
+fn build_vector_artifacts() -> (
+    Vec<u8>,
+    DeviceCert,
+    SignedSnapshot,
+    SignedSnapshot,
+    SignedSnapshot,
+) {
     let signer = vector_signer();
     let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
     let members = [
@@ -353,35 +414,38 @@ fn build_vector_artifacts() -> (Vec<u8>, DeviceCert, SignedSnapshot, SignedSnaps
     let certs: Vec<DeviceCert> = members
         .iter()
         .map(|(id, dev, cap)| {
-            let bytes = external_cert_payload_bytes(
+            let bytes = external_cert_signing_bytes(
                 vector_fields(*id, dev, cap.clone()),
                 ExternalKeyCustody::SecureEnclave,
                 &issuer,
             )
             .unwrap();
             let sig: Signature = signer.sign(&bytes);
-            assemble_cert(bytes, sig.to_bytes().to_vec())
+            assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
         })
         .collect();
-    let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &issuer).unwrap();
-    let sig: Signature = signer.sign(&payload_bytes);
-    let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
-
-    let payload2 = external_snapshot_payload_bytes(2, &certs[..1], None, &issuer).unwrap();
-    let sig2: Signature = signer.sign(&payload2);
-    let snapshot2 = assemble_snapshot(payload2, sig2.to_bytes().to_vec());
+    let relays = [vector_relay_entry()];
+    let sign_snapshot = |epoch: u64, certs: &[DeviceCert], relays: &[RelayEntry]| {
+        let bytes = external_snapshot_signing_bytes(epoch, certs, None, relays, &issuer).unwrap();
+        let sig: Signature = signer.sign(&bytes);
+        assemble_snapshot_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
+    };
+    let snapshot = sign_snapshot(1, &certs, &relays);
+    let snapshot2 = sign_snapshot(2, &certs[..1], &relays);
+    let snapshot_empty = sign_snapshot(1, &certs, &[]);
 
     (
         issuer,
         certs.into_iter().next().unwrap(),
         snapshot,
         snapshot2,
+        snapshot_empty,
     )
 }
 
 #[test]
-fn golden_vectors_pin_the_frozen_encoding() {
-    let (issuer, cert_a, snapshot, snapshot2) = build_vector_artifacts();
+fn golden_vectors_pin_the_v2_encoding() {
+    let (issuer, cert_a, snapshot, snapshot2, snapshot_empty) = build_vector_artifacts();
 
     // Byte-identity against the committed contract.
     assert_eq!(
@@ -390,32 +454,37 @@ fn golden_vectors_pin_the_frozen_encoding() {
     );
     assert_eq!(
         cert_a.payload.as_slice(),
-        &include_bytes!("vectors/cert-payload.bin")[..]
+        &include_bytes!("vectors/cert-v2-payload.bin")[..]
     );
     assert_eq!(
         cert_a.root_sig.as_slice(),
-        &include_bytes!("vectors/cert-sig.bin")[..]
+        &include_bytes!("vectors/cert-v2-sig.bin")[..]
     );
     assert_eq!(
         cert_a.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/cert.bin")[..]
+        &include_bytes!("vectors/cert-v2.bin")[..]
     );
     assert_eq!(
         snapshot.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/snapshot-1.bin")[..]
+        &include_bytes!("vectors/snapshot-v2-1.bin")[..]
     );
     assert_eq!(
         snapshot2.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/snapshot-2.bin")[..]
+        &include_bytes!("vectors/snapshot-v2-2.bin")[..]
+    );
+    assert_eq!(
+        snapshot_empty.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/snapshot-v2-empty-relays.bin")[..]
     );
 
     // The committed artifacts themselves verify and admit under Production —
     // decoded from the files, not from the rebuild.
-    let committed_cert = DeviceCert::decode(&include_bytes!("vectors/cert.bin")[..]).unwrap();
+    let committed_cert = DeviceCert::decode(&include_bytes!("vectors/cert-v2.bin")[..]).unwrap();
     let payload = verify_cert(&committed_cert, &issuer, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    assert_eq!(payload.format_version, FORMAT_VERSION);
     let committed_snapshot =
-        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-1.bin")[..]).unwrap();
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v2-1.bin")[..]).unwrap();
     let set = AuthorizedSet::from_snapshot(
         &committed_snapshot,
         &issuer,
@@ -425,11 +494,20 @@ fn golden_vectors_pin_the_frozen_encoding() {
     .unwrap();
     assert_eq!((set.len(), set.epoch()), (2, 1));
     assert!(set.contains(&[0xA1u8; 32]) && set.contains(&[0xB2u8; 32]));
+    // The committed ceiling: one fsn1-shaped entry, the role bit stamped by
+    // the builder (the input's roles field was 0).
+    let [relay] = set.relays() else {
+        panic!("expected exactly one relay entry, got {:?}", set.relays());
+    };
+    assert_eq!(relay.name, "fsn1");
+    assert_eq!(relay.url, "https://fsn1.relay.proxenos.systems");
+    assert_eq!(relay.roles, RELAY_ROLE_RELAY);
+    assert_eq!(relay.region, "eu-fsn1");
 
-    // The epoch-2 re-mint admits under Production and carries the omission:
-    // member A retained, member B gone.
+    // The epoch-2 re-mint admits under Production and carries the omission
+    // (member A retained, member B gone) with the ceiling carried.
     let committed_snapshot2 =
-        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-2.bin")[..]).unwrap();
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v2-2.bin")[..]).unwrap();
     let set2 = AuthorizedSet::from_snapshot(
         &committed_snapshot2,
         &issuer,
@@ -439,118 +517,96 @@ fn golden_vectors_pin_the_frozen_encoding() {
     .unwrap();
     assert_eq!((set2.len(), set2.epoch()), (1, 2));
     assert!(set2.contains(&[0xA1u8; 32]) && !set2.contains(&[0xB2u8; 32]));
+    assert_eq!(set2.relays().len(), 1);
+
+    // The empty-relays shape is the signed LAN-only posture — admitted, with
+    // an empty ceiling.
+    let committed_empty =
+        SignedSnapshot::decode(&include_bytes!("vectors/snapshot-v2-empty-relays.bin")[..])
+            .unwrap();
+    let set_empty =
+        AuthorizedSet::from_snapshot(&committed_empty, &issuer, NOW, VerifierPolicy::Production)
+            .unwrap();
+    assert_eq!((set_empty.len(), set_empty.epoch()), (2, 1));
+    assert!(set_empty.relays().is_empty());
 }
 
-/// Vector layer 2 (byzantion/1.5): the SWIFT-PRODUCED fixture — payload
-/// bytes built on-simulator through the mesh-cert-ffi shim and signed with
-/// a CryptoKit software P-256 key (the `se` builder driven by a software
-/// key: the RawRoot pattern; custody is a self-attested claim and the
-/// fixture is a conformance artifact, never a trust artifact). Platform
-/// drift detection with no Swift in CI: the payload is byte-compared
-/// against a Rust rebuild over the same inputs (mirrored from
-/// `SwiftFixture` in ios/ProxenosRoot/ProxenosRootTests), and the
-/// signature is checked by VERIFY — CryptoKit software signing is
-/// randomized, so signatures are never byte-comparable.
+// =============================================================================
+// The v1 golden vectors — RETAINED as executable REFUSAL fixtures
+// (byzantion/5.1, ADR 0019): strict v2-only verifiers refuse every committed
+// v1 artifact loudly BY NAME, and the refusal is a hard Err (the consumer
+// keeps its installed set). cert{,-payload,-sig}.bin + snapshot-{1,2}.bin are
+// the byzantion/1.5 originals (snapshot-1/2 doubling as their era's
+// install-iff-greater rollback pair), snapshot-4.bin the byzantion/3.3 re-key
+// shape, and the swift-* files the layer-2 fixtures. The Swift BYTE-COMPARE
+// arms returned at byzantion/5.2 over the regenerated swift-v2-* fixtures
+// (below); the v1 swift files stay refusal-only.
+// =============================================================================
+
 #[test]
-fn swift_fixture_is_byte_identical_and_production_valid() {
+fn v1_vectors_are_executable_refusal_fixtures() {
+    let issuer = &include_bytes!("vectors/root-pub.sec1")[..];
     let swift_pub = &include_bytes!("vectors/swift-root-pub.sec1")[..];
-    let swift_payload = &include_bytes!("vectors/swift-cert-payload.bin")[..];
-    let swift_sig = &include_bytes!("vectors/swift-cert-sig.bin")[..];
+    let policies = [VerifierPolicy::Production, VerifierPolicy::AllowDevSoftware];
 
-    // The Swift fixture inputs, mirrored byte-for-byte.
-    let rebuilt = external_cert_payload_bytes(
-        CertPayload {
-            endpoint_id: [0xE7u8; 32].to_vec(),
-            device_uuid: "swift-fixture-device".to_string(),
-            user_id: "operator".to_string(),
-            role: "member".to_string(),
-            chain_depth: 1,
-            allowed_routes: vec![],
-            not_after_unix: VECTOR_NOT_AFTER,
-            format_version: 0,
-            capability_pubkey: vec![],
-            transport_key_kind: 0,
-            not_before_unix: VECTOR_NOT_BEFORE,
-            key_provenance: 0,
-            issuer_key_sec1: vec![],
-        },
-        ExternalKeyCustody::SecureEnclave,
-        swift_pub,
-    )
-    .unwrap();
-    assert_eq!(rebuilt.as_slice(), swift_payload);
+    // Certs: the Rust-built v1 original and the two Swift layer-2 fixtures
+    // (payload + signature pairs; there is no full-cert swift file).
+    let committed = DeviceCert::decode(&include_bytes!("vectors/cert.bin")[..]).unwrap();
+    let swift = DeviceCert {
+        payload: include_bytes!("vectors/swift-cert-payload.bin").to_vec(),
+        root_sig: include_bytes!("vectors/swift-cert-sig.bin").to_vec(),
+    };
+    let swift_cap = DeviceCert {
+        payload: include_bytes!("vectors/swift-cert-cap-payload.bin").to_vec(),
+        root_sig: include_bytes!("vectors/swift-cert-cap-sig.bin").to_vec(),
+    };
+    for (name, cert, pin) in [
+        ("cert.bin", &committed, issuer),
+        ("swift-cert", &swift, swift_pub),
+        ("swift-cert-cap", &swift_cap, swift_pub),
+    ] {
+        for policy in policies {
+            assert_eq!(
+                verify_cert(cert, pin, NOW, policy),
+                Err(CertError::UnsupportedFormatVersion),
+                "{name} must refuse naming the version under {policy:?}"
+            );
+        }
+    }
 
-    // The Swift-signed cert verifies with the production verifier under
-    // Production policy — the consuming-side check that matters.
-    let cert = assemble_cert(swift_payload.to_vec(), swift_sig.to_vec());
-    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
-    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
-    assert_eq!(payload.device_uuid, "swift-fixture-device");
-
-    // The epoch-2 snapshot fixture (byzantion/2.3) — the ceremony's
-    // epoch>1 bytes, produced through the shim on-simulator. The payload
-    // is rebuilt from the COMMITTED cert bytes (a pure function of
-    // committed files — the randomized cert signature lives inside them)
-    // and byte-compared; the outer signature is checked by verify; the
-    // whole artifact admits under Production at epoch 2.
-    let committed_snapshot2 =
-        SignedSnapshot::decode(&include_bytes!("vectors/swift-snapshot-2.bin")[..]).unwrap();
-    let rebuilt_payload =
-        external_snapshot_payload_bytes(2, std::slice::from_ref(&cert), None, swift_pub).unwrap();
-    assert_eq!(
-        rebuilt_payload.as_slice(),
-        committed_snapshot2.payload.as_slice()
-    );
-    let set = AuthorizedSet::from_snapshot(
-        &committed_snapshot2,
-        swift_pub,
-        NOW,
-        VerifierPolicy::Production,
-    )
-    .unwrap();
-    assert_eq!((set.len(), set.epoch()), (1, 2));
-    assert!(set.contains(&[0xE7u8; 32]));
-}
-
-/// The capability-key-bearing Swift fixture (byzantion/3.3): the epoch-4
-/// re-key's cert shape produced on-simulator through the shim with a
-/// populated tag-9 slot — same discipline as the base fixture (payload
-/// byte-compared against a Rust rebuild over the mirrored inputs; signature
-/// checked by VERIFY), plus the slot assertion that is the point: the
-/// capability key crosses the FFI and the external-assembly path intact.
-#[test]
-fn swift_capability_fixture_is_byte_identical_and_production_valid() {
-    let swift_pub = &include_bytes!("vectors/swift-root-pub.sec1")[..];
-    let swift_payload = &include_bytes!("vectors/swift-cert-cap-payload.bin")[..];
-    let swift_sig = &include_bytes!("vectors/swift-cert-cap-sig.bin")[..];
-
-    // The Swift fixture inputs, mirrored byte-for-byte.
-    let rebuilt = external_cert_payload_bytes(
-        CertPayload {
-            endpoint_id: [0xE8u8; 32].to_vec(),
-            device_uuid: "swift-fixture-device-cap".to_string(),
-            user_id: "operator".to_string(),
-            role: "member".to_string(),
-            chain_depth: 1,
-            allowed_routes: vec![],
-            not_after_unix: VECTOR_NOT_AFTER,
-            format_version: 0,
-            capability_pubkey: [0xD3u8; 32].to_vec(),
-            transport_key_kind: 0,
-            not_before_unix: VECTOR_NOT_BEFORE,
-            key_provenance: 0,
-            issuer_key_sec1: vec![],
-        },
-        ExternalKeyCustody::SecureEnclave,
-        swift_pub,
-    )
-    .unwrap();
-    assert_eq!(rebuilt.as_slice(), swift_payload);
-
-    let cert = assemble_cert(swift_payload.to_vec(), swift_sig.to_vec());
-    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
-    assert_eq!(payload.device_uuid, "swift-fixture-device-cap");
-    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
+    // Snapshots: the epoch-1/2 pair, the epoch-4 re-key shape, and the Swift
+    // epoch-2 fixture.
+    for (name, bytes, pin) in [
+        (
+            "snapshot-1.bin",
+            &include_bytes!("vectors/snapshot-1.bin")[..],
+            issuer,
+        ),
+        (
+            "snapshot-2.bin",
+            &include_bytes!("vectors/snapshot-2.bin")[..],
+            issuer,
+        ),
+        (
+            "snapshot-4.bin",
+            &include_bytes!("vectors/snapshot-4.bin")[..],
+            issuer,
+        ),
+        (
+            "swift-snapshot-2.bin",
+            &include_bytes!("vectors/swift-snapshot-2.bin")[..],
+            swift_pub,
+        ),
+    ] {
+        let snapshot = SignedSnapshot::decode(bytes).unwrap();
+        for policy in policies {
+            assert_eq!(
+                AuthorizedSet::from_snapshot(&snapshot, pin, NOW, policy).err(),
+                Some(CertError::UnsupportedSnapshotFormatVersion),
+                "{name} must refuse naming the version under {policy:?}"
+            );
+        }
+    }
 }
 
 // =============================================================================
@@ -606,19 +662,20 @@ fn build_envelope_vector_artifacts() -> (CapabilityKey, AuthorizedSet, Capabilit
     let certs: Vec<DeviceCert> = members
         .iter()
         .map(|(id, dev, cap)| {
-            let bytes = external_cert_payload_bytes(
+            let bytes = external_cert_signing_bytes(
                 vector_fields(*id, dev, cap.clone()),
                 ExternalKeyCustody::SecureEnclave,
                 &authority,
             )
             .unwrap();
             let sig: Signature = signer.sign(&bytes);
-            assemble_cert(bytes, sig.to_bytes().to_vec())
+            assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
         })
         .collect();
-    let payload_bytes = external_snapshot_payload_bytes(1, &certs, None, &authority).unwrap();
-    let sig: Signature = signer.sign(&payload_bytes);
-    let snapshot = assemble_snapshot(payload_bytes, sig.to_bytes().to_vec());
+    let signing_bytes = external_snapshot_signing_bytes(1, &certs, None, &[], &authority).unwrap();
+    let sig: Signature = signer.sign(&signing_bytes);
+    let snapshot =
+        assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap();
     let set = AuthorizedSet::from_snapshot(&snapshot, &authority, NOW, VerifierPolicy::Production)
         .unwrap();
 
@@ -730,46 +787,33 @@ fn build_epoch4_rekey_artifacts() -> (Vec<u8>, CapabilityKey, SignedSnapshot) {
     let certs: Vec<DeviceCert> = members
         .iter()
         .map(|(id, dev, cap)| {
-            let bytes = external_cert_payload_bytes(
+            let bytes = external_cert_signing_bytes(
                 vector_fields(*id, dev, cap.clone()),
                 ExternalKeyCustody::SecureEnclave,
                 &issuer,
             )
             .unwrap();
             let sig: Signature = signer.sign(&bytes);
-            assemble_cert(bytes, sig.to_bytes().to_vec())
+            assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
         })
         .collect();
-    let payload = external_snapshot_payload_bytes(4, &certs, None, &issuer).unwrap();
-    let sig: Signature = signer.sign(&payload);
-    let snapshot4 = assemble_snapshot(payload, sig.to_bytes().to_vec());
+    let signing_bytes = external_snapshot_signing_bytes(4, &certs, None, &[], &issuer).unwrap();
+    let sig: Signature = signer.sign(&signing_bytes);
+    let snapshot4 =
+        assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap();
     (issuer, capability_b, snapshot4)
 }
 
 #[test]
-fn epoch4_rekey_snapshot_vector_pins_the_ceremony_shape() {
+fn epoch4_rekey_shape_stays_functional_under_v2() {
+    // byzantion/3.3's ceremony property, carried across the format bump: the
+    // SAME membership re-issued with every capability slot populated. The
+    // committed v1 snapshot-4.bin stays as a refusal fixture (above); the
+    // functional arms run over the in-memory v2 rebuild — the v2 ceremony
+    // re-mint's BYTE pin is snapshot-v2-2.bin's job.
     let (issuer, capability_b, snapshot4) = build_epoch4_rekey_artifacts();
-
-    // Byte-identity against the committed contract; the retained member's
-    // cert is byte-identical to the committed epoch-1 cert (the re-mint
-    // changed exactly one thing fleet-wide: the capability slots).
-    assert_eq!(
-        snapshot4.encode_to_vec().as_slice(),
-        &include_bytes!("vectors/snapshot-4.bin")[..]
-    );
-    let cert_a = &include_bytes!("vectors/cert.bin")[..];
-    assert!(
-        snapshot4
-            .encode_to_vec()
-            .windows(cert_a.len())
-            .any(|w| w == cert_a)
-    );
-
-    // The committed artifact admits under Production at epoch 4 with the
-    // SAME membership as epoch 1 — zero members changed, keys added.
-    let committed = SignedSnapshot::decode(&include_bytes!("vectors/snapshot-4.bin")[..]).unwrap();
     let set4 =
-        AuthorizedSet::from_snapshot(&committed, &issuer, NOW, VerifierPolicy::Production).unwrap();
+        AuthorizedSet::from_snapshot(&snapshot4, &issuer, NOW, VerifierPolicy::Production).unwrap();
     assert_eq!((set4.len(), set4.epoch()), (2, 4));
     assert!(set4.contains(&[0xA1u8; 32]) && set4.contains(&[0xB2u8; 32]));
 
@@ -794,9 +838,9 @@ fn epoch4_rekey_snapshot_vector_pins_the_ceremony_shape() {
     assert_eq!(verified.issuer_device_uuid(), "vector-device-b");
 
     // The honest-by-construction sequencing (the byzantion/3 riders): the
-    // SAME envelope against the epoch-1 set — where B's committed cert
-    // carries an empty slot — refuses closed.
-    let snapshot1 = SignedSnapshot::decode(&include_bytes!("vectors/snapshot-1.bin")[..]).unwrap();
+    // SAME envelope against the epoch-1 set — where B's cert carries an
+    // empty slot (the build_vector_artifacts world) — refuses closed.
+    let (_, _, snapshot1, _, _) = build_vector_artifacts();
     let set1 =
         AuthorizedSet::from_snapshot(&snapshot1, &issuer, NOW, VerifierPolicy::Production).unwrap();
     assert!(matches!(
@@ -805,27 +849,169 @@ fn epoch4_rekey_snapshot_vector_pins_the_ceremony_shape() {
     ));
 }
 
+// =============================================================================
+// Vector layer 2, v2 (byzantion/5.2): the SWIFT-PRODUCED fixtures — signing
+// bytes built on-simulator through the new mesh-cert-ffi shim and signed
+// with a CryptoKit software P-256 key (the `se` builder driven by a
+// software key: the RawRoot pattern; custody is a self-attested claim and
+// the fixture is a conformance artifact, never a trust artifact). Platform
+// drift detection with no Swift in CI: payloads are byte-compared against
+// Rust rebuilds over the same inputs (mirrored from `SwiftFixture` in
+// ios/ProxenosRoot/ProxenosRootTests), signatures checked by VERIFY —
+// CryptoKit software signing is randomized, so signatures are never
+// byte-comparable. The committed files carry the SIGNING BYTES verbatim
+// (LABEL || payload — the Swift side stays marshaling-dumb); the arms strip
+// the label here.
+// =============================================================================
+
+#[test]
+fn swift_v2_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
+    let swift_signing = &include_bytes!("vectors/swift-v2-cert-signing-bytes.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-v2-cert-sig.bin")[..];
+
+    // The Swift fixture inputs, mirrored byte-for-byte — the rebuild IS the
+    // labeled signing bytes.
+    let rebuilt = external_cert_signing_bytes(
+        CertPayload {
+            endpoint_id: [0xE7u8; 32].to_vec(),
+            device_uuid: "swift-fixture-device".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: vec![],
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_signing);
+
+    // The Swift-signed cert assembles (label validated + stripped) and
+    // verifies with the production verifier under Production policy — the
+    // consuming-side check that matters.
+    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
+        .expect("the committed signing bytes must carry the cert label");
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    assert_eq!(payload.device_uuid, "swift-fixture-device");
+    assert_eq!(payload.format_version, FORMAT_VERSION);
+
+    // The epoch-2 RELAY-BEARING snapshot fixture — the relay columns crossed
+    // the real shim slice on-simulator. The signing bytes are rebuilt from
+    // the COMMITTED cert bytes + the fixture relay entry (a pure function of
+    // committed files — the randomized cert signature lives inside them),
+    // byte-compared via the label strip; the outer signature is checked by
+    // verify; the whole artifact admits under Production at epoch 2 with the
+    // ceiling intact.
+    let committed_snapshot2 =
+        SignedSnapshot::decode(&include_bytes!("vectors/swift-v2-snapshot-2.bin")[..]).unwrap();
+    let rebuilt_signing = external_snapshot_signing_bytes(
+        2,
+        std::slice::from_ref(&cert),
+        None,
+        &[RelayEntry {
+            name: "fsn1".to_string(),
+            url: "https://fsn1.relay.proxenos.systems".to_string(),
+            roles: 0, // force-stamped by the builder
+            region: "eu-fsn1".to_string(),
+        }],
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(
+        rebuilt_signing.strip_prefix(SNAPSHOT_DOMAIN_LABEL).unwrap(),
+        committed_snapshot2.payload.as_slice()
+    );
+    let set = AuthorizedSet::from_snapshot(
+        &committed_snapshot2,
+        swift_pub,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set.len(), set.epoch()), (1, 2));
+    assert!(set.contains(&[0xE7u8; 32]));
+    let [relay] = set.relays() else {
+        panic!("expected one relay entry, got {:?}", set.relays());
+    };
+    assert_eq!(relay.name, "fsn1");
+    assert_eq!(relay.roles, RELAY_ROLE_RELAY);
+}
+
+/// The capability-key-bearing Swift fixture, regenerated under v2: the
+/// populated tag-9 slot crosses the FFI and the label-stripping assembly
+/// path intact.
+#[test]
+fn swift_v2_capability_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
+    let swift_signing = &include_bytes!("vectors/swift-v2-cert-cap-signing-bytes.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-v2-cert-cap-sig.bin")[..];
+
+    let rebuilt = external_cert_signing_bytes(
+        CertPayload {
+            endpoint_id: [0xE8u8; 32].to_vec(),
+            device_uuid: "swift-fixture-device-cap".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: [0xD3u8; 32].to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_signing);
+
+    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
+        .expect("the committed signing bytes must carry the cert label");
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.device_uuid, "swift-fixture-device-cap");
+    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
+    // Writes ONLY the v2 + envelope families. The v1 files (cert*.bin,
+    // snapshot-{1,2,4}.bin, swift-*) are frozen history — refusal fixtures —
+    // and are NEVER rewritten; the swift-v2-* fixtures are produced by the
+    // operator-run Swift suite (produceSwiftFixture, PROXENOS_FIXTURE_OUT_DIR
+    // pointed here), never by this test.
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
     std::fs::create_dir_all(&dir).unwrap();
-    let (issuer, cert_a, snapshot, snapshot2) = build_vector_artifacts();
+    let (issuer, cert_a, snapshot, snapshot2, snapshot_empty) = build_vector_artifacts();
     std::fs::write(dir.join("root-pub.sec1"), &issuer).unwrap();
-    std::fs::write(dir.join("cert-payload.bin"), &cert_a.payload).unwrap();
-    std::fs::write(dir.join("cert-sig.bin"), &cert_a.root_sig).unwrap();
-    std::fs::write(dir.join("cert.bin"), cert_a.encode_to_vec()).unwrap();
-    std::fs::write(dir.join("snapshot-1.bin"), snapshot.encode_to_vec()).unwrap();
-    std::fs::write(dir.join("snapshot-2.bin"), snapshot2.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("cert-v2-payload.bin"), &cert_a.payload).unwrap();
+    std::fs::write(dir.join("cert-v2-sig.bin"), &cert_a.root_sig).unwrap();
+    std::fs::write(dir.join("cert-v2.bin"), cert_a.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("snapshot-v2-1.bin"), snapshot.encode_to_vec()).unwrap();
+    std::fs::write(dir.join("snapshot-v2-2.bin"), snapshot2.encode_to_vec()).unwrap();
+    std::fs::write(
+        dir.join("snapshot-v2-empty-relays.bin"),
+        snapshot_empty.encode_to_vec(),
+    )
+    .unwrap();
 
-    // The capability-envelope family (byzantion/3.1).
+    // The capability-envelope family (byzantion/3.1 — format untouched at
+    // v2; these bytes must come out identical to the committed ones).
     let (capability, _set, envelope) = build_envelope_vector_artifacts();
     std::fs::write(dir.join("capability-pub.bin"), capability.public_bytes()).unwrap();
     std::fs::write(dir.join("envelope-payload.bin"), &envelope.payload).unwrap();
     std::fs::write(dir.join("envelope-sig.bin"), &envelope.sig).unwrap();
     std::fs::write(dir.join("envelope.bin"), envelope.encode_to_vec()).unwrap();
-
-    // The epoch-4 re-key family (byzantion/3.3).
-    let (_, _, snapshot4) = build_epoch4_rekey_artifacts();
-    std::fs::write(dir.join("snapshot-4.bin"), snapshot4.encode_to_vec()).unwrap();
 }

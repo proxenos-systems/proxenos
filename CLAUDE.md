@@ -205,6 +205,24 @@ odin cross-node under `Production` + the SE root; the fleet at epoch 8 —
 epoch 7 = the `future/0044` phantom). Close texts in the PRD milestone
 sections.
 
+**Closed: byzantion/phase-5 — fleet discovery & the embedded coordinator**
+(`0.17.0`; PRD `docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md`;
+ADRs 0019/0020): 5.1 mesh-cert format v2 — per-type domain labels + the signed
+authorized-relay set (`future/0042` discharged) · 5.2 ceremony request v3 +
+Proxenos Root (relays REQUIRED-may-be-empty; `future/0044` fixed) · 5.3 the
+seat-side relay ceiling — bind ∩ selection, dial-time strip, epoch-0 bootstrap
+window, the live-path de-authorization sweep · 5.4 the embedded coordinator —
+the serving half lifts into `proxenos-mesh` (ADR 0020), ONE state/ONE gate under
+the ZDR guard (the CI `cargo tree` deny-step), the phase-2 tripwire retired · 5.5
+the m55 capstone (`results/M5.5.jsonl` PASS on all 12: three real SE ceremonies
+9/10/11 under `Production` + the durable M1.5 root; a real second relay region
+authorized then de-authorized by phone alone — zero seat config edits, zero
+restarts; the embedded coordinator distributed epoch 10 with fsn1's agora
+stopped; the serving seat's state dir byte-unchanged under serving). AS-BUILT
+recasts in the PRD 5.5 close text (the laggard's v1-verifier bad-signature
+refusal; the de-auth sweep's recorded map-removal fallback shape). Kinds stay
+**51**; no IPC tags, no proto/migration.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -215,10 +233,10 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.16.1** (the
-post-phase-4 housekeeping patch — the copyright-holder flip to Proxenos Systems
-PBC + the identity/signing switch; the minor stays until the byzantion/phase-5
-close; the count moved 49→51 with byzantion/4.3's two `mesh.inference_*` kinds). The full
+Registered audit kinds total **51**; workspace version **0.17.0** (the
+byzantion/phase-5 close — fleet discovery & the embedded coordinator; kinds
+UNCHANGED at 51, no new IPC tags/proto/migration; the count moved 49→51 back
+at byzantion/4.3 with the two `mesh.inference_*` kinds). The full
 version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
@@ -270,7 +288,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery · 6 UI · 7 billing (5–7 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI · 7 billing (6–7 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -731,8 +749,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   enforced SYMMETRICALLY (dial-side too); presence is proxd's (iroh does no liveness);
   relays are self-hosted + access-controlled (n0 is never a production path; the
   Custom-relay round-trip is a mesh-phase entry gate — DISCHARGED 2026-07-03).
-  The cert format is FROZEN at byzantion/1.2 (all seven items; cert-hash revocation
-  declined; authority/issuer refs are claims, never key sources; verifier policy is
+  The cert/snapshot formats are v2 as of byzantion/5.1 (ADR 0019 — per-type domain
+  labels, the signed authorized-relay set at snapshot tag 6, strict v2-only
+  verifiers with the v1 vectors as refusal fixtures; the byzantion/1.2 freeze
+  discipline + all seven items stand, cert-hash revocation stays declined;
+  authority/issuer refs are claims, never key sources; verifier policy is
   strictness-only — full text in invariants.md).
 - The proxd mesh supervisor (byzantion/1.3) tears down revoked live connections both
   directions on epoch advance (sweep every tick) and owns observation-based advisory
@@ -759,10 +780,29 @@ or change an invariant, write it **in full there** and add/update **one line** h
   marshaling-only, and the committed vectors under
   `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
   contract — full text in invariants.md.
-- The ceremony request schema is v2 (byzantion/3.3): `capability_pubkey` REQUIRED
-  per member (32-byte hex, ≠ `endpoint_id`); Proxenos Root accepts v2 ONLY (v1
-  refuses loudly naming the version); capability-key custody is the transport-key
-  idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in invariants.md.
+- The ceremony request schema is v3 (byzantion/5.2): `capability_pubkey` stays
+  REQUIRED per member (the v2 rules) and **`relays` is REQUIRED, may be empty**
+  (LAN-only explicit — a stale composer fails loudly); Proxenos Root accepts v3
+  ONLY (v1/v2 refuse loudly naming the version); relay diffs render as their own
+  rows; the replay digest folds the relay block; capability-key custody is the
+  transport-key idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in
+  invariants.md.
+- The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019): effective =
+  authorized ∩ `relay_selection` (never widens); config `relay_urls` is
+  BOOTSTRAP-ONLY (epoch 0; the boot install runs before bind); out-of-ceiling
+  dial hints STRIP, never refuse (all three dial sites, coordinator included);
+  self-publish derives from the effective set; within-posture changes apply live
+  (0→n stages until rebind); de-authorized relays sweep on SELECTED-path
+  attribution (close 5, `relay_deauthorized`) — full text in invariants.md.
+- The coordinator serving half is EMBEDDED in proxd (byzantion/5.4, ADR 0020 —
+  the shared `coord_server` in proxenos-mesh, both personas): `serve_coordinator`
+  default-false binds `proxenos/coord/1` fail-closed; ONE state/gate over the
+  seat's own Arcs (inbound Publish → `source="publish"`, append-only, immediate
+  sweep); served traffic NEVER audited, NO MeshEvents, no store/audit crate edge
+  (CI `cargo tree` deny-step); the RELAY half never enters proxd; directory
+  service string `coord` published AND consumed (derived coordinator polling;
+  static `[[mesh.coordinators]]` = bootstrap + manual override) — full text in
+  invariants.md.
 - The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the

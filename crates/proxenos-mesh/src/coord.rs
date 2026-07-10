@@ -13,19 +13,15 @@
 //!
 //! # Who speaks, on which side
 //!
-//! Daemon-side coord traffic rides the CLIENT side of connections the daemon
-//! DIALS to a coordinator: requests are client-opened bidi streams (one
-//! request frame → one response frame → close); [`Notify`] is the one
-//! server-initiated message — the coordinator opens a fresh stream on the
-//! member's dialed connection and writes a single frame. The daemon endpoint
-//! never accepts coord *connections* (the supervisor `register()` ALPN
-//! tripwire stands: inbound coord streams on the daemon endpoint mean
-//! routing must grow deliberately — stop and re-ratify). The DIRECTION of
-//! that re-ratification is already decided: embedding the coordinator
-//! SERVING half in proxd is the operator-ratified plan of record
-//! (`docs/future/0043` §7, 2026-07-06) — the design session that lands it
-//! grows this routing deliberately (ADR + this tripwire's removal) rather
-//! than re-litigating whether to.
+//! Requests are client-opened bidi streams (one request frame → one
+//! response frame → close); [`Notify`] is the one server-initiated message —
+//! the serving side opens a fresh stream on the member's dialed connection
+//! and writes a single frame. The protocol is served by BOTH personas as of
+//! byzantion/5.4 (ADR 0020 — the phase-2 inbound tripwire retired
+//! deliberately, exactly as the `future/0043` §7 plan of record
+//! instructed): the standalone `proxenos-agora` binary and the daemon
+//! supervisor IFF `serve_coordinator` (fail-closed), both composing the ONE
+//! `coord_server` implementation; every seat speaks the client side.
 //!
 //! # Trust
 //!

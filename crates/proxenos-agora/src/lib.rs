@@ -21,9 +21,14 @@
 //! coordination channels (publish, push-notify, member polls, bidirectional
 //! reconciliation). Restart ⇒ deny-all until the deploy channel re-feeds.
 //!
-//! Library-first: the `proxenos-agora` binary is a thin shell over the
-//! library's `run` entry point, so a proxd-embedded coordinator host stays
-//! possible later (recorded trigger: demonstrated prosumer demand).
+//! Since byzantion/5.4 (ADR 0020) the coordinator serving half is the
+//! SHARED `proxenos_mesh::coord_server` implementation — composed here by
+//! the standalone binary AND by the daemon supervisor (`serve_coordinator`,
+//! the embedded coordinator). The RELAY half stays here permanently
+//! (minimal blast radius: the public box runs a component with no
+//! credentials, no sandboxes, no capability engine). Coordinator-only mode
+//! (`[relay]` absent, `[coordinator]` present) is the formalized LAN-only
+//! membership-distribution answer.
 //!
 //! EMPTY under default features — everything is behind the `mesh` feature
 //! (the proxenos-mesh idiom), so the default `--workspace` gate grows no
@@ -172,7 +177,6 @@ mod run_loop {
             coord_task = Some(tokio::spawn(crate::coord::serve(
                 state.clone(),
                 transport,
-                sweep_interval,
                 shutdown.child_token(),
             )));
         }
@@ -222,8 +226,8 @@ mod run_loop {
                     if res.is_err() { break; }
                     let _ = *epoch_rx.borrow_and_update();
                     // Relay lockstep: sweep immediately on every install
-                    // (the coord half sweeps its own connections on the same
-                    // signal inside `coord::serve`).
+                    // (each coord connection's serve task closes/notifies
+                    // on the same watch signal — byzantion/5.4).
                     if let Some(service) = &relay_service {
                         let swept = gate.sweep(service.clients());
                         if swept.iter().any(|(_, found)| *found) {

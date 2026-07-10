@@ -16,7 +16,11 @@ use crate::supervisor::MeshStartError;
 
 /// Bind an iroh endpoint on `alpns` with the mandatory [`AdmissionHook`]
 /// over `authorized` (symmetric admission is structural — freeze item ④).
-/// Empty `relay_urls` → `RelayMode::Disabled`; never the n0 default.
+/// Empty `relay_urls` → `RelayMode::Disabled`; never the n0 default. The
+/// caller chooses the posture source (byzantion/5.3): the supervisor passes
+/// the installed effective ceiling — config `relay_urls` is bootstrap-only,
+/// honored at installed epoch 0 — while agora's coordinator half still
+/// passes its own config list.
 /// `lan_discovery = true` adds mDNS address lookup under
 /// [`LAN_DISCOVERY_SERVICE_NAME`](crate::LAN_DISCOVERY_SERVICE_NAME) — the
 /// ONE production service name (addressing only; admission unchanged).

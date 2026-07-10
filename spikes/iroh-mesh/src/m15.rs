@@ -11,9 +11,9 @@
 use anyhow::Context;
 use prost::Message as _;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE, SignedSnapshot,
-    SnapshotPayload, VerifierPolicy, external_cert_payload_bytes, external_snapshot_payload_bytes,
-    verify_cert,
+    AuthorizedSet, CERT_DOMAIN_LABEL, CertPayload, ExternalKeyCustody, KEY_PROVENANCE_SE,
+    SNAPSHOT_DOMAIN_LABEL, SignedSnapshot, SnapshotPayload, VerifierPolicy,
+    external_cert_signing_bytes, external_snapshot_signing_bytes, verify_cert,
 };
 use serde::Deserialize;
 
@@ -50,15 +50,16 @@ pub struct VerifyOutcome {
     /// issuer = the phone root).
     pub cert_fields_ok: bool,
     /// The H6 live comparison: expected payload bytes constructed Mac-side
-    /// (`external_cert_payload_bytes`, `se`, the phone's issuer pub) are
-    /// BYTE-EQUAL to the phone cert's embedded payload. The validity bounds
-    /// are taken from the decoded payload (the phone's clock set them) and
-    /// sanity-checked under `cert_fields_ok`; every other field is pinned
-    /// from the request/defaults — byte-equality is the ENCODING-identity
-    /// claim.
+    /// (`external_cert_signing_bytes`, `se`, the phone's issuer pub — the
+    /// label stripped for the compare) are BYTE-EQUAL to the phone cert's
+    /// embedded payload. The validity bounds are taken from the decoded
+    /// payload (the phone's clock set them) and sanity-checked under
+    /// `cert_fields_ok`; every other field is pinned from the
+    /// request/defaults — byte-equality is the ENCODING-identity claim.
     pub payload_identity: bool,
     /// The snapshot payload byte-equals a Mac-side
-    /// `external_snapshot_payload_bytes(1, certs, None, root)` rebuild.
+    /// `external_snapshot_signing_bytes` rebuild (label stripped; the relay
+    /// set rebuilt from the decoded payload — encode/decode identity).
     pub snapshot_payload_identity: bool,
     /// Honest per-check notes (matched lines, per-cert verdicts, failures).
     pub details: Vec<String>,
@@ -180,9 +181,10 @@ pub fn verify_parts(
             && p.not_after_unix <= now + VALIDITY_CEILING_SECS
             && p.issuer_key_sec1 == root_pub;
 
-        // The H6 comparison, live: rebuild the expected payload bytes with
-        // the production builder and byte-compare.
-        let rebuilt = external_cert_payload_bytes(
+        // The H6 comparison, live: rebuild the expected signing bytes with
+        // the production builder and byte-compare the payload underneath
+        // (the v2 signing bytes are LABEL || payload).
+        let rebuilt = external_cert_signing_bytes(
             CertPayload {
                 endpoint_id: p.endpoint_id.clone(),
                 device_uuid: member.name.clone(),
@@ -201,7 +203,7 @@ pub fn verify_parts(
             ExternalKeyCustody::SecureEnclave,
             root_pub,
         )?;
-        let identical = rebuilt == cert.payload;
+        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL) == Some(cert.payload.as_slice());
         payload_identity &= identical;
         details.push(format!(
             "member {}: payload_format_identity={identical} not_after={}",
@@ -209,9 +211,15 @@ pub fn verify_parts(
         ));
     }
 
-    let snapshot_payload_identity =
-        external_snapshot_payload_bytes(expected_epoch, &payload.certs, None, root_pub)?
-            == snap.payload;
+    let snapshot_payload_identity = external_snapshot_signing_bytes(
+        expected_epoch,
+        &payload.certs,
+        None,
+        &payload.relays,
+        root_pub,
+    )?
+    .strip_prefix(SNAPSHOT_DOMAIN_LABEL)
+        == Some(snap.payload.as_slice());
 
     Ok(VerifyOutcome {
         admitted,
@@ -228,7 +236,9 @@ mod tests {
     use super::*;
     use p256::ecdsa::signature::Signer;
     use p256::ecdsa::{Signature, SigningKey};
-    use proxenos_mesh_cert::{MeshRoot, assemble_cert, assemble_snapshot};
+    use proxenos_mesh_cert::{
+        MeshRoot, assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
+    };
 
     const NOW: u64 = 1_800_000_000;
 
@@ -275,19 +285,21 @@ mod tests {
         let certs: Vec<_> = members
             .iter()
             .map(|(name, id)| {
-                let bytes = external_cert_payload_bytes(
+                let bytes = external_cert_signing_bytes(
                     phone_like_fields(name, *id, role),
                     ExternalKeyCustody::SecureEnclave,
                     &issuer,
                 )
                 .unwrap();
                 let sig: Signature = signer.sign(&bytes);
-                assemble_cert(bytes, sig.to_bytes().to_vec())
+                assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
             })
             .collect();
-        let payload = external_snapshot_payload_bytes(epoch, &certs, None, &issuer).unwrap();
-        let sig: Signature = signer.sign(&payload);
-        let snap = assemble_snapshot(payload, sig.to_bytes().to_vec());
+        let signing_bytes =
+            external_snapshot_signing_bytes(epoch, &certs, None, &[], &issuer).unwrap();
+        let sig: Signature = signer.sign(&signing_bytes);
+        let snap =
+            assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap();
         (issuer, snap.encode_to_vec())
     }
 

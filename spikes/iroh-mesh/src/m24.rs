@@ -106,9 +106,10 @@ mod tests {
     fn uuid_v4_sets_version_and_variant() {
         let id = uuid_v4([0u8; 16]);
         assert_eq!(id.len(), 36);
-        assert_eq!(id.split('-').map(str::len).collect::<Vec<_>>(), [
-            8, 4, 4, 4, 12
-        ]);
+        assert_eq!(
+            id.split('-').map(str::len).collect::<Vec<_>>(),
+            [8, 4, 4, 4, 12]
+        );
         // Version nibble = 4, variant high bits = 10.
         assert_eq!(&id[14..15], "4");
         assert!(matches!(&id[19..20], "8" | "9" | "a" | "b"));

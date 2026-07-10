@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Property tests for the byzantion/1.2 format-freeze guards:
+//! Property tests for the format-freeze guards (byzantion/1.2, continued at
+//! v2 by byzantion/5.1 — ADR 0019):
 //!
 //! 1. **Snapshot tampering** (freeze item ⑤): arbitrary byte mutations of a
 //!    [`SignedSnapshot`] never verify into a *different* membership set —
@@ -11,7 +12,11 @@
 //! 3. **External-mint format identity** (byzantion/1.5, H6's byte claim
 //!    generalized): over ARBITRARY payload fields, the external(`se`) and
 //!    `mint`(`dev_software`) payload bytes differ at exactly the tag-12
-//!    provenance varint.
+//!    provenance varint (compared after stripping the v2 domain label the
+//!    signing bytes carry).
+//! 4. **The v2 additions** (byzantion/5.1): arbitrary relay sets roundtrip
+//!    in order under the tag-6 encoding with the role bit force-stamped, and
+//!    every non-v2 version is refused BY NAME under both artifact types.
 //!
 //! Default case count is 1024 per test (set in code so PR runs are
 //! deterministic). The `PROPTEST_CASES` environment variable still takes
@@ -24,12 +29,21 @@ use p256::ecdsa::{Signature, SigningKey};
 use proptest::prelude::*;
 use prost::Message;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertError,
-    CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
+    AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey,
+    CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS, ENVELOPE_MAX_VALIDITY_SECS,
     ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE,
-    KEY_PROVENANCE_STRONGBOX, MeshRoot, SignedSnapshot, TRANSPORT_KEY_ED25519_IROH, VerifierPolicy,
-    external_cert_payload_bytes, mint_envelope, verify_cert, verify_envelope,
+    KEY_PROVENANCE_STRONGBOX, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, SNAPSHOT_DOMAIN_LABEL,
+    SNAPSHOT_FORMAT_VERSION, SignedSnapshot, SnapshotPayload, TRANSPORT_KEY_ED25519_IROH,
+    VerifierPolicy, external_cert_signing_bytes, mint_envelope, verify_cert, verify_envelope,
 };
+
+/// The exact v2 signed message — `label || payload` (the crate's private
+/// helper, mirrored for the raw signers external tests must build).
+fn labeled(label: &[u8], payload_bytes: &[u8]) -> Vec<u8> {
+    let mut msg = label.to_vec();
+    msg.extend_from_slice(payload_bytes);
+    msg
+}
 
 const CASES: u32 = 1024;
 const NOW: u64 = 1_800_000_000;
@@ -181,8 +195,17 @@ impl RawRoot {
 
     fn sign_cert(&self, payload: &CertPayload) -> DeviceCert {
         let bytes = payload.encode_to_vec();
-        let sig: Signature = self.signing.sign(&bytes);
+        let sig: Signature = self.signing.sign(&labeled(CERT_DOMAIN_LABEL, &bytes));
         DeviceCert {
+            payload: bytes,
+            root_sig: sig.to_bytes().to_vec(),
+        }
+    }
+
+    fn sign_snapshot_payload(&self, payload: &SnapshotPayload) -> SignedSnapshot {
+        let bytes = payload.encode_to_vec();
+        let sig: Signature = self.signing.sign(&labeled(SNAPSHOT_DOMAIN_LABEL, &bytes));
+        SignedSnapshot {
             payload: bytes,
             root_sig: sig.to_bytes().to_vec(),
         }
@@ -267,12 +290,15 @@ proptest! {
             issuer_key_sec1: vec![],
         };
         let minted = root.mint(fields.clone()).unwrap();
-        let external = external_cert_payload_bytes(
+        let signing_bytes = external_cert_signing_bytes(
             fields,
             ExternalKeyCustody::SecureEnclave,
             &root.root_public_sec1(),
         )
         .unwrap();
+        // The signing bytes are LABEL || payload (byzantion/5.1); the format
+        // identity is a property of the payload underneath.
+        let external = signing_bytes.strip_prefix(CERT_DOMAIN_LABEL).unwrap();
 
         prop_assert_eq!(external.len(), minted.payload.len());
         let diffs: Vec<usize> = minted
@@ -292,7 +318,108 @@ proptest! {
 }
 
 // =============================================================================
-// 4. The capability envelope (byzantion/3.1): arbitrary byte perturbations of
+// 4. The v2 additions (byzantion/5.1, ADR 0019): the tag-6 relay encoding and
+//    the strict version gate.
+// =============================================================================
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn relay_sets_roundtrip_in_order_under_the_v2_encoding(
+        entries in prop::collection::vec(("[a-z0-9]{0,8}", "[ -~]{0,12}"), 0..5),
+    ) {
+        let root = MeshRoot::generate();
+        let relays: Vec<RelayEntry> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (suffix, region))| RelayEntry {
+                name: format!("r{i}-{suffix}"),
+                url: format!("https://r{i}-{suffix}.relay.example.com"),
+                roles: 0, // force-stamped by the builder
+                region: region.clone(),
+            })
+            .collect();
+        let snapshot = root
+            .sign_snapshot_with_relays(EPOCH, &[], &[], &relays)
+            .unwrap();
+
+        // The tag-6 byte pin: the decoded payload preserves input order and
+        // re-encoding reproduces the signed bytes exactly (tags 1–5, then
+        // repeated tag 6 in order — prost's deterministic tag-order layout).
+        let payload = SnapshotPayload::decode(snapshot.payload.as_slice()).unwrap();
+        prop_assert_eq!(payload.encode_to_vec(), snapshot.payload.clone());
+        let decoded_names: Vec<&str> = payload.relays.iter().map(|r| r.name.as_str()).collect();
+        let input_names: Vec<&str> = relays.iter().map(|r| r.name.as_str()).collect();
+        prop_assert_eq!(decoded_names, input_names);
+
+        // The verified ceiling preserves order/fields, with the role bit
+        // granted by the builder, never the caller.
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.root_public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        prop_assert_eq!(set.relays().len(), relays.len());
+        for (got, want) in set.relays().iter().zip(&relays) {
+            prop_assert_eq!(&got.name, &want.name);
+            prop_assert_eq!(&got.url, &want.url);
+            prop_assert_eq!(&got.region, &want.region);
+            prop_assert_eq!(got.roles, RELAY_ROLE_RELAY);
+        }
+    }
+
+    #[test]
+    fn non_v2_versions_are_refused_by_name(
+        version in any::<u32>().prop_filter(
+            "not a supported version",
+            |v| *v != FORMAT_VERSION && *v != SNAPSHOT_FORMAT_VERSION,
+        ),
+    ) {
+        // Strict v2-only, refused BY NAME (never BadSignature): the version
+        // gate runs before the signature check on both artifact types. v1 is
+        // just one point of this space; the committed v1 golden vectors are
+        // its executable twin in the sibling table file.
+        let root = RawRoot::generate();
+        let payload = CertPayload {
+            format_version: version,
+            transport_key_kind: TRANSPORT_KEY_ED25519_IROH,
+            key_provenance: KEY_PROVENANCE_SE,
+            issuer_key_sec1: root.public_sec1(),
+            ..member_payload([42u8; 32], "device-v")
+        };
+        let cert = root.sign_cert(&payload);
+        prop_assert_eq!(
+            verify_cert(&cert, &root.public_sec1(), NOW, VerifierPolicy::Production),
+            Err(CertError::UnsupportedFormatVersion)
+        );
+
+        let snap_payload = SnapshotPayload {
+            format_version: version,
+            epoch: 1,
+            authority_key_sec1: root.public_sec1(),
+            certs: vec![],
+            revocation: None,
+            relays: vec![],
+        };
+        let snap = root.sign_snapshot_payload(&snap_payload);
+        prop_assert_eq!(
+            AuthorizedSet::from_snapshot(
+                &snap,
+                &root.public_sec1(),
+                NOW,
+                VerifierPolicy::Production
+            )
+            .err(),
+            Some(CertError::UnsupportedSnapshotFormatVersion)
+        );
+    }
+}
+
+// =============================================================================
+// 5. The capability envelope (byzantion/3.1): arbitrary byte perturbations of
 //    a valid envelope never verify, and arbitrary well-shaped mints always
 //    verify and round-trip — the envelope-format halves of the freeze
 //    property. Deterministic clause-by-clause refusals live in the

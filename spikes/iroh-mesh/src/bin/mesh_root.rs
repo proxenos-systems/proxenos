@@ -14,14 +14,19 @@
 //! non-member endpoint the "unauthorized refused at the relay" criterion
 //! dials with.
 //!
-//! `compose-request` (byzantion/3.3) composes the v2 ceremony request the
-//! REAL phone root signs, against an EXISTING fleet artifacts dir: existing
-//! transport secrets are preserved (the live fleet's endpoint ids must not
-//! change), missing ones are generated (the throwaway seat's path), and
-//! capability keypairs are read-or-generated beside each seat's transport
-//! artifacts — runbook step 1 and step 2 in one idempotent invocation.
+//! `compose-request` (byzantion/3.3; v3 as of byzantion/5.2) composes the
+//! ceremony request the REAL phone root signs, against an EXISTING fleet
+//! artifacts dir: existing transport secrets are preserved (the live
+//! fleet's endpoint ids must not change), missing ones are generated (the
+//! throwaway seat's path), and capability keypairs are read-or-generated
+//! beside each seat's transport artifacts — runbook step 1 and step 2 in
+//! one idempotent invocation. The v3 relay ceiling is stated explicitly:
+//! `--relay 'name=url[|region]'` per entry, or `--lan-only` for the
+//! deliberate empty set — composing with NEITHER refuses, so a forgotten
+//! ceiling can't silently cut the fleet's relay (the phone's diff screen
+//! is the second gate).
 
-use iroh_mesh_spike::ceremony::ceremony_request_v2;
+use iroh_mesh_spike::ceremony::ceremony_request_v3;
 use iroh_mesh_spike::m24::uuid_v4;
 use iroh_mesh_spike::snapshot::{ArtifactsDir, hex_encode, save_signed_snapshot};
 use proxenos_mesh_cert::{CapabilityKey, CertPayload, MeshRoot};
@@ -35,6 +40,7 @@ fn usage() -> ! {
         "usage: mesh-root provision --out <dir> --device <name>... \
          [--stranger <name>] [--revoke <name>] [--validity-secs <n>]\n\
        mesh-root compose-request --artifacts <dir> --member <name>... --out <file>\n\
+         (--relay 'name=url[|region]'... | --lan-only)\n\
          \n\
          provision emits into <dir>: root-pub.sec1, <name>.secret + <name>.endpoint-id +\n\
          <name>.capability.key + <name>.capability.pub per device (strangers get\n\
@@ -43,9 +49,11 @@ fn usage() -> ! {
          --revoke — snapshot-2.bin (epoch 2 — that device revoked). The root\n\
          private key is never written anywhere.\n\
          \n\
-         compose-request writes a VERSION-2 ceremony request (fresh ceremony_id,\n\
-         no epoch) for the named members, preserving existing transport secrets\n\
-         and reading-or-generating capability keypairs in <dir>. An existing\n\
+         compose-request writes a VERSION-3 ceremony request (fresh ceremony_id,\n\
+         no epoch) for the named members + the STATED relay ceiling, preserving\n\
+         existing transport secrets and reading-or-generating capability keypairs\n\
+         in <dir>. The ceiling must be explicit: repeat --relay per entry, or pass\n\
+         --lan-only for the deliberate empty set — neither refuses. An existing\n\
          --out file is preserved byte-identical (the on-device replay check\n\
          re-imports that exact artifact)."
     );
@@ -64,18 +72,42 @@ struct ComposeArgs {
     artifacts: std::path::PathBuf,
     members: Vec<String>,
     out: std::path::PathBuf,
+    /// The stated relay ceiling: `(name, url, region)` per `--relay`.
+    relays: Vec<(String, String, Option<String>)>,
+    /// The deliberate empty ceiling. Exactly one of `--relay.../--lan-only`
+    /// shapes is required — an unstated ceiling refuses at parse.
+    lan_only: bool,
+}
+
+/// One `--relay` value: `name=url[|region]`.
+fn parse_relay(value: &str) -> (String, String, Option<String>) {
+    let Some((name, rest)) = value.split_once('=') else {
+        usage()
+    };
+    let (url, region) = match rest.split_once('|') {
+        Some((url, region)) => (url, Some(region.to_string())),
+        None => (rest, None),
+    };
+    if name.is_empty() || url.is_empty() {
+        usage();
+    }
+    (name.to_string(), url.to_string(), region)
 }
 
 fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     let mut artifacts = None;
     let mut members = Vec::new();
     let mut out = None;
+    let mut relays = Vec::new();
+    let mut lan_only = false;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
             "--artifacts" => artifacts = Some(value().into()),
             "--member" => members.push(value()),
             "--out" => out = Some(value().into()),
+            "--relay" => relays.push(parse_relay(&value())),
+            "--lan-only" => lan_only = true,
             _ => usage(),
         }
     }
@@ -85,10 +117,17 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     if members.is_empty() {
         usage();
     }
+    // The ceiling must be STATED: relays given, or --lan-only, never both,
+    // never neither (a forgotten flag must not compose an empty ceiling).
+    if relays.is_empty() != lan_only {
+        usage();
+    }
     ComposeArgs {
         artifacts,
         members,
         out,
+        relays,
+        lan_only,
     }
 }
 
@@ -144,10 +183,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
                     .map(|i| u8::from_str_radix(&hex.trim()[i..i + 2], 16))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|_| {
-                        anyhow::anyhow!(
-                            "{}: not hex",
-                            dir.capability_secret_path(name).display()
-                        )
+                        anyhow::anyhow!("{}: not hex", dir.capability_secret_path(name).display())
                     })?;
                 bytes.try_into().map_err(|_| {
                     anyhow::anyhow!(
@@ -189,12 +225,14 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
     }
     let mut id_bytes = [0u8; 16];
     OsRng.fill_bytes(&mut id_bytes);
-    let request = ceremony_request_v2(&uuid_v4(id_bytes), &members);
+    let request = ceremony_request_v3(&uuid_v4(id_bytes), &members, &args.relays);
     std::fs::write(&args.out, serde_json::to_vec_pretty(&request)?)?;
     println!(
-        "wrote {} (version 2, {} members, fresh ceremony_id)",
+        "wrote {} (version 3, {} members, {} relays{}, fresh ceremony_id)",
         args.out.display(),
-        members.len()
+        members.len(),
+        args.relays.len(),
+        if args.lan_only { " — LAN-only" } else { "" }
     );
     Ok(())
 }

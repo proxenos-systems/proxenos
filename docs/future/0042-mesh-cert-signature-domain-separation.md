@@ -1,7 +1,9 @@
 # future/0042 — Explicit signature domain separation for mesh-cert message types
 
-> **Status:** Deferred — trigger-bound (fold into the next `format_version`
-> bump; see below).
+> **Status:** Resolved (byzantion/5.1, ADR 0019) — the recorded trigger fired
+> exactly as written: the 0043 signed relay set forced the v2 format bump and
+> this hardening rode it. All three root-signed types now sign
+> `LABEL || payload` under per-type, per-version, NUL-terminated labels.
 > **Severity:** Low — defense-in-depth / future-format robustness; not
 > exploitable in the frozen v1 format.
 > **Date:** 2026-07-05 (recorded from the byzantion/2.3 close-adjacent

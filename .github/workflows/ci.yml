@@ -428,6 +428,21 @@ jobs:
           echo "ee/ boundary holds in both directions."
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: ZDR dependency guard (proxenos-mesh + proxenos-agora)
+        # byzantion/5.4 (ADR 0020 layer 1): the crates hosting the
+        # coordinator serving half take NO proxenos-store/proxenos-audit
+        # edge — the serving code cannot NAME the durable types, so served
+        # traffic structurally cannot reach a seat's store or hash-chained
+        # audit log (the ZDR posture). A violation is a visible Cargo.toml
+        # diff; this step pins it mechanically. --edges normal: the guard is
+        # about the shipped graph, not dev-deps.
+        run: |
+          for crate in proxenos-mesh proxenos-agora; do
+            if cargo tree -p "$crate" --features mesh --edges normal | grep -E 'proxenos-(store|audit) '; then
+              echo "::error::$crate has a durable-state dependency edge (ZDR guard, ADR 0020)"; exit 1
+            fi
+          done
+          echo "ZDR guard holds: no proxenos-store/proxenos-audit edge in proxenos-mesh or proxenos-agora."
       - name: cargo-deny license gate
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml).

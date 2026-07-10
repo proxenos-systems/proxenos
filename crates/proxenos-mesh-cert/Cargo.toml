@@ -16,6 +16,11 @@ p256 = { workspace = true }
 prost.workspace = true
 rand_core = { workspace = true }
 thiserror.workspace = true
+# byzantion/5.1 (ADR 0019): relay-URL canonical-form validation (mint strict,
+# verify drop-with-WARN) lives in this crate; iroh's RelayUrl wraps url::Url,
+# so parsed-equality here matches the seat layer's — the crate stays iroh-free.
+tracing.workspace = true
+url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

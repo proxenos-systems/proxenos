@@ -4,21 +4,25 @@
 import CryptoKit
 import Foundation
 
-/// The versioned ceremony-request JSON (byzantion/2.3; version 2 as of
-/// byzantion/3.3) — the input artifact the Mac side composes. It carries the
-/// FULL desired membership and nothing else: no epoch, no prior-snapshot
-/// context. The signer owns epoch monotonicity, and the diff the operator
-/// approves is computed against the phone's OWN baseline — request-supplied
-/// context could be replayed; membership alone cannot roll an epoch back.
+/// The versioned ceremony-request JSON (byzantion/2.3; version 3 as of
+/// byzantion/5.2) — the input artifact the Mac side composes. It carries
+/// the FULL desired membership + the FULL authorized-relay ceiling and
+/// nothing else: no epoch, no prior-snapshot context. The signer owns epoch
+/// monotonicity, and the diff the operator approves is computed against the
+/// phone's OWN baseline — request-supplied context could be replayed;
+/// membership alone cannot roll an epoch back.
 ///
 /// Versioned from birth: a request without a `version`, or with one this
 /// app does not know, is rejected outright — never best-effort-parsed.
-/// Version 2 (byzantion/3.3) requires a `capability_pubkey` per member; the
-/// bump is the version guard doing its designed job — the v1 decoder drops
-/// unknown FIELDS silently, so an additive field on v1 would have let a
-/// stale composer produce capability-less certs with no error anywhere.
+/// Version 2 (byzantion/3.3) required a `capability_pubkey` per member;
+/// version 3 (byzantion/5.2) REQUIRES the `relays` key — which may be
+/// EMPTY: LAN-only is explicit, never an omission accident. The requirement
+/// is the v2 capability-key lesson applied again: a v2 decoder would
+/// silently drop an unknown `relays` key, so a stale composer could
+/// silently mint an empty ceiling and cut the fleet's relay at the next
+/// epoch; requiring the key makes the stale composer fail LOUDLY instead.
 struct CeremonyRequest: Equatable {
-    static let supportedVersion = 2
+    static let supportedVersion = 3
 
     struct Member: Codable, Equatable, Identifiable {
         let name: String
@@ -62,6 +66,53 @@ struct CeremonyRequest: Equatable {
         }
     }
 
+    /// One authorized-relay entry (byzantion/5.2, ADR 0019): the
+    /// phone-signed ceiling on whose relay infrastructure may observe the
+    /// conceded metadata envelope. Authorization + service metadata, never
+    /// a mesh peer. `name` is the stable human handle (the diff/selection
+    /// key); `url` is the enforcement key (canonical https — the decode
+    /// pre-validates exactly what mint enforces); `region` is advisory
+    /// display/grouping, optional.
+    struct Relay: Codable, Equatable, Identifiable {
+        let name: String
+        let url: String
+        let region: String?
+
+        var id: String { name }
+
+        init(name: String, url: String, region: String? = nil) {
+            self.name = name
+            self.url = url
+            self.region = region
+        }
+
+        /// The mint rules, mirrored on-phone (the ADR 0019 canonical-form
+        /// rider): parseable https URL, non-empty host, no trailing dot, no
+        /// userinfo/query/fragment. Returns the normalized form (lowercased
+        /// host, default port dropped, empty path = "/") — the uniqueness
+        /// key, approximating the crate's parsed-URL equality; the crate
+        /// re-validates authoritatively at mint.
+        func normalizedURL() throws -> String {
+            guard let components = URLComponents(string: url),
+                components.scheme?.lowercased() == "https",
+                let host = components.host, !host.isEmpty
+            else {
+                throw CeremonyRequestError.badRelayURL(name)
+            }
+            guard !host.hasSuffix(".") else {
+                throw CeremonyRequestError.badRelayURL(name)
+            }
+            guard components.user == nil, components.password == nil,
+                components.query == nil, components.fragment == nil
+            else {
+                throw CeremonyRequestError.badRelayURL(name)
+            }
+            let port = components.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
+            let path = components.path.isEmpty ? "/" : components.path
+            return "https://\(host.lowercased())\(port)\(path)"
+        }
+    }
+
     let version: Int
     /// The per-ceremony identity, composed fresh Mac-side (e.g. `uuidgen`).
     /// Folded into the canonical digest, it is what distinguishes a REPLAY
@@ -70,6 +121,9 @@ struct CeremonyRequest: Equatable {
     /// signs). It carries no epoch and no prior-snapshot context.
     let ceremonyID: String
     let members: [Member]
+    /// The authorized-relay ceiling — REQUIRED in a v3 request, may be
+    /// empty (the explicit LAN-only posture).
+    let relays: [Relay]
 
     static func load(from url: URL) throws -> CeremonyRequest {
         let data = try Data(contentsOf: url)
@@ -78,13 +132,14 @@ struct CeremonyRequest: Equatable {
 
     /// The canonical digest of this request for the on-device replay ledger:
     /// SHA-256 over a domain-separated, order-independent, length-prefixed
-    /// encoding of the ceremony id + membership, so a byte-shuffled or
-    /// re-serialized copy of an already-signed request is still recognized
-    /// as the same ceremony. The version lives in the domain prefix, so v1
-    /// ledger entries can never collide with v2 digests; v2 entries fold
-    /// each member's capability key — two requests differing only in a key
-    /// are different ceremonies. Phone-internal only — it never crosses a
-    /// language or wire boundary.
+    /// encoding of the ceremony id + membership + (since v3) the relay set,
+    /// so a byte-shuffled or re-serialized copy of an already-signed request
+    /// is still recognized as the same ceremony. The version lives in the
+    /// domain prefix, so v1/v2 ledger entries can never collide with v3
+    /// digests; v2 entries folded each member's capability key; v3 folds a
+    /// second sorted length-prefixed relay block after the member block —
+    /// two requests differing only in relays are different ceremonies.
+    /// Phone-internal only — it never crosses a language or wire boundary.
     var canonicalDigest: String {
         var bytes = Data("proxenos-ceremony-request-v\(version)\u{0}".utf8)
         let idBytes = Data(ceremonyID.utf8)
@@ -107,6 +162,24 @@ struct CeremonyRequest: Equatable {
         for entry in entries {
             bytes.append(entry)
         }
+        // The v3 relay block: length-prefixed (name, url, region) per entry,
+        // sorted — the empty set contributes nothing (its explicitness lives
+        // in the REQUIRED key + the version prefix).
+        let relayEntries = relays
+            .map { relay -> Data in
+                var entry = Data()
+                for field in [relay.name, relay.url, relay.region ?? ""] {
+                    let fieldBytes = Data(field.utf8)
+                    var fieldLen = UInt64(fieldBytes.count).bigEndian
+                    withUnsafeBytes(of: &fieldLen) { entry.append(contentsOf: $0) }
+                    entry.append(fieldBytes)
+                }
+                return entry
+            }
+            .sorted { $0.lexicographicallyPrecedes($1) }
+        for entry in relayEntries {
+            bytes.append(entry)
+        }
         return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 }
@@ -116,12 +189,14 @@ extension CeremonyRequest: Codable {
         case version
         case ceremonyID = "ceremony_id"
         case members
+        case relays
     }
 
     /// Decoding IS the validation: the decode path is the only untrusted
     /// entry (file import); direct construction is test/app-internal. The
-    /// capability-key rules pre-validate on-phone what mint enforces —
-    /// a malformed or endpoint-unified key never reaches the signing step.
+    /// capability-key and relay rules pre-validate on-phone what mint
+    /// enforces — a malformed key or relay entry never reaches the signing
+    /// step.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         guard let version = try container.decodeIfPresent(Int.self, forKey: .version) else {
@@ -163,9 +238,30 @@ extension CeremonyRequest: Codable {
                 throw CeremonyRequestError.duplicateCapabilityKey(member.name)
             }
         }
+        // `relays` is REQUIRED and may be empty (v3): a missing key is a
+        // stale composer, refused loudly — never read as "no change" or
+        // "no relays".
+        guard let relays = try container.decodeIfPresent([Relay].self, forKey: .relays) else {
+            throw CeremonyRequestError.missingRelays
+        }
+        var relayNames = Set<String>()
+        var relayURLs = Set<String>()
+        for relay in relays {
+            guard !relay.name.isEmpty else {
+                throw CeremonyRequestError.badRelayName
+            }
+            guard relayNames.insert(relay.name).inserted else {
+                throw CeremonyRequestError.duplicateRelayName(relay.name)
+            }
+            let normalized = try relay.normalizedURL()
+            guard relayURLs.insert(normalized).inserted else {
+                throw CeremonyRequestError.duplicateRelayURL(relay.name)
+            }
+        }
         self.version = version
         self.ceremonyID = ceremonyID
         self.members = members
+        self.relays = relays
     }
 }
 
@@ -214,6 +310,11 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case badCapabilityKey(String)
     case capabilityEqualsEndpoint(String)
     case duplicateCapabilityKey(String)
+    case missingRelays
+    case badRelayName
+    case badRelayURL(String)
+    case duplicateRelayName(String)
+    case duplicateRelayURL(String)
 
     var errorDescription: String? {
         switch self {
@@ -247,6 +348,19 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
                 + "the key slots must stay distinct."
         case .duplicateCapabilityKey(let name):
             return "Member “\(name)” repeats another member's capability_pubkey."
+        case .missingRelays:
+            return "The request carries no relays key — version "
+                + "\(CeremonyRequest.supportedVersion) requires it (an EMPTY list is the "
+                + "explicit LAN-only posture; a missing key is a stale composer)."
+        case .badRelayName:
+            return "A relay entry has an empty name."
+        case .badRelayURL(let name):
+            return "Relay “\(name)” has a malformed URL — expected a canonical https URL "
+                + "(non-empty host, no trailing dot, no userinfo/query/fragment)."
+        case .duplicateRelayName(let name):
+            return "Relay name “\(name)” appears more than once."
+        case .duplicateRelayURL(let name):
+            return "Relay “\(name)” repeats another relay's URL."
         }
     }
 }

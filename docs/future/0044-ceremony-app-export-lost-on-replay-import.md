@@ -1,6 +1,13 @@
 # future/0044 — Proxenos Root ceremony app loses the signed-snapshot export after a subsequent ceremony import
 
-> **Status:** Open — a real bug surfaced live at byzantion/4.4 (the m44 run).
+> **Status:** Resolved (byzantion/5.2, operator-approved scope rider — the
+> milestone was already rewriting `ContentView`/`CeremonyEngine`). Fix
+> directions (1) + (2) below, together: signed artifacts persist under the
+> app's `Documents/SignedArtifacts/epoch-<N>/` (public material only — root
+> pub + signed snapshot) and a standing per-epoch export list is DECOUPLED
+> from import state, so the monotonic-guard replay re-import can no longer
+> clobber an export. Originally: Open — a real bug surfaced live at
+> byzantion/4.4 (the m44 run).
 > **Severity:** Medium — a signed epoch's snapshot can be lost, forcing an
 > epoch advance to recover; no security compromise (the SE root is intact and
 > the monotonic guard is unaffected), but it is a data-loss hazard in the

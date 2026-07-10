@@ -2,10 +2,9 @@
 
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
-> CLOSED (2026-07-09, `0.16.0`); phase-5 OPEN (PRD ratified 2026-07-07,
-> planned in parallel with phase-4's implementation); phases 6–7 are sketches
-> (the discovery phase was inserted as phase-5 at the phase-4 kickoff — fleet
-> UI and billing shifted to 6 and 7).
+> CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
+> phases 6–7 are sketches (the discovery phase was inserted as phase-5 at the
+> phase-4 kickoff — fleet UI and billing shifted to 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -90,7 +89,7 @@ the phase close at `0.16.0`. Deferred with recorded triggers: session/cache
 affinity (`future/0033` §4), hosted-cross-node, `PoolObserve`, envelope
 renewal.
 
-### byzantion/phase-5 — Fleet discovery & the embedded coordinator — **OPEN** ([PRD](phase-5-fleet-discovery-and-embedded-coordinator.md), ratified 2026-07-07)
+### byzantion/phase-5 — Fleet discovery & the embedded coordinator — **CLOSED 2026-07-10, `0.17.0`** ([PRD](phase-5-fleet-discovery-and-embedded-coordinator.md))
 
 `future/0043` §1–§4 + §7 executed (re-placed here by the phase-4 kickoff —
 the phase-4 PRD's ledger entry 1): the membership snapshot grows the
@@ -106,11 +105,15 @@ SERVING half embedded in proxd behind `serve_coordinator` — the phase-2
 `register()` tripwire retired deliberately, the
 ZDR-inside-a-persistent-daemon guard designed FIRST and passed
 ([ADR 0020](../../decisions/0020-embedded-coordinator-serving-in-proxd.md);
-the relay half NEVER enters proxd). Five milestones; the m55 capstone close
-is the phase close at `0.17.0`; audit kinds STAY 51. Deferred with recorded
-triggers: multi-region agora identity (§3 — a real second agora region),
-relay entitlement (§5 → phase-7), the selection UX (→ phase-6), agora OCI
-packaging.
+the relay half NEVER enters proxd). Five milestones; the m55 capstone
+(`results/M5.5.jsonl` PASS on all 12 — three real SE ceremonies 9/10/11 under
+`Production` + the durable M1.5 root, a real second relay region (hel1)
+authorized then de-authorized by phone alone with zero seat config edits/
+restarts, the embedded coordinator distributing epoch 10 with fsn1's agora
+stopped) is the phase close at `0.17.0`; audit kinds STAY 51. Deferred with
+recorded triggers: multi-region agora identity (§3 — a real second agora
+region), relay entitlement (§5 → phase-7), the selection UX (→ phase-6),
+agora OCI packaging.
 
 ### byzantion/phase-6 — Fleet UI (sketch)
 

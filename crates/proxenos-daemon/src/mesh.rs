@@ -97,6 +97,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         capability_key_path: mesh_dir.join("capability.key"),
         policy,
         relay_urls: file.relay_urls.unwrap_or_default(),
+        relay_selection: file.relay_selection,
         keepalive: KeepaliveConfig {
             // `.max(1)`: a zero interval would make tokio's interval panic —
             // clamp like the poll below rather than crash on a config typo.
@@ -115,6 +116,10 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // the flag publishes only beside a configured a2a handler (the
         // supervisor's honest-signal AND).
         advertise_inference: file.serve_inference.unwrap_or(false),
+        // Absent = OFF (byzantion/5.4, ADR 0020 — the same default): the
+        // supervisor builds the embedded coordinator's serving state itself
+        // (a plain bool, deliberately no handler seam).
+        serve_coordinator: file.serve_coordinator.unwrap_or(false),
         loopback_only: false,
         // The audit pump's sender is wired by main (startup owns the
         // channel); config resolution stays pure.
@@ -219,6 +224,7 @@ mod tests {
             snapshot_path: None,
             snapshot_poll_secs: None,
             relay_urls: None,
+            relay_selection: None,
             verifier_policy: None,
             keepalive_interval_secs: None,
             keepalive_degraded_misses: None,
@@ -227,6 +233,7 @@ mod tests {
             coordinators: None,
             lan_discovery: None,
             serve_inference: None,
+            serve_coordinator: None,
             use_fleet_inference: None,
             fleet_view_poll_secs: None,
         }
@@ -247,6 +254,10 @@ mod tests {
             "absent = production"
         );
         assert!(cfg.relay_urls.is_empty());
+        assert!(
+            cfg.relay_selection.is_none(),
+            "absent = all-authorized (byzantion/5.3)"
+        );
         assert_eq!(cfg.poll_interval, Duration::from_secs(5));
         assert_eq!(cfg.keepalive.interval, Duration::from_secs(10));
         assert_eq!(cfg.keepalive.degraded_misses, 2);
@@ -296,6 +307,26 @@ mod tests {
     }
 
     #[test]
+    fn relay_selection_passes_through_verbatim() {
+        // byzantion/5.3: selection is the supervisor's concern (names
+        // resolve against the INSTALLED ceiling, not at config time) — the
+        // wiring passes it through untouched, including the empty list (an
+        // explicit opt-out of every relay).
+        let mut t = empty_table();
+        t.relay_selection = Some(vec!["fsn1".into(), "hel1".into()]);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert_eq!(
+            cfg.relay_selection.as_deref(),
+            Some(&["fsn1".to_string(), "hel1".to_string()][..])
+        );
+
+        let mut t = empty_table();
+        t.relay_selection = Some(vec![]);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert_eq!(cfg.relay_selection.as_deref(), Some(&[][..]));
+    }
+
+    #[test]
     fn serve_inference_defaults_off_and_opts_in() {
         // byzantion/4.2: absent = OFF (the byte-identical-daemon default).
         let cfg = config_from_file(empty_table(), Path::new("/s")).unwrap();
@@ -305,6 +336,19 @@ mod tests {
         t.serve_inference = Some(true);
         let cfg = config_from_file(t, Path::new("/s")).unwrap();
         assert!(cfg.advertise_inference);
+    }
+
+    #[test]
+    fn serve_coordinator_defaults_off_and_opts_in() {
+        // byzantion/5.4: absent = OFF (the byte-identical-daemon default);
+        // the supervisor's fail-closed binding rides this resolved bool.
+        let cfg = config_from_file(empty_table(), Path::new("/s")).unwrap();
+        assert!(!cfg.serve_coordinator, "absent = OFF");
+
+        let mut t = empty_table();
+        t.serve_coordinator = Some(true);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert!(cfg.serve_coordinator);
     }
 
     #[test]
@@ -365,6 +409,19 @@ mod tests {
             ),
             (2, 3, "abcd", "coordinator")
         );
+
+        // byzantion/5.4: the append-only source growth — an inbound-publish
+        // install rides the SAME kind (the kind SET is unchanged at 51;
+        // only the payload's source string grows).
+        let ev = audit_event_for(MeshEvent::SnapshotInstalled {
+            epoch: 9,
+            members: 2,
+            authority_key_sec1: vec![0xab],
+            source: "publish",
+        });
+        assert_eq!(ev.kind, "mesh.snapshot_installed");
+        let p = audit_proto::MeshSnapshotInstalledPayload::decode(ev.payload.as_slice()).unwrap();
+        assert_eq!(p.source, "publish");
 
         let ev = audit_event_for(MeshEvent::SnapshotRejected {
             reason: "verify: nope".into(),

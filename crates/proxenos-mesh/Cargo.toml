@@ -68,3 +68,9 @@ required-features = ["mesh"]
 [[test]]
 name = "presence_proptest"
 required-features = ["mesh"]
+
+# The embedded-coordinator integration spine (byzantion/5.4) — ONE
+# consolidated binary, like the agora matrix.
+[[test]]
+name = "coord_serving"
+required-features = ["mesh"]

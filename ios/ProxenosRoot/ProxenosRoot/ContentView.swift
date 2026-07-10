@@ -11,6 +11,14 @@ import UniformTypeIdentifiers
 /// sign the next epoch, export the artifacts, and display the root public
 /// key as a QR code. A signing ceremony tool and nothing else — not the
 /// fleet UI, never a harness.
+///
+/// Signed artifacts PERSIST (byzantion/5.2, the `future/0044` fix): every
+/// signed epoch's root-pub + snapshot are written under the app's Documents
+/// directory and stay exportable from a standing list — importing a later
+/// request (including a refused replay) can no longer clobber the export of
+/// an already-signed snapshot. The artifacts are PUBLIC material (a public
+/// key + a signed, self-authenticating snapshot — no secrets), so durable
+/// on-device persistence is custody-safe.
 struct ContentView: View {
     @State private var model = CeremonyModel()
     @State private var showImporter = false
@@ -75,15 +83,22 @@ struct ContentView: View {
                     }
                 }
 
-                if let urls = model.exportURLs {
-                    Section("Export") {
-                        ShareLink(items: urls) {
-                            Label(model.exportLabel, systemImage: "square.and.arrow.up")
-                        }
+                if !model.signedExports.isEmpty {
+                    // Standing and import-independent (the future/0044 fix):
+                    // every signed epoch stays exportable here, newest first.
+                    Section("Signed artifacts") {
                         if let status = model.status {
                             Text(status)
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                        }
+                        ForEach(model.signedExports) { export in
+                            ShareLink(items: export.urls) {
+                                Label(
+                                    "Share epoch \(export.epoch) "
+                                        + "(root-pub.sec1 + snapshot-\(export.epoch).bin)",
+                                    systemImage: "square.and.arrow.up")
+                            }
                         }
                     }
                 }
@@ -180,7 +195,9 @@ struct ContentView: View {
     private var diffRows: some View {
         if let diff = model.diff {
             if !diff.hasChanges {
-                Text("Membership unchanged — a re-mint refreshing validity windows.")
+                Text(
+                    "Membership and relay ceiling unchanged — a re-mint refreshing "
+                        + "validity windows.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -203,6 +220,54 @@ struct ContentView: View {
                 Text("\(diff.unchanged.count) unchanged")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+            }
+            // Relay-ceiling rows (byzantion/5.2) — rendered DISTINCTLY from
+            // member rows: the first relay ceremony must read as "relay
+            // authorized", never as member churn. The ceiling binds whose
+            // infrastructure may observe connection metadata.
+            ForEach(diff.relaysAdded) { relay in
+                relayRow(
+                    "Relay authorized — \(relay.name)",
+                    relay.url + (relay.region.map { "  (\($0))" } ?? ""),
+                    .green)
+            }
+            ForEach(diff.relaysRemoved) { relay in
+                relayRow("Relay de-authorized — \(relay.name)", relay.url, .red)
+            }
+            ForEach(diff.relayChanged, id: \.name) { change in
+                relayRow(
+                    "Relay changed — \(change.name)",
+                    "\(change.old.url) → \(change.new.url)",
+                    .orange)
+            }
+            if model.request?.relays.isEmpty == true {
+                // The explicit LAN-only banner: an EMPTY requested ceiling
+                // is a deliberate posture, stated in words — never a silent
+                // absence.
+                Label {
+                    Text("LAN-only — no relays authorized by this ceremony")
+                        .font(.callout.bold())
+                } icon: {
+                    Image(systemName: "antenna.radiowaves.left.and.right.slash")
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+    }
+
+    /// A relay-ceiling event — its own visual vocabulary (antenna, worded
+    /// title), deliberately unlike the member rows.
+    private func relayRow(_ title: String, _ detail: String, _ color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .foregroundStyle(color)
+            VStack(alignment: .leading) {
+                Text(title)
+                Text(detail)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
         }
     }
@@ -273,6 +338,50 @@ func presentableDescription(_ error: Error) -> String {
     (error as? LocalizedError)?.errorDescription ?? String(describing: error)
 }
 
+/// One signed epoch's persisted, always-exportable artifacts (the
+/// `future/0044` fix): PUBLIC material only (root pub + signed snapshot).
+struct SignedExport: Identifiable, Equatable {
+    let epoch: UInt64
+    let urls: [URL]
+    var id: UInt64 { epoch }
+
+    /// `Documents/SignedArtifacts/epoch-<N>/` — durable app storage; the
+    /// pre-5.2 tmp-dir export was purgeable AND its UI affordance died on
+    /// the next import (the epoch-7 phantom's mechanism).
+    static var root: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SignedArtifacts", isDirectory: true)
+    }
+
+    static func directory(forEpoch epoch: UInt64) -> URL {
+        root.appendingPathComponent("epoch-\(epoch)", isDirectory: true)
+    }
+
+    /// Every persisted export, newest first — rebuilt by scanning the
+    /// directory, so the list survives restarts and needs no second ledger.
+    static func loadAll() -> [SignedExport] {
+        let fm = FileManager.default
+        guard
+            let entries = try? fm.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: nil)
+        else { return [] }
+        return
+            entries
+            .compactMap { dir -> SignedExport? in
+                guard dir.lastPathComponent.hasPrefix("epoch-"),
+                    let epoch = UInt64(dir.lastPathComponent.dropFirst("epoch-".count)),
+                    let files = try? fm.contentsOfDirectory(
+                        at: dir, includingPropertiesForKeys: nil),
+                    !files.isEmpty
+                else { return nil }
+                return SignedExport(
+                    epoch: epoch,
+                    urls: files.sorted { $0.lastPathComponent < $1.lastPathComponent })
+            }
+            .sorted { $0.epoch > $1.epoch }
+    }
+}
+
 @Observable
 final class CeremonyModel {
     var rootExists = SecureEnclaveSigner.rootExists
@@ -284,8 +393,7 @@ final class CeremonyModel {
     var diff: MembershipDiff?
     var confirmedEpochText = ""
     var lossConfirmed = false
-    var exportURLs: [URL]?
-    var exportLabel = ""
+    var signedExports: [SignedExport] = SignedExport.loadAll()
     var status: String?
     var lastError: String?
     var busy = false
@@ -349,10 +457,14 @@ final class CeremonyModel {
             request = loaded
             diff = MembershipDiff.compute(
                 baseline: baseline?.members ?? [],
-                requested: loaded.members)
+                baselineRelays: baseline?.relays,
+                requested: loaded.members,
+                requestedRelays: loaded.relays)
             confirmedEpochText = ""
             lossConfirmed = false
-            exportURLs = nil
+            // Deliberately NOT touching signedExports (future/0044): an
+            // import — including a refused replay — never takes an
+            // already-signed snapshot's export away.
             status = nil
         } catch {
             lastError = presentableDescription(error)
@@ -378,17 +490,16 @@ final class CeremonyModel {
                 store: store,
                 confirmedLastSignedEpoch: confirmed)
 
-            let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ProxenosRootExport", isDirectory: true)
+            // Persist under Documents (future/0044): a durable export per
+            // epoch, never the purgeable tmp dir, never import-clobbered.
+            let dir = SignedExport.directory(forEpoch: artifacts.epoch)
             try FileManager.default.createDirectory(
                 at: dir, withIntermediateDirectories: true)
-            let rootURL = dir.appendingPathComponent("root-pub.sec1")
-            let snapshotURL = dir.appendingPathComponent("snapshot-\(artifacts.epoch).bin")
-            try artifacts.rootPublicKeyX963.write(to: rootURL)
-            try artifacts.snapshot.write(to: snapshotURL)
-
-            exportURLs = [rootURL, snapshotURL]
-            exportLabel = "Share root-pub.sec1 + snapshot-\(artifacts.epoch).bin"
+            try artifacts.rootPublicKeyX963.write(
+                to: dir.appendingPathComponent("root-pub.sec1"))
+            try artifacts.snapshot.write(
+                to: dir.appendingPathComponent("snapshot-\(artifacts.epoch).bin"))
+            signedExports = SignedExport.loadAll()
             let elapsed = Date().timeIntervalSince(started)
             status = String(
                 format: "Signed epoch %llu: %d certs + the snapshot in %.1f s",

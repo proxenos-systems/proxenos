@@ -34,6 +34,7 @@ fn input_strategy() -> impl Strategy<Value = Input> {
         1 => (any::<u64>(), ".{0,16}")
             .prop_map(|(code, reason)| Input::PeerClosed { code, reason }),
         1 => Just(Input::Revoked),
+        1 => Just(Input::RelayDeauthorized),
         1 => Just(Input::LocalShutdown),
         1 => ".{0,16}".prop_map(Input::TransportError),
     ]

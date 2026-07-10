@@ -29,10 +29,24 @@ private func legacyMember(_ name: String, _ fill: String) -> CeremonyRequest.Mem
     .init(name: name, endpointIDHex: String(repeating: fill, count: 32))
 }
 
+/// A canonical relay entry — the fsn1 shape by default.
+private func relay(
+    _ name: String = "fsn1",
+    url: String? = nil,
+    region: String? = "eu-fsn1"
+) -> CeremonyRequest.Relay {
+    .init(
+        name: name,
+        url: url ?? "https://\(name).relay.proxenos.systems",
+        region: region)
+}
+
 private func request(
-    _ members: [CeremonyRequest.Member], id: String = "ceremony-fixed"
+    _ members: [CeremonyRequest.Member],
+    id: String = "ceremony-fixed",
+    relays: [CeremonyRequest.Relay] = []
 ) -> CeremonyRequest {
-    CeremonyRequest(version: 2, ceremonyID: id, members: members)
+    CeremonyRequest(version: 3, ceremonyID: id, members: members, relays: relays)
 }
 
 /// A signer whose presence evaluation fails (the cancelled-Face-ID shape):
@@ -100,8 +114,9 @@ struct MonotonicGuard {
 
     /// Different membership, different digest — the ledger never
     /// over-refuses. Since v2, a request differing ONLY in a capability key
-    /// is a different ceremony, and the version lives in the digest's
-    /// domain prefix so v1 ledger entries can never collide with v2.
+    /// is a different ceremony; since v3 a request differing ONLY in the
+    /// relay ceiling is too. The version lives in the digest's domain
+    /// prefix, so v1/v2 ledger entries can never collide with v3.
     @Test func distinctRequestsHaveDistinctDigests() {
         #expect(
             request([member("a", "11")]).canonicalDigest
@@ -115,11 +130,59 @@ struct MonotonicGuard {
         #expect(
             request([member("a", "11", cap: "d1")]).canonicalDigest
                 != request([member("a", "11", cap: "d2")]).canonicalDigest)
-        let v1Twin = CeremonyRequest(
-            version: 1, ceremonyID: "ceremony-fixed", members: [legacyMember("a", "11")])
+        for version in [1, 2] {
+            let twin = CeremonyRequest(
+                version: version, ceremonyID: "ceremony-fixed",
+                members: [legacyMember("a", "11")], relays: [])
+            #expect(
+                twin.canonicalDigest
+                    != request([legacyMember("a", "11")]).canonicalDigest)
+        }
+
+        // The v3 relay block: a relays-only delta is a DIFFERENT ceremony —
+        // adding one, changing a URL, changing a region — while relay ORDER
+        // is digest-irrelevant (the block is sorted, like the member block).
+        let base = request([member("a", "11")])
         #expect(
-            v1Twin.canonicalDigest
-                != request([legacyMember("a", "11")]).canonicalDigest)
+            base.canonicalDigest
+                != request([member("a", "11")], relays: [relay()]).canonicalDigest)
+        #expect(
+            request([member("a", "11")], relays: [relay()]).canonicalDigest
+                != request(
+                    [member("a", "11")],
+                    relays: [relay(url: "https://fsn1.example.com")]
+                ).canonicalDigest)
+        #expect(
+            request([member("a", "11")], relays: [relay()]).canonicalDigest
+                != request(
+                    [member("a", "11")], relays: [relay(region: "eu-hel1")]
+                ).canonicalDigest)
+        #expect(
+            request([member("a", "11")], relays: [relay("fsn1"), relay("hel1")])
+                .canonicalDigest
+                == request([member("a", "11")], relays: [relay("hel1"), relay("fsn1")])
+                .canonicalDigest)
+    }
+
+    /// The signed ceiling lands in the baseline (byzantion/5.2): the next
+    /// diff compares against what THIS phone last signed, relays included.
+    @Test func relayCeilingPersistsIntoTheBaseline() throws {
+        let store = InMemoryBaselineStore(
+            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+        let ceiling = [relay()]
+        _ = try CeremonyEngine.sign(
+            request: request([member("a", "11")], relays: ceiling),
+            signer: SoftwareSigner(),
+            store: store)
+        #expect(store.baseline?.relays == ceiling)
+
+        // A LAN-only ceremony records the EMPTY set — distinguishable from
+        // the pre-phase-5 nil (never-recorded).
+        _ = try CeremonyEngine.sign(
+            request: request([member("a", "11")], id: "ceremony-2"),
+            signer: SoftwareSigner(),
+            store: store)
+        #expect(store.baseline?.relays == [])
     }
 
     /// The validity-refresh path: identical membership under a FRESH
@@ -251,7 +314,9 @@ struct DiffTable {
     @Test func mixedDiff() {
         let baseline = [member("keep", "11"), member("drop", "22"), member("rekey", "33")]
         let requested = [member("keep", "11"), member("rekey", "44"), member("new", "55")]
-        let diff = MembershipDiff.compute(baseline: baseline, requested: requested)
+        let diff = MembershipDiff.compute(
+            baseline: baseline, baselineRelays: [],
+            requested: requested, requestedRelays: [])
 
         #expect(diff.added == [member("new", "55")])
         #expect(diff.removed == [member("drop", "22")])
@@ -280,7 +345,9 @@ struct DiffTable {
     /// changes are invisible, which is exactly why the loss path warns.
     @Test func emptyBaselineShowsAllAdded() {
         let requested = [member("a", "11"), member("b", "22")]
-        let diff = MembershipDiff.compute(baseline: [], requested: requested)
+        let diff = MembershipDiff.compute(
+            baseline: [], baselineRelays: [],
+            requested: requested, requestedRelays: [])
         #expect(diff.added == requested)
         #expect(diff.removed.isEmpty && diff.unchanged.isEmpty && diff.keyChanged.isEmpty)
         // The new members' capability keys arrive as part of the addition —
@@ -292,7 +359,9 @@ struct DiffTable {
     /// a change.
     @Test func identicalMembershipHasNoChanges() {
         let members = [member("a", "11"), member("b", "22")]
-        let diff = MembershipDiff.compute(baseline: members, requested: members)
+        let diff = MembershipDiff.compute(
+            baseline: members, baselineRelays: [],
+            requested: members, requestedRelays: [])
         #expect(!diff.hasChanges)
         #expect(diff.unchanged == members.sorted { $0.name < $1.name })
     }
@@ -302,8 +371,8 @@ struct DiffTable {
     /// re-cases the capability fill alongside the endpoint fill.)
     @Test func endpointHexCaseDoesNotFakeAKeyChange() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "aa")],
-            requested: [member("a", "AA")])
+            baseline: [member("a", "aa")], baselineRelays: [],
+            requested: [member("a", "AA")], requestedRelays: [])
         #expect(!diff.hasChanges)
         #expect(diff.unchanged.count == 1)
     }
@@ -321,7 +390,9 @@ struct DiffTable {
             member("mac", "11"), member("odin", "22"), member("frigg", "33"),
             member("stray", "44"),
         ]
-        let diff = MembershipDiff.compute(baseline: baseline, requested: requested)
+        let diff = MembershipDiff.compute(
+            baseline: baseline, baselineRelays: [],
+            requested: requested, requestedRelays: [])
 
         #expect(diff.added == [member("stray", "44")])
         #expect(diff.removed.isEmpty)
@@ -337,8 +408,8 @@ struct DiffTable {
     /// addition — the presentation distinguishes them.
     @Test func capabilityRotationIsAChangeNotAnAddition() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11", cap: "d1")],
-            requested: [member("a", "11", cap: "d2")])
+            baseline: [member("a", "11", cap: "d1")], baselineRelays: [],
+            requested: [member("a", "11", cap: "d2")], requestedRelays: [])
         #expect(
             diff.capabilityKeyChanged == [
                 .init(
@@ -354,11 +425,87 @@ struct DiffTable {
     /// describes one slot; neither swallows the other.
     @Test func bothKeysChangedAppearsInBothLists() {
         let diff = MembershipDiff.compute(
-            baseline: [member("a", "11", cap: "d1")],
-            requested: [member("a", "22", cap: "d2")])
+            baseline: [member("a", "11", cap: "d1")], baselineRelays: [],
+            requested: [member("a", "22", cap: "d2")], requestedRelays: [])
         #expect(diff.keyChanged.count == 1)
         #expect(diff.capabilityKeyChanged.count == 1)
         #expect(diff.added.isEmpty && diff.removed.isEmpty && diff.unchanged.isEmpty)
+    }
+
+    /// The relay categories (byzantion/5.2): add/remove/change are their
+    /// OWN rows, keyed by name — member rows are untouched by relay churn,
+    /// and hasChanges includes every relay category.
+    @Test func relayDiffCategoriesAreDistinctFromMemberRows() {
+        let members = [member("a", "11")]
+        let diff = MembershipDiff.compute(
+            baseline: members,
+            baselineRelays: [relay("fsn1"), relay("hel1"), relay("old")],
+            requested: members,
+            requestedRelays: [
+                relay("fsn1", region: "eu-central"),  // region moved
+                relay("hel1"),  // unchanged
+                relay("new1"),  // added
+                // "old" omitted — removed
+            ])
+        #expect(diff.added.isEmpty && diff.removed.isEmpty && diff.keyChanged.isEmpty)
+        #expect(diff.unchanged == members)
+        #expect(diff.relaysAdded == [relay("new1")])
+        #expect(diff.relaysRemoved == [relay("old")])
+        #expect(diff.relayChanged.count == 1)
+        #expect(diff.relayChanged[0].name == "fsn1")
+        #expect(diff.relayChanged[0].new.region == "eu-central")
+        #expect(diff.hasChanges)
+
+        // A relays-only ceremony HAS changes even with identical members.
+        let relaysOnly = MembershipDiff.compute(
+            baseline: members, baselineRelays: [],
+            requested: members, requestedRelays: [relay()])
+        #expect(relaysOnly.hasChanges)
+        #expect(relaysOnly.relaysAdded == [relay()])
+    }
+
+    /// A URL rotation under a stable name is a CHANGE keyed by that name —
+    /// never remove+re-add churn (the KeyChange idiom for relays).
+    @Test func relayURLRotationIsAChangeNotChurn() {
+        let diff = MembershipDiff.compute(
+            baseline: [member("a", "11")], baselineRelays: [relay("fsn1")],
+            requested: [member("a", "11")],
+            requestedRelays: [relay("fsn1", url: "https://fsn1.other.example.com")])
+        #expect(diff.relaysAdded.isEmpty && diff.relaysRemoved.isEmpty)
+        #expect(diff.relayChanged.count == 1)
+        #expect(diff.relayChanged[0].old == relay("fsn1"))
+        #expect(diff.relayChanged[0].new.url == "https://fsn1.other.example.com")
+    }
+
+    /// A pre-phase-5 baseline (relays never recorded, nil) diffs every
+    /// requested relay as an ADDITION — correct and loud, never "unchanged"
+    /// — and shows no phantom removals.
+    @Test func nilBaselineRelaysShowAllAdditions() {
+        let diff = MembershipDiff.compute(
+            baseline: [member("a", "11")], baselineRelays: nil,
+            requested: [member("a", "11")], requestedRelays: [relay()])
+        #expect(diff.relaysAdded == [relay()])
+        #expect(diff.relaysRemoved.isEmpty && diff.relayChanged.isEmpty)
+        #expect(diff.hasChanges)
+
+        // nil baseline + the explicit LAN-only request: no relay rows at
+        // all (the banner is the UI's job); membership alone decides
+        // hasChanges.
+        let lanOnly = MembershipDiff.compute(
+            baseline: [member("a", "11")], baselineRelays: nil,
+            requested: [member("a", "11")], requestedRelays: [])
+        #expect(!lanOnly.hasChanges)
+    }
+
+    /// An identical ceiling (order-insensitively keyed by name) is not a
+    /// change: the validity-refresh re-mint stays changeless under v3.
+    @Test func identicalCeilingHasNoRelayChanges() {
+        let ceiling = [relay("fsn1"), relay("hel1", region: nil)]
+        let diff = MembershipDiff.compute(
+            baseline: [member("a", "11")], baselineRelays: ceiling,
+            requested: [member("a", "11")],
+            requestedRelays: [relay("hel1", region: nil), relay("fsn1")])
+        #expect(!diff.hasChanges)
     }
 }
 
@@ -367,7 +514,7 @@ struct RequestVersionTable {
         try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
     }
 
-    /// A well-formed v2 member as JSON: distinct 32-byte endpoint and
+    /// A well-formed member as JSON: distinct 32-byte endpoint and
     /// capability keys.
     private static func memberJSON(
         _ name: String, endpoint: String, capability: String
@@ -377,112 +524,208 @@ struct RequestVersionTable {
     }
 
     private static let goodMember = memberJSON("a", endpoint: "11", capability: "c1")
+    private static let goodRelay =
+        #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu-fsn1"}"#
 
-    @Test func version2Parses() throws {
+    /// `{"version": 3, "ceremony_id": "c-1", <rest>}` — the well-formed
+    /// preamble every table case composes against.
+    private static func v3(_ rest: String) -> String {
+        #"{"version": 3, "ceremony_id": "c-1", "# + rest + "}"
+    }
+
+    @Test func version3Parses() throws {
         let parsed = try decode(
-            #"{"version": 2, "ceremony_id": "c-1", "members": ["# + Self.goodMember + "]}")
-        #expect(parsed.version == 2)
+            Self.v3(
+                #""members": ["# + Self.goodMember + #"], "relays": ["# + Self.goodRelay + "]"))
+        #expect(parsed.version == 3)
         #expect(parsed.ceremonyID == "c-1")
         #expect(parsed.members.count == 1)
         #expect(try parsed.members[0].capabilityPubkey() == Data(repeating: 0xC1, count: 32))
+        #expect(parsed.relays == [CeremonyRequest.Relay(
+            name: "fsn1", url: "https://fsn1.relay.proxenos.systems", region: "eu-fsn1")])
+    }
+
+    /// The EMPTY-but-present relay key is the explicit LAN-only posture —
+    /// it parses; and a region-less relay parses with `region` nil.
+    @Test func emptyCeilingAndRegionlessRelayParse() throws {
+        let lanOnly = try decode(
+            Self.v3(#""members": ["# + Self.goodMember + #"], "relays": []"#))
+        #expect(lanOnly.relays.isEmpty)
+
+        let regionless = try decode(
+            Self.v3(
+                #""members": ["# + Self.goodMember
+                    + #"], "relays": [{"name": "hel1", "url": "https://hel1.example.com"}]"#))
+        #expect(regionless.relays[0].region == nil)
     }
 
     /// Versioned from birth: absent and unknown versions are rejected — and
-    /// version 1 is now among the unknowns (byzantion/3.3: the v1 decoder
-    /// dropped unknown fields silently, so requiring capability keys HAD to
-    /// arrive as a version bump; the refusal names the required version).
-    /// The v2 capability-key rules pre-validate on-phone what mint enforces.
+    /// versions 1 AND 2 are now among the unknowns (byzantion/5.2: a v2
+    /// decoder would silently drop an unknown `relays` key, so requiring it
+    /// HAD to arrive as a version bump; the refusal names the required
+    /// version). The v3 relay rules pre-validate on-phone what mint
+    /// enforces, exactly as the v2 capability-key rules did.
     @Test func rejectionTable() {
         let m = Self.goodMember
+        let r = Self.goodRelay
+        let members = #""members": ["# + m + "]"
+        let withRelays = members + #", "relays": ["# + r + "]"
         let cid = #""ceremony_id": "c-1", "#
         let v1Member =
             #"{"name": "a", "endpoint_id": ""# + String(repeating: "11", count: 32) + #""}"#
+        func relayCase(_ relayJSON: String) -> String {
+            Self.v3(members + #", "relays": ["# + relayJSON + "]")
+        }
         let cases: [(json: String, expected: CeremonyRequestError)] = [
-            (#"{"# + cid + #""members": ["# + m + "]}", .unversioned),
+            (#"{"# + cid + withRelays + "}", .unversioned),
             (
                 #"{"version": 1, "# + cid + #""members": ["# + v1Member + "]}",
                 .unsupportedVersion(1)
             ),
-            (#"{"version": 3, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(3)),
-            (#"{"version": 0, "# + cid + #""members": ["# + m + "]}", .unsupportedVersion(0)),
-            (#"{"version": 2, "members": ["# + m + "]}", .missingCeremonyID),
+            (#"{"version": 2, "# + cid + members + "}", .unsupportedVersion(2)),
+            (#"{"version": 4, "# + cid + withRelays + "}", .unsupportedVersion(4)),
+            (#"{"version": 0, "# + cid + withRelays + "}", .unsupportedVersion(0)),
+            (#"{"version": 3, "# + withRelays + "}", .missingCeremonyID),
             (
-                #"{"version": 2, "ceremony_id": "", "members": ["# + m + "]}",
+                #"{"version": 3, "ceremony_id": "", "# + withRelays + "}",
                 .missingCeremonyID
             ),
-            (#"{"version": 2, "# + cid + #""members": []}"#, .empty),
+            (Self.v3(#""members": [], "relays": []"#), .empty),
             (
-                #"{"version": 2, "# + cid
-                    + #""members": [{"name": "a", "endpoint_id": "beef", "#
-                    + #""capability_pubkey": ""# + String(repeating: "c1", count: 32)
-                    + #""}]}"#,
+                Self.v3(
+                    #""members": [{"name": "a", "endpoint_id": "beef", "#
+                        + #""capability_pubkey": ""# + String(repeating: "c1", count: 32)
+                        + #""}], "relays": []"#),
                 .badEndpointID("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["#
-                    + Self.memberJSON("", endpoint: "11", capability: "c1") + "]}",
+                Self.v3(
+                    #""members": ["# + Self.memberJSON("", endpoint: "11", capability: "c1")
+                        + #"], "relays": []"#),
                 .badName
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["# + m + ", "
-                    + Self.memberJSON("a", endpoint: "22", capability: "c2") + "]}",
+                Self.v3(
+                    #""members": ["# + m + ", "
+                        + Self.memberJSON("a", endpoint: "22", capability: "c2")
+                        + #"], "relays": []"#),
                 .duplicateName("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["# + m + ", "
-                    + Self.memberJSON("b", endpoint: "11", capability: "c2") + "]}",
+                Self.v3(
+                    #""members": ["# + m + ", "
+                        + Self.memberJSON("b", endpoint: "11", capability: "c2")
+                        + #"], "relays": []"#),
                 .duplicateEndpointID("b")
             ),
-            // The capability-key rules, one refusal per rule: absent, empty,
-            // malformed (non-hex, wrong length), endpoint-unified (case-
-            // insensitively), duplicated across members.
+            // The capability-key rules (the v2 arms, kept verbatim under v3).
             (
-                #"{"version": 2, "# + cid + #""members": ["# + v1Member + "]}",
+                Self.v3(#""members": ["# + v1Member + #"], "relays": []"#),
                 .missingCapabilityKey("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": [{"name": "a", "endpoint_id": ""#
-                    + String(repeating: "11", count: 32) + #"", "capability_pubkey": ""}]}"#,
+                Self.v3(
+                    #""members": [{"name": "a", "endpoint_id": ""#
+                        + String(repeating: "11", count: 32)
+                        + #"", "capability_pubkey": ""}], "relays": []"#),
                 .missingCapabilityKey("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": [{"name": "a", "endpoint_id": ""#
-                    + String(repeating: "11", count: 32)
-                    + #"", "capability_pubkey": "beef"}]}"#,
+                Self.v3(
+                    #""members": [{"name": "a", "endpoint_id": ""#
+                        + String(repeating: "11", count: 32)
+                        + #"", "capability_pubkey": "beef"}], "relays": []"#),
                 .badCapabilityKey("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["#
-                    + Self.memberJSON("a", endpoint: "11", capability: "zz") + "]}",
+                Self.v3(
+                    #""members": ["# + Self.memberJSON("a", endpoint: "11", capability: "zz")
+                        + #"], "relays": []"#),
                 .badCapabilityKey("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["#
-                    + Self.memberJSON("a", endpoint: "11", capability: "11") + "]}",
+                Self.v3(
+                    #""members": ["# + Self.memberJSON("a", endpoint: "11", capability: "11")
+                        + #"], "relays": []"#),
                 .capabilityEqualsEndpoint("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["#
-                    + Self.memberJSON("a", endpoint: "aa", capability: "AA") + "]}",
+                Self.v3(
+                    #""members": ["# + Self.memberJSON("a", endpoint: "aa", capability: "AA")
+                        + #"], "relays": []"#),
                 .capabilityEqualsEndpoint("a")
             ),
             (
-                #"{"version": 2, "# + cid + #""members": ["# + m + ", "
-                    + Self.memberJSON("b", endpoint: "22", capability: "c1") + "]}",
+                Self.v3(
+                    #""members": ["# + m + ", "
+                        + Self.memberJSON("b", endpoint: "22", capability: "c1")
+                        + #"], "relays": []"#),
                 .duplicateCapabilityKey("b")
+            ),
+            // The v3 relay rules: the REQUIRED key (a missing key is a stale
+            // composer, never "no relays"), then one refusal per
+            // canonical-form rule — the ADR 0019 rider mirrored on-phone.
+            (Self.v3(members), .missingRelays),
+            (
+                relayCase(#"{"name": "", "url": "https://r.example.com"}"#),
+                .badRelayName
+            ),
+            (
+                relayCase(#"{"name": "r", "url": "http://r.example.com"}"#),
+                .badRelayURL("r")
+            ),
+            (relayCase(#"{"name": "r", "url": "not a url"}"#), .badRelayURL("r")),
+            (
+                relayCase(#"{"name": "r", "url": "https://r.example.com."}"#),
+                .badRelayURL("r")
+            ),
+            (
+                relayCase(#"{"name": "r", "url": "https://user@r.example.com"}"#),
+                .badRelayURL("r")
+            ),
+            (
+                relayCase(#"{"name": "r", "url": "https://r.example.com/?x=1"}"#),
+                .badRelayURL("r")
+            ),
+            (
+                relayCase(#"{"name": "r", "url": "https://r.example.com/#frag"}"#),
+                .badRelayURL("r")
+            ),
+            (
+                relayCase(
+                    #"{"name": "r", "url": "https://a.example.com"}, "#
+                        + #"{"name": "r", "url": "https://b.example.com"}"#),
+                .duplicateRelayName("r")
+            ),
+            (
+                // Parsed-equality, not raw strings: case + the default port
+                // + the empty path normalize together.
+                relayCase(
+                    #"{"name": "a", "url": "https://R.Example.Com:443"}, "#
+                        + #"{"name": "b", "url": "https://r.example.com/"}"#),
+                .duplicateRelayURL("b")
             ),
         ]
         for (json, expected) in cases {
-            #expect(throws: expected) { _ = try decode(json) }
+            #expect(throws: expected, "case: \(json)") { _ = try decode(json) }
         }
     }
 
     /// The wrong-version refusal NAMES the required version — the operator
     /// holding a stale composer learns what to regenerate, not just "no".
     @Test func versionRefusalNamesTheRequiredVersion() {
-        let text = presentableDescription(CeremonyRequestError.unsupportedVersion(1))
-        #expect(text.contains("version 1"))
-        #expect(text.contains("understands version 2"))
+        let text = presentableDescription(CeremonyRequestError.unsupportedVersion(2))
+        #expect(text.contains("version 2"))
+        #expect(text.contains("understands version 3"))
+    }
+
+    /// The missing-relays refusal explains the LAN-only rule — the loud
+    /// stale-composer message, not a generic parse error.
+    @Test func missingRelaysRefusalExplainsTheRule() {
+        let text = presentableDescription(CeremonyRequestError.missingRelays)
+        #expect(text.contains("relays"))
+        #expect(text.contains("LAN-only"))
+        #expect(text.contains("stale composer"))
     }
 }
 
@@ -513,6 +756,33 @@ struct BaselineCompat {
         #expect(decoded == baseline)
         #expect(
             decoded.members[0].capabilityPubkeyHex == String(repeating: "c1", count: 32))
+    }
+
+    /// The additive v3 growth (byzantion/5.2): a pre-phase-5 stored baseline
+    /// — no relays key — decodes with `relays` nil (never-recorded), so the
+    /// first v3 diff shows every relay as an addition; and a relay-bearing
+    /// baseline round-trips, the recorded EMPTY set staying distinguishable
+    /// from nil.
+    @Test func prePhase5BaselineDecodesWithNilRelays() throws {
+        let v2Era = #"{"lastSignedEpoch": 8, "members": ["#
+            + #"{"name": "mac", "endpoint_id": ""# + String(repeating: "11", count: 32)
+            + #"", "capability_pubkey": ""# + String(repeating: "c1", count: 32)
+            + #""}], "signedRequestDigests": {"abc": 7}}"#
+        let baseline = try JSONDecoder().decode(Baseline.self, from: Data(v2Era.utf8))
+        #expect(baseline.relays == nil)
+
+        var ceiling = baseline
+        ceiling.relays = [relay()]
+        let decoded = try JSONDecoder().decode(
+            Baseline.self, from: JSONEncoder().encode(ceiling))
+        #expect(decoded.relays == [relay()])
+
+        var lanOnly = baseline
+        lanOnly.relays = []
+        let decodedLanOnly = try JSONDecoder().decode(
+            Baseline.self, from: JSONEncoder().encode(lanOnly))
+        #expect(decodedLanOnly.relays == [])
+        #expect(decodedLanOnly.relays != nil)
     }
 }
 

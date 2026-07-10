@@ -17,6 +17,11 @@ struct Baseline: Codable, Equatable {
     /// the phone genuinely lost its records; the loss path warns for this
     /// reason.
     var signedRequestDigests: [String: UInt64]
+    /// The relay ceiling this phone last signed (byzantion/5.2) —
+    /// Codable-OPTIONAL so a pre-phase-5 stored baseline decodes: `nil` =
+    /// never-recorded, so the first v3 diff shows every relay as an
+    /// ADDITION (correct and loud), never as "unchanged".
+    var relays: [CeremonyRequest.Relay]? = nil
 }
 
 protocol BaselineStore {

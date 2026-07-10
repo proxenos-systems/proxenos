@@ -12,10 +12,10 @@
 
 use prost::Message as _;
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityEnvelopePayload, CapabilityKey, CertPayload, ExternalKeyCustody,
-    KEY_PROVENANCE_SE, SignedSnapshot, SnapshotPayload, VerifierPolicy,
-    external_cert_payload_bytes, external_snapshot_payload_bytes, mint_envelope, verify_cert,
-    verify_envelope,
+    AuthorizedSet, CERT_DOMAIN_LABEL, CapabilityEnvelopePayload, CapabilityKey, CertPayload,
+    ExternalKeyCustody, KEY_PROVENANCE_SE, SNAPSHOT_DOMAIN_LABEL, SignedSnapshot, SnapshotPayload,
+    VerifierPolicy, external_cert_signing_bytes, external_snapshot_signing_bytes, mint_envelope,
+    verify_cert, verify_envelope,
 };
 use serde::Deserialize;
 
@@ -50,9 +50,11 @@ pub fn epoch5_members() -> impl Iterator<Item = &'static str> {
 /// every ceremony's step 5 compares against.
 pub const M15_FINGERPRINT: &str = "9ed016bec53df028";
 
-/// The v2 ceremony request, read side (the compose side lives in
-/// [`crate::ceremony::ceremony_request_v2`]). Deny-unknown is the PHONE's
-/// job; this reader only needs the member triples.
+/// The v2 ceremony request, read side — the CLOSED m34 run's artifact shape
+/// (the compose side moved to v3 at byzantion/5.2:
+/// [`crate::ceremony::ceremony_request_v3`]; a v3-aware reader is the m55
+/// runner's business). Deny-unknown is the PHONE's job; this reader only
+/// needs the member triples.
 #[derive(Debug, Deserialize)]
 pub struct V2Request {
     /// Must be 2 (the caller checks and refuses loudly otherwise).
@@ -237,10 +239,11 @@ pub fn verify_v2_parts(
             member.name
         ));
 
-        // The H6 comparison: rebuild the expected payload bytes with the
-        // production external builder — tag 9 rides through verbatim
-        // (pinned by the byzantion/3.3 snapshot-4 vector).
-        let rebuilt = external_cert_payload_bytes(
+        // The H6 comparison: rebuild the expected signing bytes with the
+        // production external builder — tag 9 rides through verbatim — and
+        // byte-compare the payload underneath (v2 signing bytes are
+        // LABEL || payload).
+        let rebuilt = external_cert_signing_bytes(
             CertPayload {
                 endpoint_id: p.endpoint_id.clone(),
                 device_uuid: member.name.clone(),
@@ -259,7 +262,7 @@ pub fn verify_v2_parts(
             ExternalKeyCustody::SecureEnclave,
             root_pub,
         )?;
-        let identical = rebuilt == cert.payload;
+        let identical = rebuilt.strip_prefix(CERT_DOMAIN_LABEL) == Some(cert.payload.as_slice());
         payload_identity &= identical;
         details.push(format!(
             "member {}: payload_format_identity={identical} not_after={}",
@@ -267,9 +270,15 @@ pub fn verify_v2_parts(
         ));
     }
 
-    let snapshot_payload_identity =
-        external_snapshot_payload_bytes(expected_epoch, &payload.certs, None, root_pub)?
-            == snap.payload;
+    let snapshot_payload_identity = external_snapshot_signing_bytes(
+        expected_epoch,
+        &payload.certs,
+        None,
+        &payload.relays,
+        root_pub,
+    )?
+    .strip_prefix(SNAPSHOT_DOMAIN_LABEL)
+        == Some(snap.payload.as_slice());
 
     Ok(VerifyV2Outcome {
         admitted,
@@ -319,7 +328,9 @@ mod tests {
     use super::*;
     use p256::ecdsa::signature::Signer;
     use p256::ecdsa::{Signature, SigningKey};
-    use proxenos_mesh_cert::{assemble_cert, assemble_snapshot};
+    use proxenos_mesh_cert::{
+        assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
+    };
 
     const NOW: u64 = 1_800_000_000;
 
@@ -393,19 +404,21 @@ mod tests {
             .iter()
             .map(|(name, id, seed)| {
                 let cap = CapabilityKey::from_seed(seed).public_bytes().to_vec();
-                let bytes = external_cert_payload_bytes(
+                let bytes = external_cert_signing_bytes(
                     phone_like_fields(name, *id, cap),
                     ExternalKeyCustody::SecureEnclave,
                     &issuer,
                 )
                 .unwrap();
                 let sig: Signature = signer.sign(&bytes);
-                assemble_cert(bytes, sig.to_bytes().to_vec())
+                assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
             })
             .collect();
-        let payload = external_snapshot_payload_bytes(epoch, &certs, None, &issuer).unwrap();
-        let sig: Signature = signer.sign(&payload);
-        let snap = assemble_snapshot(payload, sig.to_bytes().to_vec());
+        let signing_bytes =
+            external_snapshot_signing_bytes(epoch, &certs, None, &[], &issuer).unwrap();
+        let sig: Signature = signer.sign(&signing_bytes);
+        let snap =
+            assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec()).unwrap();
         (issuer, snap.encode_to_vec())
     }
 
@@ -455,19 +468,21 @@ mod tests {
         let certs: Vec<_> = members
             .iter()
             .map(|(name, id, _)| {
-                let bytes = external_cert_payload_bytes(
+                let bytes = external_cert_signing_bytes(
                     phone_like_fields(name, *id, vec![]),
                     ExternalKeyCustody::SecureEnclave,
                     &issuer,
                 )
                 .unwrap();
                 let sig: Signature = signer.sign(&bytes);
-                assemble_cert(bytes, sig.to_bytes().to_vec())
+                assemble_cert_from_signing_bytes(bytes, sig.to_bytes().to_vec()).unwrap()
             })
             .collect();
-        let payload = external_snapshot_payload_bytes(4, &certs, None, &issuer).unwrap();
-        let sig: Signature = signer.sign(&payload);
-        let snap = assemble_snapshot(payload, sig.to_bytes().to_vec()).encode_to_vec();
+        let signing_bytes = external_snapshot_signing_bytes(4, &certs, None, &[], &issuer).unwrap();
+        let sig: Signature = signer.sign(&signing_bytes);
+        let snap = assemble_snapshot_from_signing_bytes(signing_bytes, sig.to_bytes().to_vec())
+            .unwrap()
+            .encode_to_vec();
         let out = verify_v2_parts(&issuer, &snap, &request(&members), 4, NOW).unwrap();
         assert!(!out.capability_slots_ok && !out.payload_identity && !out.all_ok());
     }

@@ -164,7 +164,10 @@ relay_urls = ["https://relay.example.org"]
         let coord = cfg.coordinator.expect("coordinator on");
         assert_eq!(coord.relay_urls, vec!["https://relay.example.org"]);
 
-        // Relay-less LAN coordinator — just a config (fork 1).
+        // Relay-less LAN coordinator — just a config (fork 1); the
+        // FORMALIZED coordinator-only mode as of byzantion/5.4 (`future/0043`
+        // §6 item 1): the LAN-only membership-distribution answer, named in
+        // the README.
         let cfg: Config = toml::from_str(
             r#"
 root_pub = "/r.sec1"

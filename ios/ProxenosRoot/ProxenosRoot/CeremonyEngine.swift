@@ -79,7 +79,7 @@ enum CeremonyEngine {
         let notAfter = UInt64(now.timeIntervalSince1970) + validitySeconds
         var encodedCerts: [Data] = []
         for member in request.members {
-            let payload = try MeshCertFFI.certPayloadBytesSE(
+            let signingBytes = try MeshCertFFI.certSigningBytesSE(
                 endpointID: try member.endpointID(),
                 deviceUUID: member.name,
                 userID: "operator",
@@ -89,24 +89,32 @@ enum CeremonyEngine {
                 notAfterUnix: notAfter,
                 capabilityPubkey: try member.capabilityPubkey(),
                 issuerPublicKeyX963: issuer)
-            let cert = try MeshCertFFI.assembleCert(
-                payloadBytes: payload,
-                signatureRS64: try signer.sign(payload))
+            let cert = try MeshCertFFI.assembleCertFromSigningBytes(
+                signingBytes: signingBytes,
+                signatureRS64: try signer.sign(signingBytes))
             encodedCerts.append(cert)
         }
 
-        let snapshotPayload = try MeshCertFFI.snapshotPayloadBytes(
+        // The v3 request's relay ceiling rides the snapshot (byzantion/5.2)
+        // — the v3 decode already pre-validated every entry, so the shim's
+        // relay refusal is unreachable from an imported request; an empty
+        // set is the signed LAN-only posture.
+        let snapshotSigningBytes = try MeshCertFFI.snapshotSigningBytes(
             epoch: epoch,
             encodedCerts: encodedCerts,
+            relays: request.relays.map {
+                FFIRelay(name: $0.name, url: $0.url, region: $0.region ?? "")
+            },
             authorityPublicKeyX963: issuer)
-        let snapshot = try MeshCertFFI.assembleSnapshot(
-            payloadBytes: snapshotPayload,
-            signatureRS64: try signer.sign(snapshotPayload))
+        let snapshot = try MeshCertFFI.assembleSnapshotFromSigningBytes(
+            signingBytes: snapshotSigningBytes,
+            signatureRS64: try signer.sign(snapshotSigningBytes))
 
         var next = baseline
         next.lastSignedEpoch = epoch
         next.members = request.members
         next.signedRequestDigests[digest] = epoch
+        next.relays = request.relays
         try store.save(next)
 
         return Artifacts(

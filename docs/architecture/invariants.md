@@ -61,7 +61,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator}` append-only; payload growth is append-only
+  `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
+  byzantion/5.4 — an inbound coord publish that installs is the seat's own
+  trust-state transition, the SAME kinds); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -1673,9 +1675,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   software-key downgrade from "impersonate an endpoint" to "forge capability grants").
   Ed25519 was rejected as the cert/ROOT algorithm because no secure element reliably
   implements it — iroh's Ed25519 *transport* identity does not reopen that decision.
-- **The cert format is FROZEN at byzantion/1.2 — all seven checklist items decided
-  and enforced in `proxenos-mesh-cert` (ADR 0015 as amended by ADR 0016).** The
-  resolved shapes: ① the type-tagged transport-key slot; ② **cert-hash revocation
+- **The cert format was FROZEN at byzantion/1.2 — all seven checklist items decided
+  and enforced in `proxenos-mesh-cert` (ADR 0015 as amended by ADR 0016); succeeded
+  by format v2 at byzantion/5.1 (the next bullet) with every ①–⑦ decision standing.**
+  The resolved shapes: ① the type-tagged transport-key slot; ② **cert-hash revocation
   DECLINED** — device-scoped revocation stays the only revocation namespace;
   retiring a superseded cert is *omitting it from the next snapshot* (atomic with
   provisioning the replacement; resurrection-by-replay blocked by the epoch).
@@ -1712,6 +1715,21 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   byte-stability remains the standing contract); any further trust-affecting
   change is a new cert/snapshot `format_version`; pre-freeze artifacts
   re-mint, never convert.
+- The cert/snapshot formats are **v2 as of byzantion/5.1 (ADR 0019)**:
+  every root-signed type (cert, snapshot, revocation) signs
+  `LABEL || payload` under a per-type, per-version, NUL-terminated
+  domain label (`future/0042` discharged — separation by construction,
+  not field-layout accident); the snapshot payload carries the
+  **authorized-relay set** (`RelayEntry { name, url, roles, region }`,
+  tag 6 — authorization + service metadata, NEVER mesh peers; roles are
+  closed bitflags, per-bit ignore-unknown; the empty set is the
+  LAN-only posture). Verifiers are STRICT v2-only (v1 refused loudly by
+  name — the retained v1 vectors are executable refusal fixtures). The
+  byzantion/1.2 freeze DISCIPLINE continues at v2 verbatim: tags and
+  label constants are append-only, verifiers reject unknown versions,
+  and any further trust-affecting change is a v3 + a new ADR
+  (`0042`-class riders fold in). The capability envelope is untouched
+  (`ENVELOPE_FORMAT_VERSION` 1 — already domain-separated).
 - **External-signer minting keeps the ⑥ stamping discipline
   (byzantion/1.5).** The `proxenos-mesh-cert` external-mint API
   force-stamps `format_version`/`transport_key_kind`/`key_provenance`/
@@ -1723,10 +1741,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   appended token, never aliased to `strongbox`, ADR 0016); the C-ABI shim
   (`ios/mesh-cert-ffi`, its own workspace) is marshaling only — no trust
   logic outside the gate-covered crate, and the workspace allowed-`unsafe`
-  set is unchanged. The committed vectors under
-  `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language
-  conformance contract; platform fixtures are verified in the DEFAULT
-  gate.
+  set is unchanged. Since byzantion/5.2 the surface is SIGNING-BYTES
+  (mesh-cert v2, ADR 0019): the exact LABELED message crosses the FFI and
+  the assemblers validate + strip the known label — a mismatched label is
+  a typed refusal (marshaling validation, not trust; the consuming
+  machine's verifier stays the one validator) — and the snapshot builder
+  carries the authorized-relay set as three string columns, validated +
+  role-stamped CRATE-side (the shim never stamps a role bit). The
+  committed vectors under `crates/proxenos-mesh-cert/tests/vectors/` are
+  the cross-language conformance contract; platform fixtures are verified
+  in the DEFAULT gate.
 - **Authority/issuer identity is a claim, never a key source.** The
   `authority_key_sec1` (snapshot) and `issuer_key_sec1` (cert) fields say
   which pinned trust anchor to verify against: a verifier MUST resolve them
@@ -1757,6 +1781,36 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
   round-trip is a mesh-phase entry gate.
+- **The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019).** A
+  seat's effective relay set = the snapshot's authorized set ∩
+  `relay_selection` (absent = all-authorized — the transparency default;
+  selection is mutable policy BENEATH the ceiling and can never widen it);
+  config `relay_urls` is BOOTSTRAP-ONLY (honored at installed epoch 0;
+  post-install an out-of-ceiling bootstrap relay is dropped loudly by URL —
+  and the boot install runs BEFORE bind, so the bind posture derives from
+  the installed ceiling, never from config once one exists). Composed relay
+  hints — directory-derived, static `[[mesh.peers]]`, AND the coordinator
+  client's config-sourced hint (the third dial site, discovered and covered
+  at the 5.3 close) — outside the ceiling are STRIPPED at dial time, never
+  dial-refused (no DoS lever; `relay_hint_stripped` once per (peer,
+  epoch)); the seat's self-published `relay_url` derives from the effective
+  set per publish (first entry; none ⇒ absent). Within-posture ceiling
+  changes apply LIVE (`insert_relay`/`remove_relay`, executed on ONE
+  ordered task so an add/remove pair can never reorder across installs);
+  the 0→n posture flip is stage-until-rebind (the recorded floor —
+  `RelayMode::Disabled` constructs no relay transport), while n→0 removals
+  land live with the idle relay transport as the WARN-logged rebind remnant
+  (an as-built recast of the staged symmetric "0↔n stages" reading).
+  De-authorized relays are sweep-covered within one poll tick on LIVE-PATH
+  attribution (the shipped ledger-6 shape; the map-removal fallback stays
+  on the shelf): a registered connection whose SELECTED path transits an
+  out-of-ceiling relay terminates (close 5, reason `relay_deauthorized` —
+  parity with the revocation sweep); `Unknown` (unmeasured) never
+  terminates, and the no-selection Relay/Mixed shapes fail closed toward
+  terminate. URL comparison is parsed-`RelayUrl` equality, never raw
+  strings. An empty INSTALLED ceiling is the signed LAN-only posture
+  (`RelayMode::Disabled`; admission unchanged — admission-beats-discovery
+  stands).
 - **The proxd mesh supervisor owns live-connection enforcement
   (byzantion/1.3).** On snapshot-epoch advance, connections whose peer left
   the `AuthorizedSet` are torn down in BOTH directions (we-dialed and
@@ -1776,9 +1830,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `CapabilityIssue`; cross-host re-delegation is default-deny
   (`future/0006`/`0033` triggers recorded). The a2a ALPN is bound IFF a
   handler is configured (fail-closed); presence connections still close
-  unexpected streams unread; inbound `proxenos/coord/1` remains prohibited
-  (`future/0043` §7 — byzantion/phase-5, re-placed at the phase-4 kickoff:
-  the phase-4 PRD's ledger entry 1). The a2a stream semantics are a
+  unexpected streams unread. Inbound `proxenos/coord/1` on the daemon
+  endpoint is SERVED as of byzantion/5.4 (`serve_coordinator`, default
+  false — the phase-2 tripwire retired deliberately with ADR 0020, exactly
+  as the plan of record instructed). The a2a stream semantics are a
   two-way door behind the ALPN version; the envelope wire format is FROZEN
   from birth (domain-separated signature, golden-vectored; a
   trust-affecting change is a new envelope `format_version`).
@@ -1808,8 +1863,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   logged; the at-rest wrap rides `future/0036`). Production ALPNs are
   namespaced `proxenos/<service>/<version>` and the registry is
   APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/coord/1`
-  (bound, byzantion/2.1 — agora's coordination service, spoken client-side
-  by the daemon); `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
+  (bound — the coordination service: served by `proxenos-agora` AND, as of
+  byzantion/5.4, by the daemon supervisor IFF `serve_coordinator`
+  (fail-closed; ADR 0020); spoken client-side by every seat);
+  `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
   a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
   (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
@@ -1819,7 +1876,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
   inference; advisory only — NO model IDs or namespace strings ever enter
-  the directory, ADR 0018).
+  the directory, ADR 0018); `coord` joined at byzantion/5.4
+  (self-published IFF the seat serves the embedded coordinator; advisory
+  AND consumed — derived coordinator polling).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —
@@ -1829,15 +1888,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `network_distance` input (telemetry semantics unchanged — advisory,
   never a state or authorization input).
   byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
-  plural, file-only) beside the file source — both feed the ONE caller-owned
-  install gate (highest valid epoch wins; the three snapshot events carry
-  the append-only `source ∈ {file, coordinator}` field, and the daemon's
-  audit pump appends the three `mesh.*` kinds off the supervisor's
+  plural, file-only) beside the file source — every source feeds the ONE
+  caller-owned install gate (highest valid epoch wins; the three snapshot
+  events carry the append-only `source ∈ {file, coordinator, publish}`
+  field — `publish` from byzantion/5.4's inbound-publish source — and the
+  daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated); derived dialing from membership ∩
-  directory (the static list is the manual override); mDNS LAN discovery
-  default-on when mesh is on (`lan_discovery = false` to disable) — a
-  stated local-segment broadcast concession, admission-gated; the service
-  name `proxenosv1` is append-only like the ALPN registry.
+  directory (the static list is the manual override; since byzantion/5.4 a
+  serving seat's OWN directory feeds it too, and coordinator fetch targets
+  derive the same way — membership ∩ directory-`coord`, static
+  `[[mesh.coordinators]]` demoted to bootstrap + manual override); mDNS
+  LAN discovery default-on when mesh is on (`lan_discovery = false` to
+  disable) — a stated local-segment broadcast concession, admission-gated;
+  the service name `proxenosv1` is append-only like the ALPN registry.
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no
@@ -1855,6 +1918,25 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   limitation is stated: withholding or a stale restart delays updates within
   the poll/reconciliation bound; it can never forge, roll back, or re-admit
   past consumers' own verification.
+- **The coordinator serving half is embedded in proxd as of byzantion/5.4
+  (ADR 0020) — under the ZDR guard, structurally.** ONE state, ONE gate:
+  the embedded coordinator serves the seat's OWN installed set/bytes (no
+  second root, policy, or epoch); inbound `Publish` feeds the seat's
+  install gate (`source = "publish"`, append-only) with the immediate
+  sweep; served traffic (fetch/directory) is NEVER audited and emits NO
+  MeshEvents — a per-fetch entry in the durable chain would itself retain
+  the conceded metadata envelope; serving telemetry is tracing-level
+  (target `agora`). The crate hosting the serving half (`proxenos-mesh`)
+  takes NO `proxenos-store`/`proxenos-audit` edge — CI-pinned (the
+  `cargo tree` deny-step; agora likewise). The RELAY half NEVER enters
+  proxd (minimal blast radius — the standalone agora binary stays the
+  infrastructure persona; coordinator-only mode is its formalized LAN
+  shape). Coordinators self-advertise the append-only directory service
+  string `coord`; seats derive coordinator fetch targets from membership ∩
+  directory (static `[[mesh.coordinators]]` = bootstrap + manual
+  override). Coord serving is membership-admission-gated only —
+  deliberately NO capability envelope (it distributes self-authenticating
+  artifacts and exercises no authority).
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry
@@ -1878,15 +1960,44 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
-- **The ceremony request schema is version 2 (byzantion/3.3): capability keys
-  are required per member.** Proxenos Root accepts v2 ONLY (v1 →
-  `unsupportedVersion`, loudly — the additive-field-on-v1 path was rejected
-  because the v1 decoder drops unknown fields silently); `capability_pubkey`
-  is 32-byte hex, required, and ≠ `endpoint_id` per member (pre-validated
-  on-phone; enforced at mint). The request stays epoch-free; the replay
-  digest folds the fresh `ceremony_id` as before. Capability-key custody is
-  the transport-key idiom: `<state_dir>/mesh/capability.key`, 0600, hex-seed,
-  never logged, at-rest wrap rides `future/0036`.
+- The ceremony request schema is **version 3 (byzantion/5.2)**:
+  `capability_pubkey` stays required per member (the v2 rules), and
+  **`relays` is REQUIRED — may be empty** (LAN-only is explicit, never
+  an omission accident; a stale v2 composer fails loudly instead of
+  silently minting an empty ceiling — and the Mac-side composer mirrors
+  the discipline: `--relay …` XOR `--lan-only`, an unstated ceiling
+  refuses at compose; the phone's diff screen stays the second gate).
+  Proxenos Root accepts v3 ONLY (v1/v2 → `unsupportedVersion`, loudly,
+  naming the version). Relay entries pre-validate on-phone as a MIRROR
+  of the mint rules — canonical https URL (non-empty host, no trailing
+  dot, no userinfo/query/fragment), non-empty unique names, unique
+  NORMALIZED URLs (lowercased host, default port dropped — the
+  parsed-equality approximation); the crate re-validates
+  authoritatively at mint through the shim, which force-stamps the
+  relay roles (the phone check is UX-loud pre-validation, never the
+  enforcement). The replay digest folds a sorted length-prefixed relay
+  block (name, url, region) AFTER the member block, under the
+  version-interpolated domain prefix — v3 digests can never collide
+  with v1/v2 ledger entries, a relays-only delta is a DIFFERENT
+  ceremony, and the empty set contributes no block (its explicitness is
+  the REQUIRED key + the version prefix). Relay diffs render as their
+  OWN rows, never member churn (adds/removes/changes keyed by the
+  stable name — URL rotation under a name is a change, not
+  remove+re-add; an empty requested ceiling shows the explicit
+  "LAN-only" banner). The baseline's relay set is Codable-OPTIONAL: a
+  pre-phase-5 stored baseline decodes with it `nil` (= never-recorded ⇒
+  the first v3 diff shows every relay as an ADDITION), and the recorded
+  EMPTY set stays distinguishable from `nil`. The request stays
+  epoch-free; the ledger mechanism and baseline monotonicity are
+  unchanged (no second ledger). **Signed artifacts persist**
+  (`future/0044` resolved at byzantion/5.2): every signed epoch's
+  root-pub + snapshot land under the app's
+  `Documents/SignedArtifacts/epoch-<N>/` (public material only — no
+  secrets) with a standing per-epoch export list DECOUPLED from import
+  state; no subsequent import — including the monotonic-guard replay —
+  may clobber a signed snapshot's export. Capability-key custody is the
+  transport-key idiom: `<state_dir>/mesh/capability.key`, 0600,
+  hex-seed, never logged, at-rest wrap rides `future/0036`.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with
@@ -1923,6 +2034,23 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   revoked peer's generation mid-stream, and the coordinator learning
   nothing. The host listener gained nothing; the egress proxy is untouched;
   `endpoint_url` never crossed a node boundary.
+- **Fleet discovery is recorded-live as of byzantion/5.5**
+  (`results/M5.5.jsonl`): a relay region was authorized and later
+  de-authorized by phone ceremony alone — zero seat config edits, zero
+  seat restarts, the ceiling stripping unauthorized hints and the sweep
+  tearing down de-authorized paths — and a proxd-embedded coordinator
+  distributed an epoch with the standing relay's agora out of the loop,
+  under `Production` + the durable SE root, with the serving seat's state
+  dir byte-unchanged and the audit kind set untouched (51). Recorded
+  as-built (not masked): a v1 laggard refuses a v2 push by SIGNATURE, not
+  by version name (the version-first gate is a v2-verifier property — the
+  version-naming refusal is the v2-verifier direction); and the
+  de-authorization sweep landed as the pre-recorded map-removal FALLBACK
+  shape (iroh 1.0.1's cached relay path outlives `remove_relay` for a peer
+  stuck on the de-authorized relay — the sweep's purpose, severing the
+  authorized-relay path on epoch advance, holds; re-establishment is via
+  the standing relay once the peer advances epoch). Full close text in the
+  PRD 5.5 section.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the
