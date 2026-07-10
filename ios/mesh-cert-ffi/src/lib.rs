@@ -7,8 +7,16 @@
 //! calls and back for the platform enclave layers (Swift/SE now, Kotlin
 //! later).
 //!
+//! Since byzantion/5.2 the ABI speaks the crate's **signing-bytes** surface
+//! (mesh-cert format v2, ADR 0019): the builders return the LABELED message
+//! (`LABEL || payload_bytes`) the platform signs opaquely, the assemblers
+//! validate + strip the known label, and the snapshot builder carries the
+//! authorized-relay set (three parallel string columns; the crate validates
+//! and force-stamps roles). The v1 symbols are DELETED — shim and app
+//! version together; a stale caller fails at link, loudly.
+//!
 //! Custody is closed **structurally** at the ABI: one entry point per
-//! custody class ([`pxm_external_cert_payload_bytes_se`]), never a numeric
+//! custody class ([`pxm_external_cert_signing_bytes_se`]), never a numeric
 //! custody parameter — the C mirror of the crate's closed
 //! [`ExternalKeyCustody`] enum. A future custody class (StrongBox with the
 //! Android app; TPM-/server-enclave-class per ADR 0016's append-only token
@@ -20,8 +28,9 @@
 
 use prost::Message;
 use proxenos_mesh_cert::{
-    CertError, CertPayload, DeviceCert, ExternalKeyCustody, assemble_cert, assemble_snapshot,
-    external_cert_payload_bytes, external_snapshot_payload_bytes,
+    CertError, CertPayload, DeviceCert, ExternalKeyCustody, RelayEntry,
+    assemble_cert_from_signing_bytes, assemble_snapshot_from_signing_bytes,
+    external_cert_signing_bytes, external_snapshot_signing_bytes,
 };
 
 /// Success.
@@ -39,12 +48,21 @@ pub const PXM_ERR_BAD_CERT_BYTES: i32 = 4;
 /// An error the marshaling layer did not expect from the crate — a shim bug
 /// (or a crate API change the shim missed), never a caller error.
 pub const PXM_ERR_INTERNAL: i32 = 5;
+/// A relay entry failed the crate's mint-time validation (the canonical-form
+/// rules: https, non-empty host, no trailing dot, no userinfo/query/fragment;
+/// non-empty unique names; URL uniqueness after parse). byzantion/5.2.
+pub const PXM_ERR_INVALID_RELAY_ENTRY: i32 = 6;
+/// Signing bytes handed to an assembler do not start with the expected
+/// domain label — a stale or cross-typed signer output. byzantion/5.2.
+pub const PXM_ERR_SIGNING_BYTES_LABEL: i32 = 7;
 
 fn code_for(err: CertError) -> i32 {
     match err {
         CertError::BadRootKey => PXM_ERR_BAD_ROOT_KEY,
         CertError::UnifiedKeySlots => PXM_ERR_UNIFIED_KEY_SLOTS,
-        // The payload builders can only return the two variants above today;
+        CertError::InvalidRelayEntry(_) => PXM_ERR_INVALID_RELAY_ENTRY,
+        CertError::SigningBytesLabelMismatch => PXM_ERR_SIGNING_BYTES_LABEL,
+        // The builders/assemblers can only return the variants above today;
         // anything else means the crate grew a failure mode the shim does
         // not map yet — surface loudly as a shim bug, not a caller error.
         _ => PXM_ERR_INTERNAL,
@@ -84,6 +102,36 @@ unsafe fn arg_string(ptr: *const u8, len: usize) -> Result<String, i32> {
         .map_err(|_| PXM_ERR_INVALID_ARGUMENT)
 }
 
+/// Read one parallel string column (`count` UTF-8 buffers). NULL arrays are
+/// permitted only when `count == 0`.
+///
+/// # Safety
+///
+/// `ptrs`/`lens` must be valid for `count` elements; each `(ptrs[i],
+/// lens[i])` must satisfy the [`arg_slice`] buffer contract.
+unsafe fn arg_string_column(
+    ptrs: *const *const u8,
+    lens: *const usize,
+    count: usize,
+) -> Result<Vec<String>, i32> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    if ptrs.is_null() || lens.is_null() {
+        return Err(PXM_ERR_INVALID_ARGUMENT);
+    }
+    // SAFETY: the two arrays are valid for `count` elements per this
+    // function's contract; each element access forwards it to arg_string.
+    unsafe {
+        let ptrs = std::slice::from_raw_parts(ptrs, count);
+        let lens = std::slice::from_raw_parts(lens, count);
+        ptrs.iter()
+            .zip(lens)
+            .map(|(&ptr, &len)| arg_string(ptr, len))
+            .collect()
+    }
+}
+
 /// Hand a `Vec` to the caller as a `(ptr, len)` pair owned by the shim
 /// allocator; the caller MUST release it via [`pxm_buf_free`] exactly once.
 ///
@@ -107,9 +155,9 @@ unsafe fn write_out(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) 
 
 /// # Safety
 ///
-/// Same contract as [`pxm_external_cert_payload_bytes_se`].
+/// Same contract as [`pxm_external_cert_signing_bytes_se`].
 #[allow(clippy::too_many_arguments)] // the C ABI mirrors CertPayload's field list
-unsafe fn cert_payload_bytes_impl(
+unsafe fn cert_signing_bytes_impl(
     custody: ExternalKeyCustody,
     endpoint_id: *const u8,
     endpoint_id_len: usize,
@@ -136,7 +184,7 @@ unsafe fn cert_payload_bytes_impl(
             role: arg_string(role_utf8, role_len)?,
             chain_depth,
             // No route-carrying provision flow exists; the field joins the
-            // ABI when one does (it stays empty in every v1 flow).
+            // ABI when one does (it stays empty in every flow).
             allowed_routes: vec![],
             not_after_unix,
             format_version: 0, // stamped by the crate
@@ -147,18 +195,19 @@ unsafe fn cert_payload_bytes_impl(
             issuer_key_sec1: vec![], // stamped by the crate
         };
         let issuer = arg_slice(issuer_pub_sec1, issuer_pub_sec1_len)?;
-        external_cert_payload_bytes(payload, custody, issuer).map_err(code_for)
+        external_cert_signing_bytes(payload, custody, issuer).map_err(code_for)
     }
 }
 
-/// Build the canonical, ready-to-sign DeviceCert payload bytes with
+/// Build the canonical, ready-to-sign DeviceCert SIGNING BYTES with
 /// **Secure-Enclave** custody (`proxenos-mesh-cert`'s
-/// `external_cert_payload_bytes` under `ExternalKeyCustody::SecureEnclave`).
+/// `external_cert_signing_bytes` under `ExternalKeyCustody::SecureEnclave`).
 /// The crate — not the caller — stamps `format_version`,
 /// `transport_key_kind`, `key_provenance` (`se`), and `issuer_key_sec1`,
-/// and refuses the forbidden key-slot unification. The out-buffer is the
-/// EXACT message to sign (P-256/ECDSA over SHA-256, 64-byte `r||s`);
-/// reattach the signature with [`pxm_assemble_cert`].
+/// refuses the forbidden key-slot unification, and prefixes the per-type
+/// domain label. The out-buffer is the EXACT message to sign (P-256/ECDSA
+/// over SHA-256, 64-byte `r||s`); reattach the signature with
+/// [`pxm_assemble_cert_from_signing_bytes`].
 ///
 /// # Safety
 ///
@@ -169,7 +218,7 @@ unsafe fn cert_payload_bytes_impl(
 /// [`pxm_buf_free`] exactly once.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)] // the C ABI mirrors CertPayload's field list
-pub unsafe extern "C" fn pxm_external_cert_payload_bytes_se(
+pub unsafe extern "C" fn pxm_external_cert_signing_bytes_se(
     endpoint_id: *const u8,
     endpoint_id_len: usize,
     device_uuid_utf8: *const u8,
@@ -190,7 +239,7 @@ pub unsafe extern "C" fn pxm_external_cert_payload_bytes_se(
 ) -> i32 {
     // SAFETY: the entire caller contract is forwarded verbatim.
     unsafe {
-        match cert_payload_bytes_impl(
+        match cert_signing_bytes_impl(
             ExternalKeyCustody::SecureEnclave,
             endpoint_id,
             endpoint_id_len,
@@ -216,17 +265,25 @@ pub unsafe extern "C" fn pxm_external_cert_payload_bytes_se(
 
 /// # Safety
 ///
-/// Same contract as [`pxm_external_snapshot_payload_bytes`].
-unsafe fn snapshot_payload_bytes_impl(
+/// Same contract as [`pxm_external_snapshot_signing_bytes`].
+#[allow(clippy::too_many_arguments)] // the C ABI mirrors the builder's inputs
+unsafe fn snapshot_signing_bytes_impl(
     epoch: u64,
     cert_ptrs: *const *const u8,
     cert_lens: *const usize,
     cert_count: usize,
+    relay_name_ptrs: *const *const u8,
+    relay_name_lens: *const usize,
+    relay_url_ptrs: *const *const u8,
+    relay_url_lens: *const usize,
+    relay_region_ptrs: *const *const u8,
+    relay_region_lens: *const usize,
+    relay_count: usize,
     authority_pub_sec1: *const u8,
     authority_pub_sec1_len: usize,
 ) -> Result<Vec<u8>, i32> {
     // SAFETY: every raw access below forwards this function's caller
-    // contract (the two arrays valid for cert_count elements; each cert
+    // contract (each array valid for its declared element count; each
     // buffer valid per the header's buffer contract).
     unsafe {
         let mut certs = Vec::with_capacity(cert_count);
@@ -241,33 +298,64 @@ unsafe fn snapshot_payload_bytes_impl(
                 certs.push(DeviceCert::decode(bytes).map_err(|_| PXM_ERR_BAD_CERT_BYTES)?);
             }
         }
+        // The relay set as three parallel string columns (byzantion/5.2).
+        // Marshaling only: roles are force-stamped and every canonical-form
+        // rule enforced by the crate; an empty region string = unspecified.
+        let names = arg_string_column(relay_name_ptrs, relay_name_lens, relay_count)?;
+        let urls = arg_string_column(relay_url_ptrs, relay_url_lens, relay_count)?;
+        let regions = arg_string_column(relay_region_ptrs, relay_region_lens, relay_count)?;
+        let relays: Vec<RelayEntry> = names
+            .into_iter()
+            .zip(urls)
+            .zip(regions)
+            .map(|((name, url), region)| RelayEntry {
+                name,
+                url,
+                roles: 0, // stamped by the crate
+                region,
+            })
+            .collect();
         let authority = arg_slice(authority_pub_sec1, authority_pub_sec1_len)?;
         // Revocation is deliberately absent from the ABI: an externally-
         // signed revocation list has no producer (the crate API's recorded
         // trigger — the first phone-driven revocation ceremony).
-        external_snapshot_payload_bytes(epoch, &certs, None, authority).map_err(code_for)
+        external_snapshot_signing_bytes(epoch, &certs, None, &relays, authority).map_err(code_for)
     }
 }
 
-/// Build the canonical, ready-to-sign membership-snapshot payload bytes
-/// (`proxenos-mesh-cert`'s `external_snapshot_payload_bytes`): epoch + the
-/// given ENCODED DeviceCerts, no revocation. The crate stamps the snapshot
-/// format version and the authority claim (`authority_pub_sec1`, the
-/// external signer's own public key). The out-buffer is the exact message
-/// to sign; reattach with [`pxm_assemble_snapshot`].
+/// Build the canonical, ready-to-sign membership-snapshot SIGNING BYTES
+/// (`proxenos-mesh-cert`'s `external_snapshot_signing_bytes`): epoch + the
+/// given ENCODED DeviceCerts + the authorized-relay set, no revocation. The
+/// crate stamps the snapshot format version and the authority claim
+/// (`authority_pub_sec1`, the external signer's own public key), validates
+/// every relay entry (refusing malformed input —
+/// [`PXM_ERR_INVALID_RELAY_ENTRY`]), force-stamps the relay role bit, and
+/// prefixes the domain label. The out-buffer is the exact message to sign;
+/// reattach with [`pxm_assemble_snapshot_from_signing_bytes`].
 ///
 /// # Safety
 ///
 /// `cert_ptrs`/`cert_lens` must be valid for `cert_count` elements (NULL
-/// permitted when `cert_count == 0`), each `(cert_ptrs[i], cert_lens[i])` a
-/// buffer per the header contract holding one encoded DeviceCert; the
-/// remaining pointers as in [`pxm_external_cert_payload_bytes_se`].
+/// permitted when `cert_count == 0`), each element a buffer per the header
+/// contract holding one encoded DeviceCert; the three relay string columns
+/// (`relay_name_*`, `relay_url_*`, `relay_region_*`) must each be valid for
+/// `relay_count` elements (NULL permitted when `relay_count == 0`), each
+/// element a UTF-8 buffer; the remaining pointers as in
+/// [`pxm_external_cert_signing_bytes_se`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pxm_external_snapshot_payload_bytes(
+#[allow(clippy::too_many_arguments)] // the C ABI mirrors the builder's inputs
+pub unsafe extern "C" fn pxm_external_snapshot_signing_bytes(
     epoch: u64,
     cert_ptrs: *const *const u8,
     cert_lens: *const usize,
     cert_count: usize,
+    relay_name_ptrs: *const *const u8,
+    relay_name_lens: *const usize,
+    relay_url_ptrs: *const *const u8,
+    relay_url_lens: *const usize,
+    relay_region_ptrs: *const *const u8,
+    relay_region_lens: *const usize,
+    relay_count: usize,
     authority_pub_sec1: *const u8,
     authority_pub_sec1_len: usize,
     out_ptr: *mut *mut u8,
@@ -275,11 +363,18 @@ pub unsafe extern "C" fn pxm_external_snapshot_payload_bytes(
 ) -> i32 {
     // SAFETY: the entire caller contract is forwarded verbatim.
     unsafe {
-        match snapshot_payload_bytes_impl(
+        match snapshot_signing_bytes_impl(
             epoch,
             cert_ptrs,
             cert_lens,
             cert_count,
+            relay_name_ptrs,
+            relay_name_lens,
+            relay_url_ptrs,
+            relay_url_lens,
+            relay_region_ptrs,
+            relay_region_lens,
+            relay_count,
             authority_pub_sec1,
             authority_pub_sec1_len,
         ) {
@@ -289,20 +384,22 @@ pub unsafe extern "C" fn pxm_external_snapshot_payload_bytes(
     }
 }
 
-/// Assemble an ENCODED DeviceCert from the exact payload bytes
-/// ([`pxm_external_cert_payload_bytes_se`]) and the platform's 64-byte
-/// `r||s` signature over them. Pure marshaling over the crate's pure
-/// constructor — deliberately NO validation here or there: `verify_cert`
-/// (crate-side, on the consuming machine) is the one validator.
+/// Assemble an ENCODED DeviceCert from the exact signing bytes
+/// ([`pxm_external_cert_signing_bytes_se`]) and the platform's 64-byte
+/// `r||s` signature over them. The crate validates + strips the known
+/// domain label ([`PXM_ERR_SIGNING_BYTES_LABEL`] on a stale or cross-typed
+/// signer output) and stores the bare payload — marshaling validation, not
+/// trust: `verify_cert` (crate-side, on the consuming machine) is the one
+/// validator.
 ///
 /// # Safety
 ///
 /// Buffer and out-parameter contract as in
-/// [`pxm_external_cert_payload_bytes_se`].
+/// [`pxm_external_cert_signing_bytes_se`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pxm_assemble_cert(
-    payload: *const u8,
-    payload_len: usize,
+pub unsafe extern "C" fn pxm_assemble_cert_from_signing_bytes(
+    signing_bytes: *const u8,
+    signing_bytes_len: usize,
     sig64: *const u8,
     sig64_len: usize,
     out_ptr: *mut *mut u8,
@@ -310,7 +407,7 @@ pub unsafe extern "C" fn pxm_assemble_cert(
 ) -> i32 {
     // SAFETY: forwarded caller contract on every buffer.
     unsafe {
-        let payload = match arg_slice(payload, payload_len) {
+        let signing = match arg_slice(signing_bytes, signing_bytes_len) {
             Ok(bytes) => bytes.to_vec(),
             Err(code) => return code,
         };
@@ -318,27 +415,27 @@ pub unsafe extern "C" fn pxm_assemble_cert(
             Ok(bytes) => bytes.to_vec(),
             Err(code) => return code,
         };
-        write_out(
-            assemble_cert(payload, sig).encode_to_vec(),
-            out_ptr,
-            out_len,
-        )
+        match assemble_cert_from_signing_bytes(signing, sig) {
+            Ok(cert) => write_out(cert.encode_to_vec(), out_ptr, out_len),
+            Err(err) => code_for(err),
+        }
     }
 }
 
-/// Assemble an ENCODED SignedSnapshot from the exact payload bytes
-/// ([`pxm_external_snapshot_payload_bytes`]) and the platform's 64-byte
-/// `r||s` signature over them. Pure marshaling, like [`pxm_assemble_cert`]
-/// — `AuthorizedSet::from_snapshot` is the validator.
+/// Assemble an ENCODED SignedSnapshot from the exact signing bytes
+/// ([`pxm_external_snapshot_signing_bytes`]) and the platform's 64-byte
+/// `r||s` signature over them. Validates + strips the snapshot domain
+/// label, like [`pxm_assemble_cert_from_signing_bytes`] —
+/// `AuthorizedSet::from_snapshot` is the validator.
 ///
 /// # Safety
 ///
 /// Buffer and out-parameter contract as in
-/// [`pxm_external_cert_payload_bytes_se`].
+/// [`pxm_external_cert_signing_bytes_se`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pxm_assemble_snapshot(
-    payload: *const u8,
-    payload_len: usize,
+pub unsafe extern "C" fn pxm_assemble_snapshot_from_signing_bytes(
+    signing_bytes: *const u8,
+    signing_bytes_len: usize,
     sig64: *const u8,
     sig64_len: usize,
     out_ptr: *mut *mut u8,
@@ -346,7 +443,7 @@ pub unsafe extern "C" fn pxm_assemble_snapshot(
 ) -> i32 {
     // SAFETY: forwarded caller contract on every buffer.
     unsafe {
-        let payload = match arg_slice(payload, payload_len) {
+        let signing = match arg_slice(signing_bytes, signing_bytes_len) {
             Ok(bytes) => bytes.to_vec(),
             Err(code) => return code,
         };
@@ -354,11 +451,10 @@ pub unsafe extern "C" fn pxm_assemble_snapshot(
             Ok(bytes) => bytes.to_vec(),
             Err(code) => return code,
         };
-        write_out(
-            assemble_snapshot(payload, sig).encode_to_vec(),
-            out_ptr,
-            out_len,
-        )
+        match assemble_snapshot_from_signing_bytes(signing, sig) {
+            Ok(snapshot) => write_out(snapshot.encode_to_vec(), out_ptr, out_len),
+            Err(err) => code_for(err),
+        }
     }
 }
 
@@ -384,7 +480,8 @@ mod tests {
     use p256::ecdsa::signature::Signer;
     use p256::ecdsa::{Signature, SigningKey};
     use proxenos_mesh_cert::{
-        AuthorizedSet, KEY_PROVENANCE_SE, SignedSnapshot, VerifierPolicy, verify_cert,
+        AuthorizedSet, CERT_DOMAIN_LABEL, KEY_PROVENANCE_SE, RELAY_ROLE_RELAY, SignedSnapshot,
+        VerifierPolicy, verify_cert,
     };
 
     const NOW: u64 = 1_800_000_000;
@@ -399,7 +496,7 @@ mod tests {
     }
 
     /// Drive the cert entry point exactly as a C caller would.
-    fn se_payload_via_abi(
+    fn se_signing_bytes_via_abi(
         endpoint: &[u8],
         device: &str,
         capability: &[u8],
@@ -409,7 +506,7 @@ mod tests {
         let mut out_len: usize = 0;
         // SAFETY: every (ptr, len) pair below describes a live Rust slice.
         let code = unsafe {
-            pxm_external_cert_payload_bytes_se(
+            pxm_external_cert_signing_bytes_se(
                 endpoint.as_ptr(),
                 endpoint.len(),
                 device.as_ptr(),
@@ -439,6 +536,52 @@ mod tests {
         Ok(take(out, out_len))
     }
 
+    /// Drive the snapshot entry point exactly as a C caller would: encoded
+    /// certs + the relay set as three parallel string columns.
+    fn snapshot_signing_bytes_via_abi(
+        epoch: u64,
+        cert_bufs: &[Vec<u8>],
+        relays: &[(&str, &str, &str)],
+        issuer: &[u8],
+    ) -> Result<Vec<u8>, i32> {
+        let cert_ptrs: Vec<*const u8> = cert_bufs.iter().map(|c| c.as_ptr()).collect();
+        let cert_lens: Vec<usize> = cert_bufs.iter().map(Vec::len).collect();
+        let name_ptrs: Vec<*const u8> = relays.iter().map(|(n, _, _)| n.as_ptr()).collect();
+        let name_lens: Vec<usize> = relays.iter().map(|(n, _, _)| n.len()).collect();
+        let url_ptrs: Vec<*const u8> = relays.iter().map(|(_, u, _)| u.as_ptr()).collect();
+        let url_lens: Vec<usize> = relays.iter().map(|(_, u, _)| u.len()).collect();
+        let region_ptrs: Vec<*const u8> = relays.iter().map(|(_, _, r)| r.as_ptr()).collect();
+        let region_lens: Vec<usize> = relays.iter().map(|(_, _, r)| r.len()).collect();
+
+        let mut out: *mut u8 = std::ptr::null_mut();
+        let mut out_len: usize = 0;
+        // SAFETY: every array is live for its declared count; every element
+        // is a live buffer; out-pointers valid.
+        let code = unsafe {
+            pxm_external_snapshot_signing_bytes(
+                epoch,
+                cert_ptrs.as_ptr(),
+                cert_lens.as_ptr(),
+                cert_bufs.len(),
+                name_ptrs.as_ptr(),
+                name_lens.as_ptr(),
+                url_ptrs.as_ptr(),
+                url_lens.as_ptr(),
+                region_ptrs.as_ptr(),
+                region_lens.as_ptr(),
+                relays.len(),
+                issuer.as_ptr(),
+                issuer.len(),
+                &mut out,
+                &mut out_len,
+            )
+        };
+        if code != PXM_OK {
+            return Err(code);
+        }
+        Ok(take(out, out_len))
+    }
+
     fn assemble_via_abi(
         entry: unsafe extern "C" fn(
             *const u8,
@@ -448,28 +591,30 @@ mod tests {
             *mut *mut u8,
             *mut usize,
         ) -> i32,
-        payload: &[u8],
+        signing_bytes: &[u8],
         sig: &[u8],
-    ) -> Vec<u8> {
+    ) -> Result<Vec<u8>, i32> {
         let mut out: *mut u8 = std::ptr::null_mut();
         let mut out_len: usize = 0;
         // SAFETY: live slices in, valid out-pointers.
         let code = unsafe {
             entry(
-                payload.as_ptr(),
-                payload.len(),
+                signing_bytes.as_ptr(),
+                signing_bytes.len(),
                 sig.as_ptr(),
                 sig.len(),
                 &mut out,
                 &mut out_len,
             )
         };
-        assert_eq!(code, PXM_OK);
-        take(out, out_len)
+        if code != PXM_OK {
+            return Err(code);
+        }
+        Ok(take(out, out_len))
     }
 
     #[test]
-    fn abi_round_trip_verifies_under_production() {
+    fn abi_round_trip_with_relays_verifies_under_production() {
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let a = [1u8; 32];
@@ -477,13 +622,16 @@ mod tests {
 
         let mut cert_bufs = Vec::new();
         for (id, dev) in [(a, "device-a"), (b, "device-b")] {
-            let payload = se_payload_via_abi(&id, dev, &[], &issuer).unwrap();
-            let sig: Signature = signer.sign(&payload);
-            cert_bufs.push(assemble_via_abi(
-                pxm_assemble_cert,
-                &payload,
-                &sig.to_bytes(),
-            ));
+            let signing_bytes = se_signing_bytes_via_abi(&id, dev, &[], &issuer).unwrap();
+            let sig: Signature = signer.sign(&signing_bytes);
+            cert_bufs.push(
+                assemble_via_abi(
+                    pxm_assemble_cert_from_signing_bytes,
+                    &signing_bytes,
+                    &sig.to_bytes(),
+                )
+                .unwrap(),
+            );
         }
 
         // Each assembled cert verifies under Production, provenance se.
@@ -493,35 +641,34 @@ mod tests {
             assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
         }
 
-        // Snapshot over the encoded certs, driven as a C caller would.
-        let ptrs: Vec<*const u8> = cert_bufs.iter().map(|c| c.as_ptr()).collect();
-        let lens: Vec<usize> = cert_bufs.iter().map(Vec::len).collect();
-        let mut out: *mut u8 = std::ptr::null_mut();
-        let mut out_len: usize = 0;
-        // SAFETY: the two arrays are live for cert_count elements; every
-        // element is a live buffer; out-pointers valid.
-        let code = unsafe {
-            pxm_external_snapshot_payload_bytes(
-                1,
-                ptrs.as_ptr(),
-                lens.as_ptr(),
-                cert_bufs.len(),
-                issuer.as_ptr(),
-                issuer.len(),
-                &mut out,
-                &mut out_len,
-            )
-        };
-        assert_eq!(code, PXM_OK);
-        let snap_payload = take(out, out_len);
-        let sig: Signature = signer.sign(&snap_payload);
-        let snap_buf = assemble_via_abi(pxm_assemble_snapshot, &snap_payload, &sig.to_bytes());
+        // Snapshot over the encoded certs + one relay entry (empty region =
+        // unspecified is the second entry's shape).
+        let relays = [
+            ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1"),
+            ("hel1", "https://hel1.relay.proxenos.systems", ""),
+        ];
+        let signing_bytes =
+            snapshot_signing_bytes_via_abi(1, &cert_bufs, &relays, &issuer).unwrap();
+        let sig: Signature = signer.sign(&signing_bytes);
+        let snap_buf = assemble_via_abi(
+            pxm_assemble_snapshot_from_signing_bytes,
+            &signing_bytes,
+            &sig.to_bytes(),
+        )
+        .unwrap();
 
         let snapshot = SignedSnapshot::decode(snap_buf.as_slice()).unwrap();
         let set = AuthorizedSet::from_snapshot(&snapshot, &issuer, NOW, VerifierPolicy::Production)
             .unwrap();
         assert_eq!((set.len(), set.epoch()), (2, 1));
         assert!(set.contains(&a) && set.contains(&b));
+        // The ceiling crossed the ABI intact, roles stamped by the crate.
+        assert_eq!(set.relays().len(), 2);
+        assert_eq!(set.relays()[0].name, "fsn1");
+        assert_eq!(set.relays()[0].roles, RELAY_ROLE_RELAY);
+        assert_eq!(set.relays()[0].region, "eu-fsn1");
+        assert_eq!(set.relays()[1].name, "hel1");
+        assert_eq!(set.relays()[1].region, "");
     }
 
     #[test]
@@ -530,8 +677,9 @@ mod tests {
         // direct crate call over the same fields.
         let signer = SigningKey::random(&mut rand_core::OsRng);
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
-        let via_abi = se_payload_via_abi(&[7u8; 32], "device-x", &[9u8; 32], &issuer).unwrap();
-        let via_crate = external_cert_payload_bytes(
+        let via_abi =
+            se_signing_bytes_via_abi(&[7u8; 32], "device-x", &[9u8; 32], &issuer).unwrap();
+        let via_crate = external_cert_signing_bytes(
             CertPayload {
                 endpoint_id: [7u8; 32].to_vec(),
                 device_uuid: "device-x".to_string(),
@@ -552,6 +700,26 @@ mod tests {
         )
         .unwrap();
         assert_eq!(via_abi, via_crate);
+        // And the signing bytes ARE the labeled message.
+        assert!(via_abi.starts_with(CERT_DOMAIN_LABEL));
+
+        // Snapshot parity over the same relay set.
+        let relays = [("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1")];
+        let via_abi = snapshot_signing_bytes_via_abi(3, &[], &relays, &issuer).unwrap();
+        let via_crate = proxenos_mesh_cert::external_snapshot_signing_bytes(
+            3,
+            &[],
+            None,
+            &[RelayEntry {
+                name: "fsn1".to_string(),
+                url: "https://fsn1.relay.proxenos.systems".to_string(),
+                roles: 0,
+                region: "eu-fsn1".to_string(),
+            }],
+            &issuer,
+        )
+        .unwrap();
+        assert_eq!(via_abi, via_crate);
     }
 
     #[test]
@@ -562,12 +730,43 @@ mod tests {
 
         // The crate's fail-fast guards, through the ABI.
         assert_eq!(
-            se_payload_via_abi(&id, "d5", &[], b"not-a-sec1-key"),
+            se_signing_bytes_via_abi(&id, "d5", &[], b"not-a-sec1-key"),
             Err(PXM_ERR_BAD_ROOT_KEY)
         );
         assert_eq!(
-            se_payload_via_abi(&id, "d5", &id, &issuer),
+            se_signing_bytes_via_abi(&id, "d5", &id, &issuer),
             Err(PXM_ERR_UNIFIED_KEY_SLOTS)
+        );
+
+        // The relay mint-validation refusal (byzantion/5.2): a non-https
+        // URL refuses with the appended code.
+        assert_eq!(
+            snapshot_signing_bytes_via_abi(
+                1,
+                &[],
+                &[("bad", "http://plain.example.com", "")],
+                &issuer
+            ),
+            Err(PXM_ERR_INVALID_RELAY_ENTRY)
+        );
+
+        // The label validation at assembly (byzantion/5.2): cert signing
+        // bytes are not snapshot signing bytes, and bare payload bytes (a
+        // stale v1-era signer) refuse too.
+        let cert_signing = se_signing_bytes_via_abi(&id, "d5", &[], &issuer).unwrap();
+        let sig: Signature = signer.sign(&cert_signing);
+        assert_eq!(
+            assemble_via_abi(
+                pxm_assemble_snapshot_from_signing_bytes,
+                &cert_signing,
+                &sig.to_bytes(),
+            ),
+            Err(PXM_ERR_SIGNING_BYTES_LABEL)
+        );
+        let bare = &cert_signing[CERT_DOMAIN_LABEL.len()..];
+        assert_eq!(
+            assemble_via_abi(pxm_assemble_cert_from_signing_bytes, bare, &sig.to_bytes()),
+            Err(PXM_ERR_SIGNING_BYTES_LABEL)
         );
 
         // Marshaling-layer refusals: NULL required buffer, invalid UTF-8.
@@ -576,7 +775,7 @@ mod tests {
         // SAFETY: a deliberately-NULL endpoint with len > 0 must be REFUSED
         // before any read; every other buffer is live.
         let code = unsafe {
-            pxm_external_cert_payload_bytes_se(
+            pxm_external_cert_signing_bytes_se(
                 std::ptr::null(),
                 32,
                 b"d".as_ptr(),
@@ -601,7 +800,7 @@ mod tests {
         // SAFETY: all buffers live; the device string is deliberately not
         // UTF-8.
         let code = unsafe {
-            pxm_external_cert_payload_bytes_se(
+            pxm_external_cert_signing_bytes_se(
                 id.as_ptr(),
                 id.len(),
                 bad_utf8.as_ptr(),
@@ -627,13 +826,21 @@ mod tests {
         let garbage = [0xffu8; 8];
         let ptrs = [garbage.as_ptr()];
         let lens = [garbage.len()];
-        // SAFETY: arrays and buffers live for one element; out-ptrs valid.
+        // SAFETY: arrays and buffers live for one element; NULL relay
+        // columns are legal at relay_count == 0; out-ptrs valid.
         let code = unsafe {
-            pxm_external_snapshot_payload_bytes(
+            pxm_external_snapshot_signing_bytes(
                 1,
                 ptrs.as_ptr(),
                 lens.as_ptr(),
                 1,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
                 issuer.as_ptr(),
                 issuer.len(),
                 &mut out,
@@ -641,5 +848,28 @@ mod tests {
             )
         };
         assert_eq!(code, PXM_ERR_BAD_CERT_BYTES);
+
+        // NULL relay columns with relay_count > 0 are refused before any
+        // read.
+        let code = unsafe {
+            pxm_external_snapshot_signing_bytes(
+                1,
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                issuer.as_ptr(),
+                issuer.len(),
+                &mut out,
+                &mut out_len,
+            )
+        };
+        assert_eq!(code, PXM_ERR_INVALID_ARGUMENT);
     }
 }

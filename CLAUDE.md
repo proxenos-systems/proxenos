@@ -762,10 +762,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   marshaling-only, and the committed vectors under
   `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language conformance
   contract — full text in invariants.md.
-- The ceremony request schema is v2 (byzantion/3.3): `capability_pubkey` REQUIRED
-  per member (32-byte hex, ≠ `endpoint_id`); Proxenos Root accepts v2 ONLY (v1
-  refuses loudly naming the version); capability-key custody is the transport-key
-  idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in invariants.md.
+- The ceremony request schema is v3 (byzantion/5.2): `capability_pubkey` stays
+  REQUIRED per member (the v2 rules) and **`relays` is REQUIRED, may be empty**
+  (LAN-only explicit — a stale composer fails loudly); Proxenos Root accepts v3
+  ONLY (v1/v2 refuse loudly naming the version); relay diffs render as their own
+  rows; the replay digest folds the relay block; capability-key custody is the
+  transport-key idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in
+  invariants.md.
 - The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the

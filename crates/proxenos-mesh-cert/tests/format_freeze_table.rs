@@ -539,9 +539,8 @@ fn golden_vectors_pin_the_v2_encoding() {
 // the byzantion/1.5 originals (snapshot-1/2 doubling as their era's
 // install-iff-greater rollback pair), snapshot-4.bin the byzantion/3.3 re-key
 // shape, and the swift-* files the layer-2 fixtures. The Swift BYTE-COMPARE
-// arms are SUSPENDED at 5.1 — a rebuild now produces v2 bytes — and return at
-// byzantion/5.2 when the fixtures regenerate through the new signing-bytes
-// shim.
+// arms returned at byzantion/5.2 over the regenerated swift-v2-* fixtures
+// (below); the v1 swift files stay refusal-only.
 // =============================================================================
 
 #[test]
@@ -850,13 +849,149 @@ fn epoch4_rekey_shape_stays_functional_under_v2() {
     ));
 }
 
+// =============================================================================
+// Vector layer 2, v2 (byzantion/5.2): the SWIFT-PRODUCED fixtures — signing
+// bytes built on-simulator through the new mesh-cert-ffi shim and signed
+// with a CryptoKit software P-256 key (the `se` builder driven by a
+// software key: the RawRoot pattern; custody is a self-attested claim and
+// the fixture is a conformance artifact, never a trust artifact). Platform
+// drift detection with no Swift in CI: payloads are byte-compared against
+// Rust rebuilds over the same inputs (mirrored from `SwiftFixture` in
+// ios/ProxenosRoot/ProxenosRootTests), signatures checked by VERIFY —
+// CryptoKit software signing is randomized, so signatures are never
+// byte-comparable. The committed files carry the SIGNING BYTES verbatim
+// (LABEL || payload — the Swift side stays marshaling-dumb); the arms strip
+// the label here.
+// =============================================================================
+
+#[test]
+fn swift_v2_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
+    let swift_signing = &include_bytes!("vectors/swift-v2-cert-signing-bytes.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-v2-cert-sig.bin")[..];
+
+    // The Swift fixture inputs, mirrored byte-for-byte — the rebuild IS the
+    // labeled signing bytes.
+    let rebuilt = external_cert_signing_bytes(
+        CertPayload {
+            endpoint_id: [0xE7u8; 32].to_vec(),
+            device_uuid: "swift-fixture-device".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: vec![],
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_signing);
+
+    // The Swift-signed cert assembles (label validated + stripped) and
+    // verifies with the production verifier under Production policy — the
+    // consuming-side check that matters.
+    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
+        .expect("the committed signing bytes must carry the cert label");
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.key_provenance, KEY_PROVENANCE_SE);
+    assert_eq!(payload.device_uuid, "swift-fixture-device");
+    assert_eq!(payload.format_version, FORMAT_VERSION);
+
+    // The epoch-2 RELAY-BEARING snapshot fixture — the relay columns crossed
+    // the real shim slice on-simulator. The signing bytes are rebuilt from
+    // the COMMITTED cert bytes + the fixture relay entry (a pure function of
+    // committed files — the randomized cert signature lives inside them),
+    // byte-compared via the label strip; the outer signature is checked by
+    // verify; the whole artifact admits under Production at epoch 2 with the
+    // ceiling intact.
+    let committed_snapshot2 =
+        SignedSnapshot::decode(&include_bytes!("vectors/swift-v2-snapshot-2.bin")[..]).unwrap();
+    let rebuilt_signing = external_snapshot_signing_bytes(
+        2,
+        std::slice::from_ref(&cert),
+        None,
+        &[RelayEntry {
+            name: "fsn1".to_string(),
+            url: "https://fsn1.relay.proxenos.systems".to_string(),
+            roles: 0, // force-stamped by the builder
+            region: "eu-fsn1".to_string(),
+        }],
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(
+        rebuilt_signing.strip_prefix(SNAPSHOT_DOMAIN_LABEL).unwrap(),
+        committed_snapshot2.payload.as_slice()
+    );
+    let set = AuthorizedSet::from_snapshot(
+        &committed_snapshot2,
+        swift_pub,
+        NOW,
+        VerifierPolicy::Production,
+    )
+    .unwrap();
+    assert_eq!((set.len(), set.epoch()), (1, 2));
+    assert!(set.contains(&[0xE7u8; 32]));
+    let [relay] = set.relays() else {
+        panic!("expected one relay entry, got {:?}", set.relays());
+    };
+    assert_eq!(relay.name, "fsn1");
+    assert_eq!(relay.roles, RELAY_ROLE_RELAY);
+}
+
+/// The capability-key-bearing Swift fixture, regenerated under v2: the
+/// populated tag-9 slot crosses the FFI and the label-stripping assembly
+/// path intact.
+#[test]
+fn swift_v2_capability_fixture_is_byte_identical_and_production_valid() {
+    let swift_pub = &include_bytes!("vectors/swift-v2-root-pub.sec1")[..];
+    let swift_signing = &include_bytes!("vectors/swift-v2-cert-cap-signing-bytes.bin")[..];
+    let swift_sig = &include_bytes!("vectors/swift-v2-cert-cap-sig.bin")[..];
+
+    let rebuilt = external_cert_signing_bytes(
+        CertPayload {
+            endpoint_id: [0xE8u8; 32].to_vec(),
+            device_uuid: "swift-fixture-device-cap".to_string(),
+            user_id: "operator".to_string(),
+            role: "member".to_string(),
+            chain_depth: 1,
+            allowed_routes: vec![],
+            not_after_unix: VECTOR_NOT_AFTER,
+            format_version: 0,
+            capability_pubkey: [0xD3u8; 32].to_vec(),
+            transport_key_kind: 0,
+            not_before_unix: VECTOR_NOT_BEFORE,
+            key_provenance: 0,
+            issuer_key_sec1: vec![],
+        },
+        ExternalKeyCustody::SecureEnclave,
+        swift_pub,
+    )
+    .unwrap();
+    assert_eq!(rebuilt.as_slice(), swift_signing);
+
+    let cert = assemble_cert_from_signing_bytes(swift_signing.to_vec(), swift_sig.to_vec())
+        .expect("the committed signing bytes must carry the cert label");
+    let payload = verify_cert(&cert, swift_pub, NOW, VerifierPolicy::Production).unwrap();
+    assert_eq!(payload.device_uuid, "swift-fixture-device-cap");
+    assert_eq!(payload.capability_pubkey, [0xD3u8; 32].to_vec());
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
     // Writes ONLY the v2 + envelope families. The v1 files (cert*.bin,
     // snapshot-{1,2,4}.bin, swift-*) are frozen history — refusal fixtures —
-    // and are NEVER rewritten; the swift-* v2 successors are produced by the
-    // operator-run Swift suite at byzantion/5.2.
+    // and are NEVER rewritten; the swift-v2-* fixtures are produced by the
+    // operator-run Swift suite (produceSwiftFixture, PROXENOS_FIXTURE_OUT_DIR
+    // pointed here), never by this test.
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors");
     std::fs::create_dir_all(&dir).unwrap();
     let (issuer, cert_a, snapshot, snapshot2, snapshot_empty) = build_vector_artifacts();

@@ -657,6 +657,62 @@ Resolved).
 **byzantion/5.2 — ceremony request v3 + Proxenos Root (the
 platform/device milestone).**
 
+> **Status: CLOSED 2026-07-09** (one commit on the phase-long
+> `feat/byzantion-phase-5`; the main gate + both quarantined workspace
+> gates green; kinds 51, no version bump; NOTHING fielded — the phone app
+> build the fleet ceremony uses is 5.5's deploy). The simulator suite ran
+> green (40 test cases + fixture production, iPhone 17 Pro simulator) and
+> the **on-device smoke is recorded: Loki (iPhone 17 Pro, iPhone18,1),
+> 2026-07-09 — `TEST SUCCEEDED`, 41 tests in 9 suites** (the software-root
+> matrix incl. the v3 sign round-trip through the DEVICE slice of the new
+> shim; the 8 skips are the Mac-path-gated vector/fixture tests;
+> `SoftwareSigner` + `InMemoryBaselineStore` — the real SE root and fleet
+> baseline untouched, exactly as specced: the real-fleet ceremony is
+> deliberately 5.5's). Landed as specced, plus ONE operator-approved scope
+> rider: **the `future/0044` fix rode this milestone** (persist signed
+> artifacts under `Documents/SignedArtifacts/epoch-<N>/` + a standing
+> per-epoch export list DECOUPLED from import state — the monotonic-guard
+> replay re-import can no longer clobber an export; 0044 → Resolved; the
+> m55 three-pass runbook drops the export-first workaround). The
+> executor-refined shapes, recorded: the FFI relay set crosses as three
+> parallel string columns (names/urls/regions, each a ptr+len array pair;
+> empty region = unspecified; roles never cross — crate-stamped); error
+> codes appended `PXM_ERR_INVALID_RELAY_ENTRY = 6` +
+> `PXM_ERR_SIGNING_BYTES_LABEL = 7`; the assemblers are now fallible
+> (label validated + stripped shim-side by the crate). The Swift
+> `Relay.normalizedURL()` mirrors the mint rules via `URLComponents`
+> (lowercased host, default port dropped, empty path = "/") — the crate
+> re-validates authoritatively at mint. The digest's v3 relay block is
+> sorted length-prefixed (name, url, region) AFTER the member block; the
+> empty set contributes nothing (its explicitness = the REQUIRED key +
+> the version prefix). `Baseline.relays` is Codable-optional with a nil
+> default (pre-phase-5 baselines decode; nil = never-recorded ⇒
+> first-v3-diff-all-additions; the recorded EMPTY set stays
+> distinguishable from nil). The composer
+> (`spikes/iroh-mesh/ceremony.rs::ceremony_request_v3` +
+> `mesh_root compose-request`) requires the ceiling STATED:
+> `--relay 'name=url[|region]'` repeatable XOR `--lan-only` — neither
+> refuses (the omission-accident protection mirrored composer-side; the
+> phone diff stays the second gate). The `swift-v2-*` fixtures carry
+> SIGNING BYTES verbatim (Swift stays marshaling-dumb; the Rust arms
+> strip the label) and the fixture snapshot is RELAY-BEARING — the relay
+> columns crossed the real shim slice on-simulator; the suspended Swift
+> byte-compare arms are restored over them (the v1 swift files stay
+> refusal-only). The spike's m15/m34 evidence rebuilds moved to the
+> signing-bytes API (label-stripped compares; the snapshot rebuild takes
+> `payload.relays` — encode/decode identity), with fmt-only fallout in
+> three untouched spike files (their formatting had drifted from the
+> spike's own `cargo fmt --check` gate). The annotations applied with an
+> OPERATOR-DIRECTED accuracy recast (accuracy beats the staged verbatim —
+> ruled at this close): the invariants ceremony block is written to the
+> AS-BUILT v3 — the URL-uniqueness + normalization mirror with the
+> crate-authoritative note, the composer-side XOR discipline, the digest
+> block shape, nil-vs-empty baseline semantics, the LAN-only banner, the
+> 0044 signed-artifacts-persist rule as a first-class invariant, the
+> capability-custody tail retained — and the external-signer block gained
+> the signing-bytes/label/relay-columns sentence; CLAUDE.md one-liner;
+> `future/0044` → Resolved in README + note.
+
 *What lands where:* `ios/mesh-cert-ffi` — the replaced entry points
 (`pxm_external_cert_signing_bytes_se`,
 `pxm_external_snapshot_signing_bytes` gaining the relay set as three

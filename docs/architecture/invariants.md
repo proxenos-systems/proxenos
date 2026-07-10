@@ -1739,10 +1739,16 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   appended token, never aliased to `strongbox`, ADR 0016); the C-ABI shim
   (`ios/mesh-cert-ffi`, its own workspace) is marshaling only — no trust
   logic outside the gate-covered crate, and the workspace allowed-`unsafe`
-  set is unchanged. The committed vectors under
-  `crates/proxenos-mesh-cert/tests/vectors/` are the cross-language
-  conformance contract; platform fixtures are verified in the DEFAULT
-  gate.
+  set is unchanged. Since byzantion/5.2 the surface is SIGNING-BYTES
+  (mesh-cert v2, ADR 0019): the exact LABELED message crosses the FFI and
+  the assemblers validate + strip the known label — a mismatched label is
+  a typed refusal (marshaling validation, not trust; the consuming
+  machine's verifier stays the one validator) — and the snapshot builder
+  carries the authorized-relay set as three string columns, validated +
+  role-stamped CRATE-side (the shim never stamps a role bit). The
+  committed vectors under `crates/proxenos-mesh-cert/tests/vectors/` are
+  the cross-language conformance contract; platform fixtures are verified
+  in the DEFAULT gate.
 - **Authority/issuer identity is a claim, never a key source.** The
   `authority_key_sec1` (snapshot) and `issuer_key_sec1` (cert) fields say
   which pinned trust anchor to verify against: a verifier MUST resolve them
@@ -1894,15 +1900,44 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   it never guesses. Root-pub QR-DISPLAY is the ceremony channel
   authentication (output-only; QR-scanning stays out of the trust-critical
   app).
-- **The ceremony request schema is version 2 (byzantion/3.3): capability keys
-  are required per member.** Proxenos Root accepts v2 ONLY (v1 →
-  `unsupportedVersion`, loudly — the additive-field-on-v1 path was rejected
-  because the v1 decoder drops unknown fields silently); `capability_pubkey`
-  is 32-byte hex, required, and ≠ `endpoint_id` per member (pre-validated
-  on-phone; enforced at mint). The request stays epoch-free; the replay
-  digest folds the fresh `ceremony_id` as before. Capability-key custody is
-  the transport-key idiom: `<state_dir>/mesh/capability.key`, 0600, hex-seed,
-  never logged, at-rest wrap rides `future/0036`.
+- The ceremony request schema is **version 3 (byzantion/5.2)**:
+  `capability_pubkey` stays required per member (the v2 rules), and
+  **`relays` is REQUIRED — may be empty** (LAN-only is explicit, never
+  an omission accident; a stale v2 composer fails loudly instead of
+  silently minting an empty ceiling — and the Mac-side composer mirrors
+  the discipline: `--relay …` XOR `--lan-only`, an unstated ceiling
+  refuses at compose; the phone's diff screen stays the second gate).
+  Proxenos Root accepts v3 ONLY (v1/v2 → `unsupportedVersion`, loudly,
+  naming the version). Relay entries pre-validate on-phone as a MIRROR
+  of the mint rules — canonical https URL (non-empty host, no trailing
+  dot, no userinfo/query/fragment), non-empty unique names, unique
+  NORMALIZED URLs (lowercased host, default port dropped — the
+  parsed-equality approximation); the crate re-validates
+  authoritatively at mint through the shim, which force-stamps the
+  relay roles (the phone check is UX-loud pre-validation, never the
+  enforcement). The replay digest folds a sorted length-prefixed relay
+  block (name, url, region) AFTER the member block, under the
+  version-interpolated domain prefix — v3 digests can never collide
+  with v1/v2 ledger entries, a relays-only delta is a DIFFERENT
+  ceremony, and the empty set contributes no block (its explicitness is
+  the REQUIRED key + the version prefix). Relay diffs render as their
+  OWN rows, never member churn (adds/removes/changes keyed by the
+  stable name — URL rotation under a name is a change, not
+  remove+re-add; an empty requested ceiling shows the explicit
+  "LAN-only" banner). The baseline's relay set is Codable-OPTIONAL: a
+  pre-phase-5 stored baseline decodes with it `nil` (= never-recorded ⇒
+  the first v3 diff shows every relay as an ADDITION), and the recorded
+  EMPTY set stays distinguishable from `nil`. The request stays
+  epoch-free; the ledger mechanism and baseline monotonicity are
+  unchanged (no second ledger). **Signed artifacts persist**
+  (`future/0044` resolved at byzantion/5.2): every signed epoch's
+  root-pub + snapshot land under the app's
+  `Documents/SignedArtifacts/epoch-<N>/` (public material only — no
+  secrets) with a standing per-epoch export list DECOUPLED from import
+  state; no subsequent import — including the monotonic-guard replay —
+  may clobber a signed snapshot's export. Capability-key custody is the
+  transport-key idiom: `<state_dir>/mesh/capability.key`, 0600,
+  hex-seed, never logged, at-rest wrap rides `future/0036`.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with

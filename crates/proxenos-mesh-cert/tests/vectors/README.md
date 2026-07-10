@@ -24,6 +24,10 @@ history: `regenerate_golden_vectors` never rewrites them.
 | `snapshot-v2-1.bin` | The epoch-1 v2 `SignedSnapshot` (certs A + B, no revocation, ONE fsn1-shaped relay entry — the first-v2-ceremony shape) |
 | `snapshot-v2-2.bin` | The epoch-2 v2 re-mint shape: cert A retained, cert B omitted, the ceiling carried |
 | `snapshot-v2-empty-relays.bin` | The signed LAN-only shape: certs A + B, `relays = []` |
+| `swift-v2-root-pub.sec1` | byzantion/5.2, layer 2 — the SWIFT-produced v2 fixture's software P-256 public key (CryptoKit `x963Representation`) |
+| `swift-v2-cert-signing-bytes.bin` / `swift-v2-cert-sig.bin` | byzantion/5.2, layer 2 — SIGNING BYTES (`CERT_DOMAIN_LABEL \|\| payload`, verbatim as the new shim returned them) + the CryptoKit signature, built on-simulator; the Rust arm strips the label for the payload compare, checks the signature by VERIFY |
+| `swift-v2-cert-cap-signing-bytes.bin` / `swift-v2-cert-cap-sig.bin` | byzantion/5.2, layer 2 — the capability-slot-bearing v2 fixture |
+| `swift-v2-snapshot-2.bin` | byzantion/5.2, layer 2 — the epoch-2 RELAY-BEARING v2 snapshot built through the new shim (the relay columns crossing the real slice on-simulator); rebuilt Rust-side from the committed cert bytes + the fsn1-shaped entry, byte-compared, `Production`-admitted with the ceiling intact |
 | `capability-pub.bin` | byzantion/3.1 — the fixture capability key's 32-byte Ed25519 public half (`VECTOR_CAPABILITY_SEED`, the seed in code) |
 | `envelope-payload.bin` | byzantion/3.1 — the canonical `CapabilityEnvelopePayload` bytes (the envelope format is UNTOUCHED at v2: `ENVELOPE_FORMAT_VERSION` stays 1) |
 | `envelope-sig.bin` | byzantion/3.1 — the 64-byte Ed25519 (RFC 8032, deterministic) signature over the domain-separated message |
@@ -41,11 +45,11 @@ history: `regenerate_golden_vectors` never rewrites them.
 | `swift-cert-cap-payload.bin` / `swift-cert-cap-sig.bin` | Layer 2 (byzantion/3.3) — the capability-slot-bearing v1 fixture |
 | `swift-snapshot-2.bin` | Layer 2 (byzantion/2.3) — the v1 epoch-2 snapshot built through the old shim |
 
-The Swift BYTE-COMPARE arms are **suspended at byzantion/5.1** (a Rust rebuild
-now produces v2 bytes) and return at **byzantion/5.2**, when the operator-run
-Swift suite regenerates the `swift-*` fixtures through the new signing-bytes
-shim — the v2 swift files land beside these, and these stay as refusal
-fixtures.
+The Swift BYTE-COMPARE arms returned at **byzantion/5.2** over the
+`swift-v2-*` fixtures (regenerated through the new signing-bytes shim by the
+operator-run Swift suite — `produceSwiftFixture`, `PROXENOS_FIXTURE_OUT_DIR`
+pointed at this directory; one invocation writes all six consistently). The
+v1 `swift-*` files stay refusal-fixture-only.
 
 `golden_vectors_pin_the_v2_encoding` (default gate) byte-compares a fresh
 rebuild against the v2 files and verifies/admits the committed artifacts under

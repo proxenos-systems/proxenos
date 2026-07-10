@@ -314,7 +314,11 @@ fn run_capture(cmd: &str) -> anyhow::Result<String> {
         .output()
         .with_context(|| format!("spawn {cmd:?}"))?;
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
-    anyhow::ensure!(out.status.success(), "command failed ({}): {cmd}", out.status);
+    anyhow::ensure!(
+        out.status.success(),
+        "command failed ({}): {cmd}",
+        out.status
+    );
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
@@ -648,7 +652,10 @@ fn verify_cmd(flags: &Flags) -> anyhow::Result<()> {
     println!("admitted_under_production      = {}", out.admitted);
     println!("provenance_all_se              = {}", out.provenance_all_se);
     println!("cert_fields_ok                 = {}", out.cert_fields_ok);
-    println!("capability_slots_ok            = {}", out.capability_slots_ok);
+    println!(
+        "capability_slots_ok            = {}",
+        out.capability_slots_ok
+    );
     println!("payload_format_identity        = {}", out.payload_identity);
     println!(
         "snapshot_payload_identity      = {}",
@@ -768,7 +775,13 @@ fn drive_up(flags: &Flags) -> anyhow::Result<()> {
         ),
     );
 
-    spawn_seat(&proxd, &state_dir, &log_path, &pid_file, flags.get("backend"))?;
+    spawn_seat(
+        &proxd,
+        &state_dir,
+        &log_path,
+        &pid_file,
+        flags.get("backend"),
+    )?;
 
     let peer_ids: Vec<(String, String)> = ["odin", "frigg"]
         .iter()
@@ -782,9 +795,9 @@ fn drive_up(flags: &Flags) -> anyhow::Result<()> {
         let ups: Vec<&str> = peer_ids
             .iter()
             .filter(|(_, id)| {
-                !events
-                    .iter()
-                    .any(|e| e.event == "presence_changed" && e.f("peer") == id && e.f("to") == "up")
+                !events.iter().any(|e| {
+                    e.event == "presence_changed" && e.f("peer") == id && e.f("to") == "up"
+                })
             })
             .map(|(n, _)| n.as_str())
             .collect();
@@ -799,7 +812,9 @@ fn drive_up(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         "fleet_up",
-        Some("mac view: coordinator + odin + frigg up; the fleet serves inference (serve_inference)"),
+        Some(
+            "mac view: coordinator + odin + frigg up; the fleet serves inference (serve_inference)",
+        ),
     )?;
     println!(
         "fleet up (mac view). The mac daemon KEEPS RUNNING across the drive \
@@ -832,7 +847,10 @@ fn drive_publish(flags: &Flags) -> anyhow::Result<()> {
     let phases = PathBuf::from(flags.require("phases")?);
     let artifacts = ArtifactsDir(PathBuf::from(flags.require("artifacts")?));
     let epoch: u32 = flags.require("epoch")?.parse().context("--epoch")?;
-    anyhow::ensure!(matches!(epoch, 6 | 8), "m44 publishes epochs 6 and 8 (7 = future/0044 phantom)");
+    anyhow::ensure!(
+        matches!(epoch, 6 | 8),
+        "m44 publishes epochs 6 and 8 (7 = future/0044 phantom)"
+    );
     let relay = flags.get_or("relay", DEFAULT_RELAY);
     let agora_id = flags.get_or("agora-id", &read_id(&artifacts, "agora")?);
     let publisher = flags.get_or("coord-publish", "target/debug/coord-publish");
@@ -879,18 +897,24 @@ fn drive_publish(flags: &Flags) -> anyhow::Result<()> {
     if epoch == 6 {
         let mac_log = PathBuf::from(flags.require("mac-log")?);
         let wait = flags.secs("wait-secs", 240);
-        await_log("mac", &mac_log, wait, "mac epoch-6 install gate", |events| {
-            let installed = events.iter().any(|e| {
-                e.event == "snapshot_installed"
-                    && e.f("epoch") == "6"
-                    && e.f("source") == "coordinator"
-            });
-            if installed {
-                Ok(())
-            } else {
-                Err("snapshot_installed epoch=6 source=coordinator".to_string())
-            }
-        })?;
+        await_log(
+            "mac",
+            &mac_log,
+            wait,
+            "mac epoch-6 install gate",
+            |events| {
+                let installed = events.iter().any(|e| {
+                    e.event == "snapshot_installed"
+                        && e.f("epoch") == "6"
+                        && e.f("source") == "coordinator"
+                });
+                if installed {
+                    Ok(())
+                } else {
+                    Err("snapshot_installed epoch=6 source=coordinator".to_string())
+                }
+            },
+        )?;
         stamp(&phases, "epoch6_mac_installed", None)?;
         println!("epoch 6 live on mac (coordinator-source); start the throwaway seat next");
     } else {
@@ -916,7 +940,13 @@ fn drive_join(flags: &Flags) -> anyhow::Result<()> {
     let state_dir = fleet.join("throwaway/state");
     let log_path = fleet.join("logs/throwaway.log");
     let pid_file = format!("{}/throwaway.pid", fleet.display());
-    spawn_seat(&proxd, &state_dir, &log_path, &pid_file, flags.get("backend"))?;
+    spawn_seat(
+        &proxd,
+        &state_dir,
+        &log_path,
+        &pid_file,
+        flags.get("backend"),
+    )?;
 
     let peer_ids: Vec<(String, String)> = survivors()
         .map(|n| Ok((n.to_string(), read_id(&artifacts, n)?)))
@@ -932,9 +962,9 @@ fn drive_join(flags: &Flags) -> anyhow::Result<()> {
         let ups: Vec<&str> = peer_ids
             .iter()
             .filter(|(_, id)| {
-                !events
-                    .iter()
-                    .any(|e| e.event == "presence_changed" && e.f("peer") == id && e.f("to") == "up")
+                !events.iter().any(|e| {
+                    e.event == "presence_changed" && e.f("peer") == id && e.f("to") == "up"
+                })
             })
             .map(|(n, _)| n.as_str())
             .collect();
@@ -960,7 +990,9 @@ fn drive_join(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         "throwaway_up",
-        Some("throwaway: Production boot, epoch-6 coordinator install, presence to all durable seats"),
+        Some(
+            "throwaway: Production boot, epoch-6 coordinator install, presence to all durable seats",
+        ),
     )?;
     println!(
         "throwaway up. Register its inference pool against mac's oMLX now \
@@ -1041,7 +1073,10 @@ fn drive_access(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         "access_loopback_done",
-        Some(&format!("loopback SSE captured ({} bytes, sse_ok={sse_ok})", sse.len())),
+        Some(&format!(
+            "loopback SSE captured ({} bytes, sse_ok={sse_ok})",
+            sse.len()
+        )),
     )?;
     println!(
         "loopback corroboration captured -> {}. Now record the AVF flagship reply:\n  \
@@ -1078,7 +1113,9 @@ fn drive_rewrite(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         "rewrite_done",
-        Some(&format!("request_model={model} response_model={response_model}")),
+        Some(&format!(
+            "request_model={model} response_model={response_model}"
+        )),
     )?;
     Ok(())
 }
@@ -1098,7 +1135,11 @@ fn drive_locality(flags: &Flags) -> anyhow::Result<()> {
         &["route", alias, "--policy", "prefer_local"],
         &fleet.join("reads/mac-locality.json"),
     )?;
-    stamp(&phases, "locality_done", Some(&format!("route {alias} prefer_local")))?;
+    stamp(
+        &phases,
+        "locality_done",
+        Some(&format!("route {alias} prefer_local")),
+    )?;
     Ok(())
 }
 
@@ -1167,7 +1208,9 @@ async fn present_inference(
     write_frame(
         &mut stream,
         &InfFrame {
-            body: Some(inf_frame::Body::Chunk(InfChunk { data: body.to_vec() })),
+            body: Some(inf_frame::Body::Chunk(InfChunk {
+                data: body.to_vec(),
+            })),
         },
     )
     .await
@@ -1230,7 +1273,9 @@ async fn present_inference_held(
     write_frame(
         &mut stream,
         &InfFrame {
-            body: Some(inf_frame::Body::Chunk(InfChunk { data: body.to_vec() })),
+            body: Some(inf_frame::Body::Chunk(InfChunk {
+                data: body.to_vec(),
+            })),
         },
     )
     .await
@@ -1265,8 +1310,11 @@ async fn present_inference_held(
         if Instant::now() >= deadline {
             return Ok("served:held".to_string());
         }
-        match tokio::time::timeout(Duration::from_secs(2), read_frame::<_, InfFrame>(&mut stream))
-            .await
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            read_frame::<_, InfFrame>(&mut stream),
+        )
+        .await
         {
             Ok(Ok(frame)) => match frame.body {
                 Some(inf_frame::Body::End(_)) => return Ok("served:clean-end".to_string()),
@@ -1376,7 +1424,14 @@ fn drive_refusals(flags: &Flags) -> anyhow::Result<()> {
             "mac".to_string(),
             SERVING.to_string(),
             random_pool.clone(),
-            mint_arm_envelope(&artifacts, "mac", SERVING, pool_manage, now - 60, now + 3600)?,
+            mint_arm_envelope(
+                &artifacts,
+                "mac",
+                SERVING,
+                pool_manage,
+                now - 60,
+                now + 3600,
+            )?,
         ),
         (
             "expired".to_string(),
@@ -1406,7 +1461,9 @@ fn drive_refusals(flags: &Flags) -> anyhow::Result<()> {
     stamp(
         &phases,
         "arms_refusals",
-        Some("insufficient_grant (PoolManage wrap) / expired / unknown_pool refused at odin's gate"),
+        Some(
+            "insufficient_grant (PoolManage wrap) / expired / unknown_pool refused at odin's gate",
+        ),
     )?;
 
     if let Some(cmd) = flags.get("saturate-cmd") {
@@ -1496,7 +1553,11 @@ fn drive_park(flags: &Flags) -> anyhow::Result<()> {
     if let Some(o) = &out {
         std::fs::write(o, &outcome)?;
     }
-    stamp(&phases, &mark, Some(&format!("serving={serving} outcome={outcome}")))?;
+    stamp(
+        &phases,
+        &mark,
+        Some(&format!("serving={serving} outcome={outcome}")),
+    )?;
     Ok(())
 }
 
@@ -1684,15 +1745,24 @@ fn read_seat_chain(db: &Path) -> anyhow::Result<SeatChain> {
                 audit_proto::MeshInferenceServedPayload::decode(payload.as_slice())?,
                 actors_none,
             )),
-            "mesh.inference_denied" => out.inf_denied.push(
-                audit_proto::MeshInferenceDeniedPayload::decode(payload.as_slice())?,
-            ),
-            "mesh.envelope_denied" => out.denied.push(
-                audit_proto::MeshEnvelopeDeniedPayload::decode(payload.as_slice())?,
-            ),
-            "mesh.snapshot_installed" => out.installed.push(
-                audit_proto::MeshSnapshotInstalledPayload::decode(payload.as_slice())?,
-            ),
+            "mesh.inference_denied" => {
+                out.inf_denied
+                    .push(audit_proto::MeshInferenceDeniedPayload::decode(
+                        payload.as_slice(),
+                    )?)
+            }
+            "mesh.envelope_denied" => {
+                out.denied
+                    .push(audit_proto::MeshEnvelopeDeniedPayload::decode(
+                        payload.as_slice(),
+                    )?)
+            }
+            "mesh.snapshot_installed" => {
+                out.installed
+                    .push(audit_proto::MeshSnapshotInstalledPayload::decode(
+                        payload.as_slice(),
+                    )?)
+            }
             "mesh.a2a_requested" | "mesh.snapshot_rejected" | "mesh.peer_removed" => {
                 if kind == "mesh.snapshot_rejected" {
                     out.rejected += 1;
@@ -1716,7 +1786,9 @@ fn read_route_decided(db: &Path) -> anyhow::Result<Vec<audit_proto::RouteDecided
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let payload: Vec<u8> = row.get(0)?;
-        out.push(audit_proto::RouteDecidedPayload::decode(payload.as_slice())?);
+        out.push(audit_proto::RouteDecidedPayload::decode(
+            payload.as_slice(),
+        )?);
     }
     Ok(out)
 }
@@ -1791,7 +1863,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
          XDG_RUNTIME_DIR) · agora on fsn1 (Hetzner cx23); epoch-8 omitted member: {OMITTED} \
          (epoch 7 was signed but its snapshot export was lost — future/0044 — so the run \
          advanced to epoch 8 for the revocation; the monotonic guard is intact)",
-        flags.get("hardware").unwrap_or("(not named — see criteria)")
+        flags
+            .get("hardware")
+            .unwrap_or("(not named — see criteria)")
     ));
     r.note(format!(
         "rollout: BINARY-BEFORE-CONFIG (deny_unknown_fields) — the 4.3 proxd (a9008fd) deployed \
@@ -1815,8 +1889,14 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     }
     for (mark, label) in [
         ("fingerprint_epoch6", "fingerprint comparison (epoch 6)"),
-        ("fingerprint_epoch7", "fingerprint comparison (epoch 7 — the future/0044 phantom)"),
-        ("fingerprint_epoch8", "fingerprint comparison (epoch 8 — the revocation epoch)"),
+        (
+            "fingerprint_epoch7",
+            "fingerprint comparison (epoch 7 — the future/0044 phantom)",
+        ),
+        (
+            "fingerprint_epoch8",
+            "fingerprint comparison (epoch 8 — the revocation epoch)",
+        ),
         ("replay_refused_epoch6", "the epoch-6 pass replay refusal"),
         ("replay_refused_epoch7", "the epoch-7 pass replay refusal"),
         ("access_flagship", "the AVF brokered flagship"),
@@ -1877,7 +1957,10 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     // --- 2. production_policy_named: every mesh_started (all four seats) names
     // Production; every agora boot line names Production; verifier_policy is
     // absent from every collected config.
-    let started: Vec<&Ev> = events.iter().filter(|e| e.event == "mesh_started").collect();
+    let started: Vec<&Ev> = events
+        .iter()
+        .filter(|e| e.event == "mesh_started")
+        .collect();
     let seats_started = NODES.iter().all(|n| started.iter().any(|e| e.node == *n));
     let all_named = started.iter().all(|e| e.f("policy") == "Production");
     let agora_boot_lines: Vec<String> = journal
@@ -1915,11 +1998,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     let fv_raw = std::fs::read_to_string(reads_dir.join("mac-fleet-view.json")).unwrap_or_default();
     let fv: serde_json::Value = serde_json::from_str(&fv_raw).unwrap_or(serde_json::Value::Null);
     let peer_present = |uuid: &str| -> bool {
-        fv["peers"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|p| p["device_uuid"] == uuid && p["pools"].as_array().is_some_and(|a| !a.is_empty()))
+        fv["peers"].as_array().into_iter().flatten().any(|p| {
+            p["device_uuid"] == uuid && p["pools"].as_array().is_some_and(|a| !a.is_empty())
+        })
     };
     let no_url = !fv_raw.contains("endpoint_url");
     // Coalescing is per-(server-boot, peer): each of odin's m44 boots carries
@@ -2212,12 +2293,16 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         std::fs::read_to_string(reads_dir.join("revocation-client.sse")).unwrap_or_default();
     let truncated = !client_out.trim().is_empty() && !client_out.contains("[DONE]");
     let mac_raw = std::fs::read_to_string(logs_dir.join("mac.log")).unwrap_or_default();
-    let dispatch_severed = mac_raw.lines().map(strip_ansi).any(|l| {
-        l.contains("mesh dial failed before first byte") && l.contains("peer=throwaway")
-    });
+    let dispatch_severed = mac_raw
+        .lines()
+        .map(strip_ansi)
+        .any(|l| l.contains("mesh dial failed before first byte") && l.contains("peer=throwaway"));
     r.assert_true(
         "M4.4.revocation_arm",
-        torn && tw_cut.is_some() && refused_dials >= 1 && !survivor_reregistered && span_ok
+        torn && tw_cut.is_some()
+            && refused_dials >= 1
+            && !survivor_reregistered
+            && span_ok
             && truncated,
     );
     r.record(
@@ -2238,9 +2323,16 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
     // --- 11. phone_monotonic_guard_held: epochs 6 and 7 each signed exactly
     // last_signed + 1 (= 6, = 7, checked at criterion 1), and each pass's
     // byte-identical prior-epoch replay refused on-device.
-    let replay6 = notes.get("replay_refused_epoch6").cloned().unwrap_or_default();
-    let replay7 = notes.get("replay_refused_epoch7").cloned().unwrap_or_default();
-    let refused = |s: &str| s.contains("alreadySigned(epoch:") || s.contains("already signed as epoch");
+    let replay6 = notes
+        .get("replay_refused_epoch6")
+        .cloned()
+        .unwrap_or_default();
+    let replay7 = notes
+        .get("replay_refused_epoch7")
+        .cloned()
+        .unwrap_or_default();
+    let refused =
+        |s: &str| s.contains("alreadySigned(epoch:") || s.contains("already signed as epoch");
     // The guard: replays of the already-signed epochs 6 AND 7 refused on-device
     // (both recorded), and the run advanced monotonically (6 verified; 8 =
     // last_signed+1 from the phantom 7, verified). future/0044: epoch 7's
@@ -2275,8 +2367,11 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         .all(|w| !journal_lower.contains(w) && !relay_events_lower.contains(w));
     // The boot file, captured from the fsn1 box BEFORE the graduation restart,
     // byte-equal to the epoch-5 export (the arms-window boot state).
-    let boot_during_arms =
-        std::fs::read(collected.join("agora").join("boot-snapshot-during-arms.bin"))?;
+    let boot_during_arms = std::fs::read(
+        collected
+            .join("agora")
+            .join("boot-snapshot-during-arms.bin"),
+    )?;
     let epoch5_export = std::fs::read(artifacts.snapshot_path(5))?;
     let boot_untouched = boot_during_arms == epoch5_export;
     // No boot-source install inside the arms window: every journal boot load
@@ -2331,7 +2426,10 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
             "chain_rejections": odin_chain.rejected + frigg_chain.rejected + mac_chain.rejected,
         }),
     );
-    r.record("M4.4.arms_outcomes", serde_json::json!({ "refusals": refusals }));
+    r.record(
+        "M4.4.arms_outcomes",
+        serde_json::json!({ "refusals": refusals }),
+    );
     if let Some(hw) = flags.get("hardware") {
         r.record("M4.4.hardware", serde_json::json!(hw));
     }
@@ -2344,9 +2442,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
 
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (sub, rest) = args
-        .split_first()
-        .ok_or_else(|| anyhow::anyhow!("usage: m44 <prep|verify|phase|drive|aggregate> [--flags]"))?;
+    let (sub, rest) = args.split_first().ok_or_else(|| {
+        anyhow::anyhow!("usage: m44 <prep|verify|phase|drive|aggregate> [--flags]")
+    })?;
     match sub.as_str() {
         "prep" => prep(&Flags::parse(rest)?),
         "verify" => verify_cmd(&Flags::parse(rest)?),

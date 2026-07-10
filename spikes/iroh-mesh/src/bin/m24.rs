@@ -280,10 +280,9 @@ fn fingerprint16(path: &Path) -> anyhow::Result<String> {
 /// NEVER rewritten (a fresh `ceremony_id` would sever the replay-digest link
 /// step 4 depends on).
 fn prep(flags: &Flags) -> anyhow::Result<()> {
-    let out = ArtifactsDir(PathBuf::from(flags.get_or(
-        "out",
-        &format!("{}/m24-artifacts", std::env::var("HOME")?),
-    )));
+    let out = ArtifactsDir(PathBuf::from(
+        flags.get_or("out", &format!("{}/m24-artifacts", std::env::var("HOME")?)),
+    ));
     std::fs::create_dir_all(&out.0)?;
 
     let mut ids: Vec<(String, String)> = Vec::new();
@@ -508,7 +507,10 @@ fn bundle(flags: &Flags) -> anyhow::Result<()> {
             .trim()
             .as_bytes(),
     )?;
-    println!("prepared {} (the graduation rollout payload)", fsn1.display());
+    println!(
+        "prepared {} (the graduation rollout payload)",
+        fsn1.display()
+    );
 
     println!(
         "\nnext:\n\
@@ -863,7 +865,9 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         "hardware named: the phone root = {} · mac (Apple Silicon, home LAN) · odin + frigg \
          (x86_64 Linux, same LAN) · hetz (Hetzner cx23 hel1, public — the m22 box) · agora on \
          fsn1 (Hetzner cx23, proxenos-agora service); epoch-3 omitted member: {OMITTED}",
-        flags.get("hardware").unwrap_or("(not named — see criteria)")
+        flags
+            .get("hardware")
+            .unwrap_or("(not named — see criteria)")
     ));
     r.note(format!(
         "attribution posture: consumer snapshot files = the epoch-2 join file, untouched \

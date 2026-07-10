@@ -5,6 +5,11 @@
 // Data out, typed errors. Marshaling only, like the shim itself: every
 // stamp, guard, and verification lives in the Rust crate. The custody claim
 // is the choice of entry point (`_se`), closed structurally at the ABI.
+//
+// Since byzantion/5.2 the shim speaks the signing-bytes surface (mesh-cert
+// format v2, ADR 0019): the builders return the LABELED message to sign,
+// the assemblers validate + strip the label, and the snapshot builder
+// carries the authorized-relay set.
 
 import Foundation
 import ProxenosMeshCertFFI
@@ -16,6 +21,15 @@ enum MeshCertFFIError: Error, Equatable {
     case unifiedKeySlots
     case badCertBytes
     case shimInternal
+    /// A relay entry failed the crate's mint-time validation (canonical
+    /// https URL, unique non-empty names, URL uniqueness after parse) —
+    /// byzantion/5.2. The on-phone request decode pre-validates the same
+    /// rules, so reaching this from an imported request is a shim/app bug.
+    case invalidRelayEntry
+    /// Signing bytes handed to an assembler carry the wrong domain label —
+    /// byzantion/5.2; unreachable from this app's own flow (the bytes go
+    /// straight from builder to signer to assembler).
+    case signingBytesLabel
     case unknown(Int32)
 
     init(code: Int32) {
@@ -25,17 +39,29 @@ enum MeshCertFFIError: Error, Equatable {
         case PXM_ERR_UNIFIED_KEY_SLOTS: self = .unifiedKeySlots
         case PXM_ERR_BAD_CERT_BYTES: self = .badCertBytes
         case PXM_ERR_INTERNAL: self = .shimInternal
+        case PXM_ERR_INVALID_RELAY_ENTRY: self = .invalidRelayEntry
+        case PXM_ERR_SIGNING_BYTES_LABEL: self = .signingBytesLabel
         default: self = .unknown(code)
         }
     }
 }
 
+/// One authorized-relay entry as the FFI moves it: three strings; an empty
+/// region = unspecified. Roles never cross the boundary — the crate
+/// force-stamps them.
+struct FFIRelay: Equatable {
+    let name: String
+    let url: String
+    let region: String
+}
+
 enum MeshCertFFI {
-    /// The canonical, ready-to-sign DeviceCert payload bytes with
+    /// The canonical, ready-to-sign DeviceCert SIGNING BYTES with
     /// Secure-Enclave custody. The Rust core — not this caller — stamps
     /// `format_version`, `transport_key_kind`, `key_provenance` (`se`), and
-    /// the issuer claim, and refuses the forbidden key-slot unification.
-    static func certPayloadBytesSE(
+    /// the issuer claim, refuses the forbidden key-slot unification, and
+    /// prefixes the per-type domain label.
+    static func certSigningBytesSE(
         endpointID: Data,
         deviceUUID: String,
         userID: String,
@@ -61,7 +87,7 @@ enum MeshCertFFI {
                     roleBytes.withUnsafeBufferPointer { rp in
                         capability.withUnsafeBufferPointer { cp in
                             issuer.withUnsafeBufferPointer { ip in
-                                pxm_external_cert_payload_bytes_se(
+                                pxm_external_cert_signing_bytes_se(
                                     ep.baseAddress, size_t(ep.count),
                                     dp.baseAddress, size_t(dp.count),
                                     up.baseAddress, size_t(up.count),
@@ -80,40 +106,105 @@ enum MeshCertFFI {
         return try takeBuffer(code, outPtr, outLen)
     }
 
-    /// The canonical, ready-to-sign membership-snapshot payload bytes:
-    /// epoch + the ENCODED DeviceCerts, no revocation (absent from the ABI
-    /// by decision). The Rust core stamps the snapshot format version and
-    /// the authority claim.
-    static func snapshotPayloadBytes(
+    /// One string column flattened for the ABI: a single backing buffer +
+    /// per-entry offsets/lengths, so every inner pointer stays alive inside
+    /// one `withUnsafeBufferPointer` scope (the encoded-certs idiom).
+    private struct FlatColumn {
+        let flat: [UInt8]
+        let offsets: [Int]
+        let lens: [size_t]
+
+        init(_ strings: [String]) {
+            var flat: [UInt8] = []
+            var offsets: [Int] = []
+            var lens: [size_t] = []
+            for string in strings {
+                let bytes = Array(string.utf8)
+                offsets.append(flat.count)
+                lens.append(size_t(bytes.count))
+                flat.append(contentsOf: bytes)
+            }
+            self.flat = flat
+            self.offsets = offsets
+            self.lens = lens
+        }
+    }
+
+    /// The canonical, ready-to-sign membership-snapshot SIGNING BYTES:
+    /// epoch + the ENCODED DeviceCerts + the authorized-relay set, no
+    /// revocation (absent from the ABI by decision). The Rust core stamps
+    /// the snapshot format version and the authority claim, validates every
+    /// relay entry (force-stamping the role bit), and prefixes the domain
+    /// label. An empty `relays` is the signed LAN-only posture.
+    static func snapshotSigningBytes(
         epoch: UInt64,
         encodedCerts: [Data],
+        relays: [FFIRelay],
         authorityPublicKeyX963: Data
     ) throws -> Data {
-        // One flat buffer + offsets, so every inner cert pointer stays alive
-        // inside a single withUnsafeBufferPointer scope.
-        var flat: [UInt8] = []
-        var offsets: [Int] = []
+        // One flat buffer + offsets per column, so every inner pointer stays
+        // alive inside a single withUnsafeBufferPointer scope.
+        var certFlat: [UInt8] = []
+        var certOffsets: [Int] = []
         for cert in encodedCerts {
-            offsets.append(flat.count)
-            flat.append(contentsOf: cert)
+            certOffsets.append(certFlat.count)
+            certFlat.append(contentsOf: cert)
         }
-        let lens: [size_t] = encodedCerts.map { size_t($0.count) }
+        let certLens: [size_t] = encodedCerts.map { size_t($0.count) }
+        let names = FlatColumn(relays.map(\.name))
+        let urls = FlatColumn(relays.map(\.url))
+        let regions = FlatColumn(relays.map(\.region))
         let authority = [UInt8](authorityPublicKeyX963)
 
         var outPtr: UnsafeMutablePointer<UInt8>?
         var outLen: size_t = 0
-        let code = flat.withUnsafeBufferPointer { fb in
-            let ptrs: [UnsafePointer<UInt8>?] = offsets.map { offset in
-                fb.baseAddress.map { $0 + offset }
-            }
-            return ptrs.withUnsafeBufferPointer { pp in
-                lens.withUnsafeBufferPointer { lp in
-                    authority.withUnsafeBufferPointer { ap in
-                        pxm_external_snapshot_payload_bytes(
-                            epoch,
-                            pp.baseAddress, lp.baseAddress, size_t(encodedCerts.count),
-                            ap.baseAddress, size_t(ap.count),
-                            &outPtr, &outLen)
+        let code = certFlat.withUnsafeBufferPointer { cb in
+            names.flat.withUnsafeBufferPointer { nb in
+                urls.flat.withUnsafeBufferPointer { ub in
+                    regions.flat.withUnsafeBufferPointer { rb in
+                        authority.withUnsafeBufferPointer { ap in
+                            let certPtrs: [UnsafePointer<UInt8>?] = certOffsets.map { offset in
+                                cb.baseAddress.map { $0 + offset }
+                            }
+                            let namePtrs: [UnsafePointer<UInt8>?] = names.offsets.map { offset in
+                                nb.baseAddress.map { $0 + offset }
+                            }
+                            let urlPtrs: [UnsafePointer<UInt8>?] = urls.offsets.map { offset in
+                                ub.baseAddress.map { $0 + offset }
+                            }
+                            let regionPtrs: [UnsafePointer<UInt8>?] = regions.offsets.map {
+                                offset in
+                                rb.baseAddress.map { $0 + offset }
+                            }
+                            return certPtrs.withUnsafeBufferPointer { cp in
+                                certLens.withUnsafeBufferPointer { cl in
+                                    namePtrs.withUnsafeBufferPointer { np in
+                                        names.lens.withUnsafeBufferPointer { nl in
+                                            urlPtrs.withUnsafeBufferPointer { upp in
+                                                urls.lens.withUnsafeBufferPointer { ul in
+                                                    regionPtrs.withUnsafeBufferPointer { rp in
+                                                        regions.lens.withUnsafeBufferPointer {
+                                                            rl in
+                                                            pxm_external_snapshot_signing_bytes(
+                                                                epoch,
+                                                                cp.baseAddress, cl.baseAddress,
+                                                                size_t(encodedCerts.count),
+                                                                np.baseAddress, nl.baseAddress,
+                                                                upp.baseAddress, ul.baseAddress,
+                                                                rp.baseAddress, rl.baseAddress,
+                                                                size_t(relays.count),
+                                                                ap.baseAddress,
+                                                                size_t(ap.count),
+                                                                &outPtr, &outLen)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -121,20 +212,24 @@ enum MeshCertFFI {
         return try takeBuffer(code, outPtr, outLen)
     }
 
-    /// The ENCODED DeviceCert from the exact payload bytes and the 64-byte
-    /// `r||s` signature over them.
-    static func assembleCert(payloadBytes: Data, signatureRS64: Data) throws -> Data {
-        try assemble(payloadBytes, signatureRS64, pxm_assemble_cert)
+    /// The ENCODED DeviceCert from the exact signing bytes and the 64-byte
+    /// `r||s` signature over them (the crate validates + strips the label).
+    static func assembleCertFromSigningBytes(
+        signingBytes: Data, signatureRS64: Data
+    ) throws -> Data {
+        try assemble(signingBytes, signatureRS64, pxm_assemble_cert_from_signing_bytes)
     }
 
-    /// The ENCODED SignedSnapshot from the exact payload bytes and the
+    /// The ENCODED SignedSnapshot from the exact signing bytes and the
     /// 64-byte `r||s` signature over them.
-    static func assembleSnapshot(payloadBytes: Data, signatureRS64: Data) throws -> Data {
-        try assemble(payloadBytes, signatureRS64, pxm_assemble_snapshot)
+    static func assembleSnapshotFromSigningBytes(
+        signingBytes: Data, signatureRS64: Data
+    ) throws -> Data {
+        try assemble(signingBytes, signatureRS64, pxm_assemble_snapshot_from_signing_bytes)
     }
 
     private static func assemble(
-        _ payload: Data,
+        _ signingBytes: Data,
         _ signature: Data,
         _ entry: (
             UnsafePointer<UInt8>?, size_t,
@@ -142,11 +237,11 @@ enum MeshCertFFI {
             UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, UnsafeMutablePointer<size_t>?
         ) -> Int32
     ) throws -> Data {
-        let payloadBytes = [UInt8](payload)
+        let signingBuf = [UInt8](signingBytes)
         let signatureBytes = [UInt8](signature)
         var outPtr: UnsafeMutablePointer<UInt8>?
         var outLen: size_t = 0
-        let code = payloadBytes.withUnsafeBufferPointer { pb in
+        let code = signingBuf.withUnsafeBufferPointer { pb in
             signatureBytes.withUnsafeBufferPointer { sb in
                 entry(
                     pb.baseAddress, size_t(pb.count),
