@@ -1,8 +1,11 @@
 # PRD: byzantion/phase-5 — Fleet discovery & the embedded coordinator (the signed relay ceiling + coordinator serving in proxd)
 
-> **Status: OPEN** (spec ratified in the phase-planning session — operator
-> sign-off on all eleven forks, 2026-07-07 — the resolved-decisions ledger
-> below); five milestones, the executable-spec pattern (each milestone
+> **Status: CLOSED 2026-07-10 (`0.17.0`)** — all five milestones landed on
+> `feat/byzantion-phase-5`; the m55 capstone `results/M5.5.jsonl` PASS on all
+> 12 gating criteria (close text in the 5.5 section below). Spec ratified in
+> the phase-planning session — operator sign-off on all eleven forks,
+> 2026-07-07 — the resolved-decisions ledger
+> below; five milestones, the executable-spec pattern (each milestone
 > section IS the spec the implementation session executes; the `5d90608` /
 > phase-4 precedent). Two ADRs ride this PRD and were ratified with it:
 > [ADR 0019](../../decisions/0019-mesh-cert-format-v2-relay-set-and-domain-separation.md)
@@ -1084,6 +1087,64 @@ annotations applied verbatim; the close commit bumps **`0.17.0`** +
 CLAUDE.md citations in the same commit; the byzantion README marks
 phase-5 closed; the versioning row drops PLANNED; the `future/0043`
 README cell marks §1–§4+§6(part)+§7 resolved (§5 → phase-7 stands).
+
+> **Status: CLOSED 2026-07-10 (`0.17.0`).** `results/M5.5.jsonl` records a
+> single run, verdict **PASS** on all **12** gating criteria, zero deferrals,
+> under `Production` + the durable M1.5 iPhone Secure-Enclave root (fingerprint
+> `9ed016bec53df028`, byte-equal on the phone and every recomputation across
+> all three passes). The run executed the runbook in order: the fleet up on the
+> v1 (epoch-8) world → **epoch 9** (the first v2 ceremony, the durable five +
+> the fsn1 relay row) → the per-box ATOMIC flips (mac → odin → fsn1, frigg held
+> as the laggard) with the mixed fleet meshing intact (the v2 mac admitted the
+> v1 odin+frigg by EndpointId) → the ceiling-strip arm → the embedded-coordinator
+> opt-in + derived promotion + the v1-refusal feed → hel1 provisioned (a real
+> Hetzner cx23 relay-only region, Let's Encrypt TLS) → **epoch 10** (adds hel1,
+> distributed by odin's EMBEDDED coordinator with **fsn1's agora STOPPED**;
+> zero seat config edits, zero restarts; odin's mesh-state inventory
+> byte-identical pre/post the serving window) → the relay-homed dial (frigg
+> UDP-blocked + pinned to hel1, mac↔frigg transiting hel1) → **epoch 11**
+> (removes hel1; the sweep de-authorized the hel1-homed connection mid-flight,
+> `relay_deauthorized` + wire close 5, within one tick) → hel1 de-authorized and
+> the box deleted → the LAN-only arm (a co-located throwaway software-root pair,
+> `AllowDevSoftware` STATED) → fsn1's boot file refreshed to epoch 11. End
+> state: the durable five-member fleet, all-v2, epoch 11, fsn1-only ceiling.
+>
+> **As-built recasts (flagged per the 5.2 ruling, recorded not masked):**
+> - **The laggard refuses by SIGNATURE, not by version name.** A v1 verifier
+>   predates the 5.1 version-first gate, so a v2 snapshot fails its outer
+>   signature check (the v2 domain label rebinds the signed bytes) —
+>   `snapshot_rejected error="bad signature (chain to trusted root failed)"`,
+>   the loud refusal + kept v1 set + still-meshing all intact. The
+>   version-NAMING refusal is the v2-verifier direction, proven by the
+>   `v1_refusal_arm` (v1 bytes → odin's v2 embedded gate → `unsupported snapshot
+>   format_version`) and the committed v1-vector fixtures in the default gate.
+> - **The de-authorization sweep landed as the recorded map-removal FALLBACK
+>   shape, not a single clean tick.** The sweep de-authorized the hel1-homed
+>   connection within one tick (`relay_deauthorized`, close 5, the live map
+>   drop, the composed-hint strip), but it then FLAPPED on hel1: iroh 1.0.1's
+>   cached relay path to the peer outlives `remove_relay`, and the vehicle was
+>   artificially stuck on hel1 (`relay_selection=[hel1]` + UDP-blocked +
+>   coordinator-isolated, so it never learned epoch 11 to move off) — exactly
+>   the "path attribution may prove unreliable under 1.0 multipath; the
+>   map-removal fallback floor" this PRD recorded in advance. The
+>   de-authorization's PURPOSE (sever the authorized-relay path on epoch
+>   advance) is proven; a real de-authorized peer also advances epoch and
+>   moves off, so it does not re-home. Re-establishment via fsn1 (never hel1)
+>   is proven once the vehicle is restored.
+> - **The transparency arm's "insert_relay observed" is log-silent as built**
+>   (`TapEvent::RelayReconciled` is `#[cfg(test)]`-only; set GROWTH emits no
+>   production line). The live hel1 gain is proven behaviorally — the
+>   relay-homed dial through hel1 + hel1's own relay-access records.
+> - **The embedded-epoch-10 publish reached the serving seat by a direct
+>   socket-addr hint** (`coord-publish --hint`, added to the m55 driver): with
+>   fsn1's whole agora stopped, the serving seat had no relay path, so the
+>   publisher dialed its LAN QUIC address directly. No product change — a
+>   spike-runner reachability affordance.
+>
+> The kind set stays **51** (no `mesh.*` growth), no IPC tags, no proto/
+> migration/dep change — the m55 runner is spike-workspace evidence machinery
+> over the shipped 5.1–5.4 wire. Evidence: `results/M5.5.jsonl` +
+> `spikes/iroh-mesh/src/{m55.rs,bin/m55.rs}`.
 
 ## The v2 rollout + fleet runbook (byzantion/5.5 prerequisites)
 

@@ -2034,6 +2034,23 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   revoked peer's generation mid-stream, and the coordinator learning
   nothing. The host listener gained nothing; the egress proxy is untouched;
   `endpoint_url` never crossed a node boundary.
+- **Fleet discovery is recorded-live as of byzantion/5.5**
+  (`results/M5.5.jsonl`): a relay region was authorized and later
+  de-authorized by phone ceremony alone — zero seat config edits, zero
+  seat restarts, the ceiling stripping unauthorized hints and the sweep
+  tearing down de-authorized paths — and a proxd-embedded coordinator
+  distributed an epoch with the standing relay's agora out of the loop,
+  under `Production` + the durable SE root, with the serving seat's state
+  dir byte-unchanged and the audit kind set untouched (51). Recorded
+  as-built (not masked): a v1 laggard refuses a v2 push by SIGNATURE, not
+  by version name (the version-first gate is a v2-verifier property — the
+  version-naming refusal is the v2-verifier direction); and the
+  de-authorization sweep landed as the pre-recorded map-removal FALLBACK
+  shape (iroh 1.0.1's cached relay path outlives `remove_relay` for a peer
+  stuck on the de-authorized relay — the sweep's purpose, severing the
+  authorized-relay path on epoch advance, holds; re-establishment is via
+  the standing relay once the peer advances epoch). Full close text in the
+  PRD 5.5 section.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the

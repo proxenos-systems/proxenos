@@ -58,5 +58,7 @@ target
 /proxenos_branding/
 
 
-# Xcode per-user state (byzantion/1.5 ios/ Proxenos Root project).
+# Xcode per-user state + build output (byzantion/1.5 ios/ Proxenos Root project;
+# `xcodebuild --derivedDataPath build` at byzantion/5.5).
 xcuserdata/
+ios/ProxenosRoot/build/

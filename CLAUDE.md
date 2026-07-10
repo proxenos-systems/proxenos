@@ -205,6 +205,24 @@ odin cross-node under `Production` + the SE root; the fleet at epoch 8 —
 epoch 7 = the `future/0044` phantom). Close texts in the PRD milestone
 sections.
 
+**Closed: byzantion/phase-5 — fleet discovery & the embedded coordinator**
+(`0.17.0`; PRD `docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md`;
+ADRs 0019/0020): 5.1 mesh-cert format v2 — per-type domain labels + the signed
+authorized-relay set (`future/0042` discharged) · 5.2 ceremony request v3 +
+Proxenos Root (relays REQUIRED-may-be-empty; `future/0044` fixed) · 5.3 the
+seat-side relay ceiling — bind ∩ selection, dial-time strip, epoch-0 bootstrap
+window, the live-path de-authorization sweep · 5.4 the embedded coordinator —
+the serving half lifts into `proxenos-mesh` (ADR 0020), ONE state/ONE gate under
+the ZDR guard (the CI `cargo tree` deny-step), the phase-2 tripwire retired · 5.5
+the m55 capstone (`results/M5.5.jsonl` PASS on all 12: three real SE ceremonies
+9/10/11 under `Production` + the durable M1.5 root; a real second relay region
+authorized then de-authorized by phone alone — zero seat config edits, zero
+restarts; the embedded coordinator distributed epoch 10 with fsn1's agora
+stopped; the serving seat's state dir byte-unchanged under serving). AS-BUILT
+recasts in the PRD 5.5 close text (the laggard's v1-verifier bad-signature
+refusal; the de-auth sweep's recorded map-removal fallback shape). Kinds stay
+**51**; no IPC tags, no proto/migration.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -215,10 +233,10 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.16.1** (the
-post-phase-4 housekeeping patch — the copyright-holder flip to Proxenos Systems
-PBC + the identity/signing switch; the minor stays until the byzantion/phase-5
-close; the count moved 49→51 with byzantion/4.3's two `mesh.inference_*` kinds). The full
+Registered audit kinds total **51**; workspace version **0.17.0** (the
+byzantion/phase-5 close — fleet discovery & the embedded coordinator; kinds
+UNCHANGED at 51, no new IPC tags/proto/migration; the count moved 49→51 back
+at byzantion/4.3 with the two `mesh.inference_*` kinds). The full
 version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
@@ -270,7 +288,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (OPEN — PRD + ADRs 0019/0020 ratified; 5.1–5.4 closed) · 6 UI · 7 billing (6–7 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI · 7 billing (6–7 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original

@@ -158,3 +158,19 @@ path = "src/bin/m34.rs"
 [[bin]]
 name = "m44"
 path = "src/bin/m44.rs"
+
+# byzantion/5.5: the capstone recorded-run harness — the fleet discovers
+# (= the phase close). Prep (the odin/frigg m55 delta bundles + config
+# fragments for the serving/vehicle roles), the V3-AWARE ceremony verify
+# gate (epochs 9/10/11 — relays REQUIRED, the relay rows first-class
+# claims), the drive phases (fleet-up on v1, the per-box v2 flip gates, the
+# laggard observation, the ceiling-strip arm, the raw v1-feed publish, the
+# embedded-coordinator serve/derived-promotion gates, the epoch-10
+# agora-stopped distribution + transparency snapshots, the hel1 relay-homed
+# dial, the epoch-11 de-authorization teardown, the co-located LAN-only
+# software-root pair, the fsn1 boot-file refresh), and the offline
+# aggregator computing the §5.5 criteria into results/M5.5.jsonl.
+# Composition + the v3 verify core + the 5.x parser table in src/m55.rs.
+[[bin]]
+name = "m55"
+path = "src/bin/m55.rs"
