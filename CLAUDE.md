@@ -270,7 +270,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (OPEN — PRD + ADRs 0019/0020 ratified; 5.1 closed) · 6 UI · 7 billing (6–7 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (OPEN — PRD + ADRs 0019/0020 ratified; 5.1–5.3 closed) · 6 UI · 7 billing (6–7 sketches) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -769,6 +769,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   rows; the replay digest folds the relay block; capability-key custody is the
   transport-key idiom (`<state_dir>/mesh/capability.key`, 0600) — full text in
   invariants.md.
+- The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019): effective =
+  authorized ∩ `relay_selection` (never widens); config `relay_urls` is
+  BOOTSTRAP-ONLY (epoch 0; the boot install runs before bind); out-of-ceiling
+  dial hints STRIP, never refuse (all three dial sites, coordinator included);
+  self-publish derives from the effective set; within-posture changes apply live
+  (0→n stages until rebind); de-authorized relays sweep on SELECTED-path
+  attribution (close 5, `relay_deauthorized`) — full text in invariants.md.
 - The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the

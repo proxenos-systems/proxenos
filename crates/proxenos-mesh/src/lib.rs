@@ -50,6 +50,7 @@
 //! | 2 | `CLOSE_REVOKED` — epoch sweep teardown |
 //! | 3 | `CLOSE_KEEPALIVE_TIMEOUT` — presence verdict |
 //! | 4 | `CLOSE_PROTOCOL_ERROR` — keepalive protocol violation (a recorded M1.3 addition: the spec's table assigned no code for it) |
+//! | 5 | `CLOSE_RELAY_DEAUTHORIZED` — the ceiling sweep clause (byzantion/5.3): the connection's selected path transits a relay outside the effective set |
 //!
 //! # Observability contract (tracing + the MeshEvent feed)
 //!
@@ -76,7 +77,14 @@
 //! `coordinator_disconnected{coordinator}` (byzantion/2.1 — the `source`
 //! field on the three snapshot events is byzantion/2.1's appended field,
 //! `source ∈ {file, coordinator}` append-only; field growth is additive,
-//! never a rename).
+//! never a rename),
+//! `relay_dropped{url}` (WARN, byzantion/5.3 — a relay left this seat's
+//! live relay map under the ceiling: an out-of-ceiling bootstrap/config
+//! relay at the ceiling's arrival, or a de-authorized/de-selected relay at
+//! an epoch advance),
+//! `relay_hint_stripped{peer, url}` (WARN, byzantion/5.3 — a composed
+//! out-of-ceiling relay hint was STRIPPED at dial time; the dial proceeds
+//! on its remaining paths, never refused. Once per (peer, epoch)).
 //!
 //! Telemetry (DEBUG):
 //! `path_report{peer, direction, path_kind, rtt_ms, relay_url}`
@@ -113,6 +121,8 @@ mod keepalive;
 mod keyfile;
 #[cfg(feature = "mesh")]
 pub mod presence;
+#[cfg(feature = "mesh")]
+mod relays;
 #[cfg(feature = "mesh")]
 mod supervisor;
 
@@ -226,3 +236,8 @@ pub const CLOSE_KEEPALIVE_TIMEOUT: u32 = 3;
 /// 0–3 table, which assigned no code for the violation close it requires.
 #[cfg(feature = "mesh")]
 pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
+/// Application close code: the connection's selected path transits a relay
+/// outside the seat's effective ceiling (the byzantion/5.3 sweep clause —
+/// the relay analog of [`CLOSE_REVOKED`]).
+#[cfg(feature = "mesh")]
+pub const CLOSE_RELAY_DEAUTHORIZED: u32 = 5;

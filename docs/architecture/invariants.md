@@ -1779,6 +1779,36 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
   round-trip is a mesh-phase entry gate.
+- **The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019).** A
+  seat's effective relay set = the snapshot's authorized set ∩
+  `relay_selection` (absent = all-authorized — the transparency default;
+  selection is mutable policy BENEATH the ceiling and can never widen it);
+  config `relay_urls` is BOOTSTRAP-ONLY (honored at installed epoch 0;
+  post-install an out-of-ceiling bootstrap relay is dropped loudly by URL —
+  and the boot install runs BEFORE bind, so the bind posture derives from
+  the installed ceiling, never from config once one exists). Composed relay
+  hints — directory-derived, static `[[mesh.peers]]`, AND the coordinator
+  client's config-sourced hint (the third dial site, discovered and covered
+  at the 5.3 close) — outside the ceiling are STRIPPED at dial time, never
+  dial-refused (no DoS lever; `relay_hint_stripped` once per (peer,
+  epoch)); the seat's self-published `relay_url` derives from the effective
+  set per publish (first entry; none ⇒ absent). Within-posture ceiling
+  changes apply LIVE (`insert_relay`/`remove_relay`, executed on ONE
+  ordered task so an add/remove pair can never reorder across installs);
+  the 0→n posture flip is stage-until-rebind (the recorded floor —
+  `RelayMode::Disabled` constructs no relay transport), while n→0 removals
+  land live with the idle relay transport as the WARN-logged rebind remnant
+  (an as-built recast of the staged symmetric "0↔n stages" reading).
+  De-authorized relays are sweep-covered within one poll tick on LIVE-PATH
+  attribution (the shipped ledger-6 shape; the map-removal fallback stays
+  on the shelf): a registered connection whose SELECTED path transits an
+  out-of-ceiling relay terminates (close 5, reason `relay_deauthorized` —
+  parity with the revocation sweep); `Unknown` (unmeasured) never
+  terminates, and the no-selection Relay/Mixed shapes fail closed toward
+  terminate. URL comparison is parsed-`RelayUrl` equality, never raw
+  strings. An empty INSTALLED ceiling is the signed LAN-only posture
+  (`RelayMode::Disabled`; admission unchanged — admission-beats-discovery
+  stands).
 - **The proxd mesh supervisor owns live-connection enforcement
   (byzantion/1.3).** On snapshot-epoch advance, connections whose peer left
   the `AuthorizedSet` are torn down in BOTH directions (we-dialed and

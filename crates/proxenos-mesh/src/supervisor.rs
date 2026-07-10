@@ -20,16 +20,23 @@
 //! to a change-triggered sweep — re-sweeping every tick bounds that exposure
 //! to one poll interval (the byzantion/1.1 relay lesson, graduated).
 //! Registration also re-checks `contains()` after insert, but the sweep is
-//! what is load-bearing.
+//! what is load-bearing. Since byzantion/5.3 the sweep carries a second
+//! clause: a registered connection whose SELECTED path transits a relay
+//! outside the effective ceiling terminates (`relay_deauthorized`, close 5)
+//! — live-path attribution off `MeshConn::path()`, the relay analog of the
+//! revocation sweep.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
+use iroh::RelayUrl;
 use prost::Message;
-use proxenos_ipc::{CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport};
+use proxenos_ipc::{
+    CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind,
+};
 use proxenos_mesh_cert::{
     AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, SignedSnapshot,
     VerifierPolicy, mint_envelope,
@@ -43,6 +50,7 @@ use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
 use crate::keyfile::{load_capability_key, load_or_create_transport_key};
 use crate::presence::{ConnHealth, ConnMachine, Input, PeerPresence, Thresholds, derive_peer};
+use crate::relays::{RelayCeiling, effective_relays};
 use crate::{A2A_ALPN, CLOSE_PROTOCOL_ERROR, INFERENCE_ALPN, PRESENCE_ALPN};
 
 /// Keepalive knobs. The config file speaks integer seconds; this API takes
@@ -198,9 +206,19 @@ pub struct MeshConfig {
     pub capability_key_path: PathBuf,
     /// Verifier strictness (no default — every caller states its posture).
     pub policy: VerifierPolicy,
-    /// Relay URLs → `RelayMode::Custom`; empty → `RelayMode::Disabled`.
-    /// Relay names are configuration, never compiled in.
+    /// BOOTSTRAP-ONLY relay URLs (byzantion/5.3): the bind posture at
+    /// installed epoch 0 — `RelayMode::Custom`, empty → `Disabled` — the
+    /// window in which a fresh seat reaches its coordinator. Once a snapshot
+    /// installs, the signed relay ceiling (∩ [`Self::relay_selection`])
+    /// governs and these are ignored; out-of-ceiling entries are dropped
+    /// loudly (`relay_dropped`). Relay names are configuration, never
+    /// compiled in.
     pub relay_urls: Vec<String>,
+    /// Relay selection by ceremony NAME beneath the signed ceiling
+    /// (byzantion/5.3): `None` = all-authorized relays (the transparency
+    /// default). Mutable policy BENEATH the ceiling — an unknown name adds
+    /// nothing (selection never widens).
+    pub relay_selection: Option<Vec<String>>,
     /// Keepalive knobs.
     pub keepalive: KeepaliveConfig,
     /// Snapshot poll cadence — the teardown-latency bound (default 5 s,
@@ -506,6 +524,26 @@ pub(crate) enum TapEvent {
     Directory {
         ids: Vec<MeshId>,
     },
+    /// The ceiling reconcile diffed the live relay map (byzantion/5.3):
+    /// what it enqueued for the ordered executor, raw URL strings.
+    RelayReconciled {
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
+    /// A composed out-of-ceiling relay hint was stripped at dial time
+    /// (byzantion/5.3) — mirrors the `relay_hint_stripped` WARN.
+    RelayHintStripped {
+        peer: MeshId,
+        url: String,
+    },
+}
+
+/// One live relay-map operation (byzantion/5.3), enqueued by the ceiling
+/// reconcile and drained by run()'s ONE ordered executor task — interleaved
+/// per-op spawns could reorder an add/remove pair across installs.
+pub(crate) enum RelayOp {
+    Insert(RelayUrl),
+    Remove(RelayUrl),
 }
 
 /// The supervisor's single-threaded core. Every handler is a synchronous
@@ -529,6 +567,26 @@ pub(crate) struct SupervisorCore {
     /// Retained for the coordinator clients (fetch claims + the
     /// send-me-yours answer). Written ONLY by `try_install` on success.
     installed: Arc<RwLock<InstalledSnapshot>>,
+    /// The seat's relay ceiling (byzantion/5.3) — written ONLY by the install
+    /// gate; read by the dial filter, the sweep clause, and the coordinator
+    /// clients (dial-hint filter + self-publish derivation).
+    ceiling: Arc<RwLock<RelayCeiling>>,
+    /// Operator relay selection by NAME beneath the ceiling (`None` =
+    /// all-authorized; never widens).
+    relay_selection: Option<Vec<String>>,
+    /// Into run()'s ordered relay-op executor (byzantion/5.3).
+    relay_ops: mpsc::UnboundedSender<RelayOp>,
+    /// Whether the endpoint bound WITH a relay posture (`RelayMode::Custom`).
+    /// Bound `Disabled`, iroh constructs no relay transport, so a later 0→n
+    /// ceiling growth stages until rebind (the recorded floor).
+    relay_transport_bound: bool,
+    /// What this seat's own ops have put in the endpoint's live relay map —
+    /// the reconcile's diff base (bind-time contents, then maintained per
+    /// install).
+    relay_map_belief: Vec<RelayUrl>,
+    /// `relay_hint_stripped` dedup — once per (peer, epoch); pruned to the
+    /// current epoch at each install.
+    stripped_hint_warned: HashSet<(MeshId, u64)>,
     /// The consequential-event feed (None = log-only).
     events: Option<mpsc::UnboundedSender<MeshEvent>>,
     /// The serving-side a2a dispatch seam (byzantion/3.2). `Some` iff the
@@ -556,15 +614,116 @@ pub(crate) struct SupervisorCore {
     tap: Option<mpsc::UnboundedSender<TapEvent>>,
 }
 
-impl SupervisorCore {
-    fn emit_event(&self, ev: MeshEvent) {
-        if let Some(tx) = &self.events {
+/// The ONE install gate's borrowed context: shared by
+/// [`SupervisorCore::try_install`] and the boot install in
+/// [`MeshSupervisor::start`], which since byzantion/5.3 runs BEFORE bind so
+/// the bind posture can derive from the installed relay ceiling.
+struct InstallGate<'a> {
+    authorized: &'a RwLock<AuthorizedSet>,
+    installed: &'a RwLock<InstalledSnapshot>,
+    ceiling: &'a RwLock<RelayCeiling>,
+    relay_selection: Option<&'a [String]>,
+    root_pub: &'a [u8],
+    policy: VerifierPolicy,
+    events: Option<&'a mpsc::UnboundedSender<MeshEvent>>,
+}
+
+/// Decode + verify + install-iff-greater — the ONE install gate; the file
+/// source, the coordinator source, and the byzantion/5.3 boot install all
+/// land here (highest valid epoch wins by construction; no precedence
+/// machinery). A hard verification `Err` keeps the installed set (fail
+/// closed); an equal-or-lower epoch is refused — the untrusted snapshot
+/// channel cannot replay stale state to un-revoke (the caller-owned
+/// byzantion/1.2 contract). On success the relay ceiling (authorized ∩
+/// selected) is recomputed in the same pass — membership and the ceiling
+/// can never skew (the snapshot's one-signature atomicity, carried through).
+/// Returns whether the candidate installed.
+fn install_snapshot(gate: InstallGate<'_>, bytes: &[u8], source: SnapshotSource) -> bool {
+    let emit = |ev: MeshEvent| {
+        if let Some(tx) = gate.events {
             // An unbounded send fails only when the daemon-side receiver is
             // gone (shutdown); nothing to do but keep running.
             let _ = tx.send(ev);
         }
+    };
+    let snapshot = match SignedSnapshot::decode(bytes) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
+            emit(MeshEvent::SnapshotRejected {
+                reason: format!("decode: {e}"),
+                source: source.as_str(),
+            });
+            return false;
+        }
+    };
+    let candidate =
+        match AuthorizedSet::from_snapshot(&snapshot, gate.root_pub, now_unix(), gate.policy) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
+                emit(MeshEvent::SnapshotRejected {
+                    reason: format!("verify: {e}"),
+                    source: source.as_str(),
+                });
+                return false;
+            }
+        };
+    let (epoch, members, removed, effective) = {
+        let mut cur = gate
+            .authorized
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if candidate.epoch() <= cur.epoch() {
+            let (current, cand) = (cur.epoch(), candidate.epoch());
+            drop(cur);
+            // Steady-state sources don't spam this: the file path
+            // dedups unchanged bytes, and a coordinator only sends when
+            // it holds strictly newer than the client's claim — a
+            // refusal here is a genuinely stale channel.
+            tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
+            emit(MeshEvent::SnapshotRejected {
+                reason: format!("rollback_refused: current={current} candidate={cand}"),
+                source: source.as_str(),
+            });
+            return false;
+        }
+        let removed: Vec<MeshId> = cur
+            .member_ids()
+            .filter(|id| !candidate.contains(id))
+            .copied()
+            .collect();
+        *cur = candidate;
+        let effective = effective_relays(cur.relays(), gate.relay_selection);
+        (cur.epoch(), cur.len(), removed, effective)
+    };
+    {
+        let mut installed = gate
+            .installed
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        installed.bytes = Some(bytes.to_vec());
+        installed.epoch = epoch;
     }
+    {
+        let mut ceiling = gate.ceiling.write().unwrap_or_else(PoisonError::into_inner);
+        ceiling.epoch = epoch;
+        ceiling.effective = effective;
+    }
+    tracing::info!(target: "mesh", epoch, members, source = %source, "snapshot_installed");
+    emit(MeshEvent::SnapshotInstalled {
+        epoch,
+        members,
+        authority_key_sec1: gate.root_pub.to_vec(),
+        source: source.as_str(),
+    });
+    for peer in removed {
+        emit(MeshEvent::PeerRemoved { peer, epoch });
+    }
+    true
+}
 
+impl SupervisorCore {
     fn thresholds(&self) -> Thresholds {
         Thresholds {
             degraded_misses: self.keepalive.degraded_misses,
@@ -596,100 +755,134 @@ impl SupervisorCore {
         self.reconcile_redials();
     }
 
-    /// Decode + verify + install-iff-greater — the ONE install gate; the
-    /// file source and the coordinator source both land here (highest valid
-    /// epoch wins by construction; no precedence machinery). A hard
-    /// verification `Err` keeps the installed set (fail closed); an
-    /// equal-or-lower epoch is refused — the untrusted snapshot channel
-    /// cannot replay stale state to un-revoke (the caller-owned
-    /// byzantion/1.2 contract). Returns whether the candidate installed.
+    /// The ONE install gate ([`install_snapshot`]) plus the loop-owned
+    /// follow-through: the `relay_hint_stripped` dedup prune and the live
+    /// relay-map reconcile (byzantion/5.3). Returns whether the candidate
+    /// installed.
     fn try_install(&mut self, bytes: &[u8], source: SnapshotSource) -> bool {
-        let snapshot = match SignedSnapshot::decode(bytes) {
-            Ok(s) => s,
-            Err(e) => {
-                tracing::warn!(target: "mesh", error = %format!("decode: {e}"), source = %source, "snapshot_rejected");
-                self.emit_event(MeshEvent::SnapshotRejected {
-                    reason: format!("decode: {e}"),
-                    source: source.as_str(),
-                });
-                return false;
-            }
-        };
-        let candidate = match AuthorizedSet::from_snapshot(
-            &snapshot,
-            &self.root_pub,
-            now_unix(),
-            self.policy,
-        ) {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::warn!(target: "mesh", error = %e, source = %source, "snapshot_rejected");
-                self.emit_event(MeshEvent::SnapshotRejected {
-                    reason: format!("verify: {e}"),
-                    source: source.as_str(),
-                });
-                return false;
-            }
-        };
-        let (epoch, members, removed) = {
-            let mut cur = self
-                .authorized
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            if candidate.epoch() <= cur.epoch() {
-                let (current, cand) = (cur.epoch(), candidate.epoch());
-                drop(cur);
-                // Steady-state sources don't spam this: the file path
-                // dedups unchanged bytes, and a coordinator only sends when
-                // it holds strictly newer than the client's claim — a
-                // refusal here is a genuinely stale channel.
-                tracing::warn!(target: "mesh", current, candidate = cand, source = %source, "snapshot_rollback_refused");
-                self.emit_event(MeshEvent::SnapshotRejected {
-                    reason: format!("rollback_refused: current={current} candidate={cand}"),
-                    source: source.as_str(),
-                });
-                return false;
-            }
-            let removed: Vec<MeshId> = cur
-                .member_ids()
-                .filter(|id| !candidate.contains(id))
-                .copied()
-                .collect();
-            *cur = candidate;
-            (cur.epoch(), cur.len(), removed)
-        };
-        {
-            let mut installed = self
-                .installed
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            installed.bytes = Some(bytes.to_vec());
-            installed.epoch = epoch;
-        }
-        tracing::info!(target: "mesh", epoch, members, source = %source, "snapshot_installed");
-        self.emit_event(MeshEvent::SnapshotInstalled {
-            epoch,
-            members,
-            authority_key_sec1: self.root_pub.clone(),
-            source: source.as_str(),
-        });
-        for peer in removed {
-            self.emit_event(MeshEvent::PeerRemoved { peer, epoch });
-        }
-        #[cfg(test)]
-        self.tap(TapEvent::SnapshotInstalled {
-            epoch,
-            source: match source {
-                SnapshotSource::File => "file",
-                SnapshotSource::Coordinator => "coordinator",
+        let installed_ok = install_snapshot(
+            InstallGate {
+                authorized: &self.authorized,
+                installed: &self.installed,
+                ceiling: &self.ceiling,
+                relay_selection: self.relay_selection.as_deref(),
+                root_pub: &self.root_pub,
+                policy: self.policy,
+                events: self.events.as_ref(),
             },
+            bytes,
+            source,
+        );
+        if installed_ok {
+            let epoch = self
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .epoch;
+            self.stripped_hint_warned.retain(|(_, e)| *e == epoch);
+            #[cfg(test)]
+            self.tap(TapEvent::SnapshotInstalled {
+                epoch,
+                source: match source {
+                    SnapshotSource::File => "file",
+                    SnapshotSource::Coordinator => "coordinator",
+                },
+            });
+            self.reconcile_relay_map();
+        }
+        installed_ok
+    }
+
+    /// Diff the endpoint's live relay map (as this seat's own ops have
+    /// driven it) against the installed effective ceiling and enqueue the
+    /// insert/remove ops (byzantion/5.3). The 0↔n asymmetry, stated: n→0
+    /// still REMOVES every relay live (enforcement lands; the residual relay
+    /// TRANSPORT is the WARN-logged rebind remnant), while 0→n stages
+    /// entirely — an endpoint bound `RelayMode::Disabled` has no relay
+    /// transport to insert into (the recorded floor; WARN names it).
+    fn reconcile_relay_map(&mut self) {
+        let new: Vec<RelayUrl> = {
+            let c = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            if !c.active() {
+                return;
+            }
+            c.effective.iter().map(|r| r.url.clone()).collect()
+        };
+        let removed: Vec<RelayUrl> = self
+            .relay_map_belief
+            .iter()
+            .filter(|u| !new.contains(u))
+            .cloned()
+            .collect();
+        let added: Vec<RelayUrl> = new
+            .iter()
+            .filter(|u| !self.relay_map_belief.contains(u))
+            .cloned()
+            .collect();
+        if removed.is_empty() && added.is_empty() {
+            return;
+        }
+        if !self.relay_transport_bound {
+            // The 0→n floor: nothing to insert into; the ceiling change
+            // takes effect at the next restart's bind.
+            tracing::warn!(
+                target: "mesh",
+                staged = added.len(),
+                "relays authorized but this endpoint is bound relay-less \
+                 (the bootstrap/LAN-only posture); relay homing begins at \
+                 the next restart"
+            );
+            return;
+        }
+        for url in &removed {
+            tracing::warn!(target: "mesh", url = %url, "relay_dropped");
+            let _ = self.relay_ops.send(RelayOp::Remove(url.clone()));
+        }
+        for url in &added {
+            let _ = self.relay_ops.send(RelayOp::Insert(url.clone()));
+        }
+        if new.is_empty() {
+            tracing::warn!(
+                target: "mesh",
+                "relay ceiling emptied; the relay transport itself remains \
+                 until restart (the rebind floor)"
+            );
+        }
+        self.relay_map_belief = new;
+        #[cfg(test)]
+        self.tap(TapEvent::RelayReconciled {
+            added: added.iter().map(ToString::to_string).collect(),
+            removed: removed.iter().map(ToString::to_string).collect(),
         });
-        true
+    }
+
+    /// The ceiling chokepoint (byzantion/5.3): every composed relay hint —
+    /// static, derived, a2a/inference resolution — passes through here
+    /// before it can reach a dial. Inactive ceiling (the epoch-0 bootstrap
+    /// window) passes everything; active, an out-of-ceiling hint is
+    /// STRIPPED — the dial proceeds on its remaining paths, never refused
+    /// (no DoS lever) — with `relay_hint_stripped` once per (peer, epoch).
+    fn filter_relay_hint(&mut self, peer: MeshId, hint: Option<String>) -> Option<String> {
+        let hint = hint?;
+        let epoch = {
+            let c = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            if c.permits(&hint) {
+                return Some(hint);
+            }
+            c.epoch
+        };
+        if self.stripped_hint_warned.insert((peer, epoch)) {
+            tracing::warn!(target: "mesh", peer = %hex(&peer), url = %hint, "relay_hint_stripped");
+            #[cfg(test)]
+            self.tap(TapEvent::RelayHintStripped { peer, url: hint });
+        }
+        None
     }
 
     /// Close every registered connection whose peer is not in the installed
-    /// set. Runs EVERY tick (see the module docs); idempotent and cheap when
-    /// nothing is revoked-live.
+    /// set, then every survivor whose SELECTED path transits a relay outside
+    /// the effective ceiling (byzantion/5.3). Runs EVERY tick (see the
+    /// module docs); idempotent and cheap when nothing is revoked-live.
     fn sweep(&mut self) {
         let kill: Vec<ConnKey> = {
             let set = self
@@ -710,6 +903,39 @@ impl SupervisorCore {
         for key in kill {
             self.terminate(key, Input::Revoked, None);
         }
+        // The ceiling clause: live-path attribution off `MeshConn::path()`.
+        // The predicate keys on the SELECTED path — when one exists, the
+        // reported kind/relay_url are the selected path's, and a merely-
+        // present-but-unselected relay path reports Direct (never kills);
+        // with NO selected path, Relay/Mixed name what exists and the clause
+        // fails closed toward terminate. Unknown (unmeasured/local) never
+        // kills.
+        let relay_kill: Vec<ConnKey> = {
+            let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            if !ceiling.active() {
+                Vec::new()
+            } else {
+                self.registry
+                    .iter()
+                    .flat_map(|(peer, conns)| {
+                        conns
+                            .iter()
+                            .filter(|c| {
+                                let m = c.conn.path();
+                                matches!(m.path_kind, PathKind::Relay | PathKind::Mixed)
+                                    && m.relay_url.as_deref().is_some_and(|u| !ceiling.permits(u))
+                            })
+                            .map(|c| ConnKey {
+                                peer: *peer,
+                                id: c.id,
+                            })
+                    })
+                    .collect()
+            }
+        };
+        for key in relay_kill {
+            self.terminate(key, Input::RelayDeauthorized, None);
+        }
     }
 
     /// The current dial-target list: the static list (the manual override —
@@ -718,10 +944,12 @@ impl SupervisorCore {
     /// `presence` (byzantion/2.1; full-mesh this phase — the recorded
     /// trigger for smarter topology is fleet-scale pain / phase-4 routing).
     /// Never self, never a non-member (membership re-checked per-candidate
-    /// in `reconcile_redials`, as always).
-    fn dial_targets(&self) -> Vec<StaticPeer> {
+    /// in `reconcile_redials`, as always). Every composed relay hint —
+    /// static AND derived — passes the ceiling chokepoint before it can
+    /// reach a dial (byzantion/5.3).
+    fn dial_targets(&mut self) -> Vec<StaticPeer> {
         let mut targets = self.static_peers.clone();
-        let static_ids: std::collections::HashSet<MeshId> = targets.iter().map(|p| p.id).collect();
+        let static_ids: HashSet<MeshId> = targets.iter().map(|p| p.id).collect();
         for (id, entry) in &self.directory {
             if *id == self.local_id || static_ids.contains(id) || !entry.presence {
                 continue;
@@ -731,6 +959,9 @@ impl SupervisorCore {
                 relay_url: entry.relay_url.clone(),
                 hints: vec![],
             });
+        }
+        for target in &mut targets {
+            target.relay_url = self.filter_relay_hint(target.id, target.relay_url.take());
         }
         targets
     }
@@ -1219,7 +1450,7 @@ impl SupervisorCore {
     /// lives in the typed client methods).
     #[allow(clippy::type_complexity)]
     fn mint_for_peer(
-        &self,
+        &mut self,
         peer_device_uuid: &str,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
@@ -1270,6 +1501,9 @@ impl SupervisorCore {
                 vec![],
             ),
         };
+        // The second composition site's ceiling chokepoint (byzantion/5.3) —
+        // a2a and inference dials share this resolution.
+        let relay_url = self.filter_relay_hint(audience_endpoint, relay_url);
         Ok((envelope, audience_endpoint, relay_url, hints))
     }
 
@@ -1493,14 +1727,13 @@ pub(crate) fn now_unix() -> u64 {
 pub struct MeshSupervisor {
     core: SupervisorCore,
     rx: mpsc::Receiver<Event>,
+    /// Drained by run()'s ONE ordered relay-op executor (byzantion/5.3).
+    relay_ops_rx: mpsc::UnboundedReceiver<RelayOp>,
     snapshot_path: PathBuf,
     poll_interval: Duration,
     local_id: MeshId,
     /// Configured coordinators — one client task each (spawned by `run`).
     coordinators: Vec<CoordinatorPeer>,
-    /// This node's own home-relay URL (the first configured relay) — the
-    /// `relay_url` it self-publishes in its NodeAddr directory entry.
-    self_relay_url: Option<String>,
 }
 
 impl MeshSupervisor {
@@ -1508,14 +1741,19 @@ impl MeshSupervisor {
     ///
     /// 1. load/create the transport key (0600 custody — see `keyfile`);
     /// 2. read the pinned root public key (REQUIRED);
-    /// 3. attempt the initial snapshot install (absent/invalid file = the
-    ///    deny-all empty-set boot posture — logged, NOT fatal; the poll loop
-    ///    keeps watching) and schedule the initial static-peer dials;
-    /// 4. build the relay posture from config (`RelayMode::Custom` via
-    ///    `RelayMap`, or `Disabled` when no relay is configured — never the
-    ///    n0 default);
+    /// 3. attempt the initial snapshot install — BEFORE bind since
+    ///    byzantion/5.3, so the bind posture derives from the installed
+    ///    ceiling (absent/invalid file = the deny-all empty-set boot posture
+    ///    — logged, NOT fatal; the poll loop keeps watching);
+    /// 4. build the relay posture: installed ⇒ the effective ceiling
+    ///    (authorized ∩ selected; empty ⇒ `Disabled` — the signed LAN-only
+    ///    posture) with config `relay_urls` IGNORED (out-of-ceiling entries
+    ///    dropped loudly); epoch 0 ⇒ config `relay_urls` (the bootstrap
+    ///    window — `RelayMode::Custom` via `RelayMap`, or `Disabled` when
+    ///    none; never the n0 default);
     /// 5. bind the endpoint on [`PRESENCE_ALPN`] only, with the
-    ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared set;
+    ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared
+    ///    set, and schedule the initial static-peer dials;
     /// 6. emit `mesh_started{policy, epoch, members, endpoint_id}` — the
     ///    startup line that names the resolved policy.
     pub async fn start(cfg: MeshConfig) -> Result<Self, MeshStartError> {
@@ -1550,6 +1788,53 @@ impl MeshSupervisor {
             );
         }
         let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let installed = Arc::new(RwLock::new(InstalledSnapshot::default()));
+        let ceiling = Arc::new(RwLock::new(RelayCeiling {
+            epoch: 0,
+            effective: vec![],
+            bootstrap_self: cfg.relay_urls.first().cloned(),
+        }));
+
+        // The boot install runs BEFORE bind (byzantion/5.3): the bind
+        // posture derives from the installed ceiling, so the ONE gate must
+        // see the snapshot file first — over the same shared Arcs the core
+        // takes below. The boot `snapshot_installed{source=file}` fires
+        // exactly once: the core remembers these bytes and the first tick's
+        // re-read dedups.
+        let boot_bytes = std::fs::read(&cfg.snapshot_path).ok();
+        if let Some(bytes) = &boot_bytes {
+            install_snapshot(
+                InstallGate {
+                    authorized: &authorized,
+                    installed: &installed,
+                    ceiling: &ceiling,
+                    relay_selection: cfg.relay_selection.as_deref(),
+                    root_pub: &root_pub,
+                    policy: cfg.policy,
+                    events: cfg.events.as_ref(),
+                },
+                bytes,
+                SnapshotSource::File,
+            );
+        }
+
+        // The bind posture (byzantion/5.3): installed ⇒ the effective set,
+        // config `relay_urls` IGNORED (out-of-ceiling entries dropped
+        // loudly); epoch 0 ⇒ config `relay_urls` — the bootstrap window.
+        let bind_relays: Vec<String> = {
+            let c = ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            if c.active() {
+                for url in &cfg.relay_urls {
+                    if !c.permits(url) {
+                        tracing::warn!(target: "mesh", url = %url, "relay_dropped");
+                    }
+                }
+                c.effective.iter().map(|r| r.raw.clone()).collect()
+            } else {
+                cfg.relay_urls.clone()
+            }
+        };
+
         // Fail-closed a2a binding (byzantion/3.2): the ALPN is offered iff a
         // handler is configured — no handler, no a2a surface at all. The
         // inference ALPN (byzantion/4.3) binds by the same rule.
@@ -1564,14 +1849,22 @@ impl MeshSupervisor {
             crate::endpoint::bind_endpoint(
                 &key,
                 alpns,
-                &cfg.relay_urls,
+                &bind_relays,
                 authorized.clone(),
                 cfg.loopback_only,
                 cfg.lan_discovery,
             )
             .await?,
         );
+        // Bound `Disabled`, iroh constructs no relay transport — the 0→n
+        // ceiling growth stages until rebind (the recorded floor).
+        let relay_transport_bound = !bind_relays.is_empty();
+        // The reconcile's diff base: what the bind just put in the live map
+        // (bind_endpoint already hard-validated these URLs).
+        let relay_map_belief: Vec<RelayUrl> =
+            bind_relays.iter().filter_map(|u| u.parse().ok()).collect();
         let (tx, rx) = mpsc::channel(1024);
+        let (relay_ops, relay_ops_rx) = mpsc::unbounded_channel();
         let mut core = SupervisorCore {
             transport,
             authorized,
@@ -1582,7 +1875,13 @@ impl MeshSupervisor {
             local_id: endpoint_id,
             directory: HashMap::new(),
             advertise_inference: cfg.advertise_inference,
-            installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            installed,
+            ceiling,
+            relay_selection: cfg.relay_selection,
+            relay_ops,
+            relay_transport_bound,
+            relay_map_belief,
+            stripped_hint_warned: HashSet::new(),
             events: cfg.events,
             a2a_handler: cfg.a2a_handler,
             inference_handler: cfg.inference_handler,
@@ -1591,17 +1890,20 @@ impl MeshSupervisor {
             registry: HashMap::new(),
             last_presence: HashMap::new(),
             redial: HashMap::new(),
-            last_snapshot_bytes: None,
+            // The boot install already consumed these bytes (remembered
+            // verdict-independently, exactly as on_tick records them) — the
+            // first tick dedups instead of re-installing.
+            last_snapshot_bytes: boot_bytes.clone(),
             next_conn_id: 1,
             tx,
             tasks: JoinSet::new(),
             #[cfg(test)]
             tap: None,
         };
-        // The immediate-first-tick idiom, run synchronously so mesh_started
-        // reports the installed epoch/members (and the initial dials are
-        // already scheduled when the loop starts).
-        core.on_tick(std::fs::read(&cfg.snapshot_path).ok());
+        // The immediate-first-tick idiom, run synchronously so the initial
+        // static-peer dials are already scheduled when the loop starts (the
+        // install itself happened pre-bind; this tick dedups it).
+        core.on_tick(boot_bytes);
         let (epoch, members) = {
             let set = core
                 .authorized
@@ -1620,11 +1922,11 @@ impl MeshSupervisor {
         Ok(Self {
             core,
             rx,
+            relay_ops_rx,
             snapshot_path: cfg.snapshot_path,
             poll_interval: cfg.poll_interval,
             local_id: endpoint_id,
             coordinators: cfg.coordinators,
-            self_relay_url: cfg.relay_urls.first().cloned(),
         })
     }
 
@@ -1684,12 +1986,38 @@ impl MeshSupervisor {
         let MeshSupervisor {
             mut core,
             mut rx,
+            mut relay_ops_rx,
             snapshot_path,
             poll_interval,
             local_id,
             coordinators,
-            self_relay_url,
         } = self;
+
+        // The ordered relay-op executor (byzantion/5.3): ONE task drains the
+        // reconcile's queue so live map updates apply in install order —
+        // interleaved per-op spawns could reorder an add/remove pair across
+        // installs.
+        {
+            let transport = core.transport.clone();
+            let token = shutdown.clone();
+            core.tasks.spawn(async move {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => break,
+                        op = relay_ops_rx.recv() => match op {
+                            Some(RelayOp::Insert(url)) => {
+                                transport.insert_relay(url).await;
+                            }
+                            Some(RelayOp::Remove(url)) => {
+                                transport.remove_relay(&url).await;
+                            }
+                            None => break,
+                        }
+                    }
+                }
+            });
+        }
 
         // One coordinator client per [[mesh.coordinators]] entry
         // (byzantion/2.1): dial-side only, feeding the ONE install gate via
@@ -1717,10 +2045,13 @@ impl MeshSupervisor {
                 crate::coord::NodeAddr {
                     endpoint_id: local_id.to_vec(),
                     services: services.clone(),
-                    relay_url: self_relay_url.clone(),
+                    // Stamped per publish from the live ceiling
+                    // (byzantion/5.3), like published_at_unix.
+                    relay_url: None,
                     published_at_unix: 0, // stamped per publish
                 },
                 core.installed.clone(),
+                core.ceiling.clone(),
                 poll_interval,
                 core.tx.clone(),
                 shutdown.clone(),
@@ -1852,6 +2183,32 @@ mod tests {
         root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
     }
 
+    /// A relay-bearing snapshot (byzantion/5.3 — minted through the 5.1
+    /// `sign_snapshot_with_relays` path, roles force-stamped by mint).
+    fn snapshot_bytes_with_relays(
+        root: &MeshRoot,
+        epoch: u64,
+        members: &[([u8; 32], &str)],
+        relays: &[(&str, &str)],
+    ) -> Vec<u8> {
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| root.mint(member_payload(*id, dev)).unwrap())
+            .collect();
+        let entries: Vec<proxenos_mesh_cert::RelayEntry> = relays
+            .iter()
+            .map(|(name, url)| proxenos_mesh_cert::RelayEntry {
+                name: name.to_string(),
+                url: url.to_string(),
+                roles: 0, // force-stamped by mint
+                region: String::new(),
+            })
+            .collect();
+        root.sign_snapshot_with_relays(epoch, &certs, &[], &entries)
+            .unwrap()
+            .encode_to_vec()
+    }
+
     fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
         AuthorizedSet::from_snapshot(
             &SignedSnapshot::decode(bytes).unwrap(),
@@ -1943,6 +2300,7 @@ mod tests {
             capability_key_path: paths.key.with_file_name("capability.key"),
             policy: VerifierPolicy::AllowDevSoftware,
             relay_urls: vec![],
+            relay_selection: None,
             keepalive,
             poll_interval: Duration::from_millis(50),
             static_peers,
@@ -2538,8 +2896,11 @@ mod tests {
                     assert_ne!(*peer, id_d, "no telemetry for a torn-down peer: {ev:?}");
                 }
                 // No coordinator is configured in this scenario; nothing to
-                // assert on the 2.1 events.
-                TapEvent::SnapshotInstalled { .. } | TapEvent::Directory { .. } => {}
+                // assert on the 2.1 events. No relays either (5.3).
+                TapEvent::SnapshotInstalled { .. }
+                | TapEvent::Directory { .. }
+                | TapEvent::RelayReconciled { .. }
+                | TapEvent::RelayHintStripped { .. } => {}
             }
         }
         assert!(
@@ -2941,6 +3302,12 @@ mod tests {
             directory: HashMap::new(),
             advertise_inference: false,
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            ceiling: Arc::new(RwLock::new(RelayCeiling::default())),
+            relay_selection: None,
+            relay_ops: mpsc::unbounded_channel().0,
+            relay_transport_bound: false,
+            relay_map_belief: vec![],
+            stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -3001,6 +3368,582 @@ mod tests {
         assert_eq!(epoch, 2, "install-iff-greater held");
     }
 
+    // ---- byzantion/5.3: the seat-side relay ceiling ----
+
+    /// The ceiling sweep clause, deterministically (the sweep-race idiom):
+    /// the predicate keys on the SELECTED path — Relay/Mixed with an
+    /// out-of-ceiling `relay_url` terminates (5, relay-deauthorized); an
+    /// in-ceiling relay path, a Direct path with a merely-present relay
+    /// URL, and an Unknown (unmeasured) path all survive.
+    #[tokio::test]
+    async fn relay_sweep_keys_on_the_selected_path() {
+        use proxenos_ipc::PathKind;
+
+        let sk_a = random_secret();
+        let (id_a, id_p) = (
+            *sk_a.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let snap =
+            snapshot_bytes_with_relays(&root, 1, &members, &[("fsn1", "https://127.0.0.1:9092")]);
+
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_a,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        let mut core = SupervisorCore {
+            transport,
+            authorized,
+            root_pub: root.root_public_sec1(),
+            policy: VerifierPolicy::AllowDevSoftware,
+            keepalive: inert_keepalive(),
+            static_peers: vec![],
+            local_id: id_a,
+            directory: HashMap::new(),
+            advertise_inference: false,
+            installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            ceiling: Arc::new(RwLock::new(RelayCeiling::default())),
+            relay_selection: None,
+            relay_ops: mpsc::unbounded_channel().0,
+            relay_transport_bound: false,
+            relay_map_belief: vec![],
+            stripped_hint_warned: HashSet::new(),
+            events: None,
+            a2a_handler: None,
+            inference_handler: None,
+            capability_key: None,
+            capability_key_path: PathBuf::new(),
+            registry: HashMap::new(),
+            last_presence: HashMap::new(),
+            redial: HashMap::new(),
+            last_snapshot_bytes: None,
+            next_conn_id: 1,
+            tx,
+            tasks: JoinSet::new(),
+            tap: None,
+        };
+        // The install activates the ceiling (epoch 1, effective = fsn1).
+        core.on_tick(Some(snap.clone()));
+        assert!(
+            core.ceiling
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .active()
+        );
+
+        let metrics = |kind: PathKind, url: Option<&str>| PathMetrics {
+            path_kind: kind,
+            rtt_ms: Some(1.0),
+            relay_url: url.map(str::to_string),
+            path_changes: 0,
+        };
+        // Selected relay path on a de-authorized relay: terminates.
+        let selected_bad = StubConn::with_metrics(
+            id_p,
+            metrics(PathKind::Relay, Some("https://127.0.0.1:9777")),
+        );
+        // Relay path homed on the AUTHORIZED relay (trailing-slash form —
+        // parsed equality, never raw strings): survives.
+        let selected_ok = StubConn::with_metrics(
+            id_p,
+            metrics(PathKind::Relay, Some("https://127.0.0.1:9092/")),
+        );
+        // Direct SELECTED path with a merely-present (unselected) relay
+        // path's URL in the snapshot: survives — presence is not selection.
+        let direct_stray = StubConn::with_metrics(
+            id_p,
+            metrics(PathKind::Direct, Some("https://127.0.0.1:9777")),
+        );
+        // Unmeasured: never terminates on a guess.
+        let unknown = StubConn::with_metrics(
+            id_p,
+            metrics(PathKind::Unknown, Some("https://127.0.0.1:9777")),
+        );
+        // The no-selection Mixed shape with an out-of-ceiling relay in the
+        // list: fails closed toward terminate.
+        let mixed_bad = StubConn::with_metrics(
+            id_p,
+            metrics(PathKind::Mixed, Some("https://127.0.0.1:9777")),
+        );
+        for stub in [
+            &selected_bad,
+            &selected_ok,
+            &direct_stray,
+            &unknown,
+            &mixed_bad,
+        ] {
+            core.register(Arc::new(stub.clone()), Direction::TheyDialed);
+        }
+
+        // The unchanged file dedups the install; the EVERY-TICK sweep runs
+        // the clause.
+        core.on_tick(Some(snap));
+        assert_eq!(
+            selected_bad.closes(),
+            vec![(5, b"relay-deauthorized".to_vec())],
+            "selected de-authorized relay path terminates"
+        );
+        assert_eq!(
+            mixed_bad.closes(),
+            vec![(5, b"relay-deauthorized".to_vec())],
+            "the no-selection Mixed shape fails closed"
+        );
+        for (name, stub) in [
+            ("in-ceiling relay", &selected_ok),
+            ("direct with a stray relay url", &direct_stray),
+            ("unknown", &unknown),
+        ] {
+            assert!(stub.closes().is_empty(), "{name} must survive the sweep");
+        }
+        assert_eq!(
+            core.registry.get(&id_p).map(|c| c.len()),
+            Some(3),
+            "exactly the two out-of-ceiling conns left the registry"
+        );
+    }
+
+    /// byzantion/5.3 boot order: the install runs BEFORE bind, so the bind
+    /// posture derives from the installed ceiling — the effective set
+    /// (narrowed by `relay_selection`) when installed, config `relay_urls`
+    /// only in the epoch-0 bootstrap window, and the signed LAN-only
+    /// snapshot binds relay-less (`Disabled`) with config ignored.
+    #[tokio::test]
+    async fn boot_install_before_bind_sets_the_relay_posture() {
+        let root = MeshRoot::generate();
+        let bootstrap_url = "https://127.0.0.1:9091".to_string();
+
+        // (a) Installed, relay-bearing, selection narrows: posture = the
+        // selected slice of the ceiling; config relay_urls ignored.
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let snap = snapshot_bytes_with_relays(
+            &root,
+            1,
+            &[(id, "dev-a")],
+            &[
+                ("fsn1", "https://127.0.0.1:9092"),
+                ("hel1", "https://127.0.0.1:9093"),
+            ],
+        );
+        let paths = write_paths(dir.path(), &root, &snap);
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![bootstrap_url.clone()];
+        cfg.relay_selection = Some(vec!["hel1".into()]);
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        assert!(sup.core.relay_transport_bound, "a relay posture bound");
+        assert_eq!(
+            sup.core.relay_map_belief,
+            vec!["https://127.0.0.1:9093".parse::<RelayUrl>().unwrap()],
+            "the posture is the SELECTED ceiling slice, never config"
+        );
+        {
+            let c = sup
+                .core
+                .ceiling
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            assert_eq!(c.epoch, 1);
+            assert_eq!(
+                c.self_relay_url().as_deref(),
+                Some("https://127.0.0.1:9093"),
+                "self-publish derives from the effective set"
+            );
+        }
+        drop(sup);
+
+        // (b) Installed LAN-only (empty relay set): binds relay-less even
+        // with config relays present — the signed posture wins.
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let snap = snapshot_bytes(&root, 1, &[(id, "dev-a")], &[]);
+        let paths = write_paths(dir.path(), &root, &snap);
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![bootstrap_url.clone()];
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        assert!(
+            !sup.core.relay_transport_bound,
+            "LAN-only binds Disabled; config relay_urls are ignored"
+        );
+        assert!(sup.core.relay_map_belief.is_empty());
+        assert_eq!(
+            sup.core
+                .ceiling
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .self_relay_url(),
+            None,
+            "LAN-only publishes no relay"
+        );
+        drop(sup);
+
+        // (c) No snapshot: the epoch-0 bootstrap window honors config.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![bootstrap_url.clone()];
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        assert!(sup.core.relay_transport_bound);
+        assert_eq!(
+            sup.core.relay_map_belief,
+            vec![bootstrap_url.parse::<RelayUrl>().unwrap()],
+            "the bootstrap window binds from config"
+        );
+        let c = sup
+            .core
+            .ceiling
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(c.epoch, 0, "nothing installed");
+        assert_eq!(
+            c.self_relay_url().as_deref(),
+            Some(bootstrap_url.as_str()),
+            "bootstrap self-publish is the first config relay"
+        );
+    }
+
+    /// The live reconcile, deterministically over the core's step methods:
+    /// the first post-bootstrap install drops the out-of-ceiling bootstrap
+    /// relay and inserts the authorized one (ordered ops, removes first);
+    /// a ceiling emptied at an epoch advance removes everything (the n→0
+    /// half); and an endpoint bound relay-less STAGES a 0→n growth (no
+    /// ops — the recorded rebind floor).
+    #[tokio::test]
+    async fn ceiling_reconcile_diffs_the_live_map_and_stages_under_disabled() {
+        let root = MeshRoot::generate();
+        let bootstrap: RelayUrl = "https://127.0.0.1:9091".parse().unwrap();
+        let fsn1: RelayUrl = "https://127.0.0.1:9092".parse().unwrap();
+
+        // Bootstrap-bound seat (config relay, no snapshot yet).
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.relay_urls = vec![bootstrap.to_string()];
+        let (mut tap, mut sup) = start_tapped(cfg).await;
+        assert!(sup.core.relay_transport_bound);
+
+        // The first install: bootstrap out, authorized in — one reconcile.
+        let snap1 = snapshot_bytes_with_relays(
+            &root,
+            1,
+            &[(id, "dev-a")],
+            &[("fsn1", "https://127.0.0.1:9092")],
+        );
+        sup.core.on_tick(Some(snap1));
+        await_tap(&mut tap, "epoch-1 install", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { epoch: 1, .. })
+        })
+        .await;
+        let reconciled = await_tap(&mut tap, "reconcile", |e| {
+            matches!(e, TapEvent::RelayReconciled { .. })
+        })
+        .await;
+        assert_eq!(
+            reconciled,
+            TapEvent::RelayReconciled {
+                added: vec![fsn1.to_string()],
+                removed: vec![bootstrap.to_string()],
+            }
+        );
+        // The seam ops, in order: removes first, then inserts.
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Remove(url)) => assert_eq!(url, bootstrap),
+            other => panic!("expected Remove(bootstrap) first, got {:?}", other.is_ok()),
+        }
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Insert(url)) => assert_eq!(url, fsn1),
+            other => panic!("expected Insert(fsn1) second, got {:?}", other.is_ok()),
+        }
+        assert!(sup.relay_ops_rx.try_recv().is_err(), "exactly two ops");
+        assert_eq!(sup.core.relay_map_belief, vec![fsn1.clone()]);
+
+        // Epoch 2 empties the ceiling: everything removed live (the relay
+        // TRANSPORT remains until rebind — the WARN-logged remnant).
+        let snap2 = snapshot_bytes(&root, 2, &[(id, "dev-a")], &[]);
+        sup.core.on_tick(Some(snap2));
+        let reconciled = await_tap(&mut tap, "n->0 reconcile", |e| {
+            matches!(e, TapEvent::RelayReconciled { .. })
+        })
+        .await;
+        assert_eq!(
+            reconciled,
+            TapEvent::RelayReconciled {
+                added: vec![],
+                removed: vec![fsn1.to_string()],
+            }
+        );
+        match sup.relay_ops_rx.try_recv() {
+            Ok(RelayOp::Remove(url)) => assert_eq!(url, fsn1),
+            other => panic!("expected Remove(fsn1), got {:?}", other.is_ok()),
+        }
+        assert!(sup.core.relay_map_belief.is_empty());
+        drop(sup);
+
+        // The 0→n floor: a relay-less-bound endpoint stages the growth —
+        // no reconcile tap, no ops, belief stays empty.
+        let dir = tempfile::tempdir().unwrap();
+        let id = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let paths = Paths {
+            root_pub: dir.path().join("root-pub.sec1"),
+            snapshot: dir.path().join("absent.bin"),
+            key: dir.path().join("mesh/transport.key"),
+        };
+        std::fs::write(&paths.root_pub, root.root_public_sec1()).unwrap();
+        let cfg = config(&paths, inert_keepalive(), vec![]);
+        let (mut tap, mut sup) = start_tapped(cfg).await;
+        assert!(!sup.core.relay_transport_bound);
+        let snap1 = snapshot_bytes_with_relays(
+            &root,
+            1,
+            &[(id, "dev-a")],
+            &[("fsn1", "https://127.0.0.1:9092")],
+        );
+        sup.core.on_tick(Some(snap1));
+        await_tap(&mut tap, "epoch-1 install (staged arm)", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { epoch: 1, .. })
+        })
+        .await;
+        assert!(
+            sup.relay_ops_rx.try_recv().is_err(),
+            "0→n under Disabled stages: no live ops"
+        );
+        while let Ok(ev) = tap.try_recv() {
+            assert!(
+                !matches!(ev, TapEvent::RelayReconciled { .. }),
+                "0→n under Disabled must not reconcile: {ev:?}"
+            );
+        }
+        assert!(sup.core.relay_map_belief.is_empty());
+        assert!(
+            sup.core
+                .ceiling
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .active(),
+            "the ceiling itself IS installed — only the map change staged"
+        );
+    }
+
+    /// The dial-time chokepoint, live (two endpoints on loopback): under an
+    /// installed LAN-only ceiling, a static peer's out-of-ceiling relay
+    /// hint is STRIPPED — once per (peer, epoch) — and the dial still
+    /// completes direct on the hints (strip-not-refuse: no DoS lever).
+    #[tokio::test]
+    async fn out_of_ceiling_static_hint_strips_and_the_dial_completes_direct() {
+        let dir = tempfile::tempdir().unwrap();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let sk_b = random_secret();
+        let id_b = *sk_b.public().as_bytes();
+        let root = MeshRoot::generate();
+        // LAN-only snapshot: the ceiling installs ACTIVE and empty — every
+        // relay hint strips.
+        let snap = snapshot_bytes(&root, 1, &[(id_s, "dev-s"), (id_b, "dev-b")], &[]);
+        let paths = write_paths(dir.path(), &root, &snap);
+        let peer_set = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
+        let b = Arc::new(
+            IrohTransport::bind_local(
+                sk_b,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(peer_set),
+            )
+            .await
+            .unwrap(),
+        );
+
+        let static_b = StaticPeer {
+            id: id_b,
+            relay_url: Some("https://127.0.0.1:9095".into()),
+            hints: b.bound_sockets(),
+        };
+        let (mut tap, sup) = start_tapped(config(&paths, inert_keepalive(), vec![static_b])).await;
+        let token = CancellationToken::new();
+        let accept_b = {
+            let b = b.clone();
+            tokio::spawn(async move {
+                while let Ok(conn) = b.accept().await {
+                    tokio::spawn(async move {
+                        let _ = conn.closed().await;
+                    });
+                }
+            })
+        };
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        // The epoch-1 strip fired inside start() (pre-tap) and the dial
+        // completed DIRECT on the hints regardless — strip-not-refuse.
+        await_tap(
+            &mut tap,
+            "direct dial registered",
+            |e| matches!(e, TapEvent::Registered { peer, direction } if *peer == id_b && *direction == "we_dialed"),
+        )
+        .await;
+
+        // An epoch advance re-arms the once-per-(peer, epoch) dedup: the
+        // next composition strips FRESH under epoch 2 — the observable arm.
+        let snap2 = snapshot_bytes(&root, 2, &[(id_s, "dev-s"), (id_b, "dev-b")], &[]);
+        std::fs::write(&paths.snapshot, &snap2).unwrap();
+        await_tap(&mut tap, "epoch-2 install", |e| {
+            matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
+        })
+        .await;
+        let stripped = await_tap(&mut tap, "hint stripped", |e| {
+            matches!(e, TapEvent::RelayHintStripped { .. })
+        })
+        .await;
+        assert_eq!(
+            stripped,
+            TapEvent::RelayHintStripped {
+                peer: id_b,
+                url: "https://127.0.0.1:9095".into(),
+            },
+            "the RAW configured hint is named in the strip"
+        );
+
+        // Several more poll ticks re-compose (and re-strip) the target —
+        // the WARN/tap stays once per (peer, epoch).
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        while let Ok(ev) = tap.try_recv() {
+            assert!(
+                !matches!(ev, TapEvent::RelayHintStripped { .. }),
+                "relay_hint_stripped must dedup per (peer, epoch): {ev:?}"
+            );
+        }
+
+        token.cancel();
+        run.await.unwrap();
+        accept_b.abort();
+    }
+
+    /// The second composition site (a2a + inference share `mint_for_peer`):
+    /// an out-of-ceiling directory hint strips at mint resolution — once
+    /// per (peer, epoch) — and an in-ceiling hint passes through verbatim.
+    #[tokio::test]
+    async fn mint_for_peer_strips_out_of_ceiling_hints_once_per_epoch() {
+        let sk_a = random_secret();
+        let (id_a, id_p) = (
+            *sk_a.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let snap =
+            snapshot_bytes_with_relays(&root, 1, &members, &[("fsn1", "https://127.0.0.1:9092")]);
+
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk_a,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let (tx, _rx) = mpsc::channel(64);
+        let (tap_tx, mut tap) = mpsc::unbounded_channel();
+        let mut core = SupervisorCore {
+            transport,
+            authorized,
+            root_pub: root.root_public_sec1(),
+            policy: VerifierPolicy::AllowDevSoftware,
+            keepalive: inert_keepalive(),
+            static_peers: vec![],
+            local_id: id_a,
+            directory: HashMap::new(),
+            advertise_inference: false,
+            installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            ceiling: Arc::new(RwLock::new(RelayCeiling::default())),
+            relay_selection: None,
+            relay_ops: mpsc::unbounded_channel().0,
+            relay_transport_bound: false,
+            relay_map_belief: vec![],
+            stripped_hint_warned: HashSet::new(),
+            events: None,
+            a2a_handler: None,
+            inference_handler: None,
+            capability_key: Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32])),
+            capability_key_path: PathBuf::new(),
+            registry: HashMap::new(),
+            last_presence: HashMap::new(),
+            redial: HashMap::new(),
+            last_snapshot_bytes: None,
+            next_conn_id: 1,
+            tx,
+            tasks: JoinSet::new(),
+            tap: Some(tap_tx),
+        };
+        core.on_tick(Some(snap));
+        let dir_entry = |relay: &str| Event::DirectoryListing {
+            entries: vec![crate::coord::NodeAddr {
+                endpoint_id: id_p.to_vec(),
+                services: vec!["presence".into()],
+                relay_url: Some(relay.into()),
+                published_at_unix: 0,
+            }],
+        };
+
+        // Out-of-ceiling directory hint: stripped at mint resolution.
+        core.on_event(dir_entry("https://127.0.0.1:9777"));
+        while tap.try_recv().is_ok() {}
+        let (_, audience, relay_url, hints) = core
+            .mint_for_peer("dev-p", b"grant".to_vec(), "session".into(), 60)
+            .unwrap();
+        assert_eq!(audience, id_p);
+        assert_eq!(relay_url, None, "out-of-ceiling hint stripped");
+        assert!(hints.is_empty());
+        assert_eq!(
+            tap.try_recv().ok(),
+            Some(TapEvent::RelayHintStripped {
+                peer: id_p,
+                url: "https://127.0.0.1:9777".into(),
+            })
+        );
+        // Same (peer, epoch): still stripped, no second tap/WARN.
+        let (_, _, relay_url, _) = core
+            .mint_for_peer("dev-p", b"grant".to_vec(), "session".into(), 60)
+            .unwrap();
+        assert_eq!(relay_url, None);
+        assert!(tap.try_recv().is_err(), "once per (peer, epoch)");
+
+        // In-ceiling hint: passes through verbatim (the raw string).
+        core.on_event(dir_entry("https://127.0.0.1:9092"));
+        while tap.try_recv().is_ok() {}
+        let (_, _, relay_url, _) = core
+            .mint_for_peer("dev-p", b"grant".to_vec(), "session".into(), 60)
+            .unwrap();
+        assert_eq!(relay_url.as_deref(), Some("https://127.0.0.1:9092"));
+        assert!(tap.try_recv().is_err(), "an authorized hint never warns");
+    }
+
     /// The byzantion/4.2 status surface, deterministically: presence derives
     /// from PRESENCE conns only, RTT/`path_changes` come from `conn.path()`
     /// (the recorded `PathMetrics` in-process consumer), the directory feeds
@@ -3041,6 +3984,12 @@ mod tests {
             directory: HashMap::new(),
             advertise_inference: false,
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            ceiling: Arc::new(RwLock::new(RelayCeiling::default())),
+            relay_selection: None,
+            relay_ops: mpsc::unbounded_channel().0,
+            relay_transport_bound: false,
+            relay_map_belief: vec![],
+            stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -3253,6 +4202,12 @@ mod tests {
             directory: HashMap::new(),
             advertise_inference: false,
             installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+            ceiling: Arc::new(RwLock::new(RelayCeiling::default())),
+            relay_selection: None,
+            relay_ops: mpsc::unbounded_channel().0,
+            relay_transport_bound: false,
+            relay_map_belief: vec![],
+            stripped_hint_warned: HashSet::new(),
             events: None,
             a2a_handler: None,
             inference_handler: None,
@@ -3664,14 +4619,26 @@ mod tests {
         let (id_m, id_n, id_s, id_x) = ([1u8; 32], [2u8; 32], [3u8; 32], [4u8; 32]);
         let root = MeshRoot::generate();
         // Membership: self, M (presence), N (no presence), S (static too).
-        // X advertises presence but is NOT a member.
+        // X advertises presence but is NOT a member. The relay ceiling
+        // authorizes every hint used below, so composition semantics stay
+        // observable through the byzantion/5.3 chokepoint (in-ceiling
+        // hints pass verbatim).
         let members = [
             (id_self, "dev-self"),
             (id_m, "dev-m"),
             (id_n, "dev-n"),
             (id_s, "dev-s"),
         ];
-        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let snap1 = snapshot_bytes_with_relays(
+            &root,
+            1,
+            &members,
+            &[
+                ("st", "https://static.example"),
+                ("dir", "https://dir.example"),
+                ("dir-s", "https://dir-s.example"),
+            ],
+        );
         let paths = write_paths(dir.path(), &root, &snap1);
         let static_hint: SocketAddr = "127.0.0.1:52400".parse().unwrap();
         let cfg = config(
@@ -3935,6 +4902,12 @@ mod tests {
                 directory: HashMap::new(),
                 advertise_inference: false,
                 installed: Arc::new(RwLock::new(InstalledSnapshot::default())),
+                ceiling: Arc::new(RwLock::new(RelayCeiling::default())),
+                relay_selection: None,
+                relay_ops: mpsc::unbounded_channel().0,
+                relay_transport_bound: false,
+                relay_map_belief: vec![],
+                stripped_hint_warned: HashSet::new(),
                 registry: HashMap::new(),
                 last_presence: HashMap::new(),
                 redial: HashMap::new(),

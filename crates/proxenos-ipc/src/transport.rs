@@ -392,6 +392,28 @@ impl IrohTransport {
         Ok(Box::new(IrohConn { conn }))
     }
 
+    /// Insert `url` into the endpoint's live relay map (byzantion/5.3) with
+    /// the default relay configuration. A purely mechanical seam — the policy
+    /// deciding WHAT may be inserted (the signed relay ceiling) lives
+    /// entirely above it, in the supervisor's reconcile. Returns whether an
+    /// existing configuration was replaced. No-op once the endpoint closed.
+    ///
+    /// Note the recorded posture floor: an endpoint bound
+    /// `RelayMode::Disabled` constructs no relay transport, so inserts only
+    /// take live effect on an endpoint bound with a relay posture — the
+    /// caller stages the 0→n flip until rebind.
+    pub async fn insert_relay(&self, url: RelayUrl) -> bool {
+        let config = Arc::new(iroh::RelayConfig::from(url.clone()));
+        self.endpoint.insert_relay(url, config).await.is_some()
+    }
+
+    /// Remove `url` from the endpoint's live relay map (byzantion/5.3) — the
+    /// mechanical twin of [`insert_relay`](Self::insert_relay). Returns
+    /// whether an entry existed. No-op once the endpoint closed.
+    pub async fn remove_relay(&self, url: &RelayUrl) -> bool {
+        self.endpoint.remove_relay(url).await.is_some()
+    }
+
     /// The locally bound socket addresses — usable as dial `hints` by peers
     /// that can reach this endpoint directly (same host / LAN), keeping
     /// offline operation deterministic without discovery.
@@ -876,6 +898,41 @@ mod tests {
             .unwrap();
         let denied = try_roundtrip(&b, a.local_id(), &a.bound_sockets()).await;
         assert!(denied.is_err(), "deny-all boot posture admitted a peer");
+    }
+
+    #[tokio::test]
+    async fn relay_map_seam_inserts_and_removes_live() {
+        // byzantion/5.3's mechanical seam: the endpoint's live relay map is
+        // observable through the insert/remove returns (replaced/existed) —
+        // iroh exposes no direct map getter. Loopback relay URLs only: the
+        // relay transport's background connect attempts fail fast locally
+        // and the test stays hermetic (no external contact).
+        let a: RelayUrl = "https://127.0.0.1:1".parse().unwrap();
+        let b: RelayUrl = "https://127.0.0.1:2".parse().unwrap();
+        let map = iroh::RelayMap::try_from_iter(["https://127.0.0.1:1"]).unwrap();
+        let empty = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let t = IrohTransport::bind(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Custom(map),
+            AdmissionHook::new(empty),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(t.remove_relay(&a).await, "the bind-time relay exists");
+        assert!(!t.remove_relay(&a).await, "a second removal finds nothing");
+        assert!(
+            !t.insert_relay(b.clone()).await,
+            "a fresh insert replaces nothing"
+        );
+        assert!(
+            t.insert_relay(b.clone()).await,
+            "a re-insert replaces the existing config"
+        );
+        assert!(t.remove_relay(&b).await);
     }
 
     /// LIVE-gated (real mDNS multicast on the local segment — deliberately

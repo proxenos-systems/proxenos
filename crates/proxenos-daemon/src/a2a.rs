@@ -616,6 +616,7 @@ mod tests {
             capability_key_path: cap_path.clone(),
             policy: VerifierPolicy::AllowDevSoftware,
             relay_urls: vec![],
+            relay_selection: None,
             keepalive: KeepaliveConfig {
                 interval: Duration::from_secs(600),
                 degraded_misses: 2,

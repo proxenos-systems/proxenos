@@ -97,6 +97,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         capability_key_path: mesh_dir.join("capability.key"),
         policy,
         relay_urls: file.relay_urls.unwrap_or_default(),
+        relay_selection: file.relay_selection,
         keepalive: KeepaliveConfig {
             // `.max(1)`: a zero interval would make tokio's interval panic —
             // clamp like the poll below rather than crash on a config typo.
@@ -219,6 +220,7 @@ mod tests {
             snapshot_path: None,
             snapshot_poll_secs: None,
             relay_urls: None,
+            relay_selection: None,
             verifier_policy: None,
             keepalive_interval_secs: None,
             keepalive_degraded_misses: None,
@@ -247,6 +249,10 @@ mod tests {
             "absent = production"
         );
         assert!(cfg.relay_urls.is_empty());
+        assert!(
+            cfg.relay_selection.is_none(),
+            "absent = all-authorized (byzantion/5.3)"
+        );
         assert_eq!(cfg.poll_interval, Duration::from_secs(5));
         assert_eq!(cfg.keepalive.interval, Duration::from_secs(10));
         assert_eq!(cfg.keepalive.degraded_misses, 2);
@@ -293,6 +299,26 @@ mod tests {
         let mut t = empty_table();
         t.lan_discovery = Some(false);
         assert!(!config_from_file(t, Path::new("/s")).unwrap().lan_discovery);
+    }
+
+    #[test]
+    fn relay_selection_passes_through_verbatim() {
+        // byzantion/5.3: selection is the supervisor's concern (names
+        // resolve against the INSTALLED ceiling, not at config time) — the
+        // wiring passes it through untouched, including the empty list (an
+        // explicit opt-out of every relay).
+        let mut t = empty_table();
+        t.relay_selection = Some(vec!["fsn1".into(), "hel1".into()]);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert_eq!(
+            cfg.relay_selection.as_deref(),
+            Some(&["fsn1".to_string(), "hel1".to_string()][..])
+        );
+
+        let mut t = empty_table();
+        t.relay_selection = Some(vec![]);
+        let cfg = config_from_file(t, Path::new("/s")).unwrap();
+        assert_eq!(cfg.relay_selection.as_deref(), Some(&[][..]));
     }
 
     #[test]

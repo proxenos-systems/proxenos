@@ -149,6 +149,24 @@ fn full_transition_matrix() {
             expect_misses: 2,
         },
         Case {
+            name: "up + relay-deauthorized closes (5, relay-deauthorized)",
+            prelude: vec![],
+            input: Input::RelayDeauthorized,
+            expect_health: ConnHealth::Gone(GoneReason::RelayDeauthorized),
+            expect_transition: true,
+            expect_close: Some((5, b"relay-deauthorized")),
+            expect_misses: 0,
+        },
+        Case {
+            name: "degraded + relay-deauthorized closes (5, relay-deauthorized)",
+            prelude: vec![Input::MissedPing; 2],
+            input: Input::RelayDeauthorized,
+            expect_health: ConnHealth::Gone(GoneReason::RelayDeauthorized),
+            expect_transition: true,
+            expect_close: Some((5, b"relay-deauthorized")),
+            expect_misses: 2,
+        },
+        Case {
             name: "up + local shutdown closes (0, shutdown)",
             prelude: vec![],
             input: Input::LocalShutdown,
@@ -199,6 +217,7 @@ fn full_transition_matrix() {
 fn gone_is_absorbing_for_every_input() {
     let terminal_preludes: Vec<(&str, Vec<Input>)> = vec![
         ("revoked", vec![Input::Revoked]),
+        ("relay_deauthorized", vec![Input::RelayDeauthorized]),
         ("keepalive_timeout", vec![Input::MissedPing; 4]),
         ("peer_closed", vec![peer_closed(1, "x")]),
         ("local_shutdown", vec![Input::LocalShutdown]),
@@ -209,6 +228,7 @@ fn gone_is_absorbing_for_every_input() {
         Input::MissedPing,
         peer_closed(9, "late"),
         Input::Revoked,
+        Input::RelayDeauthorized,
         Input::LocalShutdown,
         Input::TransportError("late".into()),
     ];
@@ -263,6 +283,10 @@ fn display_strings_are_the_parsing_contract() {
     assert_eq!(PeerPresence::Degraded.to_string(), "degraded");
     assert_eq!(PeerPresence::Gone.to_string(), "gone");
     assert_eq!(GoneReason::Revoked.to_string(), "revoked");
+    assert_eq!(
+        GoneReason::RelayDeauthorized.to_string(),
+        "relay_deauthorized"
+    );
     assert_eq!(
         GoneReason::KeepaliveTimeout.to_string(),
         "keepalive_timeout"

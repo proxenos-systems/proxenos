@@ -718,6 +718,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         capability_key_path: dir.path().join("sup/capability.key"),
         policy: VerifierPolicy::AllowDevSoftware,
         relay_urls: vec![],
+        relay_selection: None,
         keepalive: KeepaliveConfig {
             interval: Duration::from_secs(600),
             degraded_misses: 2,

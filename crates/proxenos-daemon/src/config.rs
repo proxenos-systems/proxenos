@@ -75,9 +75,18 @@ pub struct MeshFileConfig {
     /// Snapshot poll cadence — the teardown-latency bound. Default 5,
     /// clamped `.max(1)`.
     pub snapshot_poll_secs: Option<u64>,
-    /// Relay URLs → `RelayMode::Custom`; empty/absent → `RelayMode::Disabled`
-    /// (relay names are config, never compiled in).
+    /// BOOTSTRAP-ONLY relay URLs (byzantion/5.3): the bind posture at
+    /// installed epoch 0 — `RelayMode::Custom`; empty/absent →
+    /// `RelayMode::Disabled`. Once a snapshot installs, the signed relay
+    /// ceiling (∩ `relay_selection`) governs and these are ignored
+    /// (out-of-ceiling entries dropped loudly). Relay names are config,
+    /// never compiled in.
     pub relay_urls: Option<Vec<String>>,
+    /// Relay selection by ceremony NAME beneath the signed ceiling
+    /// (byzantion/5.3). Absent = all-authorized relays (the transparency
+    /// default); an unknown name adds nothing — selection never widens the
+    /// ceiling.
+    pub relay_selection: Option<Vec<String>>,
     /// `"production"` | `"allow-dev-software"`. **Absent = production** (the
     /// fail-closed default; the dev opt-in is WARN-logged and the mesh
     /// startup line always names the resolved policy).
@@ -387,6 +396,7 @@ mod tests {
              snapshot_path = \"/etc/proxenos/snapshot.bin\"\n\
              snapshot_poll_secs = 2\n\
              relay_urls = [\"https://fsn1.relay.proxenos.systems\"]\n\
+             relay_selection = [\"fsn1\"]\n\
              verifier_policy = \"allow-dev-software\"\n\
              keepalive_interval_secs = 5\n\
              keepalive_degraded_misses = 2\n\
@@ -421,6 +431,10 @@ mod tests {
         assert_eq!(
             mesh.relay_urls.as_deref(),
             Some(&["https://fsn1.relay.proxenos.systems".to_string()][..])
+        );
+        assert_eq!(
+            mesh.relay_selection.as_deref(),
+            Some(&["fsn1".to_string()][..])
         );
         assert_eq!(mesh.verifier_policy.as_deref(), Some("allow-dev-software"));
         assert_eq!(mesh.keepalive_interval_secs, Some(5));
@@ -490,6 +504,7 @@ mod tests {
                 snapshot_path: None,
                 snapshot_poll_secs: Some(7),
                 relay_urls: None,
+                relay_selection: None,
                 verifier_policy: None,
                 keepalive_interval_secs: None,
                 keepalive_degraded_misses: None,

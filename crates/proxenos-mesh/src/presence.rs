@@ -13,7 +13,7 @@
 //! proptestable. `PathMetrics` are deliberately NOT an input — path changes
 //! are advisory only, never a state input.
 
-use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_REVOKED, CLOSE_SHUTDOWN};
+use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_RELAY_DEAUTHORIZED, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 
 /// Why a connection reached [`ConnHealth::Gone`]. Gone is terminal PER
 /// CONNECTION — presence recovers via a redial creating a NEW supervised
@@ -22,6 +22,9 @@ use crate::{CLOSE_KEEPALIVE_TIMEOUT, CLOSE_REVOKED, CLOSE_SHUTDOWN};
 pub enum GoneReason {
     /// The epoch sweep found the peer outside the `AuthorizedSet`.
     Revoked,
+    /// The ceiling sweep found the connection's selected path transiting a
+    /// relay outside the effective relay set (byzantion/5.3).
+    RelayDeauthorized,
     /// The keepalive miss counter crossed the gone threshold.
     KeepaliveTimeout,
     /// The peer closed gracefully, carrying its application code + reason
@@ -43,6 +46,7 @@ impl std::fmt::Display for GoneReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Revoked => write!(f, "revoked"),
+            Self::RelayDeauthorized => write!(f, "relay_deauthorized"),
             Self::KeepaliveTimeout => write!(f, "keepalive_timeout"),
             Self::PeerClosed { code, reason } => {
                 write!(f, "peer_closed(code={code}, reason={reason:?})")
@@ -91,6 +95,9 @@ pub enum Input {
     },
     /// The epoch sweep found the peer outside the `AuthorizedSet`.
     Revoked,
+    /// The ceiling sweep found the connection's selected path transiting a
+    /// relay outside the effective relay set (byzantion/5.3).
+    RelayDeauthorized,
     /// This daemon is shutting down.
     LocalShutdown,
     /// The connection died at the transport level (or violated the keepalive
@@ -175,6 +182,10 @@ impl ConnMachine {
             Input::Revoked => {
                 self.health = ConnHealth::Gone(GoneReason::Revoked);
                 close = Some((CLOSE_REVOKED, b"revoked" as &[u8]));
+            }
+            Input::RelayDeauthorized => {
+                self.health = ConnHealth::Gone(GoneReason::RelayDeauthorized);
+                close = Some((CLOSE_RELAY_DEAUTHORIZED, b"relay-deauthorized" as &[u8]));
             }
             Input::LocalShutdown => {
                 self.health = ConnHealth::Gone(GoneReason::LocalShutdown);

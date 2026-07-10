@@ -35,10 +35,19 @@ use crate::coord::{
     CoordRequest, CoordResponse, DirectoryPublish, DirectoryQuery, FetchRequest, NodeAddr, Notify,
     PublishRequest, coord_request, coord_response, read_frame, write_frame,
 };
+use crate::relays::RelayCeiling;
 use crate::supervisor::{CoordinatorPeer, Event, InstalledSnapshot, backoff_delay, hex, now_unix};
 
 /// The long-running client for one configured coordinator. Dial → session →
 /// (on loss) backoff → redial, until shutdown.
+///
+/// The configured `relay_url` passes the ceiling chokepoint per attempt
+/// (byzantion/5.3 — a discovered third dial site beyond the PRD's two
+/// composition sites, covered for the same reason: post-install, seat
+/// traffic to the coordinator must not transit a de-authorized relay).
+/// Strip-not-refuse, and inert during the epoch-0 bootstrap window — the
+/// window in which a fresh seat reaches its coordinator OVER a relay stays
+/// open.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn client(
     transport: Arc<IrohTransport>,
@@ -46,11 +55,15 @@ pub(crate) async fn client(
     authority: Vec<u8>,
     self_addr: NodeAddr,
     installed: Arc<RwLock<InstalledSnapshot>>,
+    ceiling: Arc<RwLock<RelayCeiling>>,
     poll: Duration,
     tx: mpsc::Sender<Event>,
     shutdown: CancellationToken,
 ) {
     let mut attempt: u32 = 0;
+    // The relay_hint_stripped dedup — once per epoch (this task's local
+    // slice of the supervisor's once-per-(peer, epoch) contract).
+    let mut stripped_at_epoch: Option<u64> = None;
     loop {
         if shutdown.is_cancelled() {
             return;
@@ -63,8 +76,26 @@ pub(crate) async fn client(
                 _ = tokio::time::sleep(delay) => {}
             }
         }
+        let relay_hint: Option<&str> = match &target.relay_url {
+            Some(url) => {
+                let (permitted, epoch) = {
+                    let c = ceiling.read().unwrap_or_else(PoisonError::into_inner);
+                    (c.permits(url), c.epoch)
+                };
+                if permitted {
+                    Some(url)
+                } else {
+                    if stripped_at_epoch != Some(epoch) {
+                        stripped_at_epoch = Some(epoch);
+                        tracing::warn!(target: "mesh", peer = %hex(&target.id), url = %url, "relay_hint_stripped");
+                    }
+                    None
+                }
+            }
+            None => None,
+        };
         let dial = async {
-            match &target.relay_url {
+            match relay_hint {
                 Some(url) => {
                     transport
                         .dial_with_relay(target.id, url, &target.hints, COORD_ALPN)
@@ -87,7 +118,7 @@ pub(crate) async fn client(
         };
         tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_connected");
         session(
-            &conn, &authority, &self_addr, &installed, poll, &tx, &shutdown,
+            &conn, &authority, &self_addr, &installed, &ceiling, poll, &tx, &shutdown,
         )
         .await;
         if shutdown.is_cancelled() {
@@ -102,19 +133,28 @@ pub(crate) async fn client(
 
 /// One connected session: self-publish, then poll + notify until the
 /// connection dies or shutdown cancels.
+#[allow(clippy::too_many_arguments)]
 async fn session(
     conn: &Arc<dyn MeshConn>,
     authority: &[u8],
     self_addr: &NodeAddr,
     installed: &Arc<RwLock<InstalledSnapshot>>,
+    ceiling: &Arc<RwLock<RelayCeiling>>,
     poll: Duration,
     tx: &mpsc::Sender<Event>,
     shutdown: &CancellationToken,
 ) {
     // NodeAddr self-publish on (re)connect — "presence" only; a refusal is
-    // advisory-layer noise, never fatal to the membership channel.
+    // advisory-layer noise, never fatal to the membership channel. The
+    // published relay_url derives LIVE from the ceiling (byzantion/5.3):
+    // the effective set's first entry once installed (LAN-only publishes
+    // none), the bootstrap config relay before.
     let entry = NodeAddr {
         published_at_unix: now_unix(),
+        relay_url: ceiling
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .self_relay_url(),
         ..self_addr.clone()
     };
     match request(

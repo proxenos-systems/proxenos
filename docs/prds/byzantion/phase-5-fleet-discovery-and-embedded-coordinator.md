@@ -779,6 +779,46 @@ v3).
 **byzantion/5.3 — the seat-side ceiling + relay discovery (the
 enforcement milestone).**
 
+> **Status: CLOSED 2026-07-09** (one commit on the phase-long
+> `feat/byzantion-phase-5`; full gate + all four mesh lanes + mesh
+> clippy/doc green; kinds 51, no IPC tags, no version bump; NOTHING
+> fielded — the mint-first rollout stays 5.5's). Landed as specced; the
+> ledger-6 decision and the executor-refined shapes, recorded: **the
+> sweep clause SHIPPED on live-path attribution** — the map-removal +
+> forced-re-dial fallback stays on the shelf. The predicate keys on the
+> connection's SELECTED path via `MeshConn::path()`:
+> `PathKind::Relay`/`Mixed` with an out-of-ceiling `relay_url` ⇒
+> terminate (close 5 `relay-deauthorized`, reason `relay_deauthorized` —
+> full `Input`/`GoneReason`/close-table parity with the revocation arm);
+> a merely-present-but-unselected relay path reports `Direct` and never
+> kills, `Unknown` (unmeasured) never kills, and the no-selection
+> `Relay`/`Mixed` shapes fail closed toward terminate. The 0↔n
+> asymmetry, refined as-built: 0→n stages until rebind exactly as
+> recorded, but n→0 removals LAND LIVE — enforcement arrives
+> immediately, with the idle relay transport as the WARN-logged rebind
+> remnant (the staged symmetric "0↔n stages" reading was recast to this
+> in the invariants paragraph — the 5.2 accuracy-beats-staged-verbatim
+> ruling applied). **A third dial site was discovered and covered**: the
+> coordinator client's config-sourced `relay_url`
+> (`[[mesh.coordinators]]`) passes the same chokepoint per attempt —
+> beyond this section's "both composition sites," for the same reason
+> (post-install seat traffic must not transit a de-authorized relay);
+> strip-not-refuse, inert in the epoch-0 bootstrap window, so
+> coordinator-bootstrap-over-relay stays open. Reconcile ops execute on
+> ONE ordered executor task drained in `run()` (interleaved per-op
+> spawns could reorder an add/remove pair across installs);
+> self-publish derives from the ceiling PER PUBLISH (live re-derivation
+> — the plumbing stayed small). The boot install runs pre-bind through
+> the ONE gate, extracted as a free function over the shared Arcs
+> (`install_snapshot`; the `try_install` wrapper adds the loop-owned
+> reconcile + the `relay_hint_stripped` once-per-(peer, epoch) dedup,
+> pruned at each install); the boot `snapshot_installed{source=file}`
+> fires once and the first tick dedups. Hermetic seam-level RelayMap
+> observation is the insert/remove RETURNS (iroh exposes no live map
+> getter) — asserted in the ipc lane — plus the supervisor's ordered-op
+> queue and reconcile tap in the mesh lane; real relay-homed dials stay
+> the m55 capstone's, as specced.
+
 *What lands where:* `proxenos-mesh` — the effective-set computation, the
 bind-order change, live reconcile, the dial-time ceiling filter (both
 composition sites), the effective-set-derived self-publish, the
