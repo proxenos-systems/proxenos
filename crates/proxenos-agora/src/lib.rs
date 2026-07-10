@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! **agora** — the Proxenos base coordinator (byzantion/2.1, ADR 0010): the
 //! embedded mesh relay, membership distribution over the frozen

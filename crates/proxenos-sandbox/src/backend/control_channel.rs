@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Per-sandbox control-channel state installed by either
 //! backend (`NativeLinuxBackend` on Linux,

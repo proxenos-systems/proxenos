@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 //
 // Swift face of the mesh-cert-ffi C shim (ios/mesh-cert-ffi) — Data in,
 // Data out, typed errors. Marshaling only, like the shim itself: every

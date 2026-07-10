@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Backend adapters — the components that probe an inference backend's
 //! endpoints and report what they observed for application onto the

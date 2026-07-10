@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Milestone 4.9 (macOS half) LIVE end-to-end test: drive the sandbox
 //! lifecycle through the host-facing IPC RPCs against a real `proxd`

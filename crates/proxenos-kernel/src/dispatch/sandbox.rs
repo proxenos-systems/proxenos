@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Sandbox-management dispatch — IPC tags 40–45, PTY attach 91, network
 //! events 61 (foundation/phase-4 + v1.0/8.1).

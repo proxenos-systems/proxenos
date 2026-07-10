@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Integration tests for [`BrokerImpl`]'s handle paths
 //! (issue_handle / revoke_handle / use_handle / use_handle_from_sandbox).

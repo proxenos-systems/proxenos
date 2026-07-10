@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The proxd mesh-connection supervisor (byzantion/1.3) — the two halves the
 //! transport seam deliberately does not own:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Integration tests for [`SqlitePoolRegistry`] over a tempdir-backed
 //! [`proxenos_store::Store`] (migration `0004`) composed with a real

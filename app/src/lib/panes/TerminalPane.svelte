@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The terminal pane (v1.0/8.5): xterm.js over the tag-91 PTY pipe.
      The pane stays MOUNTED across pane switches (App.svelte hides it

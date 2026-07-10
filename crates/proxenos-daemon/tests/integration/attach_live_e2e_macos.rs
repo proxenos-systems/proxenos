@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/phase-8 milestone 8.1 LIVE end-to-end test (macOS AVF half):
 //! a real interactive PTY session against a real AVF VM through a

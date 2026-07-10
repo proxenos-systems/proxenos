@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/phase-6 milestone 6.3 end-to-end test: drive the routing RPCs
 //! (`route_dry_run` + the route-alias CRUD) through the IPC wire protocol

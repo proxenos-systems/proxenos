@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Credential broker: secrets at rest in OS-protected storage; opaque
 //! handles in agent memory; capability-gated access; audit on every use.

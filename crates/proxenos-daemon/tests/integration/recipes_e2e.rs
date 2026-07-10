@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/phase-4 milestone 4.5 end-to-end test: drive the harness-recipe
 //! management RPCs (tags 80-84) + the tag-60 `get_network_policy_for_recipe`

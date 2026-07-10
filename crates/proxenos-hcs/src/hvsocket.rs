@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The host HvSocket listener (`cfg(target_os = "windows")`). Binds an AF_HYPERV
 //! stream socket for a per-UVM service GUID and accepts the guest's control

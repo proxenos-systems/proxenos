@@ -6,7 +6,7 @@
 > review; a revision from that review supersedes this version for all
 > subsequent use.
 
-Copyright (c) 2026 Dustin Douglas. All rights reserved.
+Copyright 2026 Proxenos Systems PBC. All rights reserved.
 
 *(The repository-root [`COMMERCIAL-LICENSE.md`](../COMMERCIAL-LICENSE.md) is
 the prospectus — why a commercial license and whom to contact; THIS file is

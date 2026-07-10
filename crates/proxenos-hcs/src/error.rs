@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The crate error type. Pure (no Windows types) so it compiles on every
 //! platform and the FFI modules can return it.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The RAM-only fleet view (byzantion/4.2): what this seat currently knows
 //! about its mesh peers' pools.

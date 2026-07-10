@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! [`CapabilityGrant`] and the helper types each variant uses to express
 //! its scope, plus the [`Attenuable`] trait that defines the partial

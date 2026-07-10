@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The HCS compute-system lifecycle (`cfg(target_os = "windows")`). Ports the
 //! spike harness's create/start/shutdown/close + async-operation handling

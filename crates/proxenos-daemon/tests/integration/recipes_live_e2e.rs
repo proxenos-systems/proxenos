@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/phase-4 milestone 4.7 LIVE end-to-end test (native-Linux half): drive
 //! `recipe_launch` (tag 84) against a real `proxd` running the libcontainer

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The `proxenos/a2a/1` protocol (byzantion/3.2) — envelope-gated agent-to-
 //! agent dispatch, consuming the ALPN reserved since byzantion/1.3.

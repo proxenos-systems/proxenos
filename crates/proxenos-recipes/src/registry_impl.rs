@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The SQLite-backed [`RecipeRegistry`] implementation (v1.0/phase-4
 //! milestone 4.2).

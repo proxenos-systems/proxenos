@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Stage + critic commands — a dev-only experimentation surface (v1.0/8r
 //! follow-on). It shells out to the in-repo `tools/offload/offload

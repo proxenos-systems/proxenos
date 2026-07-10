@@ -93,6 +93,7 @@ row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
 | `0.14.0` | byzantion/phase-2 close (fleet coordination: agora, the base coordinator; the durable-root graduation) |
 | `0.15.0` | byzantion/phase-3 close (cross-machine identity & audit: `Requestor::FleetPeer`, the signed capability envelope; the m34 capstone — the fleet at epoch 5) |
 | `0.16.0` | byzantion/phase-4 close (fleet-aware routing: cross-node pools P2P, the locality split, `proxenos/inference/1` consumed — the mesh inference data plane; the m44 capstone `results/M4.4.jsonl` PASS) |
+| `0.16.1` | patch: post-phase-4 housekeeping — the copyright-holder flip to **Proxenos Systems PBC** (RSPA §2 assignment, executed 2026-06-22), the CI holder-line check, the author-identity + SSH-signing switch |
 
 ## One-time artifacts
 

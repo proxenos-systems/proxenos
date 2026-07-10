@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright (C) 2026 Proxenos Systems
+// Copyright 2026 Proxenos Systems PBC
 //
 //! The per-sandbox inference channel (v1.0/phase-7).
 //!

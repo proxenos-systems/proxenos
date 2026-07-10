@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The routing pane (v1.0/8.4): the alias editor (the operator-
      editable named-target layer, CRUD over tags 87-90) and the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 //
 // Connect-from-guest PID-1 init for the proxenos-hcs binding smoke test.
 //

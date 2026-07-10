@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The daemon-connection pane (extracted from the 8.3 shell):
      connect / disconnect / refresh over the shared daemon state

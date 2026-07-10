@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/7.3 streaming dispatch e2e: SSE byte pass-through (both flavors), the
 //! in-flight counter balanced on completion and on client cancel, and no

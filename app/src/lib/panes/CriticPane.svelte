@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The Critic pane (dev-only — gated out of the shipped bundle in
      ui.svelte.ts). An experimentation surface for "locking in" a preferred

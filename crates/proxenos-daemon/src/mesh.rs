@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! `[mesh]` config-table wiring (byzantion/1.3): convert the unconditional
 //! serde shape ([`MeshFileConfig`]) into the supervisor's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/8.2 daemon-socket e2e for the async-job surface (tags 92–95):
 //! a wiremock oMLX bench drives a REAL `pool_calibrate` job end to end

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Integration tests for `CapabilityStore` against a real (tempdir-backed)
 //! SQLite database opened via `proxenos_store::Store::open`.

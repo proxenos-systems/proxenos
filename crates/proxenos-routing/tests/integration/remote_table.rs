@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Remote-candidate scenario tables (byzantion/4.1): the engine ranks pools
 //! whose backends resolve in the snapshot's REMOTE map — access, locality,

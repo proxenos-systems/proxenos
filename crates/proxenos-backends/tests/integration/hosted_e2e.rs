@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The v1.0/phase-5 hosted-adapter end-to-end test (milestone 5.3): the *real*
 //! `AnthropicAdapter` / `OpenAiCompatibleAdapter` probing a `wiremock` server

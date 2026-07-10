@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Integration tests for the in-memory `StorageBackend`. Exercises
 //! the trait via `dyn StorageBackend` so this file fails to compile

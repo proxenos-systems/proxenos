@@ -1544,9 +1544,11 @@ See also `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `CLA-individual.md` /
   (`app/src/**/*.{ts,svelte,css}`) carry the same header in their comment flavor.
   `third_party/` and generated/`target/` files are EXCLUDED — vendored code keeps
   its upstream license (`NOTICE`); the ts-rs-generated `app/src/lib/bindings/` is
-  generated, not authored. Rationale: a file copied out of the repo carries its
+  generated, not authored. The holder line is `Copyright <year> Proxenos Systems
+  PBC` as of `0.16.1` (the founder→PBC assignment: RSPA §2, executed 2026-06-22).
+  Rationale: a file copied out of the repo carries its
   license with it, so cross-contamination is visible. Enforcement: the CI `license`
-  job greps the token in every in-scope `.rs` file.
+  job greps the SPDX token AND the PBC holder line in every in-scope `.rs` file.
 
 - **All contributions are CLA-covered — coverage is the invariant, not the
   flavor.** Every contribution is signed under whatever CLA is current (currently

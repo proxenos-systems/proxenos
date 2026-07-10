@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The v1.0/6.4 on-demand bench trigger end-to-end: the *real* [`MlxAdapter`]
 //! driving oMLX's `/admin/api/bench/*` surface against a `wiremock` server that

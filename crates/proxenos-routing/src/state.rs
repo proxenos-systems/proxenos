@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The concurrency interface the scorer weighs headroom against (v1.0/phase-6
 //! milestone 6.2; design-notes decision 4) — fed live in v1.0/7.2.

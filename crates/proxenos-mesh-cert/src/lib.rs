@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The P-256 mesh DeviceCert (ADR 0011 field model) — **without `mesh_ip`**,
 //! format **FROZEN at byzantion/1.2** (the seven-item checklist of ADR 0015 as

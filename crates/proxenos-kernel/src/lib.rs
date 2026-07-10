@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Kernel wiring layer: holds the identity and audit subsystems, and
 //! drives the per-connection IPC state machine.

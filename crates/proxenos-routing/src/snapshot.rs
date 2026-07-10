@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The owned registry snapshot the engine decides over (v1.0/phase-6 milestone
 //! 6.2; the remote-view side added at byzantion/4.1).

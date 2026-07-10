@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The byzantion/4.1 neutrality table — the standing regression bar for the
 //! locality split (PRD ledger entry 9, normative): **any candidate set

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Launch resolution: a stored [`HarnessRecipe`] plus launch-time
 //! [`LaunchParams`] → the [`SandboxSpec`] the foundation create path

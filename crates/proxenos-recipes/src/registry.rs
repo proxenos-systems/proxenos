@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The [`RecipeRegistry`] trait — the durable surface the recipe management
 //! RPCs (4.5) and `recipe_launch` (4.3) drive (v1.0/phase-4 milestone 4.2).

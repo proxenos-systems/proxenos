@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Transport-secret custody (byzantion/1.3, pre-coordinator bootstrap): the
 //! Ed25519 iroh `SecretKey` — the stable `EndpointId` is load-bearing, certs

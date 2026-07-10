@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The relay role: `iroh-relay` embedded as a library (the stock binary's
 //! access modes are all connect-time-only and cannot proactively disconnect a

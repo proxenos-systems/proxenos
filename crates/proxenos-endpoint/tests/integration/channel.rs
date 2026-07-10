@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/7.4 per-sandbox channel ingress, hermetically: HTTP/1.1 driven over
 //! in-memory duplex streams pushed through a [`ChannelListener`] — the exact

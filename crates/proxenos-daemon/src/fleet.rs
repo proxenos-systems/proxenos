@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The fleet-view puller (byzantion/4.2): the kernel-initiated periodic
 //! task that keeps this seat's RAM-only [`proxenos_pools::FleetView`]

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Dustin Douglas
+# Copyright 2026 Proxenos Systems PBC
 #
 # Build the mesh-cert-ffi staticlib for iOS (device + Apple Silicon
 # simulator) and package both as an XCFramework with the C header + module

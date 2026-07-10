@@ -15,10 +15,9 @@ file exists to make the chosen options unambiguous and reviewable.
 
 **Parties**
 
-- The Project (assignee): `<LEGAL_ENTITY_NAME>` (`<ENTITY_JURISDICTION>`) — at
-  present the individual **Dustin Douglas**, **and its successors and assigns**
-  (copyright is assigned to the project entity upon its formation).
-  <!-- COUNSEL: confirm the holder/entity and the "successors and assigns" wording. -->
+- The Project (assignee): **Proxenos Systems PBC** (a Delaware public benefit
+  corporation), **and its successors and assigns**.
+  <!-- COUNSEL: confirm the "successors and assigns" wording. -->
 - You: the individual contributor signing this agreement.
 
 **Selected options (load-bearing — do not change without counsel):**
@@ -37,7 +36,7 @@ file exists to make the chosen options unambiguous and reviewable.
 4. **Patent license (Harmony patent clause).** You grant the Project a patent
    license over your Contribution. <!-- COUNSEL: confirm the Harmony patent clause. -->
 
-**Effective date:** `<EFFECTIVE_DATE>` · **Contact:** `<CONTACT_EMAIL>`
+**Effective date:** `<EFFECTIVE_DATE>` · **Contact:** dustin@proxenos.systems
 
 <!-- COUNSEL: Replace this scaffold wholesale with the official Harmony HA-CAA
      (Individual) generated at harmonyagreements.org with the §2.3 "any" outbound

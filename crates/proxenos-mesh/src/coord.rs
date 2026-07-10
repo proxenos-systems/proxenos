@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The `proxenos/coord/1` protocol (byzantion/2.1) — the shared prost types
 //! and stream framing for agora's coordination service: membership fetch

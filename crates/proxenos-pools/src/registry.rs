@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The [`PoolRegistry`] trait — the durable, observable surface the inference
 //! pipeline routes over (v1.0/phase-1 milestone 1.3) — and its operator/probe

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 // Shared daemon-connection state (Svelte 5 runes module — the house
 // "no stores" rule: one exported $state object, mutated by the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Cross-cutting dispatch helpers shared by the per-subsystem handler
 //! modules: error-frame emission, the session-grant and supplied-capability

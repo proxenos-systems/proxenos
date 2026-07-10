@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Backend-neutral harness for the live daemon-tier e2e tests. Shared by
 //! both `sandbox_live_e2e.rs` (Linux libcontainer) and

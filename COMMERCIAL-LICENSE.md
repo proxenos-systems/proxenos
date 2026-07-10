@@ -35,7 +35,7 @@ the `deny.toml` license gate will accept this `LicenseRef` for `ee/` paths when
 the first crate lands. The AGPL core is unaffected — it remains
 `AGPL-3.0-only`.
 
-**Contact:** `<COMMERCIAL_CONTACT>`
+**Contact:** dustin@proxenos.systems
 
 <!-- COUNSEL/SALES: pre-public stub. Finalize terms, contact, and any
      pricing/packaging before the repository is public. No commercial license is

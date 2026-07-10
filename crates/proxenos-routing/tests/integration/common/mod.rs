@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Synthetic registry fixtures for the 6.2 engine scenario/property/regression
 //! tests. Composable builders so each scenario tailors exactly the pools,

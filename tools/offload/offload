@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Dustin Douglas
+# Copyright 2026 Proxenos Systems PBC
 #
 # Launch offload.mjs under Bun (preferred — fast) or Node (fallback). The .mjs is
 # runtime-agnostic, so the same file works on the host (Bun) and in the sandbox guest

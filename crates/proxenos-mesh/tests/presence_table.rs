@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Deterministic table over the FULL presence transition matrix (byzantion/
 //! 1.3) — the sibling of `presence_proptest.rs`, per the repo's proptest +

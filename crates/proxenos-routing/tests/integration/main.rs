@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Consolidated integration-test binary: one binary instead of 8, so macOS
 //! performs its first-exec security assessment on a single freshly-linked

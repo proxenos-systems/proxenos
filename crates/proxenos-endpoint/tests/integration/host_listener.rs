@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! v1.0/7.1 host-listener skeleton e2e: the non-dispatch routes (`/v1/models`,
 //! health, embeddings) over the live serve path, plus the loopback-only guard on

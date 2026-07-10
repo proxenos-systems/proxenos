@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The 6.2 scenario table — the milestone's center of mass. Every filter
 //! dimension (local-only, hosted-flagged, class-floor, exact-model,

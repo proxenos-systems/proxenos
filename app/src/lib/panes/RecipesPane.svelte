@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The recipes pane (v1.0/8.5): list/edit/disable over the recipe
      RPCs, async launch via the 8.2 submit door (job-changed events

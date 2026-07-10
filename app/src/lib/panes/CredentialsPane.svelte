@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The credentials pane (v1.0/8.5): enroll/rotate/revoke over the
      broker RPCs, and per-credential handle/use visibility from the

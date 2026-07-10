@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 // Offload CLI — delegate summaries and drafts to local oMLX models through the
 // Proxenos inference endpoint. Dogfoods the v1.0 path (host listener / broker →

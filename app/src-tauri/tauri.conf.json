@@ -26,6 +26,7 @@
     "targets": ["app"],
     "icon": ["icons/icon.png"],
     "category": "DeveloperTool",
+    "copyright": "Copyright 2026 Proxenos Systems PBC",
     "shortDescription": "Local control plane for a Proxenos node",
     "createUpdaterArtifacts": false,
     "macOS": {

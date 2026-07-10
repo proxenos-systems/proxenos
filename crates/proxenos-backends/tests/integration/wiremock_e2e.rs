@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! The v1.0/phase-2 end-to-end test (milestone 2.5): the *real* [`MlxAdapter`]
 //! probing a `wiremock` server that serves the committed oMLX 0.4.2 fixtures,

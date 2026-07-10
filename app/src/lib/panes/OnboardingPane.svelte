@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      Onboarding / Setup (v1.0/8.6): the first-run flow that turns a
      fresh daemon into a usable node — the oMLX coexistence framing

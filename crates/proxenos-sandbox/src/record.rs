@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 //! Storage-layer record types: the on-disk supersets of the
 //! public-API [`Sandbox`] and an analogous [`WasmModuleRecord`].

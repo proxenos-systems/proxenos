@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Dustin Douglas
+// Copyright 2026 Proxenos Systems PBC
 
 // Force a rebuild of `proxenos-store` whenever a migration file is added
 // or modified. The `sqlx::migrate!` proc-macro reads the directory at

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
-     Copyright 2026 Dustin Douglas
+     Copyright 2026 Proxenos Systems PBC
 
      The Proxenos symbolon mark (proxenos_branding/symbolon_solid.svg,
      inlined so it inherits currentColor): the split token whose two
