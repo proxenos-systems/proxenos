@@ -2,9 +2,13 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The daemon-side coordinator client (byzantion/2.1): one task per
-//! `[[mesh.coordinators]]` entry, dialing `proxenos/coord/1` CLIENT-side on
-//! the daemon's own endpoint (never bound inbound — the supervisor
-//! `register()` ALPN tripwire stands).
+//! coordinator — static `[[mesh.coordinators]]` entries (spawned at `run()`
+//! start; bootstrap + manual override) and, since byzantion/5.4,
+//! directory-derived targets (membership ∩ directory-`coord`, reconciled on
+//! the tick) — dialing `proxenos/coord/1` CLIENT-side on the daemon's own
+//! endpoint. The daemon endpoint also SERVES that ALPN when
+//! `serve_coordinator` is set (byzantion/5.4, ADR 0020 — the shared
+//! `coord_server` implementation; the phase-2 inbound tripwire is retired).
 //!
 //! Per session: NodeAddr self-publish (`presence` only), then fetch at the
 //! poll cadence + on every server-initiated [`Notify`] — push shortcuts the

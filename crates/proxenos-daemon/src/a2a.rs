@@ -638,6 +638,7 @@ mod tests {
             // two-seat e2e (inference.rs tests) builds its own seats with a
             // real handler.
             inference_handler: None,
+            serve_coordinator: false,
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let dialer = MeshPeerAuditDialer::new(

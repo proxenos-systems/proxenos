@@ -20,10 +20,18 @@
 //! **Zero-Data-Retention**: nothing here has a persistence API. The store is
 //! process RAM; restart ⇒ deny-all until the deploy channel re-feeds it,
 //! then current within ~one poll interval of the first member contact (the
-//! reconciliation arm). Snapshots are keyed by authority from birth
-//! (ADR 0016 ⑤) — a single pinned anchor today, so the map holds at most one
-//! entry; verification always resolves against the PINNED anchor, never a
-//! key carried in the artifact.
+//! reconciliation arm). Verification always resolves against the PINNED
+//! anchor, never a key carried in the artifact. (The per-authority
+//! snapshots map — ADR 0016 ⑤ keying, ≤ 1 entry — collapsed into the shared
+//! single installed slot at byzantion/5.4, the recorded ADR 0020
+//! simplification; fetch still byte-checks the authority claim, and the map
+//! returns when a second authority is real.)
+//!
+//! Since byzantion/5.4 (ADR 0020) the serving state and its methods live in
+//! `proxenos_mesh::coord_server` — ONE implementation for both personas.
+//! [`AgoraState`] composes a [`CoordServerState`] and keeps only what is
+//! agora's: the standalone install gate (this file) and the relay half's
+//! shared set. Fetch/directory/notify delegate.
 //!
 //! Observability: tracing on target `agora` — `snapshot_installed`,
 //! `snapshot_rejected`, `snapshot_rollback_refused`, `directory_pruned`
@@ -31,17 +39,15 @@
 //! observability-contract idiom; agora-side events are an operational
 //! stream, never a seat's tamper-evident chain).
 
-use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use proxenos_mesh::coord::NodeAddr;
+use proxenos_mesh::coord_server::{
+    CoordInstallSink, CoordServerState, InstallDisposition, InstalledSnapshot,
+};
 use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
 
-/// The latest installed snapshot for one authority.
-struct StoredSnapshot {
-    bytes: Vec<u8>,
-    epoch: u64,
-}
+pub use proxenos_mesh::coord_server::FetchOutcome;
 
 /// Where install bytes came from — log attribution only (the daemon-side
 /// audit discriminants are the seat's concern, not agora's).
@@ -98,20 +104,18 @@ pub enum InstallOutcome {
     },
 }
 
-/// The shared coordinator state. See the module docs.
+/// The standalone persona's state: the install gate + the composed serving
+/// state. See the module docs.
 pub struct AgoraState {
-    /// The pinned SEC1 anchor (the ONE authority this instance serves).
-    root_pub: Vec<u8>,
     policy: VerifierPolicy,
     /// The ONE set both halves gate on.
     shared: Arc<RwLock<AuthorizedSet>>,
-    /// Latest snapshot per authority (ADR 0016 ⑤ keying; ≤ 1 entry today).
-    snapshots: RwLock<HashMap<Vec<u8>, StoredSnapshot>>,
-    /// The advisory directory: self-published entries, stored VERBATIM,
-    /// pruned to members on every epoch advance. Never authorization.
-    directory: RwLock<HashMap<[u8; 32], NodeAddr>>,
-    /// Install push signal (the coordinator half notifies live members).
-    epoch_tx: tokio::sync::watch::Sender<u64>,
+    /// The single installed/served slot (shared with `coord`; written only
+    /// by [`install`](Self::install)).
+    installed: Arc<RwLock<InstalledSnapshot>>,
+    /// The composed serving state (byzantion/5.4) — fetch, the advisory
+    /// directory, and the notify watch live there.
+    coord: Arc<CoordServerState>,
 }
 
 impl AgoraState {
@@ -122,20 +126,29 @@ impl AgoraState {
         policy: VerifierPolicy,
         shared: Arc<RwLock<AuthorizedSet>>,
     ) -> Self {
-        let (epoch_tx, _) = tokio::sync::watch::channel(0);
-        Self {
+        let installed = Arc::new(RwLock::new(InstalledSnapshot::default()));
+        let coord = Arc::new(CoordServerState::new(
             root_pub,
+            shared.clone(),
+            installed.clone(),
+        ));
+        Self {
             policy,
             shared,
-            snapshots: RwLock::new(HashMap::new()),
-            directory: RwLock::new(HashMap::new()),
-            epoch_tx,
+            installed,
+            coord,
         }
+    }
+
+    /// The composed serving state — the accept loop hands it to the shared
+    /// `serve_conn` (byzantion/5.4).
+    pub fn coord_state(&self) -> Arc<CoordServerState> {
+        self.coord.clone()
     }
 
     /// The pinned authority (SEC1 bytes) this instance serves.
     pub fn authority(&self) -> &[u8] {
-        &self.root_pub
+        self.coord.authority()
     }
 
     /// The installed epoch (0 = deny-all boot state).
@@ -150,20 +163,24 @@ impl AgoraState {
     /// Fail closed on a poisoned lock, like every other consumer of the
     /// shared set.
     pub fn is_member(&self, id: &[u8; 32]) -> bool {
-        self.shared.read().map(|s| s.contains(id)).unwrap_or(false)
+        self.coord.is_member(id)
     }
 
     /// Subscribe to install pushes (the coordinator half's notify feed).
     pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
-        self.epoch_tx.subscribe()
+        self.coord.subscribe()
     }
 
     /// THE install gate: decode + verify against the pinned anchor +
-    /// install-iff-greater + directory prune + push signal. Every intake
-    /// channel routes here; hygiene, not trust — consumers re-verify (H9).
+    /// install-iff-greater + the `on_installed` directory-prune/push hook.
+    /// Every intake channel routes here; hygiene, not trust — consumers
+    /// re-verify (H9).
     pub fn install(&self, bytes: &[u8], source: IngestSource) -> InstallOutcome {
-        let candidate = match crate::boot::verify_snapshot_bytes(&self.root_pub, bytes, self.policy)
-        {
+        let candidate = match crate::boot::verify_snapshot_bytes(
+            self.coord.authority(),
+            bytes,
+            self.policy,
+        ) {
             Ok(c) => c,
             Err(e) => {
                 let reason = e.to_string();
@@ -172,17 +189,15 @@ impl AgoraState {
             }
         };
 
-        // Byte-identical to the stored snapshot: idempotent, silent.
+        // Byte-identical to the installed snapshot: idempotent, silent.
         {
-            let snapshots = self
-                .snapshots
+            let installed = self
+                .installed
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
-            if let Some(stored) = snapshots.get(&self.root_pub)
-                && stored.bytes == bytes
-            {
+            if installed.bytes.as_deref() == Some(bytes) {
                 return InstallOutcome::AlreadyCurrent {
-                    epoch: stored.epoch,
+                    epoch: installed.epoch,
                 };
             }
         }
@@ -213,37 +228,21 @@ impl AgoraState {
             (cur.epoch(), cur.len(), removed)
         };
 
-        self.snapshots
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                self.root_pub.clone(),
-                StoredSnapshot {
-                    bytes: bytes.to_vec(),
-                    epoch,
-                },
-            );
-
-        // Prune the advisory directory to current members.
-        let pruned: usize = {
-            let mut dir = self
-                .directory
+        {
+            let mut installed = self
+                .installed
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
-            let before = dir.len();
-            let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
-            dir.retain(|id, _| set.contains(id));
-            before - dir.len()
-        };
-        if pruned > 0 {
-            tracing::info!(target: "agora", pruned, epoch, "directory_pruned");
+            installed.bytes = Some(bytes.to_vec());
+            installed.epoch = epoch;
         }
 
         tracing::info!(target: "agora", source = %source, epoch, members, "snapshot_installed");
-        // Push signal — receivers (live coord connections) fetch on the SAME
-        // path they poll on; push is a latency optimization, never the only
-        // path.
-        let _ = self.epoch_tx.send(epoch);
+        // The shared post-install hook: prune the advisory directory to
+        // current members, then push — receivers (live coord connections)
+        // fetch on the SAME path they poll on; push is a latency
+        // optimization, never the only path.
+        self.coord.on_installed(epoch);
         InstallOutcome::Installed {
             epoch,
             members,
@@ -251,84 +250,41 @@ impl AgoraState {
         }
     }
 
-    /// Serve a fetch claim: strictly newer → the snapshot bytes; current →
-    /// not-newer; client ahead → the reconciliation arm (send-me-yours).
+    /// Serve a fetch claim (delegates to the shared serving state).
     pub fn fetch(&self, authority_claim: &[u8], installed_epoch: u64) -> FetchOutcome {
-        if authority_claim != self.root_pub.as_slice() {
-            return FetchOutcome::Refused {
-                reason: "unknown authority".to_string(),
-            };
-        }
-        let snapshots = self
-            .snapshots
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        let stored_epoch = snapshots.get(&self.root_pub).map_or(0, |s| s.epoch);
-        match installed_epoch.cmp(&stored_epoch) {
-            std::cmp::Ordering::Less => FetchOutcome::Newer {
-                snapshot: snapshots
-                    .get(&self.root_pub)
-                    .map(|s| s.bytes.clone())
-                    .unwrap_or_default(),
-            },
-            std::cmp::Ordering::Equal => FetchOutcome::NotNewer,
-            // The client is ahead — every member is a re-feeder (the ZDR
-            // stale-restart recovery: ~one poll interval to current).
-            std::cmp::Ordering::Greater => FetchOutcome::SendMeYours,
-        }
+        self.coord.fetch(authority_claim, installed_epoch)
     }
 
-    /// Upsert a member's self-published directory entry (about-self
-    /// enforced against the AUTHENTICATED peer; stored verbatim).
+    /// Upsert a member's self-published directory entry (delegates —
+    /// about-self + membership re-check live in the shared serving state).
     pub fn directory_publish(&self, peer: [u8; 32], entry: NodeAddr) -> Result<(), String> {
-        if entry.endpoint_id.as_slice() != peer.as_slice() {
-            return Err("not about-self: entry endpoint_id must equal the publishing peer".into());
-        }
-        // Admission already proved membership; re-check so an entry can't
-        // land in the sweep window between revocation and teardown.
-        let member = self
-            .shared
-            .read()
-            .map(|s| s.contains(&peer))
-            .unwrap_or(false);
-        if !member {
-            return Err("not a current member".into());
-        }
-        self.directory
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(peer, entry);
-        Ok(())
+        self.coord.directory_publish(peer, entry)
     }
 
     /// The advisory directory listing (current members' entries).
     pub fn directory_list(&self) -> Vec<NodeAddr> {
-        self.directory
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values()
-            .cloned()
-            .collect()
+        self.coord.directory_list()
     }
 }
 
-/// Outcome of a fetch claim against the store.
-#[derive(Debug)]
-pub enum FetchOutcome {
-    /// The store holds a strictly newer snapshot.
-    Newer {
-        /// The encoded `SignedSnapshot`.
-        snapshot: Vec<u8>,
-    },
-    /// The claim is current.
-    NotNewer,
-    /// The client is ahead — the reconciliation arm.
-    SendMeYours,
-    /// Unknown authority (or a future refusal class).
-    Refused {
-        /// Operational text.
-        reason: String,
-    },
+/// The standalone persona's install sink (byzantion/5.4 — the second of
+/// EXACTLY two [`CoordInstallSink`] implementations, ADR 0020): an inbound
+/// coord `Publish` routes through [`AgoraState::install`], the same gate
+/// the boot file and SIGHUP feed.
+#[async_trait::async_trait]
+impl CoordInstallSink for AgoraState {
+    async fn publish(&self, bytes: Vec<u8>) -> InstallDisposition {
+        match self.install(&bytes, IngestSource::Publish) {
+            InstallOutcome::Installed { epoch, .. } => InstallDisposition::Installed { epoch },
+            InstallOutcome::AlreadyCurrent { epoch } => {
+                InstallDisposition::AlreadyCurrent { epoch }
+            }
+            InstallOutcome::RollbackRefused { current, candidate } => {
+                InstallDisposition::RollbackRefused { current, candidate }
+            }
+            InstallOutcome::Invalid { reason } => InstallDisposition::Invalid { reason },
+        }
+    }
 }
 
 #[cfg(test)]

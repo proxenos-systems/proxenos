@@ -1,0 +1,865 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The embedded-coordinator integration spine (byzantion/5.4, ADR 0020):
+//! real `MeshSupervisor` seats over loopback iroh endpoints (no relay, no
+//! discovery, no n0 contact), one serving `proxenos/coord/1` behind
+//! `serve_coordinator` — fetch/reconciliation/publish/notify end-to-end,
+//! the immediate publish sweep, the ZDR state-dir assertion (the agora
+//! ZDR-test port), the zero-MeshEvents served-traffic posture, derived
+//! coordinator promotion, and the fail-closed non-serving arm.
+//!
+//! ONE consolidated binary (the macOS test-binary budget).
+
+#![cfg(feature = "mesh")]
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use prost::Message;
+use proxenos_ipc::{AdmissionHook, CloseCause, IrohTransport, MeshConn, MeshTransport};
+use proxenos_mesh::coord::{
+    CoordRequest, CoordResponse, DirectoryPublish, DirectoryQuery, FetchRequest, NodeAddr,
+    PublishRequest, coord_request, coord_response, read_frame, write_frame,
+};
+use proxenos_mesh::{
+    COORD_ALPN, CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshSupervisor,
+    PRESENCE_ALPN, StaticPeer, VerifierPolicy, load_or_create_transport_key,
+};
+use proxenos_mesh_cert::{AuthorizedSet, CertPayload, MeshRoot, SignedSnapshot};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+const NEVER_EXPIRES: u64 = u64::MAX;
+/// Generous outer bound for every await (the ~20x multiplier discipline).
+const PATIENCE: Duration = Duration::from_secs(15);
+/// A poll far past PATIENCE: whatever lands within the test window can only
+/// have arrived over the coordination channels (publish/notify), never the
+/// tick (the agora full-loop idiom).
+const NEVER_POLLS: Duration = Duration::from_secs(300);
+
+fn payload(id: [u8; 32], device: &str) -> CertPayload {
+    CertPayload {
+        endpoint_id: id.to_vec(),
+        device_uuid: device.to_string(),
+        user_id: "u".to_string(),
+        role: "member".to_string(),
+        chain_depth: 1,
+        allowed_routes: vec![],
+        not_after_unix: NEVER_EXPIRES,
+        format_version: 0, // stamped by mint
+        capability_pubkey: vec![],
+        transport_key_kind: 0, // stamped by mint
+        not_before_unix: 0,
+        key_provenance: 0,       // stamped by mint
+        issuer_key_sec1: vec![], // stamped by mint
+    }
+}
+
+fn snapshot_bytes(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str)],
+    revoked: &[&str],
+) -> Vec<u8> {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
+        .collect();
+    root.sign_snapshot(epoch, &certs, revoked).encode_to_vec()
+}
+
+fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
+    AuthorizedSet::from_snapshot(
+        &SignedSnapshot::decode(bytes).unwrap(),
+        root_pub,
+        1_800_000_000,
+        VerifierPolicy::AllowDevSoftware,
+    )
+    .unwrap()
+}
+
+fn secret(seed: u8) -> iroh::SecretKey {
+    iroh::SecretKey::from_bytes(&[seed; 32])
+}
+
+/// The seat's transport identity, created (0600) before the snapshot is
+/// minted so its id can be a member (the a2a-test idiom).
+fn seat_id(dir: &Path) -> [u8; 32] {
+    load_or_create_transport_key(&dir.join("mesh/transport.key"))
+        .unwrap()
+        .endpoint_id()
+}
+
+/// How to boot one supervisor seat.
+struct SeatSpec {
+    serve_coordinator: bool,
+    coordinators: Vec<CoordinatorPeer>,
+    static_peers: Vec<StaticPeer>,
+    poll: Duration,
+}
+
+/// One running supervisor seat: identity, dial hints, the MeshEvent feed,
+/// and the run-loop handle.
+struct Seat {
+    local_id: [u8; 32],
+    hints: Vec<SocketAddr>,
+    events: mpsc::UnboundedReceiver<MeshEvent>,
+    snapshot_path: PathBuf,
+    token: CancellationToken,
+    run: tokio::task::JoinHandle<()>,
+}
+
+impl Seat {
+    async fn stop(self) {
+        self.token.cancel();
+        let _ = self.run.await;
+    }
+}
+
+async fn seat(dir: &Path, root: &MeshRoot, boot: &[u8], spec: SeatSpec) -> Seat {
+    std::fs::create_dir_all(dir).unwrap();
+    let root_pub_path = dir.join("root-pub.sec1");
+    let snapshot_path = dir.join("snapshot.bin");
+    std::fs::write(&root_pub_path, root.root_public_sec1()).unwrap();
+    std::fs::write(&snapshot_path, boot).unwrap();
+    let (ev_tx, events) = mpsc::unbounded_channel();
+    let sup = MeshSupervisor::start(MeshConfig {
+        root_pub_path,
+        snapshot_path: snapshot_path.clone(),
+        transport_key_path: dir.join("mesh/transport.key"),
+        capability_key_path: dir.join("mesh/capability.key"),
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![],
+        relay_selection: None,
+        keepalive: KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: spec.poll,
+        static_peers: spec.static_peers,
+        coordinators: spec.coordinators,
+        lan_discovery: false,
+        loopback_only: true,
+        events: Some(ev_tx),
+        a2a_handler: None,
+        inference_handler: None,
+        advertise_inference: false,
+        serve_coordinator: spec.serve_coordinator,
+    })
+    .await
+    .unwrap();
+    let local_id = sup.local_id();
+    let hints = sup.bound_sockets();
+    let token = CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+    Seat {
+        local_id,
+        hints,
+        events,
+        snapshot_path,
+        token,
+        run,
+    }
+}
+
+/// A raw member endpoint (the external-publisher/observer persona).
+async fn member_transport(seed: u8, set: AuthorizedSet, alpns: Vec<Vec<u8>>) -> Arc<IrohTransport> {
+    Arc::new(
+        IrohTransport::bind_local(
+            secret(seed),
+            alpns,
+            AdmissionHook::new(Arc::new(RwLock::new(set))),
+        )
+        .await
+        .unwrap(),
+    )
+}
+
+async fn dial_coord(
+    t: &Arc<IrohTransport>,
+    id: [u8; 32],
+    hints: &[SocketAddr],
+) -> Arc<dyn MeshConn> {
+    Arc::from(
+        tokio::time::timeout(PATIENCE, t.dial(id, hints, COORD_ALPN))
+            .await
+            .expect("coord dial timed out")
+            .expect("coord dial failed"),
+    )
+}
+
+/// One request/response round-trip on a fresh stream.
+async fn request(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> CoordResponse {
+    tokio::time::timeout(PATIENCE, async {
+        let mut stream = conn.open_stream().await.unwrap();
+        write_frame(&mut stream, &req).await.unwrap();
+        read_frame(&mut stream).await.unwrap()
+    })
+    .await
+    .expect("coord round-trip timed out")
+}
+
+fn fetch(authority: &[u8], installed_epoch: u64) -> CoordRequest {
+    CoordRequest {
+        body: Some(coord_request::Body::Fetch(FetchRequest {
+            authority_key_sec1: authority.to_vec(),
+            installed_epoch,
+        })),
+    }
+}
+
+fn publish(snapshot: &[u8]) -> CoordRequest {
+    CoordRequest {
+        body: Some(coord_request::Body::Publish(PublishRequest {
+            snapshot: snapshot.to_vec(),
+        })),
+    }
+}
+
+fn dir_publish(entry: NodeAddr) -> CoordRequest {
+    CoordRequest {
+        body: Some(coord_request::Body::DirPublish(DirectoryPublish {
+            entry: Some(entry),
+        })),
+    }
+}
+
+fn dir_query() -> CoordRequest {
+    CoordRequest {
+        body: Some(coord_request::Body::DirQuery(DirectoryQuery {})),
+    }
+}
+
+/// Await a matching event on a seat's MeshEvent feed (skipping the rest —
+/// boot installs etc. arrive first).
+async fn await_event(
+    rx: &mut mpsc::UnboundedReceiver<MeshEvent>,
+    what: &str,
+    mut pred: impl FnMut(&MeshEvent) -> bool,
+) -> MeshEvent {
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            let ev = rx.recv().await.expect("event feed closed");
+            if pred(&ev) {
+                return ev;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timeout waiting for MeshEvent: {what}"))
+}
+
+/// Poll the serving directory until `id` appears (the session-established /
+/// derived-promotion observation).
+async fn await_directory_contains(conn: &Arc<dyn MeshConn>, id: [u8; 32]) -> Vec<NodeAddr> {
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            if let Some(coord_response::Body::Listing(l)) = request(conn, dir_query()).await.body
+                && l.entries.iter().any(|e| e.endpoint_id == id.to_vec())
+            {
+                return l.entries;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("directory entry timed out")
+}
+
+/// Every file under `dir` (recursively) → its bytes (the ZDR helper).
+fn dir_contents(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in std::fs::read_dir(&d).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                out.insert(path, bytes);
+            }
+        }
+    }
+    out
+}
+
+/// The headline (the agora full-loop twin with the coordinator EMBEDDED):
+/// a member seat learns a revocation published to a serving SEAT — the
+/// standing relay's agora nowhere in the loop. One publish → the serving
+/// seat installs (`source="publish"`) and sweeps IMMEDIATELY (its presence
+/// conn to the revoked peer dies without a tick), push-notify rides the
+/// live coord session, the member installs (`source="coordinator"`), and
+/// ZERO consumer file operations happen (both seats' snapshot files still
+/// hold epoch 1).
+#[tokio::test]
+async fn embedded_coordinator_distributes_a_revocation_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s = seat_id(&dir.path().join("s"));
+    let id_m = seat_id(&dir.path().join("m"));
+    let (id_d, id_e) = (
+        *secret(2).public().as_bytes(),
+        *secret(3).public().as_bytes(),
+    );
+    let members = [
+        (id_s, "dev-s"),
+        (id_m, "dev-m"),
+        (id_d, "dev-d"),
+        (id_e, "dev-e"),
+    ];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &["dev-d"]);
+    let authority = root.root_public_sec1();
+
+    // D: a raw presence peer the serving seat static-dials.
+    let d = member_transport(
+        2,
+        set_from(&snap1, &authority),
+        vec![PRESENCE_ALPN.to_vec()],
+    )
+    .await;
+    let (d_conn_tx, mut d_conn_rx) = mpsc::unbounded_channel();
+    {
+        let d = d.clone();
+        tokio::spawn(async move {
+            while let Ok(conn) = d.accept().await {
+                let _ = d_conn_tx.send(conn);
+            }
+        });
+    }
+
+    let mut s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![StaticPeer {
+                id: id_d,
+                relay_url: None,
+                hints: d.bound_sockets(),
+            }],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    let mut m = seat(
+        &dir.path().join("m"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![CoordinatorPeer {
+                id: s.local_id,
+                relay_url: None,
+                hints: s.hints.clone(),
+            }],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+
+    // The serving seat dialed D (the conn the revocation must kill).
+    let d_conn = tokio::time::timeout(PATIENCE, d_conn_rx.recv())
+        .await
+        .expect("the serving seat dials D")
+        .unwrap();
+
+    // E observes M's session-established self-publish in S's serving
+    // directory (the publish must not race M's connect) — and S's OWN
+    // seeded entry advertising `coord` (the published half of discovery).
+    let e = member_transport(3, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    let e_conn = dial_coord(&e, s.local_id, &s.hints).await;
+    let entries = await_directory_contains(&e_conn, id_m).await;
+    let s_entry = entries
+        .iter()
+        .find(|en| en.endpoint_id == id_s.to_vec())
+        .expect("the serving seat seeds its own entry");
+    assert!(
+        s_entry.services.iter().any(|sv| sv == "coord")
+            && s_entry.services.iter().any(|sv| sv == "presence"),
+        "the self-seed advertises coord beside presence: {:?}",
+        s_entry.services
+    );
+
+    // ONE publish to the SEAT — zero per-consumer file operations.
+    match request(&e_conn, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+
+    // The serving seat's own trust transition, attributed `publish`.
+    await_event(&mut s.events, "S installs via publish", |ev| {
+        matches!(
+            ev,
+            MeshEvent::SnapshotInstalled {
+                epoch: 2,
+                source: "publish",
+                ..
+            }
+        )
+    })
+    .await;
+    // The IMMEDIATE sweep: D's presence conn dies without a tick (the poll
+    // is far past PATIENCE).
+    let cause = tokio::time::timeout(PATIENCE, d_conn.closed())
+        .await
+        .expect("the revoked peer's presence conn must close");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: 2,
+            reason: b"revoked".to_vec(),
+        }
+    );
+    // Push-notify → the member fetches → installs, attributed
+    // `coordinator` (only push explains it inside the window).
+    await_event(&mut m.events, "M installs via the coordinator", |ev| {
+        matches!(
+            ev,
+            MeshEvent::SnapshotInstalled {
+                epoch: 2,
+                source: "coordinator",
+                ..
+            }
+        )
+    })
+    .await;
+    // Zero consumer file touches: both snapshot files still hold epoch 1.
+    assert_eq!(std::fs::read(&s.snapshot_path).unwrap(), snap1);
+    assert_eq!(std::fs::read(&m.snapshot_path).unwrap(), snap1);
+
+    m.stop().await;
+    s.stop().await;
+}
+
+/// Both fetch reconciliation arms against the embedded coordinator: a
+/// member ahead of a stale serving seat re-feeds it (`SendMeYours` →
+/// publish, `source="publish"`); a behind claim gets the newer bytes
+/// VERBATIM; a current claim gets not-newer.
+#[tokio::test]
+async fn fetch_serves_newer_and_send_me_yours_refeeds_a_stale_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s = seat_id(&dir.path().join("s"));
+    let id_m = seat_id(&dir.path().join("m"));
+    let id_e = *secret(3).public().as_bytes();
+    let members = [(id_s, "dev-s"), (id_m, "dev-m"), (id_e, "dev-e")];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &[]);
+    let authority = root.root_public_sec1();
+
+    // The serving seat boots STALE (epoch 1); the member boots epoch 2.
+    let mut s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    let m = seat(
+        &dir.path().join("m"),
+        &root,
+        &snap2,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![CoordinatorPeer {
+                id: s.local_id,
+                relay_url: None,
+                hints: s.hints.clone(),
+            }],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+
+    // M's startup fetch claims 2 > S's 1 → SendMeYours → M re-feeds
+    // (every member is a re-feeder; the ZDR stale-restart recovery).
+    await_event(&mut s.events, "the stale seat is re-fed", |ev| {
+        matches!(
+            ev,
+            MeshEvent::SnapshotInstalled {
+                epoch: 2,
+                source: "publish",
+                ..
+            }
+        )
+    })
+    .await;
+
+    // A behind claim now gets the exact bytes; a current claim not-newer.
+    let e = member_transport(3, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    let e_conn = dial_coord(&e, s.local_id, &s.hints).await;
+    match request(&e_conn, fetch(&authority, 1)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap2),
+        other => panic!("expected newer, got {other:?}"),
+    }
+    assert!(matches!(
+        request(&e_conn, fetch(&authority, 2)).await.body,
+        Some(coord_response::Body::NotNewer(_))
+    ));
+    // An unknown authority claim is refused, never served, never guessed.
+    assert!(matches!(
+        request(&e_conn, fetch(b"someone else", 1)).await.body,
+        Some(coord_response::Body::FetchRefused(_))
+    ));
+
+    m.stop().await;
+    s.stop().await;
+}
+
+/// The ZDR posture over the wire (ADR 0020 layer 3): served traffic emits
+/// ZERO MeshEvents (fetch/dirpublish/dirquery drain nothing), a
+/// byte-identical re-publish emits nothing (the silent AlreadyCurrent arm,
+/// answered `Installed{epoch}` on the wire), and gate refusals stay
+/// attributed (`publish`) — the seat's own trust-channel discipline.
+#[tokio::test]
+async fn served_traffic_emits_no_events_and_byte_identical_republish_is_silent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s = seat_id(&dir.path().join("s"));
+    let id_e = *secret(3).public().as_bytes();
+    let members = [(id_s, "dev-s"), (id_e, "dev-e")];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let authority = root.root_public_sec1();
+
+    let mut s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    // Drain the boot install's events.
+    await_event(&mut s.events, "the boot install", |ev| {
+        matches!(
+            ev,
+            MeshEvent::SnapshotInstalled {
+                epoch: 1,
+                source: "file",
+                ..
+            }
+        )
+    })
+    .await;
+    while s.events.try_recv().is_ok() {}
+
+    let e = member_transport(3, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    let e_conn = dial_coord(&e, s.local_id, &s.hints).await;
+    assert!(matches!(
+        request(&e_conn, fetch(&authority, 1)).await.body,
+        Some(coord_response::Body::NotNewer(_))
+    ));
+    assert!(matches!(
+        request(
+            &e_conn,
+            dir_publish(NodeAddr {
+                endpoint_id: id_e.to_vec(),
+                services: vec!["presence".into()],
+                relay_url: None,
+                published_at_unix: 1,
+            })
+        )
+        .await
+        .body,
+        Some(coord_response::Body::DirAck(_))
+    ));
+    assert!(matches!(
+        request(&e_conn, dir_query()).await.body,
+        Some(coord_response::Body::Listing(_))
+    ));
+    // Byte-identical re-publish: Installed{1} on the wire, nothing on the
+    // feed.
+    match request(&e_conn, publish(&snap1)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 1),
+        other => panic!("expected installed, got {other:?}"),
+    }
+    assert!(
+        s.events.try_recv().is_err(),
+        "served traffic + the idempotent re-publish emit ZERO MeshEvents"
+    );
+
+    // A garbage publish is a GATE refusal — attributed like every source.
+    assert!(matches!(
+        request(&e_conn, publish(b"garbage")).await.body,
+        Some(coord_response::Body::PublishRefused(_))
+    ));
+    await_event(&mut s.events, "the rejected publish", |ev| {
+        matches!(
+            ev,
+            MeshEvent::SnapshotRejected {
+                source: "publish",
+                ..
+            }
+        )
+    })
+    .await;
+
+    s.stop().await;
+}
+
+/// The ZDR state-dir assertion, ported to the embedded persona (the agora
+/// `state_dir_is_byte_unchanged_after_ingest_traffic` twin): after served
+/// traffic INCLUDING an installing publish and a refused rollback, every
+/// file under the seat's state dir is byte-identical and no file appeared —
+/// received coordinator state never touches durable storage (the mesh layer
+/// owns no store/audit; the install is RAM + the event channel).
+#[tokio::test]
+async fn state_dir_is_byte_unchanged_after_served_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let seat_dir = dir.path().join("s");
+    let id_s = seat_id(&seat_dir);
+    let id_e = *secret(3).public().as_bytes();
+    let members = [(id_s, "dev-s"), (id_e, "dev-e")];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let snap2 = snapshot_bytes(&root, 2, &members, &[]);
+    let authority = root.root_public_sec1();
+
+    let mut s = seat(
+        &seat_dir,
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    let before = dir_contents(&seat_dir);
+
+    let e = member_transport(3, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    let e_conn = dial_coord(&e, s.local_id, &s.hints).await;
+    let _ = request(&e_conn, fetch(&authority, 0)).await;
+    let _ = request(
+        &e_conn,
+        dir_publish(NodeAddr {
+            endpoint_id: id_e.to_vec(),
+            services: vec!["presence".into()],
+            relay_url: None,
+            published_at_unix: 1,
+        }),
+    )
+    .await;
+    let _ = request(&e_conn, dir_query()).await;
+    // The INSTALLING publish — the seat's trust state advances in RAM only.
+    match request(&e_conn, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+    await_event(&mut s.events, "the publish landed", |ev| {
+        matches!(
+            ev,
+            MeshEvent::SnapshotInstalled {
+                epoch: 2,
+                source: "publish",
+                ..
+            }
+        )
+    })
+    .await;
+    // A refused rollback.
+    assert!(matches!(
+        request(&e_conn, publish(&snap1)).await.body,
+        Some(coord_response::Body::PublishRefused(_))
+    ));
+
+    let after = dir_contents(&seat_dir);
+    assert_eq!(
+        before, after,
+        "the serving seat must never persist received state"
+    );
+
+    s.stop().await;
+}
+
+/// Symmetric admission refuses a stranger before any coord byte (the
+/// embedded twin of agora's arm).
+#[tokio::test]
+async fn stranger_is_refused_at_admission_before_any_coord_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s = seat_id(&dir.path().join("s"));
+    let snap1 = snapshot_bytes(&root, 1, &[(id_s, "dev-s")], &[]);
+    let s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+
+    // seed 9 is NOT in the membership.
+    let stranger = member_transport(
+        9,
+        set_from(&snap1, &root.root_public_sec1()),
+        vec![COORD_ALPN.to_vec()],
+    )
+    .await;
+    match tokio::time::timeout(PATIENCE, stranger.dial(s.local_id, &s.hints, COORD_ALPN))
+        .await
+        .expect("dial timed out")
+    {
+        Err(_) => {}
+        Ok(conn) => {
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("stranger conn must die");
+            assert!(matches!(cause, CloseCause::Peer { code: 1, .. }));
+        }
+    }
+
+    s.stop().await;
+}
+
+/// The fail-closed binding: a seat with `serve_coordinator` off never
+/// offers the coord ALPN — the dial cannot even negotiate.
+#[tokio::test]
+async fn coord_dial_is_refused_when_not_serving() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s = seat_id(&dir.path().join("s"));
+    let id_e = *secret(3).public().as_bytes();
+    let snap1 = snapshot_bytes(&root, 1, &[(id_s, "dev-s"), (id_e, "dev-e")], &[]);
+    let s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+
+    let e = member_transport(
+        3,
+        set_from(&snap1, &root.root_public_sec1()),
+        vec![COORD_ALPN.to_vec()],
+    )
+    .await;
+    let refused = tokio::time::timeout(PATIENCE, e.dial(s.local_id, &s.hints, COORD_ALPN)).await;
+    assert!(
+        matches!(refused, Ok(Err(_))),
+        "a coord dial to a non-serving seat must be refused (ALPN not offered)"
+    );
+
+    s.stop().await;
+}
+
+/// Derived coordinator promotion (the consumption half of discovery): a
+/// seat that reaches ONE coordinator learns a second serving seat from the
+/// directory (`coord` flag) and starts polling it with ZERO config — its
+/// derived client's self-publish lands in the second seat's serving
+/// directory. (The presence static-dial to S2 teaches M's endpoint S2's
+/// address; the derived coord dial is by EndpointId — the directory carries
+/// no addresses.)
+#[tokio::test]
+async fn a_seat_learns_a_second_coordinator_from_the_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s1 = seat_id(&dir.path().join("s1"));
+    let id_s2 = seat_id(&dir.path().join("s2"));
+    let id_m = seat_id(&dir.path().join("m"));
+    let id_e = *secret(3).public().as_bytes();
+    let members = [
+        (id_s1, "dev-s1"),
+        (id_s2, "dev-s2"),
+        (id_m, "dev-m"),
+        (id_e, "dev-e"),
+    ];
+    let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+    let authority = root.root_public_sec1();
+
+    let s1 = seat(
+        &dir.path().join("s1"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    // S2 serves too and polls S1 — its client self-publishes S2's
+    // coord-flagged entry into S1's directory (how M learns of it).
+    let s2 = seat(
+        &dir.path().join("s2"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![CoordinatorPeer {
+                id: s1.local_id,
+                relay_url: None,
+                hints: s1.hints.clone(),
+            }],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    // M: static coordinator = S1 ONLY; S2 is a static PRESENCE peer (the
+    // address-learning path), never a configured coordinator. A short poll
+    // drives the directory ride-along + the derived reconcile.
+    let m = seat(
+        &dir.path().join("m"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![CoordinatorPeer {
+                id: s1.local_id,
+                relay_url: None,
+                hints: s1.hints.clone(),
+            }],
+            static_peers: vec![StaticPeer {
+                id: id_s2,
+                relay_url: None,
+                hints: s2.hints.clone(),
+            }],
+            poll: Duration::from_millis(200),
+        },
+    )
+    .await;
+
+    // M's derived client reaches S2 and self-publishes: M appears in S2's
+    // serving directory — learned entirely from S1's directory.
+    let e = member_transport(3, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    let e_conn = dial_coord(&e, s2.local_id, &s2.hints).await;
+    await_directory_contains(&e_conn, id_m).await;
+
+    m.stop().await;
+    s2.stop().await;
+    s1.stop().await;
+}

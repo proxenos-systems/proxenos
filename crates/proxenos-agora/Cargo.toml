@@ -1,9 +1,11 @@
 # proxenos-agora — the ADR-0010 base coordinator (byzantion/2.1): the embedded
 # relay (graduated from spikes/iroh-mesh's relay-server), membership
 # distribution over the frozen SignedSnapshot format, and the advisory NodeAddr
-# directory, as ONE component with roles config-toggled. Library-first: the
-# binary is a thin shell so a proxd-embedded coordinator host stays possible
-# (recorded trigger: demonstrated prosumer demand).
+# directory, as ONE component with roles config-toggled. The coordinator
+# serving half is the SHARED proxenos-mesh coord_server implementation as of
+# byzantion/5.4 (ADR 0020 — proxd embeds the same code behind
+# serve_coordinator); the RELAY half stays here permanently (minimal blast
+# radius).
 #
 # EMPTY under default features — everything is behind the `mesh` feature (the
 # proxenos-mesh idiom), so the default `--workspace` gate grows no
@@ -26,6 +28,7 @@ publish.workspace = true
 default = []
 mesh = [
     "dep:anyhow",
+    "dep:async-trait",
     "dep:iroh",
     "dep:iroh-relay",
     "dep:prost",
@@ -46,6 +49,10 @@ mesh = [
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
+# byzantion/5.4: AgoraState's CoordInstallSink impl (the standalone half of
+# the two-implementation seam; the trait is async-trait-based in
+# proxenos-mesh's coord_server).
+async-trait = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 iroh-relay = { workspace = true, features = ["server"], optional = true }
 prost = { workspace = true, optional = true }

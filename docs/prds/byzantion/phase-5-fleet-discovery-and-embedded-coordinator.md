@@ -888,6 +888,45 @@ ceiling paragraph + the `relay_urls` demotion sentence).
 **byzantion/5.4 — the embedded coordinator (rides ADR 0020; the
 tripwire retired deliberately).**
 
+> **Status: CLOSED 2026-07-10** (one commit on the phase-long
+> `feat/byzantion-phase-5`; full gate + all four mesh lanes + mesh
+> clippy/doc green; the ZDR `cargo tree` CI step live; kinds 51, no IPC
+> tags, no version bump; NOTHING fielded — the mint-first rollout stays
+> 5.5's). Landed as specced — ONE state/ONE gate over the supervisor's
+> own Arcs, the two-impl `CoordInstallSink` seam, the per-conn
+> `serve_conn`, fail-closed `COORD_ALPN` binding, `source="publish"`
+> with the immediate sweep, `coord` published AND consumed, the agora
+> regression matrix green UNCHANGED over the shared impl. As-built
+> recasts, flagged per the 5.2 ruling: **(1) the parity suite's
+> realization** — `SupervisorCore::try_install` is crate-private, so
+> "one table driving both gates" landed as the agora-side
+> `install_gate_parity_across_personas` (the SAME minted case sequence
+> driving `AgoraState::install` directly AND the embedded gate over the
+> wire, dispositions read off the response + the MeshEvent feed) plus
+> per-crate proptest siblings over the SAME classification model (agora's
+> existing one; the mesh twin drives `try_install`); **(2) agora's serve
+> loop** — the central ConnMap/sweep/notify collapsed into the shared
+> per-conn `serve_conn` (epoch-watch → membership recheck → Notify or
+> `CLOSE_REVOKED`, with a subscribe-then-recheck at entry closing the
+> admit-vs-register race the byzantion/2.1 tick sweep existed for);
+> `notify_pushed` keeps its parsing-stable name, now per-(conn, epoch)
+> with a `peer` field beside `epoch`. Executor refinements within the
+> ledger shapes: the byte-identical `AlreadyCurrent` pre-check sits in
+> the shared gate in agora's verify-first order (the one pre-existing
+> arbitration-test arm asserting a rollback refusal for a byte-identical
+> coordinator re-delivery was recast to the silent arm — deliberate
+> semantics, not drift); `try_install`/`install_snapshot` return the
+> shared `InstallDisposition`; the serving seat's self-seed lands at
+> start AND re-seeds per install (post-prune — heals the deny-all boot
+> and tracks the ceiling-derived `relay_url`); derived coordinator
+> clients reconcile on the tick under per-target child tokens of run()'s
+> shutdown (cancelled when a target stops qualifying), with the serving
+> directory feeding BOTH derived dialing and derived coordinator
+> targets; the self-published services vec composes once in `start()`
+> (the core's `advertise_inference` copy dissolved into it). The
+> embedded ZDR state-dir arm is the agora test's full port — byte-stable
+> across served traffic INCLUDING an installing publish.
+
 *What lands where:* `proxenos-mesh` — `coord_server.rs`
 (`CoordServerState`, `serve_conn`, `handle_request`, `CoordInstallSink`;
 `InstalledSnapshot` moves here, `pub`), `ConnKind::Coord` +

@@ -25,10 +25,12 @@
 //! through the injected `A2aHandler` (bound IFF a handler is configured;
 //! fail-closed). NO session is ever minted for a fleet peer; attribution is
 //! `Requestor::FleetPeer` via the signed envelope, threaded by the daemon's
-//! handler. Unexpected streams on the presence ALPN are still closed unread;
-//! inbound `proxenos/coord/1` remains prohibited (`future/0043` §7 —
-//! byzantion/phase-5; re-placed at the phase-4 kickoff, the phase-4 PRD's
-//! ledger entry 1).
+//! handler. Unexpected streams on the presence ALPN are still closed unread.
+//! Inbound `proxenos/coord/1` on the daemon endpoint is SERVED as of
+//! byzantion/5.4 (`serve_coordinator`, default false — the phase-2 tripwire
+//! retired deliberately with ADR 0020, exactly as the `future/0043` §7 plan
+//! of record instructed): the serving half lives in `coord_server`, shared
+//! verbatim with the standalone `proxenos-agora` persona.
 //!
 //! # ALPN registry (append-only — ALPN strings are wire-visible forever)
 //!
@@ -37,7 +39,7 @@
 //! | ALPN | status |
 //! |---|---|
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
-//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — agora's coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora`, spoken client-side by the daemon) |
+//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat) |
 //! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
 //!
@@ -76,8 +78,9 @@
 //! `coordinator_connected{coordinator}` /
 //! `coordinator_disconnected{coordinator}` (byzantion/2.1 — the `source`
 //! field on the three snapshot events is byzantion/2.1's appended field,
-//! `source ∈ {file, coordinator}` append-only; field growth is additive,
-//! never a rename),
+//! `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
+//! byzantion/5.4 — an inbound publish that installs is the seat's OWN
+//! trust-state transition); field growth is additive, never a rename),
 //! `relay_dropped{url}` (WARN, byzantion/5.3 — a relay left this seat's
 //! live relay map under the ceiling: an out-of-ceiling bootstrap/config
 //! relay at the ceiling's arrival, or a de-authorized/de-selected relay at
@@ -109,6 +112,8 @@
 pub mod a2a;
 #[cfg(feature = "mesh")]
 pub mod coord;
+#[cfg(feature = "mesh")]
+pub mod coord_server;
 #[cfg(feature = "mesh")]
 mod coordinator;
 #[cfg(feature = "mesh")]
@@ -167,9 +172,12 @@ pub const PRESENCE_ALPN: &[u8] = b"proxenos/presence/1";
 pub const A2A_ALPN: &[u8] = b"proxenos/a2a/1";
 
 /// The coordination-service ALPN (byzantion/2.1; see the crate-level registry
-/// table). BOUND by `proxenos-agora`'s coordinator half; the daemon speaks it
-/// CLIENT-side only (dialed connections to configured coordinators — never
-/// bound on the daemon's own endpoint).
+/// table). Bound by `proxenos-agora`'s coordinator half AND, as of
+/// byzantion/5.4 (ADR 0020), by the daemon supervisor IFF
+/// `serve_coordinator` (fail-closed — the a2a/inference idiom); spoken
+/// client-side by every seat (dialed connections to configured/derived
+/// coordinators). Both personas serve the ONE `coord_server`
+/// implementation.
 #[cfg(feature = "mesh")]
 pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
 
@@ -204,6 +212,7 @@ pub const LAN_DISCOVERY_SERVICE_NAME: &str = "proxenosv1";
 /// | `presence` | **bound** (byzantion/2.1 — the daemon's self-published flag; derived dialing targets entries advertising it) |
 /// | `a2a` | **bound** (byzantion/3.2 — self-published IFF the seat serves a2a; advisory reachability only, never authorization) |
 /// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or namespace strings ever enter the directory (ADR 0018). Since byzantion/4.3 the flag names BOTH halves: `query_pools` over a2a and the bound `proxenos/inference/1` data plane) |
+/// | `coord` | **bound** (byzantion/5.4, ADR 0020 — self-published IFF the seat serves the embedded coordinator (`[mesh].serve_coordinator`); advisory reachability only, AND consumed: seats derive coordinator fetch targets from membership ∩ directory entries advertising it — static `[[mesh.coordinators]]` stays the bootstrap + manual override) |
 #[cfg(feature = "mesh")]
 pub const PRESENCE_SERVICE: &str = "presence";
 
@@ -216,6 +225,12 @@ pub const A2A_SERVICE: &str = "a2a";
 /// table above — the fleet puller targets present peers advertising it).
 #[cfg(feature = "mesh")]
 pub const INFERENCE_SERVICE: &str = "inference";
+
+/// The coordinator directory service string (byzantion/5.4; see the
+/// registry table above — published AND consumed: derived coordinator
+/// polling targets members advertising it).
+#[cfg(feature = "mesh")]
+pub const COORD_SERVICE: &str = "coord";
 
 /// Application close code: daemon shutdown.
 #[cfg(feature = "mesh")]

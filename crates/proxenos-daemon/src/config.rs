@@ -117,6 +117,15 @@ pub struct MeshFileConfig {
     /// startup, the fleet rollout is BINARY-BEFORE-CONFIG: deploy the 4.x
     /// proxd everywhere before writing this key into any seat's config.
     pub serve_inference: Option<bool>,
+    /// Serve the embedded coordinator (byzantion/5.4, ADR 0020). **Absent =
+    /// OFF** (the byte-identical-daemon default): `true` binds
+    /// `proxenos/coord/1` on the daemon endpoint (fail-closed), serves
+    /// membership fetch/publish/notify + the advisory directory over the
+    /// seat's OWN installed state, and self-publishes the `coord` directory
+    /// flag. The rollout ordering rider (binary-before-config, the
+    /// `serve_inference` precedent) applies: deploy the 5.x proxd before
+    /// writing this key into any seat's config.
+    pub serve_coordinator: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -384,6 +393,10 @@ mod tests {
             mesh.serve_inference.is_none(),
             "absent = OFF, applied at wiring (byzantion/4.2)"
         );
+        assert!(
+            mesh.serve_coordinator.is_none(),
+            "absent = OFF, applied at wiring (byzantion/5.4)"
+        );
     }
 
     #[test]
@@ -403,6 +416,7 @@ mod tests {
              keepalive_gone_misses = 4\n\
              lan_discovery = false\n\
              serve_inference = true\n\
+             serve_coordinator = true\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
              \n\
@@ -440,6 +454,7 @@ mod tests {
         assert_eq!(mesh.keepalive_interval_secs, Some(5));
         assert_eq!(mesh.lan_discovery, Some(false));
         assert_eq!(mesh.serve_inference, Some(true));
+        assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
         let coordinators = mesh.coordinators.unwrap();
@@ -513,6 +528,7 @@ mod tests {
                 coordinators: None,
                 lan_discovery: None,
                 serve_inference: None,
+                serve_coordinator: None,
                 use_fleet_inference: None,
                 fleet_view_poll_secs: None,
             }),

@@ -5,6 +5,16 @@ mesh relay, membership distribution over the frozen `SignedSnapshot` format,
 and the advisory NodeAddr directory — ONE component, roles config-toggled. A
 pure relay and a relay-less LAN coordinator are both just configs.
 
+**Coordinator-only mode is the formalized LAN-only membership-distribution
+answer** (byzantion/5.4, `future/0043` §6): a `[coordinator]` section with no
+`[relay]` runs membership distribution with zero relay infrastructure. Since
+byzantion/5.4 ([ADR 0020]) the coordinator SERVING half is the shared
+`proxenos_mesh::coord_server` implementation — proxd embeds the same code
+behind `[mesh].serve_coordinator`, so any seat can serve coordination; this
+standalone persona remains sufficient for every deployment shape, and the
+RELAY half stays here permanently (the public box runs a component with no
+credentials, no sandboxes, no capability engine).
+
 **Distribution + naming, never enforcement, never a signer.** Agora holds no
 root key and no device keys (only its own transport key). It verifies ingest
 against its pinned anchor as *hygiene* — every consumer re-verifies every
@@ -53,3 +63,4 @@ section is the executable spec); normative rules in
 `docs/architecture/invariants.md` → "Mesh coordinator & device identity".
 
 [ADR 0010]: ../../docs/decisions/0010-coordinator-open-closed.md
+[ADR 0020]: ../../docs/decisions/0020-embedded-coordinator-serving-in-proxd.md

@@ -132,12 +132,7 @@ impl TestAgora {
         );
         let hints = transport.bound_sockets();
         let token = CancellationToken::new();
-        let task = tokio::spawn(serve(
-            state.clone(),
-            transport,
-            Duration::from_millis(50),
-            token.child_token(),
-        ));
+        let task = tokio::spawn(serve(state.clone(), transport, token.child_token()));
         Self {
             state,
             id,
@@ -744,6 +739,7 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         a2a_handler: None,
         inference_handler: None,
         advertise_inference: false,
+        serve_coordinator: false,
     })
     .await
     .unwrap();
@@ -785,4 +781,209 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
     token.cancel();
     run.await.unwrap();
     agora.stop().await;
+}
+
+/// The install-gate parity table across the TWO personas (byzantion/5.4,
+/// ADR 0020): the SAME minted case sequence drives `AgoraState::install`
+/// directly AND the embedded gate over the wire (a serving `MeshSupervisor`
+/// + one publish per case) — equivalent dispositions. The embedded side's
+/// Installed-vs-AlreadyCurrent split is observed on the MeshEvent feed (the
+/// wire response deliberately answers both `Installed{epoch}`; the silent
+/// arm emits nothing). The case family mirrors the mesh-side disposition
+/// table (`supervisor.rs`,
+/// `install_gate_classifies_the_disposition_table`).
+#[tokio::test]
+async fn install_gate_parity_across_personas() {
+    use proxenos_mesh::{KeepaliveConfig, MeshConfig, MeshEvent, MeshSupervisor};
+
+    #[derive(Debug, PartialEq)]
+    enum Class {
+        Installed(u64),
+        AlreadyCurrent(u64),
+        Rollback { current: u64, candidate: u64 },
+        Invalid,
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let sup_key = dir.path().join("sup/transport.key");
+    let id_sup = proxenos_mesh::load_or_create_transport_key(&sup_key)
+        .unwrap()
+        .endpoint_id();
+    let id_e = *secret(3).public().as_bytes();
+    let members = [(id_sup, "dev-s"), (id_e, "dev-e"), ([0x77; 32], "dev-x")];
+    let snap = |e: u64, revoke_x: bool| {
+        let revoked: &[&str] = if revoke_x { &["dev-x"] } else { &[] };
+        snapshot_bytes(&root, e, &members, revoked)
+    };
+    let authority = root.root_public_sec1();
+    let snap1 = snap(1, false);
+
+    let mut tampered = snap(2, false);
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0xff;
+    let foreign = {
+        let other = MeshRoot::generate();
+        let certs: Vec<_> = members
+            .iter()
+            .map(|(id, dev)| other.mint(payload(*id, dev)).unwrap())
+            .collect();
+        other.sign_snapshot(2, &certs, &[]).encode_to_vec()
+    };
+    // The shared sequence, from an installed epoch-1 base:
+    // garbage/tampered/foreign-authority → Invalid; strictly-greater →
+    // Installed; rollback and equal-epoch-different-bytes → refused;
+    // byte-identical → the silent idempotent arm; greater again → Installed.
+    let cases: Vec<(Vec<u8>, Class)> = vec![
+        (b"not a snapshot".to_vec(), Class::Invalid),
+        (tampered, Class::Invalid),
+        (foreign, Class::Invalid),
+        (snap(2, false), Class::Installed(2)),
+        (
+            snap(1, false),
+            Class::Rollback {
+                current: 2,
+                candidate: 1,
+            },
+        ),
+        (
+            snap(2, true),
+            Class::Rollback {
+                current: 2,
+                candidate: 2,
+            },
+        ),
+        (snap(2, false), Class::AlreadyCurrent(2)),
+        (snap(3, false), Class::Installed(3)),
+    ];
+
+    // Persona 1: the standalone gate, driven directly.
+    let state = AgoraState::new(
+        authority.clone(),
+        VerifierPolicy::AllowDevSoftware,
+        Arc::new(RwLock::new(AuthorizedSet::default())),
+    );
+    assert!(matches!(
+        state.install(&snap1, IngestSource::Boot),
+        InstallOutcome::Installed { .. }
+    ));
+    for (i, (bytes, expected)) in cases.iter().enumerate() {
+        let got = match state.install(bytes, IngestSource::Publish) {
+            InstallOutcome::Installed { epoch, .. } => Class::Installed(epoch),
+            InstallOutcome::AlreadyCurrent { epoch } => Class::AlreadyCurrent(epoch),
+            InstallOutcome::RollbackRefused { current, candidate } => {
+                Class::Rollback { current, candidate }
+            }
+            InstallOutcome::Invalid { .. } => Class::Invalid,
+        };
+        assert_eq!(&got, expected, "standalone case {i}");
+    }
+
+    // Persona 2: the embedded gate, over the wire.
+    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+    let root_pub_path = dir.path().join("sup/root-pub.sec1");
+    let snapshot_path = dir.path().join("sup/snapshot.bin");
+    std::fs::write(&root_pub_path, &authority).unwrap();
+    std::fs::write(&snapshot_path, &snap1).unwrap();
+    let sup = MeshSupervisor::start(MeshConfig {
+        root_pub_path,
+        snapshot_path,
+        transport_key_path: sup_key,
+        capability_key_path: dir.path().join("sup/capability.key"),
+        policy: VerifierPolicy::AllowDevSoftware,
+        relay_urls: vec![],
+        relay_selection: None,
+        keepalive: KeepaliveConfig {
+            interval: Duration::from_secs(600),
+            degraded_misses: 2,
+            gone_misses: 4,
+        },
+        poll_interval: Duration::from_secs(300),
+        static_peers: vec![],
+        coordinators: vec![],
+        lan_discovery: false,
+        loopback_only: true,
+        events: Some(ev_tx),
+        a2a_handler: None,
+        inference_handler: None,
+        advertise_inference: false,
+        serve_coordinator: true,
+    })
+    .await
+    .unwrap();
+    let sup_hints = sup.bound_sockets();
+    let token = CancellationToken::new();
+    let run = tokio::spawn(sup.run(token.clone()));
+
+    let t = IrohTransport::bind_local(
+        secret(3),
+        vec![COORD_ALPN.to_vec()],
+        AdmissionHook::new(Arc::new(RwLock::new(set_from(&snap1, &authority)))),
+    )
+    .await
+    .unwrap();
+    let conn: Arc<dyn MeshConn> = Arc::from(
+        tokio::time::timeout(PATIENCE, t.dial(id_sup, &sup_hints, COORD_ALPN))
+            .await
+            .expect("coord dial timed out")
+            .unwrap(),
+    );
+    while ev_rx.try_recv().is_ok() {} // drain the boot install
+
+    for (i, (bytes, expected)) in cases.iter().enumerate() {
+        let resp = request(&conn, publish(bytes)).await;
+        // The loop emits BEFORE it replies, so this case's feed slice is
+        // fully drainable once the response is in hand.
+        let mut installed_event_epoch = None;
+        let mut rejected_event = false;
+        while let Ok(ev) = ev_rx.try_recv() {
+            match ev {
+                MeshEvent::SnapshotInstalled {
+                    epoch,
+                    source: "publish",
+                    ..
+                } => installed_event_epoch = Some(epoch),
+                MeshEvent::SnapshotRejected {
+                    source: "publish", ..
+                } => rejected_event = true,
+                _ => {}
+            }
+        }
+        let got = match resp.body {
+            Some(coord_response::Body::Installed(p)) => match installed_event_epoch {
+                Some(e) => {
+                    assert_eq!(e, p.epoch, "case {i}: event/response epoch skew");
+                    Class::Installed(p.epoch)
+                }
+                None => Class::AlreadyCurrent(p.epoch),
+            },
+            Some(coord_response::Body::PublishRefused(r)) => {
+                if let Some(rest) = r.reason.strip_prefix("rollback_refused: current=") {
+                    let (cur, cand) = rest.split_once(" candidate=").unwrap();
+                    assert!(
+                        rejected_event,
+                        "case {i}: a rollback refusal is gate-attributed"
+                    );
+                    Class::Rollback {
+                        current: cur.parse().unwrap(),
+                        candidate: cand.parse().unwrap(),
+                    }
+                } else {
+                    assert!(
+                        rejected_event,
+                        "case {i}: an invalid publish is gate-attributed"
+                    );
+                    Class::Invalid
+                }
+            }
+            other => panic!("case {i}: unexpected response {other:?}"),
+        };
+        assert_eq!(
+            &got, expected,
+            "embedded case {i} diverged from the standalone gate"
+        );
+    }
+
+    token.cancel();
+    run.await.unwrap();
 }

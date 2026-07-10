@@ -701,6 +701,7 @@ mod tests {
                 Arc::new(KernelInferenceHandler::new(endpoint.clone(), local_id))
                     as Arc<dyn InferenceHandler>
             }),
+            serve_coordinator: false,
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let client = supervisor.inference_client();

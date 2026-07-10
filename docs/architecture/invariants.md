@@ -61,7 +61,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   `mesh.peer_removed`, byzantion/2.1 — the daemon's audit pump off the
   supervisor's `MeshEvent` feed; the `mesh.snapshot_*` pump events are
   kernel-initiated (all-`None` actors — they ARE kernel work);
-  `source ∈ {file, coordinator}` append-only; payload growth is append-only
+  `source ∈ {file, coordinator, publish}` append-only (`publish` joined at
+  byzantion/5.4 — an inbound coord publish that installs is the seat's own
+  trust-state transition, the SAME kinds); payload growth is append-only
   so requestor enrichment stays additive) → **49** (+3
   `mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
   byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
@@ -1828,9 +1830,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `CapabilityIssue`; cross-host re-delegation is default-deny
   (`future/0006`/`0033` triggers recorded). The a2a ALPN is bound IFF a
   handler is configured (fail-closed); presence connections still close
-  unexpected streams unread; inbound `proxenos/coord/1` remains prohibited
-  (`future/0043` §7 — byzantion/phase-5, re-placed at the phase-4 kickoff:
-  the phase-4 PRD's ledger entry 1). The a2a stream semantics are a
+  unexpected streams unread. Inbound `proxenos/coord/1` on the daemon
+  endpoint is SERVED as of byzantion/5.4 (`serve_coordinator`, default
+  false — the phase-2 tripwire retired deliberately with ADR 0020, exactly
+  as the plan of record instructed). The a2a stream semantics are a
   two-way door behind the ALPN version; the envelope wire format is FROZEN
   from birth (domain-separated signature, golden-vectored; a
   trust-affecting change is a new envelope `format_version`).
@@ -1860,8 +1863,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   logged; the at-rest wrap rides `future/0036`). Production ALPNs are
   namespaced `proxenos/<service>/<version>` and the registry is
   APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/coord/1`
-  (bound, byzantion/2.1 — agora's coordination service, spoken client-side
-  by the daemon); `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
+  (bound — the coordination service: served by `proxenos-agora` AND, as of
+  byzantion/5.4, by the daemon supervisor IFF `serve_coordinator`
+  (fail-closed; ADR 0020); spoken client-side by every seat);
+  `proxenos/a2a/1` (bound, byzantion/3.2 — envelope-gated
   a2a dispatch, offered IFF a handler is configured); `proxenos/inference/1`
   (BOUND, byzantion/4.3 — the envelope-gated fleet inference data plane,
   ADR 0017; offered IFF `serve_inference` is configured, fail-closed;
@@ -1871,7 +1876,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   self-published IFF the seat serves a2a; advisory only); `inference`
   joined at byzantion/4.2 (self-published IFF the seat serves fleet
   inference; advisory only — NO model IDs or namespace strings ever enter
-  the directory, ADR 0018).
+  the directory, ADR 0018); `coord` joined at byzantion/5.4
+  (self-published IFF the seat serves the embedded coordinator; advisory
+  AND consumed — derived coordinator polling).
   The observability contract's event registry is APPEND-ONLY;
   byzantion/1.4 appended the periodic advisory `path_report` (one per
   supervised connection per keepalive interval, target `mesh` at DEBUG —
@@ -1881,15 +1888,19 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `network_distance` input (telemetry semantics unchanged — advisory,
   never a state or authorization input).
   byzantion/2.1 added the coordinator source (`[[mesh.coordinators]]`,
-  plural, file-only) beside the file source — both feed the ONE caller-owned
-  install gate (highest valid epoch wins; the three snapshot events carry
-  the append-only `source ∈ {file, coordinator}` field, and the daemon's
-  audit pump appends the three `mesh.*` kinds off the supervisor's
+  plural, file-only) beside the file source — every source feeds the ONE
+  caller-owned install gate (highest valid epoch wins; the three snapshot
+  events carry the append-only `source ∈ {file, coordinator, publish}`
+  field — `publish` from byzantion/5.4's inbound-publish source — and the
+  daemon's audit pump appends the three `mesh.*` kinds off the supervisor's
   `MeshEvent` feed, kernel-initiated); derived dialing from membership ∩
-  directory (the static list is the manual override); mDNS LAN discovery
-  default-on when mesh is on (`lan_discovery = false` to disable) — a
-  stated local-segment broadcast concession, admission-gated; the service
-  name `proxenosv1` is append-only like the ALPN registry.
+  directory (the static list is the manual override; since byzantion/5.4 a
+  serving seat's OWN directory feeds it too, and coordinator fetch targets
+  derive the same way — membership ∩ directory-`coord`, static
+  `[[mesh.coordinators]]` demoted to bootstrap + manual override); mDNS
+  LAN discovery default-on when mesh is on (`lan_discovery = false` to
+  disable) — a stated local-segment broadcast concession, admission-gated;
+  the service name `proxenosv1` is append-only like the ALPN registry.
 - **The base coordinator is distribution + naming — never enforcement, never
   a signer (byzantion/2.1, `proxenos-agora`).** Agora joins each mesh as an
   ORDINARY member (its own transport key + phone-signed cert; no root key, no
@@ -1907,6 +1918,25 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   limitation is stated: withholding or a stale restart delays updates within
   the poll/reconciliation bound; it can never forge, roll back, or re-admit
   past consumers' own verification.
+- **The coordinator serving half is embedded in proxd as of byzantion/5.4
+  (ADR 0020) — under the ZDR guard, structurally.** ONE state, ONE gate:
+  the embedded coordinator serves the seat's OWN installed set/bytes (no
+  second root, policy, or epoch); inbound `Publish` feeds the seat's
+  install gate (`source = "publish"`, append-only) with the immediate
+  sweep; served traffic (fetch/directory) is NEVER audited and emits NO
+  MeshEvents — a per-fetch entry in the durable chain would itself retain
+  the conceded metadata envelope; serving telemetry is tracing-level
+  (target `agora`). The crate hosting the serving half (`proxenos-mesh`)
+  takes NO `proxenos-store`/`proxenos-audit` edge — CI-pinned (the
+  `cargo tree` deny-step; agora likewise). The RELAY half NEVER enters
+  proxd (minimal blast radius — the standalone agora binary stays the
+  infrastructure persona; coordinator-only mode is its formalized LAN
+  shape). Coordinators self-advertise the append-only directory service
+  string `coord`; seats derive coordinator fetch targets from membership ∩
+  directory (static `[[mesh.coordinators]]` = bootstrap + manual
+  override). Coord serving is membership-admission-gated only —
+  deliberately NO capability envelope (it distributes self-authenticating
+  artifacts and exercises no authority).
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry
