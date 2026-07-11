@@ -27,6 +27,14 @@ import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
+import type { MeshStatusView } from "./bindings/MeshStatusView";
+import type { MeshMemberView } from "./bindings/MeshMemberView";
+import type { MeshRelaysView } from "./bindings/MeshRelaysView";
+import type { MeshRelayAuthorizedView } from "./bindings/MeshRelayAuthorizedView";
+import type { MeshRelayEffectiveView } from "./bindings/MeshRelayEffectiveView";
+import type { MeshPeerView } from "./bindings/MeshPeerView";
+import type { MeshCoordinatorView } from "./bindings/MeshCoordinatorView";
+import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
 import type { StageRequest } from "./bindings/StageRequest";
 import type { StageResult } from "./bindings/StageResult";
 import type { StageResponse } from "./bindings/StageResponse";
@@ -55,6 +63,14 @@ export type {
   LaunchAgentStatus,
   ProxdRefreshState,
   EndpointListenStatus,
+  MeshStatusView,
+  MeshMemberView,
+  MeshRelaysView,
+  MeshRelayAuthorizedView,
+  MeshRelayEffectiveView,
+  MeshPeerView,
+  MeshCoordinatorView,
+  MeshCoordinatorConnView,
   StageRequest,
   StageResult,
   StageResponse,
@@ -277,6 +293,13 @@ export function routeDryRun(args: {
   policyOverride: string | null;
 }): Promise<DryRunOutcome> {
   return invoke<DryRunOutcome>("route_dry_run", args);
+}
+
+/** The seat's own mesh report (tag 98, RAM-only advisory). `enabled:
+ * false` = mesh isn't configured on this daemon — a state, not an
+ * error. Rejects with `disconnected` when no session is open. */
+export function fleetStatus(): Promise<MeshStatusView> {
+  return invoke<MeshStatusView>("fleet_status");
 }
 
 /** Every active credential owned by the operator (metadata only — the

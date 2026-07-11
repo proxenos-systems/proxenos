@@ -13,6 +13,7 @@ const ALL_PANES = [
   "Sandbox Recipes",
   "Pools",
   "Routing",
+  "Fleet",
   "Credentials",
   "Terminal",
   "Settings",

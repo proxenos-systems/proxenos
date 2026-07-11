@@ -44,6 +44,51 @@ export function relTime(ts: string | null, now: number = Date.now()): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+/** First `n` chars of an id (device UUID or endpoint-id hex) for
+ * table cells; pair with `title={full}` so the whole id stays a hover
+ * away. */
+export function shortId(id: string, n: number = 8): string {
+  return id.length > n ? id.slice(0, n) : id;
+}
+
+/** Advisory smoothed RTT -> "12 ms"; null (unmeasured) -> "—". */
+export function rttLabel(ms: number | null): string {
+  return ms == null ? "—" : `${ms} ms`;
+}
+
+/** Last-sampled path -> "direct" / "relay (fsn1)" / "mixed (fsn1)" /
+ * "unknown"; null (never sampled) -> "—". A relay-involved path names
+ * its relay: the ceremony name resolved from the authorized ceiling by
+ * URL, falling back to the URL's host (a peer can sit on a relay
+ * outside this seat's ceiling), then the raw string. */
+export function pathLabel(
+  kind: string | null,
+  relayUrl: string | null,
+  nameByUrl: ReadonlyMap<string, string>,
+): string {
+  if (!kind) return "—";
+  if (!relayUrl) return kind;
+  let relay = nameByUrl.get(relayUrl);
+  if (!relay) {
+    try {
+      relay = new URL(relayUrl).host;
+    } catch {
+      relay = relayUrl;
+    }
+  }
+  return `${kind} (${relay})`;
+}
+
+/** A `GoneReason` string -> a compact label: the family with
+ * underscores spaced ("keepalive_timeout" -> "keepalive timeout");
+ * parametrized reasons ("peer_closed(code=…)", "transport_error(…)")
+ * collapse to the family — the raw string belongs in `title=`. Unknown
+ * future families fall through the same rule (the vocab is
+ * append-only). */
+export function goneReasonLabel(reason: string): string {
+  return reason.split("(")[0].replaceAll("_", " ").trim();
+}
+
 /** Context window in tokens -> compact label (131072 -> "128k"). */
 export function contextLabel(n: number | null): string {
   if (n == null) return "—";

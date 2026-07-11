@@ -30,6 +30,8 @@ mod daemon;
 #[cfg(feature = "desktop")]
 mod endpoint;
 #[cfg(feature = "desktop")]
+mod fleet;
+#[cfg(feature = "desktop")]
 mod jobs;
 #[cfg(feature = "desktop")]
 mod onboarding;
@@ -113,6 +115,7 @@ pub fn run() {
             routing::route_alias_set,
             routing::route_alias_remove,
             routing::route_dry_run,
+            fleet::fleet_status,
             settings::app_version,
             settings::default_state_dir,
             daemon_lifecycle::launch_agent_status,

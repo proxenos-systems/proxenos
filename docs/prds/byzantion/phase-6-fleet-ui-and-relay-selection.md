@@ -544,6 +544,46 @@ read line).
 **byzantion/6.2 — the Fleet pane (the read-only surface; both
 platforms).**
 
+> **Status: CLOSED 2026-07-11** (one commit on the phase-long
+> `feat/byzantion-phase-6`; the full gate + the app checks green
+> (codegen drift clean, svelte-check + tsc, the production bundle, the
+> desktop clippy/nextest legs); kinds 51, **the daemon diff is EMPTY**,
+> no version bump; the 6.2 staged annotation applied to invariants.md in
+> the same commit). Landed as specced; the as-built recasts, recorded
+> (accuracy-beats-staged-verbatim, the byzantion/5.2 ruling): **fleet.rs
+> takes NO `session_cap` step** — the 6.1 as-built request is empty and
+> the daemon gates on the session HOLDING `PoolManage`
+> (`require_session_grant`), so there is no capability id to thread and
+> a missing grant surfaces as the wire's own `permission_denied` (the
+> spec's `session_cap("pool_manage")` arrow predates the landed shape);
+> **the staged annotation's "tags 97/98" is recast to tag 98** — the
+> pane's ONLY wire read as-built (the ratified sections need none of the
+> tag-97 inventory; the phrase named the shared gate); **"presence dot +
+> state" landed as a dot-bearing badge** (a `::before` dot riding the
+> badge's own text color, so every discriminant — and any future one —
+> colors consistently). Shapes: ONE command (`fleet_status`) over a
+> total pure projection (`mesh_status_view` — the mesh-off default flows
+> through the same path); sentinel normalization mirrors the
+> test-client's rendering rules exactly and is golden-tested (7 units:
+> disabled-default, lowercase hex, empty-string→None byte-exact incl. a
+> parametrized `peer_closed(…)`, rtt-0, selection-marker-not-emptiness,
+> gone-retains-path, enabled-with-empty-uuid); the wire
+> `selection_present` marker folds into `Option<Vec<String>>` and never
+> crosses the webview boundary; the pane's lookup maps are `$derived.by`
+> (the inline form would flow-narrow the nullable status to its `null`
+> initializer); reserved slots = the header status strip (one
+> always-mounted min-height slot), the error line, and the two relay
+> banner lines (bootstrap / staged-rebind — the 6.3 editor's standing
+> neighbors). Live (macOS): the mac seat booted its epoch-9 file and
+> installed epoch 11 from fsn1's coordinator; the wire read
+> cross-checked against `fleet status` (five members, gone-no-history
+> peers post-m55, the fsn1-only ceiling with selection null, the static
+> coordinator target CONNECTED at served epoch 11); mesh-off verified
+> against a scratch mesh-less daemon (`enabled: false`, a state not an
+> error); the pane's visual pass recorded in the milestone commit body.
+> The Linux live pass lands at 6.5 (named, per fork 7 — the Linux BUILD
+> legs are green in CI here).
+
 *What lands where:* `app/src-tauri/src/types.rs` — the fleet DTOs
 (`#[derive(TS)]`, codegen → `app/src/lib/bindings/`);
 `app/src-tauri/src/fleet.rs` — the command module on the `pools.rs`

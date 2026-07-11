@@ -1298,6 +1298,15 @@ Capabilities above; this section covers the app + the distribution build.)
   generic"` self-check (`is_release_signed`) — Apple-anchored ⇒ quiet,
   ad-hoc/unsigned ⇒ advisory. No RPC, no audit kind; resolves the Phase-3.8
   unconditional-advisory follow-up.
+- **The Fleet pane (byzantion/6.2) is an ordinary read surface.** It rides the
+  owner session's existing `pool_manage` over the mesh-status read — tag 98,
+  the pane's ONLY wire read as-built (the staged annotation's "tags 97/98"
+  named the surface's shared gate; tag 98 is the tag-97 twin and the pane never
+  consumes the tag-97 inventory) — with no new authority (Principle 17
+  verbatim), polls on a fast fixed cadence (2.5 s, client-side; no daemon push
+  channel exists), and is ALWAYS in the nav — a daemon without `[mesh]` renders
+  the friendly empty state (runtime nav insertion is rejected under no-CLS).
+  Its DTOs are codegen'd like every other command's.
 
 ---
 

@@ -149,6 +149,19 @@ table.data th {
   color: var(--warn);
 }
 
+/* Mesh peer presence (byzantion/6.2): `gone` deliberately stays the
+   neutral base — a powered-off peer is an ordinary state; the Reason
+   column carries the story. */
+.badge.up {
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--ok);
+}
+
+.badge.degraded {
+  background: rgba(154, 103, 0, 0.12);
+  color: var(--warn);
+}
+
 .mono {
   font-family: ui-monospace, Menlo, monospace;
   font-size: 13px;
