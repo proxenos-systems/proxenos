@@ -3,8 +3,9 @@
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
-> phases 6–7 are sketches (the discovery phase was inserted as phase-5 at the
-> phase-4 kickoff — fleet UI and billing shifted to 6 and 7).
+> phase-6 OPEN (2026-07-10, PRD ratified); phase-7 is a sketch (the
+> discovery phase was inserted as phase-5 at the phase-4 kickoff — fleet UI
+> and billing shifted to 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -115,12 +116,23 @@ recorded triggers: multi-region agora identity (§3 — a real second agora
 region), relay entitlement (§5 → phase-7), the selection UX (→ phase-6),
 agora OCI packaging.
 
-### byzantion/phase-6 — Fleet UI (sketch)
+### byzantion/phase-6 — Fleet UI — **OPEN 2026-07-10** ([PRD](phase-6-fleet-ui-and-relay-selection.md))
 
-The control-plane app's fleet-management surface. Recorded input: the
-relay-selection UX — which authorized regions/providers a fleet enables — is
-mutable policy under the phone-signed relay ceiling
-([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md)).
+The fleet comes into the control-plane app: the mesh-status read
+(`query_mesh_status`, IPC tag 98 — the phase's ONE wire addition,
+`PoolManage`-gated, RAM-only advisory; deliberately NO served-traffic
+observability, the ADR 0020 posture), the always-visible Fleet pane
+(peers with live presence/health/paths on a fast poll — the operator's
+"fairly live offline" requirement; relays; coordinator), the
+relay-selection editor discharging `future/0043` §2 the reversible way
+(a key-scoped `config.toml` write + restart offer — the daemon gains no
+write surface; the live-reload upgrade recorded as `future/0045`,
+[ADR 0021](../../decisions/0021-fleet-ui-daemon-contract.md)), and
+ceiling-only ceremony compose (the m55 by-hand workflow surfaced;
+member churn stays CLI). Five milestones; the m65 capstone (macOS AND
+Linux named) closes the phase at `0.18.0`; audit kinds STAY 51. All
+seven planning forks operator-ratified 2026-07-10 (the PRD's
+resolved-decisions ledger).
 
 ### byzantion/phase-7 — Billing and subscription (sketch)
 
