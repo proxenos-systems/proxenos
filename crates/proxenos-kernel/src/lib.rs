@@ -148,6 +148,13 @@ pub struct Kernel {
     /// always answers; unset only in kernel-level tests, where the arm
     /// answers `unavailable`.
     pub fleet_view: std::sync::OnceLock<a2a::FleetViewHandle>,
+    /// The mesh-status read's source (byzantion/6.1, ADR 0021). Set ONCE by
+    /// the daemon after the mesh supervisor starts (the `peer_audit` idiom,
+    /// and like it NOT gated on `use_fleet_inference`); never set when mesh
+    /// is off — the tag-98 arm answers `enabled = false` then (a state, not
+    /// an error). The kernel never sees iroh — the daemon's adapter hides
+    /// the supervisor client behind this trait.
+    pub mesh_status: std::sync::OnceLock<Arc<dyn a2a::MeshStatusSource>>,
 }
 
 impl Kernel {
@@ -189,6 +196,7 @@ impl Kernel {
             jobs: Arc::new(jobs::JobRegistry::new()),
             peer_audit: std::sync::OnceLock::new(),
             fleet_view: std::sync::OnceLock::new(),
+            mesh_status: std::sync::OnceLock::new(),
         }
     }
 }

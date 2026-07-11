@@ -52,6 +52,30 @@ pub struct FleetViewHandle {
     pub route_merge: bool,
 }
 
+/// The mesh-status read's source (byzantion/6.1, ADR 0021): implemented by
+/// the daemon over the mesh supervisor's `MeshStatusClient` and installed
+/// into [`crate::Kernel::mesh_status`] after mesh startup (the
+/// [`PeerAuditDialer`] idiom — the kernel side stays mesh-free). The report
+/// is the tag-98 wire body with `enabled = true`, assembled inside the
+/// supervisor loop: RAM-only advisory, never dials, never mints, and
+/// carries nothing about served coordinator traffic (the ADR 0020 ZDR
+/// posture — no fetcher roster).
+#[async_trait]
+pub trait MeshStatusSource: Send + Sync {
+    /// The seat's own point-in-time mesh-status report. The one failure is
+    /// the supervisor being gone mid-shutdown — the dispatch arm maps it to
+    /// the `unavailable` wire code (`message` rides the error text).
+    async fn status(&self)
+    -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, MeshStatusError>;
+}
+
+/// Why a mesh-status read failed (see [`MeshStatusSource::status`]).
+#[derive(Debug)]
+pub struct MeshStatusError {
+    /// The operator-facing message (rides the `unavailable` wire error).
+    pub message: String,
+}
+
 /// The origin-tagged result of a cross-node audit read: the serving seat's
 /// entries verbatim plus its device UUID — origin identity is added at
 /// AGGREGATION time, never stamped into any entry hash (Amendment 03), and

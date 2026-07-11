@@ -109,6 +109,12 @@ message ClientFrame {
     // recorded org-tier split is PoolObserve, not built). Reads the LOCAL
     // RAM view only: no dial, no mint, empty when the puller is off.
     QueryFleetViewRequest query_fleet_view = 97;
+    // ---- byzantion/6.1 (the mesh-status read, ADR 0021) ----
+    // Session-gated on HOLDING PoolManage (the tag-97 twin; PoolObserve
+    // stays the recorded org-tier split). The seat's OWN mesh state out of
+    // the supervisor loop: RAM-only advisory, never dials, never mints. A
+    // mesh-off daemon answers `enabled = false` — a state, not an error.
+    QueryMeshStatusRequest query_mesh_status = 98;
   }
 }
 
@@ -180,6 +186,8 @@ message ServerFrame {
     QueryPeerAuditLogResponse query_peer_audit = 96;
     // ---- byzantion/4.2 (fleet pool visibility) ----
     QueryFleetViewResponse query_fleet_view = 97;
+    // ---- byzantion/6.1 (the mesh-status read) ----
+    QueryMeshStatusResponse query_mesh_status = 98;
     Error error = 100;
     Event event = 101;
   }
@@ -271,6 +279,119 @@ message FleetPeerSliceProto {
 
 message QueryFleetViewResponse {
   repeated FleetPeerSliceProto peers = 1;
+}
+
+// byzantion/6.1: the mesh-status read (tag 98, ADR 0021). Deliberately
+// empty: the report is the seat's own state, read whole (tens of members
+// at most); a requester never scopes it.
+message QueryMeshStatusRequest {}
+
+// One installed-set member, verbatim from the snapshot's cert payloads
+// (the byte-exact verified artifact — decoded, never re-verified, and
+// filtered to the CURRENT authorized set so revoked members never render).
+// NOTE: CertPayload carries NO member name — names are a UI concern
+// (byzantion/6.4), deliberately absent here.
+message MeshMemberProto {
+  string device_uuid = 1;       // canonical mesh identity
+  bytes endpoint_id = 2;        // the transport key (raw 32 bytes)
+  bytes capability_pubkey = 3;  // the cert's tag-9 slot (SEC1)
+  string user_id = 4;
+  string not_after = 5;         // cert expiry, RFC 3339 'Z'
+}
+
+// One authorized relay of the installed ceiling, verbatim from the signed
+// snapshot's relay entries (ADR 0019).
+message MeshRelayAuthorizedProto {
+  string name = 1;    // the ceremony name (the selection/display key)
+  string url = 2;     // the signed raw URL string, byte-exact as minted
+  uint32 roles = 3;   // the closed bitflags (RELAY_ROLE_RELAY = bit 1)
+  string region = 4;  // advisory display tag; empty = unspecified
+}
+
+// One relay of the EFFECTIVE set (authorized ∩ selected).
+message MeshRelayEffectiveProto {
+  string name = 1;
+  string url = 2;  // the signed raw string (what binds and self-publishes)
+}
+
+// The seat's relay posture: the ceiling, the operator's selection beneath
+// it, the effective intersection, and the two window flags.
+message MeshRelaysProto {
+  repeated MeshRelayAuthorizedProto authorized = 1;
+  // `relay_selection` as configured. `selection_present = false` means the
+  // key is absent = all-authorized (the transparency default) — an EMPTY
+  // present selection is the opt-out-of-every-relay posture, so the marker
+  // is explicit, never inferred from emptiness.
+  bool selection_present = 2;
+  repeated string selection = 3;
+  repeated MeshRelayEffectiveProto effective = 4;
+  // Installed epoch 0: nothing installed, config `relay_urls` in force.
+  bool bootstrap_active = 5;
+  // A nonempty effective set with no relay transport bound — the 0→n
+  // rebind floor (byzantion/5.3): the ceiling is installed but staged
+  // until the daemon restarts.
+  bool staged_rebind = 6;
+}
+
+// One peer row: presence + reason + the RAM-only 6.1 retentions
+// (last-transition timestamp, last path kind/relay). Advisory by the
+// standing rules — observation-based, never an authorization input, reset
+// at restart. A member with no connection history reads `gone` with empty
+// reason/transition — never an error.
+message MeshPeerProto {
+  string device_uuid = 1;
+  bytes endpoint_id = 2;
+  // The presence fold: `up` | `degraded` | `gone` (append-only, mirroring
+  // the supervisor's PeerPresence set).
+  string presence = 3;
+  // The GoneReason string (append-only, mirroring presence.rs): `revoked`
+  // | `relay_deauthorized` | `keepalive_timeout` | `peer_closed(code=…,
+  // reason=…)` | `local_shutdown` | `transport_error(…)`. Empty unless
+  // gone.
+  string gone_reason = 4;
+  string last_transition_at = 5;  // RFC 3339 'Z'; empty = never observed
+  uint32 rtt_ms = 6;              // advisory smoothed RTT; 0 = unmeasured
+  // The last-sampled path: `direct` | `relay` | `mixed` | `unknown`
+  // (append-only, mirroring the path_report vocabulary); empty = never
+  // sampled. `relay_url` accompanies the relay-involved kinds.
+  string path_kind = 7;
+  string relay_url = 8;
+  bool advertises_inference = 9;  // the advisory directory flag
+}
+
+// One of the seat's OWN client-side coordinator targets. This is the
+// seat-as-CLIENT view only — the embedded coordinator's served clients are
+// deliberately NOT here (no fetcher roster; the ADR 0020 ZDR posture).
+message MeshCoordinatorConnProto {
+  bytes endpoint_id = 1;
+  string origin = 2;   // `static` (config) | `derived` (directory-learned)
+  bool connected = 3;  // a live session exists (advisory)
+}
+
+// The coordinator surface: whether THIS seat serves `proxenos/coord/1`,
+// and its own client-side targets.
+message MeshCoordinatorProto {
+  bool serving = 1;
+  // The epoch a fetch would serve = the installed epoch (ONE state, ADR
+  // 0020); 0 when serving with nothing installed yet.
+  uint64 served_epoch = 2;
+  repeated MeshCoordinatorConnProto connections = 3;
+}
+
+// byzantion/6.1: the seat's own mesh state, RAM-only advisory. `enabled =
+// false` (all other fields empty) = no mesh on this daemon (no [mesh]
+// config, a mesh-less build, or the pre-wire startup window) — a state,
+// never an error. Carries NOTHING about served coordinator traffic (the
+// ZDR line).
+message QueryMeshStatusResponse {
+  bool enabled = 1;
+  string device_uuid = 2;  // this seat; empty when not in the installed set
+  bytes endpoint_id = 3;   // this seat's transport identity
+  uint64 installed_epoch = 4;  // 0 = nothing installed (bootstrap window)
+  repeated MeshMemberProto members = 5;
+  MeshRelaysProto relays = 6;
+  repeated MeshPeerProto peers = 7;  // non-self members ∪ live registry
+  MeshCoordinatorProto coordinator = 8;
 }
 
 message AuditEntry {

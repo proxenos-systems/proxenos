@@ -31,7 +31,8 @@ use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_kernel::Kernel;
 use proxenos_kernel::a2a::{
-    A2A_OP_QUERY_AUDIT, A2A_OP_QUERY_POOLS, PeerAuditDialer, PeerAuditError, PeerAuditReply,
+    A2A_OP_QUERY_AUDIT, A2A_OP_QUERY_POOLS, MeshStatusError, MeshStatusSource, PeerAuditDialer,
+    PeerAuditError, PeerAuditReply,
 };
 use proxenos_mesh::a2a::{
     A2aCallError, A2aClient, A2aHandler, A2aQueryAuditResult, A2aQueryPoolsResult, A2aRefused,
@@ -422,6 +423,34 @@ impl PeerAuditDialer for MeshPeerAuditDialer {
             }),
             Err(e) => Err(map_call_error(e)),
         }
+    }
+}
+
+/// The mesh-status passthrough (byzantion/6.1, ADR 0021): the kernel's
+/// [`MeshStatusSource`] impl over the supervisor's [`MeshStatusClient`],
+/// installed into `Kernel::mesh_status` after mesh startup — beside the
+/// dialer, and like the dialer NOT gated on `use_fleet_inference`. The
+/// report is assembled inside the supervisor loop; this adapter only
+/// carries it across the kernel's mesh-free boundary.
+pub(crate) struct MeshStatusAdapter {
+    client: proxenos_mesh::MeshStatusClient,
+}
+
+impl MeshStatusAdapter {
+    pub(crate) fn new(client: proxenos_mesh::MeshStatusClient) -> Self {
+        Self { client }
+    }
+}
+
+#[async_trait::async_trait]
+impl MeshStatusSource for MeshStatusAdapter {
+    async fn status(
+        &self,
+    ) -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, MeshStatusError> {
+        // The one failure is the supervisor being gone mid-shutdown.
+        self.client.status().await.map_err(|e| MeshStatusError {
+            message: e.to_string(),
+        })
     }
 }
 

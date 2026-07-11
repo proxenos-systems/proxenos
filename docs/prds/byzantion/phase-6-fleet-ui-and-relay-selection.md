@@ -428,6 +428,42 @@ proxy and the endpoint are not on any path this phase adds.
 **byzantion/6.1 — the mesh-status read (the daemon milestone; the
 phase's one wire addition).**
 
+> **Status: CLOSED 2026-07-11** (one commit on the phase-long
+> `feat/byzantion-phase-6`; the default `--workspace` gate + the mesh lane
+> green; kinds 51, no new grants/ALPNs/MeshEvent names/migrations, no
+> version bump; the 6.1 staged annotation applied to invariants.md in the
+> same commit). Landed as specced; the executor-refined shapes, recorded:
+> **the retention is a peer-keyed record** (`last_presence`'s value grew
+> into the fold + timestamp + gone-reason + last-path record), not fields
+> on the registry entries — Gone connections LEAVE the registry
+> (`remove_and_report`), and the offline demo reads reason/timestamp/path
+> AFTER removal; the stamping sites are the PRD's exactly (the presence
+> fold recomputes on every `ConnMachine` state change; the `path_report`
+> tick is the one path sample). **Coordinator client connectedness is a
+> new INTERNAL `Event::CoordinatorSession` edge** from the client tasks'
+> existing connected/disconnected sites (coordinator connections are
+> deliberately non-registry — liveness is fetch success — so the report
+> needed its own signal into the loop; the `MeshEvent` registry is
+> untouched). **The report assembles the proto response directly inside
+> the loop** (the a2a precedent — proto is already the loop's
+> cross-boundary currency; no parallel report type), and the kernel seam
+> is a `MeshStatusSource` trait-object OnceLock (the `peer_audit` idiom —
+> the kernel keeps no mesh edge; the PRD's "fleet_view OnceLock idiom" is
+> the storage shape). **Members decode at reply time from the installed
+> artifact** (verified at install — decode-only, filtered to the CURRENT
+> authorized set so revoked members never render); `AuthorizedSet`
+> retention and mesh-cert are untouched. `peers[]` = non-self members (a
+> registry peer resolvable in the set IS a member, so the spec's union
+> collapses; unresolvable registry peers omit — the byzantion/4.2
+> fail-closed rule). Wire details: `rtt_ms` u32 ms with 0 = unmeasured
+> (the tag-97 `round_rtt` shape), endpoint ids as bytes (hex-rendered
+> client-side), `not_after` RFC 3339. The mesh lane's "two-daemon" arms
+> landed in the lane's established two-supervisor/wedged-peer harness
+> (software certs, `AllowDevSoftware` stated); the dispatch
+> gating/mesh-off/relay/unavailable arms in the kernel's hermetic suite
+> (a fake source at the daemon's adapter seat); `fleet status` on the
+> test client with a rendering unit.
+
 *What lands where:* `proto/ipc.proto` — `QueryMeshStatusRequest {} = 98`
 / `QueryMeshStatusResponse = 98` + the status messages; `proxenos-mesh`
 — last-path + last-transition retention in the supervisor registry

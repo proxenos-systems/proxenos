@@ -1937,6 +1937,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   override). Coord serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
+- **The mesh-status read (byzantion/6.1, ADR 0021).** `query_mesh_status`
+  (IPC tag 98, `PoolManage`-gated — the tag-97 twin; the `PoolObserve`
+  split stays the recorded org-tier trigger) surfaces the seat's OWN
+  mesh state out of the supervisor loop via the `Event`-reply idiom:
+  per-peer presence (state + `GoneReason` string + last-transition
+  timestamp + RTT + last path kind/relay — RAM-only advisory retention,
+  observation-based, never authorization inputs, reset at restart), the
+  installed epoch + membership, the relay ceiling + `relay_selection` +
+  the effective set + bootstrap/staged posture, and the coordinator
+  SERVING flag. It never dials, never mints, and adds NO audit kinds.
+  **It exposes nothing about served coordinator traffic** — no fetcher
+  roster, no fetch counts (the ADR 0020 ZDR posture; the org-era
+  durable-evidence trigger recorded there governs any revisit). A
+  mesh-off daemon answers `enabled = false`, never an error.
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry

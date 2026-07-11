@@ -38,8 +38,8 @@ use proxenos_ipc::{
     CloseCause, IrohTransport, MeshConn, MeshError, MeshId, MeshTransport, PathKind,
 };
 use proxenos_mesh_cert::{
-    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, SignedSnapshot,
-    VerifierPolicy, mint_envelope,
+    AuthorizedSet, CapabilityEnvelope, CapabilityEnvelopePayload, CapabilityKey, CertPayload,
+    SignedSnapshot, SnapshotPayload, VerifierPolicy, mint_envelope,
 };
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -416,6 +416,22 @@ pub(crate) enum Event {
         bytes: Vec<u8>,
         reply: oneshot::Sender<InstallDisposition>,
     },
+    /// A mesh-status report request (byzantion/6.1 — the daemon's
+    /// [`crate::MeshStatusClient`] sends these): answered synchronously from
+    /// loop-owned state (the `PeerStatuses` discipline), so the report
+    /// leaves the loop as a point-in-time copy, never as shared state. The
+    /// body is the tag-98 wire message directly — one assembly, no parallel
+    /// report type (the a2a precedent: proto is already the loop's
+    /// cross-boundary currency).
+    MeshStatus {
+        reply: oneshot::Sender<proxenos_proto::ipc::QueryMeshStatusResponse>,
+    },
+    /// A coordinator client's session edge (byzantion/6.1): tracks whether a
+    /// live session exists per target — RAM-only advisory retention for the
+    /// status report. Coordinator connections are deliberately NOT registry
+    /// entries (their liveness is fetch success), so connectedness reaches
+    /// the loop as its own signal.
+    CoordinatorSession { id: MeshId, connected: bool },
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -462,6 +478,32 @@ impl PeerStatusClient {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::PeerStatuses { reply })
+            .await
+            .map_err(|_| A2aCallError::SupervisorStopped)?;
+        rx.await.map_err(|_| A2aCallError::SupervisorStopped)
+    }
+}
+
+/// The daemon-facing mesh-status handle (byzantion/6.1, ADR 0021): a
+/// clonable sender into the supervisor loop, obtained from
+/// [`MeshSupervisor::mesh_status_client`](crate::MeshSupervisor::mesh_status_client)
+/// between `start` and `run` — the [`PeerStatusClient`] pattern.
+#[derive(Clone)]
+pub struct MeshStatusClient {
+    pub(crate) tx: mpsc::Sender<Event>,
+}
+
+impl MeshStatusClient {
+    /// The seat's own point-in-time mesh-status report — the tag-98 body
+    /// with `enabled = true` (the dispatch side fabricates the mesh-off
+    /// shape; a running supervisor IS the enabled state). Fails only when
+    /// the supervisor stopped.
+    pub async fn status(
+        &self,
+    ) -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, A2aCallError> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Event::MeshStatus { reply })
             .await
             .map_err(|_| A2aCallError::SupervisorStopped)?;
         rx.await.map_err(|_| A2aCallError::SupervisorStopped)
@@ -569,6 +611,28 @@ pub(crate) enum RelayOp {
 /// The supervisor's single-threaded core. Every handler is a synchronous
 /// method — the run loop is deliberately anemic, so the deterministic tests
 /// drive these directly (no timers, no run loop).
+/// The peer-level presence fold's RAM-only retention (byzantion/6.1): the
+/// current fold plus the last-transition timestamp, the Gone reason, and the
+/// last-sampled path — advisory by the standing presence rules
+/// (observation-based, never authorization inputs), reset at restart. Lives
+/// PEER-keyed rather than on the registry entries because Gone connections
+/// leave the registry, and the status read renders their reason, timestamp,
+/// and last path AFTER removal (the offline-demo data).
+struct PeerRecord {
+    presence: PeerPresence,
+    /// When the fold last moved (RFC 3339 on the wire).
+    changed_at: time::OffsetDateTime,
+    /// The [`crate::presence::GoneReason`] display string — `Some` iff the
+    /// fold moved to `Gone` through a terminal input (a member that never
+    /// connected has none). The wire vocabulary mirrors `presence.rs`
+    /// exactly, append-only.
+    gone_reason: Option<String>,
+    /// The last `path_report` sample over the peer's PRESENCE connections
+    /// (kind + relay URL) — captured where the tick already samples, never a
+    /// second probe; survives connection removal.
+    last_path: Option<(PathKind, Option<String>)>,
+}
+
 pub(crate) struct SupervisorCore {
     transport: Arc<IrohTransport>,
     authorized: Arc<RwLock<AuthorizedSet>>,
@@ -646,7 +710,14 @@ pub(crate) struct SupervisorCore {
     /// operator knows exactly what to provision (the phase-3 rider).
     capability_key_path: PathBuf,
     registry: HashMap<MeshId, Vec<SupervisedConn>>,
-    last_presence: HashMap<MeshId, PeerPresence>,
+    /// The peer-level presence fold + its byzantion/6.1 retentions (see
+    /// [`PeerRecord`]).
+    last_presence: HashMap<MeshId, PeerRecord>,
+    /// Coordinator targets with a live client session (byzantion/6.1 —
+    /// advisory; fed by [`Event::CoordinatorSession`] edges from the client
+    /// tasks). Presence in the set IS connectedness; entries prune with
+    /// their derived clients.
+    coordinator_sessions: HashSet<MeshId>,
     redial: HashMap<MeshId, RedialState>,
     last_snapshot_bytes: Option<Vec<u8>>,
     next_conn_id: u64,
@@ -1172,12 +1243,16 @@ impl SupervisorCore {
         desired.retain(|id, _| !self.static_coordinator_ids.contains(id));
 
         // Cancel clients whose target no longer qualifies…
+        let sessions = &mut self.coordinator_sessions;
         self.coord_clients.retain(|id, token| {
             if desired.contains_key(id) {
                 true
             } else {
                 tracing::info!(target: "mesh", coordinator = %hex(id), "derived coordinator dropped");
                 token.cancel();
+                // A cancelled task may exit without its disconnect edge —
+                // prune the advisory session entry with the client.
+                sessions.remove(id);
                 false
             }
         });
@@ -1619,6 +1694,16 @@ impl SupervisorCore {
             Event::PeerStatuses { reply } => {
                 let _ = reply.send(self.peer_statuses());
             }
+            Event::MeshStatus { reply } => {
+                let _ = reply.send(self.mesh_status());
+            }
+            Event::CoordinatorSession { id, connected } => {
+                if connected {
+                    self.coordinator_sessions.insert(id);
+                } else {
+                    self.coordinator_sessions.remove(&id);
+                }
+            }
             Event::InferenceDial {
                 peer_device_uuid,
                 grant_payload,
@@ -1702,6 +1787,173 @@ impl SupervisorCore {
                 })
             })
             .collect()
+    }
+
+    /// The seat's own mesh-status report (byzantion/6.1, ADR 0021 — the
+    /// tag-98 body, `enabled = true`): advisory observability assembled from
+    /// state the loop already owns plus the two RAM-only 6.1 retentions.
+    /// Never dials, never mints, and carries NOTHING about served
+    /// coordinator traffic — no fetcher roster, no fetch counts (the ADR
+    /// 0020 ZDR posture).
+    ///
+    /// `peers` renders every NON-SELF member of the current installed set
+    /// (a resolvable registry peer is a member by construction, so the
+    /// spec's member ∪ registry union collapses here; an unresolvable
+    /// registry peer is omitted — the `peer_statuses` fail-closed rule). A
+    /// member with no connection history reads `gone` with empty
+    /// reason/transition — never an error.
+    fn mesh_status(&self) -> proxenos_proto::ipc::QueryMeshStatusResponse {
+        use proxenos_proto::ipc as proto;
+
+        let set = self
+            .authorized
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (installed_epoch, installed_bytes) = {
+            let installed = self
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            (installed.epoch, installed.bytes.clone())
+        };
+
+        // Members: decoded verbatim from the installed artifact (the install
+        // gate verified it — decode-only here), filtered to the CURRENT
+        // authorized set so a revoked member never renders.
+        let members: Vec<proto::MeshMemberProto> = installed_bytes
+            .as_deref()
+            .map(decode_member_payloads)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| {
+                let id = MeshId::try_from(p.endpoint_id.as_slice()).ok()?;
+                set.contains(&id).then(|| proto::MeshMemberProto {
+                    device_uuid: p.device_uuid,
+                    endpoint_id: p.endpoint_id,
+                    capability_pubkey: p.capability_pubkey,
+                    user_id: p.user_id,
+                    not_after: rfc3339_unix(p.not_after_unix),
+                })
+            })
+            .collect();
+
+        let relays = {
+            let ceiling = self.ceiling.read().unwrap_or_else(PoisonError::into_inner);
+            proto::MeshRelaysProto {
+                authorized: set
+                    .relays()
+                    .iter()
+                    .map(|e| proto::MeshRelayAuthorizedProto {
+                        name: e.name.clone(),
+                        url: e.url.clone(),
+                        roles: e.roles,
+                        region: e.region.clone(),
+                    })
+                    .collect(),
+                selection_present: self.relay_selection.is_some(),
+                selection: self.relay_selection.clone().unwrap_or_default(),
+                effective: ceiling
+                    .effective
+                    .iter()
+                    .map(|r| proto::MeshRelayEffectiveProto {
+                        name: r.name.clone(),
+                        url: r.raw.clone(),
+                    })
+                    .collect(),
+                bootstrap_active: !ceiling.active(),
+                // The 0→n rebind floor (byzantion/5.3): the ceiling is
+                // installed but its relay map stages until the endpoint
+                // rebinds with a relay transport.
+                staged_rebind: ceiling.active()
+                    && !ceiling.effective.is_empty()
+                    && !self.relay_transport_bound,
+            }
+        };
+
+        let mut peers: Vec<proto::MeshPeerProto> = set
+            .member_ids()
+            .filter(|id| **id != self.local_id)
+            .map(|id| {
+                let record = self.last_presence.get(id);
+                let presence = record.map(|r| r.presence).unwrap_or(PeerPresence::Gone);
+                // RTT: the best across live PRESENCE connections at report
+                // time (the peer_statuses idiom — PathMetrics' recorded
+                // in-process consumer); 0 = unmeasured.
+                let rtt_ms = self
+                    .registry
+                    .get(id)
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c.kind == ConnKind::Presence)
+                    .filter_map(|c| c.conn.path().rtt_ms)
+                    .min_by(|a, b| a.total_cmp(b))
+                    .map(round_rtt)
+                    .unwrap_or(0);
+                let (path_kind, relay_url) = record
+                    .and_then(|r| r.last_path.as_ref())
+                    .map(|(kind, url)| {
+                        (
+                            path_kind_str(*kind).to_string(),
+                            url.clone().unwrap_or_default(),
+                        )
+                    })
+                    .unwrap_or_default();
+                proto::MeshPeerProto {
+                    device_uuid: set.device_uuid_of(id).unwrap_or_default().to_string(),
+                    endpoint_id: id.to_vec(),
+                    presence: presence.to_string(),
+                    gone_reason: record
+                        .and_then(|r| r.gone_reason.clone())
+                        .unwrap_or_default(),
+                    last_transition_at: record.map(|r| rfc3339(r.changed_at)).unwrap_or_default(),
+                    rtt_ms,
+                    path_kind,
+                    relay_url,
+                    advertises_inference: self
+                        .directory
+                        .get(id)
+                        .map(|e| e.inference)
+                        .unwrap_or(false),
+                }
+            })
+            .collect();
+        // HashSet iteration order is arbitrary; render deterministically.
+        peers.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
+
+        // The seat's OWN client-side targets only (static config entries +
+        // directory-derived clients; the two sets are disjoint by the
+        // reconcile's exclusion rule).
+        let mut connections: Vec<proto::MeshCoordinatorConnProto> = self
+            .static_coordinator_ids
+            .iter()
+            .map(|id| (*id, "static"))
+            .chain(self.coord_clients.keys().map(|id| (*id, "derived")))
+            .map(|(id, origin)| proto::MeshCoordinatorConnProto {
+                endpoint_id: id.to_vec(),
+                origin: origin.to_string(),
+                connected: self.coordinator_sessions.contains(&id),
+            })
+            .collect();
+        connections.sort_by(|a, b| a.endpoint_id.cmp(&b.endpoint_id));
+
+        proto::QueryMeshStatusResponse {
+            enabled: true,
+            device_uuid: set
+                .device_uuid_of(&self.local_id)
+                .unwrap_or_default()
+                .to_string(),
+            endpoint_id: self.local_id.to_vec(),
+            installed_epoch,
+            members,
+            relays: Some(relays),
+            peers,
+            coordinator: Some(proto::MeshCoordinatorProto {
+                serving: self.coord.is_some(),
+                // ONE state (ADR 0020): a fetch serves the installed epoch.
+                served_epoch: installed_epoch,
+                connections,
+            }),
+        }
     }
 
     /// The outbound a2a leg's loop half (byzantion/3.2): refuse without a
@@ -1896,9 +2148,20 @@ impl SupervisorCore {
     /// Advisory only, never a state or routing input. A key no longer
     /// registered is a late tick for a torn-down connection — dropped.
     fn emit_path_report(&mut self, key: ConnKey) {
-        let Some((direction, m)) = self.with_entry(key, |e| (e.direction, e.conn.path())) else {
+        let Some((kind, direction, m)) =
+            self.with_entry(key, |e| (e.kind, e.direction, e.conn.path()))
+        else {
             return;
         };
+        // The byzantion/6.1 retention: the tick is the ONE sampling site —
+        // the last path (kind + relay) is captured here for the status
+        // report, presence connections only (the presence discipline), and
+        // survives the connection's removal on the peer record.
+        if kind == ConnKind::Presence {
+            if let Some(record) = self.last_presence.get_mut(&key.peer) {
+                record.last_path = Some((m.path_kind, m.relay_url.clone()));
+            }
+        }
         let path_kind = path_kind_str(m.path_kind);
         let rtt_ms = m
             .rtt_ms
@@ -1947,7 +2210,7 @@ impl SupervisorCore {
         let before = self
             .last_presence
             .get(&peer)
-            .copied()
+            .map(|r| r.presence)
             .unwrap_or(PeerPresence::Gone);
         if now == before {
             return;
@@ -1974,7 +2237,19 @@ impl SupervisorCore {
             to: now.to_string(),
             reason: reason.to_string(),
         });
-        self.last_presence.insert(peer, now);
+        // The byzantion/6.1 retention: stamp the fold move. On a move to
+        // Gone the triggering `reason` IS the GoneReason display string
+        // (every Gone fold arrives via `remove_and_report`); on any other
+        // move the reason is an observation, not a terminal cause.
+        let record = self.last_presence.entry(peer).or_insert(PeerRecord {
+            presence: now,
+            changed_at: time::OffsetDateTime::now_utc(),
+            gone_reason: None,
+            last_path: None,
+        });
+        record.presence = now;
+        record.changed_at = time::OffsetDateTime::now_utc();
+        record.gone_reason = (now == PeerPresence::Gone).then(|| reason.to_string());
     }
 }
 
@@ -1988,6 +2263,48 @@ pub(crate) fn backoff_delay(attempt: u32) -> Duration {
     let base_secs = (1u64 << (attempt - 1).min(6)).min(60);
     let jitter_ms = rand_core::RngCore::next_u64(&mut rand_core::OsRng) % (base_secs * 250 + 1);
     Duration::from_secs(base_secs) + Duration::from_millis(jitter_ms)
+}
+
+/// Decode the installed snapshot's cert payloads (byzantion/6.1). The bytes
+/// were VERIFIED by the install gate — this is decode-only, mirroring the
+/// verify side's tolerance: an individually-undecodable cert drops silently
+/// (it was never admitted), and undecodable snapshot bytes yield the empty
+/// list (structurally impossible past the gate).
+fn decode_member_payloads(bytes: &[u8]) -> Vec<CertPayload> {
+    let Ok(signed) = SignedSnapshot::decode(bytes) else {
+        return vec![];
+    };
+    let Ok(payload) = SnapshotPayload::decode(signed.payload.as_slice()) else {
+        return vec![];
+    };
+    payload
+        .certs
+        .iter()
+        .filter_map(|c| CertPayload::decode(c.payload.as_slice()).ok())
+        .collect()
+}
+
+/// RFC 3339 'Z' for the wire (the house time convention); empty only on a
+/// format failure, which `Rfc3339` over UTC cannot produce.
+fn rfc3339(t: time::OffsetDateTime) -> String {
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
+}
+
+/// RFC 3339 'Z' from a cert's unix seconds; empty on an out-of-range value
+/// rather than a panic in the report path.
+fn rfc3339_unix(secs: u64) -> String {
+    i64::try_from(secs)
+        .ok()
+        .and_then(|s| time::OffsetDateTime::from_unix_timestamp(s).ok())
+        .map(rfc3339)
+        .unwrap_or_default()
+}
+
+/// Advisory RTT for the wire: transport-smoothed f64 milliseconds, rounded
+/// and saturated into the u32 (the tag-97 `round_rtt` shape, verbatim).
+fn round_rtt(ms: f64) -> u32 {
+    ms.round().clamp(0.0, u32::MAX as f64) as u32
 }
 
 /// The `path_report` log value for a [`PathKind`] — lowercase, the parsing
@@ -2228,6 +2545,7 @@ impl MeshSupervisor {
             capability_key_path: cfg.capability_key_path,
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             // The boot install already consumed these bytes (remembered
             // verdict-independently, exactly as on_tick records them) — the
@@ -2300,6 +2618,16 @@ impl MeshSupervisor {
     /// point-in-time [`PeerStatus`] snapshots.
     pub fn peer_status_client(&self) -> PeerStatusClient {
         PeerStatusClient {
+            tx: self.core.tx.clone(),
+        }
+    }
+
+    /// The mesh-status handle (byzantion/6.1, ADR 0021): the tag-98 read's
+    /// window into the seat's own mesh state, obtained like
+    /// [`a2a_client`](Self::a2a_client) — loop-owned data leaves only as a
+    /// point-in-time report.
+    pub fn mesh_status_client(&self) -> MeshStatusClient {
+        MeshStatusClient {
             tx: self.core.tx.clone(),
         }
     }
@@ -3672,6 +4000,7 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1.clone()),
             next_conn_id: 1,
@@ -3786,6 +4115,7 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             next_conn_id: 1,
@@ -4261,6 +4591,7 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             next_conn_id: 1,
@@ -4369,6 +4700,7 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap),
             next_conn_id: 1,
@@ -4592,6 +4924,7 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: Some(snap1),
             next_conn_id: 1,
@@ -5266,6 +5599,7 @@ mod tests {
             capability_key_path: PathBuf::new(),
             registry: HashMap::new(),
             last_presence: HashMap::new(),
+            coordinator_sessions: HashSet::new(),
             redial: HashMap::new(),
             last_snapshot_bytes: None,
             next_conn_id: 1,
@@ -5649,6 +5983,541 @@ mod tests {
         assert!(token.is_some_and(|t| !t.is_cancelled()));
     }
 
+    // ---- byzantion/6.1: the mesh-status read (tag 98) ----
+
+    /// The tag-98 wire vocabularies are append-only from birth and mirror
+    /// the supervisor's sets exactly (the 6.1 wire rider): presence states,
+    /// `GoneReason` strings (the Display impls ARE the wire strings — one
+    /// vocabulary, no second mapping), path kinds. Every match is
+    /// exhaustive — a new variant extends the table here or fails to
+    /// compile, never drifts silently.
+    #[test]
+    fn mesh_status_wire_vocabularies_mirror_presence_and_path_sets() {
+        use crate::presence::GoneReason;
+
+        for (state, wire) in [
+            (PeerPresence::Up, "up"),
+            (PeerPresence::Degraded, "degraded"),
+            (PeerPresence::Gone, "gone"),
+        ] {
+            match state {
+                PeerPresence::Up | PeerPresence::Degraded | PeerPresence::Gone => {}
+            }
+            assert_eq!(state.to_string(), wire);
+        }
+
+        let reasons: Vec<(GoneReason, &str)> = vec![
+            (GoneReason::Revoked, "revoked"),
+            (GoneReason::RelayDeauthorized, "relay_deauthorized"),
+            (GoneReason::KeepaliveTimeout, "keepalive_timeout"),
+            (
+                GoneReason::PeerClosed {
+                    code: 7,
+                    reason: "bye".to_string(),
+                },
+                "peer_closed(code=7, reason=\"bye\")",
+            ),
+            (GoneReason::LocalShutdown, "local_shutdown"),
+            (
+                GoneReason::TransportError("boom".to_string()),
+                "transport_error(\"boom\")",
+            ),
+        ];
+        for (reason, wire) in &reasons {
+            match reason {
+                GoneReason::Revoked
+                | GoneReason::RelayDeauthorized
+                | GoneReason::KeepaliveTimeout
+                | GoneReason::PeerClosed { .. }
+                | GoneReason::LocalShutdown
+                | GoneReason::TransportError(_) => {}
+            }
+            assert_eq!(&reason.to_string(), wire);
+        }
+
+        for (kind, wire) in [
+            (PathKind::Direct, "direct"),
+            (PathKind::Relay, "relay"),
+            (PathKind::Mixed, "mixed"),
+            (PathKind::Unknown, "unknown"),
+        ] {
+            assert_eq!(path_kind_str(kind), wire);
+        }
+    }
+
+    /// Report fidelity, deterministically through the REAL install gate
+    /// (byzantion/6.1): members render verbatim from the installed
+    /// artifact's cert payloads (self included — the 6.4 compose baseline),
+    /// the relay block mirrors the ceiling + selection, the epoch is the
+    /// installed epoch, a never-connected member reads `gone` with empty
+    /// reason/transition, and the coordinator block renders the seat's own
+    /// client targets with session connectedness.
+    #[tokio::test]
+    async fn mesh_status_renders_members_relays_epoch_and_coordinator() {
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let id_b = *random_secret().public().as_bytes();
+        let root = MeshRoot::generate();
+
+        // Custom payloads: a finite expiry + a capability key, so the wire
+        // rendering (RFC 3339, bytes passthrough) is assertable.
+        let mut pay_self = member_payload(id_self, "dev-self");
+        pay_self.user_id = "operator".to_string();
+        pay_self.not_after_unix = 1_900_000_000; // 2030-03-17T17:46:40Z
+        pay_self.capability_pubkey = vec![0x04; 33];
+        let mut pay_b = member_payload(id_b, "dev-b");
+        pay_b.not_after_unix = 1_900_000_000;
+        let certs = vec![root.mint(pay_self).unwrap(), root.mint(pay_b).unwrap()];
+        let entries = vec![
+            proxenos_mesh_cert::RelayEntry {
+                name: "fsn1".to_string(),
+                url: "https://fsn1.relay.example".to_string(),
+                roles: 0, // force-stamped by mint
+                region: "eu-fsn1".to_string(),
+            },
+            proxenos_mesh_cert::RelayEntry {
+                name: "hel1".to_string(),
+                url: "https://hel1.relay.example".to_string(),
+                roles: 0,
+                region: String::new(),
+            },
+        ];
+        let snap = root
+            .sign_snapshot_with_relays(1, &certs, &[], &entries)
+            .unwrap()
+            .encode_to_vec();
+
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized,
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        core.relay_selection = Some(vec!["fsn1".to_string()]);
+
+        // Pre-install: the bootstrap window — epoch 0, no members, ceiling
+        // inactive, self unresolvable in the (empty) set.
+        let empty = core.mesh_status();
+        assert!(empty.enabled);
+        assert_eq!(empty.installed_epoch, 0);
+        assert!(empty.members.is_empty() && empty.peers.is_empty());
+        let r = empty.relays.unwrap();
+        assert!(r.bootstrap_active && !r.staged_rebind);
+        assert!(r.authorized.is_empty() && r.effective.is_empty());
+        assert_eq!(empty.device_uuid, "");
+        assert_eq!(empty.endpoint_id, id_self.to_vec());
+
+        // Install through the ONE gate.
+        core.on_tick(Some(snap.clone()));
+        let s = core.mesh_status();
+
+        assert!(s.enabled);
+        assert_eq!(s.device_uuid, "dev-self");
+        assert_eq!(s.endpoint_id, id_self.to_vec());
+        assert_eq!(s.installed_epoch, 1);
+
+        assert_eq!(s.members.len(), 2);
+        let m_self = s
+            .members
+            .iter()
+            .find(|m| m.device_uuid == "dev-self")
+            .unwrap();
+        assert_eq!(m_self.endpoint_id, id_self.to_vec());
+        assert_eq!(m_self.user_id, "operator");
+        assert_eq!(m_self.capability_pubkey, vec![0x04; 33]);
+        assert!(
+            m_self.not_after.starts_with("2030-03-17T"),
+            "{}",
+            m_self.not_after
+        );
+        assert!(s.members.iter().any(|m| m.device_uuid == "dev-b"));
+
+        // Relays: the full authorized ceiling; selection echoed with the
+        // explicit present marker; effective = authorized ∩ selected; epoch
+        // 1 ends the bootstrap window; unbound relay transport + a nonempty
+        // effective set = the staged 0→n floor.
+        let r = s.relays.unwrap();
+        assert_eq!(r.authorized.len(), 2);
+        let fsn1 = r.authorized.iter().find(|a| a.name == "fsn1").unwrap();
+        assert_eq!(fsn1.url, "https://fsn1.relay.example");
+        assert_eq!(fsn1.region, "eu-fsn1");
+        assert_ne!(fsn1.roles, 0, "roles force-stamped by mint");
+        assert!(r.selection_present);
+        assert_eq!(r.selection, vec!["fsn1".to_string()]);
+        assert_eq!(r.effective.len(), 1);
+        assert_eq!(r.effective[0].name, "fsn1");
+        assert!(!r.bootstrap_active);
+        assert!(r.staged_rebind, "effective nonempty, transport unbound");
+
+        // Peers: the one NON-SELF member; no connection history = gone with
+        // empty reason/transition — never an error.
+        assert_eq!(s.peers.len(), 1);
+        let p = &s.peers[0];
+        assert_eq!(p.device_uuid, "dev-b");
+        assert_eq!(p.presence, "gone");
+        assert!(p.gone_reason.is_empty() && p.last_transition_at.is_empty());
+        assert!(p.path_kind.is_empty() && p.relay_url.is_empty());
+        assert_eq!(p.rtt_ms, 0);
+
+        // Coordinator: not serving (det_core); a static target renders with
+        // its origin, `connected` tracking the session edges.
+        let id_c = *random_secret().public().as_bytes();
+        core.static_coordinator_ids.insert(id_c);
+        core.on_event(Event::CoordinatorSession {
+            id: id_c,
+            connected: true,
+        });
+        let c = core.mesh_status().coordinator.unwrap();
+        assert!(!c.serving);
+        assert_eq!(c.served_epoch, 1);
+        assert_eq!(c.connections.len(), 1);
+        assert_eq!(c.connections[0].endpoint_id, id_c.to_vec());
+        assert_eq!(c.connections[0].origin, "static");
+        assert!(c.connections[0].connected);
+        core.on_event(Event::CoordinatorSession {
+            id: id_c,
+            connected: false,
+        });
+        let c = core.mesh_status().coordinator.unwrap();
+        assert!(!c.connections[0].connected);
+    }
+
+    /// The staged_rebind truth table + the selection present/absent marker
+    /// (byzantion/6.1): staged = ceiling active ∧ effective nonempty ∧
+    /// relay transport unbound (the 0→n rebind floor); bootstrap_active =
+    /// epoch 0; `selection_present` distinguishes the absent key
+    /// (all-authorized) from the explicit empty opt-out.
+    #[tokio::test]
+    async fn mesh_status_selection_marker_and_staged_rebind_truth_table() {
+        let sk = random_secret();
+        let id_self = *sk.public().as_bytes();
+        let authorized = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let root = MeshRoot::generate();
+        let mut core = det_core(
+            transport,
+            authorized,
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+
+        // The selection marker: absent ≠ empty.
+        assert!(!core.mesh_status().relays.unwrap().selection_present);
+        core.relay_selection = Some(vec![]);
+        let r = core.mesh_status().relays.unwrap();
+        assert!(r.selection_present && r.selection.is_empty());
+        core.relay_selection = Some(vec!["fsn1".to_string()]);
+        assert_eq!(core.mesh_status().relays.unwrap().selection, ["fsn1"]);
+
+        let effective_one = effective_relays(
+            &[proxenos_mesh_cert::RelayEntry {
+                name: "fsn1".to_string(),
+                url: "https://fsn1.relay.example".to_string(),
+                roles: proxenos_mesh_cert::RELAY_ROLE_RELAY,
+                region: String::new(),
+            }],
+            None,
+        );
+        for (epoch, effective, bound, want_bootstrap, want_staged) in [
+            (0u64, vec![], false, true, false), // the bootstrap window
+            (1, vec![], false, false, false),   // the signed LAN-only posture
+            (1, effective_one.clone(), false, false, true), // the 0→n floor
+            (1, effective_one.clone(), true, false, false), // bound: applied
+        ] {
+            *core.ceiling.write().unwrap() = RelayCeiling {
+                epoch,
+                effective,
+                bootstrap_self: None,
+            };
+            core.relay_transport_bound = bound;
+            let r = core.mesh_status().relays.unwrap();
+            assert_eq!(
+                (r.bootstrap_active, r.staged_rebind),
+                (want_bootstrap, want_staged),
+                "epoch={epoch} bound={bound}"
+            );
+        }
+    }
+
+    /// Last-transition stamping under a scripted machine (byzantion/6.1):
+    /// the record stamps on every fold move (register → up, misses →
+    /// degraded → gone), timestamps parse RFC 3339 and never regress, and
+    /// the gone reason appears exactly at the gone fold.
+    #[tokio::test]
+    async fn mesh_status_last_transition_is_monotonic_under_a_scripted_machine() {
+        let sk = random_secret();
+        let (id_self, id_d) = (
+            *sk.public().as_bytes(),
+            *random_secret().public().as_bytes(),
+        );
+        let root = MeshRoot::generate();
+        let members = [(id_self, "dev-self"), (id_d, "dev-d")];
+        let snap = snapshot_bytes(&root, 1, &members, &[]);
+        let authorized = Arc::new(RwLock::new(set_from(&snap, &root.root_public_sec1())));
+        let transport = Arc::new(
+            IrohTransport::bind_local(
+                sk,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(authorized.clone()),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut core = det_core(
+            transport,
+            authorized,
+            root.root_public_sec1(),
+            id_self,
+            None,
+        );
+        // The report keys members off the INSTALLED artifact; peers come
+        // from the set — install through the gate so both agree.
+        core.on_tick(Some(snap.clone()));
+
+        let parse = |s: &str| {
+            time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .unwrap_or_else(|e| panic!("un-parseable last_transition_at {s:?}: {e}"))
+        };
+        let peer_row = |core: &SupervisorCore| {
+            core.mesh_status()
+                .peers
+                .iter()
+                .find(|p| p.device_uuid == "dev-d")
+                .cloned()
+                .expect("dev-d renders")
+        };
+
+        // Register → up (stamped).
+        core.register(Arc::new(StubConn::new(id_d)), Direction::TheyDialed);
+        let up = peer_row(&core);
+        assert_eq!(up.presence, "up");
+        assert!(up.gone_reason.is_empty());
+        let t_up = parse(&up.last_transition_at);
+
+        // inert_keepalive thresholds: degraded at 2 misses, gone at 4 — WE
+        // drive the machine; no timer fires in this test.
+        let key = ConnKey { peer: id_d, id: 1 };
+        core.on_event(Event::MissedPing { key });
+        assert_eq!(peer_row(&core).presence, "up", "one miss is not degraded");
+        core.on_event(Event::MissedPing { key });
+        let degraded = peer_row(&core);
+        assert_eq!(degraded.presence, "degraded");
+        assert!(
+            degraded.gone_reason.is_empty(),
+            "degraded carries no gone reason"
+        );
+        let t_degraded = parse(&degraded.last_transition_at);
+        assert!(t_degraded >= t_up);
+
+        core.on_event(Event::MissedPing { key });
+        core.on_event(Event::MissedPing { key });
+        let gone = peer_row(&core);
+        assert_eq!(gone.presence, "gone");
+        assert_eq!(gone.gone_reason, "keepalive_timeout");
+        let t_gone = parse(&gone.last_transition_at);
+        assert!(t_gone >= t_degraded);
+        assert_eq!(gone.rtt_ms, 0, "no live connection");
+    }
+
+    /// The live arm (byzantion/6.1 — the m65 offline-demo mechanics under
+    /// tuned keepalive, software certs, `AllowDevSoftware`): a live peer
+    /// reads `up` with a direct path; the peer wedging (alive transport,
+    /// silent application — the timeout detection path for a killed peer)
+    /// drives degraded → gone(keepalive_timeout) within the configured
+    /// bounds, with the last-transition timestamp advancing and the last
+    /// path RETAINED past the connection's removal.
+    #[tokio::test]
+    async fn mesh_status_live_peer_up_with_path_then_gone_with_advancing_timestamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_a = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let sk_p = random_secret();
+        let id_p = *sk_p.public().as_bytes();
+        let root = MeshRoot::generate();
+        let members = [(id_a, "dev-a"), (id_p, "dev-p")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+
+        // p accepts and holds the connection but never speaks keepalive
+        // (the wedged peer — the keepalive-timeout test's idiom; the
+        // reporter drives p's accept/handshake side).
+        let peer_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
+        let p = Arc::new(
+            IrohTransport::bind_local(
+                sk_p,
+                vec![PRESENCE_ALPN.to_vec()],
+                AdmissionHook::new(peer_set),
+            )
+            .await
+            .unwrap(),
+        );
+        let _p_causes = spawn_close_reporter(p.clone());
+
+        // Tuned keepalive with WIDE windows (degraded ≈ 200 ms, gone ≈
+        // 1.5 s) so the up and degraded states are readable without racing
+        // the machine.
+        let cfg = config(
+            &paths,
+            KeepaliveConfig {
+                interval: Duration::from_millis(50),
+                degraded_misses: 4,
+                gone_misses: 30,
+            },
+            vec![StaticPeer {
+                id: id_p,
+                relay_url: None,
+                hints: p.bound_sockets(),
+            }],
+        );
+        let (mut tap, sup) = start_tapped(cfg).await;
+        let status = sup.mesh_status_client();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        await_tap(
+            &mut tap,
+            "presence up",
+            |e| matches!(e, TapEvent::Presence { peer, to, .. } if *peer == id_p && to == "up"),
+        )
+        .await;
+        let parse = |s: &str| {
+            time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .unwrap_or_else(|e| panic!("un-parseable timestamp {s:?}: {e}"))
+        };
+        let row = |s: &proxenos_proto::ipc::QueryMeshStatusResponse| {
+            s.peers
+                .iter()
+                .find(|p| p.device_uuid == "dev-p")
+                .cloned()
+                .expect("dev-p renders")
+        };
+
+        // Up, with the identity/epoch context.
+        let s = status.status().await.unwrap();
+        assert!(s.enabled);
+        assert_eq!(s.device_uuid, "dev-a");
+        assert_eq!(s.installed_epoch, 1);
+        assert_eq!(s.members.len(), 2);
+        let up = row(&s);
+        assert_eq!(up.presence, "up");
+        let t_up = parse(&up.last_transition_at);
+
+        // Once a path_report tick has sampled: a direct loopback path.
+        let up = tokio::time::timeout(PATIENCE, async {
+            loop {
+                let r = row(&status.status().await.unwrap());
+                if !r.path_kind.is_empty() {
+                    return r;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a path_report tick samples the path");
+        assert_eq!(up.path_kind, "direct", "loopback reads direct");
+
+        // Degraded (the wide window makes the read deterministic).
+        await_tap(&mut tap, "presence degraded", |e| {
+            matches!(e, TapEvent::Presence { peer, to, .. } if *peer == id_p && to == "degraded")
+        })
+        .await;
+        let degraded = row(&status.status().await.unwrap());
+        assert_eq!(degraded.presence, "degraded");
+        let t_degraded = parse(&degraded.last_transition_at);
+        assert!(t_degraded >= t_up);
+
+        // Gone(keepalive_timeout) within the configured bounds; the reason,
+        // the advancing timestamp, and the RETAINED last path all render
+        // after the connection left the registry.
+        await_tap(&mut tap, "presence gone(keepalive_timeout)", |e| {
+            matches!(
+                e,
+                TapEvent::Presence { peer, to, reason, .. }
+                    if *peer == id_p && to == "gone" && reason == "keepalive_timeout"
+            )
+        })
+        .await;
+        let gone = row(&status.status().await.unwrap());
+        assert_eq!(gone.presence, "gone");
+        assert_eq!(gone.gone_reason, "keepalive_timeout");
+        let t_gone = parse(&gone.last_transition_at);
+        assert!(t_gone > t_up, "the transition timestamp advanced");
+        assert!(t_gone >= t_degraded);
+        assert_eq!(gone.path_kind, "direct", "last path survives removal");
+        assert_eq!(gone.rtt_ms, 0, "no live connection");
+
+        token.cancel();
+        run.await.unwrap();
+    }
+
+    /// `serve_coordinator = true` flips the report's serving flag and the
+    /// served epoch reads the installed epoch (ONE state, ADR 0020); a
+    /// static coordinator target renders with its origin. The report's view
+    /// is the serving seat's OWN — the schema carries no fetcher-shaped
+    /// field (the ZDR line).
+    #[tokio::test]
+    async fn mesh_status_serving_flag_and_static_coordinator_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = MeshRoot::generate();
+        let key_path = dir.path().join("mesh/transport.key");
+        let id_a = load_or_create_transport_key(&key_path)
+            .unwrap()
+            .endpoint_id();
+        let id_c = *random_secret().public().as_bytes();
+        let members = [(id_a, "dev-a"), (id_c, "dev-c")];
+        let snap1 = snapshot_bytes(&root, 1, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snap1);
+
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.serve_coordinator = true;
+        cfg.coordinators = vec![CoordinatorPeer {
+            id: id_c,
+            relay_url: None,
+            hints: vec![],
+        }];
+        let (_tap, sup) = start_tapped(cfg).await;
+        let status = sup.mesh_status_client();
+        let token = CancellationToken::new();
+        let run = tokio::spawn(sup.run(token.clone()));
+
+        let s = status.status().await.unwrap();
+        let c = s.coordinator.expect("coordinator block always renders");
+        assert!(c.serving, "serve_coordinator flips the flag");
+        assert_eq!(c.served_epoch, 1, "ONE state: the installed epoch");
+        assert_eq!(c.connections.len(), 1);
+        assert_eq!(c.connections[0].endpoint_id, id_c.to_vec());
+        assert_eq!(c.connections[0].origin, "static");
+        assert!(
+            !c.connections[0].connected,
+            "no coordinator answers at id_c"
+        );
+
+        token.cancel();
+        run.await.unwrap();
+    }
+
     mod source_arbitration_proptest {
         use super::*;
         use proptest::prelude::*;
@@ -5736,6 +6605,7 @@ mod tests {
                 stripped_hint_warned: HashSet::new(),
                 registry: HashMap::new(),
                 last_presence: HashMap::new(),
+                coordinator_sessions: HashSet::new(),
                 redial: HashMap::new(),
                 events: None,
                 a2a_handler: None,

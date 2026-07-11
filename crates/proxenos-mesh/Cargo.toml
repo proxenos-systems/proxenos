@@ -28,6 +28,7 @@ mesh = [
     "dep:thiserror",
     "dep:prost",
     "dep:rand_core",
+    "dep:time",
 ]
 
 # Every dependency is optional + workspace: with `default = []` this crate is
@@ -48,6 +49,9 @@ zeroize = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 prost = { workspace = true, optional = true }
 rand_core = { workspace = true, optional = true }
+# byzantion/6.1: the status report's retention timestamps (RFC 3339 on the
+# wire — the house time convention).
+time = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -28,7 +28,7 @@
 //! | 60, 80–84 | [`recipes`] | harness recipes |
 //! | 85, 87–90 | [`routing`] | routing engine + route aliases |
 //! | 92–95 | [`jobs`] | async jobs |
-//! | 96 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) |
+//! | 96, 98 | [`mesh`] | mesh ingress (the outbound a2a arm, byzantion/3.2) + the mesh-status read (byzantion/6.1) |
 //!
 //! **To add an RPC:** add the match arm in [`run_dispatch`] here, and the
 //! `handle_*` fn in the submodule for its tag range. Thread `Requestor`
@@ -495,6 +495,9 @@ async fn run_dispatch(
             }
             Some(proto::client_frame::Body::QueryFleetView(_)) => {
                 handle_query_fleet_view(kernel, conn, request_id, user, session_id).await?;
+            }
+            Some(proto::client_frame::Body::QueryMeshStatus(_)) => {
+                handle_query_mesh_status(kernel, conn, request_id, user, session_id).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};

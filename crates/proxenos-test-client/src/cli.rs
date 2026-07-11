@@ -128,6 +128,12 @@ pub enum Command {
 pub enum FleetCommand {
     /// Render per-peer pools with presence + staleness.
     View,
+    /// Render the seat's own mesh status (byzantion/6.1, tag 98): per-peer
+    /// presence with reasons/timestamps/paths, the installed epoch +
+    /// membership, the relay ceiling/selection/effective state, and the
+    /// coordinator serving flag. `PoolManage`-session-gated like `view`;
+    /// a mesh-off daemon renders `enabled: false`, never an error.
+    Status,
 }
 
 /// Cross-node a2a operations (byzantion/3.2 — the mesh ingress). Gated like
@@ -868,6 +874,12 @@ mod tests {
     fn parses_fleet_view() {
         let args = Args::try_parse_from(["proxenos-test-client", "fleet", "view"]).unwrap();
         assert!(matches!(args.command, Command::Fleet(FleetCommand::View)));
+    }
+
+    #[test]
+    fn parses_fleet_status() {
+        let args = Args::try_parse_from(["proxenos-test-client", "fleet", "status"]).unwrap();
+        assert!(matches!(args.command, Command::Fleet(FleetCommand::Status)));
     }
 
     #[test]
