@@ -141,4 +141,7 @@ cost model is the input; ADR 0005's pricing precondition). Recorded direction:
 relay entitlement with zero customer identity — Apple receipt → a signed voucher
 bound to the mesh `root_pub_hash`, validated offline relay-side; the gate
 mechanism stays AGPL, the entitlement source is `ee/`
-([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md)).
+([`future/0043`](../../future/0043-authorized-relay-set-and-relay-entitlement.md));
+the free-traversal/paid-fallback tier split, the verified gate mechanism, and
+the hosted multi-tenancy shape are recorded in
+[`future/0046`](../../future/0046-hosted-relay-tiering-and-free-tier-gate.md).
