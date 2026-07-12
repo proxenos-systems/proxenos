@@ -424,6 +424,25 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
     launch_agent_status()
 }
 
+/// byzantion/6.3: bounce the user-service daemon so a staged
+/// `relay_selection` (or any config.toml launch default) applies — the
+/// launchd.rs `kickstart -k` twin. No redeploy/version logic (that's
+/// `proxd_refresh`); a plain `systemctl --user restart`. Refuses when
+/// systemd doesn't manage the daemon here (no unit installed); the UI
+/// degrades to a "restart manually" hint.
+#[tauri::command]
+pub fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
+    if !unit_path()?.exists() {
+        return Err(AppError::local(
+            "unavailable",
+            "the daemon isn't running as the user service — restart it manually",
+        ));
+    }
+    systemctl(&["restart", UNIT_NAME])
+        .map_err(|e| AppError::local("io", format!("systemctl --user restart: {e}")))?;
+    launch_agent_status()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -27,6 +27,7 @@ import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
+import type { FleetSelectionStatus } from "./bindings/FleetSelectionStatus";
 import type { MeshStatusView } from "./bindings/MeshStatusView";
 import type { MeshMemberView } from "./bindings/MeshMemberView";
 import type { MeshRelaysView } from "./bindings/MeshRelaysView";
@@ -63,6 +64,7 @@ export type {
   LaunchAgentStatus,
   ProxdRefreshState,
   EndpointListenStatus,
+  FleetSelectionStatus,
   MeshStatusView,
   MeshMemberView,
   MeshRelaysView,
@@ -254,6 +256,14 @@ export function proxdRefresh(): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("proxd_refresh");
 }
 
+/** Restart the login-service daemon (launchctl kickstart -k / systemctl --user
+ * restart) so a staged config.toml launch default applies (byzantion/6.3).
+ * Refuses when the app doesn't manage the daemon here — the UI degrades to a
+ * "restart manually" hint. Drops live sessions; operator-initiated. */
+export function proxdRestart(): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("proxd_restart");
+}
+
 /** Launch-default state of the loopback inference listener, read from
  * `config.toml`. (v1.0/8r — the endpoint is safe-and-visible by default.) */
 export function endpointListenStatus(): Promise<EndpointListenStatus> {
@@ -300,6 +310,24 @@ export function routeDryRun(args: {
  * error. Rejects with `disconnected` when no session is open. */
 export function fleetStatus(): Promise<MeshStatusView> {
   return invoke<MeshStatusView>("fleet_status");
+}
+
+/** The `[mesh].relay_selection` posture of the CONNECTED daemon's
+ * config.toml (byzantion/6.3 — the file half of the staged diff; the
+ * tag-98 read reports what the running daemon captured at startup).
+ * Rejects with `disconnected` when no session is open. */
+export function fleetSelectionStatus(): Promise<FleetSelectionStatus> {
+  return invoke<FleetSelectionStatus>("fleet_selection_status");
+}
+
+/** Write the relay selection (null = remove the key = the all-authorized
+ * default; [] = the explicit opt-out). Key-scoped + format-preserving;
+ * refuses a malformed file or a missing [mesh] table. Applies at the
+ * daemon's next restart. */
+export function fleetSelectionSet(
+  selection: string[] | null,
+): Promise<FleetSelectionStatus> {
+  return invoke<FleetSelectionStatus>("fleet_selection_set", { selection });
 }
 
 /** Every active credential owned by the operator (metadata only — the

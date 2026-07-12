@@ -50,6 +50,14 @@ serde_json = "1"
 # `config` module. MIT/Apache-2.0. Default features (parse + serde) are
 # exactly what a small typed `from_str` read needs.
 toml = "0.9"
+# byzantion/6.3 (ADR 0021 d3): the app's ONE config-write surface — the
+# format-preserving `[mesh].relay_selection` edit. The key is a (possibly
+# multi-line) array under a table, so the endpoint.rs line-strip idiom does
+# not suffice; toml_edit is the cargo-family standard for comment/layout-
+# preserving edits. App core ONLY (behind its `desktop` feature) — the
+# daemon keeps its strict serde parse and never gains this dep. MIT/Apache-2.0
+# (already in the lock transitively via proc-macro-crate).
+toml_edit = "0.25"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "sqlite", "migrate", "macros"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }

@@ -1263,8 +1263,14 @@ Capabilities above; this section covers the app + the distribution build.)
   `route_policy`, `log_level`, `backend`); an absent file is ordinary, a
   malformed / unknown-key file fails startup. App UI preferences stay
   client-side in the app's localStorage (the state-dir override can't live in a
-  state-dir file — chicken-and-egg). No new authority, no audit kind. Impl:
-  `proxenos-daemon/src/config.rs`.
+  state-dir file — chicken-and-egg). The app's config-file write surface is
+  KEY-SCOPED and enumerated: `http_listen` (v1.0/8.6) and
+  `[mesh].relay_selection` (byzantion/6.3, ADR 0021 — format-preserving via
+  `toml_edit`, app core only; refuses a malformed file; never touches another
+  key). Both are launch-defaults semantics — "applies at daemon restart" is
+  stated in the UI, and the daemon gains no write RPC and no config re-read
+  (`future/0045` records the live-reload upgrade + its triggers). No new
+  authority, no audit kind. Impl: `proxenos-daemon/src/config.rs`.
 - **Updater trust model: pinned pubkey, signed static manifest, downloads in
   the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
   the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is

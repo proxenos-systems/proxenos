@@ -34,6 +34,8 @@ mod fleet;
 #[cfg(feature = "desktop")]
 mod jobs;
 #[cfg(feature = "desktop")]
+mod mesh_config;
+#[cfg(feature = "desktop")]
 mod onboarding;
 #[cfg(feature = "desktop")]
 mod pools;
@@ -46,9 +48,10 @@ mod settings;
 
 // The daemon-lifecycle helper is the one platform-specific module: macOS uses a
 // launchd LaunchAgent, Linux a systemd user service. Both compile only under
-// `desktop`, expose the same two #[tauri::command]s (launch_agent_status /
-// launch_agent_set), and are aliased to `daemon_lifecycle` so the handler list
-// (and the frontend's ipc.ts) name a single path regardless of OS (v1.0/10.2).
+// `desktop`, expose the same #[tauri::command] set (launch_agent_status /
+// launch_agent_set / proxd_refresh_status / proxd_refresh / proxd_restart),
+// and are aliased to `daemon_lifecycle` so the handler list (and the
+// frontend's ipc.ts) name a single path regardless of OS (v1.0/10.2).
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 mod launchd;
 #[cfg(all(feature = "desktop", target_os = "macos"))]
@@ -116,12 +119,15 @@ pub fn run() {
             routing::route_alias_remove,
             routing::route_dry_run,
             fleet::fleet_status,
+            mesh_config::fleet_selection_status,
+            mesh_config::fleet_selection_set,
             settings::app_version,
             settings::default_state_dir,
             daemon_lifecycle::launch_agent_status,
             daemon_lifecycle::launch_agent_set,
             daemon_lifecycle::proxd_refresh_status,
             daemon_lifecycle::proxd_refresh,
+            daemon_lifecycle::proxd_restart,
             endpoint::endpoint_listen_status,
             endpoint::endpoint_listen_set,
             critic::stage_responses,

@@ -641,6 +641,62 @@ fleet-pane line).
 **byzantion/6.3 — the relay-selection editor (the `future/0043` §2 UX;
 the write side, ledger entry 1).**
 
+> **Status: CLOSED 2026-07-11** (one commit on the phase-long
+> `feat/byzantion-phase-6`; the full gate + the app checks green
+> (codegen drift clean, svelte-check + tsc, the desktop clippy/nextest
+> legs); kinds 51, **the daemon diff is EMPTY**, no version bump; the
+> 6.3 staged annotation applied to invariants.md in the same commit —
+> verbatim, the as-built matches it). Landed as specced with
+> `mesh_config.rs` (the sanctioned sibling — fleet.rs stays pure wire
+> projection) and `toml_edit` (the flagged dep: workspace-declared,
+> app-core-only behind `desktop`, one parser for status truth AND write
+> refusal). The as-built recasts + additions, recorded:
+> **the commands target the CONNECTED daemon's state dir, never
+> `default_state_dir()` blindly** — `resolve_socket_path` became
+> `resolve_state_and_socket` and the session carries the resolved dir
+> (the discovery convention makes it the connected daemon's own), so
+> the staged diff is coherent by construction (the `endpoint.rs`
+> precedent's default-dir-only shape would edit the WRONG file under a
+> Settings/env override; `endpoint.rs` itself untouched);
+> **`FleetSelectionStatus.default_state_dir` gates the restart offer**
+> — the login service manages the DEFAULT-dir daemon, and kickstarting
+> any daemon other than the one being edited would never converge the
+> badge (the dev-loop degradation is a visible-but-disabled Restart
+> with the "restart manually" hint); **`proxd_restart` landed in BOTH
+> lifecycle modules** (the verify-first found macOS had none):
+> `launchctl kickstart -k gui/<uid>/…` / `systemctl --user restart
+> proxd.service`, returning `LaunchAgentStatus` via the
+> `daemon_lifecycle` alias; **Save normalizes an enumerated-all draft
+> to key-ABSENT** (the strongest reading of "never an enumerated-all
+> array" — the mode visibly snaps back to "All authorized");
+> **unknown-name removal is an immediate targeted write** (the literal
+> one-click; checkbox edits stay working-copy + explicit Save, which
+> never silently drops an unknown name); **the pane truth-checks the
+> session on a failed read** (a live-pass finding: a daemon restart
+> under the pane — 6.3's own apply flow — left a dead session reading
+> stale-"connected" with no reconnect affordance; a failed read now
+> triggers the shared `refresh()` ping, flipping to the honest
+> disconnected state with Connect). Two operator asks folded in live:
+> Restart sits beside Save/Revert (always visible, tooltip-explained
+> when disabled); the unknown-row Remove sits in the Use column.
+> Live (macOS, the m24 seat, epoch-11 fleet, fsn1-only ceiling — every
+> arm operator-passed with byte-diff evidence): opt-out (uncheck →
+> Save → exactly `+relay_selection = []` → restart → selection/
+> effective `[]` live, and the opt-out visibly cost the coordinator
+> path — the seat fell back to its boot epoch 9 until restore, the
+> posture's real price); restore/normalize (re-check → Save → the key
+> REMOVED, the file byte-identical to the pre-smoke baseline); warning
+> (a hand-edited ghost name rendered the WARN-mirror row within a poll
+> tick; one-click Remove wrote `["fsn1"]` key-scoped); refusal (an
+> unclosed string disabled the editor with the parse error in the
+> reserved line, the write refused, the file untouched); convergence
+> (restart returned epoch 11 / all-authorized / effective fsn1, the
+> badge cleared). **The in-app restart-button CLICK is not live-proven
+> here** — the dev seat isn't launchd-managed, so the affordance is
+> verified visible-and-honestly-disabled only; the packaged-app button
+> leg lands at 6.5 beside the Linux pass (named, per the
+> honest-descope convention).
+
 *What lands where:* `app/src-tauri/Cargo.toml` — `toml_edit` (the
 flagged dep, app core only); `app/src-tauri/src/fleet.rs` (or a
 sibling `mesh_config.rs`, executor's call) — `fleet_selection_status` /

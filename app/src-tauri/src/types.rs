@@ -664,6 +664,39 @@ pub struct EndpointListenStatus {
     pub address: Option<String>,
 }
 
+/// The `[mesh].relay_selection` file posture for the Fleet pane's
+/// selection editor (byzantion/6.3, ADR 0021 d3) — read from the
+/// CONNECTED daemon's `<state_dir>/config.toml` (the session's resolved
+/// state dir), never the default dir blindly. A change applies at the
+/// daemon's next restart (`docs/future/0045` records the live-reload
+/// upgrade); the tag-98 read reports what the RUNNING daemon captured
+/// at startup, so file-vs-running is the pane's staged diff.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct FleetSelectionStatus {
+    /// Absolute path of the config file this surface reads/writes —
+    /// for error/display copy only.
+    pub config_path: String,
+    /// Whether the connected daemon's state dir is the per-OS default.
+    /// The login service (launchd/systemd) manages the default-dir
+    /// daemon, so this gates the in-app restart affordance — never
+    /// offer to bounce a daemon other than the one being edited.
+    pub default_state_dir: bool,
+    /// Whether the file exists, parses, and has a `[mesh]` table.
+    /// `false` ⇒ writes refuse (the absent-table refusal) and the
+    /// editor disables.
+    pub mesh_present: bool,
+    /// The configured selection: `None` = the key is absent =
+    /// all-authorized (the transparency default); `Some(vec![])` = the
+    /// explicit opt-out — the same three-state contract as
+    /// [`MeshRelaysView::selection`].
+    pub selection: Option<Vec<String>>,
+    /// The file exists but is unusable (TOML parse failure, or
+    /// `relay_selection` isn't an array of strings): the editor
+    /// disables and writes refuse — never clobber. `None` = healthy.
+    pub parse_error: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes

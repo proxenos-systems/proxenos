@@ -30,6 +30,11 @@ pub(crate) struct DaemonSession {
     user_handle: String,
     capabilities_issued: u32,
     socket_path: PathBuf,
+    /// The resolved state dir the socket was discovered in. The discovery
+    /// convention (`socket-path` lives in the daemon's own state dir) makes
+    /// this the CONNECTED daemon's state dir — the config.toml the 6.3
+    /// selection surface reads/writes, never the default dir blindly.
+    state_dir: PathBuf,
     daemon_version: String,
     /// Discovered session capability ids by grant kind (the
     /// test-client's per-call discovery, cached for the session's
@@ -48,6 +53,12 @@ impl DaemonSession {
     /// connections to the same daemon).
     pub(crate) fn socket_path(&self) -> &std::path::Path {
         &self.socket_path
+    }
+
+    /// The connected daemon's state dir (see the field doc) — the target
+    /// of the `[mesh].relay_selection` file surface (byzantion/6.3).
+    pub(crate) fn state_dir(&self) -> &std::path::Path {
+        &self.state_dir
     }
 
     fn status(&self) -> DaemonStatus {
@@ -130,8 +141,10 @@ impl DaemonSession {
 /// Resolve the daemon socket: explicit state dir if given, else the
 /// `PROXENOS_STATE_DIR` env var, else the canonical per-OS default, then
 /// the `socket-path` discovery file — byte-for-byte the test-client's
-/// convention.
-fn resolve_socket_path(state_dir: Option<String>) -> Result<PathBuf, AppError> {
+/// convention. Returns `(state_dir, socket_path)`: the resolved state dir
+/// is the connected daemon's own (the discovery convention), kept on the
+/// session for the config-file surface.
+fn resolve_state_and_socket(state_dir: Option<String>) -> Result<(PathBuf, PathBuf), AppError> {
     let state_dir = match state_dir {
         Some(p) => PathBuf::from(p),
         // No explicit (Settings) override: fall back to PROXENOS_STATE_DIR
@@ -155,7 +168,7 @@ fn resolve_socket_path(state_dir: Option<String>) -> Result<PathBuf, AppError> {
             ),
         )
     })?;
-    Ok(PathBuf::from(raw.trim()))
+    Ok((state_dir, PathBuf::from(raw.trim())))
 }
 
 /// Connect to the daemon, open a session, and report the resulting
@@ -175,7 +188,7 @@ pub async fn daemon_connect(
             .await;
     }
 
-    let socket_path = resolve_socket_path(state_dir)?;
+    let (resolved_state_dir, socket_path) = resolve_state_and_socket(state_dir)?;
     let conn = Connection::connect(&socket_path).await.map_err(|e| {
         AppError::local(
             "io",
@@ -190,6 +203,7 @@ pub async fn daemon_connect(
         user_handle: String::new(),
         capabilities_issued: 0,
         socket_path,
+        state_dir: resolved_state_dir,
         daemon_version: String::new(),
         cap_cache: HashMap::new(),
     };
@@ -307,17 +321,21 @@ mod tests {
     #[test]
     fn missing_discovery_file_is_an_io_error_naming_the_path() {
         let dir = tempfile::tempdir().unwrap();
-        let err = resolve_socket_path(Some(dir.path().display().to_string())).unwrap_err();
+        let err = resolve_state_and_socket(Some(dir.path().display().to_string())).unwrap_err();
         assert_eq!(err.code, "io");
         assert!(err.message.contains("socket-path"));
         assert!(err.message.contains("is the daemon running?"));
     }
 
     #[test]
-    fn discovery_file_contents_are_trimmed() {
+    fn discovery_file_contents_are_trimmed_and_the_state_dir_echoes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("socket-path"), "/tmp/proxd.sock\n").unwrap();
-        let path = resolve_socket_path(Some(dir.path().display().to_string())).unwrap();
+        let (state_dir, path) =
+            resolve_state_and_socket(Some(dir.path().display().to_string())).unwrap();
         assert_eq!(path, PathBuf::from("/tmp/proxd.sock"));
+        // The override dir round-trips: the session's config-file surface
+        // targets the daemon actually connected to, never the default dir.
+        assert_eq!(state_dir, dir.path());
     }
 }
