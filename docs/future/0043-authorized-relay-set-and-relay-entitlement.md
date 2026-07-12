@@ -82,7 +82,7 @@ signed payload type makes domain separation more pressing, not less). No
 format bump happens on a routine workspace-version bump; this is an
 ADR-level event.
 
-## 5. Relay entitlement without customer identity (byzantion/phase-6)
+## 5. Relay entitlement without customer identity (byzantion/phase-7, as restructured)
 
 The subscription gate for Proxenos-operated relays, preserving the
 zero-knowledge posture: the phone app (it holds BOTH the mesh root and the
@@ -99,6 +99,12 @@ the gate *mechanism* stays in the AGPL zero-knowledge floor; the entitlement
 *source* (validation service, subscription state) is managed/`ee/` tier.
 The conceded row for the ADR 0012 inventory when phase-6 opens: the linkage
 "root X is paid" — the minimum for paid infrastructure.
+
+> **Build-out (2026-07-10):**
+> [`future/0046`](0046-hosted-relay-tiering-and-free-tier-gate.md) records the
+> product split this plumbing enforces (free connection establishment / paid
+> sustained fallback), the gate mechanism verified against iroh-relay 1.0.1,
+> hosted multi-tenancy, and the UI signal.
 
 ## 6. The LAN-only posture (a supported product shape)
 

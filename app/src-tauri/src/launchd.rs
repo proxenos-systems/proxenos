@@ -225,6 +225,26 @@ pub fn proxd_refresh() -> Result<LaunchAgentStatus, AppError> {
     launch_agent_status()
 }
 
+/// byzantion/6.3: bounce the login-item daemon so a staged
+/// `relay_selection` (or any config.toml launch default) applies.
+/// `launchctl kickstart -k` kills-and-restarts the service in place —
+/// distinct from `proxd_refresh`, which on macOS is the no-op
+/// version-refresh (the atomic bundle swap). Refuses when launchd
+/// doesn't manage the daemon here (a dev run / not registered); the UI
+/// degrades to a "restart manually" hint.
+#[tauri::command]
+pub fn proxd_restart() -> Result<LaunchAgentStatus, AppError> {
+    if !is_loaded() {
+        return Err(AppError::local(
+            "unavailable",
+            "the daemon isn't running as the login item — restart it manually",
+        ));
+    }
+    launchctl(&["kickstart", "-k", &format!("{}/{LABEL}", gui_domain())])
+        .map_err(|e| AppError::local("io", format!("launchctl kickstart: {e}")))?;
+    launch_agent_status()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

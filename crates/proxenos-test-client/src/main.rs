@@ -287,7 +287,108 @@ async fn fleet_dispatch(conn: &mut Connection, cmd: &cli::FleetCommand) -> anyho
                 other => Err(anyhow!("unexpected response to QueryFleetView: {other:?}")),
             }
         }
+        cli::FleetCommand::Status => {
+            let frame = proto::ClientFrame {
+                request_id: 3,
+                body: Some(proto::client_frame::Body::QueryMeshStatus(
+                    proto::QueryMeshStatusRequest {},
+                )),
+            };
+            conn.send(&frame).await.context("send QueryMeshStatus")?;
+            let resp: proto::ServerFrame = recv_or_eof(conn, "QueryMeshStatus").await?;
+            match resp.body {
+                Some(proto::server_frame::Body::QueryMeshStatus(s)) => Ok(mesh_status_json(&s)),
+                Some(proto::server_frame::Body::Error(e)) => Err(server_error(&e)),
+                other => Err(anyhow!("unexpected response to QueryMeshStatus: {other:?}")),
+            }
+        }
     }
+}
+
+/// Render the tag-98 report (byzantion/6.1) — the operator's pre-app read
+/// and the mesh lane's assertion surface. Endpoint ids render lowercase hex
+/// (the supervisor's log convention); empty wire strings render as null so
+/// "no transition observed" and "unmeasured" read explicitly.
+fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
+    if !s.enabled {
+        return json!({ "enabled": false });
+    }
+    let nullable = |v: &str| {
+        if v.is_empty() { Value::Null } else { json!(v) }
+    };
+    let members: Vec<Value> = s
+        .members
+        .iter()
+        .map(|m| {
+            json!({
+                "device_uuid": m.device_uuid,
+                "endpoint_id": hex(&m.endpoint_id),
+                "capability_pubkey": hex(&m.capability_pubkey),
+                "user_id": m.user_id,
+                "not_after": m.not_after,
+            })
+        })
+        .collect();
+    let relays = s.relays.as_ref().map(|r| {
+        json!({
+            "authorized": r.authorized.iter().map(|a| json!({
+                "name": a.name,
+                "url": a.url,
+                "roles": a.roles,
+                "region": nullable(&a.region),
+            })).collect::<Vec<_>>(),
+            "selection": if r.selection_present { json!(r.selection) } else { Value::Null },
+            "effective": r.effective.iter().map(|e| json!({
+                "name": e.name,
+                "url": e.url,
+            })).collect::<Vec<_>>(),
+            "bootstrap_active": r.bootstrap_active,
+            "staged_rebind": r.staged_rebind,
+        })
+    });
+    let peers: Vec<Value> = s
+        .peers
+        .iter()
+        .map(|p| {
+            json!({
+                "device_uuid": p.device_uuid,
+                "endpoint_id": hex(&p.endpoint_id),
+                "presence": p.presence,
+                "gone_reason": nullable(&p.gone_reason),
+                "last_transition_at": nullable(&p.last_transition_at),
+                "rtt_ms": if p.rtt_ms == 0 { Value::Null } else { json!(p.rtt_ms) },
+                "path_kind": nullable(&p.path_kind),
+                "relay_url": nullable(&p.relay_url),
+                "advertises_inference": p.advertises_inference,
+            })
+        })
+        .collect();
+    let coordinator = s.coordinator.as_ref().map(|c| {
+        json!({
+            "serving": c.serving,
+            "served_epoch": c.served_epoch,
+            "connections": c.connections.iter().map(|conn| json!({
+                "endpoint_id": hex(&conn.endpoint_id),
+                "origin": conn.origin,
+                "connected": conn.connected,
+            })).collect::<Vec<_>>(),
+        })
+    });
+    json!({
+        "enabled": true,
+        "device_uuid": nullable(&s.device_uuid),
+        "endpoint_id": hex(&s.endpoint_id),
+        "installed_epoch": s.installed_epoch,
+        "members": members,
+        "relays": relays,
+        "peers": peers,
+        "coordinator": coordinator,
+    })
+}
+
+/// Lowercase hex for endpoint-id bytes (the supervisor's log convention).
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 async fn close_session(conn: &mut Connection) -> anyhow::Result<()> {
@@ -3132,5 +3233,45 @@ mod pool_discriminant_tests {
         assert_eq!(modality_str(Md::ModalityText as i32), "text");
         assert_eq!(modality_str(Md::ModalityVision as i32), "vision");
         assert_eq!(modality_str(Md::ModalityAudio as i32), "audio");
+    }
+
+    /// The tag-98 rendering (byzantion/6.1): mesh-off is the one-key
+    /// disabled shape; endpoint ids render lowercase hex; empty wire
+    /// strings render null (explicit "never observed"/"unmeasured").
+    #[test]
+    fn mesh_status_json_renders_disabled_hex_and_nulls() {
+        let disabled = mesh_status_json(&proto::QueryMeshStatusResponse::default());
+        assert_eq!(disabled, serde_json::json!({ "enabled": false }));
+
+        let s = proto::QueryMeshStatusResponse {
+            enabled: true,
+            device_uuid: "dev-a".to_string(),
+            endpoint_id: vec![0xab, 0xcd],
+            installed_epoch: 2,
+            members: vec![],
+            relays: None,
+            peers: vec![proto::MeshPeerProto {
+                device_uuid: "dev-b".to_string(),
+                endpoint_id: vec![0x01],
+                presence: "gone".to_string(),
+                gone_reason: String::new(),
+                last_transition_at: String::new(),
+                rtt_ms: 0,
+                path_kind: String::new(),
+                relay_url: String::new(),
+                advertises_inference: false,
+            }],
+            coordinator: None,
+        };
+        let v = mesh_status_json(&s);
+        assert_eq!(v["endpoint_id"], "abcd");
+        assert_eq!(v["installed_epoch"], 2);
+        let p = &v["peers"][0];
+        assert_eq!(p["endpoint_id"], "01");
+        assert_eq!(p["presence"], "gone");
+        assert!(p["gone_reason"].is_null(), "empty renders null");
+        assert!(p["last_transition_at"].is_null());
+        assert!(p["rtt_ms"].is_null(), "0 = unmeasured renders null");
+        assert!(p["path_kind"].is_null());
     }
 }

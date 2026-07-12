@@ -753,3 +753,183 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     drop(conn);
     h.shutdown().await;
 }
+
+// =============================================================================
+// byzantion/6.1 — the mesh-status read (tag 98): PoolManage-gated; mesh-off
+// is `enabled = false` (a state, never an error); the report relays verbatim
+// from the source; a supervisor gone mid-shutdown answers unavailable.
+// Hermetic + iroh-free (the kernel seam is a trait; the test installs a fake
+// source where the daemon normally wires the supervisor adapter).
+// =============================================================================
+
+fn query_mesh_status_frame(req_id: u64) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::QueryMeshStatus(
+            proto::QueryMeshStatusRequest {},
+        )),
+    }
+}
+
+/// A canned tag-98 source: relays a fixed report until `fail` flips, then
+/// errors like a supervisor gone mid-shutdown.
+struct FakeMeshStatus {
+    report: proto::QueryMeshStatusResponse,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl proxenos_kernel::a2a::MeshStatusSource for FakeMeshStatus {
+    async fn status(
+        &self,
+    ) -> Result<proto::QueryMeshStatusResponse, proxenos_kernel::a2a::MeshStatusError> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(proxenos_kernel::a2a::MeshStatusError {
+                message: "the mesh supervisor stopped".to_string(),
+            });
+        }
+        Ok(self.report.clone())
+    }
+}
+
+#[tokio::test]
+async fn query_mesh_status_gates_and_relays_the_report() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    conn.send(&open_session_frame(1)).await.unwrap();
+    let _open: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+
+    // Handle unset = mesh off (no [mesh] config, a mesh-less build, or the
+    // pre-wire window): the clean disabled shape — a SUCCESS response, so
+    // the pane's empty state needs no error-code archaeology.
+    conn.send(&query_mesh_status_frame(2)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(frame.request_id, 2);
+    match frame.body {
+        Some(proto::server_frame::Body::QueryMeshStatus(s)) => {
+            assert!(!s.enabled, "mesh-off reads enabled = false");
+            assert!(s.members.is_empty() && s.peers.is_empty(), "empty body");
+            assert!(s.relays.is_none() && s.coordinator.is_none());
+        }
+        other => panic!("expected QueryMeshStatus, got {other:?}"),
+    }
+
+    // Install a canned source (the daemon's adapter seat) and read the
+    // report back verbatim.
+    let report = proto::QueryMeshStatusResponse {
+        enabled: true,
+        device_uuid: "dev-self".to_string(),
+        endpoint_id: vec![0xaa; 32],
+        installed_epoch: 3,
+        members: vec![proto::MeshMemberProto {
+            device_uuid: "dev-odin".to_string(),
+            endpoint_id: vec![0xbb; 32],
+            capability_pubkey: vec![0x04; 33],
+            user_id: "operator".to_string(),
+            not_after: "2027-01-01T00:00:00Z".to_string(),
+        }],
+        relays: Some(proto::MeshRelaysProto {
+            authorized: vec![proto::MeshRelayAuthorizedProto {
+                name: "fsn1".to_string(),
+                url: "https://fsn1.relay.example".to_string(),
+                roles: 1,
+                region: "eu-fsn1".to_string(),
+            }],
+            selection_present: true,
+            selection: vec!["fsn1".to_string()],
+            effective: vec![proto::MeshRelayEffectiveProto {
+                name: "fsn1".to_string(),
+                url: "https://fsn1.relay.example".to_string(),
+            }],
+            bootstrap_active: false,
+            staged_rebind: true,
+        }),
+        peers: vec![proto::MeshPeerProto {
+            device_uuid: "dev-odin".to_string(),
+            endpoint_id: vec![0xbb; 32],
+            presence: "gone".to_string(),
+            gone_reason: "keepalive_timeout".to_string(),
+            last_transition_at: "2026-07-11T00:00:00Z".to_string(),
+            rtt_ms: 0,
+            path_kind: "relay".to_string(),
+            relay_url: "https://fsn1.relay.example".to_string(),
+            advertises_inference: true,
+        }],
+        coordinator: Some(proto::MeshCoordinatorProto {
+            serving: true,
+            served_epoch: 3,
+            connections: vec![proto::MeshCoordinatorConnProto {
+                endpoint_id: vec![0xcc; 32],
+                origin: "static".to_string(),
+                connected: true,
+            }],
+        }),
+    };
+    let source = Arc::new(FakeMeshStatus {
+        report: report.clone(),
+        fail: std::sync::atomic::AtomicBool::new(false),
+    });
+    assert!(h.kernel.mesh_status.set(source.clone()).is_ok());
+
+    conn.send(&query_mesh_status_frame(3)).await.unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert_eq!(frame.request_id, 3);
+    match frame.body {
+        Some(proto::server_frame::Body::QueryMeshStatus(s)) => {
+            assert_eq!(s, report, "the report relays verbatim");
+        }
+        other => panic!("expected QueryMeshStatus, got {other:?}"),
+    }
+
+    // The supervisor gone mid-shutdown: unavailable (the standing wire
+    // codes — no new strings).
+    source.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    conn.send(&query_mesh_status_frame(4)).await.unwrap();
+    let msg = expect_error(&mut conn, 4, error_codes::UNAVAILABLE).await;
+    assert!(msg.contains("supervisor"), "names the failure: {msg}");
+
+    // The gate arm: revoke the session's PoolManage (the tag-97 twin's
+    // discipline — the same grant, the same refusal).
+    conn.send(&proto::ClientFrame {
+        request_id: 5,
+        body: Some(proto::client_frame::Body::ListCapabilities(
+            proto::ListCapabilitiesRequest {
+                scope: "session".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    let pool_manage_id = match frame.body {
+        Some(proto::server_frame::Body::ListCapabilities(l)) => l
+            .capabilities
+            .iter()
+            .find(|c| c.grant_kind == "pool_manage")
+            .expect("the owner session holds PoolManage")
+            .id
+            .clone(),
+        other => panic!("expected ListCapabilities, got {other:?}"),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 6,
+        body: Some(proto::client_frame::Body::RevokeCapability(
+            proto::RevokeCapabilityRequest {
+                capability_id: pool_manage_id,
+                reason: "test".to_string(),
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let frame: proto::ServerFrame = conn.recv().await.unwrap().unwrap();
+    assert!(matches!(
+        frame.body,
+        Some(proto::server_frame::Body::RevokeCapability(_))
+    ));
+    conn.send(&query_mesh_status_frame(7)).await.unwrap();
+    expect_error(&mut conn, 7, error_codes::PERMISSION_DENIED).await;
+
+    drop(conn);
+    h.shutdown().await;
+}

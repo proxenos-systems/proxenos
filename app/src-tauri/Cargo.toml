@@ -94,6 +94,17 @@ proxenos-types = { workspace = true, optional = true }
 # Already a workspace dep (the daemon parses the same file with it); the
 # off-switch writes via a line-scoped edit, so no format-preserving editor.
 toml = { workspace = true, optional = true }
+# byzantion/6.3 (ADR 0021 d3): the format-preserving `[mesh].relay_selection`
+# write — the app's ONE config-write surface (mesh_config.rs). Key-scoped
+# edits that keep comments/layout/every-other-key byte-identical; the daemon
+# never gains this dep (its strict serde parse stands).
+toml_edit = { workspace = true, optional = true }
+# byzantion/6.4 (ceremony.rs): `sha2` renders the seat's root fingerprint
+# (the RootQR recipe — SHA-256 of the root-pub file bytes); `url` is the
+# mint-mirror relay validation's parse (the SAME parsed-equality uniqueness
+# key `proxenos-mesh-cert` uses at mint). Both already workspace deps.
+sha2 = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
@@ -138,6 +149,9 @@ desktop = [
     "dep:proxenos-store",
     "dep:proxenos-types",
     "dep:toml",
+    "dep:toml_edit",
+    "dep:sha2",
+    "dep:url",
     "dep:uuid",
     "dep:zeroize",
 ]

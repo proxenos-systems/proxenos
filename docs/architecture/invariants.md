@@ -1263,8 +1263,14 @@ Capabilities above; this section covers the app + the distribution build.)
   `route_policy`, `log_level`, `backend`); an absent file is ordinary, a
   malformed / unknown-key file fails startup. App UI preferences stay
   client-side in the app's localStorage (the state-dir override can't live in a
-  state-dir file — chicken-and-egg). No new authority, no audit kind. Impl:
-  `proxenos-daemon/src/config.rs`.
+  state-dir file — chicken-and-egg). The app's config-file write surface is
+  KEY-SCOPED and enumerated: `http_listen` (v1.0/8.6) and
+  `[mesh].relay_selection` (byzantion/6.3, ADR 0021 — format-preserving via
+  `toml_edit`, app core only; refuses a malformed file; never touches another
+  key). Both are launch-defaults semantics — "applies at daemon restart" is
+  stated in the UI, and the daemon gains no write RPC and no config re-read
+  (`future/0045` records the live-reload upgrade + its triggers). No new
+  authority, no audit kind. Impl: `proxenos-daemon/src/config.rs`.
 - **Updater trust model: pinned pubkey, signed static manifest, downloads in
   the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
   the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
@@ -1298,6 +1304,15 @@ Capabilities above; this section covers the app + the distribution build.)
   generic"` self-check (`is_release_signed`) — Apple-anchored ⇒ quiet,
   ad-hoc/unsigned ⇒ advisory. No RPC, no audit kind; resolves the Phase-3.8
   unconditional-advisory follow-up.
+- **The Fleet pane (byzantion/6.2) is an ordinary read surface.** It rides the
+  owner session's existing `pool_manage` over the mesh-status read — tag 98,
+  the pane's ONLY wire read as-built (the staged annotation's "tags 97/98"
+  named the surface's shared gate; tag 98 is the tag-97 twin and the pane never
+  consumes the tag-97 inventory) — with no new authority (Principle 17
+  verbatim), polls on a fast fixed cadence (2.5 s, client-side; no daemon push
+  channel exists), and is ALWAYS in the nav — a daemon without `[mesh]` renders
+  the friendly empty state (runtime nav insertion is rejected under no-CLS).
+  Its DTOs are codegen'd like every other command's.
 
 ---
 
@@ -1937,6 +1952,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   override). Coord serving is membership-admission-gated only —
   deliberately NO capability envelope (it distributes self-authenticating
   artifacts and exercises no authority).
+- **The mesh-status read (byzantion/6.1, ADR 0021).** `query_mesh_status`
+  (IPC tag 98, `PoolManage`-gated — the tag-97 twin; the `PoolObserve`
+  split stays the recorded org-tier trigger) surfaces the seat's OWN
+  mesh state out of the supervisor loop via the `Event`-reply idiom:
+  per-peer presence (state + `GoneReason` string + last-transition
+  timestamp + RTT + last path kind/relay — RAM-only advisory retention,
+  observation-based, never authorization inputs, reset at restart), the
+  installed epoch + membership, the relay ceiling + `relay_selection` +
+  the effective set + bootstrap/staged posture, and the coordinator
+  SERVING flag. It never dials, never mints, and adds NO audit kinds.
+  **It exposes nothing about served coordinator traffic** — no fetcher
+  roster, no fetch counts (the ADR 0020 ZDR posture; the org-era
+  durable-evidence trigger recorded there governs any revisit). A
+  mesh-off daemon answers `enabled = false`, never an error.
 - **The NodeAddr directory is advisory — never authorization, never
   identity.** Entries are self-published about-self by members —
   `{endpoint_id, services (ALPN-segment strings; the service-string registry
@@ -1998,6 +2027,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, 0600,
   hex-seed, never logged, at-rest wrap rides `future/0036`.
+  The app carries a SECOND composer (byzantion/6.4, ceiling-only over
+  the unchanged membership): it emits the same v3 schema under the same
+  mint-mirror validation and the same explicit-LAN-only discipline;
+  `spikes/iroh-mesh` remains the reference implementation and composer
+  parity is fixture-pinned in the app core's tests. The phone's diff +
+  replay ledger remain the gate; the app never signs and holds no key
+  custody.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with
@@ -2051,6 +2087,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   authorized-relay path on epoch advance, holds; re-establishment is via
   the standing relay once the peer advances epoch). Full close text in the
   PRD 5.5 section.
+- **The fleet UI is recorded-live as of byzantion/6.5**
+  (`results/M6.5.jsonl`): the operator drove the real fleet from the
+  control-plane app on macOS AND Linux — live offline detection with
+  reasons and timestamps, per-peer path attribution, a relay-selection
+  change applied through the config file + restart with the staged
+  state rendered honestly, and a ceiling ceremony composed in-app and
+  signed on the phone as a real epoch advance — with the audit kind
+  set untouched at 51 and the daemon's only growth one read RPC.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the

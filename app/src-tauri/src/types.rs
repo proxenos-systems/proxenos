@@ -664,6 +664,39 @@ pub struct EndpointListenStatus {
     pub address: Option<String>,
 }
 
+/// The `[mesh].relay_selection` file posture for the Fleet pane's
+/// selection editor (byzantion/6.3, ADR 0021 d3) — read from the
+/// CONNECTED daemon's `<state_dir>/config.toml` (the session's resolved
+/// state dir), never the default dir blindly. A change applies at the
+/// daemon's next restart (`docs/future/0045` records the live-reload
+/// upgrade); the tag-98 read reports what the RUNNING daemon captured
+/// at startup, so file-vs-running is the pane's staged diff.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct FleetSelectionStatus {
+    /// Absolute path of the config file this surface reads/writes —
+    /// for error/display copy only.
+    pub config_path: String,
+    /// Whether the connected daemon's state dir is the per-OS default.
+    /// The login service (launchd/systemd) manages the default-dir
+    /// daemon, so this gates the in-app restart affordance — never
+    /// offer to bounce a daemon other than the one being edited.
+    pub default_state_dir: bool,
+    /// Whether the file exists, parses, and has a `[mesh]` table.
+    /// `false` ⇒ writes refuse (the absent-table refusal) and the
+    /// editor disables.
+    pub mesh_present: bool,
+    /// The configured selection: `None` = the key is absent =
+    /// all-authorized (the transparency default); `Some(vec![])` = the
+    /// explicit opt-out — the same three-state contract as
+    /// [`MeshRelaysView::selection`].
+    pub selection: Option<Vec<String>>,
+    /// The file exists but is unusable (TOML parse failure, or
+    /// `relay_selection` isn't an array of strings): the editor
+    /// disables and writes refuse — never clobber. `None` = healthy.
+    pub parse_error: Option<String>,
+}
+
 /// A command failure crossing the webview boundary. `code` carries the
 /// daemon's wire error code verbatim when the failure came from IPC
 /// (the eight append-only strings), or one of the app-local codes
@@ -686,6 +719,240 @@ impl AppError {
             message: message.into(),
         }
     }
+}
+
+/// The seat's own mesh report (byzantion/6.2) — the tag-98 read
+/// projected for the Fleet pane. `enabled = false` means no mesh on
+/// this daemon (no `[mesh]` config, a mesh-less build, or the pre-wire
+/// startup window) — a state, never an error; every other field is
+/// then its empty default and the pane renders the mesh-off state
+/// without touching them. RAM-only advisory throughout (presence/path/
+/// RTT are observations, never authorization inputs), and structurally
+/// silent about served coordinator traffic (the ADR 0020 ZDR posture).
+/// Wire sentinels are normalized here — empty string / zero → `None` —
+/// so the frontend never re-interprets them.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshStatusView {
+    /// Whether the daemon holds a live mesh supervisor.
+    pub enabled: bool,
+    /// This seat's device UUID; `None` = not (yet) in the installed set.
+    pub device_uuid: Option<String>,
+    /// This seat's transport identity, lowercase hex; empty while
+    /// `enabled` is false.
+    pub endpoint_id: String,
+    /// The installed membership epoch; 0 = nothing installed (the
+    /// bootstrap window). Epochs are small integers, far under 2^53.
+    #[ts(type = "number")]
+    pub installed_epoch: u64,
+    /// The CURRENT authorized set, self included (revoked members never
+    /// render — filtered at decode).
+    pub members: Vec<MeshMemberView>,
+    pub relays: MeshRelaysView,
+    /// Non-self members with their presence facts; keyed by
+    /// `device_uuid`.
+    pub peers: Vec<MeshPeerView>,
+    pub coordinator: MeshCoordinatorView,
+}
+
+/// One installed-set member, verbatim from the snapshot's cert
+/// payloads. Carries NO display name — `CertPayload` has none; names
+/// are a byzantion/6.4 concern.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshMemberView {
+    /// Canonical mesh identity (UUID).
+    pub device_uuid: String,
+    /// The transport key, lowercase hex.
+    pub endpoint_id: String,
+    /// The cert's capability pubkey (SEC1), lowercase hex.
+    pub capability_pubkey: String,
+    /// The seat's user id, as minted.
+    pub user_id: String,
+    /// Cert expiry, RFC 3339.
+    pub not_after: String,
+}
+
+/// The seat's relay posture: the authorized ceiling, the operator's
+/// selection beneath it, the effective intersection, and the two
+/// window flags. The byzantion/6.3 selection editor mounts over this.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshRelaysView {
+    /// The installed ceiling (ADR 0019), verbatim from the signed
+    /// snapshot.
+    pub authorized: Vec<MeshRelayAuthorizedView>,
+    /// `relay_selection` as configured. `None` = the key is absent =
+    /// all-authorized (the transparency default); `Some(vec![])` = the
+    /// explicit opt-out-of-every-relay posture. The wire's
+    /// `selection_present` marker folds in here and never crosses the
+    /// webview boundary.
+    pub selection: Option<Vec<String>>,
+    /// The effective set (authorized ∩ selected) — what binds and
+    /// self-publishes.
+    pub effective: Vec<MeshRelayEffectiveView>,
+    /// Installed epoch 0: nothing installed, config `relay_urls` in
+    /// force.
+    pub bootstrap_active: bool,
+    /// A nonempty effective set with no relay transport bound — staged
+    /// until the daemon restarts (the byzantion/5.3 0→n floor).
+    pub staged_rebind: bool,
+}
+
+/// One authorized relay of the installed ceiling.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshRelayAuthorizedView {
+    /// The ceremony name — the selection/display key.
+    pub name: String,
+    /// The signed raw URL string, byte-exact as minted.
+    pub url: String,
+    /// The closed role bitflags (`RELAY_ROLE_RELAY` = bit 1); carried
+    /// verbatim, unrendered in 6.2.
+    pub roles: u32,
+    /// Advisory display tag; `None` = unspecified.
+    pub region: Option<String>,
+}
+
+/// One relay of the effective set.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshRelayEffectiveView {
+    pub name: String,
+    pub url: String,
+}
+
+/// One peer row: presence + reason + the RAM-only 6.1 retentions
+/// (last-transition timestamp, last-sampled path). A member with no
+/// connection history reads `gone` with every optional field `None` —
+/// never an error. A gone peer may retain its last path (the
+/// offline-demo datum).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshPeerView {
+    /// Canonical mesh identity (UUID) — the row key.
+    pub device_uuid: String,
+    /// The transport key, lowercase hex.
+    pub endpoint_id: String,
+    /// Presence fold discriminant: `"up"` | `"degraded"` | `"gone"`
+    /// (append-only, mirroring the supervisor's set).
+    pub presence: String,
+    /// Raw `GoneReason` string (append-only vocab, possibly
+    /// parametrized — e.g. `peer_closed(code=…, reason=…)`); `None`
+    /// unless gone with a recorded reason.
+    pub gone_reason: Option<String>,
+    /// RFC 3339 timestamp of the last presence transition; `None` =
+    /// never observed.
+    pub last_transition_at: Option<String>,
+    /// Advisory smoothed RTT in ms; `None` = unmeasured (wire 0).
+    pub rtt_ms: Option<u32>,
+    /// Last-sampled path kind: `"direct"` | `"relay"` | `"mixed"` |
+    /// `"unknown"` (append-only, the path_report vocabulary); `None` =
+    /// never sampled.
+    pub path_kind: Option<String>,
+    /// The relay URL accompanying relay-involved path kinds.
+    pub relay_url: Option<String>,
+    /// The advisory directory flag: the peer advertises the fleet
+    /// inference service.
+    pub advertises_inference: bool,
+}
+
+/// The coordinator surface: whether THIS seat serves
+/// `proxenos/coord/1`, and its own client-side targets. Deliberately
+/// nothing about served clients (no fetcher roster — ZDR).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshCoordinatorView {
+    pub serving: bool,
+    /// The epoch a fetch would serve = the installed epoch; 0 when
+    /// serving with nothing installed yet.
+    #[ts(type = "number")]
+    pub served_epoch: u64,
+    pub connections: Vec<MeshCoordinatorConnView>,
+}
+
+/// One of the seat's OWN client-side coordinator targets.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct MeshCoordinatorConnView {
+    /// The target's transport key, lowercase hex.
+    pub endpoint_id: String,
+    /// `"static"` (config) | `"derived"` (directory-learned).
+    pub origin: String,
+    /// A live session exists (advisory).
+    pub connected: bool,
+}
+
+/// One relay row of a compose draft (byzantion/6.4): the operator's
+/// requested ceiling entry, `{name, url, region?}` exactly as the v3
+/// ceremony request emits it — `roles` never appears (mint force-stamps
+/// it). Crosses the boundary inbound, hence `Deserialize`.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyRelayInput {
+    /// The stable ceremony name — the diff/display key.
+    pub name: String,
+    /// The raw URL string (signed byte-exact if minted).
+    pub url: String,
+    /// Advisory display tag; `None` = unspecified (an empty or
+    /// whitespace-only value normalizes to `None` at the boundary).
+    pub region: Option<String>,
+}
+
+/// The compose preview (byzantion/6.4): mint-mirror validation, the
+/// diff-from-current as relay rows, and the seat's root fingerprint for
+/// the mandatory phone comparison. The replay digest is deliberately
+/// NOT here — it is phone-internal by design.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyPreview {
+    /// Mint-mirror refusals (UX-loud pre-validation; the cert crate
+    /// re-validates authoritatively at mint). Empty = composable.
+    pub errors: Vec<String>,
+    /// Requested-vs-installed ceiling, keyed by stable name.
+    pub rows: Vec<CeremonyDiffRow>,
+    /// The requested ceiling is empty — the explicit LAN-only posture;
+    /// compose refuses without the confirmation.
+    pub lan_only: bool,
+    /// Member names exactly as the request will emit them: verbatim
+    /// `device_uuid`s from the installed set (the phone-baseline names;
+    /// the phone diff renders any mismatch as member churn).
+    pub member_names: Vec<String>,
+    /// The installed epoch the baseline was read at (display only —
+    /// the request itself stays epoch-free; the signer owns epoch
+    /// monotonicity).
+    #[ts(type = "number")]
+    pub baseline_epoch: u64,
+    /// `sha256(root-pub bytes)[..8]` as four hex groups (the RootQR
+    /// recipe); `None` when unreadable — see `fingerprint_error`.
+    pub fingerprint: Option<String>,
+    /// Why the fingerprint is unavailable; `None` = healthy.
+    pub fingerprint_error: Option<String>,
+}
+
+/// One row of the requested-vs-installed relay diff. Keyed by the
+/// stable name: URL rotation or a region change under a name is a
+/// CHANGED row, never remove+re-add (the phone's diff discipline).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyDiffRow {
+    /// `"added"` | `"removed"` | `"changed"` | `"unchanged"`.
+    pub kind: String,
+    pub name: String,
+    /// The requested entry; `None` on removed rows.
+    pub url: Option<String>,
+    pub region: Option<String>,
+    /// The installed-ceiling entry; `None` on added rows.
+    pub prior_url: Option<String>,
+    pub prior_region: Option<String>,
+}
+
+/// Outcome of compose-and-save. `path: None` = the operator canceled
+/// the save dialog (a state, not an error).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyComposed {
+    pub path: Option<String>,
 }
 
 /// One deterministic style-lint check on a staged response (commit

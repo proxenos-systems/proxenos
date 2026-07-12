@@ -227,3 +227,60 @@ pub(crate) async fn handle_query_fleet_view(
     .await?;
     Ok(())
 }
+
+/// Handle `QueryMeshStatus` (tag 98, byzantion/6.1 — ADR 0021): the seat's
+/// own mesh state out of the supervisor loop, RAM-only advisory and strictly
+/// LOCAL (no dial, no mint, no audit append — tag-97 parity: reads are not
+/// consequential operations). Session-gated on HOLDING `PoolManage`, the
+/// same grant as the fleet-view read (`PoolObserve` is the recorded
+/// org-tier split, not built). A daemon without mesh answers
+/// `enabled = false` — a state, not an error — so the pane's empty state
+/// needs no error-code archaeology; `unavailable` is reserved for a
+/// supervisor gone mid-shutdown.
+pub(crate) async fn handle_query_mesh_status(
+    kernel: &Arc<Kernel>,
+    conn: &mut Connection,
+    request_id: u64,
+    user: &proxenos_identity::User,
+    session_id: SessionId,
+) -> Result<(), KernelError> {
+    if !require_session_grant(
+        kernel,
+        conn,
+        request_id,
+        user.id,
+        session_id,
+        &CapabilityGrant::PoolManage,
+        "query_mesh_status",
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    // No handle = no mesh on this seat (no [mesh] config, a mesh-less
+    // build, or the pre-wire startup window): the clean disabled shape.
+    let Some(source) = kernel.mesh_status.get() else {
+        conn.send(&proto::ServerFrame {
+            request_id,
+            body: Some(proto::server_frame::Body::QueryMeshStatus(
+                proto::QueryMeshStatusResponse::default(),
+            )),
+        })
+        .await?;
+        return Ok(());
+    };
+    match source.status().await {
+        Ok(report) => {
+            conn.send(&proto::ServerFrame {
+                request_id,
+                body: Some(proto::server_frame::Body::QueryMeshStatus(report)),
+            })
+            .await?;
+            Ok(())
+        }
+        Err(e) => {
+            send_error(conn, request_id, error_codes::UNAVAILABLE, &e.message).await?;
+            Ok(())
+        }
+    }
+}

@@ -1042,6 +1042,14 @@ async fn main() -> anyhow::Result<()> {
             capability_key_path,
         );
         let _ = kernel.peer_audit.set(std::sync::Arc::new(dialer));
+        // byzantion/6.1: the mesh-status read's source — wired whenever mesh
+        // is on (the dialer's discipline, NOT the puller's opt-in gate): the
+        // tag-98 read answers on every mesh seat.
+        let _ = kernel
+            .mesh_status
+            .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
+                supervisor.mesh_status_client(),
+            )));
         // byzantion/4.2: the fleet-view puller — a kernel periodic task on
         // the reconcile_pools idiom (immediate first tick), gated on the
         // operator's `use_fleet_inference` opt-in.

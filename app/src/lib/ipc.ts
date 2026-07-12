@@ -27,6 +27,19 @@ import type { LocalEngineProbe } from "./bindings/LocalEngineProbe";
 import type { LaunchAgentStatus } from "./bindings/LaunchAgentStatus";
 import type { ProxdRefreshState } from "./bindings/ProxdRefreshState";
 import type { EndpointListenStatus } from "./bindings/EndpointListenStatus";
+import type { FleetSelectionStatus } from "./bindings/FleetSelectionStatus";
+import type { MeshStatusView } from "./bindings/MeshStatusView";
+import type { MeshMemberView } from "./bindings/MeshMemberView";
+import type { MeshRelaysView } from "./bindings/MeshRelaysView";
+import type { MeshRelayAuthorizedView } from "./bindings/MeshRelayAuthorizedView";
+import type { MeshRelayEffectiveView } from "./bindings/MeshRelayEffectiveView";
+import type { MeshPeerView } from "./bindings/MeshPeerView";
+import type { MeshCoordinatorView } from "./bindings/MeshCoordinatorView";
+import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
+import type { CeremonyRelayInput } from "./bindings/CeremonyRelayInput";
+import type { CeremonyPreview } from "./bindings/CeremonyPreview";
+import type { CeremonyDiffRow } from "./bindings/CeremonyDiffRow";
+import type { CeremonyComposed } from "./bindings/CeremonyComposed";
 import type { StageRequest } from "./bindings/StageRequest";
 import type { StageResult } from "./bindings/StageResult";
 import type { StageResponse } from "./bindings/StageResponse";
@@ -55,6 +68,19 @@ export type {
   LaunchAgentStatus,
   ProxdRefreshState,
   EndpointListenStatus,
+  FleetSelectionStatus,
+  MeshStatusView,
+  MeshMemberView,
+  MeshRelaysView,
+  MeshRelayAuthorizedView,
+  MeshRelayEffectiveView,
+  MeshPeerView,
+  MeshCoordinatorView,
+  MeshCoordinatorConnView,
+  CeremonyRelayInput,
+  CeremonyPreview,
+  CeremonyDiffRow,
+  CeremonyComposed,
   StageRequest,
   StageResult,
   StageResponse,
@@ -238,6 +264,14 @@ export function proxdRefresh(): Promise<LaunchAgentStatus> {
   return invoke<LaunchAgentStatus>("proxd_refresh");
 }
 
+/** Restart the login-service daemon (launchctl kickstart -k / systemctl --user
+ * restart) so a staged config.toml launch default applies (byzantion/6.3).
+ * Refuses when the app doesn't manage the daemon here — the UI degrades to a
+ * "restart manually" hint. Drops live sessions; operator-initiated. */
+export function proxdRestart(): Promise<LaunchAgentStatus> {
+  return invoke<LaunchAgentStatus>("proxd_restart");
+}
+
 /** Launch-default state of the loopback inference listener, read from
  * `config.toml`. (v1.0/8r — the endpoint is safe-and-visible by default.) */
 export function endpointListenStatus(): Promise<EndpointListenStatus> {
@@ -277,6 +311,56 @@ export function routeDryRun(args: {
   policyOverride: string | null;
 }): Promise<DryRunOutcome> {
   return invoke<DryRunOutcome>("route_dry_run", args);
+}
+
+/** The seat's own mesh report (tag 98, RAM-only advisory). `enabled:
+ * false` = mesh isn't configured on this daemon — a state, not an
+ * error. Rejects with `disconnected` when no session is open. */
+export function fleetStatus(): Promise<MeshStatusView> {
+  return invoke<MeshStatusView>("fleet_status");
+}
+
+/** The `[mesh].relay_selection` posture of the CONNECTED daemon's
+ * config.toml (byzantion/6.3 — the file half of the staged diff; the
+ * tag-98 read reports what the running daemon captured at startup).
+ * Rejects with `disconnected` when no session is open. */
+export function fleetSelectionStatus(): Promise<FleetSelectionStatus> {
+  return invoke<FleetSelectionStatus>("fleet_selection_status");
+}
+
+/** Write the relay selection (null = remove the key = the all-authorized
+ * default; [] = the explicit opt-out). Key-scoped + format-preserving;
+ * refuses a malformed file or a missing [mesh] table. Applies at the
+ * daemon's next restart. */
+export function fleetSelectionSet(
+  selection: string[] | null,
+): Promise<FleetSelectionStatus> {
+  return invoke<FleetSelectionStatus>("fleet_selection_set", { selection });
+}
+
+/** The ceremony-compose preview (byzantion/6.4): mint-mirror validation
+ * of the drafted relay set, the diff-from-current as relay rows, the
+ * members the request will carry (verbatim device_uuids), and the
+ * seat's root fingerprint for the mandatory phone comparison. Rejects
+ * on baseline problems (disconnected / mesh off / bootstrap window). */
+export function ceremonyPreview(
+  relays: CeremonyRelayInput[],
+): Promise<CeremonyPreview> {
+  return invoke<CeremonyPreview>("ceremony_preview", { relays });
+}
+
+/** Compose the v3 ceremony request (fresh baseline read, fresh
+ * ceremony_id) and hand it off through the save-file dialog.
+ * `path: null` = the operator canceled the dialog. An empty relay set
+ * refuses unless `lanOnlyConfirmed` (the composer XOR discipline). */
+export function composeCeilingRequest(
+  relays: CeremonyRelayInput[],
+  lanOnlyConfirmed: boolean,
+): Promise<CeremonyComposed> {
+  return invoke<CeremonyComposed>("compose_ceiling_request", {
+    relays,
+    lanOnlyConfirmed,
+  });
 }
 
 /** Every active credential owned by the operator (metadata only — the

@@ -11,6 +11,7 @@
   import { daemon, refresh } from "./lib/daemon.svelte";
   import { clearJobs, initJobEvents } from "./lib/jobs.svelte";
   import CredentialsPane from "./lib/panes/CredentialsPane.svelte";
+  import FleetPane from "./lib/panes/FleetPane.svelte";
   import OnboardingPane from "./lib/panes/OnboardingPane.svelte";
   import PoolsPane from "./lib/panes/PoolsPane.svelte";
   import RecipesPane from "./lib/panes/RecipesPane.svelte";
@@ -85,6 +86,8 @@
       <PoolsPane />
     {:else if ui.active === "Routing"}
       <RoutingPane />
+    {:else if ui.active === "Fleet"}
+      <FleetPane />
     {:else if ui.active === "Credentials"}
       <CredentialsPane />
     {:else if ui.active === "Settings"}

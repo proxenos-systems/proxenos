@@ -121,10 +121,26 @@ pub(crate) async fn client(
             }
         };
         tracing::info!(target: "mesh", coordinator = %hex(&target.id), "coordinator_connected");
+        // The byzantion/6.1 session edges: advisory connectedness for the
+        // status report (coordinator connections have no registry entry, so
+        // this is their one signal into the loop). Best-effort — a stopped
+        // loop has no report to serve.
+        let _ = tx
+            .send(Event::CoordinatorSession {
+                id: target.id,
+                connected: true,
+            })
+            .await;
         session(
             &conn, &authority, &self_addr, &installed, &ceiling, poll, &tx, &shutdown,
         )
         .await;
+        let _ = tx
+            .send(Event::CoordinatorSession {
+                id: target.id,
+                connected: false,
+            })
+            .await;
         if shutdown.is_cancelled() {
             conn.close(crate::CLOSE_SHUTDOWN, b"shutdown");
             return;

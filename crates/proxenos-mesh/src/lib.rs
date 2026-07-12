@@ -154,8 +154,8 @@ pub use proxenos_mesh_cert::{
 };
 #[cfg(feature = "mesh")]
 pub use supervisor::{
-    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshSupervisor,
-    PeerStatus, PeerStatusClient, StaticPeer,
+    CoordinatorPeer, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError, MeshStatusClient,
+    MeshSupervisor, PeerStatus, PeerStatusClient, StaticPeer,
 };
 
 /// The presence ALPN — always bound by the supervisor (see the crate-level

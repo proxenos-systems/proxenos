@@ -1,0 +1,43 @@
+{
+  "ceremony_id": "f4b2e9c0-0000-4000-8000-000000000000",
+  "members": [
+    {
+      "capability_pubkey": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "endpoint_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "mac"
+    },
+    {
+      "capability_pubkey": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+      "endpoint_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "name": "odin"
+    },
+    {
+      "capability_pubkey": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "endpoint_id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "name": "frigg"
+    },
+    {
+      "capability_pubkey": "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+      "endpoint_id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "name": "agora"
+    },
+    {
+      "capability_pubkey": "c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5",
+      "endpoint_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "name": "pub"
+    }
+  ],
+  "relays": [
+    {
+      "name": "fsn1",
+      "region": "eu-fsn1",
+      "url": "https://fsn1.relay.proxenos.systems"
+    },
+    {
+      "name": "hel1",
+      "region": "eu-hel1",
+      "url": "https://hel1.relay.proxenos.systems"
+    }
+  ],
+  "version": 3
+}
