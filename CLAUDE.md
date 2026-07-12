@@ -446,7 +446,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   PTY attach 91 (v1.0/8.1 — the one mode-switching RPC besides tag 50), async
   jobs 92–95 (v1.0/8.2), mesh a2a `query_peer_audit` 96 (byzantion/3.2),
   fleet-view read `query_fleet_view` 97 (byzantion/4.2 — a local
-  `PoolManage`-gated read, not a peer dial)
+  `PoolManage`-gated read, not a peer dial), mesh-status read
+  `query_mesh_status` 98 (byzantion/6.1 — the tag-97 twin)
   (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24, `mesh_inference` at 25 —
   byzantion/4.3, never template-seeded); `ExecCommandProto` /
