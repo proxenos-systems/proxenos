@@ -2087,6 +2087,14 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   authorized-relay path on epoch advance, holds; re-establishment is via
   the standing relay once the peer advances epoch). Full close text in the
   PRD 5.5 section.
+- **The fleet UI is recorded-live as of byzantion/6.5**
+  (`results/M6.5.jsonl`): the operator drove the real fleet from the
+  control-plane app on macOS AND Linux — live offline detection with
+  reasons and timestamps, per-peer path attribution, a relay-selection
+  change applied through the config file + restart with the staged
+  state rendered honestly, and a ceiling ceremony composed in-app and
+  signed on the phone as a real epoch advance — with the audit kind
+  set untouched at 51 and the daemon's only growth one read RPC.
 - **fsn1 is GRADUATED — the standing relay's posture is the durable SE root
   under `Production`, permanently (byzantion/2.4).** The M1.2/M1.5
   graduation trigger (fsn1 moves to a durable hardware root when the

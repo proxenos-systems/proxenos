@@ -95,7 +95,7 @@ row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
 | `0.16.0` | byzantion/phase-4 close (fleet-aware routing: cross-node pools P2P, the locality split, `proxenos/inference/1` consumed — the mesh inference data plane; the m44 capstone `results/M4.4.jsonl` PASS) |
 | `0.16.1` | patch: post-phase-4 housekeeping — the copyright-holder flip to **Proxenos Systems PBC** (RSPA §2 assignment, executed 2026-06-22), the CI holder-line check, the author-identity + SSH-signing switch |
 | `0.17.0` | byzantion/phase-5 close (fleet discovery & the embedded coordinator: mesh-cert format v2 — the authorized-relay ceiling + domain separation; coord serving in proxd under the ZDR guard; the m55 capstone `results/M5.5.jsonl` PASS on all 12) |
-| `0.18.0` *(PLANNED)* | byzantion/phase-6 close (fleet UI: the mesh-status read — tag 98; the Fleet pane; the relay-selection editor — `future/0043` §2; ceiling-only ceremony compose; the m65 capstone, macOS + Linux) |
+| `0.18.0` | byzantion/phase-6 close (fleet UI: the mesh-status read — tag 98; the Fleet pane; the relay-selection editor — `future/0043` §2; ceiling-only ceremony compose; the m65 capstone, macOS + Linux) |
 
 ## One-time artifacts
 

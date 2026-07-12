@@ -174,3 +174,14 @@ path = "src/bin/m44.rs"
 [[bin]]
 name = "m55"
 path = "src/bin/m55.rs"
+
+# byzantion/6.5 — the m65 capstone runner (the phase close): the operator
+# drives the fleet from the control-plane app on macOS AND Linux; the runner
+# stages the launchd/systemd service seats, captures tag-98 evidence around
+# the operator's GUI gestures (pane-live, offline demo, path render,
+# selection edit, the in-app epoch-12 ceremony), runs the read-gate IPC
+# probe + the zdr inventory, and computes the §6.5 criteria into
+# results/M6.5.jsonl. Folds + the tag-98 schema pin in src/m65.rs.
+[[bin]]
+name = "m65"
+path = "src/bin/m65.rs"

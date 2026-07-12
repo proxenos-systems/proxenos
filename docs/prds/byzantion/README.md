@@ -3,7 +3,7 @@
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
-> phase-6 OPEN (2026-07-10, PRD ratified); phase-7 is a sketch (the
+> phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 is a sketch (the
 > discovery phase was inserted as phase-5 at the phase-4 kickoff — fleet UI
 > and billing shifted to 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
@@ -116,7 +116,7 @@ recorded triggers: multi-region agora identity (§3 — a real second agora
 region), relay entitlement (§5 → phase-7), the selection UX (→ phase-6),
 agora OCI packaging.
 
-### byzantion/phase-6 — Fleet UI — **OPEN 2026-07-10** ([PRD](phase-6-fleet-ui-and-relay-selection.md))
+### byzantion/phase-6 — Fleet UI — **CLOSED 2026-07-12, `0.18.0`** ([PRD](phase-6-fleet-ui-and-relay-selection.md))
 
 The fleet comes into the control-plane app: the mesh-status read
 (`query_mesh_status`, IPC tag 98 — the phase's ONE wire addition,
@@ -129,10 +129,12 @@ relay-selection editor discharging `future/0043` §2 the reversible way
 write surface; the live-reload upgrade recorded as `future/0045`,
 [ADR 0021](../../decisions/0021-fleet-ui-daemon-contract.md)), and
 ceiling-only ceremony compose (the m55 by-hand workflow surfaced;
-member churn stays CLI). Five milestones; the m65 capstone (macOS AND
-Linux named) closes the phase at `0.18.0`; audit kinds STAY 51. All
-seven planning forks operator-ratified 2026-07-10 (the PRD's
-resolved-decisions ledger).
+member churn stays CLI). Five milestones; the m65 capstone
+(`results/M6.5.jsonl` PASS on all 10 gating criteria, ZERO deferrals —
+macOS AND Linux both ran) closed the phase at `0.18.0`; audit kinds
+STAYED 51. All seven planning forks operator-ratified 2026-07-10 (the
+PRD's resolved-decisions ledger); the close text is in the PRD 6.5
+section.
 
 ### byzantion/phase-7 — Billing and subscription (sketch)
 

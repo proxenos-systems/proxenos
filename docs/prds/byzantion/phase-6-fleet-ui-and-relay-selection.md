@@ -1,10 +1,13 @@
 # PRD: byzantion/phase-6 — Fleet UI (the fleet surface in the control-plane app + the relay-selection UX)
 
-> **Status: OPEN (2026-07-10)** — spec ratified in the phase-planning session;
-> operator sign-off on all seven forks, 2026-07-10 — the resolved-decisions
-> ledger below; five milestones, the executable-spec pattern (each milestone
-> section IS the spec the implementation session executes; the phase-3/4/5
-> precedent). One ADR rides this PRD and was ratified with it:
+> **Status: CLOSED 2026-07-12, `0.18.0`** — all five milestones landed on the
+> phase-long `feat/byzantion-phase-6`; the m65 capstone `results/M6.5.jsonl`
+> **PASS on all 10 gating criteria, ZERO deferrals** (both platforms ran — no
+> descope; the close text in the 6.5 milestone section). Spec was ratified in
+> the phase-planning session; operator sign-off on all seven forks,
+> 2026-07-10 — the resolved-decisions ledger below; five milestones, the
+> executable-spec pattern (each milestone section IS the spec the
+> implementation session executes; the phase-3/4/5 precedent). One ADR rides this PRD and was ratified with it:
 > [ADR 0021](../../decisions/0021-fleet-ui-daemon-contract.md) (the fleet
 > UI's daemon contract — the mesh-status read + file-mediated relay
 > selection, with the `future/0045` live-reload upgrade path recorded).
@@ -858,6 +861,63 @@ sentence).
 
 **byzantion/6.5 — the m65 capstone: the operator drives the fleet from
 the app (recorded-live; the close IS the phase close at `0.18.0`).**
+
+> **Status: CLOSED 2026-07-12** (the closing commit IS the phase close:
+> `0.18.0` + the CLAUDE.md citations in the same commit, after
+> `cargo clean`; kinds STAY 51). `results/M6.5.jsonl` **PASS on all 10
+> gating criteria, ZERO deferrals** — the Linux twin RAN (no descope;
+> the platform-milestone convention held). The recorded run,
+> 2026-07-11/12 (operator-in-the-loop; ~2 h wall): both app seats ran
+> the REAL restart-affordance shape — launchd `systems.proxenos.daemon`
+> (mac) / `proxd.service` user unit (odin), each over an OS-default
+> state-dir SYMLINK onto the standing m24 seat state (the
+> `restartOffered = launchAgent.running && default_state_dir` gate,
+> satisfied honestly, no app change) — booting a deployment-authored
+> epoch-11 boot file. Arms as-run: pane-live cross-checked wire-vs-pane
+> on both platforms; the offline demo under TUNED keepalive (2 s/2/4,
+> named; stated bound 10.5 s) recorded `degraded`→`gone`/
+> `keepalive_timeout` at **10.1 s** with advancing last-transition,
+> and the clean stop `peer_closed(code=0)` at **2.0 s**; the path arm
+> (frigg UDP-blocked dual-stack) rendered **"relay (fsn1)" beside
+> odin's "direct"**, matching the seat's own `path_report`; the
+> selection arm round-tripped the explicit `[]` opt-out through the
+> app's editor AND ITS RESTART BUTTON on BOTH platforms (the 6.3 named
+> leg DISCHARGED twice: `launchctl kickstart -k` and `systemctl --user
+> restart` both behind one click; configs differ ONLY in
+> `relay_selection` per stage, restored byte-identical; the opt-out
+> honestly severed the relay path — on odin the pane showed the fleet
+> unreachable until restore, the recorded 6.3 fallout); the compose arm
+> DISCHARGED the 6.4 named leg in full — the epoch-12 ceiling ADD
+> (the PAPER second region: hel1's name + URL reused as a pure ceiling
+> statement, no box) composed in-dialog, saved via the real save-file
+> gesture, Face-ID-signed, published via fsn1, pane-reflected on the
+> next poll — and the operator TOOK the epoch-13 revert (same flow,
+> one relay REMOVE row), both passes fingerprint-compared
+> (`9ed016bec53df028` = the M1.5 SE root, `Production` everywhere);
+> the read gate refused live (a same-session `pool_manage` self-revoke
+> → tag-98 `permission_denied` — the runner's IPC probe, since owner
+> caps re-mint per session); the zdr window read byte-identical
+> (`mesh/` + `config.toml`, `state.db*` the recorded exclusion), zero
+> in-window `mesh.*` rows, and the tag-98 schema equal to the reviewed
+> fetcher-free pin. **Two run-surfaced app defects, fixed in the
+> pre-close app commit** (the m24-findings precedent): (1) the pane's
+> relay-NAME lookup matched URLs byte-exact, so the transport's
+> normalized `relay_url` (trailing slash) missed the ceiling's signed
+> raw string and the path column fell back to the URL host —
+> canonicalized on both sides (`canonRelayUrl`); (2) the compose
+> dialog's ceremony fields inherited the platform's auto-capitalize —
+> macOS silently rewrote `hel1`→`Hel1` and the runner's request
+> preflight REFUSED it (the gate working as designed; the operator
+> re-saved) — `autocapitalize/autocorrect/spellcheck` now off on all
+> three row fields. One operator near-miss, recorded not fixed: with
+> both platforms' panes open, a selection save landed on the wrong
+> machine's window (the two panes render identically); caught by the
+> staged-stage capture reading an unchanged file, recovered by
+> restoring the stray write before any restart. **End state: the fleet
+> at epoch 13, fsn1-only ceiling, phone `last_signed = 13`; every seat
+> boot file + fsn1's agora boot file refreshed to the epoch-13 export
+> (cold-restart probe `fetch newer epoch=13 verified=true`); seats
+> stopped; the dogfood daemon + default state dirs restored.**
 
 > Sequencing within the run: land-everything precondition (6.1–6.4
 > merged; gate green) → the macOS app arms (pane-live, offline,

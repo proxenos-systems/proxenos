@@ -223,6 +223,23 @@ recasts in the PRD 5.5 close text (the laggard's v1-verifier bad-signature
 refusal; the de-auth sweep's recorded map-removal fallback shape). Kinds stay
 **51**; no IPC tags, no proto/migration.
 
+**Closed: byzantion/phase-6 — fleet UI & relay selection** (`0.18.0`; PRD
+`docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md`; ADR 0021): 6.1
+the mesh-status read (`query_mesh_status`, IPC tag 98 — the phase's ONE daemon
+addition, `PoolManage`-gated, RAM-only advisory) · 6.2 the Fleet pane (the
+app's read-only fleet surface, the tag-98 consumer) · 6.3 the relay-selection
+editor (the app's ONE config-write surface — `[mesh].relay_selection`,
+key-scoped `toml_edit` + the restart offer; `future/0043` §2 resolved,
+live-reload recorded as `future/0045`) · 6.4 ceremony compose, ceiling-only
+(the app's SECOND v3 composer; fixture-pinned parity; the phone stays the
+gate) · 6.5 the m65 capstone (`results/M6.5.jsonl` PASS on all 10, ZERO
+deferrals: the operator drove the real fleet from the app on macOS AND Linux
+— tuned-keepalive offline demo, path attribution, the selection round-trip
+through the REAL restart button on both platforms, and in-app epoch-12/13
+ceiling ceremonies under `Production` + the M1.5 SE root; the fleet ends at
+epoch 13, fsn1-only). Kinds stay **51**; one new IPC tag (98), no migration,
+no new dep.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -233,11 +250,11 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.17.0** (the
-byzantion/phase-5 close — fleet discovery & the embedded coordinator; kinds
-UNCHANGED at 51, no new IPC tags/proto/migration; the count moved 49→51 back
-at byzantion/4.3 with the two `mesh.inference_*` kinds). The full
-version history — every phase
+Registered audit kinds total **51**; workspace version **0.18.0** (the
+byzantion/phase-6 close — fleet UI & relay selection; kinds UNCHANGED at 51,
+one new IPC tag — 98, `query_mesh_status`, byzantion/6.1 — no migration; the
+count moved 49→51 back at byzantion/4.3 with the two `mesh.inference_*`
+kinds). The full version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
@@ -288,7 +305,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI · 7 billing (6–7 sketches) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 billing (sketch) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -643,6 +660,12 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
   outside 8.1/8.2: precedence flag ▸ env ▸ file ▸ default; launch-defaults only;
   app UI prefs stay client-side. No new authority/audit kind.
+- The app's config-file write surface is KEY-SCOPED and enumerated:
+  `http_listen` (v1.0/8.6) + `[mesh].relay_selection` (byzantion/6.3, ADR 0021
+  — format-preserving `toml_edit`, app core only; launch-defaults semantics,
+  the daemon gains no write RPC and no config re-read — `future/0045`).
+- The Fleet pane (byzantion/6.2) is an ordinary READ surface riding the owner
+  session's `pool_manage` over tag 98 — no new authority, nothing retained.
 - Updater: pinned pubkey; endpoint https-only (`dangerousInsecureTransportProtocol`
   is test-only); download+verify in the Rust core (CSP no-remote-content); the
   private key never in the repo; the daemon helper updates with the app (one
@@ -807,6 +830,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   (`results/M3.4.jsonl` — envelope-gated cross-node dispatch with `FleetPeer`
   attribution under `Production` + the durable SE root, refusal arms live; the
   host listener gained nothing) — full text in invariants.md.
+- The mesh-status read (byzantion/6.1, ADR 0021): `query_mesh_status`, IPC tag
+  98, `PoolManage`-gated — the seat's OWN state, RAM-only advisory, carries
+  NOTHING about served coordinator traffic and no fetcher-identifying field
+  (recorded-live at 6.5, `results/M6.5.jsonl`) — full text in invariants.md.
+- The app carries a SECOND v3 ceremony composer (byzantion/6.4, ceiling-only
+  over unchanged membership; fixture-pinned parity with the spike reference;
+  the phone's diff + replay ledger remain the gate — the app never signs and
+  holds no key custody) — full text in invariants.md.
 - The fleet inference data plane is envelope-gated and sweep-covered
   (byzantion/4.3, ADR 0017 — `proxenos/inference/1`, the `MeshInference` grant
   at tag 25, ONE rewrite on the serving seat, hosted never offered cross-node)
