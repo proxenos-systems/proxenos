@@ -56,11 +56,26 @@ export function rttLabel(ms: number | null): string {
   return ms == null ? "—" : `${ms} ms`;
 }
 
+/** Canonical relay-URL form for name lookups: WHATWG-normalized when
+ * parseable, raw otherwise. The peer row's `relay_url` is the
+ * transport's normalized form (trailing slash); the authorized
+ * ceiling's `url` is the signed raw string as minted — the two differ
+ * by exactly that normalization, so both sides of a name lookup must
+ * pass through here (m65-surfaced). */
+export function canonRelayUrl(u: string): string {
+  try {
+    return new URL(u).toString();
+  } catch {
+    return u;
+  }
+}
+
 /** Last-sampled path -> "direct" / "relay (fsn1)" / "mixed (fsn1)" /
  * "unknown"; null (never sampled) -> "—". A relay-involved path names
  * its relay: the ceremony name resolved from the authorized ceiling by
- * URL, falling back to the URL's host (a peer can sit on a relay
- * outside this seat's ceiling), then the raw string. */
+ * URL (canonicalized both sides), falling back to the URL's host (a
+ * peer can sit on a relay outside this seat's ceiling), then the raw
+ * string. */
 export function pathLabel(
   kind: string | null,
   relayUrl: string | null,
@@ -68,7 +83,7 @@ export function pathLabel(
 ): string {
   if (!kind) return "—";
   if (!relayUrl) return kind;
-  let relay = nameByUrl.get(relayUrl);
+  let relay = nameByUrl.get(canonRelayUrl(relayUrl));
   if (!relay) {
     try {
       relay = new URL(relayUrl).host;

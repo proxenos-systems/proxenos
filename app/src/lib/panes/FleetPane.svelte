@@ -17,7 +17,14 @@
      restart converges them, with the restart affordance beside it. -->
 <script lang="ts">
   import { connect, daemon, refresh } from "../daemon.svelte";
-  import { goneReasonLabel, pathLabel, relTime, rttLabel, shortId } from "../format";
+  import {
+    canonRelayUrl,
+    goneReasonLabel,
+    pathLabel,
+    relTime,
+    rttLabel,
+    shortId,
+  } from "../format";
   import {
     ceremonyPreview,
     composeCeilingRequest,
@@ -64,10 +71,15 @@
   // Derived lookups ($derived.by: a closure sees the declared
   // `MeshStatusView | null`, where the inline form would flow-narrow
   // `status` to its `null` initializer).
-  /** relay_url -> ceremony name, from the authorized ceiling (the
-   * "relay (fsn1)" path rendering). */
+  /** canonical relay_url -> ceremony name, from the authorized ceiling
+   * (the "relay (fsn1)" path rendering; canonicalized because the peer
+   * row carries the transport-normalized URL, the ceiling the signed
+   * raw string). */
   const relayNameByUrl = $derived.by(
-    () => new Map((status?.relays.authorized ?? []).map((a) => [a.url, a.name])),
+    () =>
+      new Map(
+        (status?.relays.authorized ?? []).map((a) => [canonRelayUrl(a.url), a.name]),
+      ),
   );
   /** null = all-authorized (no relay_selection key). */
   const selectedNames = $derived.by(() =>
@@ -801,12 +813,19 @@
     </thead>
     <tbody>
       {#each composeRows as r, i (i)}
+        <!-- Ceremony fields are exact keys the phone diffs and the ceiling
+             matches on — the platform's auto-capitalize/correct silently
+             rewrites them (m65-surfaced: "hel1" → "Hel1"), so it is off on
+             all three. -->
         <tr>
           <td>
             <input
               class="mono"
               value={r.name}
               placeholder="fsn1"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
               onchange={(e) => setComposeRow(i, { name: e.currentTarget.value })}
             />
           </td>
@@ -815,6 +834,9 @@
               class="mono url"
               value={r.url}
               placeholder="https://…"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
               onchange={(e) => setComposeRow(i, { url: e.currentTarget.value })}
             />
           </td>
@@ -823,6 +845,9 @@
               class="mono"
               value={r.region ?? ""}
               placeholder="eu-fsn1"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
               onchange={(e) =>
                 setComposeRow(i, {
                   region: e.currentTarget.value === "" ? null : e.currentTarget.value,
