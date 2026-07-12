@@ -138,12 +138,12 @@ fn mesh_status_view(s: &proto::QueryMeshStatusResponse) -> MeshStatusView {
     }
 }
 
-/// The seat's own mesh report (tag 98, RAM-only advisory). `enabled =
-/// false` = mesh isn't configured on this daemon — a state, not an
-/// error.
-#[tauri::command]
-pub async fn fleet_status(
-    state: tauri::State<'_, DaemonState>,
+/// The tag-98 round trip + projection for the CONNECTED session —
+/// shared by the pane command and the 6.4 composer (which re-reads at
+/// compose time so members go in verbatim from the daemon, never a
+/// cached frame).
+pub(crate) async fn fetch(
+    state: &tauri::State<'_, DaemonState>,
 ) -> Result<MeshStatusView, AppError> {
     let mut slot = state.session.lock().await;
     let session = slot
@@ -161,6 +161,16 @@ pub async fn fleet_status(
         ));
     };
     Ok(mesh_status_view(&resp))
+}
+
+/// The seat's own mesh report (tag 98, RAM-only advisory). `enabled =
+/// false` = mesh isn't configured on this daemon — a state, not an
+/// error.
+#[tauri::command]
+pub async fn fleet_status(
+    state: tauri::State<'_, DaemonState>,
+) -> Result<MeshStatusView, AppError> {
+    fetch(&state).await
 }
 
 #[cfg(test)]

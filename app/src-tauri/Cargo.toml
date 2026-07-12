@@ -99,6 +99,12 @@ toml = { workspace = true, optional = true }
 # edits that keep comments/layout/every-other-key byte-identical; the daemon
 # never gains this dep (its strict serde parse stands).
 toml_edit = { workspace = true, optional = true }
+# byzantion/6.4 (ceremony.rs): `sha2` renders the seat's root fingerprint
+# (the RootQR recipe — SHA-256 of the root-pub file bytes); `url` is the
+# mint-mirror relay validation's parse (the SAME parsed-equality uniqueness
+# key `proxenos-mesh-cert` uses at mint). Both already workspace deps.
+sha2 = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
@@ -144,6 +150,8 @@ desktop = [
     "dep:proxenos-types",
     "dep:toml",
     "dep:toml_edit",
+    "dep:sha2",
+    "dep:url",
     "dep:uuid",
     "dep:zeroize",
 ]

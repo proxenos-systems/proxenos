@@ -36,6 +36,10 @@ import type { MeshRelayEffectiveView } from "./bindings/MeshRelayEffectiveView";
 import type { MeshPeerView } from "./bindings/MeshPeerView";
 import type { MeshCoordinatorView } from "./bindings/MeshCoordinatorView";
 import type { MeshCoordinatorConnView } from "./bindings/MeshCoordinatorConnView";
+import type { CeremonyRelayInput } from "./bindings/CeremonyRelayInput";
+import type { CeremonyPreview } from "./bindings/CeremonyPreview";
+import type { CeremonyDiffRow } from "./bindings/CeremonyDiffRow";
+import type { CeremonyComposed } from "./bindings/CeremonyComposed";
 import type { StageRequest } from "./bindings/StageRequest";
 import type { StageResult } from "./bindings/StageResult";
 import type { StageResponse } from "./bindings/StageResponse";
@@ -73,6 +77,10 @@ export type {
   MeshPeerView,
   MeshCoordinatorView,
   MeshCoordinatorConnView,
+  CeremonyRelayInput,
+  CeremonyPreview,
+  CeremonyDiffRow,
+  CeremonyComposed,
   StageRequest,
   StageResult,
   StageResponse,
@@ -328,6 +336,31 @@ export function fleetSelectionSet(
   selection: string[] | null,
 ): Promise<FleetSelectionStatus> {
   return invoke<FleetSelectionStatus>("fleet_selection_set", { selection });
+}
+
+/** The ceremony-compose preview (byzantion/6.4): mint-mirror validation
+ * of the drafted relay set, the diff-from-current as relay rows, the
+ * members the request will carry (verbatim device_uuids), and the
+ * seat's root fingerprint for the mandatory phone comparison. Rejects
+ * on baseline problems (disconnected / mesh off / bootstrap window). */
+export function ceremonyPreview(
+  relays: CeremonyRelayInput[],
+): Promise<CeremonyPreview> {
+  return invoke<CeremonyPreview>("ceremony_preview", { relays });
+}
+
+/** Compose the v3 ceremony request (fresh baseline read, fresh
+ * ceremony_id) and hand it off through the save-file dialog.
+ * `path: null` = the operator canceled the dialog. An empty relay set
+ * refuses unless `lanOnlyConfirmed` (the composer XOR discipline). */
+export function composeCeilingRequest(
+  relays: CeremonyRelayInput[],
+  lanOnlyConfirmed: boolean,
+): Promise<CeremonyComposed> {
+  return invoke<CeremonyComposed>("compose_ceiling_request", {
+    relays,
+    lanOnlyConfirmed,
+  });
 }
 
 /** Every active credential owned by the operator (metadata only — the

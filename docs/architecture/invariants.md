@@ -2027,6 +2027,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   may clobber a signed snapshot's export. Capability-key custody is the
   transport-key idiom: `<state_dir>/mesh/capability.key`, 0600,
   hex-seed, never logged, at-rest wrap rides `future/0036`.
+  The app carries a SECOND composer (byzantion/6.4, ceiling-only over
+  the unchanged membership): it emits the same v3 schema under the same
+  mint-mirror validation and the same explicit-LAN-only discipline;
+  `spikes/iroh-mesh` remains the reference implementation and composer
+  parity is fixture-pinned in the app core's tests. The phone's diff +
+  replay ledger remain the gate; the app never signs and holds no key
+  custody.
 - **The seat boundary is ENFORCED at the mesh ingress as of byzantion/3.4**
   (v1.0/8r discharged from paper): the recorded m34 run
   (`results/M3.4.jsonl`) proved envelope-gated cross-node dispatch with

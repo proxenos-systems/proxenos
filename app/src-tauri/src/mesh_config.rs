@@ -187,9 +187,12 @@ fn status_for(state_dir: &Path) -> Result<FleetSelectionStatus, AppError> {
 }
 
 /// The connected session's resolved state dir — the daemon this surface
-/// edits. Disconnected is a refusal: the editor only renders connected,
-/// and editing an unknown daemon's file would be a lie.
-async fn connected_state_dir(state: &tauri::State<'_, DaemonState>) -> Result<PathBuf, AppError> {
+/// edits (and whose root-pub the 6.4 composer fingerprints).
+/// Disconnected is a refusal: the editor only renders connected, and
+/// editing an unknown daemon's file would be a lie.
+pub(crate) async fn connected_state_dir(
+    state: &tauri::State<'_, DaemonState>,
+) -> Result<PathBuf, AppError> {
     let slot = state.session.lock().await;
     let Some(session) = slot.as_ref() else {
         return Err(AppError::local("disconnected", "not connected to a daemon"));

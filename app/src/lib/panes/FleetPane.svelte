@@ -19,12 +19,16 @@
   import { connect, daemon, refresh } from "../daemon.svelte";
   import { goneReasonLabel, pathLabel, relTime, rttLabel, shortId } from "../format";
   import {
+    ceremonyPreview,
+    composeCeilingRequest,
     describeError,
     fleetSelectionSet,
     fleetSelectionStatus,
     fleetStatus,
     launchAgentStatus,
     proxdRestart,
+    type CeremonyPreview,
+    type CeremonyRelayInput,
     type FleetSelectionStatus,
     type LaunchAgentStatus,
     type MeshStatusView,
@@ -296,6 +300,99 @@
     }
     if (daemon.status.connected) await load();
     restartBusy = false;
+  }
+
+  // --- the compose dialog (byzantion/6.4): ceiling-only ceremony
+  // requests over the UNCHANGED membership. The app never signs — it
+  // drafts the v3 request file for the phone (Proxenos Root); the
+  // phone's diff + replay ledger stay the gate.
+  let composeEl: HTMLDialogElement | undefined = $state();
+  /** The drafted relay rows (working copy, seeded from the installed
+   * ceiling on open — only the relay list is editable). */
+  let composeRows: CeremonyRelayInput[] = $state([]);
+  let composePreview: CeremonyPreview | null = $state(null);
+  /** The explicit LAN-only confirmation — rendered only when the draft
+   * is empty (the composer XOR discipline: an accidental empty ceiling
+   * must be impossible to emit silently). */
+  let composeLanOnly = $state(false);
+  let composeBusy = $state(false);
+  let composeError: string | null = $state(null);
+  let composeSavedPath: string | null = $state(null);
+  /** Stale-response guard for the async preview round trips. */
+  let previewSeq = 0;
+
+  const composeReady = $derived.by(
+    () =>
+      composePreview != null &&
+      composePreview.errors.length === 0 &&
+      (composeRows.length > 0 || composeLanOnly),
+  );
+
+  function openCompose() {
+    composeRows = (status?.relays.authorized ?? []).map((a) => ({
+      name: a.name,
+      url: a.url,
+      region: a.region,
+    }));
+    composeLanOnly = false;
+    composeError = null;
+    composeSavedPath = null;
+    composePreview = null;
+    composeEl?.showModal();
+    void refreshComposePreview();
+  }
+
+  /** Re-run validation + diff + fingerprint against a fresh tag-98
+   * baseline (a local round trip — cheap at edit cadence). */
+  async function refreshComposePreview() {
+    const seq = ++previewSeq;
+    try {
+      const p = await ceremonyPreview($state.snapshot(composeRows));
+      if (seq !== previewSeq) return;
+      composePreview = p;
+      composeError = null;
+    } catch (e) {
+      if (seq !== previewSeq) return;
+      composePreview = null;
+      composeError = describeError(e);
+    }
+  }
+
+  function setComposeRow(i: number, patch: Partial<CeremonyRelayInput>) {
+    composeRows = composeRows.map((r, j) => (j === i ? { ...r, ...patch } : r));
+    composeSavedPath = null;
+    void refreshComposePreview();
+  }
+
+  function addComposeRow() {
+    composeRows = [...composeRows, { name: "", url: "", region: null }];
+    composeLanOnly = false;
+    composeSavedPath = null;
+    void refreshComposePreview();
+  }
+
+  function removeComposeRow(i: number) {
+    composeRows = composeRows.filter((_, j) => j !== i);
+    composeSavedPath = null;
+    void refreshComposePreview();
+  }
+
+  /** Compose against a FRESH baseline and hand off through the native
+   * save dialog (`path: null` = canceled there — not an error). */
+  async function composeAndSave() {
+    composeBusy = true;
+    composeError = null;
+    try {
+      const out = await composeCeilingRequest(
+        $state.snapshot(composeRows),
+        composeLanOnly,
+      );
+      composeSavedPath = out.path;
+    } catch (e) {
+      composeError = describeError(e);
+    } finally {
+      composeBusy = false;
+    }
   }
 
   // (Re)load whenever a session is (re)established; clear when it ends.
@@ -593,6 +690,26 @@
       </button>
     </div>
   {/if}
+  <!-- The 6.4 compose entry (always mounted — no CLS): the m55
+       authorize-a-region workflow's in-app surface. Draft-only; the
+       phone signs. -->
+  <div class="compose-slot">
+    <button
+      class="btn"
+      disabled={status.installed_epoch === 0}
+      title={status.installed_epoch === 0
+        ? "nothing installed yet — a ceiling ceremony composes over the installed membership"
+        : "draft a relay-ceiling change for the phone (Proxenos Root) to sign"}
+      onclick={() => openCompose()}
+    >
+      Compose ceremony…
+    </button>
+    <span class="muted">
+      Changing the fleet's <em>authorized</em> relay set is a signed
+      ceremony — the app drafts the request, the phone signs it.
+    </span>
+  </div>
+
   <p class="muted selection-note">
     {#if noteSelection === null}
       Selection: all authorized (the default — no
@@ -646,6 +763,192 @@
     </table>
   {/if}
 {/if}
+
+<!-- The compose dialog (out-of-flow per no-CLS). Relay rows are the
+     only editable part; members go in verbatim from a fresh tag-98
+     read at compose time (name = device_uuid — the phone-baseline
+     names). The rendered fingerprint is the seat's root-pub (the
+     RootQR recipe) for the MANDATORY phone comparison; the replay
+     digest is deliberately absent (phone-internal). -->
+<dialog bind:this={composeEl} class="editor">
+  <h3>Compose a ceiling ceremony</h3>
+  <p class="muted intro">
+    Draft a change to the fleet's authorized relay set (the ceiling).
+    Membership is unchanged — the request carries the installed members
+    verbatim. Nothing is signed here: save the request file, send it to
+    the phone (AirDrop from Finder), and Proxenos Root shows the diff
+    and signs.
+  </p>
+
+  <p class="compose-members">
+    Members (unchanged):
+    <span class="mono">
+      {(composePreview?.member_names ?? status?.members.map((m) => m.device_uuid) ?? []).join(" · ")}
+    </span>
+    {#if composePreview}
+      <span class="muted">— installed epoch {composePreview.baseline_epoch}</span>
+    {/if}
+  </p>
+
+  <table class="data compose-rows">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>URL</th>
+        <th>Region <span class="optional">(optional)</span></th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {#each composeRows as r, i (i)}
+        <tr>
+          <td>
+            <input
+              class="mono"
+              value={r.name}
+              placeholder="fsn1"
+              onchange={(e) => setComposeRow(i, { name: e.currentTarget.value })}
+            />
+          </td>
+          <td>
+            <input
+              class="mono url"
+              value={r.url}
+              placeholder="https://…"
+              onchange={(e) => setComposeRow(i, { url: e.currentTarget.value })}
+            />
+          </td>
+          <td>
+            <input
+              class="mono"
+              value={r.region ?? ""}
+              placeholder="eu-fsn1"
+              onchange={(e) =>
+                setComposeRow(i, {
+                  region: e.currentTarget.value === "" ? null : e.currentTarget.value,
+                })}
+            />
+          </td>
+          <td>
+            <button class="btn" disabled={composeBusy} onclick={() => removeComposeRow(i)}>
+              Remove
+            </button>
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <div class="compose-add">
+    <button class="btn" disabled={composeBusy} onclick={() => addComposeRow()}>
+      Add relay
+    </button>
+    {#if composeRows.length === 0}
+      <!-- The XOR discipline: an empty ceiling only composes with this
+           explicit confirmation (and compose refuses it otherwise). -->
+      <label class="lan-only">
+        <input type="checkbox" bind:checked={composeLanOnly} />
+        Compose LAN-only: an empty relay ceiling — every seat loses relay
+        fallback and peers must reach each other directly.
+      </label>
+    {/if}
+  </div>
+
+  {#if composePreview && composePreview.errors.length > 0}
+    <ul class="compose-errors">
+      <!-- Unkeyed: refusal strings can repeat across rows. -->
+      {#each composePreview.errors as e}
+        <li>{e}</li>
+      {/each}
+    </ul>
+  {/if}
+
+  <h4>Changes the phone will show</h4>
+  {#if composePreview}
+    {#if composePreview.lan_only}
+      <p class="warn-text">
+        LAN-only requested: the phone renders the explicit "LAN-only"
+        banner and every current relay reads as removed.
+      </p>
+    {/if}
+    {#if composePreview.rows.length === 0}
+      <p class="muted">No relays before or after — nothing to diff.</p>
+    {:else}
+      <table class="data compose-diff">
+        <thead>
+          <tr>
+            <th></th>
+            <th>Name</th>
+            <th>URL</th>
+            <th>Region</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- Index-keyed: a drafted duplicate name (a validation error,
+               but the preview still renders) must not collide keys. -->
+          {#each composePreview.rows as row, ri (ri)}
+            <tr>
+              <td><span class="badge diff {row.kind}">{row.kind}</span></td>
+              <td>{row.name}</td>
+              <td class="mono">
+                {#if row.kind === "changed" && row.prior_url !== row.url}
+                  <span class="old">{row.prior_url}</span> → {row.url}
+                {:else}
+                  {row.url ?? row.prior_url}
+                {/if}
+              </td>
+              <td>
+                {#if row.kind === "changed" && row.prior_region !== row.region}
+                  <span class="old">{row.prior_region ?? "—"}</span> → {row.region ?? "—"}
+                {:else}
+                  {(row.region ?? row.prior_region) ?? "—"}
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    {/if}
+  {:else}
+    <p class="muted">{composeError ? "Preview unavailable." : "Loading the baseline…"}</p>
+  {/if}
+
+  <p class="fingerprint">
+    Root fingerprint:
+    {#if composePreview?.fingerprint}
+      <strong class="mono">{composePreview.fingerprint}</strong>
+      <span class="muted">
+        — must match the phone (Root → "Show root key QR + fingerprint")
+        before trusting the signed result.
+      </span>
+    {:else if composePreview?.fingerprint_error}
+      <span class="warn-text">{composePreview.fingerprint_error}</span>
+    {:else}
+      <span class="muted">—</span>
+    {/if}
+  </p>
+
+  <!-- Reserved lines: dialog-level errors + the saved-path hand-off. -->
+  <p class="error compose-notice">{composeError ?? ""}</p>
+  <p class="compose-saved">
+    {composeSavedPath
+      ? `Wrote ${composeSavedPath} — AirDrop it to the phone from Finder.`
+      : ""}
+  </p>
+
+  <div class="actions">
+    <button class="btn" onclick={() => composeEl?.close()}>Close</button>
+    <button
+      class="btn primary"
+      disabled={composeBusy || !composeReady}
+      title={composeReady
+        ? "compose the request and choose where to save it"
+        : "fix the validation errors (an empty ceiling needs the LAN-only confirmation)"}
+      onclick={() => composeAndSave()}
+    >
+      {composeBusy ? "Composing…" : "Compose & Save…"}
+    </button>
+  </div>
+</dialog>
 
 <style>
   .pane-head {
@@ -789,6 +1092,137 @@
     margin-right: 6px;
     background: currentColor;
     vertical-align: baseline;
+  }
+
+  /* The compose entry row (always mounted — no CLS). */
+  .compose-slot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 10px 0 0;
+    font-size: 13px;
+  }
+
+  /* The compose dialog (the sibling panes' .editor idiom — out-of-flow,
+     so nothing on the page shifts). */
+  .editor {
+    max-width: 760px;
+    padding: 20px 24px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+
+  .editor::backdrop {
+    background: rgba(28, 39, 48, 0.35);
+  }
+
+  .editor h3 {
+    margin: 0 0 10px;
+    font-size: 15px;
+  }
+
+  .editor h4 {
+    margin: 12px 0 6px;
+    font-size: 13px;
+  }
+
+  .editor .intro {
+    max-width: 680px;
+    font-size: 13px;
+    margin: 0 0 12px;
+  }
+
+  .compose-members {
+    font-size: 13px;
+    margin: 0 0 10px;
+  }
+
+  .compose-rows input {
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .compose-rows input.url {
+    min-width: 260px;
+  }
+
+  .optional {
+    color: var(--fg-muted);
+    font-weight: normal;
+  }
+
+  .compose-add {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin: 8px 0 4px;
+    font-size: 13px;
+  }
+
+  .lan-only {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--warn);
+    max-width: 520px;
+  }
+
+  .compose-errors {
+    color: var(--err);
+    font-size: 13px;
+    margin: 6px 0 0;
+    padding-left: 18px;
+  }
+
+  /* Diff-row verdicts (pane-scoped, not wire discriminants). */
+  .badge.diff.added {
+    background: rgba(46, 125, 50, 0.12);
+    color: var(--ok);
+  }
+
+  .badge.diff.removed {
+    background: rgba(179, 38, 30, 0.1);
+    color: var(--err);
+  }
+
+  .badge.diff.changed {
+    background: rgba(154, 103, 0, 0.12);
+    color: var(--warn);
+  }
+
+  .badge.diff.unchanged {
+    color: var(--fg-muted);
+  }
+
+  .old {
+    color: var(--fg-muted);
+    text-decoration: line-through;
+  }
+
+  .fingerprint {
+    font-size: 13px;
+    margin: 12px 0 0;
+  }
+
+  /* Reserved lines (the dialog's own no-jump discipline). */
+  .compose-notice {
+    min-height: 1.5em;
+    margin: 8px 0 0;
+    font-size: 13px;
+  }
+
+  .compose-saved {
+    min-height: 1.5em;
+    margin: 2px 0 0;
+    font-size: 13px;
+    color: var(--ok);
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
   }
 
   /* Pane-derived posture badges (not wire discriminants — scoped). */

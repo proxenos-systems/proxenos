@@ -883,6 +883,78 @@ pub struct MeshCoordinatorConnView {
     pub connected: bool,
 }
 
+/// One relay row of a compose draft (byzantion/6.4): the operator's
+/// requested ceiling entry, `{name, url, region?}` exactly as the v3
+/// ceremony request emits it — `roles` never appears (mint force-stamps
+/// it). Crosses the boundary inbound, hence `Deserialize`.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyRelayInput {
+    /// The stable ceremony name — the diff/display key.
+    pub name: String,
+    /// The raw URL string (signed byte-exact if minted).
+    pub url: String,
+    /// Advisory display tag; `None` = unspecified (an empty or
+    /// whitespace-only value normalizes to `None` at the boundary).
+    pub region: Option<String>,
+}
+
+/// The compose preview (byzantion/6.4): mint-mirror validation, the
+/// diff-from-current as relay rows, and the seat's root fingerprint for
+/// the mandatory phone comparison. The replay digest is deliberately
+/// NOT here — it is phone-internal by design.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyPreview {
+    /// Mint-mirror refusals (UX-loud pre-validation; the cert crate
+    /// re-validates authoritatively at mint). Empty = composable.
+    pub errors: Vec<String>,
+    /// Requested-vs-installed ceiling, keyed by stable name.
+    pub rows: Vec<CeremonyDiffRow>,
+    /// The requested ceiling is empty — the explicit LAN-only posture;
+    /// compose refuses without the confirmation.
+    pub lan_only: bool,
+    /// Member names exactly as the request will emit them: verbatim
+    /// `device_uuid`s from the installed set (the phone-baseline names;
+    /// the phone diff renders any mismatch as member churn).
+    pub member_names: Vec<String>,
+    /// The installed epoch the baseline was read at (display only —
+    /// the request itself stays epoch-free; the signer owns epoch
+    /// monotonicity).
+    #[ts(type = "number")]
+    pub baseline_epoch: u64,
+    /// `sha256(root-pub bytes)[..8]` as four hex groups (the RootQR
+    /// recipe); `None` when unreadable — see `fingerprint_error`.
+    pub fingerprint: Option<String>,
+    /// Why the fingerprint is unavailable; `None` = healthy.
+    pub fingerprint_error: Option<String>,
+}
+
+/// One row of the requested-vs-installed relay diff. Keyed by the
+/// stable name: URL rotation or a region change under a name is a
+/// CHANGED row, never remove+re-add (the phone's diff discipline).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyDiffRow {
+    /// `"added"` | `"removed"` | `"changed"` | `"unchanged"`.
+    pub kind: String,
+    pub name: String,
+    /// The requested entry; `None` on removed rows.
+    pub url: Option<String>,
+    pub region: Option<String>,
+    /// The installed-ceiling entry; `None` on added rows.
+    pub prior_url: Option<String>,
+    pub prior_region: Option<String>,
+}
+
+/// Outcome of compose-and-save. `path: None` = the operator canceled
+/// the save dialog (a state, not an error).
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/")]
+pub struct CeremonyComposed {
+    pub path: Option<String>,
+}
+
 /// One deterministic style-lint check on a staged response (commit
 /// drafts only — an objective layer under the human read).
 #[derive(Debug, Clone, Serialize, TS)]

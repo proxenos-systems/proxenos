@@ -22,6 +22,8 @@ mod attach;
 #[cfg(feature = "desktop")]
 mod audit;
 #[cfg(feature = "desktop")]
+mod ceremony;
+#[cfg(feature = "desktop")]
 mod credentials;
 #[cfg(feature = "desktop")]
 mod critic;
@@ -121,6 +123,8 @@ pub fn run() {
             fleet::fleet_status,
             mesh_config::fleet_selection_status,
             mesh_config::fleet_selection_set,
+            ceremony::ceremony_preview,
+            ceremony::compose_ceiling_request,
             settings::app_version,
             settings::default_state_dir,
             daemon_lifecycle::launch_agent_status,
