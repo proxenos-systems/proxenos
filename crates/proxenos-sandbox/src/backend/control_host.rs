@@ -27,13 +27,61 @@
 //! what the per-backend copies produced (the two per-backend message
 //! variants stay per-backend via parameters).
 
+use crate::backend::control_channel::LiveControlChannel;
 use crate::error::SandboxError;
 use crate::supervisor::SandboxControlHello;
 use proxenos_capabilities::CredentialOperation;
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc::{self, ServerFrame, server_frame};
 use proxenos_types::{HandleId, SandboxId, TaskId};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::AtomicI64;
+use tokio::sync::RwLock;
 use uuid::Uuid;
+
+/// The per-backend control-channel state, held as one field
+/// (`control: ControlHost`) by each platform backend. The inner
+/// `Arc`s keep exactly the per-map shape the backends held as
+/// individual fields — `create()`, `destroy()`, and the supervisor
+/// tasks hold clones of individual maps, never of the whole host.
+pub(crate) struct ControlHost {
+    /// Pending-nonce table: `create()` populates an entry here
+    /// before the guest can dial in; `accept_control_handshake`
+    /// looks up the entry, bytewise-compares against the inbound
+    /// hello, and removes on match. Never persisted to disk —
+    /// daemon restarts forfeit pending sandboxes via reconcile.
+    pub(crate) pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred from `create()` to
+    /// post-handshake delivery (H.3 of v1-prelim-housekeeping). For
+    /// each `EnvValue::Credential` entry on the spec, `create()`
+    /// records the `(name, handle_id, operation)` triple here
+    /// instead of calling the broker; `accept_control_handshake`
+    /// resolves each via `Broker::use_handle_from_sandbox` AFTER
+    /// the entrypoint's handshake completes and ships them in a
+    /// `CredentialEnv` control-channel frame. Daemon restarts
+    /// forfeit pending entries the same way `pending_nonces` does.
+    pub(crate) pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// Active control-channel state per sandbox. Populated by
+    /// `accept_control_handshake` after handshake; consulted by
+    /// `exec_in`/`signal`. Cleared by `destroy()` and by the
+    /// supervisor task when the sandbox exits.
+    pub(crate) live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
+    /// Monotonically-increasing exec_id allocator. Wraps after
+    /// 2^63 execs in a single daemon process — academic.
+    pub(crate) next_exec_id: Arc<AtomicI64>,
+}
+
+impl ControlHost {
+    pub(crate) fn new() -> Self {
+        Self {
+            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
+            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
+            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
+            next_exec_id: Arc::new(AtomicI64::new(1)),
+        }
+    }
+}
 
 /// Result of a backend's `reconcile_at_startup` pass.
 #[derive(Debug, Default, Clone)]

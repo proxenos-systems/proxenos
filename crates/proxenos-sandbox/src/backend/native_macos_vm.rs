@@ -37,8 +37,8 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
 use crate::backend::control_host::{
-    PendingCredentialEntry, PendingCredentials, ReconcileReport, read_bound_control_hello,
-    send_handshake_error,
+    ControlHost, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    read_bound_control_hello, send_handshake_error,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -70,7 +70,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -277,31 +277,15 @@ pub struct NativeMacOsVmBackend {
     /// daemon restart resets to 3 — reconcile marks all surviving
     /// rows Orphaned so cross-restart CID collisions don't matter.
     next_cid: Arc<AtomicU32>,
-    /// Pending-nonce table: `create()` populates an entry here
-    /// before booting the VM; `accept_control_handshake` looks
-    /// up the entry, bytewise-compares against the inbound hello,
-    /// and removes on match. Never persisted to disk — daemon
-    /// restarts forfeit pending sandboxes via reconcile.
-    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
-    /// Pending credential resolutions deferred from `create()` to
-    /// post-handshake delivery (H.3 of v1-prelim-housekeeping).
-    /// AVF cannot put credentials in `oci_spec::Spec.process.env`
-    /// (it has no OCI spec); the original 4.5c code baked
-    /// credentials into the kernel cmdline string passed to
-    /// `LinuxBootLoader::set_command_line`, which Apple's framework
-    /// then copied into its own memory pools — out of Rust's
-    /// control. H.3 eliminates that path: credentials are now
-    /// delivered via a `CredentialEnv` control-channel frame after
-    /// the vsock handshake, the same way as the Linux backend.
-    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
-    /// Active control-channel state per sandbox. Populated by
-    /// `accept_control_handshake` after a successful handshake;
-    /// consulted by `exec_in`/`signal`. Cleared by `destroy()`
-    /// and by the supervisor task when the VM exits.
-    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
-    /// Monotonically-increasing exec_id allocator. Wraps after
-    /// 2^63 execs in a single daemon process — academic.
-    next_exec_id: Arc<AtomicI64>,
+    /// The shared control-channel state (nonces, pending
+    /// credentials, live channels, exec-id allocator) —
+    /// single-sourced in [`ControlHost`] (byzantion/7.1). Note the
+    /// AVF-specific reason credentials defer to post-handshake
+    /// delivery: AVF has no OCI spec, and the original 4.5c code
+    /// baked credentials into the kernel cmdline string, which
+    /// Apple's framework copied into its own memory pools — out of
+    /// Rust's control. H.3 eliminated that path.
+    control: ControlHost,
 }
 
 impl std::fmt::Debug for NativeMacOsVmBackend {
@@ -330,10 +314,7 @@ impl NativeMacOsVmBackend {
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
-            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
-            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
-            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
-            next_exec_id: Arc::new(AtomicI64::new(1)),
+            control: ControlHost::new(),
         }
     }
 
@@ -344,7 +325,8 @@ impl NativeMacOsVmBackend {
     /// "reachable from the daemon within 3 seconds of `create`
     /// returning" acceptance criterion.
     pub async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
-        self.live_control_channels
+        self.control
+            .live_control_channels
             .read()
             .await
             .contains_key(&sandbox_id)
@@ -768,12 +750,13 @@ impl NativeMacOsVmBackend {
         // guest can't race the inserts. H.3: also register any
         // pending credentials for post-handshake delivery.
         self.attribution.register_vsock(cid, sandbox_id).await;
-        self.pending_nonces
+        self.control
+            .pending_nonces
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
         if !pending_creds.is_empty() {
-            self.pending_credentials.write().await.insert(
+            self.control.pending_credentials.write().await.insert(
                 sandbox_id,
                 PendingCredentials {
                     owning_task,
@@ -785,8 +768,16 @@ impl NativeMacOsVmBackend {
         if let Err(e) = Self::start_vm_async(&vm).await {
             // Roll back pre-start registrations.
             self.attribution.unregister_vsock(cid).await;
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             self.audit_create_failed(&spec, "avf_start", &e.to_string(), pass)
                 .await;
             return Err(e);
@@ -836,8 +827,16 @@ impl NativeMacOsVmBackend {
                 Err(e) => {
                     let err = SandboxError::Backend(format!("avf listener install: {e}"));
                     self.attribution.unregister_vsock(cid).await;
-                    self.pending_nonces.write().await.remove(&sandbox_id);
-                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    self.control
+                        .pending_nonces
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
+                    self.control
+                        .pending_credentials
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
                     let _ = Self::stop_vm_async(&vm).await;
                     self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                         .await;
@@ -849,8 +848,16 @@ impl NativeMacOsVmBackend {
                     "avf vm has no socket devices after start (config bug)".into(),
                 );
                 self.attribution.unregister_vsock(cid).await;
-                self.pending_nonces.write().await.remove(&sandbox_id);
-                self.pending_credentials.write().await.remove(&sandbox_id);
+                self.control
+                    .pending_nonces
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                self.control
+                    .pending_credentials
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
                 let _ = Self::stop_vm_async(&vm).await;
                 self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
                     .await;
@@ -879,8 +886,16 @@ impl NativeMacOsVmBackend {
                     let err =
                         SandboxError::Backend(format!("avf egress listener install: {detail}"));
                     self.attribution.unregister_vsock(cid).await;
-                    self.pending_nonces.write().await.remove(&sandbox_id);
-                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    self.control
+                        .pending_nonces
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
+                    self.control
+                        .pending_credentials
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
                     let _ = Self::stop_vm_async(&vm).await;
                     self.audit_create_failed(
                         &spec,
@@ -913,8 +928,16 @@ impl NativeMacOsVmBackend {
                     let err =
                         SandboxError::Backend(format!("avf inference listener install: {detail}"));
                     self.attribution.unregister_vsock(cid).await;
-                    self.pending_nonces.write().await.remove(&sandbox_id);
-                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    self.control
+                        .pending_nonces
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
+                    self.control
+                        .pending_credentials
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
                     let _ = Self::stop_vm_async(&vm).await;
                     self.audit_create_failed(
                         &spec,
@@ -957,8 +980,16 @@ impl NativeMacOsVmBackend {
         };
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             self.attribution.unregister_vsock(cid).await;
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             let _ = Self::stop_vm_async(&vm).await;
             return Err(insert_err);
         }
@@ -974,8 +1005,8 @@ impl NativeMacOsVmBackend {
             attribution: self.attribution.clone(),
             actor_user: owner,
             cid,
-            live_control_channels: self.live_control_channels.clone(),
-            pending_nonces: self.pending_nonces.clone(),
+            live_control_channels: self.control.live_control_channels.clone(),
+            pending_nonces: self.control.pending_nonces.clone(),
             active_vms: self.active_vms.clone(),
         });
         let listener_task = tokio::spawn(run_vsock_listener_loop(
@@ -1100,12 +1131,12 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
         let argv_hash = sha256_argv_hash(&command.argv);
         let wall_time_ms = command.wall_time.as_millis() as u64;
 
         let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
-            let channels = self.live_control_channels.read().await;
+            let channels = self.control.live_control_channels.read().await;
             let Some(ch) = channels.get(&sandbox_id) else {
                 return Err(SandboxError::NotFound);
             };
@@ -1272,8 +1303,8 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.live_control_channels.read().await;
+        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let channels = self.control.live_control_channels.read().await;
         let Some(ch) = channels.get(&sandbox_id) else {
             return Err(SandboxError::NotFound);
         };
@@ -1295,7 +1326,7 @@ impl NativeMacOsVmBackend {
         signal: Signal,
     ) -> Result<(), SandboxError> {
         let outgoing = {
-            let channels = self.live_control_channels.read().await;
+            let channels = self.control.live_control_channels.read().await;
             channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
         };
         let Some(sender) = outgoing else {
@@ -1335,7 +1366,7 @@ impl NativeMacOsVmBackend {
     }
 
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.live_control_channels.read().await;
+        let channels = self.control.live_control_channels.read().await;
         if let Some(ch) = channels.get(&sandbox_id) {
             ch.active_execs.lock().await.remove(&exec_id);
         }
@@ -1409,9 +1440,21 @@ impl NativeMacOsVmBackend {
         let _ = Self::stop_vm_async(&active.vm).await;
 
         self.attribution.unregister_vsock(active.cid).await;
-        self.pending_nonces.write().await.remove(&sandbox_id);
-        self.pending_credentials.write().await.remove(&sandbox_id);
-        self.live_control_channels.write().await.remove(&sandbox_id);
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
 
         let when = OffsetDateTime::now_utc();
         self.store
@@ -1489,7 +1532,13 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
         // 1. Nonce verification: pull the pending entry and
         //    bytewise-compare against the inbound hello. Mirrors
         //    the Linux backend's pattern (commit `a4ff835`).
-        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
+        let expected_nonce = match self
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&hello.sandbox_id)
+        {
             Some(n) => n,
             None => {
                 tracing::warn!(
@@ -1573,6 +1622,7 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
         // in-frame strings via `String::zeroize()` after `conn.send`
         // returns.
         let pending = self
+            .control
             .pending_credentials
             .write()
             .await
@@ -1592,7 +1642,8 @@ impl SandboxSupervisor for NativeMacOsVmBackend {
 
         // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv`
         // frame is already enqueued ahead of any exec the caller can dispatch.
-        self.live_control_channels
+        self.control
+            .live_control_channels
             .write()
             .await
             .insert(hello.sandbox_id, channel);
@@ -2033,6 +2084,7 @@ mod tests {
         let nonce = [7u8; 32];
 
         backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -2067,6 +2119,7 @@ mod tests {
         // The nonce is consumed on a successful handshake.
         assert!(
             !backend
+                .control
                 .pending_nonces
                 .read()
                 .await
@@ -2084,6 +2137,7 @@ mod tests {
         let cid = 7u32;
 
         backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -2121,6 +2175,7 @@ mod tests {
         let peer_cid = 8u32;
 
         backend
+            .control
             .pending_nonces
             .write()
             .await

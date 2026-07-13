@@ -22,8 +22,8 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
 use crate::backend::control_host::{
-    PendingCredentialEntry, PendingCredentials, ReconcileReport, read_bound_control_hello,
-    send_handshake_error,
+    ControlHost, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    read_bound_control_hello, send_handshake_error,
 };
 use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
@@ -59,7 +59,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
 use tokio::net::UnixListener;
 use tokio::sync::{RwLock, mpsc, oneshot};
@@ -217,30 +217,10 @@ pub struct NativeLinuxBackend {
     egress_socket_path: Option<PathBuf>,
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
     active: Arc<RwLock<HashMap<SandboxId, ActiveSandbox>>>,
-    /// Pending-nonce table: `create()` populates an entry here
-    /// before libcontainer's start; `accept_control_handshake`
-    /// looks up the entry, bytewise-compares against the inbound
-    /// hello, and removes on match. Never persisted to disk —
-    /// daemon restarts forfeit pending sandboxes via reconcile.
-    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
-    /// Pending credential resolutions deferred from `create()` to
-    /// post-handshake delivery (H.3 of v1-prelim-housekeeping). For
-    /// each `EnvValue::Credential` entry on the spec, `create()`
-    /// records the `(name, handle_id, operation)` triple here
-    /// instead of calling the broker; `accept_control_handshake`
-    /// resolves each via `Broker::use_handle_from_sandbox` AFTER
-    /// the entrypoint's handshake completes and ships them in a
-    /// `CredentialEnv` control-channel frame. Daemon restarts
-    /// forfeit pending entries the same way `pending_nonces` does.
-    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
-    /// Active control-channel state per sandbox. Populated by
-    /// `accept_control_handshake` after handshake; consulted by
-    /// `exec_in`/`signal`. Cleared by `destroy()` and by the
-    /// supervisor task when the init exits.
-    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
-    /// Monotonically-increasing exec_id allocator. Wraps after
-    /// 2^63 execs in a single daemon process — academic.
-    next_exec_id: Arc<AtomicI64>,
+    /// The shared control-channel state (nonces, pending
+    /// credentials, live channels, exec-id allocator) —
+    /// single-sourced in [`ControlHost`] (byzantion/7.1).
+    control: ControlHost,
 }
 
 impl std::fmt::Debug for NativeLinuxBackend {
@@ -274,10 +254,7 @@ impl NativeLinuxBackend {
             egress_socket_path: deps.egress_socket_path,
             inference: deps.inference,
             active: Arc::new(RwLock::new(HashMap::new())),
-            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
-            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
-            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
-            next_exec_id: Arc::new(AtomicI64::new(1)),
+            control: ControlHost::new(),
         }
     }
 
@@ -486,7 +463,8 @@ impl NativeLinuxBackend {
         // doesn't race the insert. The entry is removed on a
         // successful handshake (and unconditionally cleared if the
         // sandbox terminates without a handshake).
-        self.pending_nonces
+        self.control
+            .pending_nonces
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
@@ -502,7 +480,7 @@ impl NativeLinuxBackend {
         // bug). If `pending_creds` is empty we skip the insert; the
         // handshake handler treats a missing entry as no-op.
         if !pending_creds.is_empty() {
-            self.pending_credentials.write().await.insert(
+            self.control.pending_credentials.write().await.insert(
                 sandbox_id,
                 PendingCredentials {
                     owning_task,
@@ -528,8 +506,16 @@ impl NativeLinuxBackend {
                     let _ = std::fs::remove_dir_all(&bundle_path);
                     let _ = std::fs::remove_dir_all(&container_root);
                     let _ = std::fs::remove_dir_all(&control_socket_dir);
-                    self.pending_nonces.write().await.remove(&sandbox_id);
-                    self.pending_credentials.write().await.remove(&sandbox_id);
+                    self.control
+                        .pending_nonces
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
+                    self.control
+                        .pending_credentials
+                        .write()
+                        .await
+                        .remove(&sandbox_id);
                     return Err(err);
                 }
             };
@@ -575,8 +561,16 @@ impl NativeLinuxBackend {
             let _ = std::fs::remove_dir_all(&bundle_path);
             let _ = std::fs::remove_dir_all(&container_root);
             let _ = std::fs::remove_dir_all(&control_socket_dir);
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             return Err(insert_err);
         }
 
@@ -810,13 +804,13 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
         let argv_hash = sha256_argv_hash(&command.argv);
         let wall_time_ms = command.wall_time.as_millis() as u64;
 
         // Register active-exec slot BEFORE sending the request.
         let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
-            let channels = self.live_control_channels.read().await;
+            let channels = self.control.live_control_channels.read().await;
             let Some(ch) = channels.get(&sandbox_id) else {
                 return Err(SandboxError::NotFound);
             };
@@ -991,8 +985,8 @@ impl NativeLinuxBackend {
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.live_control_channels.read().await;
+        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let channels = self.control.live_control_channels.read().await;
         let Some(ch) = channels.get(&sandbox_id) else {
             return Err(SandboxError::NotFound);
         };
@@ -1015,7 +1009,7 @@ impl NativeLinuxBackend {
         signal: Signal,
     ) -> Result<(), SandboxError> {
         let outgoing = {
-            let channels = self.live_control_channels.read().await;
+            let channels = self.control.live_control_channels.read().await;
             channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
         };
         let Some(sender) = outgoing else {
@@ -1055,7 +1049,7 @@ impl NativeLinuxBackend {
     }
 
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.live_control_channels.read().await;
+        let channels = self.control.live_control_channels.read().await;
         if let Some(ch) = channels.get(&sandbox_id) {
             ch.active_execs.lock().await.remove(&exec_id);
         }
@@ -1160,9 +1154,21 @@ impl NativeLinuxBackend {
         // `accept_control_handshake` before destroy ever fires, but
         // a sandbox destroyed before handshake completes would
         // otherwise leak these entries.
-        self.pending_nonces.write().await.remove(&sandbox_id);
-        self.pending_credentials.write().await.remove(&sandbox_id);
-        self.live_control_channels.write().await.remove(&sandbox_id);
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
 
         // sandbox.destroyed audit.
         let owner = self
@@ -1328,7 +1334,13 @@ impl SandboxSupervisor for NativeLinuxBackend {
     ) -> Result<(), SandboxError> {
         // 1. Nonce verification: pull the pending entry and
         //    bytewise-compare against the inbound hello.
-        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
+        let expected_nonce = match self
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&hello.sandbox_id)
+        {
             Some(n) => n,
             None => {
                 tracing::warn!(
@@ -1415,6 +1427,7 @@ impl SandboxSupervisor for NativeLinuxBackend {
         // path simple and matches the previous behavior where a
         // broker failure at create-time aborted sandbox creation.)
         let pending = self
+            .control
             .pending_credentials
             .write()
             .await
@@ -1438,7 +1451,8 @@ impl SandboxSupervisor for NativeLinuxBackend {
         // first exec. Exposing the channel before step 5 would race: an exec
         // arriving during the broker resolution above would be ordered ahead of
         // the credentials and run with the env var unset.
-        self.live_control_channels
+        self.control
+            .live_control_channels
             .write()
             .await
             .insert(hello.sandbox_id, channel);
@@ -1789,6 +1803,7 @@ mod tests {
         // nonce) for the handshake's two checks.
         let nonce = [0x5au8; 32];
         backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -1829,6 +1844,7 @@ mod tests {
             );
             assert!(
                 backend
+                    .control
                     .live_control_channels
                     .read()
                     .await
@@ -1869,6 +1885,7 @@ mod tests {
             assert!(joined.is_ok(), "listener loop should exit after handshake");
             assert!(
                 backend
+                    .control
                     .live_control_channels
                     .read()
                     .await

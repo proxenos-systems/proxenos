@@ -51,8 +51,8 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
 use crate::backend::control_host::{
-    PendingCredentialEntry, PendingCredentials, ReconcileReport, read_bound_control_hello,
-    send_handshake_error,
+    ControlHost, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    read_bound_control_hello, send_handshake_error,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -86,7 +86,7 @@ use proxenos_types::{CapabilityId, Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
 use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
@@ -256,20 +256,10 @@ pub struct NativeWindowsVmBackend {
     /// `attribute_connection_vsock` (`u32`); this is its replacement. Populated in
     /// `create()`, consulted in `accept_control_handshake`, cleared in `destroy()`.
     vm_attribution: Arc<RwLock<HashMap<Guid, SandboxId>>>,
-    /// Pending-nonce table: `create()` populates an entry before booting the UVM;
-    /// `accept_control_handshake` looks it up, bytewise-compares the inbound hello,
-    /// and removes on match. Never persisted — daemon restarts forfeit pending
-    /// sandboxes via reconcile.
-    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
-    /// Pending credential resolutions deferred from `create()` to post-handshake
-    /// delivery via the `CredentialEnv` control frame.
-    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
-    /// Active control-channel state per sandbox, installed by
-    /// `accept_control_handshake` and consulted by `exec_in` / `signal`. Cleared by
-    /// `destroy()` and by the supervisor task on the wall-clock cap.
-    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
-    /// Monotonically-increasing exec_id allocator.
-    next_exec_id: Arc<AtomicI64>,
+    /// The shared control-channel state (nonces, pending
+    /// credentials, live channels, exec-id allocator) —
+    /// single-sourced in [`ControlHost`] (byzantion/7.1).
+    control: ControlHost,
 }
 
 impl std::fmt::Debug for NativeWindowsVmBackend {
@@ -321,10 +311,7 @@ impl NativeWindowsVmBackend {
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             vm_attribution: Arc::new(RwLock::new(HashMap::new())),
-            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
-            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
-            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
-            next_exec_id: Arc::new(AtomicI64::new(1)),
+            control: ControlHost::new(),
         }
     }
 
@@ -333,7 +320,8 @@ impl NativeWindowsVmBackend {
     /// `SandboxControlHello` handshake. Mirrors the AVF twin's accessor; consulted
     /// by the handshake unit tests (and the future M12.4 live twin).
     pub async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
-        self.live_control_channels
+        self.control
+            .live_control_channels
             .read()
             .await
             .contains_key(&sandbox_id)
@@ -613,12 +601,13 @@ impl NativeWindowsVmBackend {
         //    inserts (the AVF register-before-start property; HvSocket uses the
         //    backend-local GUID map instead of the shared vsock map).
         self.vm_attribution.write().await.insert(vm_id, sandbox_id);
-        self.pending_nonces
+        self.control
+            .pending_nonces
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
         if !pending_creds.is_empty() {
-            self.pending_credentials.write().await.insert(
+            self.control.pending_credentials.write().await.insert(
                 sandbox_id,
                 PendingCredentials {
                     owning_task,
@@ -639,8 +628,16 @@ impl NativeWindowsVmBackend {
         if let Err(e) = self.helper.start_uvm(vm_id).await {
             control_accept_task.abort();
             self.vm_attribution.write().await.remove(&vm_id);
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             // Ask the helper to shut the created-but-unbooted UVM down.
             let _ = self.helper.shutdown_uvm(vm_id).await;
             self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
@@ -686,8 +683,16 @@ impl NativeWindowsVmBackend {
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             control_accept_task.abort();
             self.vm_attribution.write().await.remove(&vm_id);
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             let _ = self.helper.shutdown_uvm(vm_id).await;
             return Err(insert_err);
         }
@@ -740,8 +745,8 @@ impl NativeWindowsVmBackend {
                 actor_user: owner,
                 vm_id,
                 vm_attribution: self.vm_attribution.clone(),
-                live_control_channels: self.live_control_channels.clone(),
-                pending_nonces: self.pending_nonces.clone(),
+                live_control_channels: self.control.live_control_channels.clone(),
+                pending_nonces: self.control.pending_nonces.clone(),
                 active_vms: self.active_vms.clone(),
             },
         );
@@ -808,12 +813,12 @@ impl NativeWindowsVmBackend {
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
         let argv_hash = sha256_argv_hash(&command.argv);
         let wall_time_ms = command.wall_time.as_millis() as u64;
 
         let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
-            let channels = self.live_control_channels.read().await;
+            let channels = self.control.live_control_channels.read().await;
             let Some(ch) = channels.get(&sandbox_id) else {
                 return Err(SandboxError::NotFound);
             };
@@ -976,8 +981,8 @@ impl NativeWindowsVmBackend {
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.live_control_channels.read().await;
+        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let channels = self.control.live_control_channels.read().await;
         let Some(ch) = channels.get(&sandbox_id) else {
             return Err(SandboxError::NotFound);
         };
@@ -1000,7 +1005,7 @@ impl NativeWindowsVmBackend {
         signal: Signal,
     ) -> Result<(), SandboxError> {
         let outgoing = {
-            let channels = self.live_control_channels.read().await;
+            let channels = self.control.live_control_channels.read().await;
             channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
         };
         let Some(sender) = outgoing else {
@@ -1040,7 +1045,7 @@ impl NativeWindowsVmBackend {
     }
 
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.live_control_channels.read().await;
+        let channels = self.control.live_control_channels.read().await;
         if let Some(ch) = channels.get(&sandbox_id) {
             ch.active_execs.lock().await.remove(&exec_id);
         }
@@ -1085,9 +1090,21 @@ impl NativeWindowsVmBackend {
         let _ = self.helper.shutdown_uvm(active.vm_id).await;
 
         self.vm_attribution.write().await.remove(&active.vm_id);
-        self.pending_nonces.write().await.remove(&sandbox_id);
-        self.pending_credentials.write().await.remove(&sandbox_id);
-        self.live_control_channels.write().await.remove(&sandbox_id);
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
 
         let when = OffsetDateTime::now_utc();
         self.store
@@ -1157,7 +1174,13 @@ impl SandboxSupervisor for NativeWindowsVmBackend {
     ) -> Result<(), SandboxError> {
         // 1. Nonce verification: pull the pending entry and bytewise-compare
         //    against the inbound hello. Verbatim from the AVF twin.
-        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
+        let expected_nonce = match self
+            .control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&hello.sandbox_id)
+        {
             Some(n) => n,
             None => {
                 tracing::warn!(
@@ -1235,6 +1258,7 @@ impl SandboxSupervisor for NativeWindowsVmBackend {
         // 5. Deliver pending credentials. The control_channel owner task scrubs the
         //    in-frame strings via `String::zeroize()` after `conn.send` returns.
         let pending = self
+            .control
             .pending_credentials
             .write()
             .await
@@ -1254,7 +1278,8 @@ impl SandboxSupervisor for NativeWindowsVmBackend {
 
         // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv` frame is
         //    already enqueued ahead of any exec the caller can dispatch.
-        self.live_control_channels
+        self.control
+            .live_control_channels
             .write()
             .await
             .insert(hello.sandbox_id, channel);
@@ -1658,6 +1683,7 @@ mod tests {
         let nonce = [7u8; 32];
 
         env.backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -1696,6 +1722,7 @@ mod tests {
         // The nonce is consumed on a successful handshake.
         assert!(
             !env.backend
+                .control
                 .pending_nonces
                 .read()
                 .await
@@ -1713,6 +1740,7 @@ mod tests {
         let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
 
         env.backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -1754,6 +1782,7 @@ mod tests {
         let peer_vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
 
         env.backend
+            .control
             .pending_nonces
             .write()
             .await
