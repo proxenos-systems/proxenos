@@ -386,10 +386,7 @@ fn mesh_status_json(s: &proto::QueryMeshStatusResponse) -> Value {
     })
 }
 
-/// Lowercase hex for endpoint-id bytes (the supervisor's log convention).
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+use proxenos_types::hex;
 
 async fn close_session(conn: &mut Connection) -> anyhow::Result<()> {
     let frame = proto::ClientFrame {

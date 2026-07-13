@@ -9,9 +9,8 @@ use crate::{
     genesis_hash_input,
 };
 use async_trait::async_trait;
-use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId, hex};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
-use std::fmt::Write as _;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::sync::Mutex;
@@ -68,8 +67,8 @@ impl SqliteAuditLog {
                  Either migration 0002's entry_hash literal is out of sync with the \
                  const, or the row has been tampered with. \
                  stored = {}, expected = {}",
-                bytes_to_hex(&stored),
-                bytes_to_hex(&GENESIS_HASH),
+                hex(&stored),
+                hex(&GENESIS_HASH),
             );
         }
 
@@ -78,14 +77,6 @@ impl SqliteAuditLog {
             write_lock: Mutex::new(()),
         })
     }
-}
-
-fn bytes_to_hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        write!(&mut out, "{:02x}", b).expect("writing to String");
-    }
-    out
 }
 
 fn parse_actor<T>(

@@ -48,15 +48,7 @@ pub struct TransportKey {
 impl std::fmt::Debug for TransportKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let id = self.endpoint_id();
-        write!(
-            f,
-            "TransportKey(endpoint_id={})",
-            id.iter().fold(String::with_capacity(64), |mut s, b| {
-                use std::fmt::Write as _;
-                let _ = write!(s, "{b:02x}");
-                s
-            })
-        )
+        write!(f, "TransportKey(endpoint_id={})", encode_hex(&id))
     }
 }
 
@@ -237,13 +229,7 @@ fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
     })
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(64), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
+use proxenos_types::hex as encode_hex;
 
 fn decode_hex32(s: &str) -> Option<Zeroizing<[u8; 32]>> {
     if s.len() != 64 || !s.is_ascii() {

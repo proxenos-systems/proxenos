@@ -2320,13 +2320,7 @@ fn path_kind_str(kind: proxenos_ipc::PathKind) -> &'static str {
     }
 }
 
-pub(crate) fn hex(bytes: &[u8; 32]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(64), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
+pub(crate) use proxenos_types::hex;
 
 pub(crate) fn now_unix() -> u64 {
     std::time::SystemTime::now()

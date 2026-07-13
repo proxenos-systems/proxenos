@@ -418,12 +418,7 @@ impl NativeMacOsVmBackend {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes)
             .map_err(|e| SandboxError::Backend(format!("getrandom: {e}")))?;
-        let mut out = String::with_capacity(64);
-        for b in bytes {
-            use std::fmt::Write;
-            write!(&mut out, "{b:02x}").expect("write to String");
-        }
-        Ok((out, bytes))
+        Ok((proxenos_types::hex(&bytes), bytes))
     }
 
     /// Round a millicore CPU request up to a whole vCPU count — VZ requires an

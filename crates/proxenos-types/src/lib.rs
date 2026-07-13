@@ -376,6 +376,19 @@ impl FromStr for Guid {
     }
 }
 
+/// Lowercase hex encoding of `bytes` — the workspace's ONE implementation of
+/// the `{b:02x}` render (hash digests, nonces, endpoint ids, fingerprints).
+/// Writing to a `String` is infallible, so this never errors.
+pub fn hex(bytes: &[u8]) -> String {
+    use fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
 #[cfg(test)]
 mod tests {
     macro_rules! test_id_type {
@@ -538,5 +551,11 @@ mod tests {
         fn rejects_garbage() {
             assert!(Guid::from_str("not-a-guid").is_err());
         }
+    }
+
+    #[test]
+    fn hex_renders_lowercase_pairs() {
+        assert_eq!(super::hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+        assert_eq!(super::hex(&[]), "");
     }
 }

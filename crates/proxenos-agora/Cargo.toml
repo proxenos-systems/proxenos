@@ -37,6 +37,7 @@ mesh = [
     "dep:proxenos-mesh",
     "proxenos-mesh/mesh",
     "dep:proxenos-mesh-cert",
+    "dep:proxenos-types",
     "dep:rustls",
     "dep:serde",
     "dep:serde_json",
@@ -59,6 +60,8 @@ prost = { workspace = true, optional = true }
 proxenos-ipc = { workspace = true, optional = true }
 proxenos-mesh = { workspace = true, optional = true }
 proxenos-mesh-cert = { workspace = true, optional = true }
+# 0.18.1: the shared lowercase-hex render (proxenos_types::hex).
+proxenos-types = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

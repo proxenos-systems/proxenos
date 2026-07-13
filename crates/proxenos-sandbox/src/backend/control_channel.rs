@@ -298,12 +298,7 @@ pub(crate) fn sha256_argv_hash(argv: &[String]) -> String {
         hasher.update(a.as_bytes());
     }
     let digest = hasher.finalize();
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write;
-        write!(&mut out, "{b:02x}").expect("write to String");
-    }
-    out
+    proxenos_types::hex(digest.as_slice())
 }
 
 async fn owner_task(
