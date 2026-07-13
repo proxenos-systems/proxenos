@@ -21,7 +21,10 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
-use crate::backend::control_host::{read_bound_control_hello, send_handshake_error};
+use crate::backend::control_host::{
+    PendingCredentialEntry, PendingCredentials, ReconcileReport, read_bound_control_hello,
+    send_handshake_error,
+};
 use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext};
@@ -62,44 +65,6 @@ use tokio::net::UnixListener;
 use tokio::sync::{RwLock, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
-
-/// Result of [`NativeLinuxBackend::reconcile_at_startup`].
-/// Populated in 4.4d; the type is introduced now so 4.4a's daemon
-/// wiring can call the method (which currently returns
-/// `ReconcileReport::default()`).
-#[derive(Debug, Default, Clone)]
-pub struct ReconcileReport {
-    /// Number of `sandboxes` rows the reconcile pass examined.
-    pub probed: usize,
-    /// Number of rows the reconcile pass marked terminated due to
-    /// a missing or stale backend handle.
-    pub orphaned_terminated: usize,
-}
-
-/// One `EnvValue::Credential` entry from the spec, deferred to
-/// post-handshake delivery (H.3 of v1-prelim-housekeeping). The
-/// `create()` path no longer resolves credentials inline — the
-/// resolved bytes formerly flowed through `oci_spec::Spec.process.env`
-/// and config.json on tmpfs, leaving daemon-heap copies that
-/// outlived the create() frame. Credentials are now resolved AFTER
-/// the entrypoint completes its handshake and sent via a
-/// `CredentialEnv` control-channel frame.
-#[derive(Debug, Clone)]
-struct PendingCredentialEntry {
-    name: String,
-    handle_id: HandleId,
-    operation: CredentialOperation,
-}
-
-/// Per-sandbox pending credential set held until handshake. Keyed
-/// by `SandboxId` in `NativeLinuxBackend::pending_credentials`. The
-/// `owning_task` is the same across all entries for a given
-/// `create()` call.
-#[derive(Debug, Clone)]
-struct PendingCredentials {
-    owning_task: Option<TaskId>,
-    entries: Vec<PendingCredentialEntry>,
-}
 
 /// Split a sandbox spec's env into (a) the literal `KEY=VALUE` strings
 /// that go into the OCI spec and (b) the credential entries that are

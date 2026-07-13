@@ -36,7 +36,10 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
-use crate::backend::control_host::{read_bound_control_hello, send_handshake_error};
+use crate::backend::control_host::{
+    PendingCredentialEntry, PendingCredentials, ReconcileReport, read_bound_control_hello,
+    send_handshake_error,
+};
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
@@ -49,7 +52,7 @@ use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
+use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection};
 use proxenos_proto::audit::{
@@ -61,7 +64,7 @@ use proxenos_proto::sandbox_control::{
     ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
     sandbox_control_frame::Body as ScfBody,
 };
-use proxenos_types::{CapabilityId, HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
@@ -154,45 +157,6 @@ pub(super) struct ActiveVm {
     /// listener dropping) releases the handle and shuts the daemon-side
     /// server down. `destroy()` aborts it.
     inference_task: Option<tokio::task::JoinHandle<()>>,
-}
-
-/// Result of [`NativeMacOsVmBackend::reconcile_at_startup`].
-///
-/// Same shape as the Linux counterpart at
-/// `super::native_linux::ReconcileReport`; defined locally so
-/// the macOS module compiles without depending on the
-/// `target_os = "linux"`-gated definition. 4.7's registry
-/// composition may hoist a single shared `ReconcileReport` to a
-/// non-target-gated location once it lands.
-#[derive(Debug, Default, Clone)]
-pub struct ReconcileReport {
-    /// Number of `sandboxes` rows the reconcile pass examined.
-    pub probed: usize,
-    /// Number of rows the reconcile pass marked terminated due to
-    /// a missing or stale backend handle.
-    pub orphaned_terminated: usize,
-}
-
-/// One `EnvValue::Credential` entry from the spec, deferred to
-/// post-handshake delivery (H.3 of v1-prelim-housekeeping). Mirrors
-/// the same type in `super::native_linux`; defined locally because
-/// the two backend modules are `cfg(target_os = ...)`-gated and
-/// never both compile.
-#[derive(Debug, Clone)]
-struct PendingCredentialEntry {
-    name: String,
-    handle_id: HandleId,
-    operation: CredentialOperation,
-}
-
-/// Per-sandbox pending credential set held until handshake. Keyed
-/// by `SandboxId` in `NativeMacOsVmBackend::pending_credentials`.
-/// The `owning_task` is the same across all entries for a given
-/// `create()` call.
-#[derive(Debug, Clone)]
-struct PendingCredentials {
-    owning_task: Option<TaskId>,
-    entries: Vec<PendingCredentialEntry>,
 }
 
 /// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:

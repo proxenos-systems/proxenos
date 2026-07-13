@@ -29,10 +29,45 @@
 
 use crate::error::SandboxError;
 use crate::supervisor::SandboxControlHello;
+use proxenos_capabilities::CredentialOperation;
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc::{self, ServerFrame, server_frame};
-use proxenos_types::SandboxId;
+use proxenos_types::{HandleId, SandboxId, TaskId};
 use uuid::Uuid;
+
+/// Result of a backend's `reconcile_at_startup` pass.
+#[derive(Debug, Default, Clone)]
+pub struct ReconcileReport {
+    /// Number of `sandboxes` rows the reconcile pass examined.
+    pub probed: usize,
+    /// Number of rows the reconcile pass marked terminated due to
+    /// a missing or stale backend handle.
+    pub orphaned_terminated: usize,
+}
+
+/// One `EnvValue::Credential` entry from the spec, deferred to
+/// post-handshake delivery (H.3 of v1-prelim-housekeeping). The
+/// `create()` path never resolves credentials inline — resolved
+/// bytes must not flow through backend-copied spec/cmdline memory
+/// the daemon cannot zeroize. Credentials are resolved AFTER the
+/// entrypoint completes its handshake and sent via a
+/// `CredentialEnv` control-channel frame.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingCredentialEntry {
+    pub(crate) name: String,
+    pub(crate) handle_id: HandleId,
+    pub(crate) operation: CredentialOperation,
+}
+
+/// Per-sandbox pending credential set held until handshake. Keyed
+/// by `SandboxId` in each backend's `pending_credentials` table.
+/// The `owning_task` is the same across all entries for a given
+/// `create()` call.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingCredentials {
+    pub(crate) owning_task: Option<TaskId>,
+    pub(crate) entries: Vec<PendingCredentialEntry>,
+}
 
 /// Send a handshake-rejection `Error` frame (`permission_denied`) back
 /// to the connecting guest. Every handshake refusal path funnels

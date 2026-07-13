@@ -50,7 +50,10 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
-use crate::backend::control_host::{read_bound_control_hello, send_handshake_error};
+use crate::backend::control_host::{
+    PendingCredentialEntry, PendingCredentials, ReconcileReport, read_bound_control_hello,
+    send_handshake_error,
+};
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
@@ -63,7 +66,7 @@ use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
+use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_hcs::{
     ComputeSystemDocument, HvSocketListener, OwnedHvSocket, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
@@ -79,7 +82,7 @@ use proxenos_proto::sandbox_control::{
     ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
     sandbox_control_frame::Body as ScfBody,
 };
-use proxenos_types::{CapabilityId, Guid, HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -136,33 +139,6 @@ pub(super) struct ActiveUvm {
     /// to M12.5 (same raw-stream blocker as egress). `destroy()` aborts it when
     /// wired.
     inference_task: Option<tokio::task::JoinHandle<()>>,
-}
-
-/// Result of [`NativeWindowsVmBackend::reconcile_at_startup`]. Same shape as the
-/// Linux/macOS counterparts; defined locally so the module compiles without
-/// depending on a `target_os`-gated definition.
-#[derive(Debug, Default, Clone)]
-pub struct ReconcileReport {
-    /// Number of `sandboxes` rows the reconcile pass examined.
-    pub probed: usize,
-    /// Number of rows the reconcile pass marked terminated as orphans.
-    pub orphaned_terminated: usize,
-}
-
-/// One `EnvValue::Credential` entry from the spec, deferred to post-handshake
-/// delivery (the `CredentialEnv` control frame). Mirrors the same type in the AVF
-/// twin; defined locally because the backend modules never both compile.
-struct PendingCredentialEntry {
-    name: String,
-    handle_id: HandleId,
-    operation: CredentialOperation,
-}
-
-/// Per-sandbox pending credential set held until handshake. Keyed by [`SandboxId`]
-/// in [`NativeWindowsVmBackend::pending_credentials`].
-struct PendingCredentials {
-    owning_task: Option<TaskId>,
-    entries: Vec<PendingCredentialEntry>,
 }
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
