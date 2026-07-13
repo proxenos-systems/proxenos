@@ -1,0 +1,46 @@
+{
+  "choices": [
+    {
+      "finish_reason": "length",
+      "index": 0,
+      "logprobs": null,
+      "message": {
+        "content": "",
+        "reasoning_content": "Here's a thinking process:\n\n1.  **Analyze User Input:**\n   - User says: \"Reply with exactly the word: proxenos\"\n   - This is a direct",
+        "role": "assistant",
+        "tool_calls": []
+      }
+    }
+  ],
+  "created": 1783983928,
+  "id": "chatcmpl-kin07zrlj3j63a4z1bvkef",
+  "model": "qwen/qwen3.6-35b-a3b",
+  "model_info": {
+    "arch": "qwen3_5_moe",
+    "context_length": 8192,
+    "format": "safetensors",
+    "quant": "4bit"
+  },
+  "object": "chat.completion",
+  "runtime": {
+    "name": "mlx-llm-mac-arm64-apple-metal-nax-advsimd",
+    "supported_formats": [
+      "safetensors"
+    ],
+    "version": "1.9.1"
+  },
+  "stats": {
+    "generation_time": 0.327,
+    "stop_reason": "maxPredictedTokensReached",
+    "time_to_first_token": 0.44,
+    "tokens_per_second": 116.20795107033639
+  },
+  "usage": {
+    "completion_tokens": 39,
+    "completion_tokens_details": {
+      "reasoning_tokens": 39
+    },
+    "prompt_tokens": 18,
+    "total_tokens": 57
+  }
+}

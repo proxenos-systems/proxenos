@@ -1,0 +1,19 @@
+# Spike-only harness — retires at the 2026-07-31 kill/keep decision (the
+# iroh-spike precedent: only the evidence and the canon crate are durable).
+
+[package]
+name = "context-delta-harness"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+proxenos-context-canon = { path = "../canon" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+# No TLS backend: every spike HTTP hop is plain-http to a local/LAN backend
+# (LM Studio / oMLX). The mesh hop (milestone 3+) is iroh QUIC, not reqwest.
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+time = { version = "0.3", features = ["formatting"] }
