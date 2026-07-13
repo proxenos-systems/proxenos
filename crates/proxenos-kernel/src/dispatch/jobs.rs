@@ -106,13 +106,14 @@ pub(crate) async fn launch_recipe_operation(
 /// the job (gate-at-execution — identical sequencing and audit trail
 /// to the sync door).
 pub(crate) async fn handle_submit_launch_recipe(
-    kernel: &Arc<Kernel>,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SubmitLaunchRecipeRequest,
 ) -> Result<(), KernelError> {
+    let kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let Some(inner) = req.request else {
         send_error(
             conn,
@@ -160,13 +161,14 @@ pub(crate) async fn handle_submit_launch_recipe(
 /// `submit_calibrate_pool` (tag 93): the calibrate sibling of
 /// [`handle_submit_launch_recipe`].
 pub(crate) async fn handle_submit_calibrate_pool(
-    kernel: &Arc<Kernel>,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SubmitCalibratePoolRequest,
 ) -> Result<(), KernelError> {
+    let kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let Some(inner) = req.request else {
         send_error(
             conn,
@@ -214,12 +216,13 @@ pub(crate) async fn handle_submit_calibrate_pool(
 /// `job_status` (tag 94). Session-scoped: an unknown id and another
 /// session's job are both `not_found` (opacity).
 pub(crate) async fn handle_job_status(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::JobStatusRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let session_id = ctx.session_id;
     let Ok(uuid) = Uuid::parse_str(&req.job_id) else {
         send_error(
             conn,
@@ -248,12 +251,11 @@ pub(crate) async fn handle_job_status(
 }
 
 /// `job_list` (tag 95): the calling session's jobs, submission order.
-pub(crate) async fn handle_job_list(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    session_id: SessionId,
-) -> Result<(), KernelError> {
+pub(crate) async fn handle_job_list(ctx: &mut DispatchCtx<'_>) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let session_id = ctx.session_id;
     let jobs = kernel
         .jobs
         .list(session_id)

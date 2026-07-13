@@ -23,13 +23,14 @@ use super::*;
 
 /// Handle `QueryPeerAuditLog` (tag 96).
 pub(crate) async fn handle_query_peer_audit(
-    kernel: &Arc<Kernel>,
-    conn: &mut Connection,
-    request_id: u64,
-    user: &proxenos_identity::User,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::QueryPeerAuditLogRequest,
 ) -> Result<(), KernelError> {
+    let kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user = ctx.user;
+    let session_id = ctx.session_id;
     if !require_session_grant(
         kernel,
         conn,
@@ -162,13 +163,12 @@ async fn send_peer_audit_error(
 /// the recorded org-tier split, not built). Pools re-encode through the
 /// ordinary local descriptor codec — the node boundary already happened at
 /// ingest; this is a local IPC surface.
-pub(crate) async fn handle_query_fleet_view(
-    kernel: &Arc<Kernel>,
-    conn: &mut Connection,
-    request_id: u64,
-    user: &proxenos_identity::User,
-    session_id: SessionId,
-) -> Result<(), KernelError> {
+pub(crate) async fn handle_query_fleet_view(ctx: &mut DispatchCtx<'_>) -> Result<(), KernelError> {
+    let kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user = ctx.user;
+    let session_id = ctx.session_id;
     if !require_session_grant(
         kernel,
         conn,
@@ -237,13 +237,12 @@ pub(crate) async fn handle_query_fleet_view(
 /// `enabled = false` — a state, not an error — so the pane's empty state
 /// needs no error-code archaeology; `unavailable` is reserved for a
 /// supervisor gone mid-shutdown.
-pub(crate) async fn handle_query_mesh_status(
-    kernel: &Arc<Kernel>,
-    conn: &mut Connection,
-    request_id: u64,
-    user: &proxenos_identity::User,
-    session_id: SessionId,
-) -> Result<(), KernelError> {
+pub(crate) async fn handle_query_mesh_status(ctx: &mut DispatchCtx<'_>) -> Result<(), KernelError> {
+    let kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user = ctx.user;
+    let session_id = ctx.session_id;
     if !require_session_grant(
         kernel,
         conn,

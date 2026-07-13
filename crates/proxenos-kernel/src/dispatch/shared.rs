@@ -7,6 +7,21 @@
 
 use super::*;
 
+/// The per-request context every dispatch handler receives — the values
+/// `run_dispatch` used to thread positionally through each `handle_*`
+/// signature. One bundle keeps the handler family uniform and gives future
+/// cross-cutting context (a deadline, a trace span, the multi-seat
+/// principal) one home instead of ~50 signatures. A pure argument bundle:
+/// nothing here may branch on caller type or recipe id (Principle 17).
+pub(crate) struct DispatchCtx<'a> {
+    pub(crate) kernel: &'a Arc<Kernel>,
+    pub(crate) conn: &'a mut Connection,
+    pub(crate) request_id: u64,
+    pub(crate) user: &'a proxenos_identity::User,
+    pub(crate) session_id: SessionId,
+    pub(crate) shutdown: &'a CancellationToken,
+}
+
 pub(crate) async fn send_error(
     conn: &mut Connection,
     request_id: u64,
