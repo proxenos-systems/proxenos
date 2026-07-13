@@ -34,7 +34,7 @@ use crate::backend::gate::ExitGate;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::SandboxId;
 use std::os::fd::OwnedFd;
@@ -253,7 +253,8 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     // init, which otherwise ignores un-handled signals) and exits.
     if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
         let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGTERM").unwrap(),
+            libcontainer::signal::Signal::try_from("SIGTERM")
+                .expect("SIGTERM is a valid signal name"),
             true,
         );
     }
@@ -273,7 +274,8 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     if pid_alive(ctx.init_pid) {
         if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
             let _ = container.kill(
-                libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                libcontainer::signal::Signal::try_from("SIGKILL")
+                    .expect("SIGKILL is a valid signal name"),
                 true,
             );
         }
@@ -312,7 +314,7 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
         exit_code: -1,
     };
     let event = proxenos_audit::build_event(payload, Some(ctx.actor_user), None, None, None);
-    let _ = ctx.audit.append(event).await;
+    ctx.audit.append_or_log(event).await;
 
     // Best-effort bundle cleanup. On failure, 4.4d's reconcile
     // pass (deferred) will sweep stragglers.

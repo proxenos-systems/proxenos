@@ -64,6 +64,7 @@ mod run_loop {
 
     use proxenos_mesh::COORD_ALPN;
     use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
+    use proxenos_types::hex;
     use tokio_util::sync::CancellationToken;
 
     use crate::access::MeshAccessControl;
@@ -256,14 +257,6 @@ mod run_loop {
             server.shutdown().await?;
         }
         Ok(())
-    }
-
-    fn hex(bytes: &[u8; 32]) -> String {
-        use std::fmt::Write as _;
-        bytes.iter().fold(String::with_capacity(64), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
     }
 }
 

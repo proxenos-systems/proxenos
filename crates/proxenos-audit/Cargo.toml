@@ -18,8 +18,13 @@ sha2.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 prost.workspace = true
+# AuditLogExt::append_or_log logs (never drops silently) a failed append.
+tracing.workspace = true
 
 [dev-dependencies]
 proxenos-store.workspace = true
 tempfile.workspace = true
 proptest.workspace = true
+
+[lints]
+workspace = true

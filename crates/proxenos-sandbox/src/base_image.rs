@@ -74,16 +74,8 @@ pub fn embedded_hash() -> [u8; 32] {
     out
 }
 
-/// Hex-encode a byte slice. Mirrors the convention used by
-/// `proxenos-audit` for human-readable hash display.
 #[cfg(target_os = "linux")]
-fn hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        std::fmt::Write::write_fmt(&mut s, format_args!("{b:02x}")).expect("write to String");
-    }
-    s
-}
+use proxenos_types::hex;
 
 /// Read the on-disk `.hash` sentinel, if present. Returns `None`
 /// for "file missing or unreadable"; the caller treats that the

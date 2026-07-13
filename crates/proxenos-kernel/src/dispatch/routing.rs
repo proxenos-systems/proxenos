@@ -70,14 +70,19 @@ pub(crate) async fn map_route_error_to_wire(
     Ok(())
 }
 
+/// Handles `RouteDryRun` (tag 85): a `PoolManage`-gated what-if — assembles a
+/// fresh `RegistrySnapshot`, runs `decide()`, and emits `route.decided`
+/// (warn-and-continue on audit failure: a read-only what-if must still
+/// answer).
 pub(crate) async fn handle_route_dry_run(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RouteDryRunRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -225,14 +230,17 @@ pub(crate) async fn handle_route_dry_run(
     Ok(())
 }
 
+/// Handles `SetRouteAlias`: a `PoolManage`-gated write; the registry validates
+/// and emits `route.alias_set` attributed to the acting session.
 pub(crate) async fn handle_set_route_alias(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SetRouteAliasRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_manage(
         kernel,
         conn,
@@ -279,14 +287,18 @@ pub(crate) async fn handle_set_route_alias(
     Ok(())
 }
 
+/// Handles `RemoveRouteAlias`: a `PoolManage`-gated idempotent write —
+/// `existed` reports whether a row was there (`route.alias_removed` fires only
+/// if so).
 pub(crate) async fn handle_remove_route_alias(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RemoveRouteAliasRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_manage(
         kernel,
         conn,
@@ -321,14 +333,17 @@ pub(crate) async fn handle_remove_route_alias(
     Ok(())
 }
 
+/// Handles `ListRouteAliases`: a `PoolManage`-gated read returning every route
+/// alias.
 pub(crate) async fn handle_list_route_aliases(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListRouteAliasesRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -364,14 +379,17 @@ pub(crate) async fn handle_list_route_aliases(
     Ok(())
 }
 
+/// Handles `GetRouteAlias`: a `PoolManage`-gated read of a single alias by
+/// name (`present = false` means unset, the explicit-bool house pattern).
 pub(crate) async fn handle_get_route_alias(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetRouteAliasRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,

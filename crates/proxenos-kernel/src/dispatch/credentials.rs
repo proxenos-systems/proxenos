@@ -22,14 +22,18 @@ use super::*;
 // custom-buffer hook, so we shoulder the zeroize discipline at
 // the dispatch boundary.
 
+/// Handles `EnrollCredential`: stores a new secret via the broker, gated on a
+/// supplied `CredentialManage` capability. The inbound secret bytes are
+/// `Zeroizing`-wrapped at the dispatch boundary before anything else runs.
 pub(crate) async fn handle_enroll_credential(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     mut req: proto::EnrollCredentialRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     // Move secret bytes into a Zeroizing wrapper IMMEDIATELY, so
     // the prost-owned buffer is wiped on drop. The original
     // `req.secret` is replaced with Vec::new() before we yield the
@@ -118,12 +122,13 @@ pub(crate) async fn handle_enroll_credential(
     Ok(())
 }
 
-pub(crate) async fn handle_list_credentials(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-) -> Result<(), KernelError> {
+/// Handles `ListCredentials`: an ungated metadata read scoped to the calling
+/// user's credentials (metadata only — never secret bytes).
+pub(crate) async fn handle_list_credentials(ctx: &mut DispatchCtx<'_>) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
     match kernel.broker.list_for_user(user_id).await {
         Ok(creds) => {
             let metas = creds.iter().map(credential_to_metadata).collect();
@@ -140,13 +145,16 @@ pub(crate) async fn handle_list_credentials(
     Ok(())
 }
 
+/// Handles `GetCredentialMetadata`: an ungated metadata read; another user's
+/// credential answers `not_found` (ownership opacity — existence never leaks).
 pub(crate) async fn handle_get_credential_metadata(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetCredentialMetadataRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
     let id = match Uuid::parse_str(&req.credential_id) {
         Ok(u) => CredentialId(u),
         Err(_) => {
@@ -189,14 +197,19 @@ pub(crate) async fn handle_get_credential_metadata(
     Ok(())
 }
 
+/// Handles `RotateCredential`: replaces a caller-owned credential's secret,
+/// gated on a supplied `CredentialManage` capability after the
+/// ownership-opacity check; the new secret is `Zeroizing`-wrapped at the
+/// dispatch boundary.
 pub(crate) async fn handle_rotate_credential(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     mut req: proto::RotateCredentialRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let secret_bytes = Zeroizing::new(std::mem::take(&mut req.new_secret));
 
     let id = match Uuid::parse_str(&req.credential_id) {
@@ -267,14 +280,17 @@ pub(crate) async fn handle_rotate_credential(
     Ok(())
 }
 
+/// Handles `RevokeCredential`: revokes a caller-owned credential, gated on a
+/// supplied `CredentialManage` capability after the ownership-opacity check.
 pub(crate) async fn handle_revoke_credential(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RevokeCredentialRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let id = match Uuid::parse_str(&req.credential_id) {
         Ok(u) => CredentialId(u),
         Err(_) => {
@@ -337,14 +353,18 @@ pub(crate) async fn handle_revoke_credential(
     Ok(())
 }
 
+/// Handles `IssueHandle`: mints a session- or task-bound use handle, gated on
+/// a supplied `CredentialUse` capability that covers exactly this credential
+/// and operation set (the lattice minimum).
 pub(crate) async fn handle_issue_handle(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::IssueHandleRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let credential_id = match Uuid::parse_str(&req.credential_id) {
         Ok(u) => CredentialId(u),
         Err(_) => {
@@ -457,14 +477,18 @@ pub(crate) async fn handle_issue_handle(
     Ok(())
 }
 
+/// Handles `RevokeHandle`: revokes a use handle. No grant gate — ownership is
+/// checked through the credential the handle points at (non-owned reads as
+/// `not_found`, the same opacity rule).
 pub(crate) async fn handle_revoke_handle(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RevokeHandleRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let id = match Uuid::parse_str(&req.handle_id) {
         Ok(u) => HandleId(u),
         Err(_) => {

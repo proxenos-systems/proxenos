@@ -20,7 +20,7 @@
 
 use std::time::Instant;
 
-use proxenos_audit::build_event;
+use proxenos_audit::{AuditLogExt, build_event};
 use proxenos_capabilities::{CapabilityError, CapabilityGrant, CheckContext, Protocol};
 #[cfg(unix)]
 use proxenos_ipc::read_peer_info;
@@ -319,17 +319,11 @@ fn denial_reason(err: &CapabilityError) -> &'static str {
 }
 
 // ---------------------------------------------------------------------------
-// Audit emission. Each helper fails **closed**: if the append errors we
-// log loudly but still complete the connection's decision — mirroring
-// the engine's `emit_denied_fail_closed` discipline (commit 19f7508).
+// Audit emission. Each helper fails **closed**: if the append errors,
+// `AuditLogExt::append_or_log` logs loudly but the connection's decision
+// still completes — mirroring the engine's `emit_denied_fail_closed`
+// discipline (commit 19f7508).
 // ---------------------------------------------------------------------------
-
-async fn append_or_log(proxy: &EgressProxy, event: proxenos_audit::AuditEvent) {
-    let kind = event.kind.clone();
-    if let Err(e) = proxy.audit.append(event).await {
-        tracing::error!(error = %e, kind = %kind, "egress audit append FAILED; record lost");
-    }
-}
 
 async fn emit_attempted(
     proxy: &EgressProxy,
@@ -347,11 +341,16 @@ async fn emit_attempted(
         protocol: "https".to_string(),
         event_id: event_id.to_string(),
     };
-    append_or_log(
-        proxy,
-        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
-    )
-    .await;
+    proxy
+        .audit
+        .append_or_log(build_event(
+            payload,
+            None,
+            Some(reg.session),
+            None,
+            Some(sandbox_id),
+        ))
+        .await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -368,11 +367,16 @@ async fn emit_allowed(
         event_id: event_id.to_string(),
         policy_capability_id: reg.capability_id.0.to_string(),
     };
-    append_or_log(
-        proxy,
-        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
-    )
-    .await;
+    proxy
+        .audit
+        .append_or_log(build_event(
+            payload,
+            None,
+            Some(reg.session),
+            None,
+            Some(sandbox_id),
+        ))
+        .await;
     insert_or_log(
         proxy, event_id, sandbox_id, reg, host, port, "allowed", None, started_at,
     )
@@ -394,11 +398,16 @@ async fn emit_denied(
         event_id: event_id.to_string(),
         denial_reason: reason.to_string(),
     };
-    append_or_log(
-        proxy,
-        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
-    )
-    .await;
+    proxy
+        .audit
+        .append_or_log(build_event(
+            payload,
+            None,
+            Some(reg.session),
+            None,
+            Some(sandbox_id),
+        ))
+        .await;
     insert_or_log(
         proxy,
         event_id,
@@ -431,11 +440,16 @@ async fn emit_closed(
         duration_ms: duration.as_millis() as u64,
         clean_close,
     };
-    append_or_log(
-        proxy,
-        build_event(payload, None, Some(reg.session), None, Some(sandbox_id)),
-    )
-    .await;
+    proxy
+        .audit
+        .append_or_log(build_event(
+            payload,
+            None,
+            Some(reg.session),
+            None,
+            Some(sandbox_id),
+        ))
+        .await;
     finish_or_log(
         proxy,
         event_id,

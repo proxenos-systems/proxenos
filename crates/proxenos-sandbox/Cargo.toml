@@ -107,3 +107,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "ti
 # `cfg(windows)` integration test).
 tokio-util.workspace = true
 tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

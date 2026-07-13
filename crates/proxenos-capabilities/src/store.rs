@@ -170,8 +170,10 @@ impl CapabilityStore {
         at: OffsetDateTime,
         reason: &str,
     ) -> Result<Vec<CapabilityId>, CapabilityError> {
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
+        // this future is dropped mid-walk, Drop queues a ROLLBACK, so the
+        // connection never returns to the pool with an open transaction.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         let result = async {
             // Walk the parent_id chain to collect the subtree under `root`.
@@ -185,7 +187,7 @@ impl CapabilityStore {
                  SELECT id FROM subtree",
             )
             .bind(root.0.to_string())
-            .fetch_all(&mut *conn)
+            .fetch_all(&mut *tx)
             .await?;
 
             if rows.is_empty() {
@@ -202,7 +204,7 @@ impl CapabilityStore {
                 .bind(&ts)
                 .bind(reason)
                 .bind(id)
-                .execute(&mut *conn)
+                .execute(&mut *tx)
                 .await?;
                 if res.rows_affected() > 0 {
                     let parsed = parse_uuid(id, "capability id")?;
@@ -215,10 +217,10 @@ impl CapabilityStore {
 
         match &result {
             Ok(_) => {
-                sqlx::query("COMMIT").execute(&mut *conn).await?;
+                tx.commit().await?;
             }
             Err(_) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                let _ = tx.rollback().await;
             }
         }
         result

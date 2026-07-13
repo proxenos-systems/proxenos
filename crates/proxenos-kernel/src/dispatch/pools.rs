@@ -197,14 +197,18 @@ pub(crate) fn adapter_error_wire_code(err: &AdapterError) -> (&'static str, Stri
     }
 }
 
+/// Handles `RegisterBackend`: a `PoolManage`-gated write registering a backend
+/// instance; the daemon stamps its own node identity — the client never
+/// asserts one.
 pub(crate) async fn handle_register_backend(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RegisterBackendRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_manage(
         kernel,
         conn,
@@ -252,14 +256,17 @@ pub(crate) async fn handle_register_backend(
     Ok(())
 }
 
+/// Handles `RemoveBackend`: a `PoolManage`-gated write removing a backend
+/// instance from the registry.
 pub(crate) async fn handle_remove_backend(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RemoveBackendRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_manage(
         kernel,
         conn,
@@ -300,14 +307,17 @@ pub(crate) async fn handle_remove_backend(
     Ok(())
 }
 
+/// Handles `ListBackends`: a `PoolManage`-gated read returning every
+/// registered backend instance.
 pub(crate) async fn handle_list_backends(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListBackendsRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -343,14 +353,17 @@ pub(crate) async fn handle_list_backends(
     Ok(())
 }
 
+/// Handles `GetBackend`: a `PoolManage`-gated read of a single backend
+/// instance by id.
 pub(crate) async fn handle_get_backend(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetBackendRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -402,14 +415,17 @@ pub(crate) async fn handle_get_backend(
     Ok(())
 }
 
+/// Handles `ListPools`: a `PoolManage`-gated read returning every pool,
+/// optionally including disabled ones.
 pub(crate) async fn handle_list_pools(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListPoolsRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -442,14 +458,16 @@ pub(crate) async fn handle_list_pools(
     Ok(())
 }
 
+/// Handles `GetPool`: a `PoolManage`-gated read of a single pool by id.
 pub(crate) async fn handle_get_pool(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetPoolRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -495,14 +513,17 @@ pub(crate) async fn handle_get_pool(
     Ok(())
 }
 
+/// Handles `ListRoutablePools`: a `PoolManage`-gated read of the routable set
+/// (enabled AND reachable), with an optional model-variant/node filter.
 pub(crate) async fn handle_list_routable_pools(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListRoutablePoolsRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -557,14 +578,18 @@ pub(crate) async fn handle_list_routable_pools(
     Ok(())
 }
 
+/// Handles `SetPoolEnablement`: a `PoolManage`-gated write flipping a pool's
+/// operator-owned `enabled` axis (audited by the registry as
+/// `pool.enablement_changed`).
 pub(crate) async fn handle_set_pool_enablement(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SetPoolEnablementRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_manage(
         kernel,
         conn,
@@ -626,13 +651,14 @@ pub(crate) async fn handle_set_pool_enablement(
 /// a credential, so a hosted calibrate resolves it before the adapter returns
 /// the typed `Unsupported` — a true (if doomed) `credential.resolved` egress.
 pub(crate) async fn handle_calibrate_pool(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::CalibratePoolRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     match calibrate_pool_operation(kernel, user_id, session_id, req).await? {
         Ok(resp) => {
             conn.send(&proto::ServerFrame {
@@ -775,14 +801,18 @@ pub(crate) async fn calibrate_pool_operation(
     }))
 }
 
+/// Handles `GetClassOverride`: a `PoolManage`-gated read of a model's
+/// capability-class override (`present = false` means no override, per the
+/// proto's explicit-bool encoding).
 pub(crate) async fn handle_get_class_override(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetClassOverrideRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_read(
         kernel,
         conn,
@@ -822,14 +852,17 @@ pub(crate) async fn handle_get_class_override(
     Ok(())
 }
 
+/// Handles `SetClassOverride`: a `PoolManage`-gated write setting or clearing
+/// a model's capability-class override (the explicit-bool clear/set encoding).
 pub(crate) async fn handle_set_class_override(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SetClassOverrideRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_pool_manage(
         kernel,
         conn,

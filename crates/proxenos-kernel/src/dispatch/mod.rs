@@ -351,6 +351,16 @@ async fn run_dispatch(
         };
 
         let request_id = frame.request_id;
+        // One reborrow per frame: the ctx dies with the arm, so the inline arms
+        // below (Ping, CloseSession, ...) can keep using `conn` directly.
+        let mut ctx = DispatchCtx {
+            kernel,
+            conn: &mut *conn,
+            request_id,
+            user,
+            session_id,
+            shutdown,
+        };
         match frame.body {
             Some(proto::client_frame::Body::Ping(_)) => {
                 let resp = proto::PingResponse {
@@ -399,64 +409,58 @@ async fn run_dispatch(
                 .await?;
             }
             Some(proto::client_frame::Body::ListCapabilities(req)) => {
-                handle_list_capabilities(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_list_capabilities(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::GetCapability(req)) => {
-                handle_get_capability(kernel, conn, request_id, user.id, req).await?;
+                handle_get_capability(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::IssueCapability(req)) => {
-                handle_issue_capability(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_issue_capability(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::AttenuateCapability(req)) => {
-                handle_attenuate_capability(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_attenuate_capability(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RevokeCapability(req)) => {
-                handle_revoke_capability(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_revoke_capability(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::EnrollCredential(req)) => {
-                handle_enroll_credential(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_enroll_credential(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListCredentials(_)) => {
-                handle_list_credentials(kernel, conn, request_id, user.id).await?;
+                handle_list_credentials(&mut ctx).await?;
             }
             Some(proto::client_frame::Body::GetCredentialMetadata(req)) => {
-                handle_get_credential_metadata(kernel, conn, request_id, user.id, req).await?;
+                handle_get_credential_metadata(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RotateCredential(req)) => {
-                handle_rotate_credential(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_rotate_credential(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RevokeCredential(req)) => {
-                handle_revoke_credential(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_revoke_credential(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::IssueHandle(req)) => {
-                handle_issue_handle(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_issue_handle(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RevokeHandle(req)) => {
-                handle_revoke_handle(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_revoke_handle(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxCreate(req)) => {
-                handle_sandbox_create(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_sandbox_create(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxDestroy(req)) => {
-                handle_sandbox_destroy(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_sandbox_destroy(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxSignal(req)) => {
-                handle_sandbox_signal(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_sandbox_signal(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxList(req)) => {
-                handle_sandbox_list(kernel, conn, request_id, user.id, req).await?;
+                handle_sandbox_list(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxGet(req)) => {
-                handle_sandbox_get(kernel, conn, request_id, user.id, req).await?;
+                handle_sandbox_get(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxExec(req)) => {
-                handle_sandbox_exec(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_sandbox_exec(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SandboxAttach(req)) => {
                 // v1.0/8.1 — the one mode-switching RPC: on success the
@@ -466,38 +470,32 @@ async fn run_dispatch(
                 // teardown run. On any refusal the handler already
                 // answered an Error frame and the connection stays in
                 // RPC mode.
-                if handle_sandbox_attach(
-                    kernel, conn, request_id, user.id, session_id, shutdown, req,
-                )
-                .await?
-                {
+                if handle_sandbox_attach(&mut ctx, req).await? {
                     *close_reason = "attach_closed";
                     return Ok(());
                 }
             }
             // ---- v1.0/phase-8 milestone 8.2 (async jobs) ----
             Some(proto::client_frame::Body::SubmitLaunchRecipe(req)) => {
-                handle_submit_launch_recipe(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_submit_launch_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SubmitCalibratePool(req)) => {
-                handle_submit_calibrate_pool(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_submit_calibrate_pool(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::JobStatus(req)) => {
-                handle_job_status(kernel, conn, request_id, session_id, req).await?;
+                handle_job_status(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::JobList(_)) => {
-                handle_job_list(kernel, conn, request_id, session_id).await?;
+                handle_job_list(&mut ctx).await?;
             }
             Some(proto::client_frame::Body::QueryPeerAudit(req)) => {
-                handle_query_peer_audit(kernel, conn, request_id, user, session_id, req).await?;
+                handle_query_peer_audit(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::QueryFleetView(_)) => {
-                handle_query_fleet_view(kernel, conn, request_id, user, session_id).await?;
+                handle_query_fleet_view(&mut ctx).await?;
             }
             Some(proto::client_frame::Body::QueryMeshStatus(_)) => {
-                handle_query_mesh_status(kernel, conn, request_id, user, session_id).await?;
+                handle_query_mesh_status(&mut ctx).await?;
             }
             Some(proto::client_frame::Body::CloseSession(_)) => {
                 let resp = proto::CloseSessionResponse {};
@@ -541,70 +539,63 @@ async fn run_dispatch(
             // live as of v1.0/3.8 (the proxy writes the
             // `network_connections` table the handler pages over).
             Some(proto::client_frame::Body::GetNetworkPolicyForRecipe(req)) => {
-                handle_get_network_policy_for_recipe(
-                    kernel, conn, request_id, user.id, session_id, req,
-                )
-                .await?;
+                handle_get_network_policy_for_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListRecentNetworkEvents(req)) => {
-                handle_list_recent_network_events(kernel, conn, request_id, user.id, req).await?;
+                handle_list_recent_network_events(&mut ctx, req).await?;
             }
             // ---- v1.0/phase-1 (pool registry management) ----
             // All PoolManage-gated, reads included (the registry is global
             // infrastructure; design-note decision 4). Grouped after the
             // network handlers, mirroring the proto tag order (70-79).
             Some(proto::client_frame::Body::RegisterBackend(req)) => {
-                handle_register_backend(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_register_backend(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RemoveBackend(req)) => {
-                handle_remove_backend(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_remove_backend(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListBackends(req)) => {
-                handle_list_backends(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_list_backends(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::GetBackend(req)) => {
-                handle_get_backend(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_get_backend(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListPools(req)) => {
-                handle_list_pools(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_list_pools(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::GetPool(req)) => {
-                handle_get_pool(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_get_pool(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListRoutablePools(req)) => {
-                handle_list_routable_pools(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_list_routable_pools(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SetPoolEnablement(req)) => {
-                handle_set_pool_enablement(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_set_pool_enablement(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::GetClassOverride(req)) => {
-                handle_get_class_override(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_get_class_override(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SetClassOverride(req)) => {
-                handle_set_class_override(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_set_class_override(&mut ctx, req).await?;
             }
             // ---- v1.0/phase-4 (harness recipe management + launch) ----
             // All RecipeManage-gated (reads included; the registry is global
             // infrastructure, the pool precedent). Grouped after the pool
             // handlers, mirroring the proto tag order (80-84).
             Some(proto::client_frame::Body::RegisterRecipe(req)) => {
-                handle_register_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_register_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RemoveRecipe(req)) => {
-                handle_remove_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_remove_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListRecipes(req)) => {
-                handle_list_recipes(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_list_recipes(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::GetRecipe(req)) => {
-                handle_get_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_get_recipe(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::LaunchRecipe(req)) => {
-                handle_launch_recipe(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_launch_recipe(&mut ctx, req).await?;
             }
             // ---- v1.0/phase-6 (routing engine) ----
             // route_dry_run (read-gated) + alias CRUD (read/manage-gated).
@@ -612,24 +603,22 @@ async fn run_dispatch(
             // Grouped after the recipe handlers, mirroring proto tag order
             // (85, 87-90; 86 is 6.4's calibrate_pool).
             Some(proto::client_frame::Body::RouteDryRun(req)) => {
-                handle_route_dry_run(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_route_dry_run(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::CalibratePool(req)) => {
-                handle_calibrate_pool(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_calibrate_pool(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::SetRouteAlias(req)) => {
-                handle_set_route_alias(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_set_route_alias(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::RemoveRouteAlias(req)) => {
-                handle_remove_route_alias(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_remove_route_alias(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::ListRouteAliases(req)) => {
-                handle_list_route_aliases(kernel, conn, request_id, user.id, session_id, req)
-                    .await?;
+                handle_list_route_aliases(&mut ctx, req).await?;
             }
             Some(proto::client_frame::Body::GetRouteAlias(req)) => {
-                handle_get_route_alias(kernel, conn, request_id, user.id, session_id, req).await?;
+                handle_get_route_alias(&mut ctx, req).await?;
             }
             None => {
                 send_error(conn, request_id, error_codes::BAD_REQUEST, "missing body").await?;

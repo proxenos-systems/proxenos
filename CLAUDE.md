@@ -250,10 +250,11 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.18.0** (the
-byzantion/phase-6 close — fleet UI & relay selection; kinds UNCHANGED at 51,
-one new IPC tag — 98, `query_mesh_status`, byzantion/6.1 — no migration; the
-count moved 49→51 back at byzantion/4.3 with the two `mesh.inference_*`
+Registered audit kinds total **51**; workspace version **0.18.1** (the
+adversarial-review fix batch — cancellation-safe store transactions, the
+loud audit-append tier, the app endpoint-toggle `toml_edit` port, and
+grooming; kinds UNCHANGED at 51, no IPC tag, no migration; the count moved
+49→51 back at byzantion/4.3 with the two `mesh.inference_*`
 kinds). The full version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).

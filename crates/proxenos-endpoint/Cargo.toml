@@ -61,3 +61,6 @@ wiremock.workspace = true
 # Decode the route.decided audit payload to assert the requestor-context.
 prost.workspace = true
 proxenos-proto.workspace = true
+
+[lints]
+workspace = true

@@ -165,6 +165,26 @@ pub trait AuditLog: Send + Sync {
     async fn verify_chain(&self, fast: bool) -> Result<ChainVerification, AuditError>;
 }
 
+/// Fire-and-forget append for emission sites that must proceed whether or
+/// not the audit write lands: the failure is logged at ERROR (with the
+/// event kind) instead of silently discarded, so an operator can see the
+/// gap in the chain. Fail-closed paths — where a missing record must abort
+/// the operation — keep calling [`AuditLog::append`] and propagating.
+#[async_trait]
+pub trait AuditLogExt: AuditLog {
+    /// Append `event`, logging (rather than returning) any failure.
+    async fn append_or_log(&self, event: AuditEvent) {
+        let kind = event.kind.clone();
+        if let Err(e) = self.append(event).await {
+            tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+        }
+    }
+}
+
+// Blanket impl: coherence forbids any other impl, so no implementor can
+// override (and weaken) the loss-logging policy.
+impl<T: AuditLog + ?Sized> AuditLogExt for T {}
+
 /// Binding between an audit event kind string and its canonical
 /// protobuf payload type.
 ///

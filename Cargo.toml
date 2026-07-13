@@ -24,7 +24,7 @@ exclude = ["third_party/arcbox-vz"]
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.18.0"
+version = "0.18.1"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -35,6 +35,18 @@ repository = "https://github.com/proxenos-systems/proxenos"
 # published). Each member opts in with `publish.workspace = true`; this hardens
 # the 1.0.0 cut against an accidental `cargo publish`.
 publish = false
+
+# 0.18.1: ambient clippy posture for every member (`[lints] workspace = true`
+# in each manifest). The gate's `-D warnings` promotes these to errors, so
+# only verified-clean lints belong here. `unwrap_used`/`expect_used` are
+# deliberately absent: clippy's `allow-unwrap-in-tests` cannot exempt helper
+# fns in `tests/*.rs` integration binaries (no cfg(test) there), and the
+# per-file allows across the ~60k-LOC test corpus aren't worth it; the repo
+# idiom (expect-with-invariant-message in prod) is convention-enforced.
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [workspace.dependencies]
 anyhow = "1"

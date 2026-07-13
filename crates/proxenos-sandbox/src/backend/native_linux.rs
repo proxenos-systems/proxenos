@@ -36,7 +36,7 @@ use async_trait::async_trait;
 use libcontainer::container::Container;
 use libcontainer::container::builder::ContainerBuilder;
 use libcontainer::syscall::syscall::SyscallType;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
 use proxenos_ipc::Connection;
@@ -338,12 +338,7 @@ impl NativeLinuxBackend {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes)
             .map_err(|e| SandboxError::Backend(format!("getrandom: {e}")))?;
-        let mut out = String::with_capacity(64);
-        for b in bytes {
-            use std::fmt::Write;
-            write!(&mut out, "{b:02x}").expect("write to String");
-        }
-        Ok((out, bytes))
+        Ok((proxenos_types::hex(&bytes), bytes))
     }
 
     /// Create a native-Linux sandbox.
@@ -605,7 +600,8 @@ impl NativeLinuxBackend {
             // returning the insert error.
             if let Ok(mut c) = Container::load(container_root.clone()) {
                 let _ = c.kill(
-                    libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                    libcontainer::signal::Signal::try_from("SIGKILL")
+                        .expect("SIGKILL is a valid signal name"),
                     true,
                 );
                 let _ = c.delete(true);
@@ -882,7 +878,7 @@ impl NativeLinuxBackend {
             false,
         );
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
 
         // Convert ExecCommand.env (Vec<EnvEntry>) → Vec<String> of
         // KEY=VALUE pairs. Credential entries resolve at exec-spawn
@@ -1001,7 +997,7 @@ impl NativeLinuxBackend {
                 peak_memory_bytes: 0,
             };
             let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-            let _ = self.audit.append(event).await;
+            self.audit.append_or_log(event).await;
         } else {
             let detail = match (&termination, exit_code_opt) {
                 (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
@@ -1076,7 +1072,7 @@ impl NativeLinuxBackend {
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
         Ok(())
     }
 
@@ -1089,7 +1085,7 @@ impl NativeLinuxBackend {
     ) {
         let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
     }
 
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
@@ -1150,7 +1146,8 @@ impl NativeLinuxBackend {
         let mut container = Container::load(active.container_root.clone())
             .map_err(|e| SandboxError::Backend(format!("libcontainer load: {e}")))?;
         let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+            libcontainer::signal::Signal::try_from("SIGKILL")
+                .expect("SIGKILL is a valid signal name"),
             true,
         );
 
@@ -1302,7 +1299,8 @@ impl NativeLinuxBackend {
                 (false, Err(_)) => "pid_dead",
                 (true, Ok(mut c)) => {
                     let _ = c.kill(
-                        libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                        libcontainer::signal::Signal::try_from("SIGKILL")
+                            .expect("SIGKILL is a valid signal name"),
                         true,
                     );
                     let _ = c.delete(true);
@@ -1342,7 +1340,7 @@ impl NativeLinuxBackend {
             };
             let event =
                 proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
-            let _ = self.audit.append(event).await;
+            self.audit.append_or_log(event).await;
             report.orphaned_terminated += 1;
         }
         Ok(report)

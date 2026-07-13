@@ -23,3 +23,6 @@ async-trait.workspace = true
 proxenos-store.workspace = true
 tempfile.workspace = true
 prost.workspace = true
+
+[lints]
+workspace = true

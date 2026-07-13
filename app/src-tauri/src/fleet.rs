@@ -20,12 +20,7 @@ use crate::types::{
     MeshRelayAuthorizedView, MeshRelayEffectiveView, MeshRelaysView, MeshStatusView,
 };
 use proxenos_proto::ipc as proto;
-
-/// Lowercase-hex render of a wire byte field (endpoint ids, capability
-/// pubkeys) — the supervisor's log convention.
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+use proxenos_types::hex;
 
 /// Empty wire string → `None` (tag 98's never-observed / never-sampled
 /// / unspecified sentinel), else the string.

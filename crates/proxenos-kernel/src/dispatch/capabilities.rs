@@ -98,14 +98,17 @@ pub(crate) fn capability_to_summary(cap: &Capability) -> proto::CapabilitySummar
     }
 }
 
+/// Handles `ListCapabilities`: an ungated read over a `session` | `task:<id>` |
+/// `user` scope, filtered to capabilities the calling user owns.
 pub(crate) async fn handle_list_capabilities(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListCapabilitiesRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let caps = match req.scope.as_str() {
         "session" => kernel.capabilities.list_for_session(session_id).await?,
         "user" => kernel.capabilities.list_for_user(user_id).await?,
@@ -156,13 +159,16 @@ pub(crate) async fn handle_list_capabilities(
     Ok(())
 }
 
+/// Handles `GetCapability`: an ungated single-row read; another user's
+/// capability answers `not_found` (ownership opacity — existence never leaks).
 pub(crate) async fn handle_get_capability(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetCapabilityRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
     let cap_id = match Uuid::parse_str(&req.capability_id) {
         Ok(u) => CapabilityId(u),
         Err(_) => {
@@ -216,14 +222,18 @@ pub(crate) async fn handle_get_capability(
     Ok(())
 }
 
+/// Handles `IssueCapability`: mints a capability from the decoded grant, gated
+/// on the session HOLDING `CapabilityIssue` (intentionally not
+/// delegation-bounded in v1 — ADR 0007 D2, the owner-admin primitive).
 pub(crate) async fn handle_issue_capability(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::IssueCapabilityRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !require_session_grant(
         kernel,
         conn,
@@ -312,14 +322,18 @@ pub(crate) async fn handle_issue_capability(
     Ok(())
 }
 
+/// Handles `AttenuateCapability`: derives a child capability (child ≤ parent
+/// under the `Attenuable` lattice, enforced by the engine), gated on
+/// `CapabilityIssue` plus caller ownership of the parent.
 pub(crate) async fn handle_attenuate_capability(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::AttenuateCapabilityRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !require_session_grant(
         kernel,
         conn,
@@ -427,14 +441,18 @@ pub(crate) async fn handle_attenuate_capability(
     Ok(())
 }
 
+/// Handles `RevokeCapability`: cascade-revokes a caller-owned capability. No
+/// grant gate — ownership is the authority here; non-owned ids answer
+/// `not_found`.
 pub(crate) async fn handle_revoke_capability(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RevokeCapabilityRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let cap_id = match Uuid::parse_str(&req.capability_id) {
         Ok(u) => CapabilityId(u),
         Err(_) => {

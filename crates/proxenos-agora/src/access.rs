@@ -70,7 +70,7 @@ impl EventLog {
         conn: Option<ConnectionId>,
         detail: Option<String>,
     ) {
-        let id_hex = endpoint_id.map(hex);
+        let id_hex = endpoint_id.map(|id| hex(&id));
         tracing::info!(
             event,
             endpoint_id = id_hex.as_deref().unwrap_or("-"),
@@ -107,9 +107,7 @@ impl EventLog {
     }
 }
 
-fn hex(bytes: [u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
+use proxenos_types::hex;
 
 /// The AuthorizedSet-backed relay gate. See the module docs.
 #[derive(Debug)]

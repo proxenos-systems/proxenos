@@ -61,7 +61,7 @@ use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSp
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
 use proxenos_hcs::{
@@ -371,12 +371,7 @@ impl NativeWindowsVmBackend {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes)
             .map_err(|e| SandboxError::Backend(format!("getrandom: {e}")))?;
-        let mut out = String::with_capacity(64);
-        for b in bytes {
-            use std::fmt::Write;
-            write!(&mut out, "{b:02x}").expect("write to String");
-        }
-        Ok((out, bytes))
+        Ok((proxenos_types::hex(&bytes), bytes))
     }
 
     /// Round a millicore CPU request up to a whole vCPU count (HCS requires an
@@ -823,7 +818,7 @@ impl NativeWindowsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, None);
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
     }
 
     /// Run a one-shot command inside an existing Windows-UVM sandbox.
@@ -867,7 +862,7 @@ impl NativeWindowsVmBackend {
             false,
         );
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
 
         let env_strs: Vec<String> = command
             .env
@@ -980,7 +975,7 @@ impl NativeWindowsVmBackend {
                 peak_memory_bytes: 0,
             };
             let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-            let _ = self.audit.append(event).await;
+            self.audit.append_or_log(event).await;
         } else {
             let detail = match (&termination, exit_code_opt) {
                 (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
@@ -1051,7 +1046,7 @@ impl NativeWindowsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
         Ok(())
     }
 
@@ -1064,7 +1059,7 @@ impl NativeWindowsVmBackend {
     ) {
         let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
     }
 
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
@@ -1163,7 +1158,7 @@ impl NativeWindowsVmBackend {
             };
             let event =
                 proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
-            let _ = self.audit.append(event).await;
+            self.audit.append_or_log(event).await;
             report.orphaned_terminated += 1;
         }
         Ok(report)

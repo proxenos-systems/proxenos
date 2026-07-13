@@ -9,9 +9,8 @@ use crate::{
     genesis_hash_input,
 };
 use async_trait::async_trait;
-use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
-use std::fmt::Write as _;
+use proxenos_types::{SandboxId, SessionId, TaskId, UserId, hex};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::sync::Mutex;
@@ -68,8 +67,8 @@ impl SqliteAuditLog {
                  Either migration 0002's entry_hash literal is out of sync with the \
                  const, or the row has been tampered with. \
                  stored = {}, expected = {}",
-                bytes_to_hex(&stored),
-                bytes_to_hex(&GENESIS_HASH),
+                hex(&stored),
+                hex(&GENESIS_HASH),
             );
         }
 
@@ -78,14 +77,6 @@ impl SqliteAuditLog {
             write_lock: Mutex::new(()),
         })
     }
-}
-
-fn bytes_to_hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        write!(&mut out, "{:02x}", b).expect("writing to String");
-    }
-    out
 }
 
 fn parse_actor<T>(
@@ -139,20 +130,23 @@ impl AuditRow {
 impl AuditLog for SqliteAuditLog {
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError> {
         let _guard = self.write_lock.lock().await;
-        let mut conn = self.pool.acquire().await?;
 
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        // A `Transaction` guard (not a raw BEGIN on a pooled connection): if
+        // this future is dropped mid-append — task abort, select! losing arm —
+        // Drop queues a ROLLBACK, so the connection never returns to the pool
+        // with an open transaction poisoning the next borrower.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
 
         // Keep append_inner's Err path distinct from commit/rollback so we
         // always try to roll back if anything inside failed.
-        let result = append_inner(&mut conn, event).await;
+        let result = append_inner(&mut tx, event).await;
 
         match &result {
             Ok(_) => {
-                sqlx::query("COMMIT").execute(&mut *conn).await?;
+                tx.commit().await?;
             }
             Err(_) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+                let _ = tx.rollback().await;
             }
         }
         result
@@ -273,13 +267,13 @@ impl AuditLog for SqliteAuditLog {
 }
 
 async fn append_inner(
-    conn: &mut sqlx::pool::PoolConnection<Sqlite>,
+    conn: &mut SqliteConnection,
     event: AuditEvent,
 ) -> Result<AuditEntry, AuditError> {
     let prev_row: (i64, Vec<u8>) = sqlx::query_as(
         "SELECT sequence, entry_hash FROM audit_entries ORDER BY sequence DESC LIMIT 1",
     )
-    .fetch_one(&mut **conn)
+    .fetch_one(&mut *conn)
     .await?;
 
     let sequence = (prev_row.0 as u64) + 1;
@@ -334,7 +328,7 @@ async fn append_inner(
     .bind(&event.payload)
     .bind(&prev_hash[..])
     .bind(&entry_hash[..])
-    .execute(&mut **conn)
+    .execute(&mut *conn)
     .await?;
 
     Ok(AuditEntry {
@@ -504,6 +498,57 @@ mod tests {
 
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].event_kind, "with.user");
+    }
+
+    /// The cancellation-safety property `append`'s `begin_with` port relies
+    /// on: a `Transaction` dropped uncommitted — the state a cancelled append
+    /// future leaves behind — queues a ROLLBACK, so the write vanishes and the
+    /// pooled connection stays usable. Under the old raw `BEGIN IMMEDIATE`
+    /// idiom the next borrower of this 1-connection pool failed with
+    /// "cannot start a transaction within a transaction".
+    #[tokio::test]
+    async fn dropped_uncommitted_transaction_rolls_back_and_frees_the_connection() {
+        let (log, _store, tmp) = fresh_log().await;
+
+        // A dedicated 1-connection pool on the same database file: the second
+        // transaction below can only run on the connection the dropped one held.
+        let opts = sqlx::sqlite::SqliteConnectOptions::new().filename(tmp.path().join("state.db"));
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(opts)
+            .await
+            .unwrap();
+
+        {
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            sqlx::query(
+                "INSERT INTO audit_entries (\
+                   id, sequence, timestamp, event_kind, payload, prev_hash, entry_hash\
+                 ) VALUES (?, 999, '2026-01-01T00:00:00Z', 'doomed.write', ?, ?, ?)",
+            )
+            .bind(Uuid::new_v4().to_string())
+            .bind(Vec::<u8>::new())
+            .bind(vec![0u8; 32])
+            .bind(vec![0u8; 32])
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+            // Dropped here without commit — as a cancelled append would be.
+        }
+
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let count: (i64,) =
+            sqlx::query_as("SELECT COUNT(*) FROM audit_entries WHERE sequence = 999")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(count.0, 0, "the uncommitted write must have rolled back");
+
+        // The real log (its own pool, same file) still appends and chains.
+        log.append(sample_event("post.drop")).await.unwrap();
+        let v = log.verify_chain(false).await.unwrap();
+        assert!(v.valid, "chain must remain valid: {v:?}");
     }
 
     proptest::proptest! {

@@ -88,14 +88,19 @@ pub(crate) fn sandbox_to_summary(s: &Sandbox) -> proto::SandboxSummary {
     }
 }
 
+/// Handles `SandboxCreate`: decodes the spec and delegates to the shared
+/// `create_sandbox_in_process` core, where the `SandboxLifecycle` +
+/// `NetworkPolicy` capability gates live connection-free (v1.0/4.3;
+/// `recipe_launch` is the second caller).
 pub(crate) async fn handle_sandbox_create(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxCreateRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let spec = match sandbox_codec::decode_spec(&req.spec_payload) {
         Ok(s) => s,
         Err(_) => {
@@ -186,14 +191,17 @@ pub(crate) fn create_refusal_wire_code(refusal: &CreateRefusal) -> (&'static str
     }
 }
 
+/// Handles `SandboxDestroy`: gated on a supplied `SandboxLifecycle` capability
+/// after the owner-opacity load (another user's sandbox reads as `not_found`).
 pub(crate) async fn handle_sandbox_destroy(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxDestroyRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -249,14 +257,17 @@ pub(crate) async fn handle_sandbox_destroy(
     Ok(())
 }
 
+/// Handles `SandboxSignal`: sends one of the six named signals, gated on a
+/// supplied `SandboxLifecycle` capability after the owner-opacity load.
 pub(crate) async fn handle_sandbox_signal(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxSignalRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -322,13 +333,17 @@ pub(crate) async fn handle_sandbox_signal(
     Ok(())
 }
 
+/// Handles `SandboxList`: no capability gate — the read is owner-scoped at the
+/// store layer, so a caller only ever sees their own sandboxes (the
+/// `ListCapabilities` / `ListCredentials` precedent).
 pub(crate) async fn handle_sandbox_list(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxListRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -359,13 +374,16 @@ pub(crate) async fn handle_sandbox_list(
     Ok(())
 }
 
+/// Handles `SandboxGet`: an owner-opacity single-row read (no capability gate;
+/// non-owned ids answer `not_found`).
 pub(crate) async fn handle_sandbox_get(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxGetRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -409,12 +427,13 @@ pub(crate) async fn handle_sandbox_get(
 /// `sandbox_id` spans all the caller's sandboxes; a non-empty one must
 /// be a UUID. `limit` is clamped to [`MAX_QUERY_LIMIT`].
 pub(crate) async fn handle_list_recent_network_events(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListRecentNetworkEventsRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -495,14 +514,18 @@ pub(crate) fn network_row_to_proto(r: &NetworkConnectionRow) -> proto::NetworkEv
     }
 }
 
+/// Handles `SandboxExec`: gated on a supplied `SandboxExec` capability whose
+/// name patterns cover the resolved sandbox name (lattice subsumption), after
+/// the owner-opacity load.
 pub(crate) async fn handle_sandbox_exec(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxExecRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,
@@ -591,16 +614,16 @@ pub(crate) async fn handle_sandbox_exec(
 /// caller must then exit the dispatch loop). Every refusal answers an
 /// Error frame BEFORE any switch and returns `Ok(false)` with the
 /// connection still in RPC mode.
-#[allow(clippy::too_many_arguments)] // the dispatch-handler signature family + shutdown
 pub(crate) async fn handle_sandbox_attach(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
-    shutdown: &CancellationToken,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::SandboxAttachRequest,
 ) -> Result<bool, KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
+    let shutdown = ctx.shutdown;
     let Some(registry) = kernel.sandbox_registry.as_ref() else {
         send_error(
             conn,

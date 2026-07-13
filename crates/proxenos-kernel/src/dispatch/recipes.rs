@@ -200,13 +200,14 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
 /// identically on `RecipeManage`. A recipe's policy is the single source for
 /// both this preview and the policy `recipe_launch` issues a capability from.
 pub(crate) async fn handle_get_network_policy_for_recipe(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetNetworkPolicyForRecipeRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_recipe_read(
         kernel,
         conn,
@@ -255,14 +256,18 @@ pub(crate) async fn handle_get_network_policy_for_recipe(
     Ok(())
 }
 
+/// Handles `RegisterRecipe`: a `RecipeManage`-gated write. The decode here is
+/// structural only; the registry's encode-on-insert runs the full domain
+/// validation.
 pub(crate) async fn handle_register_recipe(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RegisterRecipeRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_recipe_manage(
         kernel,
         conn,
@@ -312,14 +317,17 @@ pub(crate) async fn handle_register_recipe(
     Ok(())
 }
 
+/// Handles `RemoveRecipe`: a `RecipeManage`-gated write removing a recipe by
+/// id.
 pub(crate) async fn handle_remove_recipe(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::RemoveRecipeRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_recipe_manage(
         kernel,
         conn,
@@ -361,14 +369,18 @@ pub(crate) async fn handle_remove_recipe(
     Ok(())
 }
 
+/// Handles `ListRecipes`: a `RecipeManage`-gated read (reads gate like writes
+/// — the registry is global, un-scoped infrastructure), optionally including
+/// disabled recipes.
 pub(crate) async fn handle_list_recipes(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::ListRecipesRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_recipe_read(
         kernel,
         conn,
@@ -401,14 +413,16 @@ pub(crate) async fn handle_list_recipes(
     Ok(())
 }
 
+/// Handles `GetRecipe`: a `RecipeManage`-gated read of a single recipe by id.
 pub(crate) async fn handle_get_recipe(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::GetRecipeRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     if !gate_recipe_read(
         kernel,
         conn,
@@ -455,14 +469,19 @@ pub(crate) async fn handle_get_recipe(
     Ok(())
 }
 
+/// Handles `LaunchRecipe` (tag 84, the sync door): runs the shared
+/// `launch_recipe_operation` (`RecipeManage` gate + capability pre-issuance
+/// included, at execution) and answers on the connection; tag 92 is the
+/// submit door over the same operation.
 pub(crate) async fn handle_launch_recipe(
-    kernel: &Kernel,
-    conn: &mut Connection,
-    request_id: u64,
-    user_id: UserId,
-    session_id: SessionId,
+    ctx: &mut DispatchCtx<'_>,
     req: proto::LaunchRecipeRequest,
 ) -> Result<(), KernelError> {
+    let kernel: &Kernel = ctx.kernel;
+    let conn = &mut *ctx.conn;
+    let request_id = ctx.request_id;
+    let user_id = ctx.user.id;
+    let session_id = ctx.session_id;
     match launch_recipe_operation(kernel, user_id, session_id, req).await? {
         Ok(resp) => {
             conn.send(&proto::ServerFrame {

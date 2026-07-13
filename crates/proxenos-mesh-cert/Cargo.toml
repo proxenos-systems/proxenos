@@ -28,3 +28,6 @@ zeroize.workspace = true
 # properties (tests/format_freeze_proptest.rs, per the repo proptest+table
 # convention).
 proptest.workspace = true
+
+[lints]
+workspace = true
