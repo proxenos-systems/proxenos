@@ -253,7 +253,8 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     // init, which otherwise ignores un-handled signals) and exits.
     if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
         let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGTERM").unwrap(),
+            libcontainer::signal::Signal::try_from("SIGTERM")
+                .expect("SIGTERM is a valid signal name"),
             true,
         );
     }
@@ -273,7 +274,8 @@ async fn handle_wall_clock(ctx: &CleanupCtx) {
     if pid_alive(ctx.init_pid) {
         if let Ok(mut container) = Container::load(ctx.container_root.clone()) {
             let _ = container.kill(
-                libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                libcontainer::signal::Signal::try_from("SIGKILL")
+                    .expect("SIGKILL is a valid signal name"),
                 true,
             );
         }

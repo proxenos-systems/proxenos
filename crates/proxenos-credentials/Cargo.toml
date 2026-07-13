@@ -48,3 +48,6 @@ test-memory-backend = []
 [dev-dependencies.proxenos-credentials]
 path = "."
 features = ["test-memory-backend"]
+
+[lints]
+workspace = true

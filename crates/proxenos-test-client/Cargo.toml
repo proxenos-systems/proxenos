@@ -34,3 +34,6 @@ rustix = { workspace = true, features = ["termios"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal", "sync"] }
 uuid.workspace = true
 zeroize.workspace = true
+
+[lints]
+workspace = true

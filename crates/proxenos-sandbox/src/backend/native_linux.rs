@@ -600,7 +600,8 @@ impl NativeLinuxBackend {
             // returning the insert error.
             if let Ok(mut c) = Container::load(container_root.clone()) {
                 let _ = c.kill(
-                    libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                    libcontainer::signal::Signal::try_from("SIGKILL")
+                        .expect("SIGKILL is a valid signal name"),
                     true,
                 );
                 let _ = c.delete(true);
@@ -1145,7 +1146,8 @@ impl NativeLinuxBackend {
         let mut container = Container::load(active.container_root.clone())
             .map_err(|e| SandboxError::Backend(format!("libcontainer load: {e}")))?;
         let _ = container.kill(
-            libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+            libcontainer::signal::Signal::try_from("SIGKILL")
+                .expect("SIGKILL is a valid signal name"),
             true,
         );
 
@@ -1297,7 +1299,8 @@ impl NativeLinuxBackend {
                 (false, Err(_)) => "pid_dead",
                 (true, Ok(mut c)) => {
                     let _ = c.kill(
-                        libcontainer::signal::Signal::try_from("SIGKILL").unwrap(),
+                        libcontainer::signal::Signal::try_from("SIGKILL")
+                            .expect("SIGKILL is a valid signal name"),
                         true,
                     );
                     let _ = c.delete(true);

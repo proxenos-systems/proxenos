@@ -130,3 +130,6 @@ tokio = { workspace = true, features = ["process"] }
 # its own user SID for the helper's pipe ACL. Windows-only.
 [target.'cfg(windows)'.dev-dependencies]
 proxenos-hcs.workspace = true
+
+[lints]
+workspace = true

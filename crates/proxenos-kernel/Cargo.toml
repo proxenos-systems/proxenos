@@ -41,3 +41,6 @@ proxenos-store.workspace = true
 proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 tempfile.workspace = true
 sqlx.workspace = true
+
+[lints]
+workspace = true

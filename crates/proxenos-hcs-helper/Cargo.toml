@@ -34,3 +34,6 @@ tracing-subscriber.workspace = true
 # bin are stubs, so the dep is gated here and never enters the macOS/Linux build.
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
+
+[lints]
+workspace = true

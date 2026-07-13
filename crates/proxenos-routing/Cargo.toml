@@ -27,3 +27,6 @@ tempfile.workspace = true
 tokio.workspace = true
 proptest.workspace = true
 uuid.workspace = true
+
+[lints]
+workspace = true

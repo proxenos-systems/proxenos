@@ -59,3 +59,6 @@ tokio = { workspace = true, features = ["macros", "rt", "time", "net", "io-util"
 uuid = { workspace = true }
 proxenos-ipc = { workspace = true }
 proxenos-proto = { workspace = true }
+
+[lints]
+workspace = true

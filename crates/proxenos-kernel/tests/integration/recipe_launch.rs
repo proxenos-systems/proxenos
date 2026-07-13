@@ -87,6 +87,10 @@ impl FakeSandboxRegistry {
     }
 }
 
+// Test double: the arms recipe_launch never drives are deliberate
+// `unimplemented!` stubs (integration binaries have no cfg(test), so the
+// workspace `clippy::unimplemented` warn needs this scoped allow).
+#[allow(clippy::unimplemented)]
 #[async_trait::async_trait]
 impl SandboxRegistry for FakeSandboxRegistry {
     async fn create(

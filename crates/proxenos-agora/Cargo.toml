@@ -89,3 +89,6 @@ required-features = ["mesh"]
 [[test]]
 name = "coord"
 required-features = ["mesh"]
+
+[lints]
+workspace = true

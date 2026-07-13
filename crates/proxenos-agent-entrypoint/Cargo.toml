@@ -54,3 +54,6 @@ landlock = { workspace = true }
 libc = { workspace = true }
 prost = { workspace = true }
 proxenos-proto = { path = "../proxenos-proto" }
+
+[lints]
+workspace = true
