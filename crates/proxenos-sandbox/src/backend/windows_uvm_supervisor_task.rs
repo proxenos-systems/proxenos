@@ -30,7 +30,7 @@ use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::gate::ExitGate;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_hcs_helper::HelperClient;
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{Guid, SandboxId, UserId};
@@ -163,7 +163,7 @@ async fn run(ctx: Context) {
         None,
         Some(ctx.sandbox_id),
     );
-    let _ = ctx.audit.append(event).await;
+    ctx.audit.append_or_log(event).await;
 }
 
 /// Block until a terminal condition. M12.3 has exactly one arm — the wall-clock

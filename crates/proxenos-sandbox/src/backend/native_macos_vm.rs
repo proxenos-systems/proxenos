@@ -47,7 +47,7 @@ use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSp
 use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection};
@@ -1125,7 +1125,7 @@ impl NativeMacOsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, None);
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
     }
 
     /// Run a command inside an existing macOS-VM sandbox (4.5c).
@@ -1171,7 +1171,7 @@ impl NativeMacOsVmBackend {
             false,
         );
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
 
         let env_strs: Vec<String> = command
             .env
@@ -1284,7 +1284,7 @@ impl NativeMacOsVmBackend {
                 peak_memory_bytes: 0,
             };
             let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-            let _ = self.audit.append(event).await;
+            self.audit.append_or_log(event).await;
         } else {
             let detail = match (&termination, exit_code_opt) {
                 (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
@@ -1358,7 +1358,7 @@ impl NativeMacOsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
         };
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
         Ok(())
     }
 
@@ -1371,7 +1371,7 @@ impl NativeMacOsVmBackend {
     ) {
         let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
         let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        let _ = self.audit.append(event).await;
+        self.audit.append_or_log(event).await;
     }
 
     async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
@@ -1506,7 +1506,7 @@ impl NativeMacOsVmBackend {
             };
             let event =
                 proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
-            let _ = self.audit.append(event).await;
+            self.audit.append_or_log(event).await;
             report.orphaned_terminated += 1;
         }
         Ok(report)

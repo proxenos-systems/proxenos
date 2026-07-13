@@ -34,7 +34,7 @@ use crate::backend::gate::ExitGate;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use libcontainer::container::Container;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::SandboxId;
 use std::os::fd::OwnedFd;
@@ -312,7 +312,7 @@ async fn finalize_termination(ctx: &CleanupCtx, reason: TerminationReason) {
         exit_code: -1,
     };
     let event = proxenos_audit::build_event(payload, Some(ctx.actor_user), None, None, None);
-    let _ = ctx.audit.append(event).await;
+    ctx.audit.append_or_log(event).await;
 
     // Best-effort bundle cleanup. On failure, 4.4d's reconcile
     // pass (deferred) will sweep stragglers.

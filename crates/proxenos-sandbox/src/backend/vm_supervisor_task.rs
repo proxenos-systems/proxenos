@@ -45,7 +45,7 @@ use crate::backend::gate::ExitGate;
 use crate::sandbox::TerminationReason;
 use crate::store::SandboxStore;
 use arcbox_vz::{VirtualMachine, VirtualMachineState};
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::SandboxUnexpectedTerminationPayload;
 use proxenos_types::{SandboxId, UserId};
 use std::collections::HashMap;
@@ -191,7 +191,7 @@ async fn run(ctx: Context) {
         None,
         Some(ctx.sandbox_id),
     );
-    let _ = ctx.audit.append(event).await;
+    ctx.audit.append_or_log(event).await;
 }
 
 #[derive(Debug)]

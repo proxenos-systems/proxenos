@@ -28,7 +28,7 @@
 
 use crate::attach::{AttachCommand, AttachEvent, AttachSession, DEFAULT_TERM};
 use crate::error::SandboxError;
-use proxenos_audit::AuditLog;
+use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::{SandboxExecCompletedPayload, SandboxExecFailedPayload};
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
 use proxenos_proto::sandbox_control::{
@@ -156,7 +156,7 @@ impl LiveControlChannel {
         let started =
             super::exec_started_payload(sandbox_id, &argv_hash, &authorizing_capability, 0, true);
         let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
-        let _ = audit.append(event).await;
+        audit.append_or_log(event).await;
 
         // Literal env entries + the guaranteed TERM. The resolved
         // term wins over any TERM in `env`: it is pushed last and the
@@ -236,7 +236,7 @@ impl LiveControlChannel {
                             None,
                             Some(sandbox_id),
                         );
-                        let _ = audit.append(event).await;
+                        audit.append_or_log(event).await;
                     } else {
                         let detail = if exit.signal != 0 {
                             format!("signal={}", exit.signal)
@@ -281,7 +281,7 @@ async fn audit_attach_failed(
         detail: detail.to_string(),
     };
     let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-    let _ = audit.append(event).await;
+    audit.append_or_log(event).await;
 }
 
 /// SHA-256 of `argv[0..]` joined by 0x00, hex-encoded. Matches the
