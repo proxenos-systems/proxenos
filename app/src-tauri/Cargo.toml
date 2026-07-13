@@ -92,12 +92,14 @@ proxenos-types = { workspace = true, optional = true }
 # v1.0/8r (Finding A): read the launch-default `http_listen` from
 # `<state_dir>/config.toml` for the Settings endpoint disclosure/off-switch.
 # Already a workspace dep (the daemon parses the same file with it); the
-# off-switch writes via a line-scoped edit, so no format-preserving editor.
+# off-switch WRITES via toml_edit since 0.18.1 (the line-scoped edit idiom
+# corrupted `[mesh]`-bearing configs), so this dep is read-side only.
 toml = { workspace = true, optional = true }
 # byzantion/6.3 (ADR 0021 d3): the format-preserving `[mesh].relay_selection`
-# write — the app's ONE config-write surface (mesh_config.rs). Key-scoped
-# edits that keep comments/layout/every-other-key byte-identical; the daemon
-# never gains this dep (its strict serde parse stands).
+# write (mesh_config.rs); since 0.18.1 the `http_listen` toggle (endpoint.rs)
+# writes through it too — every app config write is key-scoped, keeping
+# comments/layout/every-other-key byte-identical; the daemon never gains this
+# dep (its strict serde parse stands).
 toml_edit = { workspace = true, optional = true }
 # byzantion/6.4 (ceremony.rs): `sha2` renders the seat's root fingerprint
 # (the RootQR recipe — SHA-256 of the root-pub file bytes); `url` is the
