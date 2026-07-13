@@ -255,6 +255,9 @@ pub(crate) async fn handle_get_network_policy_for_recipe(
     Ok(())
 }
 
+/// Handles `RegisterRecipe`: a `RecipeManage`-gated write. The decode here is
+/// structural only; the registry's encode-on-insert runs the full domain
+/// validation.
 pub(crate) async fn handle_register_recipe(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -312,6 +315,8 @@ pub(crate) async fn handle_register_recipe(
     Ok(())
 }
 
+/// Handles `RemoveRecipe`: a `RecipeManage`-gated write removing a recipe by
+/// id.
 pub(crate) async fn handle_remove_recipe(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -361,6 +366,9 @@ pub(crate) async fn handle_remove_recipe(
     Ok(())
 }
 
+/// Handles `ListRecipes`: a `RecipeManage`-gated read (reads gate like writes
+/// — the registry is global, un-scoped infrastructure), optionally including
+/// disabled recipes.
 pub(crate) async fn handle_list_recipes(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -401,6 +409,7 @@ pub(crate) async fn handle_list_recipes(
     Ok(())
 }
 
+/// Handles `GetRecipe`: a `RecipeManage`-gated read of a single recipe by id.
 pub(crate) async fn handle_get_recipe(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -455,6 +464,10 @@ pub(crate) async fn handle_get_recipe(
     Ok(())
 }
 
+/// Handles `LaunchRecipe` (tag 84, the sync door): runs the shared
+/// `launch_recipe_operation` (`RecipeManage` gate + capability pre-issuance
+/// included, at execution) and answers on the connection; tag 92 is the
+/// submit door over the same operation.
 pub(crate) async fn handle_launch_recipe(
     kernel: &Kernel,
     conn: &mut Connection,

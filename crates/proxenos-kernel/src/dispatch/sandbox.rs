@@ -88,6 +88,10 @@ pub(crate) fn sandbox_to_summary(s: &Sandbox) -> proto::SandboxSummary {
     }
 }
 
+/// Handles `SandboxCreate`: decodes the spec and delegates to the shared
+/// `create_sandbox_in_process` core, where the `SandboxLifecycle` +
+/// `NetworkPolicy` capability gates live connection-free (v1.0/4.3;
+/// `recipe_launch` is the second caller).
 pub(crate) async fn handle_sandbox_create(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -186,6 +190,8 @@ pub(crate) fn create_refusal_wire_code(refusal: &CreateRefusal) -> (&'static str
     }
 }
 
+/// Handles `SandboxDestroy`: gated on a supplied `SandboxLifecycle` capability
+/// after the owner-opacity load (another user's sandbox reads as `not_found`).
 pub(crate) async fn handle_sandbox_destroy(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -249,6 +255,8 @@ pub(crate) async fn handle_sandbox_destroy(
     Ok(())
 }
 
+/// Handles `SandboxSignal`: sends one of the six named signals, gated on a
+/// supplied `SandboxLifecycle` capability after the owner-opacity load.
 pub(crate) async fn handle_sandbox_signal(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -322,6 +330,9 @@ pub(crate) async fn handle_sandbox_signal(
     Ok(())
 }
 
+/// Handles `SandboxList`: no capability gate — the read is owner-scoped at the
+/// store layer, so a caller only ever sees their own sandboxes (the
+/// `ListCapabilities` / `ListCredentials` precedent).
 pub(crate) async fn handle_sandbox_list(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -359,6 +370,8 @@ pub(crate) async fn handle_sandbox_list(
     Ok(())
 }
 
+/// Handles `SandboxGet`: an owner-opacity single-row read (no capability gate;
+/// non-owned ids answer `not_found`).
 pub(crate) async fn handle_sandbox_get(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -495,6 +508,9 @@ pub(crate) fn network_row_to_proto(r: &NetworkConnectionRow) -> proto::NetworkEv
     }
 }
 
+/// Handles `SandboxExec`: gated on a supplied `SandboxExec` capability whose
+/// name patterns cover the resolved sandbox name (lattice subsumption), after
+/// the owner-opacity load.
 pub(crate) async fn handle_sandbox_exec(
     kernel: &Kernel,
     conn: &mut Connection,

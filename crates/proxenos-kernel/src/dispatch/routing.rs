@@ -70,6 +70,10 @@ pub(crate) async fn map_route_error_to_wire(
     Ok(())
 }
 
+/// Handles `RouteDryRun` (tag 85): a `PoolManage`-gated what-if — assembles a
+/// fresh `RegistrySnapshot`, runs `decide()`, and emits `route.decided`
+/// (warn-and-continue on audit failure: a read-only what-if must still
+/// answer).
 pub(crate) async fn handle_route_dry_run(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -225,6 +229,8 @@ pub(crate) async fn handle_route_dry_run(
     Ok(())
 }
 
+/// Handles `SetRouteAlias`: a `PoolManage`-gated write; the registry validates
+/// and emits `route.alias_set` attributed to the acting session.
 pub(crate) async fn handle_set_route_alias(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -279,6 +285,9 @@ pub(crate) async fn handle_set_route_alias(
     Ok(())
 }
 
+/// Handles `RemoveRouteAlias`: a `PoolManage`-gated idempotent write —
+/// `existed` reports whether a row was there (`route.alias_removed` fires only
+/// if so).
 pub(crate) async fn handle_remove_route_alias(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -321,6 +330,8 @@ pub(crate) async fn handle_remove_route_alias(
     Ok(())
 }
 
+/// Handles `ListRouteAliases`: a `PoolManage`-gated read returning every route
+/// alias.
 pub(crate) async fn handle_list_route_aliases(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -364,6 +375,8 @@ pub(crate) async fn handle_list_route_aliases(
     Ok(())
 }
 
+/// Handles `GetRouteAlias`: a `PoolManage`-gated read of a single alias by
+/// name (`present = false` means unset, the explicit-bool house pattern).
 pub(crate) async fn handle_get_route_alias(
     kernel: &Kernel,
     conn: &mut Connection,

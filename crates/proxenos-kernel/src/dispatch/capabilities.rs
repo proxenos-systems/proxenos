@@ -98,6 +98,8 @@ pub(crate) fn capability_to_summary(cap: &Capability) -> proto::CapabilitySummar
     }
 }
 
+/// Handles `ListCapabilities`: an ungated read over a `session` | `task:<id>` |
+/// `user` scope, filtered to capabilities the calling user owns.
 pub(crate) async fn handle_list_capabilities(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -156,6 +158,8 @@ pub(crate) async fn handle_list_capabilities(
     Ok(())
 }
 
+/// Handles `GetCapability`: an ungated single-row read; another user's
+/// capability answers `not_found` (ownership opacity — existence never leaks).
 pub(crate) async fn handle_get_capability(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -216,6 +220,9 @@ pub(crate) async fn handle_get_capability(
     Ok(())
 }
 
+/// Handles `IssueCapability`: mints a capability from the decoded grant, gated
+/// on the session HOLDING `CapabilityIssue` (intentionally not
+/// delegation-bounded in v1 — ADR 0007 D2, the owner-admin primitive).
 pub(crate) async fn handle_issue_capability(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -312,6 +319,9 @@ pub(crate) async fn handle_issue_capability(
     Ok(())
 }
 
+/// Handles `AttenuateCapability`: derives a child capability (child ≤ parent
+/// under the `Attenuable` lattice, enforced by the engine), gated on
+/// `CapabilityIssue` plus caller ownership of the parent.
 pub(crate) async fn handle_attenuate_capability(
     kernel: &Kernel,
     conn: &mut Connection,
@@ -427,6 +437,9 @@ pub(crate) async fn handle_attenuate_capability(
     Ok(())
 }
 
+/// Handles `RevokeCapability`: cascade-revokes a caller-owned capability. No
+/// grant gate — ownership is the authority here; non-owned ids answer
+/// `not_found`.
 pub(crate) async fn handle_revoke_capability(
     kernel: &Kernel,
     conn: &mut Connection,
