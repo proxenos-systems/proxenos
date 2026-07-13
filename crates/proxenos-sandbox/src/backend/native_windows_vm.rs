@@ -50,6 +50,7 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
+use crate::backend::control_host::{read_bound_control_hello, send_handshake_error};
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
@@ -1339,23 +1340,6 @@ impl NativeWindowsVmBackend {
     }
 }
 
-async fn send_handshake_error(
-    conn: &mut Connection,
-    request_id: u64,
-    message: &str,
-) -> Result<(), SandboxError> {
-    let frame = ServerFrame {
-        request_id,
-        body: Some(server_frame::Body::Error(ipc::Error {
-            code: "permission_denied".to_string(),
-            message: message.to_string(),
-        })),
-    };
-    conn.send(&frame)
-        .await
-        .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
-}
-
 /// Per-UVM control-service HvSocket accept loop — the Windows analog of the AVF
 /// twin's `run_vsock_listener_loop`. The listener is bound to a fixed
 /// `(vm_id, control_service_guid)`, so every accepted connection is structurally
@@ -1569,9 +1553,11 @@ fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
 
 /// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
 /// contract, no `unsafe`, unlike the AVF twin's `from_owned_vsock_fd` + `libc`),
-/// read the first frame, ensure it's `SandboxControlHello`, and hand the connection
-/// to the backend's `accept_control_handshake`. The peer's hypervisor-stamped
-/// `VmId` rides through `from_owned_hvsocket` into `PeerInfo.vm_id`.
+/// read the first frame, ensure it's a `SandboxControlHello` bound to THIS
+/// listener's sandbox (the shared [`read_bound_control_hello`] middle), and hand
+/// the connection to the backend's `accept_control_handshake`. The peer's
+/// hypervisor-stamped `VmId` rides through `from_owned_hvsocket` into
+/// `PeerInfo.vm_id`.
 async fn handshake_one_conn(
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
@@ -1580,75 +1566,8 @@ async fn handshake_one_conn(
     let (sock, peer_vm_id) = owned.into_parts();
     let mut conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
         .map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}")))?;
-
-    let frame: ipc::ClientFrame = match conn.recv().await {
-        Ok(Some(f)) => f,
-        Ok(None) => {
-            return Err(SandboxError::Backend(
-                "guest closed connection before first frame".into(),
-            ));
-        }
-        Err(e) => {
-            return Err(SandboxError::Backend(format!("read first frame: {e}")));
-        }
-    };
-    let hello = match frame.body {
-        Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
-        Some(_) | None => {
-            let _ = send_handshake_error(
-                &mut conn,
-                frame.request_id,
-                "expected SandboxControlHello as first frame",
-            )
-            .await;
-            return Err(SandboxError::Backend(
-                "first frame was not SandboxControlHello".into(),
-            ));
-        }
-    };
-
-    let claimed = match Uuid::from_slice(&hello.sandbox_id_bytes) {
-        Ok(u) => SandboxId(u),
-        Err(_) => {
-            let _ = send_handshake_error(
-                &mut conn,
-                frame.request_id,
-                "sandbox_id_bytes must be a 16-byte UUID",
-            )
-            .await;
-            return Err(SandboxError::Backend("bad sandbox_id_bytes".into()));
-        }
-    };
-    if claimed != sandbox_id {
-        let _ = send_handshake_error(
-            &mut conn,
-            frame.request_id,
-            "claimed sandbox_id does not match this listener's UVM",
-        )
-        .await;
-        return Err(SandboxError::Backend(
-            "sandbox_id mismatch on per-UVM listener".into(),
-        ));
-    }
-    let nonce: [u8; 32] = match hello.nonce.as_slice().try_into() {
-        Ok(n) => n,
-        Err(_) => {
-            let _ =
-                send_handshake_error(&mut conn, frame.request_id, "nonce must be 32 bytes").await;
-            return Err(SandboxError::Backend("bad nonce length".into()));
-        }
-    };
-
-    backend
-        .accept_control_handshake(
-            conn,
-            SandboxControlHello {
-                sandbox_id,
-                nonce,
-                request_id: frame.request_id,
-            },
-        )
-        .await
+    let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's UVM").await?;
+    backend.accept_control_handshake(conn, hello).await
 }
 
 #[cfg(test)]

@@ -21,6 +21,7 @@
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
+use crate::backend::control_host::{read_bound_control_hello, send_handshake_error};
 use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
 use crate::backend::supervisor_task::{self, SupervisorContext};
@@ -1652,96 +1653,17 @@ async fn run_uds_inference_listener_loop(
 }
 
 /// Read the first frame off `conn`, require a `SandboxControlHello`
-/// bound to THIS listener's `sandbox_id`, decode it, and hand the
-/// connection to `accept_control_handshake` (which re-checks the nonce +
-/// peer-PID and installs the `LiveControlChannel`). Mirrors the macOS
-/// `handshake_one_conn`.
+/// bound to THIS listener's `sandbox_id` (the shared
+/// [`read_bound_control_hello`] middle), and hand the connection to
+/// `accept_control_handshake` (which re-checks the nonce + peer-PID
+/// and installs the `LiveControlChannel`).
 async fn handshake_one_uds(
     backend: &Arc<NativeLinuxBackend>,
     sandbox_id: SandboxId,
     mut conn: Connection,
 ) -> Result<(), SandboxError> {
-    let frame: ipc::ClientFrame = match conn.recv().await {
-        Ok(Some(f)) => f,
-        Ok(None) => {
-            return Err(SandboxError::Backend(
-                "peer closed before first frame".into(),
-            ));
-        }
-        Err(e) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
-    };
-    let hello = match frame.body {
-        Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
-        _ => {
-            let _ = send_handshake_error(
-                &mut conn,
-                frame.request_id,
-                "expected SandboxControlHello as first frame",
-            )
-            .await;
-            return Err(SandboxError::Backend(
-                "first frame was not SandboxControlHello".into(),
-            ));
-        }
-    };
-    let claimed = match Uuid::from_slice(&hello.sandbox_id_bytes) {
-        Ok(u) => SandboxId(u),
-        Err(_) => {
-            let _ = send_handshake_error(
-                &mut conn,
-                frame.request_id,
-                "sandbox_id_bytes must be a 16-byte UUID",
-            )
-            .await;
-            return Err(SandboxError::Backend("bad sandbox_id_bytes".into()));
-        }
-    };
-    if claimed != sandbox_id {
-        let _ = send_handshake_error(
-            &mut conn,
-            frame.request_id,
-            "claimed sandbox_id does not match this listener",
-        )
-        .await;
-        return Err(SandboxError::Backend(
-            "sandbox_id mismatch on per-sandbox listener".into(),
-        ));
-    }
-    let nonce: [u8; 32] = match hello.nonce.as_slice().try_into() {
-        Ok(n) => n,
-        Err(_) => {
-            let _ =
-                send_handshake_error(&mut conn, frame.request_id, "nonce must be 32 bytes").await;
-            return Err(SandboxError::Backend("bad nonce length".into()));
-        }
-    };
-    backend
-        .accept_control_handshake(
-            conn,
-            SandboxControlHello {
-                sandbox_id: claimed,
-                nonce,
-                request_id: frame.request_id,
-            },
-        )
-        .await
-}
-
-async fn send_handshake_error(
-    conn: &mut Connection,
-    request_id: u64,
-    message: &str,
-) -> Result<(), SandboxError> {
-    let frame = ServerFrame {
-        request_id,
-        body: Some(server_frame::Body::Error(ipc::Error {
-            code: "permission_denied".to_string(),
-            message: message.to_string(),
-        })),
-    };
-    conn.send(&frame)
-        .await
-        .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
+    let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener").await?;
+    backend.accept_control_handshake(conn, hello).await
 }
 
 /// Resolve a live process's cgroup-v2 filesystem path from

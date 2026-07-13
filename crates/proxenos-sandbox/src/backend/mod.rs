@@ -34,6 +34,10 @@
 // (`proxenos_proto::sandbox_control::*`, `proxenos_ipc::Connection`,
 // tokio mpsc) are transport-agnostic.
 pub mod control_channel;
+// byzantion/7.1: the transport-agnostic control-channel host shared by
+// the three platform backends (`docs/future/0047` remedy 1). Always
+// compiled, like `control_channel`/`gate`.
+pub mod control_host;
 pub mod gate;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
