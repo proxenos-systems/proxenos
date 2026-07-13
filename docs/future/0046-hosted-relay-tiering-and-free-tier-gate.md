@@ -2,7 +2,8 @@
 
 > **Status:** Recorded design direction — operator-stated at the
 > byzantion/phase-6 kickoff (2026-07-10). The build-out of `future/0043` §5;
-> feeds byzantion/phase-7 (billing). The mechanism options below are verified
+> feeds byzantion/phase-8 (billing; shifted 7 → 8 at the 2026-07-13 phase-7
+> "Windows seat" kickoff). The mechanism options below are verified
 > against the pinned iroh-relay 1.0.1 sources; nothing here is implemented;
 > nothing here is a defect.
 > **Severity:** none — design input (product/architecture direction).
@@ -32,7 +33,7 @@ transport — the egress line item phase-1's H3c cost model prices).** Free
 meshes get the full peer-to-peer product wherever a direct path can form;
 paid meshes get the relay as a transport of last resort; self-hosted relays
 stay entirely outside the scheme (§9). The gate mechanism was checked
-against the actual iroh-relay 1.0.1 API (appendix) so phase-7 inherits
+against the actual iroh-relay 1.0.1 API (appendix) so the billing phase inherits
 implementability verdicts, not guesses.
 
 ## 1. Product shape and the pricing frame
@@ -85,7 +86,7 @@ the natural input).
 Some pairs can never hole-punch (both endpoints behind CGNAT or symmetric
 NAT). For them, "gate sustained fallback" means "no durable connectivity on
 the free tier." Two policies, both kept live; **the decision is deferred to
-byzantion/phase-7** (it is a pricing-posture call that wants the H4-style
+byzantion/phase-8** (it is a pricing-posture call that wants the H4-style
 relay-ratio telemetry and the H3c cost data in hand):
 
 - **Hard gate after grace.** Free sessions still relaying past the grace
@@ -163,7 +164,7 @@ upstream change touching the accept path. Recorded as the CGNAT-mitigation
 option (§3), not the plan of record.
 
 **Named upstream iroh-relay asks** (each independently useful; outcomes are
-inputs to phase-7, not gates on it): (1) per-connection byte counters →
+inputs to phase-8, not gates on it): (1) per-connection byte counters →
 A′; (2) a public typed server→client `Status` on disconnect (the wire
 protocol's `Status::Unknown(u8)` forward-compat means a new discriminant is
 a non-breaking append; today a gate-kill is a reasonless clean close and the
@@ -303,7 +304,7 @@ auto-renew never requires another phone interaction (the 0043 §5 short-expiry
 - **The ADR 0012 §2 conceded row, spelled precisely** (0043 §5 pre-flagged
   it): *"root X is paid" — the linkage of a mesh root hash to an Apple
   subscription, held by the entitlement service.* An additive metadata
-  concession to record in the inventory when phase-7 opens; the hard
+  concession to record in the inventory when phase-8 opens; the hard
   boundary (no plaintext, no keys, no authoritative bindings, no trust
   decisions) is untouched. The relay itself learns only the voucher's
   `{root_pub_hash, tier, expiry}` — RAM-only, gone at disconnect.
@@ -330,7 +331,7 @@ machinery is indifferent.
 - `future/0043` §5 — the voucher/entitlement plumbing; this note is its
   product build-out (the free/paid *split*, the gate mechanism, hosted
   multi-tenancy, the UI signal).
-- byzantion/phase-7 sketch (`docs/prds/byzantion/README.md`) — the phase
+- byzantion/phase-8 sketch (`docs/prds/byzantion/README.md`) — the phase
   this feeds; H3c cost model + ADR 0005 as pricing inputs stand.
 - ADR 0019 decision 2 — upheld: entitlement never rides the snapshot; the
   voucher is a parallel artifact presented at connect time.
@@ -343,7 +344,7 @@ machinery is indifferent.
 ## 11. Open questions, and the trigger
 
 Open (each named, none blocking the note):
-1. **CGNAT policy** (§3): hard-gate vs trickle — decide at phase-7 with H4
+1. **CGNAT policy** (§3): hard-gate vs trickle — decide at phase-8 with H4
    relay-ratio telemetry and H3c costs in hand.
 2. **IAP surface** (§7): scoped exception in Root vs companion app — decide
    with `future/0041`.
@@ -359,7 +360,7 @@ Open (each named, none blocking the note):
 6. **Upstream PR outcomes** — counters (→ A′), typed disconnect status,
    per-connection limits (→ B); inputs, not gates.
 
-**Trigger for promotion to an ADR: the byzantion/phase-7 kickoff, or the
+**Trigger for promotion to an ADR: the byzantion/phase-8 kickoff, or the
 first hosted-relay deployment with billing enabled — whichever comes
 first.** The pattern is 0043 → ADR 0020: this note feeds the decision
 record; it is not one.
