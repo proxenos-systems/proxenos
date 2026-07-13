@@ -20,7 +20,7 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
-use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
+use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{
     ControlHost, PendingCredentialEntry, PendingCredentials, ReconcileReport,
     read_bound_control_hello, send_handshake_error,
@@ -41,18 +41,15 @@ use libcontainer::container::Container;
 use libcontainer::container::builder::ContainerBuilder;
 use libcontainer::syscall::syscall::SyscallType;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
+use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::Connection;
-use proxenos_proto::audit::{
-    SandboxCreatedPayload, SandboxExecCompletedPayload, SandboxSignalSentPayload,
-};
+use proxenos_proto::audit::SandboxCreatedPayload;
 use proxenos_proto::ipc::{self, ServerFrame, server_frame};
 use proxenos_proto::sandbox_control::{
-    ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
-    sandbox_control_frame::Body as ScfBody,
+    SandboxControlFrame, sandbox_control_frame::Body as ScfBody,
 };
-use proxenos_types::{CapabilityId, HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
@@ -62,7 +59,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
 use tokio::net::UnixListener;
-use tokio::sync::{RwLock, mpsc, oneshot};
+use tokio::sync::{RwLock, mpsc};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -247,14 +244,14 @@ impl NativeLinuxBackend {
             host_gid: deps.host_gid,
             sandbox_socket_dir: deps.sandbox_socket_dir,
             store: deps.store,
-            audit: deps.audit,
+            audit: deps.audit.clone(),
             attribution: deps.attribution,
             broker: deps.broker,
             egress: deps.egress,
             egress_socket_path: deps.egress_socket_path,
             inference: deps.inference,
             active: Arc::new(RwLock::new(HashMap::new())),
-            control: ControlHost::new(),
+            control: ControlHost::new(deps.audit),
         }
     }
 
@@ -761,298 +758,38 @@ impl NativeLinuxBackend {
         Ok(pid.as_raw())
     }
 
-    /// Destroy a native-Linux sandbox.
-    ///
-    /// Sequence:
-    /// 1. Look up active state; reject NotFound or AlreadyTerminated
-    ///    cleanly.
-    /// 2. Set the supervisor's exit gate so the supervisor task
-    ///    becomes a no-op when it observes the init exit.
-    /// 3. SIGKILL the container via libcontainer.
-    /// 4. Wait briefly for the init to actually exit (poll
-    ///    `/proc/<pid>` for absence; `libcontainer.delete` requires
-    ///    the container to be Stopped).
-    /// 5. `libcontainer.delete(force=true)` — cleans cgroups, state.
-    /// 6. Mark terminated in the store with the supplied reason.
-    /// 7. Unregister attribution; remove from active map; cleanup bundle.
-    /// 8. Emit `sandbox.destroyed`.
-    ///
-    /// Run a command inside an existing sandbox (4.4c-1).
-    ///
-    /// Allocates an exec_id, sends an `ExecRequest` frame on the
-    /// sandbox's live control channel, then waits for the matching
-    /// `ExitFrame`. Stdout/stderr arrive as `ExecOutput` chunks
-    /// (routed by `LiveControlChannel`'s owner task into per-exec
-    /// mpsc channels) and are accumulated into the returned
-    /// [`ExecutionReport`].
-    ///
-    /// Capability check: the `pass` must authorize a
-    /// [`proxenos_capabilities::CapabilityGrant::SandboxExec`]
-    /// covering this sandbox. The dispatch layer is responsible
-    /// for the engine.check call before invoking us; this method
-    /// does not re-check (the engine.check return value is the
-    /// proof).
-    ///
-    /// Errors:
-    /// - `SandboxError::NotFound` if no live control channel is
-    ///   installed for `sandbox_id` (handshake not yet complete or
-    ///   sandbox terminated).
-    /// - `SandboxError::Backend` on connection / channel failures.
+    /// Run a command inside an existing sandbox (4.4c-1) — delegates
+    /// to `ControlHost::exec_in` (byzantion/7.1), which owns the
+    /// exec surface shared by the three platform backends.
     pub async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let argv_hash = sha256_argv_hash(&command.argv);
-        let wall_time_ms = command.wall_time.as_millis() as u64;
-
-        // Register active-exec slot BEFORE sending the request.
-        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
-            let channels = self.control.live_control_channels.read().await;
-            let Some(ch) = channels.get(&sandbox_id) else {
-                return Err(SandboxError::NotFound);
-            };
-            let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
-            let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
-            let (exit_tx, exit_rx) = oneshot::channel();
-            ch.active_execs.lock().await.insert(
-                exec_id,
-                ActiveExec {
-                    stdout_tx,
-                    stderr_tx,
-                    exit_tx: Some(exit_tx),
-                },
-            );
-            (ch.outgoing.clone(), stdout_rx, stderr_rx, exit_rx)
-        };
-
-        // sandbox.exec_started audit: argv is hashed (the full argv
-        // is not audited, per the proto field comment).
-        let started = super::exec_started_payload(
-            sandbox_id,
-            &argv_hash,
-            &pass.capability_id().to_string(),
-            wall_time_ms,
-            false,
-        );
-        let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
-        self.audit.append_or_log(event).await;
-
-        // Convert ExecCommand.env (Vec<EnvEntry>) → Vec<String> of
-        // KEY=VALUE pairs. Credential entries resolve at exec-spawn
-        // time (4.4c-2 wires the per-exec credential injection if
-        // it's needed; for v1 we only forward Literal entries to
-        // keep the protocol surface small).
-        let env_strs: Vec<String> = command
-            .env
-            .iter()
-            .filter_map(|e| match &e.value {
-                EnvValue::Literal(v) => Some(format!("{}={v}", e.name)),
-                EnvValue::Credential { .. } => None,
-            })
-            .collect();
-
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::ExecRequest(ScExecRequest {
-                exec_id,
-                argv: command.argv.clone(),
-                env: env_strs,
-                working_dir: command
-                    .cwd
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                wall_time_ms,
-                // Pipe-mode exec; the PTY fields belong to attach_in
-                // (v1.0/8.1).
-                tty: false,
-                init_rows: 0,
-                init_cols: 0,
-            })),
-        };
-        let started_at = std::time::Instant::now();
-        if sender.send(frame).await.is_err() {
-            self.cleanup_active_exec(sandbox_id, exec_id).await;
-            self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
-                .await;
-            return Err(SandboxError::Backend(
-                "control channel closed before exec_request send".into(),
-            ));
-        }
-
-        let want_stdout = command.capture_stdout;
-        let want_stderr = command.capture_stderr;
-        let stdout_collector = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            while let Some(chunk) = stdout_rx.recv().await {
-                if want_stdout {
-                    buf.extend_from_slice(&chunk);
-                }
-            }
-            buf
-        });
-        let stderr_collector = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            while let Some(chunk) = stderr_rx.recv().await {
-                if want_stderr {
-                    buf.extend_from_slice(&chunk);
-                }
-            }
-            buf
-        });
-
-        let exit_frame = match exit_rx.await {
-            Ok(f) => f,
-            Err(_) => {
-                self.cleanup_active_exec(sandbox_id, exec_id).await;
-                self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
-                    .await;
-                return Err(SandboxError::Backend(
-                    "control channel closed before exit_frame".into(),
-                ));
-            }
-        };
-
-        let elapsed = started_at.elapsed();
-        let stdout_bytes = stdout_collector.await.unwrap_or_default();
-        let stderr_bytes = stderr_collector.await.unwrap_or_default();
-
-        let (exit_code_opt, termination) = if exit_frame.signal != 0 {
-            (
-                None,
-                Some(TerminationReason::Killed {
-                    signal: exit_frame.signal,
-                }),
-            )
-        } else {
-            (Some(exit_frame.exit_code), None)
-        };
-
-        let report = ExecutionReport {
-            exit_code: exit_code_opt,
-            termination: termination.clone(),
-            stdout: if want_stdout {
-                Some(stdout_bytes)
-            } else {
-                None
-            },
-            stderr: if want_stderr {
-                Some(stderr_bytes)
-            } else {
-                None
-            },
-            wall_time_elapsed: elapsed,
-            peak_memory_bytes: 0, // 4.4d may populate from cgroup peak
-        };
-
-        // Audit completion / failure.
-        if termination.is_none() && exit_code_opt == Some(0) {
-            let payload = SandboxExecCompletedPayload {
-                sandbox_id: sandbox_id.to_string(),
-                argv_hash,
-                exit_code: 0,
-                wall_time_elapsed_ms: elapsed.as_millis() as u64,
-                peak_memory_bytes: 0,
-            };
-            let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-            self.audit.append_or_log(event).await;
-        } else {
-            let detail = match (&termination, exit_code_opt) {
-                (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
-                (_, Some(code)) => format!("exit_code={code}"),
-                _ => String::new(),
-            };
-            self.audit_exec_failed(sandbox_id, &argv_hash, "child_spawn", &detail)
-                .await;
-        }
-
-        Ok(report)
+        self.control.exec_in(pass, sandbox_id, command).await
     }
 
     /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
-    /// sibling. The capability gate (`SandboxExec` name patterns) and
-    /// ownership opacity ran in dispatch, exactly like `exec_in`;
-    /// `pass` attributes the audit. The shared start logic (slot
-    /// registration, the exec_started/completed audits, the
-    /// `ExecRequest{tty}` frame, the exit-waiter) lives on
-    /// [`LiveControlChannel::start_attach`] — both backends are its
-    /// callers.
+    /// sibling; delegates to `ControlHost::attach_in`.
     pub async fn attach_in(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        let exec_id = self.control.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.control.live_control_channels.read().await;
-        let Some(ch) = channels.get(&sandbox_id) else {
-            return Err(SandboxError::NotFound);
-        };
-        ch.start_attach(
-            sandbox_id,
-            exec_id,
-            &command,
-            self.audit.clone(),
-            pass.capability_id().to_string(),
-        )
-        .await
+        self.control.attach_in(pass, sandbox_id, command).await
     }
 
     /// Best-effort signal delivery to a sandbox's entrypoint
-    /// (4.4c-1). The entrypoint propagates to all its children.
+    /// (4.4c-1) — delegates to `ControlHost::signal`.
     pub async fn signal(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         signal: Signal,
     ) -> Result<(), SandboxError> {
-        let outgoing = {
-            let channels = self.control.live_control_channels.read().await;
-            channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
-        };
-        let Some(sender) = outgoing else {
-            return Err(SandboxError::NotFound);
-        };
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::SignalRequest(ScSignalRequest {
-                exec_id: 0,
-                signal: super::signal_to_int(signal),
-            })),
-        };
-        sender
-            .send(frame)
-            .await
-            .map_err(|_| SandboxError::Backend("control channel closed".into()))?;
-
-        let payload = SandboxSignalSentPayload {
-            sandbox_id: sandbox_id.to_string(),
-            signal: super::signal_str(signal).to_string(),
-            authorizing_capability: pass.capability_id().to_string(),
-        };
-        let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        self.audit.append_or_log(event).await;
-        Ok(())
-    }
-
-    async fn audit_exec_failed(
-        &self,
-        sandbox_id: SandboxId,
-        argv_hash: &str,
-        reason: &str,
-        detail: &str,
-    ) {
-        let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
-        let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        self.audit.append_or_log(event).await;
-    }
-
-    async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.control.live_control_channels.read().await;
-        if let Some(ch) = channels.get(&sandbox_id) {
-            ch.active_execs.lock().await.remove(&exec_id);
-        }
+        self.control.signal(pass, sandbox_id, signal).await
     }
 
     /// Destroy a native-Linux sandbox.
@@ -1671,6 +1408,8 @@ fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proxenos_capabilities::CredentialOperation;
+    use proxenos_types::HandleId;
 
     fn a_handle_id() -> HandleId {
         "11111111-1111-1111-1111-111111111111".parse().unwrap()
