@@ -57,9 +57,26 @@ cd spikes/context-delta
 # to refresh the committed fixtures):
 cargo run --bin m0
 
+# M1 — the corpus capture tap (an OpenAI-compatible reverse proxy; point any
+# client's base URL at it; Authorization/x-api-key are never written or
+# forwarded; SSE passes through while a tee assembles the full assistant
+# message; --listen 0.0.0.0:8940 to accept LAN/iOS clients — synthetic only):
+cargo run --bin capture -- --client <label> --case <case> \
+  [--listen 127.0.0.1:8940] [--backend http://127.0.0.1:1234]
+#   switch case mid-session (resets the turn counter):
+#   curl -X POST localhost:8940/spike/case -d '{"case":"multimodal"}'
+
+# Canon vectors (a vector change is a canonical-form change — review the diff):
+CANON_REGEN_VECTORS=1 cargo test -p proxenos-context-canon --test vectors
+
 # Evidence hygiene (run after anything that writes results/):
 scripts/check_evidence.sh
 ```
+
+Backend note for corpus runs: `google/gemma-4-e2b` with `"reasoning": "off"`
+in the request body is the fast path to non-empty assistant content (the
+qwen3.6/gemma reasoning default spends small `max_tokens` budgets entirely on
+`reasoning_content`, and an empty-content echo makes a degenerate corpus).
 
 Milestone status and per-milestone run instructions grow here as milestones
 land (M1 canon+capture, M2 corpus — the deliberate cheap kill point — then

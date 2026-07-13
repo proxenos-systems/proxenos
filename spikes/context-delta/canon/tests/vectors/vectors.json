@@ -1,0 +1,176 @@
+{
+  "domains": {
+    "msg": "pxn-msg-v0",
+    "chain": "pxn-chain-v0",
+    "genesis_derivation": "pxn-chain-v0:genesis",
+    "genesis_hex": "a24be7422595cacaaeabf29f6de6b73de03436a2f6c6f9b797523a7c4ffcb677"
+  },
+  "cases": [
+    {
+      "name": "simple_text_chat",
+      "wire": [
+        {
+          "content": "You are a terse assistant.",
+          "role": "system"
+        },
+        {
+          "content": "Say the word proxenos.",
+          "role": "user"
+        },
+        {
+          "content": "proxenos",
+          "role": "assistant"
+        }
+      ],
+      "canonical_jcs": [
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"You are a terse assistant.\"}],\"role\":\"system\"}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"Say the word proxenos.\"}],\"role\":\"user\"}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"proxenos\"}],\"role\":\"assistant\"}"
+      ],
+      "msg_hash_hex": [
+        "d185e5d7c59129f4b8577b05ec22233cd66a44146ad2421f9f014bb1dead7cdf",
+        "0d70083ea4610a34b85a5f099c8240881341a02818ce61bac7ca8ee95acc19c8",
+        "cb39abf91a414ab6f07d3703c9c4373b823170875530009112c05436bda43da8"
+      ],
+      "chain_head_hex": [
+        "297bf067500a3df0e6144bdfa9073be5e106bae02f819349589eda6c39524e88",
+        "525c5346e7eedaabe7dc20efe55aa815b353370d23f55792f51b5b281cdc742b",
+        "b4cfad8218d29e681ae350c0a6ef050d01c4811b9e33559c7b108c7f0aca4936"
+      ],
+      "notes": []
+    },
+    {
+      "name": "tool_roundtrip_ids_normalized",
+      "wire": [
+        {
+          "content": "weather in athens and sparta",
+          "role": "user"
+        },
+        {
+          "content": null,
+          "role": "assistant",
+          "tool_calls": [
+            {
+              "function": {
+                "arguments": "{\"city\": \"athens\"}",
+                "name": "weather"
+              },
+              "id": "call_wA1",
+              "type": "function"
+            },
+            {
+              "function": {
+                "arguments": "{\"city\": \"sparta\"}",
+                "name": "weather"
+              },
+              "id": "call_wB2",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "21C",
+          "role": "tool",
+          "tool_call_id": "call_wA1"
+        },
+        {
+          "content": "18C",
+          "role": "tool",
+          "tool_call_id": "call_wB2"
+        },
+        {
+          "content": "Athens 21C, Sparta 18C.",
+          "role": "assistant"
+        }
+      ],
+      "canonical_jcs": [
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"weather in athens and sparta\"}],\"role\":\"user\"}",
+        "{\"role\":\"assistant\",\"tool_calls\":[{\"arguments\":{\"city\":\"athens\"},\"name\":\"weather\"},{\"arguments\":{\"city\":\"sparta\"},\"name\":\"weather\"}]}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"21C\"}],\"role\":\"tool\",\"tool_ref\":0}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"18C\"}],\"role\":\"tool\",\"tool_ref\":1}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"Athens 21C, Sparta 18C.\"}],\"role\":\"assistant\"}"
+      ],
+      "msg_hash_hex": [
+        "303d208dc61991f9e402ef115ac1cf39df49eba9d5a0cce3e5ed20014808c9ca",
+        "075fc8ed7c2987592b63e8e318e546bca503ef58c70c7a5df88541bc48a43d12",
+        "ce8066345e15b8fab1cd86ec12caac30438eff6243ebf1f150f650c38f96612b",
+        "cc6c767ea93361ec61ea7cb4e5f18e364fad6a55903a58dda617b60d69bd76d6",
+        "eae70404bf23935d78b89953eda7426a446f5ea270bc18918fb2227b3be551fb"
+      ],
+      "chain_head_hex": [
+        "717e8e6bf538cf505bc457d531bf671382f6d69d6546f5dd58266a32be50762c",
+        "9e76075fc40fceebddae2542cbf6fbd4ff50bc46427c3bdf1f02c647a052d52b",
+        "bbfd89d46087059bbde6c35429fc916636fbc1fef244fcee88a8f87e83709584",
+        "100dae9970f183116271f339e7f38a0a8ca3e1f531a24b248cf752b90aeb4b29",
+        "ca318eb532f829e0064ceb9953940b8c022ab66a4c268631fa7211caf7f7cbf3"
+      ],
+      "notes": []
+    },
+    {
+      "name": "multimodal_blob",
+      "wire": [
+        {
+          "content": [
+            {
+              "text": "what is this pixel",
+              "type": "text"
+            },
+            {
+              "image_url": {
+                "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+              },
+              "type": "image_url"
+            }
+          ],
+          "role": "user"
+        },
+        {
+          "content": "A single dark pixel.",
+          "role": "assistant"
+        }
+      ],
+      "canonical_jcs": [
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"what is this pixel\"},{\"blob\":\"460c4d8bad9fad8b54b6d7f725ecd9bb3671bfc4f8317717369de5a4a8c3059e\",\"media_type\":\"image/png\",\"t\":\"blob\"}],\"role\":\"user\"}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"A single dark pixel.\"}],\"role\":\"assistant\"}"
+      ],
+      "msg_hash_hex": [
+        "f9460e227a17634b605ff7d60a14f1ab5f2b2ee955d1af445cdd593bbf7ce147",
+        "9f022006c6f4a434cb61b8bb4c879cca6e1dcc199c0d30bfeb0865c44481ca5d"
+      ],
+      "chain_head_hex": [
+        "8aa8a34379f2b664ceaef04e5b14eb81951240a4a866d98884ca515d3765e90c",
+        "e51d360d5c834b15b69d6fd04af5ce70fd2053efd532521658e2455d5e48bb5a"
+      ],
+      "notes": []
+    },
+    {
+      "name": "reasoning_and_ws_normalized",
+      "wire": [
+        {
+          "content": "2+2?",
+          "name": "examiner",
+          "role": "user"
+        },
+        {
+          "content": "4",
+          "reasoning_content": "trivial arithmetic",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      ],
+      "canonical_jcs": [
+        "{\"name\":\"examiner\",\"parts\":[{\"t\":\"text\",\"text\":\"2+2?\"}],\"role\":\"user\"}",
+        "{\"parts\":[{\"t\":\"text\",\"text\":\"4\"}],\"role\":\"assistant\"}"
+      ],
+      "msg_hash_hex": [
+        "1e4066bc7e0daddcfd74ef24f45e31a1b6ecb1fb690d58046abbe381695819a5",
+        "129cdd25e809cf7e48369430dfde91c005dd6e8fbfe3316b0395c3a42230c45e"
+      ],
+      "chain_head_hex": [
+        "f065474668accdafc4d23a6cf1065746e6851a4804aa96b70227d988750ed475",
+        "84ab70d3c73a1648f4b772c677c758435e422287353dfb20e8153900557756a3"
+      ],
+      "notes": []
+    }
+  ]
+}
