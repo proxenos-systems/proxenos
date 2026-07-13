@@ -30,7 +30,7 @@ use crate::types::{
 };
 use proxenos_types::{BackendInstanceId, NodeId, PoolId};
 use sqlx::sqlite::SqliteConnection;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqlitePool, Transaction};
 use uuid::Uuid;
 
 /// SQLite-backed persistence for the pool registry. Public to the crate; the
@@ -136,15 +136,14 @@ impl PoolStore {
         let blob = encode_backend_instance(&to_store)?;
         let now = now_ts()?;
 
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
             // Reject a duplicate (node, endpoint_url): scan this node's existing
             // backends (a handful at v1 scale), decode, compare normalized URLs.
             let existing: Vec<(Vec<u8>,)> =
                 sqlx::query_as("SELECT descriptor_blob FROM backend_instances WHERE node_id = ?")
                     .bind(to_store.node.as_str())
-                    .fetch_all(&mut *conn)
+                    .fetch_all(&mut *tx)
                     .await?;
             for (eb,) in &existing {
                 if decode_backend_instance(eb)?.endpoint_url == normalized_url {
@@ -164,13 +163,13 @@ impl PoolStore {
             .bind(&blob)
             .bind(&now)
             .bind(&now)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await
             .map_err(|e| map_unique(e, "backend id"))?;
             Ok(())
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
@@ -178,13 +177,12 @@ impl PoolStore {
     /// Returns the number of pools removed for the `backend.removed` audit
     /// payload. `NotFound` if the backend does not exist.
     pub async fn remove_backend(&self, id: &BackendInstanceId) -> Result<u32, PoolError> {
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
             let exists: Option<(i64,)> =
                 sqlx::query_as("SELECT 1 FROM backend_instances WHERE id = ?")
                     .bind(id.0.to_string())
-                    .fetch_optional(&mut *conn)
+                    .fetch_optional(&mut *tx)
                     .await?;
             if exists.is_none() {
                 return Err(PoolError::NotFound("backend"));
@@ -192,16 +190,16 @@ impl PoolStore {
             let (count,): (i64,) =
                 sqlx::query_as("SELECT COUNT(*) FROM pools WHERE backend_instance_id = ?")
                     .bind(id.0.to_string())
-                    .fetch_one(&mut *conn)
+                    .fetch_one(&mut *tx)
                     .await?;
             sqlx::query("DELETE FROM backend_instances WHERE id = ?")
                 .bind(id.0.to_string())
-                .execute(&mut *conn)
+                .execute(&mut *tx)
                 .await?;
             Ok(u32::try_from(count).unwrap_or(u32::MAX))
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
@@ -226,13 +224,12 @@ impl PoolStore {
             Reachability::Unreachable
         };
         let now = now_ts()?;
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
             let row: Option<(Vec<u8>,)> =
                 sqlx::query_as("SELECT descriptor_blob FROM backend_instances WHERE id = ?")
                     .bind(id.0.to_string())
-                    .fetch_optional(&mut *conn)
+                    .fetch_optional(&mut *tx)
                     .await?;
             let (blob,) = row.ok_or(PoolError::NotFound("backend"))?;
             let mut backend = decode_backend_instance(&blob)?;
@@ -255,12 +252,12 @@ impl PoolStore {
             .bind(reachability_str(r))
             .bind(&now)
             .bind(id.0.to_string())
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
             Ok(if old == r { None } else { Some(old) })
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
@@ -277,15 +274,14 @@ impl PoolStore {
         probed: &ProbedPool,
     ) -> Result<(PoolId, bool), PoolError> {
         let serving = probed.serving_variant.as_deref().unwrap_or("");
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
             // The backend's node (also the existence check — a probe can't
             // describe a pool on a backend we don't know).
             let node_row: Option<(String,)> =
                 sqlx::query_as("SELECT node_id FROM backend_instances WHERE id = ?")
                     .bind(probed.backend_instance.0.to_string())
-                    .fetch_optional(&mut *conn)
+                    .fetch_optional(&mut *tx)
                     .await?;
             let (node_str,) = node_row.ok_or(PoolError::NotFound("backend"))?;
             let node = NodeId::new(node_str)
@@ -298,7 +294,7 @@ impl PoolStore {
             .bind(probed.backend_instance.0.to_string())
             .bind(&probed.model_variant_id)
             .bind(serving)
-            .fetch_optional(&mut *conn)
+            .fetch_optional(&mut *tx)
             .await?;
 
             let now = now_ts()?;
@@ -344,7 +340,7 @@ impl PoolStore {
                     .bind(residency_str(pool.residency))
                     .bind(&now)
                     .bind(&id_str)
-                    .execute(&mut *conn)
+                    .execute(&mut *tx)
                     .await?;
                     Ok((
                         PoolId(parse_uuid(&id_str, "stored pool id is not a UUID")?),
@@ -387,7 +383,7 @@ impl PoolStore {
                     .bind(blob)
                     .bind(&now)
                     .bind(&now)
-                    .execute(&mut *conn)
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| map_unique(e, "pool (backend, model, serving_variant)"))?;
                     Ok((pid, true))
@@ -395,7 +391,7 @@ impl PoolStore {
             }
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
@@ -403,10 +399,9 @@ impl PoolStore {
     /// `last_probed_at = now()`. No audit (advisory state).
     pub async fn set_pool_residency(&self, id: &PoolId, r: Residency) -> Result<(), PoolError> {
         let now = now_ts()?;
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
-            let mut pool = decode_pool(&pool_blob(&mut conn, id).await?)?;
+            let mut pool = decode_pool(&pool_blob(&mut tx, id).await?)?;
             pool.residency = r;
             pool.last_probed_at = Some(now.clone());
             let new_blob = encode_pool(&pool)?;
@@ -417,12 +412,12 @@ impl PoolStore {
             .bind(residency_str(r))
             .bind(&now)
             .bind(id.0.to_string())
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
             Ok(())
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
@@ -435,10 +430,9 @@ impl PoolStore {
         sample: ThroughputSample,
     ) -> Result<(), PoolError> {
         let now = now_ts()?;
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
-            let mut pool = decode_pool(&pool_blob(&mut conn, id).await?)?;
+            let mut pool = decode_pool(&pool_blob(&mut tx, id).await?)?;
             pool.effective_throughput = Some(sample);
             pool.last_probed_at = Some(now.clone());
             let new_blob = encode_pool(&pool)?;
@@ -446,21 +440,20 @@ impl PoolStore {
                 .bind(new_blob)
                 .bind(&now)
                 .bind(id.0.to_string())
-                .execute(&mut *conn)
+                .execute(&mut *tx)
                 .await?;
             Ok(())
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
     /// Set a pool's operator `enabled` flag (blob + mirror column).
     pub async fn set_pool_enablement(&self, id: &PoolId, enabled: bool) -> Result<(), PoolError> {
-        let mut conn = self.pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE").execute(&mut *conn).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = async {
-            let mut pool = decode_pool(&pool_blob(&mut conn, id).await?)?;
+            let mut pool = decode_pool(&pool_blob(&mut tx, id).await?)?;
             pool.enabled = enabled;
             let new_blob = encode_pool(&pool)?;
             sqlx::query(
@@ -470,12 +463,12 @@ impl PoolStore {
             .bind(i64::from(enabled))
             .bind(now_ts()?)
             .bind(id.0.to_string())
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await?;
             Ok(())
         }
         .await;
-        finish_txn(&mut conn, result.is_ok()).await?;
+        finish_txn(tx, result.is_ok()).await?;
         result
     }
 
@@ -560,12 +553,16 @@ async fn pool_blob(conn: &mut SqliteConnection, id: &PoolId) -> Result<Vec<u8>, 
 }
 
 /// `COMMIT` on success, best-effort `ROLLBACK` otherwise (the `CapabilityStore`
-/// pattern). A `COMMIT` failure surfaces as the method's error.
-async fn finish_txn(conn: &mut SqliteConnection, committed: bool) -> Result<(), PoolError> {
+/// pattern). A `COMMIT` failure surfaces as the method's error. Consumes the
+/// [`Transaction`] guard either way; if the caller is cancelled before reaching
+/// here, the guard's `Drop` queues the `ROLLBACK` — the reason these methods
+/// hold a `Transaction` instead of issuing raw `BEGIN`/`COMMIT` on a pooled
+/// connection (which a mid-body drop would return to the pool still open).
+async fn finish_txn(tx: Transaction<'static, Sqlite>, committed: bool) -> Result<(), PoolError> {
     if committed {
-        sqlx::query("COMMIT").execute(&mut *conn).await?;
+        tx.commit().await?;
     } else {
-        let _ = sqlx::query("ROLLBACK").execute(&mut *conn).await;
+        let _ = tx.rollback().await;
     }
     Ok(())
 }
