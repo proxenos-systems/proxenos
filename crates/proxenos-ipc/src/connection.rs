@@ -299,4 +299,29 @@ mod tests {
         };
         assert!(msg.encoded_len() < MAX_FRAME_BYTES);
     }
+
+    /// Pins [`map_decode_error`]'s substring classification against the REAL
+    /// codec error: `LengthDelimitedCodec` signals an oversized frame as
+    /// `InvalidData` with a message the classifier substring-matches
+    /// ("max"/"frame"). If a tokio-util upgrade rewords that message, this
+    /// fails loudly instead of oversized frames silently reclassifying to
+    /// `IpcError::Io`.
+    #[test]
+    fn oversized_frame_error_from_the_real_codec_classifies_as_frame_too_large() {
+        use tokio_util::codec::Decoder;
+
+        let mut codec = build_codec();
+        // A 4-byte big-endian length prefix one past the cap; the codec
+        // rejects it before reading any body bytes.
+        let mut buf = BytesMut::from(&((MAX_FRAME_BYTES as u32) + 1).to_be_bytes()[..]);
+
+        let err = codec
+            .decode(&mut buf)
+            .expect_err("a length prefix over MAX_FRAME_BYTES must be rejected");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        match map_decode_error(err) {
+            IpcError::FrameTooLarge { max, .. } => assert_eq!(max, MAX_FRAME_BYTES),
+            other => panic!("expected FrameTooLarge, got {other:?}"),
+        }
+    }
 }
