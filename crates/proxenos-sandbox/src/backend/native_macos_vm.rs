@@ -1970,6 +1970,13 @@ async fn handshake_one_conn(
 mod tests {
     use super::*;
     use crate::spec::{NetworkingMode, ResourceLimits, WasiFeatures};
+    use proxenos_audit::SqliteAuditLog;
+    use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
+    use proxenos_credentials::BrokerImpl;
+    use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_store::Store;
+    use std::os::fd::IntoRawFd;
+    use std::os::unix::net::UnixStream;
     use std::time::Duration as StdDuration;
     use tempfile::TempDir;
 
@@ -2080,5 +2087,185 @@ mod tests {
                 "millicores={millicores}"
             );
         }
+    }
+
+    async fn test_env(tmp: &TempDir) -> Arc<NativeMacOsVmBackend> {
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities,
+            audit.clone(),
+        ));
+        Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: Arc::new(SandboxStore::new(pool)),
+            audit,
+            attribution: Arc::new(Attribution::new()),
+            broker,
+            // Placeholder image paths: the synthetic handshake tests never
+            // build or boot a VM, so nothing reads these files.
+            guest_kernel: tmp.path().join("vmlinuz"),
+            guest_initrd: tmp.path().join("initrd.img"),
+            guest_rootdisk: tmp.path().join("rootdisk.raw"),
+            egress: None,
+            inference: None,
+        }))
+    }
+
+    /// A synthetic daemon-side + guest-side [`Connection`] pair over a Unix
+    /// socketpair. `from_owned_vsock_fd` is the only macOS constructor that
+    /// stamps `PeerInfo.cid`, and it adopts a raw stream-socket fd (the
+    /// production path hands it an AVF `VirtioSocketConnection` fd) — a
+    /// `socketpair(2)` half IS such an fd, so it is the natural synthetic
+    /// vehicle (no AVF, no VM, no entitlement; mirrors the Windows backend's
+    /// TCP-loopback trick). The daemon side carries `daemon_peer_cid` as its
+    /// stamped peer; the guest side's stamped CID is irrelevant (only the
+    /// daemon reads `peer().cid`).
+    fn loopback_conn_pair(daemon_peer_cid: u32) -> (Connection, Connection) {
+        let (daemon_half, guest_half) = UnixStream::pair().unwrap();
+        // SAFETY: `into_raw_fd` transfers sole ownership of the half's fd to
+        // `from_owned_vsock_fd`, which owns and closes it — no other holder,
+        // no double-close.
+        let daemon =
+            unsafe { Connection::from_owned_vsock_fd(daemon_half.into_raw_fd(), daemon_peer_cid) }
+                .unwrap();
+        // SAFETY: as above — the guest half's fd is owned exactly once.
+        let guest =
+            unsafe { Connection::from_owned_vsock_fd(guest_half.into_raw_fd(), 0) }.unwrap();
+        (daemon, guest)
+    }
+
+    /// Happy path: matching nonce AND matching CID attribution -> the daemon
+    /// sends `SandboxControlReady` (echoing the request_id) and registers the
+    /// live control channel.
+    #[tokio::test]
+    async fn handshake_accepts_matching_nonce_and_attribution() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let cid = 7u32;
+        let nonce = [7u8; 32];
+
+        backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        backend.attribution.register_vsock(cid, sandbox_id).await;
+
+        let (daemon, mut guest) = loopback_conn_pair(cid);
+        backend
+            .accept_control_handshake(
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 42,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+
+        let frame = guest
+            .recv::<ServerFrame>()
+            .await
+            .unwrap()
+            .expect("guest should receive a ready frame");
+        assert_eq!(frame.request_id, 42);
+        assert!(
+            matches!(frame.body, Some(server_frame::Body::SandboxControlReady(_))),
+            "expected SandboxControlReady, got {:?}",
+            frame.body
+        );
+        assert!(backend.has_live_control_channel(sandbox_id).await);
+        // The nonce is consumed on a successful handshake.
+        assert!(
+            !backend
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+    }
+
+    /// A nonce that does not match the pending entry is rejected with an error
+    /// frame, and no channel is registered.
+    #[tokio::test]
+    async fn handshake_rejects_nonce_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let cid = 7u32;
+
+        backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [1u8; 32]);
+        backend.attribution.register_vsock(cid, sandbox_id).await;
+
+        let (daemon, mut guest) = loopback_conn_pair(cid);
+        let result = backend
+            .accept_control_handshake(
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce: [2u8; 32],
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(result.is_err());
+
+        let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(frame.body, Some(server_frame::Body::Error(_))));
+        assert!(!backend.has_live_control_channel(sandbox_id).await);
+    }
+
+    /// A correct nonce but a peer CID that does not map to the claimed sandbox
+    /// in the attribution table is rejected (the vsock counterpart of the
+    /// Linux peer-PID check).
+    #[tokio::test]
+    async fn handshake_rejects_attribution_mismatch() {
+        let tmp = TempDir::new().unwrap();
+        let backend = test_env(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [9u8; 32];
+        let bound_cid = 7u32;
+        let peer_cid = 8u32;
+
+        backend
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        // Attribution maps a DIFFERENT CID -> the connecting peer's CID is
+        // unknown.
+        backend
+            .attribution
+            .register_vsock(bound_cid, sandbox_id)
+            .await;
+
+        let (daemon, mut guest) = loopback_conn_pair(peer_cid);
+        let result = backend
+            .accept_control_handshake(
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(result.is_err());
+
+        let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(frame.body, Some(server_frame::Body::Error(_))));
+        assert!(!backend.has_live_control_channel(sandbox_id).await);
     }
 }
