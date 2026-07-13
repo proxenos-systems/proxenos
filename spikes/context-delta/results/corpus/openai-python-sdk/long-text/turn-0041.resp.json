@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt is a dense, dark igneous rock formed from slowly cooled lava.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

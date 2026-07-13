@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A harbor is a sheltered place for ships, often situated near a coastal point at position 27.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

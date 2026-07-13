@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber glowed at the point of 400.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

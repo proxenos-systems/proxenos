@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "An isthmus connects two larger landmasses, forming a narrow bridge.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

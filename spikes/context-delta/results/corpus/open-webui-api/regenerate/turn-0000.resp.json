@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The amber light reflected the number 300.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

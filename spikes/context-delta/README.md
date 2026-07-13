@@ -78,6 +78,51 @@ in the request body is the fast path to non-empty assistant content (the
 qwen3.6/gemma reasoning default spends small `max_tokens` budgets entirely on
 `reasoning_content`, and an empty-content echo makes a degenerate corpus).
 
-Milestone status and per-milestone run instructions grow here as milestones
-land (M1 canon+capture, M2 corpus — the deliberate cheap kill point — then
-M3 delta protocol, M4 fault matrix, M5 forced-relay measurement).
+```sh
+# M2 — the scripted reference corpus (tap up with --client openai-python-sdk):
+python3 -m venv scripts/.venv && scripts/.venv/bin/pip install openai
+scripts/.venv/bin/python scripts/corpus_reference.py
+
+# M2 — the offline analysis (per-turn records -> results/M2-analysis.jsonl,
+# the G1-root RunRecord -> results/M2.jsonl; kill banner on a G1-root FAIL):
+cargo run --bin analyze
+```
+
+## GUI corpus runbook (the G1 ≥90% tier — operator-in-the-loop)
+
+Per-client: start a dedicated tap session, point the client's custom
+OpenAI-compatible endpoint at it, drive the five cases with SYNTHETIC content
+only, then rerun `analyze` (it picks up every `<client>.jsonl` it finds).
+
+```sh
+# LAN-bound tap for iOS / remote clients (the Mac's LAN address; port per client):
+cargo run --bin capture -- --client cumbersome --listen 0.0.0.0:8942 \
+  --client-version <app version> --platform ios
+# client config: base URL http://<mac-lan-ip>:8942/v1 — any API key (never logged)
+# case switch between phases (resets the turn counter):
+curl -X POST http://<mac-lan-ip>:8942/spike/case -d '{"case":"multimodal"}'
+```
+
+The five cases, manual form (mirror `scripts/corpus_reference.py`; synthetic
+sentences of the same flavor — never a real conversation):
+
+1. **long-text** — one conversation, ≥15 turns (50 where scriptable); short
+   prompts ("say one short sentence mentioning 'basalt' and the number 7").
+2. **multimodal** — attach `scripts/synthetic.png`, chat on, attach THE SAME
+   file again a few turns later (repeat-attachment collapse).
+3. **edited-history** — edit an EARLIER user message via the client's edit
+   affordance and let it replay.
+4. **regenerate** — use the client's regenerate button on the last reply.
+5. **system-prompt-edit** — change the client's system-prompt setting
+   mid-conversation (skip if the client has no such affordance; note it).
+
+Roster status: `openai-python-sdk` CAPTURED (the reference; kill point
+survived). `open-webui-api` scripted leg — `scripts/corpus_openwebui.py`
+(Open WebUI on Odin re-serializes the message list on its upstream hop; the
+browser-driven leg stays pending). Cumbersome (iOS/macOS) and Chatbox
+(desktop) pending — operator-driven per this runbook.
+
+Milestone status: M0 scaffold + verifies PASS · M1 canon + capture DONE ·
+M2 corpus PARTIAL (G1-root PASS on the reference; GUI tier deferred) — next:
+M3 delta protocol, M4 fault matrix, M5 forced-relay measurement
+(kill/keep decision 2026-07-31).

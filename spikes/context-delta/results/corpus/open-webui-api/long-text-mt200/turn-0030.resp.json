@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Krill are small crustaceans living in the ocean depths at depth level 30.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

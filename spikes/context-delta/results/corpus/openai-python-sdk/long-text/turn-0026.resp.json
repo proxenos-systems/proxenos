@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Garnet is a precious gemstone known for its deep red color.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "An isthmus is a narrow land bridge linking two larger territories at border point 48.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

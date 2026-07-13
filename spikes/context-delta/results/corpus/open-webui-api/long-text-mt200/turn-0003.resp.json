@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The delta is a landform created by the deposition of sediment at the mouth of a river at point 3.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

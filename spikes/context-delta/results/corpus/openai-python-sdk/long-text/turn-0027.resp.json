@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A harbor is a place where ships can safely dock and find shelter.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

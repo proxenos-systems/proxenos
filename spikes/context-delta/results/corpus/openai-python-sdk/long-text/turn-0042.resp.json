@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood possesses a distinct, warm scent and is valued for its strength.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

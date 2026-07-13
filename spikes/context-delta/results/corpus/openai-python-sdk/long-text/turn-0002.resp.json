@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood is often found in forests, representing a second type of tree.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

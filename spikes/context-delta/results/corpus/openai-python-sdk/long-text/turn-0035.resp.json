@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Pumice is a light, porous volcanic rock known for its low density.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

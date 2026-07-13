@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Krill are abundant near the index 250.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

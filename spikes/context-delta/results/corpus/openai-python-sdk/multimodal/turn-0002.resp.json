@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood is found in the 102nd section.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The fjord is noted at index 205.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

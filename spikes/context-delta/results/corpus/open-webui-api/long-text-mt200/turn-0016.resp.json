@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A quarry is a place where stone or minerals are extracted from the earth at location 16.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

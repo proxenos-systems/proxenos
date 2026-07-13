@@ -165,6 +165,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "axum",
+ "blake3",
  "futures-util",
  "proxenos-context-canon",
  "reqwest",

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The meridian is the line of longitude passing through the poles.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

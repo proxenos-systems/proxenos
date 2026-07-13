@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is acting as a prompt sequence (Synthetic corpus turns) and requires a single, short sentence for each turn based on specific keywords and numbers, referencing an (unseen) image context. I must adopt the persona",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

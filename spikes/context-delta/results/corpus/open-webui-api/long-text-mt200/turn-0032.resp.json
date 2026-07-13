@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The meridian defines a line of longitude for measuring direction at point 32.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

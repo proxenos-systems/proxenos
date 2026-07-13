@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "An isthmus is a narrow strip of land connecting two larger landmasses at location 8.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber is a fossilized resin found in ancient deposits at the age of 20.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

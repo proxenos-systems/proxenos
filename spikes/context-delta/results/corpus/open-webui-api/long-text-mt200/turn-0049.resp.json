@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper is a resilient coniferous tree often found in high-altitude environments at elevation 49.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

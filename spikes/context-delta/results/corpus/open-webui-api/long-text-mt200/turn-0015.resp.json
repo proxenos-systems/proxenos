@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Pumice is a light, porous volcanic rock with many holes at elevation 15.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

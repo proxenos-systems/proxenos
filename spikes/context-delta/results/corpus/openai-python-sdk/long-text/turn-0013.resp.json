@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Nadir is the point directly below an observer, the opposite of the zenith.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

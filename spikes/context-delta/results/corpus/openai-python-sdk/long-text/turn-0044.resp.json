@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "An ember represents the glowing heat remaining after a fire has died down.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

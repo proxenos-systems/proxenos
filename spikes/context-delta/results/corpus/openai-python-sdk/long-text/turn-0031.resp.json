@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A lantern provides illumination, a bright light in the dark.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

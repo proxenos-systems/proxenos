@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood smells rich at 302.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt is a common volcanic rock, numbered as 1 in geological surveys.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

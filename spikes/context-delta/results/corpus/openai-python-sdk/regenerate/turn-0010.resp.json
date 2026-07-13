@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper scents fill space 309.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber is fossilized tree resin, often preserved from ancient times.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

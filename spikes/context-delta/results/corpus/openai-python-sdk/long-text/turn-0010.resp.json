@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Krill are small crustaceans that form a significant part of the marine food chain.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

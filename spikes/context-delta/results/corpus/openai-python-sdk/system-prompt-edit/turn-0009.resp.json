@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is setting up a sequence of prompts requiring a single, short sentence that incorporates a specific keyword and a corresponding number, preferably using nautical metaphors. I must act as a \"terse synthetic-corpus assistant.\"\n\n",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

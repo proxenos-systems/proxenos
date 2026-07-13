@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A rivulet is a small stream of water, often found in the terrain at flow level 17.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}
