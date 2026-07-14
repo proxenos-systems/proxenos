@@ -974,10 +974,19 @@ mod tests {
         use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
         use proxenos_sandbox::{EnvValue, Mount};
 
+        // Platform-absolute host paths (a unix-style "/h" is not
+        // absolute on Windows, and resolve_launch validates it).
+        let abs = |p: &str| {
+            if cfg!(windows) {
+                PathBuf::from(format!("C:{}", p.replace('/', "\\")))
+            } else {
+                PathBuf::from(p)
+            }
+        };
         let params = LaunchParams {
             host_paths: vec![
-                (MountRole::Workspace, PathBuf::from("/h/proj")),
-                (MountRole::Harness, PathBuf::from("/h/harness")),
+                (MountRole::Workspace, abs("/h/proj")),
+                (MountRole::Harness, abs("/h/harness")),
             ],
         };
         let resolved = resolve_launch(&pi_broker_recipe(), &params).expect("pi resolves");

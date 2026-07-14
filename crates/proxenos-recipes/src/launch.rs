@@ -313,11 +313,22 @@ mod tests {
         }
     }
 
+    /// Platform-absolute fixture path: unix keeps the literal; Windows
+    /// prefixes a drive letter (a unix-style "/p" is not absolute there,
+    /// and resolve_launch validates host-path absoluteness).
+    fn abs(p: &str) -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(format!("C:{}", p.replace('/', "\\")))
+        } else {
+            PathBuf::from(p)
+        }
+    }
+
     fn params() -> LaunchParams {
         LaunchParams {
             host_paths: vec![
-                (MountRole::Workspace, PathBuf::from("/home/op/proj")),
-                (MountRole::Harness, PathBuf::from("/home/op/work")),
+                (MountRole::Workspace, abs("/home/op/proj")),
+                (MountRole::Harness, abs("/home/op/work")),
             ],
         }
     }
@@ -343,12 +354,12 @@ mod tests {
             spec.mounts,
             vec![
                 Mount::Bind {
-                    host: PathBuf::from("/home/op/proj"),
+                    host: abs("/home/op/proj"),
                     guest: PathBuf::from("/workspace"),
                     readonly: false,
                 },
                 Mount::Bind {
-                    host: PathBuf::from("/home/op/work"),
+                    host: abs("/home/op/work"),
                     guest: PathBuf::from("/harness"),
                     readonly: true,
                 },
@@ -439,7 +450,7 @@ mod tests {
 
         // Missing role.
         let missing = LaunchParams {
-            host_paths: vec![(MountRole::Workspace, PathBuf::from("/p"))],
+            host_paths: vec![(MountRole::Workspace, abs("/p"))],
         };
         assert!(matches!(
             resolve_launch(&r, &missing).unwrap_err(),
@@ -449,9 +460,9 @@ mod tests {
         // Duplicate role.
         let dup = LaunchParams {
             host_paths: vec![
-                (MountRole::Workspace, PathBuf::from("/p")),
-                (MountRole::Workspace, PathBuf::from("/q")),
-                (MountRole::Harness, PathBuf::from("/w")),
+                (MountRole::Workspace, abs("/p")),
+                (MountRole::Workspace, abs("/q")),
+                (MountRole::Harness, abs("/w")),
             ],
         };
         assert!(matches!(
@@ -463,7 +474,7 @@ mod tests {
         let relative = LaunchParams {
             host_paths: vec![
                 (MountRole::Workspace, PathBuf::from("proj")),
-                (MountRole::Harness, PathBuf::from("/w")),
+                (MountRole::Harness, abs("/w")),
             ],
         };
         assert!(matches!(
