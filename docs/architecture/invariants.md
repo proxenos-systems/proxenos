@@ -406,6 +406,32 @@ See also `docs/architecture/credentials.md`,
   (`sandbox_live_e2e.rs`) and macOS (`sandbox_live_e2e_macos.rs`) via an exact-value
   (sha256) credential check at the ready-gate. (The macOS ordering fix shipped in
   `eeb040c`; the Linux one in `4fda00e`.)
+- **The keyring OS store is per-user custody on all three platforms; the backend
+  doctor is real everywhere; `PROXENOS_SKIP_BACKEND_DOCTOR` is a test/dev hatch,
+  never a shipped posture** (byzantion/7.2, `future/0036` half a). On Windows the
+  store is the user's **Credential Manager vault** (`keyring`'s `windows-native`
+  feature — DPAPI-backed, `CRED_TYPE_GENERIC` / `CRED_PERSIST_ENTERPRISE`,
+  per-user by construction), the macOS Keychain and Linux Secret Service twins.
+  The feature flip is load-bearing, not cosmetic: keyring on Windows *without*
+  `windows-native` silently selects an in-process MOCK store, so the doctor would
+  false-pass against a fake — the anti-mock proof is the same real code path
+  passing in a DPAPI-capable session and failing outside one. **Session-type
+  constraint** (Windows dev-loop fact, recorded 2026-07-13 on Mjolnir): a
+  key-based SSH logon cannot unlock the user's DPAPI master key, so vault ops (and
+  the doctor, and any brokered enroll/rotate) fail with `NoStorageAccess`
+  (`ERROR_NO_SUCH_LOGON_SESSION`) over SSH and succeed in an interactive/console
+  session — the daemon's refuse-to-start doctor contract is therefore live on
+  Windows, and dev-loop runs use an interactive-token scheduled task, not the SSH
+  session. **Per-user boundary proven** (`future/0036` item 3): a credential
+  enrolled by the per-user daemon reads back for its owner but returns
+  `ERROR_NOT_FOUND` (1168) for both a second local user and SYSTEM — the vault is
+  the per-user DPAPI store, the strongest claim a file-less backend makes; SYSTEM
+  custody or a machine-scope store would re-open the IMDSv1 trap the M12.5b
+  privilege split exists to close. No `proxenos-credentials` code change was
+  needed (keyring's error enum maps through the existing `map_keyring_err` arms);
+  the recorded `wincred`-StorageBackend fallback did not fire. The cross-platform
+  hermetic test spawn helpers keep the skip (they run `--backend memory`, store-
+  independent by design). Full text: the byzantion/phase-7 PRD 7.2 close.
 
 ---
 
@@ -1475,10 +1501,13 @@ following are normative.
   transport-agnostic. Recorded on Mjolnir 2026-06-30 (`claude -p` replied `proxenos`).
   The LM Studio model must be loaded with enough context for Claude Code's ~20k-token
   system prompt — LM Studio's default 8k context 500s every request
-  (`n_keep >= n_ctx`). The credential half (user-scoped DPAPI custody) is the named
-  deferral (`docs/future/0036`; the Windows daemon stays on
-  `PROXENOS_SKIP_BACKEND_DOCTOR` until it lands — PRD acceptance criterion 6);
-  Lemonade + LM Studio Windows hardening is M12.7 (criterion 8, separable).
+  (`n_keep >= n_ctx`). The credential half (user-scoped DPAPI custody) that this
+  phase-12 flagship deferred **landed at byzantion/7.2** — the Windows daemon now
+  boots doctor-enabled against the real Credential Manager (`keyring` `windows-native`,
+  `future/0036` half a; see the "Credentials" section) and no longer runs on
+  `PROXENOS_SKIP_BACKEND_DOCTOR`; the mesh-keyfile custody half (`future/0036` half b)
+  follows at byzantion/7.3. Lemonade + LM Studio Windows hardening is M12.7
+  (criterion 8, separable).
 
 ---
 

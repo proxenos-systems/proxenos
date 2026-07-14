@@ -2,10 +2,22 @@
 
 **Severity:** Deferred feature — a hard gate for the production Windows posture.
 
-**Status:** **Deferred** out of v1.0/phase-12 M12.5b (the privilege split) per the
-owner decision. The privilege *split* landed (the per-user daemon delegates the
-elevated HCS lifecycle to a narrow helper and never runs as SYSTEM); this stub
-tracks the **credential half** that completes the "per-user daemon" thesis.
+**Status:** **Half a DONE (byzantion/7.2, 2026-07-13); half b OPEN (byzantion/7.3).**
+Deferred out of v1.0/phase-12 M12.5b (the privilege split) per the owner decision.
+The privilege *split* landed (the per-user daemon delegates the elevated HCS
+lifecycle to a narrow helper and never runs as SYSTEM); this stub tracks the
+**credential half** that completes the "per-user daemon" thesis. There are two
+halves and phase-7 splits them across two milestones:
+
+- **Half a — the broker-secret vault (keyring): DONE at byzantion/7.2.** `keyring`'s
+  `windows-native` feature is on; the Windows daemon boots doctor-enabled against
+  the real Credential Manager; per-user custody is proven (see "What to do" items
+  1–3 below, all discharged). Evidence + the DPAPI session-type matrix: the
+  byzantion/phase-7 PRD 7.2 close.
+- **Half b — the mesh-identity keyfiles (owner-scoped ACLs): OPEN, byzantion/7.3.**
+  `crates/proxenos-mesh/src/keyfile.rs`'s `cfg(not(unix))` silent `Ok(())` becomes
+  a real owner-scoped-DACL refusal (the unix `0600` twin), with the Win32 ACL
+  helper in `proxenos-ipc`. This stub closes in full when half b lands.
 
 ## The gap
 
@@ -21,14 +33,20 @@ daemon boots + drives the split" from "wincred works").
 
 ## What to do
 
-1. Enable `keyring`'s `windows-native` feature on the workspace dep (a NEW feature
-   on the existing crate, not a new crate) — or add a small `wincred` `StorageBackend`
-   if the `keyring` surface doesn't give per-user DPAPI custody cleanly.
-2. Verify on Mjolnir that the Windows daemon's `KeyringBackend` reads/writes
-   per-user (not machine-scope) and that the backend doctor passes — then drop the
-   e2e's `PROXENOS_SKIP_BACKEND_DOCTOR`.
-3. Confirm a credential enrolled by the per-user daemon is **not** readable by
-   another user / by SYSTEM (the user-scoping the thesis depends on).
+1. ~~Enable `keyring`'s `windows-native` feature on the workspace dep~~ **DONE
+   (byzantion/7.2)** — the feature is on; keyring's Credential Manager store gives
+   per-user DPAPI custody cleanly, so the `wincred` `StorageBackend` fallback did
+   not fire and no `proxenos-credentials` code changed.
+2. ~~Verify on Mjolnir that the daemon's `KeyringBackend` is per-user and the doctor
+   passes — then drop the e2e's `PROXENOS_SKIP_BACKEND_DOCTOR`~~ **DONE
+   (byzantion/7.2)** — the doctor passes against the real vault in a DPAPI-capable
+   (interactive/console) session; the `windows_daemon_e2e` spawn dropped the skip
+   and runs doctor-enabled (3/3).
+3. ~~Confirm a daemon-enrolled credential is **not** readable by another user / by
+   SYSTEM~~ **DONE (byzantion/7.2)** — owner reads back (blob-hash match); a second
+   local user and SYSTEM both get `ERROR_NOT_FOUND` (1168).
+4. **(half b, byzantion/7.3)** Enforce owner-scoped ACLs on the mesh keyfiles
+   (`keyfile.rs`'s Windows arm), the unix-`0600` twin. This is the remaining item.
 
 ## Trigger / revisit
 

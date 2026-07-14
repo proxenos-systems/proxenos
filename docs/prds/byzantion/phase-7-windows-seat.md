@@ -486,6 +486,76 @@ DPAPI-capable session; the e2e is doctor-enabled; the per-user proof
 recorded; `docs/future/0036` half-a text updated (full discharge recorded
 at 7.3 when the keyfile half lands).
 
+*Close (recorded 2026-07-13/14; the three code commits `324e22f..06131fd`
+plus this close on `feat/byzantion-7-windows-seat`):* the credential-vault half of
+`future/0036` is discharged. `keyring`'s `windows-native` feature is on the
+single workspace declaration (the `Cargo.lock` delta was exactly two new
+dependency EDGES on the keyring package — `byteorder`, `windows-sys 0.60.2`
+— and ZERO new package entries; both were already locked in-tree); NO
+`proxenos-credentials` code change was needed (keyring's non-exhaustive
+error enum maps through the existing `map_keyring_err` arms — not even the
+`Other` catch-all fired; the Windows vault failure surfaced as the already-
+handled `NoStorageAccess`). The one daemon rider is the doctor's
+failure-context string gaining the third store name (ASCII-only). The
+`windows_daemon_e2e` spawn dropped `PROXENOS_SKIP_BACKEND_DOCTOR`; the
+cross-platform hermetic `common/mod.rs` helpers KEPT theirs (store-
+independent, `--backend memory`). A `tools/fleet/win-custody-probe.ps1`
+probe (Add-Type P/Invoke over advapi32, the keyring wincred shape) is the
+session-matrix + per-user-proof vehicle.
+
+**The DPAPI session-type matrix (Mjolnir, 2026-07-13; every later 7.x
+DPAPI step names its session type from this):**
+
+| Session type | Vault op result |
+|---|---|
+| win-pwsh **SSH** (`session_id=0`, key logon) | **FAIL** — `CredWrite`/`CredRead` → Win32 1312 `ERROR_NO_SUCH_LOGON_SESSION` (the whole vault, reads included; keyring surfaces it as `NoStorageAccess`/`PermissionDenied`) |
+| **interactive console** (`session_id=1`, via an interactive-token scheduled task) | **PASS** — write/read/delete OK, `persist=ENTERPRISE(3)`, round-trip true |
+
+Consequence (a dev-loop constraint, NOT a custody defect): every
+DPAPI-requiring 7.2/7.4 step runs via the interactive-token schtasks
+vehicle while the console session is active; the batch-logon-with-password
+vehicle is the recorded fallback. A same-session key-rotation trap also
+surfaced: the Bitwarden agent had lost the fleet key, so the `win-pwsh`
+wrapper needed an explicit `-i ~/.ssh/proxenos-hetzner -o IdentityAgent=none`
+pin for the run (a Mac-side agent state, not a Mjolnir change).
+
+**Evidence (all in the DPAPI-capable console session unless noted):**
+- `cargo test -p proxenos-credentials` 64/0/4-ignored + doctests 4/4.
+- The keyring smokes (`--ignored`, service `proxenos-test`) against the REAL
+  vault: **console 4/4 PASS, SSH 4/4 FAIL** through the same binary — the
+  anti-mock proof (keyring's silent Windows mock store would have passed in
+  both, so the PASS/FAIL split is the evidence the real vault is engaged).
+- Doctor-enabled proxd boot: console logs `backend doctor probe ok
+  backend_kind="keyring"` and reaches ready; the SSH session REFUSES to
+  start (`backend doctor put failed (backend kind: keyring)`) — the
+  refuse-to-start contract live on Windows.
+- The opt-in `windows_daemon_e2e` doctor-enabled: **3/3** in 121 s
+  (create/exec/destroy + data-planes, the seeded recipe launch, and the
+  M12.6b brokered LM Studio flagship `qwen/qwen3.5-9b @ ctx 40960`), each
+  test's proxd logging the doctor-ok line; no leaked proxd/helper/vmwp.
+- **The per-user proof (`future/0036` item 3):** a credential enrolled as
+  dustin by the per-user daemon (wincred target `cred-<uuid>.proxenos`,
+  `persist=ENTERPRISE(3)`) read back for its **owner** (blob-sha256 match)
+  but returned `ERROR_NOT_FOUND` (1168) for both **(i) a second local user**
+  (throwaway `proxprobe`, run via a batch-logon scheduled task) and **(ii)
+  SYSTEM** (a `ServiceAccount` scheduled task) — the vault is the per-user
+  DPAPI store. (Vehicle as-built: a self-contained `CredReadW` probe exe
+  compiled once as dustin then run as the other principals — runtime
+  `Add-Type` needs a writable profile `%TEMP%` the fresh/runas principals
+  lack, and `runas` needs an interactive desktop a TTY-less SSH session has
+  not; the pre-compiled exe + a scheduled task sidesteps both. The
+  credential was then revoked through the real daemon door and the vault
+  confirmed clean; the throwaway user, its granted `SeBatchLogonRight`, and
+  all scratch were removed.)
+
+Which custody shipped: **keyring `windows-native`** — the recorded `wincred`
+`StorageBackend` fallback did NOT fire. Kinds stay 51; no IPC tag; no
+proto/migration; no new crate; no version bump. Deferred to 7.3: the
+mesh-keyfile custody half (`future/0036` half b) — full 0036 discharge lands
+there. (No CLAUDE.md status/version edit at 7.2 — that rides the 7.4 phase
+close per the staged-annotations plan; the invariants.md "Credentials" line
+and the `release-engineering-followups.md` 0036 line landed here.)
+
 **byzantion/7.3 — mesh on Windows (the compile debt + `future/0036` half b
 + the CI lane).**
 
