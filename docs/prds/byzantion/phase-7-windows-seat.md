@@ -379,6 +379,55 @@ Mjolnir `cargo check`/`clippy`/`test` green at close; all three live suites
 recorded; kinds 51; the LOC delta recorded in the close text;
 `docs/future/0047` updated.
 
+*Close (recorded 2026-07-13; the seven extraction commits `0c5edab..93c9c6a`
+plus three discovered-fix commits, on `feat/byzantion-7-windows-seat`):*
+the catalogued functions (plus `signal`, `has_live_control_channel`, the
+hello-parse middle, and the shared types) are single-sourced in the
+always-compiled `backend/control_host.rs`; `PeerAttribution` is the one
+hook, implemented by the three backends THEMSELVES (no newtypes — the
+`SandboxSupervisor` delegates pass `self` as the attributor); the wire is
+byte-identical (grep-verified: the five shared refusal strings
+single-sourced; the peer-kind word and listener label parameterized).
+As-builts beyond the resolved shapes: (a) `ControlHost` carries a
+`backend_name` tracing label — the per-backend log prefixes became this
+structured field, and two INTERNAL (never-wire) error strings unified;
+(b) `has_live_control_channel` carries
+`cfg_attr(target_os = "linux", allow(dead_code))` (Linux exposes no public
+accessor) and `orphan_active_rows` is cfg'd to its two VM-backend callers —
+both shapes exist because always-compiled shared code is dead-code-checked
+per-OS; (c) the shared test suite pins pop-before-attribution, the exact
+refusal wire string, and the Ready→CredentialEnv order against a REAL
+broker — writing it surfaced that audit rows carrying `actor_sandbox`
+FK-reference `sandboxes` (the fixture seeds a row). LOC actuals: the twins
+1994/2084/2009 → 1459/1798/1540 (−1290 including +187 of new in-file macOS
+trio); `control_host.rs` = 1228 (800 production + 428 shared tests);
+`backend/` net −54 total lines while adding ≈ +615 lines of NEW test
+coverage — the duplicated production logic shrank ≈ −670 (0047's ≈ −850
+estimate assumed no hook/doc overhead). Validation: the macOS full gate per
+commit; Odin fast at commits 4–6 + the FULL host-native gate at close
+including the real-rootfs youki live suite (17/17 — `exec_in_echo_hello`,
+`credential_injection_writes_env`; run at `530d5f1`, plus a fast re-gate
+on the final tree — the two commits between are Windows-only-conditional
+test shaping, unix-identical); Mjolnir per-crate check/clippy/test at
+commits 4–6 + workspace-minus-prover green at close; live on all three
+platforms — the macOS AVF round-trip (the real guest handshake logging
+`control_host: control channel established backend="native_macos_vm"`) and
+the macOS daemon live e2e 20/20; the Mjolnir HCS UVM round-trips 2/2
+(create→handshake→exec on real Hyper-V UVMs); the Windows daemon e2e 3/3
+with the real fat-initramfs embed — create/exec/destroy with data-planes,
+the seeded recipe launch, AND the M12.6b brokered LM Studio flagship
+re-run through the extracted host (a real `claude -p` in an HCS UVM →
+daemon → `qwen/qwen3.5-9b`, 108 s). The remote checkpoints caught exactly the
+macOS-invisible drift class they exist for (two Linux clippy items, fixed
+in commits 5–6), and the first-ever Windows compile+run of two test
+binaries unmasked three PRE-EXISTING platform gaps, each fixed in its own
+named commit (kernel `handshake.rs` gains `#![cfg(unix)]`; the kernel
+`recipe_launch` and recipes `launch`/`defaults` fixtures gain
+platform-absolute host paths) — reinforcing the 7.3 CI-lane rationale.
+Deferred as recorded: the Windows dead `attribution` field (its own
+post-7.1 commit). Kinds stay 51; no IPC tag; no proto/migration; no new
+dep; no version bump.
+
 **byzantion/7.2 — credential custody on Windows (`future/0036` half a: the
 keyring feature + the doctor + the per-user proof).**
 
