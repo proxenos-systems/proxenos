@@ -31,8 +31,12 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::record::SandboxRecord;
 use crate::sandbox::TerminationReason;
 use crate::spec::EnvValue;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::store::SandboxStore;
 use crate::supervisor::SandboxControlHello;
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
@@ -78,8 +82,9 @@ pub(crate) trait PeerAttribution: Send + Sync {
 /// individual fields — `create()`, `destroy()`, and the supervisor
 /// tasks hold clones of individual maps, never of the whole host.
 pub(crate) struct ControlHost {
-    /// Tracing label naming the owning backend (`"linux"` /
-    /// `"macos_vm"` / `"windows_vm"`); log-only, never on the wire.
+    /// Tracing label naming the owning backend (`"native_linux"` /
+    /// `"native_macos_vm"` / `"native_windows_vm"`); log-only, never
+    /// on the wire.
     pub(crate) backend_name: &'static str,
     /// Hash-chained audit log; the exec/attach/signal surface
     /// appends `sandbox.exec_*` / `sandbox.signal_sent` events
@@ -746,6 +751,44 @@ pub(crate) async fn read_bound_control_hello(
         nonce,
         request_id: frame.request_id,
     })
+}
+
+/// Mark every supplied still-active row `Orphaned` with reason
+/// `"daemon_restart"` and audit each `sandbox.orphan_reconciled` —
+/// the shared reconcile body for the VM backends (AVF / HCS), whose
+/// sandboxes never survive daemon-process exit (the hypervisor
+/// references die with the daemon, and neither AVF nor the helper
+/// exposes a "list running VMs" recovery surface). The caller lists
+/// its own kind's rows and hands them in. Linux's
+/// `reconcile_at_startup` stays platform-local — it probes `/proc`
+/// and performs cgroup-scoped kills, genuinely platform logic.
+/// cfg'd to its two callers so Linux lib builds carry no dead fn.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) async fn orphan_active_rows(
+    store: &SandboxStore,
+    audit: &Arc<dyn AuditLog>,
+    active: Vec<SandboxRecord>,
+) -> ReconcileReport {
+    let mut report = ReconcileReport {
+        probed: active.len(),
+        orphaned_terminated: 0,
+    };
+    for record in active {
+        let sandbox_id = record.sandbox.id;
+        let owner = record.sandbox.owner_user;
+        let when = time::OffsetDateTime::now_utc();
+        let _ = store
+            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
+            .await;
+        let payload = proxenos_proto::audit::SandboxOrphanReconciledPayload {
+            sandbox_id: sandbox_id.to_string(),
+            reason: "daemon_restart".to_string(),
+        };
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
+        audit.append_or_log(event).await;
+        report.orphaned_terminated += 1;
+    }
+    report
 }
 
 // Transport-neutral shared-host tests (byzantion/7.1 commit 6): a stub

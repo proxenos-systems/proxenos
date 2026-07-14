@@ -51,7 +51,7 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    read_bound_control_hello,
+    orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -72,9 +72,7 @@ use proxenos_hcs::{
 };
 use proxenos_hcs_helper::HelperClient;
 use proxenos_ipc::{Connection, PeerInfo};
-use proxenos_proto::audit::{
-    SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxOrphanReconciledPayload,
-};
+use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{CapabilityId, Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -908,28 +906,7 @@ impl NativeWindowsVmBackend {
     /// `"daemon_restart"` reason — identical in shape to the AVF twin.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
-        let mut report = ReconcileReport {
-            probed: active.len(),
-            orphaned_terminated: 0,
-        };
-        for record in active {
-            let sandbox_id = record.sandbox.id;
-            let owner = record.sandbox.owner_user;
-            let when = OffsetDateTime::now_utc();
-            let _ = self
-                .store
-                .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
-                .await;
-            let payload = SandboxOrphanReconciledPayload {
-                sandbox_id: sandbox_id.to_string(),
-                reason: "daemon_restart".to_string(),
-            };
-            let event =
-                proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
-            self.audit.append_or_log(event).await;
-            report.orphaned_terminated += 1;
-        }
-        Ok(report)
+        Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }
 

@@ -37,7 +37,7 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
 use crate::backend::control_host::{
     ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    read_bound_control_hello,
+    orphan_active_rows, read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -54,9 +54,7 @@ use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection, PeerInfo};
-use proxenos_proto::audit::{
-    SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxOrphanReconciledPayload,
-};
+use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
@@ -1259,28 +1257,7 @@ impl NativeMacOsVmBackend {
     /// extending the existing append-only set).
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_macos().await?;
-        let mut report = ReconcileReport {
-            probed: active.len(),
-            orphaned_terminated: 0,
-        };
-        for record in active {
-            let sandbox_id = record.sandbox.id;
-            let owner = record.sandbox.owner_user;
-            let when = OffsetDateTime::now_utc();
-            let _ = self
-                .store
-                .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
-                .await;
-            let payload = SandboxOrphanReconciledPayload {
-                sandbox_id: sandbox_id.to_string(),
-                reason: "daemon_restart".to_string(),
-            };
-            let event =
-                proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
-            self.audit.append_or_log(event).await;
-            report.orphaned_terminated += 1;
-        }
-        Ok(report)
+        Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }
 
