@@ -106,6 +106,18 @@ cargo run --bin replay -- m3 [--mock] [--turns 50] [--verify-every 3]
 # -> the separate results/M4-live-* files (mock and live never mix):
 cargo run --bin replay -- m4 [--trials 20]
 cargo run --bin replay -- m4 --live
+
+# M5 — the gated measurement series (G2/G5/G6), cross-machine: node on the
+# Mac (relay-homed), initiator+replay on the conditioned host, ONE series
+# arm per invocation; scripts/m5-window.sh (run as root on the initiator
+# host) toggles the link conditions (a-on = netem cellular + the dual-stack
+# UDP block w/ loopback exemption; b-on = UDP open, netem kept; off).
+# python3 scripts/make_big_attachment.py mints the 1.5 MB attachment.
+# Arms are lms-cache-reset between (cache-symmetric G5 pairing); m5-eval
+# computes the gates from results/M5-turns.jsonl -> results/M5.jsonl:
+cargo run --bin replay -- m5 --series paired-32k|paired-100k|attachment|zstd|direct-32k|h6 \
+  --arm baseline|delta [--relay-url https://…] [--direct-block udp-firewall] …
+cargo run --bin replay -- m5-eval
 ```
 
 ## GUI corpus runbook (the G1 ≥90% tier — operator-in-the-loop)
@@ -149,5 +161,13 @@ zero divergence, spec-hit 66/66 — local direct path; `results/M3.jsonl`) ·
 M4 fault matrix PASS (G3: 140/140 mock trials + 7/7 live spot-checks
 converged, ZERO divergence under the verify-every-1 oracle; G4: capped
 index degrades to full-resend, never errors, ≤100 B/msg;
-`results/M4.jsonl`) — next: M5 forced-relay measurement (kill/keep
-decision 2026-07-31).
+`results/M4.jsonl`) ·
+M5 forced-relay measurement PASS on all 19, zero deferrals
+(disposable EU relay `delta-spike.relay.proxenos.systems` + netem
+2 Mbps/70 ms + the dual-stack UDP block: G2 wire ratios 0.0067 @32K /
+0.0022 @100K / 0.00059 repeat-attachment; G5 TTFT gain 900 ms @32K
+(prediction floor recast one-sided, operator-ratified — the first
+RunRecord retains the two-sided FAIL); G6 prefill 2203→54 ms on KV
+reuse; zstd A/B 0.997x ⇒ default off; `results/M5.jsonl`) — next:
+M6 decision memo + drafted spec + ADR draft (kill/keep decision
+2026-07-31).

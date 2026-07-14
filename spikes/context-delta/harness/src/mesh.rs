@@ -105,6 +105,11 @@ pub async fn bind_spike_endpoint(
         .max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_millis(
             cfg.idle_ms,
         ))?))
+        // A custom transport config does NOT inherit iroh's default
+        // keep-alive — without one, an LLM's long prefill silence
+        // idle-kills the connection mid-turn (found by the M5 32K
+        // rehearsal). 2 s is safely under every idle_ms this spike uses.
+        .keep_alive_interval(Duration::from_secs(2))
         .build();
 
     let relay_mode = match &cfg.relay_url {

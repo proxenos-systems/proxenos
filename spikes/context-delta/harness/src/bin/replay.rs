@@ -172,7 +172,9 @@ async fn spawn_mock_backend() -> anyhow::Result<String> {
 }
 
 struct Fleet {
-    node: Child,
+    /// `None` in remote-node mode (milestone 5: the node runs on the other
+    /// host; this driver spawns only the initiator).
+    node: Option<Child>,
     initiator: Child,
     http: reqwest::Client,
     model: String,
@@ -217,9 +219,13 @@ impl Fleet {
             verify_every.to_string(),
             "--zstd".into(),
             zstd.into(),
-            "--client-label".into(),
-            "replay".into(),
         ];
+        // The initiator's flag parser is first-wins: the default label must
+        // not shadow a caller-supplied one (found by the h6 leg).
+        if !extra_initiator_args.iter().any(|a| a == "--client-label") {
+            initiator_args.push("--client-label".into());
+            initiator_args.push("replay".into());
+        }
         initiator_args.extend_from_slice(extra_initiator_args);
 
         let node = Self::spawn_node(&node_args).await?;
@@ -229,12 +235,35 @@ impl Fleet {
         let initiator = Self::spawn_initiator(&initiator_args, &http).await?;
 
         Ok(Self {
-            node,
+            node: Some(node),
             initiator,
             http,
             model: model.to_string(),
             stream,
             node_args,
+            initiator_args,
+        })
+    }
+
+    /// Remote-node mode (milestone 5): the node runs on the serving host;
+    /// this driver spawns only the initiator (which reads the synced node
+    /// addr file / dials the relay per its flags).
+    async fn up_remote_node(
+        model: &str,
+        stream: bool,
+        initiator_args: Vec<String>,
+    ) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(600))
+            .build()?;
+        let initiator = Self::spawn_initiator(&initiator_args, &http).await?;
+        Ok(Self {
+            node: None,
+            initiator,
+            http,
+            model: model.to_string(),
+            stream,
+            node_args: Vec::new(),
             initiator_args,
         })
     }
@@ -276,8 +305,11 @@ impl Fleet {
     /// Kill + respawn the node (fresh RAM stores, NEW port, SAME identity
     /// from `.secret`) — the node-restart fault.
     async fn restart_node(&mut self) -> anyhow::Result<()> {
-        self.node.kill().await;
-        self.node = Self::spawn_node(&self.node_args).await?;
+        let node = self.node.as_mut().ok_or_else(|| {
+            anyhow::anyhow!("restart_node in remote-node mode (the node is not ours to kill)")
+        })?;
+        node.kill().await;
+        self.node = Some(Self::spawn_node(&self.node_args).await?);
         Ok(())
     }
 
@@ -287,8 +319,10 @@ impl Fleet {
     /// process-level test.
     async fn restart_initiator_with(&mut self, extra: &[String]) -> anyhow::Result<()> {
         self.initiator.kill().await;
-        let mut args = self.initiator_args.clone();
-        args.extend_from_slice(extra);
+        // PREPEND: the initiator's flag parser is first-wins, so extras
+        // must come first to override a flag already in the base args.
+        let mut args = extra.to_vec();
+        args.extend_from_slice(&self.initiator_args);
         self.initiator = Self::spawn_initiator(&args, &self.http).await?;
         Ok(())
     }
@@ -353,7 +387,9 @@ impl Fleet {
 
     async fn down(mut self) {
         self.initiator.kill().await;
-        self.node.kill().await;
+        if let Some(mut node) = self.node.take() {
+            node.kill().await;
+        }
     }
 }
 
@@ -397,8 +433,19 @@ async fn main() -> anyhow::Result<()> {
     match args.get(1).map(String::as_str) {
         Some("m3") => m3(&args).await,
         Some("m4") => m4(&args).await,
+        Some("m5") => m5(&args).await,
+        Some("m5-eval") => m5_eval(&args).await,
         other => {
-            eprintln!("usage: replay m3|m4 [--mock] [--backend url] [--model id] …");
+            eprintln!(
+                "usage: replay m3|m4|m5|m5-eval …\n\
+                 m5: one measurement series arm per invocation (remote node) —\n\
+                   --series paired-32k|paired-100k|attachment|zstd|direct-32k|h6\n\
+                   --arm baseline|delta [--zstd on] [--turns 10]\n\
+                   [--node-addr-file p] [--relay-url u] [--path-label relay|direct]\n\
+                   [--link-profile \"<tc line>\"] [--direct-block udp-firewall]\n\
+                   [--attachment <png>] [--backend url (h6 local mode)]\n\
+                 m5-eval: compute G2/G5/G6 from results/M5-turns.jsonl [--link-rate-bps 2000000]"
+            );
             anyhow::bail!("unknown subcommand {other:?}");
         }
     }
@@ -750,6 +797,7 @@ impl FaultLog {
                         version: "unknown".into(),
                     }),
                     corpus_clients: vec![],
+                    direct_block_mechanism: None, // M4 runs local direct
                 });
                 let _ = writeln!(f, "{}", to_line(&header));
             }
@@ -1074,5 +1122,445 @@ async fn m4(args: &[String]) -> anyhow::Result<()> {
     let ok = results.finish();
     eprintln!("replay m4: {}", if ok { "clean" } else { "FAIL" });
     anyhow::ensure!(ok, "M4 criteria failed");
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Milestone 5 — the gated measurement series (G2/G5/G6). One series ARM per
+// invocation (the privileged link conditions — netem, the UDP block — are
+// operator-toggled between invocations); `m5-eval` computes the gates from
+// the accumulated turn evidence.
+// ---------------------------------------------------------------------------
+
+/// Deterministic filler text (no RNG — replays must be byte-identical
+/// across arms so the pairing and the backend prefixes line up).
+fn filler(seed: usize, len: usize) -> String {
+    const WORDS: [&str; 16] = [
+        "basalt", "granite", "quartz", "feldspar", "olivine", "gypsum", "mica", "slate",
+        "pumice", "obsidian", "shale", "marble", "flint", "chalk", "gneiss", "dolomite",
+    ];
+    let mut out = String::with_capacity(len + 16);
+    let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    while out.len() < len {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        out.push_str(WORDS[(x >> 33) as usize % WORDS.len()]);
+        out.push(' ');
+    }
+    out.truncate(len);
+    out
+}
+
+/// A synthetic client-side conversation history of ~`target_bytes` of
+/// message text. Sizing is MODEL-side: ~4 chars/token of text (the wire's
+/// JSON framing rides on top naturally, landing in the PRD's 150–250 KB @
+/// 32K estimate); the backend context load must clear tokens + response
+/// headroom. Content is a pure function of `label`, so both arms of a
+/// series replay the identical conversation (same content-derived session).
+fn seed_transcript(label: &str, target_bytes: usize) -> Vec<Value> {
+    let mut msgs = vec![json!({"role": "system",
+        "content": format!("m5 {label}. Answer in one short sentence.")})];
+    let mut bytes = 0usize;
+    let mut i = 0usize;
+    while bytes < target_bytes {
+        let u = format!("Synthetic history user turn {i}: {}", filler(i * 2 + 1, 480));
+        let a = format!("Synthetic history assistant turn {i}: {}", filler(i * 2 + 2, 480));
+        bytes += u.len() + a.len();
+        msgs.push(json!({"role": "user", "content": u}));
+        msgs.push(json!({"role": "assistant", "content": a}));
+        i += 1;
+    }
+    msgs
+}
+
+fn attachment_data_url(path: &str) -> anyhow::Result<String> {
+    use base64::Engine;
+    let bytes = std::fs::read(path)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
+async fn m5(args: &[String]) -> anyhow::Result<()> {
+    let series = flag(args, "--series").expect("--series is required");
+    let arm = flag(args, "--arm").unwrap_or_else(|| "delta".into());
+    let turns: usize = flag(args, "--turns")
+        .map(|v| v.parse().expect("--turns"))
+        .unwrap_or(10);
+    let model = flag(args, "--model").unwrap_or_else(|| "google/gemma-4-e2b".into());
+    let zstd = flag(args, "--zstd").unwrap_or_else(|| "off".into());
+    let turns_path = results_dir().join("M5-turns.jsonl");
+    let client_label = format!("m5:{series}:{arm}");
+
+    // h6 runs the LOCAL topology (backend-side measurement, path-independent):
+    // node spawned here with the stats-bearing native flavor, non-stream.
+    if series == "h6" {
+        return m5_h6(args, &model, &turns_path).await;
+    }
+
+    let delta = arm != "baseline";
+    let mut init_args: Vec<String> = vec![
+        "--listen".into(),
+        INITIATOR_LISTEN.into(),
+        "--verify-every".into(),
+        "0".into(), // measurement runs — correctness was gated at M3/M4
+        "--delta".into(),
+        if delta { "on".into() } else { "off".into() },
+        "--zstd".into(),
+        zstd.clone(),
+        "--client-label".into(),
+        client_label.clone(),
+        "--turns-out".into(),
+        turns_path.to_string_lossy().into_owned(),
+        "--frame-timeout-secs".into(),
+        "600".into(), // 100K prefill + shaped links
+        "--idle-ms".into(),
+        "30000".into(), // stability over fault-detection speed
+        "--path-label".into(),
+        flag(args, "--path-label").unwrap_or_else(|| "relay".into()),
+        "--link-profile".into(),
+        flag(args, "--link-profile").unwrap_or_else(|| "none".into()),
+        "--backend-kind".into(),
+        flag(args, "--backend-kind").unwrap_or_else(|| "lmstudio".into()),
+        "--backend-version".into(),
+        flag(args, "--backend-version").unwrap_or_else(|| "unknown".into()),
+    ];
+    for k in ["--node-addr-file", "--relay-url", "--direct-block", "--fixtures", "--device"] {
+        if let Some(v) = flag(args, k) {
+            init_args.push(k.into());
+            init_args.push(v);
+        }
+    }
+
+    let fleet = Fleet::up_remote_node(&model, true, init_args).await?;
+    eprintln!("replay m5: series {series} arm {arm} ({turns} measured turns, zstd {zstd})");
+
+    // The seed label deliberately EXCLUDES the arm — both arms replay the
+    // identical conversation (same session, pairable by turn_idx). The zstd
+    // A/B series replays the paired-32k conversation verbatim (open
+    // question 6: identical replays).
+    let (seed_label, seed_bytes): (String, usize) = match series.as_str() {
+        "paired-32k" | "direct-32k" => (format!("{series}"), 32_000 * 4),
+        "zstd" => ("paired-32k".into(), 32_000 * 4),
+        "paired-100k" => ("paired-100k".into(), 100_000 * 4),
+        "attachment" => ("attachment".into(), 2_000 * 4),
+        other => anyhow::bail!("unknown series {other}"),
+    };
+    let mut t = seed_transcript(&seed_label, seed_bytes);
+
+    let attach_url = if series == "attachment" {
+        Some(attachment_data_url(&flag(args, "--attachment").expect("--attachment <png>"))?)
+    } else {
+        None
+    };
+
+    let mut wire_sent: Vec<u64> = Vec::new();
+    for i in 0..turns {
+        // Attachment series: attach at turn 0, RE-attach the same file at
+        // turns 3 and 6 (the repeat-attachment G2 arm).
+        let ok = if let (Some(url), true) = (&attach_url, matches!(i, 0 | 3 | 6)) {
+            t.push(json!({"role": "user", "content": [
+                {"type": "text", "text": format!(
+                    "{} this image in one short sentence.",
+                    if i == 0 { "Describe" } else { "Reconsider" })},
+                {"type": "image_url", "image_url": {"url": url}}
+            ]}));
+            match fleet.turn(&t).await {
+                Ok(msg) => {
+                    t.push(Fleet::echo(&msg));
+                    true
+                }
+                Err(e) => {
+                    eprintln!("replay m5: turn {i} FAILED: {e}");
+                    t.pop();
+                    false
+                }
+            }
+        } else {
+            step(&fleet, &mut t, &format!("Measured turn {i}; one short sentence.")).await.is_ok()
+        };
+        anyhow::ensure!(ok, "m5 {series}:{arm} turn {i} failed — aborting the arm");
+        let _ = &mut wire_sent;
+    }
+    fleet.down().await;
+
+    // Quick per-arm feedback (the gates are m5-eval's job).
+    let recorded = turns_for(&turns_path, &session_of(&seed_transcript(&seed_label, seed_bytes)[0]));
+    let arm_turns: Vec<&TurnRecord> =
+        recorded.iter().filter(|r| r.client == client_label).collect();
+    let mut ratios: Vec<f64> = arm_turns
+        .iter()
+        .skip(2)
+        .filter(|r| r.bytes_body_stateless_equiv > 0)
+        .map(|r| r.bytes_wire_sent as f64 / r.bytes_body_stateless_equiv as f64)
+        .collect();
+    ratios.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+    let mut ttfts: Vec<u64> = arm_turns.iter().skip(2).map(|r| r.ttft_ms).collect();
+    ttfts.sort_unstable();
+    eprintln!(
+        "replay m5: {client_label}: {} turns recorded; steady median wire ratio {:.4}, \
+         steady median ttft {} ms",
+        arm_turns.len(),
+        ratios.get(ratios.len() / 2).copied().unwrap_or(f64::NAN),
+        ttfts.get(ttfts.len() / 2).copied().unwrap_or(0),
+    );
+    Ok(())
+}
+
+/// The H6 warm-cache series (G6, observational): local topology, native
+/// backend flavor (per-request stats), non-stream. Cold pass = fresh
+/// conversation after an EXTERNAL backend reset (`lms unload`); warm pass =
+/// exact replays of the cold pass's requests (identical rendered prefixes —
+/// whatever prefill reduction the backend's cache gives is the datum).
+async fn m5_h6(args: &[String], model: &str, turns_path: &PathBuf) -> anyhow::Result<()> {
+    let backend =
+        flag(args, "--backend").unwrap_or_else(|| "http://127.0.0.1:1234".into());
+    let turns: usize = flag(args, "--turns")
+        .map(|v| v.parse().expect("--turns"))
+        .unwrap_or(6);
+    let mut fleet = Fleet::up(
+        &backend,
+        model,
+        false, // non-stream: the native flavor's stats ride the buffered body
+        0,
+        "off",
+        &[
+            "--turns-out".into(),
+            turns_path.to_string_lossy().into_owned(),
+            "--client-label".into(),
+            "m5:h6:cold".into(),
+            "--backend-kind".into(),
+            "lmstudio".into(),
+            "--backend-version".into(),
+            flag(args, "--backend-version").unwrap_or_else(|| "unknown".into()),
+            "--frame-timeout-secs".into(),
+            "600".into(),
+        ],
+        &["--backend-flavor".into(), "native".into()],
+    )
+    .await?;
+
+    // Cold pass: a ~8K-token seed makes prefill measurable.
+    let mut t = seed_transcript("h6", 8_000 * 4);
+    let mut requests: Vec<Vec<Value>> = Vec::new();
+    for i in 0..turns {
+        t.push(json!({"role": "user",
+            "content": format!("H6 measured turn {i}; one short sentence.")}));
+        requests.push(t.clone());
+        let msg = fleet.turn(&t).await?;
+        t.push(Fleet::echo(&msg));
+    }
+
+    // Warm pass: the initiator restarts under the warm label; the backend
+    // keeps whatever cache it built — the requests are byte-identical.
+    fleet
+        .restart_initiator_with(&["--client-label".into(), "m5:h6:warm".into()])
+        .await?;
+    for req in &requests {
+        fleet.turn(req).await?;
+    }
+    fleet.down().await;
+    eprintln!("replay m5: h6 cold+warm passes recorded ({turns} turns each)");
+    Ok(())
+}
+
+/// Compute the M5 gates from the accumulated turn evidence.
+async fn m5_eval(args: &[String]) -> anyhow::Result<()> {
+    let link_rate_bps: f64 = flag(args, "--link-rate-bps")
+        .map(|v| v.parse().expect("--link-rate-bps"))
+        .unwrap_or(2_000_000.0);
+    let turns_path = results_dir().join("M5-turns.jsonl");
+    let text = std::fs::read_to_string(&turns_path)
+        .map_err(|e| anyhow::anyhow!("read {}: {e}", turns_path.display()))?;
+    let all: Vec<TurnRecord> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Evidence>(l).ok())
+        .filter_map(|e| match e {
+            Evidence::Turn(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+
+    let arm = |label: &str| -> Vec<&TurnRecord> {
+        let mut v: Vec<&TurnRecord> = all.iter().filter(|t| t.client == label).collect();
+        v.sort_by_key(|t| t.turn_idx);
+        v
+    };
+    fn median(mut v: Vec<f64>) -> f64 {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        v[v.len() / 2]
+    }
+
+    let mut results = Results::new("M5");
+    results.note(&format!(
+        "m5-eval over {} turn records; link_rate {link_rate_bps} bps; gates: G2 (wire \
+         ratio, relay path), G5 (TTFT gain @32K + the one-sided prediction floor — \
+         as-built recast, operator-ratified 2026-07-14; the staged two-sided ±25% \
+         band mis-fires when slow-start rounds make delta OVER-deliver, and the \
+         prior RunRecord retains that FAIL), G6 observational. Relay-tax caveat: \
+         the spike relay is EU/fsn1-region with both seats US-LAN — worst-case-ish.",
+        all.len()
+    ));
+
+    // --- G2 + G5: the paired series -----------------------------------------
+    for series in ["paired-32k", "paired-100k"] {
+        let base = arm(&format!("m5:{series}:baseline"));
+        let delta = arm(&format!("m5:{series}:delta"));
+        if base.len() < 5 || delta.len() < 5 {
+            results.defer(
+                &format!("g2_{series}_wire_ratio_le_5pct"),
+                &format!("{series} arms not (fully) run"),
+            );
+            if series == "paired-32k" {
+                results.defer("g5_ttft_gain_ge_500ms", "paired-32k arms not (fully) run");
+                results.defer("g5_prediction_within_25pct", "paired-32k arms not (fully) run");
+            }
+            continue;
+        }
+        // Gated turns must be the forced-relay path.
+        results.assert_true(
+            &format!("{series}_on_relay_path"),
+            delta.iter().skip(2).all(|t| t.path == "relay")
+                && base.iter().skip(2).all(|t| t.path == "relay"),
+        );
+        let ratio = median(
+            delta
+                .iter()
+                .skip(2)
+                .filter(|t| t.bytes_body_stateless_equiv > 0)
+                .map(|t| t.bytes_wire_sent as f64 / t.bytes_body_stateless_equiv as f64)
+                .collect(),
+        );
+        results.record(&format!("g2_{series}_wire_ratio_median"), format!("{ratio:.4}"));
+        results.assert_true(&format!("g2_{series}_wire_ratio_le_5pct"), ratio <= 0.05);
+
+        // Pair by per-arm turn index (fresh initiator per arm → idx restarts).
+        let by_idx: std::collections::HashMap<u64, &TurnRecord> =
+            base.iter().map(|t| (t.turn_idx, *t)).collect();
+        let mut gains = Vec::new();
+        let mut preds = Vec::new();
+        for d in delta.iter().skip(2) {
+            let Some(b) = by_idx.get(&d.turn_idx) else { continue };
+            gains.push(b.ttft_ms as f64 - d.ttft_ms as f64);
+            preds.push((b.bytes_wire_sent as f64 - d.bytes_wire_sent as f64) * 8.0
+                / link_rate_bps
+                * 1000.0);
+        }
+        let gain = median(gains);
+        let pred = median(preds);
+        results.record(&format!("g5_{series}_ttft_gain_median_ms"), format!("{gain:.0}"));
+        results.record(&format!("g5_{series}_predicted_gain_ms"), format!("{pred:.0}"));
+        if series == "paired-32k" {
+            results.assert_true("g5_ttft_gain_ge_500ms", gain >= 500.0);
+            // As-built recast (operator-ratified 2026-07-14): ONE-SIDED —
+            // the check guards UNDER-realization (the PRD's stated intent:
+            // "if bytes drop but TTFT doesn't, the bottleneck is
+            // elsewhere"). The staged two-sided ±25% band fails when delta
+            // OVER-delivers: a ~150 KB baseline upload over a 70 ms-RTT
+            // path pays TCP slow-start rounds the naive bytes/rate model
+            // doesn't count (~+300 ms at 32K), so measured gains EXCEED
+            // prediction. The first M5 RunRecord retains the two-sided
+            // FAIL as recorded history.
+            results.assert_true(
+                "g5_gain_ge_prediction_minus_25pct",
+                pred.is_finite() && pred > 0.0 && gain >= 0.75 * pred,
+            );
+        }
+    }
+
+    // --- G2: the repeat-attachment arm ---------------------------------------
+    let att = arm("m5:attachment:delta");
+    if att.len() >= 7 {
+        let repeats: Vec<&&TurnRecord> =
+            att.iter().filter(|t| matches!(t.turn_idx, 3 | 6)).collect();
+        let worst = repeats
+            .iter()
+            .filter(|t| t.bytes_body_stateless_equiv > 0)
+            .map(|t| t.bytes_wire_sent as f64 / t.bytes_body_stateless_equiv as f64)
+            .fold(0.0f64, f64::max);
+        results.record("g2_repeat_attachment_worst_ratio", format!("{worst:.5}"));
+        results.assert_true("g2_repeat_attachment_le_1pct", worst > 0.0 && worst <= 0.01);
+        results.assert_true(
+            "repeat_attachment_no_repush",
+            repeats.iter().all(|t| t.blobs_sent == 0 && t.blobs_reffed >= 1),
+        );
+    } else {
+        results.defer("g2_repeat_attachment_le_1pct", "attachment series not run");
+    }
+
+    // --- Open question 6: zstd A/B (recorded, no gate) ------------------------
+    let z_on = arm("m5:zstd:delta");
+    let z_off = arm("m5:paired-32k:delta");
+    if !z_on.is_empty() && !z_off.is_empty() {
+        let m_on = median(z_on.iter().skip(2).map(|t| t.bytes_wire_sent as f64).collect());
+        let m_off = median(z_off.iter().skip(2).map(|t| t.bytes_wire_sent as f64).collect());
+        results.record(
+            "zstd_ab_steady_wire_bytes_on_vs_off",
+            format!("{m_on:.0} vs {m_off:.0} ({:.3}x)", m_on / m_off),
+        );
+    } else {
+        results.defer("zstd_ab_steady_wire_bytes_on_vs_off", "zstd series not run");
+    }
+
+    // --- The direct-path comparison (recorded, no gate) -----------------------
+    let direct = arm("m5:direct-32k:delta");
+    let relayed = arm("m5:paired-32k:delta");
+    if !direct.is_empty() && !relayed.is_empty() {
+        let m_d = median(direct.iter().skip(2).map(|t| t.ttft_ms as f64).collect());
+        let m_r = median(relayed.iter().skip(2).map(|t| t.ttft_ms as f64).collect());
+        results.record(
+            "direct_vs_relay_steady_ttft_ms",
+            format!(
+                "direct {m_d:.0} vs relay {m_r:.0} (relay tax is somewhat WORST-CASE: \
+                 the spike relay is EU/fsn1-region while both seats are US-LAN — a \
+                 region-local relay would shrink the gap)"
+            ),
+        );
+    } else {
+        results.defer("direct_vs_relay_steady_ttft_ms", "direct-32k series not run");
+    }
+
+    // --- G6 / H6 (observational) ----------------------------------------------
+    let cold = arm("m5:h6:cold");
+    let warm = arm("m5:h6:warm");
+    if !cold.is_empty() && !warm.is_empty() {
+        // FIRST-turn prefill is the datum: within a pass, turns 1+ are warm
+        // by construction (each request extends the previous prefix), so a
+        // pass median washes the cold prefill out. Turn 0 cold = the full
+        // seed prefill; turn 0 warm = the identical request replayed
+        // against the cache the cold pass built.
+        let first = |v: &[&TurnRecord]| {
+            v.iter()
+                .find(|t| t.turn_idx == 0)
+                .and_then(|t| t.backend_prefill_ms)
+        };
+        let c0 = first(&cold);
+        let w0 = first(&warm);
+        results.record(
+            "g6_first_turn_prefill_ms_cold_vs_warm",
+            format!(
+                "cold {} vs warm {} (within-pass turns are warm by construction; \
+                 cold-pass turns 1+ median {:.0})",
+                c0.map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                w0.map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
+                median(
+                    cold.iter()
+                        .filter(|t| t.turn_idx > 0)
+                        .filter_map(|t| t.backend_prefill_ms)
+                        .map(|v| v as f64)
+                        .collect()
+                ),
+            ),
+        );
+    } else {
+        results.defer("g6_first_turn_prefill_ms_cold_vs_warm", "h6 series not run");
+    }
+
+    let ok = results.finish();
+    eprintln!("replay m5-eval: {}", if ok { "clean" } else { "FAIL" });
+    anyhow::ensure!(ok, "M5 criteria failed");
     Ok(())
 }

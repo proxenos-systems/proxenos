@@ -121,6 +121,7 @@ impl InitState {
                         version: b.version.clone(),
                     }),
                     corpus_clients: vec![],
+                    direct_block_mechanism: self.header.direct_block_mechanism.clone(),
                 });
                 let _ = writeln!(guard.as_mut().unwrap(), "{}", to_line(&header));
             }
@@ -234,6 +235,9 @@ async fn main() -> anyhow::Result<()> {
                 version: flag(&args, "--backend-version").unwrap_or_else(|| "unknown".into()),
             }),
             corpus_clients: vec![],
+            // "udp-firewall" on the M5 relay-forced runs (the M1.1 field
+            // precedent); absent on local/direct runs.
+            direct_block_mechanism: flag(&args, "--direct-block"),
         },
         endpoint,
     });
@@ -252,6 +256,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/chat/completions", post(chat))
         .route("/spike/status", get(status))
         .route("/spike/flush-index", post(flush_index))
+        // Multimodal transcripts carry base64-inflated attachments; axum's
+        // default 2 MiB body cap 413s a two-image history (found by the M5
+        // rehearsal — the repeat-attachment turn carries the image twice).
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(&listen).await?;
     axum::serve(listener, app).await?;

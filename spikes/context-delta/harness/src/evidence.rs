@@ -31,6 +31,11 @@ pub struct HeaderRecord {
     pub link_profile: Option<String>,
     pub backend: Option<BackendInfo>,
     pub corpus_clients: Vec<ClientInfo>,
+    /// How the direct path was suppressed on relay-forced runs (the M1.1
+    /// field precedent: "udp-firewall" | "path-selector"; `None` on
+    /// unforced/local runs). Append-only schema addition at milestone 5.
+    #[serde(default)]
+    pub direct_block_mechanism: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

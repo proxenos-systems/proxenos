@@ -90,6 +90,7 @@ impl Tap {
                         client: self.client.clone(),
                         version: self.client_version.clone(),
                     }],
+                    direct_block_mechanism: None, // capture is unconditioned
                 });
                 use std::io::Write;
                 let _ = writeln!(guard.as_mut().unwrap(), "{}", to_line(&header));
