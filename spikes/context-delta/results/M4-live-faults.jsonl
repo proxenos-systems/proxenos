@@ -1,0 +1,8 @@
+{"record":"header","branch_commit":"b393649","iroh_version":"1.0.2","quinn_windows":{"stream_rx":65536,"conn_rx":262144},"relay":null,"link_profile":null,"backend":{"kind":"lmstudio","version":"unknown"},"corpus_clients":[]}
+{"record":"fault","ts":"2026-07-14T03:09:41.416925Z","scenario":"node_store_flush","injected_at_turn":3,"recovery_path":"nack_full_resend","turns_to_converge":1,"divergence":false,"notes":""}
+{"record":"fault","ts":"2026-07-14T03:09:48.583238Z","scenario":"initiator_restart","injected_at_turn":3,"recovery_path":"index_lost_full_resend","turns_to_converge":1,"divergence":false,"notes":""}
+{"record":"fault","ts":"2026-07-14T03:09:56.206203Z","scenario":"mid_stream_disconnect","injected_at_turn":2,"recovery_path":"stream_reset_client_retry","turns_to_converge":1,"divergence":false,"notes":""}
+{"record":"fault","ts":"2026-07-14T03:09:56.862523Z","scenario":"edited_history","injected_at_turn":4,"recovery_path":"rewind_anchor","turns_to_converge":1,"divergence":false,"notes":""}
+{"record":"fault","ts":"2026-07-14T03:10:03.424663Z","scenario":"regenerate_from_turn_n","injected_at_turn":4,"recovery_path":"exact_replay_empty_suffix","turns_to_converge":1,"divergence":false,"notes":""}
+{"record":"fault","ts":"2026-07-14T03:10:10.114564Z","scenario":"blob_store_miss","injected_at_turn":2,"recovery_path":"nack_blob_push","turns_to_converge":1,"divergence":false,"notes":""}
+{"record":"fault","ts":"2026-07-14T03:10:14.467739Z","scenario":"node_restart","injected_at_turn":3,"recovery_path":"redial_full_resend","turns_to_converge":1,"divergence":false,"notes":""}

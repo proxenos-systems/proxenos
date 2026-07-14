@@ -98,6 +98,14 @@ cargo run --bin analyze
 cargo run --bin replay -- m3 [--mock] [--turns 50] [--verify-every 3]
 #   bins also run standalone (see each bin's header docs):
 #   cargo run --bin provision && cargo run --bin node -- … & cargo run --bin initiator -- …
+
+# M4 — the fault matrix (G3) + the eviction-cap trial (G4): the PRD's six
+# scenarios + a node-restart bonus, x20 trials, deterministic mock backend,
+# verify-every-1 oracle -> results/M4.jsonl (+ M4-faults.jsonl per trial,
+# M4-turns.jsonl per turn). --live = 1 trial/scenario against LM Studio
+# -> the separate results/M4-live-* files (mock and live never mix):
+cargo run --bin replay -- m4 [--trials 20]
+cargo run --bin replay -- m4 --live
 ```
 
 ## GUI corpus runbook (the G1 ≥90% tier — operator-in-the-loop)
@@ -137,6 +145,9 @@ browser-driven leg stays pending). Cumbersome (iOS/macOS) and Chatbox
 Milestone status: M0 scaffold + verifies PASS · M1 canon + capture DONE ·
 M2 corpus PARTIAL (G1-root PASS on the reference; GUI tier deferred) ·
 M3 delta protocol PASS (live LM Studio leg: 48/48 steady-state anchor hits,
-zero divergence, spec-hit 66/66 — local direct path; `results/M3.jsonl`) —
-next: M4 fault matrix, M5 forced-relay measurement (kill/keep decision
-2026-07-31).
+zero divergence, spec-hit 66/66 — local direct path; `results/M3.jsonl`) ·
+M4 fault matrix PASS (G3: 140/140 mock trials + 7/7 live spot-checks
+converged, ZERO divergence under the verify-every-1 oracle; G4: capped
+index degrades to full-resend, never errors, ≤100 B/msg;
+`results/M4.jsonl`) — next: M5 forced-relay measurement (kill/keep
+decision 2026-07-31).
