@@ -246,8 +246,10 @@ async fn main() -> anyhow::Result<()> {
     if std::env::var("PROXENOS_SKIP_BACKEND_DOCTOR").is_err() {
         run_backend_doctor(&broker_impl).await.context(
             "backend doctor probe failed; \
-             check that the keychain (macOS) or Secret Service \
-             (Linux/WSL) is reachable, or set \
+             check that the keychain (macOS), Secret Service \
+             (Linux/WSL), or Credential Manager (Windows; needs a \
+             DPAPI-capable session, not a key-based SSH logon) is \
+             reachable, or set \
              PROXENOS_SKIP_BACKEND_DOCTOR=1 if intentional",
         )?;
     } else {
