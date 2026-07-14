@@ -21,7 +21,7 @@
 //!   against [`crate::attribution::Attribution::lookup_vsock`],
 //!   bytewise-compares the nonce against the `pending_nonces`
 //!   table (populated by 4.5c's `create()`), and installs a
-//!   [`LiveControlChannel`]. Without 4.5c populating the
+//!   `LiveControlChannel`. Without 4.5c populating the
 //!   pending-nonces table, every handshake attempt rejects;
 //!   that's correct — there's no sandbox to authorize against.
 //! - **4.5c:** AVF VM lifecycle (create/destroy/supervise) via
@@ -35,10 +35,9 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
-use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{
-    ControlHost, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    read_bound_control_hello, send_handshake_error,
+    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
@@ -54,13 +53,9 @@ use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
-use proxenos_ipc::{AsyncVsockStream, Connection};
+use proxenos_ipc::{AsyncVsockStream, Connection, PeerInfo};
 use proxenos_proto::audit::{
     SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxOrphanReconciledPayload,
-};
-use proxenos_proto::ipc::{self, ServerFrame, server_frame};
-use proxenos_proto::sandbox_control::{
-    SandboxControlFrame, sandbox_control_frame::Body as ScfBody,
 };
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
@@ -72,7 +67,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 use time::OffsetDateTime;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Bridges arcbox-vz's `vm.start()` / `vm.stop()` futures into a
@@ -241,7 +236,7 @@ impl std::fmt::Debug for NativeMacOsVmBackendDeps {
 /// 4.5b adds the per-sandbox tables (`pending_nonces`,
 /// `live_control_channels`, `next_exec_id`) so
 /// `accept_control_handshake` can install a
-/// [`LiveControlChannel`] post-handshake. 4.5c populates
+/// `LiveControlChannel` post-handshake. 4.5c populates
 /// `pending_nonces` at create-time when an AVF VM is spawned.
 pub struct NativeMacOsVmBackend {
     #[allow(dead_code)] // future: bundle paths derive from this
@@ -249,7 +244,6 @@ pub struct NativeMacOsVmBackend {
     store: Arc<SandboxStore>,
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
-    broker: Arc<dyn Broker>,
     /// Linux kernel image path. Always points at the unpacked
     /// embedded guest image (`${state_dir}/macos-guest/vmlinuz`)
     /// in production. The daemon resolves the path via
@@ -302,7 +296,6 @@ impl NativeMacOsVmBackend {
             store: deps.store,
             audit: deps.audit.clone(),
             attribution: deps.attribution,
-            broker: deps.broker,
             guest_kernel: deps.guest_kernel,
             guest_initrd: deps.guest_initrd,
             guest_rootdisk: deps.guest_rootdisk,
@@ -312,7 +305,7 @@ impl NativeMacOsVmBackend {
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
-            control: ControlHost::new(deps.audit),
+            control: ControlHost::new("native_macos_vm", deps.audit, deps.broker),
         }
     }
 
@@ -1301,184 +1294,29 @@ impl super::NativeSandboxBackend for NativeMacOsVmBackend {
 impl SandboxSupervisor for NativeMacOsVmBackend {
     async fn accept_control_handshake(
         &self,
-        mut conn: Connection,
+        conn: Connection,
         hello: SandboxControlHello,
     ) -> Result<(), SandboxError> {
-        // 1. Nonce verification: pull the pending entry and
-        //    bytewise-compare against the inbound hello. Mirrors
-        //    the Linux backend's pattern (commit `a4ff835`).
-        let expected_nonce = match self
-            .control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&hello.sandbox_id)
-        {
-            Some(n) => n,
-            None => {
-                tracing::warn!(
-                    sandbox_id = %hello.sandbox_id,
-                    "macOS control handshake rejected: no pending nonce \
-                     (4.5b: this is the expected outcome until 4.5c \
-                     populates pending_nonces at create-time)"
-                );
-                let _ = send_handshake_error(
-                    &mut conn,
-                    hello.request_id,
-                    "no pending nonce for this sandbox",
-                )
-                .await;
-                return Err(SandboxError::Backend("nonce_mismatch".into()));
-            }
-        };
-        if expected_nonce != hello.nonce {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                "macOS control handshake rejected: nonce bytewise mismatch"
-            );
-            let _ = send_handshake_error(&mut conn, hello.request_id, "nonce mismatch").await;
-            return Err(SandboxError::Backend("nonce_mismatch".into()));
-        }
-
-        // 2. Peer-CID match: the connecting guest's vsock CID
-        //    (from PeerInfo.cid) must map to this sandbox in the
-        //    attribution table. The Linux backend matches on
-        //    PID; macOS matches on CID. Both populate their
-        //    respective attribution maps in `create()`.
-        let peer_cid = conn.peer().cid;
-        let attributed = match peer_cid {
-            Some(cid) => self.attribution.lookup_vsock(cid).await,
-            None => None,
-        };
-        if attributed != Some(hello.sandbox_id) {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                peer_cid = ?peer_cid,
-                attributed = ?attributed,
-                "macOS control handshake rejected: peer cid does not match attribution"
-            );
-            let _ = send_handshake_error(
-                &mut conn,
-                hello.request_id,
-                "peer cid does not match sandbox attribution",
-            )
-            .await;
-            return Err(SandboxError::Backend("nonce_mismatch".into()));
-        }
-
-        // 3. Send SandboxControlReady with the same request_id.
-        let ready = ServerFrame {
-            request_id: hello.request_id,
-            body: Some(server_frame::Body::SandboxControlReady(
-                ipc::SandboxControlReady {},
-            )),
-        };
-        if let Err(e) = conn.send(&ready).await {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                error = %e,
-                "macOS control handshake: failed to send SandboxControlReady"
-            );
-            return Err(SandboxError::Backend(format!("send ready: {e}")));
-        }
-
-        // 4. Spawn the LiveControlChannel (its owner task begins draining the
-        // outgoing mpsc immediately) and keep a clone of the outgoing sender.
-        // We do NOT insert it into `live_control_channels` yet: credentials
-        // must be enqueued first (step 5) so the `CredentialEnv` frame is
-        // ordered ahead of any exec. `exec_in` returns `not_found` until the
-        // insert in step 6, so the first exec a caller lands necessarily
-        // arrives after the credentials. (Mirrors the Linux backend fix.)
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
-        let outgoing = channel.outgoing.clone();
-
-        // 5. H.3: deliver pending credentials. Mirrors the Linux
-        // backend's flow. The control_channel owner task scrubs the
-        // in-frame strings via `String::zeroize()` after `conn.send`
-        // returns.
-        let pending = self
-            .control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&hello.sandbox_id);
-        if let Some(pending) = pending {
-            if let Err(e) = self
-                .send_credential_env(hello.sandbox_id, pending, &outgoing)
-                .await
-            {
-                tracing::warn!(
-                    sandbox_id = %hello.sandbox_id,
-                    error = %e,
-                    "macOS credential delivery failed; agent will see env vars as unset"
-                );
-            }
-        }
-
-        // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv`
-        // frame is already enqueued ahead of any exec the caller can dispatch.
         self.control
-            .live_control_channels
-            .write()
+            .accept_control_handshake(self, conn, hello)
             .await
-            .insert(hello.sandbox_id, channel);
-        tracing::info!(
-            sandbox_id = %hello.sandbox_id,
-            "macOS control channel established"
-        );
-
-        Ok(())
     }
 }
 
-impl NativeMacOsVmBackend {
-    /// Resolve each pending credential via the broker, assemble a
-    /// `CredentialEnv` frame, and push it onto the
-    /// LiveControlChannel's outgoing mpsc. Mirrors the Linux
-    /// backend's `send_credential_env`; the owner task handles the
-    /// post-send scrub.
-    async fn send_credential_env(
-        &self,
-        sandbox_id: SandboxId,
-        pending: PendingCredentials,
-        outgoing: &mpsc::Sender<SandboxControlFrame>,
-    ) -> Result<(), SandboxError> {
-        let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
-            Vec::with_capacity(pending.entries.len());
-        for entry in pending.entries {
-            let secret = self
-                .broker
-                .use_handle_from_sandbox(
-                    entry.handle_id,
-                    entry.operation.clone(),
-                    pending.owning_task,
-                    sandbox_id,
-                )
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
-            let value = std::str::from_utf8(secret.as_bytes())
-                .map_err(|_| {
-                    SandboxError::Backend(
-                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
-                    )
-                })?
-                .to_string();
-            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
-                name: entry.name,
-                value,
-            });
-        }
+/// The AVF peer hook: the guest's vsock CID → the shared
+/// `Attribution` map, populated by `create()` (`register_vsock`
+/// pre-start).
+#[async_trait]
+impl PeerAttribution for NativeMacOsVmBackend {
+    fn peer_kind(&self) -> &'static str {
+        "cid"
+    }
 
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::CredentialEnv(
-                proxenos_proto::sandbox_control::CredentialEnv { entries },
-            )),
-        };
-        outgoing
-            .send(frame)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
-        Ok(())
+    async fn attribute(&self, peer: &PeerInfo) -> Option<SandboxId> {
+        match peer.cid {
+            Some(cid) => self.attribution.lookup_vsock(cid).await,
+            None => None,
+        }
     }
 }
 
@@ -1681,6 +1519,7 @@ mod tests {
     use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl};
     use proxenos_credentials::BrokerImpl;
     use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
     use std::os::fd::IntoRawFd;
     use std::os::unix::net::UnixStream;

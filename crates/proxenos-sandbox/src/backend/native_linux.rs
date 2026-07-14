@@ -20,10 +20,9 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
-use crate::backend::control_channel::LiveControlChannel;
 use crate::backend::control_host::{
-    ControlHost, PendingCredentialEntry, PendingCredentials, ReconcileReport,
-    read_bound_control_hello, send_handshake_error,
+    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    read_bound_control_hello,
 };
 use crate::backend::gate::ExitGate;
 use crate::backend::oci_spec::{BuildContext, build_spec};
@@ -43,12 +42,8 @@ use libcontainer::syscall::syscall::SyscallType;
 use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
-use proxenos_ipc::Connection;
+use proxenos_ipc::{Connection, PeerInfo};
 use proxenos_proto::audit::SandboxCreatedPayload;
-use proxenos_proto::ipc::{self, ServerFrame, server_frame};
-use proxenos_proto::sandbox_control::{
-    SandboxControlFrame, sandbox_control_frame::Body as ScfBody,
-};
 use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::collections::HashMap;
@@ -59,7 +54,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
 use tokio::net::UnixListener;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -209,7 +204,6 @@ pub struct NativeLinuxBackend {
     store: Arc<SandboxStore>,
     audit: Arc<dyn AuditLog>,
     attribution: Arc<Attribution>,
-    broker: Arc<dyn Broker>,
     egress: Option<Arc<EgressProxy>>,
     egress_socket_path: Option<PathBuf>,
     inference: Option<Arc<dyn crate::inference::InferenceConnectionSink>>,
@@ -246,12 +240,11 @@ impl NativeLinuxBackend {
             store: deps.store,
             audit: deps.audit.clone(),
             attribution: deps.attribution,
-            broker: deps.broker,
             egress: deps.egress,
             egress_socket_path: deps.egress_socket_path,
             inference: deps.inference,
             active: Arc::new(RwLock::new(HashMap::new())),
-            control: ControlHost::new(deps.audit),
+            control: ControlHost::new("native_linux", deps.audit, deps.broker),
         }
     }
 
@@ -1066,201 +1059,29 @@ impl super::NativeSandboxBackend for NativeLinuxBackend {
 impl SandboxSupervisor for NativeLinuxBackend {
     async fn accept_control_handshake(
         &self,
-        mut conn: Connection,
+        conn: Connection,
         hello: SandboxControlHello,
     ) -> Result<(), SandboxError> {
-        // 1. Nonce verification: pull the pending entry and
-        //    bytewise-compare against the inbound hello.
-        let expected_nonce = match self
-            .control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&hello.sandbox_id)
-        {
-            Some(n) => n,
-            None => {
-                tracing::warn!(
-                    sandbox_id = %hello.sandbox_id,
-                    "control handshake rejected: no pending nonce"
-                );
-                let _ = send_handshake_error(
-                    &mut conn,
-                    hello.request_id,
-                    "no pending nonce for this sandbox",
-                )
-                .await;
-                return Err(SandboxError::Backend("nonce_mismatch".into()));
-            }
-        };
-        if expected_nonce != hello.nonce {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                "control handshake rejected: nonce bytewise mismatch"
-            );
-            let _ = send_handshake_error(&mut conn, hello.request_id, "nonce mismatch").await;
-            return Err(SandboxError::Backend("nonce_mismatch".into()));
-        }
-
-        // 2. Peer-cred PID match: the connecting process's pid (from
-        //    SO_PEERCRED) must map to this sandbox in the
-        //    attribution table.
-        let peer_pid = conn.peer().pid;
-        let attributed = match peer_pid {
-            Some(pid) => self.attribution.lookup_pid(pid).await,
-            None => None,
-        };
-        if attributed != Some(hello.sandbox_id) {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                peer_pid = ?peer_pid,
-                attributed = ?attributed,
-                "control handshake rejected: peer pid does not match attribution"
-            );
-            let _ = send_handshake_error(
-                &mut conn,
-                hello.request_id,
-                "peer pid does not match sandbox attribution",
-            )
-            .await;
-            return Err(SandboxError::Backend("nonce_mismatch".into()));
-        }
-
-        // 3. Send SandboxControlReady with the same request_id.
-        let ready = ServerFrame {
-            request_id: hello.request_id,
-            body: Some(server_frame::Body::SandboxControlReady(
-                ipc::SandboxControlReady {},
-            )),
-        };
-        if let Err(e) = conn.send(&ready).await {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                error = %e,
-                "control handshake: failed to send SandboxControlReady"
-            );
-            return Err(SandboxError::Backend(format!("send ready: {e}")));
-        }
-
-        // 4. Spawn the LiveControlChannel (its owner task begins draining the
-        // outgoing mpsc immediately) and keep a clone of the outgoing sender.
-        // We do NOT insert it into `live_control_channels` yet: credentials
-        // must be enqueued first (step 5) so the `CredentialEnv` frame is
-        // ordered ahead of any exec. `exec_in` returns `not_found` until the
-        // insert in step 6, so the first exec a caller lands necessarily
-        // arrives after the credentials.
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
-        let outgoing = channel.outgoing.clone();
-
-        // 5. H.3: deliver pending credentials. Pop the pending
-        // entries (registered by `create()`), resolve each via the
-        // broker, and push a single `CredentialEnv` frame onto the
-        // outgoing mpsc. The owner task picks it up, sends, and
-        // zeroizes the in-frame strings. Failure to deliver here is
-        // logged but not fatal — the entrypoint will simply lack the
-        // env var and the agent will see the credential as missing.
-        // (A future revision may surface this as an audit/wire error
-        // so the caller can react; v1 fail-open keeps the handshake
-        // path simple and matches the previous behavior where a
-        // broker failure at create-time aborted sandbox creation.)
-        let pending = self
-            .control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&hello.sandbox_id);
-        if let Some(pending) = pending {
-            if let Err(e) = self
-                .send_credential_env(hello.sandbox_id, pending, &outgoing)
-                .await
-            {
-                tracing::warn!(
-                    sandbox_id = %hello.sandbox_id,
-                    error = %e,
-                    "credential delivery failed; agent will see env vars as unset"
-                );
-            }
-        }
-
-        // 6. Only NOW expose the channel to `exec_in`. The `CredentialEnv`
-        // frame is already enqueued ahead of any exec the caller can dispatch,
-        // so the entrypoint applies the injected env vars before running the
-        // first exec. Exposing the channel before step 5 would race: an exec
-        // arriving during the broker resolution above would be ordered ahead of
-        // the credentials and run with the env var unset.
         self.control
-            .live_control_channels
-            .write()
+            .accept_control_handshake(self, conn, hello)
             .await
-            .insert(hello.sandbox_id, channel);
-        tracing::info!(
-            sandbox_id = %hello.sandbox_id,
-            "control channel established"
-        );
-
-        Ok(())
     }
 }
 
-impl NativeLinuxBackend {
-    /// Resolve each pending credential via the broker, assemble a
-    /// `CredentialEnv` frame, and push it onto the
-    /// LiveControlChannel's outgoing mpsc.
-    ///
-    /// The owner task is responsible for the explicit
-    /// `String::zeroize()` of the entries' `value` fields once
-    /// `conn.send` completes — see `control_channel::owner_task`.
-    /// On this side we only stage the frame; once we send it down
-    /// the mpsc we no longer have ownership.
-    ///
-    /// `Broker::use_handle_from_sandbox` returns a Zeroizing<Vec<u8>>
-    /// which drops (zeroes) at the end of each loop iteration after
-    /// we've copied the bytes into the String value. The String is
-    /// the only non-Zeroizing heap copy we own here, and it travels
-    /// with the frame into the owner task where the scrub fires.
-    async fn send_credential_env(
-        &self,
-        sandbox_id: SandboxId,
-        pending: PendingCredentials,
-        outgoing: &mpsc::Sender<SandboxControlFrame>,
-    ) -> Result<(), SandboxError> {
-        let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
-            Vec::with_capacity(pending.entries.len());
-        for entry in pending.entries {
-            let secret = self
-                .broker
-                .use_handle_from_sandbox(
-                    entry.handle_id,
-                    entry.operation.clone(),
-                    pending.owning_task,
-                    sandbox_id,
-                )
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
-            let value = std::str::from_utf8(secret.as_bytes())
-                .map_err(|_| {
-                    SandboxError::Backend(
-                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
-                    )
-                })?
-                .to_string();
-            // `secret` (Zeroizing<Vec<u8>>) drops at end of iteration → zero.
-            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
-                name: entry.name,
-                value,
-            });
-        }
+/// The Linux peer hook: SO_PEERCRED PID → the shared `Attribution`
+/// map, populated by `create()` (`register_pid` after libcontainer
+/// start).
+#[async_trait]
+impl PeerAttribution for NativeLinuxBackend {
+    fn peer_kind(&self) -> &'static str {
+        "pid"
+    }
 
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::CredentialEnv(
-                proxenos_proto::sandbox_control::CredentialEnv { entries },
-            )),
-        };
-        outgoing
-            .send(frame)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
-        Ok(())
+    async fn attribute(&self, peer: &PeerInfo) -> Option<SandboxId> {
+        match peer.pid {
+            Some(pid) => self.attribution.lookup_pid(pid).await,
+            None => None,
+        }
     }
 }
 
@@ -1409,6 +1230,7 @@ fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
 mod tests {
     use super::*;
     use proxenos_capabilities::CredentialOperation;
+    use proxenos_proto::ipc;
     use proxenos_types::HandleId;
 
     fn a_handle_id() -> HandleId {
