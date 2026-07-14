@@ -58,7 +58,10 @@ H2/H5 numbers are direct input to `docs/future/0046`'s revisit (hosted relay
 tiering: free NAT-traversal for every mesh, paid sustained relayed fallback — with
 the iroh spike's H3c cost model and H4 relay-ratio telemetry as its named inputs;
 the billing phase is now **byzantion/phase-8**, the Windows seat having taken
-phase-7). The operator's product hypothesis: if delta transport collapses
+phase-7 — the same 2026-07-13 ratification; CLAUDE.md's phase table and
+`docs/prds/byzantion/README.md` still show the pre-ratification layout until the
+byzantion/phase-7 PRD merges from its sibling branch, and they, not this aside,
+are where the table gets corrected). The operator's product hypothesis: if delta transport collapses
 steady-state relay bytes, the paywall can move off relay fallback onto the endpoint
 feature (free hosted relays; a low-priced subscription gates the phone-endpoint
 capability through the Proxenos app). This PRD records that as **evidence feeding
@@ -207,7 +210,8 @@ to "additive capability on a live wire": full-body stateless remains the mandato
 baseline forever (entry 1 verbatim), the frame-tag and refusal-reason registries
 are append-only from birth (so an additive capability is structurally possible
 without a version bump), and binding the capability remains trunk byzantion work in
-a future phase — this PRD never calls it phase-4 work (phase-4 is closed).
+a future phase — this PRD never calls it byzantion/phase-4 work
+(byzantion/phase-4 is closed).
 
 **10 — Spike conventions: a quarantined separate cargo workspace, per the actual
 iroh precedent.** "Track B spike conventions" in the brief resolves to the
