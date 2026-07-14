@@ -21,3 +21,23 @@ time = { version = "0.3", features = ["formatting"] }
 axum = "0.8"
 futures-util = "0.3"
 tokio-stream = "0.1"
+
+# Milestone 3+ — the delta protocol on the spike ALPN. All quarantined here:
+# none of this enters the root workspace unless/until graduation (the canon
+# crate graduates alone; the harness retires).
+#
+# `unstable-custom-transports` is the relay-only PathSelector compile-pin
+# (the M0 first-hour verify was docs.rs-level only) — spike-only, never the
+# workspace; the M5 discharging mechanism stays the dual-stack UDP block.
+iroh = { version = "1", features = ["unstable-custom-transports"] }
+base64 = "0.22"
+zstd = "0.13"
+prost = "0.13"                                          # SignedSnapshot file I/O
+rand_core = { version = "0.6", features = ["getrandom"] } # provisioning key gen
+# Cross-workspace path-deps (the iroh-spike precedent): the graduated
+# AdmissionHook (proxenos-ipc, feature `mesh`) + the cert/root/snapshot types.
+# The PRD's indicative list also names proxenos-mesh; the raw-builder route
+# (quinn windows aren't exposed through IrohTransport::bind) makes its
+# bind_endpoint helper unnecessary, so it stays out.
+proxenos-ipc = { path = "../../../crates/proxenos-ipc", features = ["mesh"] }
+proxenos-mesh-cert = { path = "../../../crates/proxenos-mesh-cert" }

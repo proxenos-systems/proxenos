@@ -1,8 +1,17 @@
-//! Spike harness library: the evidence discipline (results) and the typed
-//! JSONL evidence records (evidence) shared by the spike bins.
+//! Spike harness library: the evidence discipline (results), the typed
+//! JSONL evidence records (evidence), and — from milestone 3 — the delta
+//! protocol's frame layer (frame), canonical⇄wire plumbing (render), SSE
+//! assembly (sse), the node stores (store), the protocol types + initiator
+//! ladder (protocol), and the mesh bind/dial plumbing (mesh).
 
 pub mod evidence;
+pub mod frame;
+pub mod mesh;
+pub mod protocol;
+pub mod render;
 pub mod results;
+pub mod sse;
+pub mod store;
 
 /// RFC 3339 `Z`-suffixed timestamp for evidence records (the house format).
 pub fn now_rfc3339() -> String {

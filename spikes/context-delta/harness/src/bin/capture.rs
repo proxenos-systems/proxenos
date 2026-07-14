@@ -39,8 +39,9 @@ use context_delta_harness::evidence::{
     BackendInfo, ClientInfo, CorpusRecord, Evidence, HeaderRecord, to_line,
 };
 use context_delta_harness::now_rfc3339;
+use context_delta_harness::sse::assemble_sse;
 use futures_util::StreamExt;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio_stream::wrappers::ReceiverStream;
 
 struct Tap {
@@ -352,91 +353,5 @@ async fn proxy_passthrough(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-/// Assemble the full assistant message from a buffered SSE stream. Keeps
-/// wire ids and reasoning IN — this is raw what-the-backend-sent evidence
-/// (the analysis compares it against what the client echoes back).
-fn assemble_sse(buf: &[u8]) -> Value {
-    let text = String::from_utf8_lossy(buf);
-    let mut content = String::new();
-    let mut reasoning = String::new();
-    let mut role = "assistant".to_string();
-    let mut finish: Option<String> = None;
-    let mut usage: Option<Value> = None;
-    let mut calls: std::collections::BTreeMap<u64, (Option<String>, Option<String>, String)> =
-        std::collections::BTreeMap::new();
-
-    for line in text.lines() {
-        let Some(data) = line.strip_prefix("data:").map(str::trim_start) else {
-            continue;
-        };
-        if data == "[DONE]" {
-            continue;
-        }
-        let Ok(v) = serde_json::from_str::<Value>(data) else {
-            continue;
-        };
-        if let Some(u) = v.get("usage").filter(|u| !u.is_null()) {
-            usage = Some(u.clone());
-        }
-        let Some(choice) = v.pointer("/choices/0") else {
-            continue;
-        };
-        if let Some(f) = choice.get("finish_reason").and_then(Value::as_str) {
-            finish = Some(f.to_string());
-        }
-        let Some(delta) = choice.get("delta") else {
-            continue;
-        };
-        if let Some(r) = delta.get("role").and_then(Value::as_str) {
-            role = r.to_string();
-        }
-        if let Some(c) = delta.get("content").and_then(Value::as_str) {
-            content.push_str(c);
-        }
-        if let Some(r) = delta.get("reasoning_content").and_then(Value::as_str) {
-            reasoning.push_str(r);
-        }
-        if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
-            for tc in tcs {
-                let idx = tc.get("index").and_then(Value::as_u64).unwrap_or(0);
-                let entry = calls.entry(idx).or_default();
-                if let Some(id) = tc.get("id").and_then(Value::as_str) {
-                    entry.0 = Some(id.to_string());
-                }
-                if let Some(n) = tc.pointer("/function/name").and_then(Value::as_str) {
-                    entry.1 = Some(n.to_string());
-                }
-                if let Some(a) = tc.pointer("/function/arguments").and_then(Value::as_str) {
-                    entry.2.push_str(a);
-                }
-            }
-        }
-    }
-
-    let mut msg = Map::new();
-    msg.insert("role".into(), Value::String(role));
-    msg.insert("content".into(), Value::String(content));
-    if !reasoning.is_empty() {
-        msg.insert("reasoning_content".into(), Value::String(reasoning));
-    }
-    if !calls.is_empty() {
-        let tcs: Vec<Value> = calls
-            .into_values()
-            .map(|(id, name, args)| {
-                json!({
-                    "id": id,
-                    "type": "function",
-                    "function": {"name": name, "arguments": args}
-                })
-            })
-            .collect();
-        msg.insert("tool_calls".into(), Value::Array(tcs));
-    }
-
-    json!({
-        "stream": true,
-        "message": Value::Object(msg),
-        "finish_reason": finish,
-        "usage": usage,
-    })
-}
+// assemble_sse lifted to the harness lib at milestone 3 (the node's
+// speculative-extension path needs it too); behavior unchanged.

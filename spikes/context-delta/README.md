@@ -18,9 +18,11 @@ This is its **own workspace root** (own `Cargo.toml`/`Cargo.lock`,
 `publish = false` throughout), mirroring `spikes/iroh-mesh`. It is **not** a
 member of the root workspace, so the main acceptance gate
 (`cargo build/clippy/test --workspace`) and root `cargo deny` never touch it,
-and the spike deps (blake3, serde_jcs; iroh + `unstable-custom-transports`
-from milestone 3) stay out of the root dependency graph unless the canon crate
-graduates on a keep decision. The CI `license` sweep (`find crates
+and the spike deps (blake3, serde_jcs; iroh + `unstable-custom-transports` and
+zstd, in since milestone 3) stay out of the root dependency graph unless the
+canon crate graduates on a keep decision. The spike path-deps INTO
+`crates/proxenos-ipc` (feature `mesh`) + `crates/proxenos-mesh-cert` — the
+iroh-spike precedent — never edit them. The CI `license` sweep (`find crates
 app/src-tauri`) never sees it. Build explicitly:
 
 ```sh
@@ -32,7 +34,7 @@ cd spikes/context-delta && cargo build && cargo test
 | Piece | Role |
 |---|---|
 | `canon/` — `proxenos-context-canon` | **THE GRADUATING ARTIFACT**: canonical semantic transcript form + BLAKE3 msg/chain hashing (`pxn-msg-v0`/`pxn-chain-v0`), zero protocol deps, property-tested, committed domain-separation vectors |
-| `harness/` | spike-only bins (retire at decision): `m0` first-hour verifies; capture tap, corpus analysis, initiator/node/replay in later milestones |
+| `harness/` | spike-only bins (retire at decision): `m0` first-hour verifies; `capture` tap + `analyze` corpus analysis (M1–2); `provision` software root + `node` + `initiator` + `replay` — the live delta protocol on the spike ALPN (M3+) |
 | `scripts/check_evidence.sh` | token-hygiene sweep over `results/` (no Authorization/api-key material, ever) — part of every run |
 | `results/` | append-only JSONL evidence (`pass` computed at runtime from observed values; deferred criteria never mask as pass — verdict `PARTIAL`) |
 
@@ -86,6 +88,16 @@ scripts/.venv/bin/python scripts/corpus_reference.py
 # M2 — the offline analysis (per-turn records -> results/M2-analysis.jsonl,
 # the G1-root RunRecord -> results/M2.jsonl; kill banner on a G1-root FAIL):
 cargo run --bin analyze
+
+# M3 — the live delta protocol (initiator + node on the spike ALPN
+# proxenos-spike-context-delta/0; software root, AllowDevSoftware). replay
+# provisions mesh-fixtures/ (gitignored) on first run, spawns both bins,
+# drives the five scripted legs, and computes results/M3.jsonl (per-turn
+# evidence -> results/M3-turns.jsonl). Default backend = live LM Studio;
+# --mock for the deterministic in-process backend:
+cargo run --bin replay -- m3 [--mock] [--turns 50] [--verify-every 3]
+#   bins also run standalone (see each bin's header docs):
+#   cargo run --bin provision && cargo run --bin node -- … & cargo run --bin initiator -- …
 ```
 
 ## GUI corpus runbook (the G1 ≥90% tier — operator-in-the-loop)
@@ -123,6 +135,8 @@ browser-driven leg stays pending). Cumbersome (iOS/macOS) and Chatbox
 (desktop) pending — operator-driven per this runbook.
 
 Milestone status: M0 scaffold + verifies PASS · M1 canon + capture DONE ·
-M2 corpus PARTIAL (G1-root PASS on the reference; GUI tier deferred) — next:
-M3 delta protocol, M4 fault matrix, M5 forced-relay measurement
-(kill/keep decision 2026-07-31).
+M2 corpus PARTIAL (G1-root PASS on the reference; GUI tier deferred) ·
+M3 delta protocol PASS (live LM Studio leg: 48/48 steady-state anchor hits,
+zero divergence, spec-hit 66/66 — local direct path; `results/M3.jsonl`) —
+next: M4 fault matrix, M5 forced-relay measurement (kill/keep decision
+2026-07-31).
