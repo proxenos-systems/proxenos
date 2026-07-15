@@ -155,3 +155,66 @@ direct) is recorded as worst-case-ish (EU relay, US-LAN seats).
 - **If ratification declines** (park/reject): the evidence and this design
   stay attached to the spike docs (the park-with-evidence arm); the canon
   crate does not graduate; `proxenos/inference/1` is untouched either way.
+
+## Tentative integration proposal (non-binding)
+
+**This section sizes the binding work; it does not schedule or scope it.** The
+owning byzantion phase writes the real PRD and re-scopes against its tree; the
+milestone shape below is a planning estimate, not a commitment, and the numbers
+are the spike's, not a phase's.
+
+**Size: a full byzantion phase, sibling-scale to phase-4** (the phase that BOUND
+`proxenos/inference/1`) — roughly five to six milestones. It is not a bolt-on, but
+the design risk is retired (that was the spike's whole purpose), so it is a
+well-scoped medium phase rather than a research-heavy one. The load-bearing seam
+is favorable: **delta *brackets* the existing verbatim body transfer** and touches
+neither dispatch nor the serve-core. Verified against the tree —
+
+- **Requester side** hooks at the `serve_remote` pump
+  (`crates/proxenos-mesh/src/inference.rs`), where `RemoteInferenceRequest.body`
+  is chunked verbatim after `InfHeader`. Delta is a pre-pump encode there, fed by a
+  per-seat initiator index (the spike's `AckedState`: hashes only, LRU).
+- **Serving side** reconstructs the full canonical body *before* the injected
+  `InferenceHandler` is called — a pre-handler transform, so the handler and the
+  endpoint serve-core stay byte-for-byte the path they are today. The ADR-0017
+  invariants (one model rewrite, ingress strip, credential attach,
+  before-first-byte failover) all sit downstream of reconstruction, untouched.
+
+**Indicative milestones:**
+
+1. **Canon-crate graduation** — the cheap, independent first step (a move +
+   rename + `blake3` into `[workspace.dependencies]` + the `-v0`→`-v1` re-pin and
+   one vector regen; property tests intact). Days, not weeks; unlocks the phone NE
+   track (`future/0041`) independent of the rest.
+2. **Requester delta engine** — canonicalize + the initiator index + anchor/suffix
+   selection at the `serve_remote` seam; the spike's `protocol.rs` is the
+   reference.
+3. **Serving store + reconstruction** — the parent-pointer transcript store + blob
+   store (LRU/TTL), reconstruct, ack/NACK, speculative extension.
+4. **Wire negotiation** — the new `InfFrame` arms + the appended `InfEnd` ack field
+   + a refusal reason + capability advertisement on the peer-to-peer descriptor
+   replication + the fail-loud downgrade backstop. Each new tag/string is an
+   append-only one-way door and reviews as one.
+5. **At-rest store posture** (likely its own milestone or a precondition ADR) —
+   **the gate that is design, not code.** The transcript store is plaintext user
+   content at rest, a surface Proxenos has never held; encryption-at-rest,
+   retention, TTL, and per-peer-partition-vs-content-global-dedup MUST resolve
+   before any non-synthetic content flows (deferred ledger 4). This is the item
+   most likely to add calendar time.
+6. **Capstone** — re-prove G2/G3/G5 on the *real* wire cross-machine, plus the
+   epoch-sweep interaction (a revoked peer's in-flight delta stream dies during
+   reconstruction).
+
+**Two scope risks the owning phase must weigh:**
+
+- **Cross-node conversation affinity** — the single-node spike never faced it.
+  Fleet routing may send consecutive turns to different serving seats; a seat that
+  lacks the anchor NACKs to full-resend, so correctness is never at risk, but the
+  wire *savings* are only realized if the router pins a conversation to its node.
+  This can stay "best-effort, accept the bounce" (cheap) or grow into a
+  routing-design sub-project (deferred ledger 2, adjacent to `future/0033` §4).
+- **The append-only wire reviews** land with the same scrutiny as the original
+  `inference/1` binding — the strings are permanent.
+
+Nothing here binds; the owning phase (a future byzantion phase, never this spike)
+decides whether and how.
