@@ -162,12 +162,16 @@ M4 fault matrix PASS (G3: 140/140 mock trials + 7/7 live spot-checks
 converged, ZERO divergence under the verify-every-1 oracle; G4: capped
 index degrades to full-resend, never errors, ≤100 B/msg;
 `results/M4.jsonl`) ·
-M5 forced-relay measurement PASS on all 19, zero deferrals
-(disposable EU relay `delta-spike.relay.proxenos.systems` + netem
-2 Mbps/70 ms + the dual-stack UDP block: G2 wire ratios 0.0067 @32K /
-0.0022 @100K / 0.00059 repeat-attachment; G5 TTFT gain 900 ms @32K
-(prediction floor recast one-sided, operator-ratified — the first
-RunRecord retains the two-sided FAIL); G6 prefill 2203→54 ms on KV
-reuse; zstd A/B 0.997x ⇒ default off; `results/M5.jsonl`) — next:
-M6 decision memo + drafted spec + ADR draft (kill/keep decision
-2026-07-31).
+M5 forced-relay measurement PASS (final RunRecord: all 18 criteria,
+zero deferrals; disposable EU relay `delta-spike.relay.proxenos.systems`
++ netem 2 Mbps/70 ms + the dual-stack UDP block: G2 wire ratios
+0.0067 @32K / 0.0022 @100K / 0.00059 repeat-attachment; G5 TTFT gain
+900 ms @32K (prediction floor recast one-sided, operator-ratified — the
+first RunRecord retains the two-sided FAIL); G6 prefill 2203→54 ms on
+KV reuse; zstd A/B 0.997x ⇒ default off; `results/M5.jsonl`) ·
+**M6 decision + report DONE — KEEP, called 2026-07-14** (decision date
+2026-07-31; findings memo `docs/spikes/context-delta-findings.md`,
+drafted spec section `docs/spikes/context-delta-spec-draft.md`,
+ADR 0022 Draft `docs/decisions/0022-context-delta-transport.md`).
+Graduation follows operator ratification; the GUI corpus tier stays
+opportunistic (re-evaluate via `analyze` at 3 clients).

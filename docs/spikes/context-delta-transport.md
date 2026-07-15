@@ -1,13 +1,29 @@
 # Spike: hash-anchored context-delta transport for mesh inference
 
-**Status:** PROPOSED (PRD authored 2026-07-13 on `docs/spike-context-delta-prd`; substrate
-pinned at main `b18b92f` / workspace `0.18.1` — byzantion phases 1–6 CLOSED,
-`proxenos/inference/1` **BOUND** since byzantion/4.3, the live fleet at epoch 13 and
-untouched by this spike). Template lineage: the iroh vetting pattern
+**Status:** M0–M6 COMPLETE — **KEEP, called 2026-07-14** (the PRD's decision date
+2026-07-31 stands as the ratification deadline; evidence completed seventeen days
+early, the runway is buffer). Every numeric gate PASSED — G2 wire ratio 0.0067 @32K /
+0.0022 @100K / 0.00059 repeat-attachment (relay-forced, cellular profile); G3 140/140
+mock + 7/7 live fault trials, ZERO divergence; G4 ≤100 B/msg, degrades-never-errors;
+G5 TTFT +900 ms @32K (prediction check recast one-sided, operator-ratified — the
+findings memo carries the flag); G6 prefill 2203→54 ms on KV reuse. The ONE residual:
+G1's GUI tier is PARTIAL (1/3 GUI clients; the root criterion passed 48/48 —
+dispositioned as a bind-time client-qualification gate). No kill criterion fired.
+**Close deliverables:** the findings memo
+([`context-delta-findings.md`](context-delta-findings.md)), the drafted inference/1
+delta-capability spec section
+([`context-delta-spec-draft.md`](context-delta-spec-draft.md)), and
+[ADR 0022 (Draft, recommendation ADOPT)](../decisions/0022-context-delta-transport.md).
+Graduation + any trunk merge follow operator ratification of the ADR; the spike
+workspace stays quarantined until then. (PRD authored 2026-07-13 on
+`docs/spike-context-delta-prd`; substrate pinned at main `b18b92f` / workspace
+`0.18.1` — byzantion phases 1–6 CLOSED, `proxenos/inference/1` **BOUND** since
+byzantion/4.3, the live fleet at epoch 13 and untouched by this spike, start to
+finish). Template lineage: the iroh vetting pattern
 (`docs/spikes/iroh-mesh-transport.md` → ADR 0015) applied exactly — quarantined spike
 workspace → instrumented implementation → JSONL evidence against numeric graduation
 gates → dated kill/keep decision → terminal ADR draft recommending adopt/park/reject.
-**Kill/keep decision date: 2026-07-31.**
+**Kill/keep decision date: 2026-07-31** (call recorded early, above).
 **Scope class:** evidence-gathering spike, NOT a phase — no version bump, no trunk
 edits, no audit-kind/IPC/proto/migration change; the spike's output is a *design
 input* to the bound `proxenos/inference/1` (a proposed ADDITIVE, NEGOTIATED delta
