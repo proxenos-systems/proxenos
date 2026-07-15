@@ -1,0 +1,16 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Uranium-238 is a common isotope utilized in nuclear energy production.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 18,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 665,
+    "total_tokens": 683
+  }
+}

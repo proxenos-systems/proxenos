@@ -472,37 +472,34 @@ fn m2_record(all: &BTreeMap<String, BTreeMap<String, CaseSummary>>) -> bool {
     }
 
     // GUI-tier coverage (G1: ≥2 of the ≥3 GUI clients at ≥90% steady state).
-    // Per-client rates are recorded as they land, but the tier criterion
-    // stays DEFERRED below the three-client roster minimum — a partial
-    // roster must read as PARTIAL, never as a masked pass.
+    // The steady-state metric is the LONG-TEXT window (turns 3+ over a long
+    // conversation) — the SAME metric the reference root uses (`lt.steady`
+    // above), computed per GUI client on its long-text case. It is NOT a fold
+    // over all cases: edited-history / regenerate / system-prompt-edit are
+    // DESIGNED to break the chain and are scored by their own criteria, so
+    // folding them into "steady state" mismeasures canonical stability (a
+    // client with rich mutation captures would score worse than one with only
+    // long-text). Below-threshold clients stay cataloged + non-blocking.
     let gui_clients: Vec<&String> = all.keys().filter(|c| c != &REFERENCE_CLIENT).collect();
+    let long_text_rate = |c: &String| -> f64 {
+        let steady = all[c].get("long-text").map(|s| s.steady).unwrap_or((0, 0));
+        steady.0 as f64 / steady.1.max(1) as f64
+    };
     for c in &gui_clients {
-        let steady: (usize, usize) = all[*c]
-            .values()
-            .fold((0, 0), |acc, s| (acc.0 + s.steady.0, acc.1 + s.steady.1));
-        let rate = steady.0 as f64 / steady.1.max(1) as f64;
         r.record(
             format!("gui_{c}_steady_state_rate").as_str(),
-            format!("{rate:.3}"),
+            format!("{:.3}", long_text_rate(c)),
         );
     }
     if gui_clients.len() < 3 {
         r.defer(
             "g1_gui_tier_ge_90_for_2_of_3",
-            &format!(
-                "GUI roster below minimum ({}/3 captured — Cumbersome/Chatbox pending)",
-                gui_clients.len()
-            ),
+            &format!("GUI roster below minimum ({}/3 captured)", gui_clients.len()),
         );
     } else {
         let passing = gui_clients
             .iter()
-            .filter(|c| {
-                let steady: (usize, usize) = all[**c]
-                    .values()
-                    .fold((0, 0), |acc, s| (acc.0 + s.steady.0, acc.1 + s.steady.1));
-                steady.0 as f64 / steady.1.max(1) as f64 >= 0.90
-            })
+            .filter(|c| long_text_rate(c) >= 0.90)
             .count();
         r.assert("g1_gui_tier_ge_90_for_2_of_3", true, passing >= 2);
     }

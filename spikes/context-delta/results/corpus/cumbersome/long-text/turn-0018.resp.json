@@ -1,0 +1,16 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "We purchased 82 quarts of cooking oil suitable for deep-frying vegetables.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 17,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 1043,
+    "total_tokens": 1060
+  }
+}

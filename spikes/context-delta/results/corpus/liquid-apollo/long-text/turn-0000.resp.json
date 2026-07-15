@@ -1,0 +1,10 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The alpha unit was designated number 1.",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user wants a single, short sentence that mentions two specific elements: \"alfa\" and the number \"1\".\n2.  **Determine Persona/Style:** I am Apollo, a chat assistant (iOS app context), requiring replies to be *short* and *conversational*.\n3.  **Drafting Options (Internal Check):**\n    *   *Option 1 (Direct):* Alpha is the first one, or alpha 1 is it? (Too clunky).\n    *   *Option 2 (Smooth/Conversational):* We started with Alpha 1. (Good, short).\n    *   *Option 3 (Simple statement):* The alpha designation was given to unit 1. (A little formal).\n4.  **Select Best Fit (Shortest and most natural):** \"Alpha 1\" works perfectly as it is concise and hits both targets. I'll build a very short sentence around it.\n\n5.  **Final Output Generation:** Keep it breezy, like a casual chat reply.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

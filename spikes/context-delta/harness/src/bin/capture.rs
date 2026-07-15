@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::body::{Body, Bytes};
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::Response;
 use axum::routing::{any, get, post};
@@ -152,6 +152,11 @@ async fn main() {
         .route("/spike/case", post(set_case))
         .route("/spike/status", get(status))
         .fallback(any(proxy_passthrough))
+        // GUI clients inline full-resolution camera-roll photos as base64 in the
+        // request body; axum's 2 MiB default 413s them (the M5 initiator.rs fix,
+        // now needed on the tap for the multimodal corpus case). Synthetic,
+        // trusted, loopback/LAN-local — the cap buys nothing here.
+        .layer(DefaultBodyLimit::disable())
         .with_state(tap.clone());
 
     let listener = tokio::net::TcpListener::bind(&listen)
@@ -327,6 +332,10 @@ async fn proxy_passthrough(
         .path_and_query()
         .map(|p| p.as_str().to_string())
         .unwrap_or_else(|| "/".into());
+    // Non-chat probes (model lists, health) hit the fallback; logging the
+    // method+path surfaces what a GUI client checks before it will connect
+    // (e.g. an Ollama-mode client probing /api/tags the backend never serves).
+    eprintln!("capture tap: passthrough {method} {path_q}");
     let mut req = tap
         .http
         .request(

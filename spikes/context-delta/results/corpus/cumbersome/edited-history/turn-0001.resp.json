@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "I'm doing great, thank you for asking! I'm ready to help you with whatever you need. How can I assist you today?",
+    "reasoning_content": "\n1. **Analyze the user input:** The user said, \"Hey, how are you doing?\"\n\n2. **Determine the intent:** This is a casual, conversational greeting/check-in. It does not require looking up information, performing an action using tools (like `searchWeb` or `openWebPageLocally`), or solving a specific problem.\n\n3. **Formulate the response:** The appropriate response is a polite, conversational acknowledgment that mirrors the tone of the input. I should state that I am functioning well and then prompt the user to provide their request.\n\n4. **Check tool usage:** No tools are needed for this response.\n\n5. **Final Answer Generation:** Generate a friendly and helpful reply.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 183,
+    "completion_tokens_details": {
+      "reasoning_tokens": 149
+    },
+    "prompt_tokens": 340,
+    "total_tokens": 523
+  }
+}

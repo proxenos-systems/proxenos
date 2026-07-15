@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "November is setting up camp near marker 14.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

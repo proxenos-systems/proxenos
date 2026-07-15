@@ -1,0 +1,16 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The atomic model predicts that an electron orbiting the nucleus has a charge related to its mass and quantum number, such as 99.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 28,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 1126,
+    "total_tokens": 1154
+  }
+}

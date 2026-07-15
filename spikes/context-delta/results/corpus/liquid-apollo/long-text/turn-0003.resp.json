@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Charlie reports to location 3.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

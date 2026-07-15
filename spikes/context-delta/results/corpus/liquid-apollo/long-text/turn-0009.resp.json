@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "India secured sector 9 for the team.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

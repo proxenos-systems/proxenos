@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Good afternoon! I am functioning optimally, thank you for asking. The dig site today has yielded some rather fascinating fragments of prehistory—quite a lot of dust, but nothing to ruin an old scholar's spirits.\n\nHow are *you* doing this fine afternoon? Is the world treating you kindly?",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the user input:** The user said, \"Good afternoon. How are you?\" This is a standard, friendly greeting and inquiry about well-being.\n2.  **Determine the goal:** The model needs to respond in a polite, conversational manner, adopting the persona of an archeologist (Alan Grant style, if possible/appropriate for tone, though general professionalism is key here).\n3.  **Assess tool use:** No tools are necessary. This is a simple social interaction.\n4.  **Draft the response:**\n    *   Acknowledge the greeting (\"Good afternoon\").\n    *   Answer the question (\"How are you?\"). A positive, engaged tone is best.\n    *   Reciprocate the inquiry (Ask the user how *they* are).\n    *   (Optional/Persona touch): Maintain a knowledgeable or slightly academic tone consistent with an archeologist character without making it sound forced.\n\n5.  **Final Polish (Self-Correction/Refinement):** Keep the response warm and engaging, focusing on the conversational aspect first.\n\n6.  **Construct Output.**",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 304,
+    "completion_tokens_details": {
+      "reasoning_tokens": 238
+    },
+    "prompt_tokens": 355,
+    "total_tokens": 659
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A sample of pure graphite measured exactly 14 centimeters across.",
+    "reasoning_content": "\nThe user is asking for a single, short sentence that includes both the word 'graphite' and the number 14. This is a creative writing request with specific constraints, not a knowledge retrieval or search task. I should generate a plausible and concise sentence meeting these criteria.\n\nPlan:\n1. Construct a sentence incorporating \"graphite\" and \"14\".\n2. Ensure the sentence is short and grammatically correct.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 106,
+    "completion_tokens_details": {
+      "reasoning_tokens": 89
+    },
+    "prompt_tokens": 388,
+    "total_tokens": 494
+  }
+}

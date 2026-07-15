@@ -148,14 +148,17 @@ sentences of the same flavor — never a real conversation):
 5. **system-prompt-edit** — change the client's system-prompt setting
    mid-conversation (skip if the client has no such affordance; note it).
 
-Roster status: `openai-python-sdk` CAPTURED (the reference; kill point
-survived). `open-webui-api` scripted leg — `scripts/corpus_openwebui.py`
-(Open WebUI on Odin re-serializes the message list on its upstream hop; the
-browser-driven leg stays pending). Cumbersome (iOS/macOS) and Chatbox
-(desktop) pending — operator-driven per this runbook.
+Roster status (GUI tier COMPLETE 2026-07-15, PASS 2/3): `openai-python-sdk`
+CAPTURED (the reference; kill point survived). `open-webui-api` scripted leg
+1.000. `cumbersome` (iOS 1.57.0) 0.950 — full-history, anchor-friendly.
+`liquid-apollo` (iOS 2.2.3) 0.526 — below-threshold, cataloged (a ~24-message
+sliding context window). `chatbox` (iOS) EXCLUDED — Ollama-only for custom
+endpoints (a named non-goal; feeds the `future/0041` Track-C Ollama-flavor
+decision). Per-client behavior catalog in `docs/spikes/context-delta-findings.md`.
 
 Milestone status: M0 scaffold + verifies PASS · M1 canon + capture DONE ·
-M2 corpus PARTIAL (G1-root PASS on the reference; GUI tier deferred) ·
+M2 corpus PASS (G1-root PASS on the reference; GUI tier PASS 2/3 as of
+2026-07-15 — owui 1.000 / Cumbersome 0.950 / Apollo 0.526-below-cataloged) ·
 M3 delta protocol PASS (live LM Studio leg: 48/48 steady-state anchor hits,
 zero divergence, spec-hit 66/66 — local direct path; `results/M3.jsonl`) ·
 M4 fault matrix PASS (G3: 140/140 mock trials + 7/7 live spot-checks
@@ -172,6 +175,9 @@ KV reuse; zstd A/B 0.997x ⇒ default off; `results/M5.jsonl`) ·
 **M6 decision + report DONE — KEEP, called 2026-07-14** (decision date
 2026-07-31; findings memo `docs/spikes/context-delta-findings.md`,
 drafted spec section `docs/spikes/context-delta-spec-draft.md`,
-ADR 0022 Draft `docs/decisions/0022-context-delta-transport.md`).
+ADR 0022 Draft `docs/decisions/0022-context-delta-transport.md`) ·
+**GUI corpus tier completed 2026-07-15 — PASS 2/3** (the M6-close residual
+discharged; the `analyze` GUI steady-state metric corrected to the long-text
+window, consistent with the reference).
 Graduation follows operator ratification; the GUI corpus tier stays
 opportunistic (re-evaluate via `analyze` at 3 clients).

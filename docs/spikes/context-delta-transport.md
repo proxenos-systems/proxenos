@@ -6,9 +6,11 @@ early, the runway is buffer). Every numeric gate PASSED — G2 wire ratio 0.0067
 0.0022 @100K / 0.00059 repeat-attachment (relay-forced, cellular profile); G3 140/140
 mock + 7/7 live fault trials, ZERO divergence; G4 ≤100 B/msg, degrades-never-errors;
 G5 TTFT +900 ms @32K (prediction check recast one-sided, operator-ratified — the
-findings memo carries the flag); G6 prefill 2203→54 ms on KV reuse. The ONE residual:
-G1's GUI tier is PARTIAL (1/3 GUI clients; the root criterion passed 48/48 —
-dispositioned as a bind-time client-qualification gate). No kill criterion fired.
+findings memo carries the flag); G6 prefill 2203→54 ms on KV reuse. **G1's GUI tier
+COMPLETED to PASS 2026-07-15** (3/3 GUI clients: owui 1.000, Cumbersome 0.950; Liquid
+Apollo 0.526 below-threshold, cataloged as a sliding-window client; Chatbox excluded
+as Ollama-only — the per-client catalog + the `analyze` long-text-metric fix are in the
+findings memo). No residual gate remains; no kill criterion fired.
 **Close deliverables:** the findings memo
 ([`context-delta-findings.md`](context-delta-findings.md)), the drafted inference/1
 delta-capability spec section

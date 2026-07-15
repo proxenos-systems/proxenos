@@ -1,0 +1,32 @@
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "The user is giving a compliment to the AI in very informal slang.\nSummary should reflect that it's praise/complimenting the AI.\nConstraints: Max 25 chars, short, correct spelling, no title commentary.\n\nOptions:\n1. Compliments for the AI (Too long)\n2. You are the coolest (Okay, but maybe too informal)\n3. AI Praise (Good, very short)\n4. Cool compliments (Simple)\n\n\"AI Praise\" seems the most accurate and shortest summary of the interaction's essence.AI Praise",
+          "reasoning_content": "",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      }
+    ],
+    "created": 1784103582,
+    "id": "chatcmpl-95snb40maumm0ttiks4d9",
+    "model": "google/gemma-4-e4b",
+    "object": "chat.completion",
+    "stats": {},
+    "system_fingerprint": "google/gemma-4-e4b",
+    "usage": {
+      "completion_tokens": 120,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 177,
+      "total_tokens": 297
+    }
+  },
+  "stream": false
+}

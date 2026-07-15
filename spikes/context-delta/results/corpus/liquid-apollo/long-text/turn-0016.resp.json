@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Papa checked in from site 16.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

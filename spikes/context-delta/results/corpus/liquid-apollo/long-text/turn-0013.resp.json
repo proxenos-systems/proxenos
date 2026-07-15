@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Mike is ready for action at station 13.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

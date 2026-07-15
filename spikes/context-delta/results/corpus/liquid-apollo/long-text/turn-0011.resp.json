@@ -1,0 +1,10 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Kilo has arrived at location 11.",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user wants a single, short, conversational sentence that mentions 'kilo' (the letter/word) and the number 11.\n2.  **Recall Persona Constraints:** I am Apollo, chat assistant, conversational, short replies, doing the requested task.\n3.  **Drafting (Kilo + 11):** Need to integrate both elements naturally into a simple sentence structure.\n    *   *Attempt 1:* Kilo was sent to spot 11. (A bit bland)\n    *   *Attempt 2:* The call sign kilo confirmed position 11. (Good, formal)\n    *   *Attempt 3 (Conversational/Short):* Kilo is operating out of the eleventh unit. (Stronger flow)\n4.  **Select Best Response:** \"Kilo has arrived at location 11.\" is direct and fits the pattern established in previous turns.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}
