@@ -1,0 +1,1228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The transport-agnostic control-channel host shared by the three
+//! platform backends (byzantion/7.1, executing `docs/future/0047`
+//! remedy 1).
+//!
+//! The platform backends (`native_linux` / `native_macos_vm` /
+//! `native_windows_vm`) are deliberate structural twins: the genuine
+//! platform deltas are the listener transport (UDS / AVF vsock /
+//! HvSocket), peer attribution (SO_PEERCRED PID / vsock CID /
+//! hypervisor-stamped `VmId` GUID), and the VM lifecycle. Everything
+//! else about hosting a sandbox's control channel — the hello parse,
+//! the nonce handshake, credential delivery, the exec surface — is
+//! identical logic that was maintained as a three-file synchronized
+//! edit. This module single-sources it.
+//!
+//! Like the sibling [`super::control_channel`] and [`super::gate`]
+//! extractions, this module is **always compiled** on every target:
+//! its contents are `proxenos_ipc::Connection` + tokio + proto types,
+//! all transport-agnostic. The per-backend files keep their listener
+//! accept loops and `Connection` construction (three genuinely
+//! different transports) and delegate here.
+//!
+//! Wire compatibility is normative: every byte a guest observes —
+//! frame shapes, error codes, error message strings — is identical to
+//! what the per-backend copies produced (the two per-backend message
+//! variants stay per-backend via parameters).
+
+use crate::attach::{AttachCommand, AttachSession};
+use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
+use crate::error::SandboxError;
+use crate::exec::{ExecCommand, ExecutionReport, Signal};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::record::SandboxRecord;
+use crate::sandbox::TerminationReason;
+use crate::spec::EnvValue;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::store::SandboxStore;
+use crate::supervisor::SandboxControlHello;
+use async_trait::async_trait;
+use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
+use proxenos_credentials::Broker;
+use proxenos_ipc::{Connection, PeerInfo};
+use proxenos_proto::audit::{SandboxExecCompletedPayload, SandboxSignalSentPayload};
+use proxenos_proto::ipc::{self, ServerFrame, server_frame};
+use proxenos_proto::sandbox_control::{
+    ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
+    sandbox_control_frame::Body as ScfBody,
+};
+use proxenos_types::{HandleId, SandboxId, TaskId};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use tokio::sync::{RwLock, mpsc, oneshot};
+use uuid::Uuid;
+
+/// The ONE hook the shared control-channel host is parameterized
+/// over: resolving a connecting peer's transport identity to the
+/// sandbox the backend attributed at `create()` time. Linux resolves
+/// `PeerInfo.pid` (SO_PEERCRED) via the shared `Attribution` map;
+/// AVF resolves `PeerInfo.cid` (vsock); HCS resolves
+/// `PeerInfo.vm_id` (the hypervisor-stamped GUID) via its
+/// backend-local map. The lookup stays INSIDE
+/// [`ControlHost::accept_control_handshake`], AFTER the nonce pop —
+/// that order is normative and cannot drift per-backend.
+#[async_trait]
+pub(crate) trait PeerAttribution: Send + Sync {
+    /// `"pid"` | `"cid"` | `"vm_id"` — interpolated into the
+    /// existing handshake-error wire string, which stays
+    /// byte-identical per backend.
+    fn peer_kind(&self) -> &'static str;
+    /// Resolve the connecting peer to the sandbox the backend
+    /// attributed at create-time, or `None` if unknown.
+    async fn attribute(&self, peer: &PeerInfo) -> Option<SandboxId>;
+}
+
+/// The per-backend control-channel state, held as one field
+/// (`control: ControlHost`) by each platform backend. The inner
+/// `Arc`s keep exactly the per-map shape the backends held as
+/// individual fields — `create()`, `destroy()`, and the supervisor
+/// tasks hold clones of individual maps, never of the whole host.
+pub(crate) struct ControlHost {
+    /// Tracing label naming the owning backend (`"native_linux"` /
+    /// `"native_macos_vm"` / `"native_windows_vm"`); log-only, never
+    /// on the wire.
+    pub(crate) backend_name: &'static str,
+    /// Hash-chained audit log; the exec/attach/signal surface
+    /// appends `sandbox.exec_*` / `sandbox.signal_sent` events
+    /// through it.
+    pub(crate) audit: Arc<dyn AuditLog>,
+    /// Credential broker: `send_credential_env` resolves each
+    /// pending entry via `Broker::use_handle_from_sandbox` after
+    /// the handshake completes.
+    pub(crate) broker: Arc<dyn Broker>,
+    /// Pending-nonce table: `create()` populates an entry here
+    /// before the guest can dial in; `accept_control_handshake`
+    /// looks up the entry, bytewise-compares against the inbound
+    /// hello, and removes on match. Never persisted to disk —
+    /// daemon restarts forfeit pending sandboxes via reconcile.
+    pub(crate) pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
+    /// Pending credential resolutions deferred from `create()` to
+    /// post-handshake delivery (H.3 of v1-prelim-housekeeping). For
+    /// each `EnvValue::Credential` entry on the spec, `create()`
+    /// records the `(name, handle_id, operation)` triple here
+    /// instead of calling the broker; `accept_control_handshake`
+    /// resolves each via `Broker::use_handle_from_sandbox` AFTER
+    /// the entrypoint's handshake completes and ships them in a
+    /// `CredentialEnv` control-channel frame. Daemon restarts
+    /// forfeit pending entries the same way `pending_nonces` does.
+    pub(crate) pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// Active control-channel state per sandbox. Populated by
+    /// `accept_control_handshake` after handshake; consulted by
+    /// `exec_in`/`signal`. Cleared by `destroy()` and by the
+    /// supervisor task when the sandbox exits.
+    pub(crate) live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
+    /// Monotonically-increasing exec_id allocator. Wraps after
+    /// 2^63 execs in a single daemon process — academic.
+    pub(crate) next_exec_id: Arc<AtomicI64>,
+}
+
+impl ControlHost {
+    pub(crate) fn new(
+        backend_name: &'static str,
+        audit: Arc<dyn AuditLog>,
+        broker: Arc<dyn Broker>,
+    ) -> Self {
+        Self {
+            backend_name,
+            audit,
+            broker,
+            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
+            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
+            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
+            next_exec_id: Arc::new(AtomicI64::new(1)),
+        }
+    }
+
+    /// Accept a control-channel handshake from a sandbox's
+    /// entrypoint — the shared body behind every backend's
+    /// `SandboxSupervisor::accept_control_handshake` delegate.
+    ///
+    /// `attribution` is the per-backend peer hook (the one
+    /// parameterized step); everything else — the nonce pop, the
+    /// `SandboxControlReady`, credential delivery, channel
+    /// installation — is identical across backends by construction.
+    pub(crate) async fn accept_control_handshake(
+        &self,
+        attribution: &dyn PeerAttribution,
+        mut conn: Connection,
+        hello: SandboxControlHello,
+    ) -> Result<(), SandboxError> {
+        // 1. Nonce verification: pull the pending entry and
+        //    bytewise-compare against the inbound hello. The pop is
+        //    a consuming side effect and happens BEFORE the peer
+        //    attribution lookup (step 2) — a rejected peer still
+        //    burns the nonce.
+        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
+            Some(n) => n,
+            None => {
+                tracing::warn!(
+                    backend = self.backend_name,
+                    sandbox_id = %hello.sandbox_id,
+                    "control handshake rejected: no pending nonce"
+                );
+                let _ = send_handshake_error(
+                    &mut conn,
+                    hello.request_id,
+                    "no pending nonce for this sandbox",
+                )
+                .await;
+                return Err(SandboxError::Backend("nonce_mismatch".into()));
+            }
+        };
+        if expected_nonce != hello.nonce {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %hello.sandbox_id,
+                "control handshake rejected: nonce bytewise mismatch"
+            );
+            let _ = send_handshake_error(&mut conn, hello.request_id, "nonce mismatch").await;
+            return Err(SandboxError::Backend("nonce_mismatch".into()));
+        }
+
+        // 2. Peer attribution: the connecting peer's transport
+        //    identity (PID / CID / VmId — the per-backend hook) must
+        //    map to this sandbox in the attribution table the
+        //    backend populated at create-time.
+        let attributed = attribution.attribute(conn.peer()).await;
+        if attributed != Some(hello.sandbox_id) {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %hello.sandbox_id,
+                peer = ?conn.peer(),
+                attributed = ?attributed,
+                "control handshake rejected: peer does not match attribution"
+            );
+            let _ = send_handshake_error(
+                &mut conn,
+                hello.request_id,
+                &format!(
+                    "peer {} does not match sandbox attribution",
+                    attribution.peer_kind()
+                ),
+            )
+            .await;
+            return Err(SandboxError::Backend("nonce_mismatch".into()));
+        }
+
+        // 3. Send SandboxControlReady with the same request_id.
+        let ready = ServerFrame {
+            request_id: hello.request_id,
+            body: Some(server_frame::Body::SandboxControlReady(
+                ipc::SandboxControlReady {},
+            )),
+        };
+        if let Err(e) = conn.send(&ready).await {
+            tracing::warn!(
+                backend = self.backend_name,
+                sandbox_id = %hello.sandbox_id,
+                error = %e,
+                "control handshake: failed to send SandboxControlReady"
+            );
+            return Err(SandboxError::Backend(format!("send ready: {e}")));
+        }
+
+        // 4. Spawn the LiveControlChannel (its owner task begins draining the
+        // outgoing mpsc immediately) and keep a clone of the outgoing sender.
+        // We do NOT insert it into `live_control_channels` yet: credentials
+        // must be enqueued first (step 5) so the `CredentialEnv` frame is
+        // ordered ahead of any exec. `exec_in` returns `not_found` until the
+        // insert in step 6, so the first exec a caller lands necessarily
+        // arrives after the credentials.
+        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
+        let outgoing = channel.outgoing.clone();
+
+        // 5. H.3: deliver pending credentials. The control_channel
+        // owner task scrubs the in-frame strings via
+        // `String::zeroize()` after `conn.send` returns.
+        let pending = self
+            .pending_credentials
+            .write()
+            .await
+            .remove(&hello.sandbox_id);
+        if let Some(pending) = pending {
+            if let Err(e) = self
+                .send_credential_env(hello.sandbox_id, pending, &outgoing)
+                .await
+            {
+                tracing::warn!(
+                    backend = self.backend_name,
+                    sandbox_id = %hello.sandbox_id,
+                    error = %e,
+                    "credential delivery failed; agent will see env vars as unset"
+                );
+            }
+        }
+
+        // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv`
+        // frame is already enqueued ahead of any exec the caller can dispatch.
+        self.live_control_channels
+            .write()
+            .await
+            .insert(hello.sandbox_id, channel);
+        tracing::info!(
+            backend = self.backend_name,
+            sandbox_id = %hello.sandbox_id,
+            "control channel established"
+        );
+
+        Ok(())
+    }
+
+    /// Resolve each pending credential via the broker, assemble a
+    /// `CredentialEnv` frame, and push it onto the
+    /// LiveControlChannel's outgoing mpsc. The owner task handles
+    /// the post-send scrub.
+    async fn send_credential_env(
+        &self,
+        sandbox_id: SandboxId,
+        pending: PendingCredentials,
+        outgoing: &mpsc::Sender<SandboxControlFrame>,
+    ) -> Result<(), SandboxError> {
+        let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
+            Vec::with_capacity(pending.entries.len());
+        for entry in pending.entries {
+            let secret = self
+                .broker
+                .use_handle_from_sandbox(
+                    entry.handle_id,
+                    entry.operation.clone(),
+                    pending.owning_task,
+                    sandbox_id,
+                )
+                .await
+                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
+            let value = std::str::from_utf8(secret.as_bytes())
+                .map_err(|_| {
+                    SandboxError::Backend(
+                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
+                    )
+                })?
+                .to_string();
+            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
+                name: entry.name,
+                value,
+            });
+        }
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::CredentialEnv(
+                proxenos_proto::sandbox_control::CredentialEnv { entries },
+            )),
+        };
+        outgoing
+            .send(frame)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
+        Ok(())
+    }
+
+    /// Whether a `LiveControlChannel` has been installed for the
+    /// given sandbox — i.e., whether the entrypoint inside the
+    /// sandbox has completed the `SandboxControlHello` handshake.
+    // Linux's public surface never exposed a has_live_control_channel
+    // accessor (macOS/Windows delegate to this), so on Linux LIB
+    // builds the method has no non-test caller — allow, not expect:
+    // the shared in-file tests DO call it, so the lint is dead-only
+    // on the lib target and an expect would trip on the test target.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub(crate) async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
+        self.live_control_channels
+            .read()
+            .await
+            .contains_key(&sandbox_id)
+    }
+
+    /// Execute a command in a running sandbox over its live control
+    /// channel (pipe mode).
+    ///
+    /// Allocates an exec_id, sends an `ExecRequest` frame on the
+    /// sandbox's live control channel, then waits for the matching
+    /// `ExitFrame`. Stdout/stderr arrive as `ExecOutput` chunks
+    /// (routed by `LiveControlChannel`'s owner task into per-exec
+    /// mpsc channels) and are accumulated into the returned
+    /// [`ExecutionReport`].
+    ///
+    /// Capability check: the `pass` must authorize a
+    /// [`proxenos_capabilities::CapabilityGrant::SandboxExec`]
+    /// covering this sandbox. The dispatch layer is responsible
+    /// for the engine.check call before invoking us; this method
+    /// does not re-check (the engine.check return value is the
+    /// proof).
+    ///
+    /// Errors:
+    /// - `SandboxError::NotFound` if no live control channel is
+    ///   installed for `sandbox_id` (handshake not yet complete or
+    ///   sandbox terminated).
+    /// - `SandboxError::Backend` on connection / channel failures.
+    pub(crate) async fn exec_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError> {
+        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let argv_hash = sha256_argv_hash(&command.argv);
+        let wall_time_ms = command.wall_time.as_millis() as u64;
+
+        // Register active-exec slot BEFORE sending the request.
+        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
+            let channels = self.live_control_channels.read().await;
+            let Some(ch) = channels.get(&sandbox_id) else {
+                return Err(SandboxError::NotFound);
+            };
+            let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
+            let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
+            let (exit_tx, exit_rx) = oneshot::channel();
+            ch.active_execs.lock().await.insert(
+                exec_id,
+                ActiveExec {
+                    stdout_tx,
+                    stderr_tx,
+                    exit_tx: Some(exit_tx),
+                },
+            );
+            (ch.outgoing.clone(), stdout_rx, stderr_rx, exit_rx)
+        };
+
+        // sandbox.exec_started audit: argv is hashed (the full argv
+        // is not audited, per the proto field comment).
+        let started = super::exec_started_payload(
+            sandbox_id,
+            &argv_hash,
+            &pass.capability_id().to_string(),
+            wall_time_ms,
+            false,
+        );
+        let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
+        self.audit.append_or_log(event).await;
+
+        // Convert ExecCommand.env (Vec<EnvEntry>) → Vec<String> of
+        // KEY=VALUE pairs. Credential entries resolve at exec-spawn
+        // time (4.4c-2 wires the per-exec credential injection if
+        // it's needed; for v1 we only forward Literal entries to
+        // keep the protocol surface small).
+        let env_strs: Vec<String> = command
+            .env
+            .iter()
+            .filter_map(|e| match &e.value {
+                EnvValue::Literal(v) => Some(format!("{}={v}", e.name)),
+                EnvValue::Credential { .. } => None,
+            })
+            .collect();
+
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::ExecRequest(ScExecRequest {
+                exec_id,
+                argv: command.argv.clone(),
+                env: env_strs,
+                working_dir: command
+                    .cwd
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+                wall_time_ms,
+                // Pipe-mode exec; the PTY fields belong to attach_in
+                // (v1.0/8.1).
+                tty: false,
+                init_rows: 0,
+                init_cols: 0,
+            })),
+        };
+        let started_at = std::time::Instant::now();
+        if sender.send(frame).await.is_err() {
+            self.cleanup_active_exec(sandbox_id, exec_id).await;
+            self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
+                .await;
+            return Err(SandboxError::Backend(
+                "control channel closed before exec_request send".into(),
+            ));
+        }
+
+        let want_stdout = command.capture_stdout;
+        let want_stderr = command.capture_stderr;
+        let stdout_collector = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            while let Some(chunk) = stdout_rx.recv().await {
+                if want_stdout {
+                    buf.extend_from_slice(&chunk);
+                }
+            }
+            buf
+        });
+        let stderr_collector = tokio::spawn(async move {
+            let mut buf = Vec::new();
+            while let Some(chunk) = stderr_rx.recv().await {
+                if want_stderr {
+                    buf.extend_from_slice(&chunk);
+                }
+            }
+            buf
+        });
+
+        let exit_frame = match exit_rx.await {
+            Ok(f) => f,
+            Err(_) => {
+                self.cleanup_active_exec(sandbox_id, exec_id).await;
+                self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
+                    .await;
+                return Err(SandboxError::Backend(
+                    "control channel closed before exit_frame".into(),
+                ));
+            }
+        };
+
+        let elapsed = started_at.elapsed();
+        let stdout_bytes = stdout_collector.await.unwrap_or_default();
+        let stderr_bytes = stderr_collector.await.unwrap_or_default();
+
+        let (exit_code_opt, termination) = if exit_frame.signal != 0 {
+            (
+                None,
+                Some(TerminationReason::Killed {
+                    signal: exit_frame.signal,
+                }),
+            )
+        } else {
+            (Some(exit_frame.exit_code), None)
+        };
+
+        let report = ExecutionReport {
+            exit_code: exit_code_opt,
+            termination: termination.clone(),
+            stdout: if want_stdout {
+                Some(stdout_bytes)
+            } else {
+                None
+            },
+            stderr: if want_stderr {
+                Some(stderr_bytes)
+            } else {
+                None
+            },
+            wall_time_elapsed: elapsed,
+            // Peak-memory reporting is backend-specific and deferred
+            // (Linux: cgroup peak, 4.4d; AVF/HCS expose no
+            // host-visible guest cgroup).
+            peak_memory_bytes: 0,
+        };
+
+        // Audit completion / failure.
+        if termination.is_none() && exit_code_opt == Some(0) {
+            let payload = SandboxExecCompletedPayload {
+                sandbox_id: sandbox_id.to_string(),
+                argv_hash,
+                exit_code: 0,
+                wall_time_elapsed_ms: elapsed.as_millis() as u64,
+                peak_memory_bytes: 0,
+            };
+            let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
+            self.audit.append_or_log(event).await;
+        } else {
+            let detail = match (&termination, exit_code_opt) {
+                (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
+                (_, Some(code)) => format!("exit_code={code}"),
+                _ => String::new(),
+            };
+            self.audit_exec_failed(sandbox_id, &argv_hash, "child_spawn", &detail)
+                .await;
+        }
+
+        Ok(report)
+    }
+
+    /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
+    /// sibling. The capability gate (`SandboxExec` name patterns) and
+    /// ownership opacity ran in dispatch, exactly like `exec_in`;
+    /// `pass` attributes the audit. The shared start logic (slot
+    /// registration, the exec_started/completed audits, the
+    /// `ExecRequest{tty}` frame, the exit-waiter) lives on
+    /// [`LiveControlChannel::start_attach`].
+    pub(crate) async fn attach_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: AttachCommand,
+    ) -> Result<AttachSession, SandboxError> {
+        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
+        let channels = self.live_control_channels.read().await;
+        let Some(ch) = channels.get(&sandbox_id) else {
+            return Err(SandboxError::NotFound);
+        };
+        ch.start_attach(
+            sandbox_id,
+            exec_id,
+            &command,
+            self.audit.clone(),
+            pass.capability_id().to_string(),
+        )
+        .await
+    }
+
+    /// Best-effort signal delivery to a sandbox's entrypoint
+    /// (4.4c-1). The entrypoint propagates to all its children.
+    pub(crate) async fn signal(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        signal: Signal,
+    ) -> Result<(), SandboxError> {
+        let outgoing = {
+            let channels = self.live_control_channels.read().await;
+            channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
+        };
+        let Some(sender) = outgoing else {
+            return Err(SandboxError::NotFound);
+        };
+        let frame = SandboxControlFrame {
+            body: Some(ScfBody::SignalRequest(ScSignalRequest {
+                exec_id: 0,
+                signal: super::signal_to_int(signal),
+            })),
+        };
+        sender
+            .send(frame)
+            .await
+            .map_err(|_| SandboxError::Backend("control channel closed".into()))?;
+
+        let payload = SandboxSignalSentPayload {
+            sandbox_id: sandbox_id.to_string(),
+            signal: super::signal_str(signal).to_string(),
+            authorizing_capability: pass.capability_id().to_string(),
+        };
+        let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
+        self.audit.append_or_log(event).await;
+        Ok(())
+    }
+
+    async fn audit_exec_failed(
+        &self,
+        sandbox_id: SandboxId,
+        argv_hash: &str,
+        reason: &str,
+        detail: &str,
+    ) {
+        let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
+        let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
+        self.audit.append_or_log(event).await;
+    }
+
+    async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
+        let channels = self.live_control_channels.read().await;
+        if let Some(ch) = channels.get(&sandbox_id) {
+            ch.active_execs.lock().await.remove(&exec_id);
+        }
+    }
+}
+
+/// Result of a backend's `reconcile_at_startup` pass.
+#[derive(Debug, Default, Clone)]
+pub struct ReconcileReport {
+    /// Number of `sandboxes` rows the reconcile pass examined.
+    pub probed: usize,
+    /// Number of rows the reconcile pass marked terminated due to
+    /// a missing or stale backend handle.
+    pub orphaned_terminated: usize,
+}
+
+/// One `EnvValue::Credential` entry from the spec, deferred to
+/// post-handshake delivery (H.3 of v1-prelim-housekeeping). The
+/// `create()` path never resolves credentials inline — resolved
+/// bytes must not flow through backend-copied spec/cmdline memory
+/// the daemon cannot zeroize. Credentials are resolved AFTER the
+/// entrypoint completes its handshake and sent via a
+/// `CredentialEnv` control-channel frame.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingCredentialEntry {
+    pub(crate) name: String,
+    pub(crate) handle_id: HandleId,
+    pub(crate) operation: CredentialOperation,
+}
+
+/// Per-sandbox pending credential set held until handshake. Keyed
+/// by `SandboxId` in each backend's `pending_credentials` table.
+/// The `owning_task` is the same across all entries for a given
+/// `create()` call.
+#[derive(Debug, Clone)]
+pub(crate) struct PendingCredentials {
+    pub(crate) owning_task: Option<TaskId>,
+    pub(crate) entries: Vec<PendingCredentialEntry>,
+}
+
+/// Send a handshake-rejection `Error` frame (`permission_denied`) back
+/// to the connecting guest. Every handshake refusal path funnels
+/// through this so the wire shape cannot drift per-backend.
+pub(crate) async fn send_handshake_error(
+    conn: &mut Connection,
+    request_id: u64,
+    message: &str,
+) -> Result<(), SandboxError> {
+    let frame = ServerFrame {
+        request_id,
+        body: Some(server_frame::Body::Error(ipc::Error {
+            code: "permission_denied".to_string(),
+            message: message.to_string(),
+        })),
+    };
+    conn.send(&frame)
+        .await
+        .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
+}
+
+/// Read the first frame off an accepted control-channel connection,
+/// require a `SandboxControlHello` bound to THIS listener's
+/// `sandbox_id`, and decode it. The caller (a per-backend
+/// `handshake_one_*`) hands the connection plus the decoded hello to
+/// `accept_control_handshake`, which re-checks the nonce + peer
+/// attribution and installs the `LiveControlChannel`.
+///
+/// The validation order is normative: parse (`sandbox_id_bytes` is a
+/// 16-byte UUID) → binding (the claimed id matches this listener) →
+/// length (the nonce is 32 bytes). Every rejection sends the exact
+/// per-copy wire string before returning.
+///
+/// `listener_label` is interpolated into the binding-mismatch wire
+/// string and MUST stay byte-identical per backend: `"this listener"`
+/// (Linux UDS) / `"this listener's VM"` (AVF) / `"this listener's
+/// UVM"` (HCS).
+pub(crate) async fn read_bound_control_hello(
+    conn: &mut Connection,
+    sandbox_id: SandboxId,
+    listener_label: &'static str,
+) -> Result<SandboxControlHello, SandboxError> {
+    let frame: ipc::ClientFrame = match conn.recv().await {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            return Err(SandboxError::Backend(
+                "peer closed before first frame".into(),
+            ));
+        }
+        Err(e) => return Err(SandboxError::Backend(format!("read first frame: {e}"))),
+    };
+    let hello = match frame.body {
+        Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
+        Some(_) | None => {
+            let _ = send_handshake_error(
+                conn,
+                frame.request_id,
+                "expected SandboxControlHello as first frame",
+            )
+            .await;
+            return Err(SandboxError::Backend(
+                "first frame was not SandboxControlHello".into(),
+            ));
+        }
+    };
+    let claimed = match Uuid::from_slice(&hello.sandbox_id_bytes) {
+        Ok(u) => SandboxId(u),
+        Err(_) => {
+            let _ = send_handshake_error(
+                conn,
+                frame.request_id,
+                "sandbox_id_bytes must be a 16-byte UUID",
+            )
+            .await;
+            return Err(SandboxError::Backend("bad sandbox_id_bytes".into()));
+        }
+    };
+    if claimed != sandbox_id {
+        let _ = send_handshake_error(
+            conn,
+            frame.request_id,
+            &format!("claimed sandbox_id does not match {listener_label}"),
+        )
+        .await;
+        return Err(SandboxError::Backend(
+            "sandbox_id mismatch on per-sandbox listener".into(),
+        ));
+    }
+    let nonce: [u8; 32] = match hello.nonce.as_slice().try_into() {
+        Ok(n) => n,
+        Err(_) => {
+            let _ = send_handshake_error(conn, frame.request_id, "nonce must be 32 bytes").await;
+            return Err(SandboxError::Backend("bad nonce length".into()));
+        }
+    };
+    Ok(SandboxControlHello {
+        sandbox_id,
+        nonce,
+        request_id: frame.request_id,
+    })
+}
+
+/// Mark every supplied still-active row `Orphaned` with reason
+/// `"daemon_restart"` and audit each `sandbox.orphan_reconciled` —
+/// the shared reconcile body for the VM backends (AVF / HCS), whose
+/// sandboxes never survive daemon-process exit (the hypervisor
+/// references die with the daemon, and neither AVF nor the helper
+/// exposes a "list running VMs" recovery surface). The caller lists
+/// its own kind's rows and hands them in. Linux's
+/// `reconcile_at_startup` stays platform-local — it probes `/proc`
+/// and performs cgroup-scoped kills, genuinely platform logic.
+/// cfg'd to its two callers so Linux lib builds carry no dead fn.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) async fn orphan_active_rows(
+    store: &SandboxStore,
+    audit: &Arc<dyn AuditLog>,
+    active: Vec<SandboxRecord>,
+) -> ReconcileReport {
+    let mut report = ReconcileReport {
+        probed: active.len(),
+        orphaned_terminated: 0,
+    };
+    for record in active {
+        let sandbox_id = record.sandbox.id;
+        let owner = record.sandbox.owner_user;
+        let when = time::OffsetDateTime::now_utc();
+        let _ = store
+            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
+            .await;
+        let payload = proxenos_proto::audit::SandboxOrphanReconciledPayload {
+            sandbox_id: sandbox_id.to_string(),
+            reason: "daemon_restart".to_string(),
+        };
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
+        audit.append_or_log(event).await;
+        report.orphaned_terminated += 1;
+    }
+    report
+}
+
+// Transport-neutral shared-host tests (byzantion/7.1 commit 6): a stub
+// attributor + a `UnixStream::pair()` fixture (the attach_channel.rs
+// vehicle — `from_uds_server` stands in for all three transports), so
+// they run unprivileged on macOS AND Linux under the everyday gate.
+// The per-backend twins stay pinned by their own suites: the Windows
+// TCP-loopback trio, the macOS socketpair-vsock trio, and the Linux
+// real-UDS listener test.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use proxenos_audit::SqliteAuditLog;
+    use proxenos_capabilities::{
+        CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+    };
+    use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_credentials::{BrokerImpl, CredentialKind, Secret};
+    use proxenos_store::Store;
+    use proxenos_types::{SessionId, UserId};
+    use tempfile::TempDir;
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+    use uuid::Uuid;
+
+    /// A fixed-answer [`PeerAttribution`]: what a backend's hook
+    /// resolves is irrelevant to the shared host's contract, so the
+    /// stub just returns a canned attribution.
+    struct StubAttribution {
+        attributed: Option<SandboxId>,
+    }
+
+    #[async_trait]
+    impl PeerAttribution for StubAttribution {
+        fn peer_kind(&self) -> &'static str {
+            "stub"
+        }
+
+        async fn attribute(&self, _peer: &PeerInfo) -> Option<SandboxId> {
+            self.attributed
+        }
+    }
+
+    struct TestHost {
+        pool: sqlx::SqlitePool,
+        capabilities: Arc<dyn CapabilityEngine>,
+        host: ControlHost,
+    }
+
+    async fn test_host(tmp: &TempDir) -> TestHost {
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let broker: Arc<dyn Broker> = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        TestHost {
+            pool,
+            capabilities,
+            host: ControlHost::new("test", audit, broker),
+        }
+    }
+
+    /// Daemon-side + guest-side [`Connection`] halves of a Unix
+    /// socketpair (the attach_channel.rs fixture).
+    fn conn_pair() -> (Connection, Connection) {
+        let (a, b) = tokio::net::UnixStream::pair().unwrap();
+        (
+            Connection::from_uds_server(a).unwrap(),
+            Connection::from_uds_server(b).unwrap(),
+        )
+    }
+
+    /// users + auth_methods + sessions fixture rows (the shape the
+    /// Windows in-file tests seed).
+    async fn seed_user_session(pool: &sqlx::SqlitePool) -> (UserId, SessionId) {
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let later = (OffsetDateTime::now_utc() + time::Duration::days(1))
+            .format(&Rfc3339)
+            .unwrap();
+        let user_id = Uuid::new_v4();
+        let auth_id = Uuid::new_v4();
+        let session_id = Uuid::new_v4();
+
+        sqlx::query(
+            "INSERT INTO users (id, handle, display_name, status, created_at, updated_at) \
+             VALUES (?, ?, ?, 'active', ?, ?)",
+        )
+        .bind(user_id.to_string())
+        .bind(format!("user-{}", &user_id.to_string()[..8]))
+        .bind("Control Host Fixture")
+        .bind(&now)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO auth_methods (id, user_id, kind, parameters, created_at) \
+             VALUES (?, ?, 'local_os', ?, ?)",
+        )
+        .bind(auth_id.to_string())
+        .bind(user_id.to_string())
+        .bind(format!("{{\"uid_or_sid\":\"{auth_id}\"}}"))
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
+                client_host, opened_at, expires_at) \
+             VALUES (?, ?, ?, 'control-host-fixture', '0.0.0', 'localhost', ?, ?)",
+        )
+        .bind(session_id.to_string())
+        .bind(user_id.to_string())
+        .bind(auth_id.to_string())
+        .bind(&now)
+        .bind(&later)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        (UserId(user_id), SessionId(session_id))
+    }
+
+    /// A minimal `sandboxes` row so audit rows carrying
+    /// `actor_sandbox` satisfy the FK (the Windows in-file tests'
+    /// seeding shape).
+    async fn seed_sandbox_row(
+        pool: &sqlx::SqlitePool,
+        sandbox: SandboxId,
+        owner: UserId,
+        session: SessionId,
+        authorizing_capability: &str,
+    ) {
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        sqlx::query(
+            "INSERT INTO sandboxes (id, kind, name, owner_user, created_by_session, \
+                authorizing_capability, spec_payload, limits_payload, effective_cpu_millicores, \
+                created_at, label) \
+             VALUES (?, 'native_linux', 'control-host-fixture', ?, ?, ?, ?, ?, 1000, ?, \
+                'control-host-fixture')",
+        )
+        .bind(sandbox.0.to_string())
+        .bind(owner.0.to_string())
+        .bind(session.0.to_string())
+        .bind(authorizing_capability)
+        .bind(Vec::<u8>::new())
+        .bind(Vec::<u8>::new())
+        .bind(&now)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Happy path through the shared host with a stub attributor:
+    /// Ready echoes the request_id, the channel installs, the nonce
+    /// is consumed.
+    #[tokio::test]
+    async fn accept_installs_channel_and_consumes_nonce() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [7u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+
+        let (daemon, mut guest) = conn_pair();
+        th.host
+            .accept_control_handshake(
+                &StubAttribution {
+                    attributed: Some(sandbox_id),
+                },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 42,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+
+        let frame = guest
+            .recv::<ServerFrame>()
+            .await
+            .unwrap()
+            .expect("guest should receive a ready frame");
+        assert_eq!(frame.request_id, 42);
+        assert!(matches!(
+            frame.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        assert!(th.host.has_live_control_channel(sandbox_id).await);
+        assert!(
+            !th.host
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+    }
+
+    /// The nonce pop happens BEFORE the attribution lookup (the
+    /// normative order): a peer the attributor rejects still burns
+    /// the pending nonce, gets the attribution wire string, and
+    /// installs no channel.
+    #[tokio::test]
+    async fn attribution_mismatch_rejects_and_still_pops_nonce() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [9u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+
+        let (daemon, mut guest) = conn_pair();
+        let result = th
+            .host
+            .accept_control_handshake(
+                &StubAttribution { attributed: None },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 1,
+                },
+            )
+            .await;
+        assert!(result.is_err());
+
+        let frame = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        match frame.body {
+            Some(server_frame::Body::Error(e)) => {
+                assert_eq!(e.code, "permission_denied");
+                assert_eq!(e.message, "peer stub does not match sandbox attribution");
+            }
+            other => panic!("expected Error frame, got {other:?}"),
+        }
+        assert!(!th.host.has_live_control_channel(sandbox_id).await);
+        // The consuming pop ran before the attribution lookup.
+        assert!(
+            !th.host
+                .pending_nonces
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+    }
+
+    /// The deliver-then-expose invariant on the wire: with a pending
+    /// credential, the guest reads `SandboxControlReady` FIRST, then
+    /// the `CredentialEnv` frame carrying the resolved secret — and
+    /// only then is the channel exposed to exec. A real broker
+    /// resolves the handle (tempdir store, in-memory backend).
+    #[tokio::test]
+    async fn ready_frame_precedes_credential_env() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let (user_id, session_id) = seed_user_session(&th.pool).await;
+
+        // Enroll a credential (CredentialManage), then issue a
+        // session-bound handle for it (CredentialUse).
+        let manage_cap = th
+            .capabilities
+            .issue(
+                CapabilityGrant::CredentialManage,
+                CapabilityBinding::Session(session_id),
+                user_id,
+                session_id,
+                None,
+                "test.cred_manage".into(),
+            )
+            .await
+            .unwrap();
+        let manage_pass = th
+            .capabilities
+            .check(
+                manage_cap.id,
+                &CapabilityGrant::CredentialManage,
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "test.enroll".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let credential = th
+            .host
+            .broker
+            .enroll(
+                manage_pass,
+                user_id,
+                "test-provider".into(),
+                CredentialKind::Generic,
+                "test-label".into(),
+                vec![],
+                Secret::new(b"shared-secret-bytes".to_vec()),
+                None,
+                session_id,
+            )
+            .await
+            .unwrap();
+
+        let operation = CredentialOperation::EnvInject("MY_SECRET".into());
+        let use_cap = th
+            .capabilities
+            .issue(
+                CapabilityGrant::CredentialUse {
+                    credential_ids: vec![credential.id],
+                    operations: vec![operation.clone()],
+                },
+                CapabilityBinding::Session(session_id),
+                user_id,
+                session_id,
+                None,
+                "test.cred_use".into(),
+            )
+            .await
+            .unwrap();
+        let use_pass = th
+            .capabilities
+            .check(
+                use_cap.id,
+                &CapabilityGrant::CredentialUse {
+                    credential_ids: vec![credential.id],
+                    operations: vec![operation.clone()],
+                },
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session_id,
+                    calling_sandbox: None,
+                    operation_summary: "test.issue_handle".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let handle = th
+            .host
+            .broker
+            .issue_handle(
+                use_pass,
+                credential.id,
+                None,
+                Some(session_id),
+                vec![operation.clone()],
+                std::time::Duration::from_secs(60),
+                None,
+                session_id,
+            )
+            .await
+            .unwrap();
+
+        // The broker's use_handle path audits with actor_sandbox, and
+        // audit_entries FK-references sandboxes — the calling sandbox
+        // must exist as a row.
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        seed_sandbox_row(
+            &th.pool,
+            sandbox_id,
+            user_id,
+            session_id,
+            &use_cap.id.0.to_string(),
+        )
+        .await;
+        let nonce = [3u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        th.host.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                owning_task: None,
+                entries: vec![PendingCredentialEntry {
+                    name: "MY_SECRET".into(),
+                    handle_id: handle.id,
+                    operation,
+                }],
+            },
+        );
+
+        let (daemon, mut guest) = conn_pair();
+        th.host
+            .accept_control_handshake(
+                &StubAttribution {
+                    attributed: Some(sandbox_id),
+                },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 7,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+
+        // FIRST frame on the wire: SandboxControlReady.
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert_eq!(ready.request_id, 7);
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+
+        // SECOND frame: the CredentialEnv, already enqueued ahead of
+        // any exec the caller could dispatch.
+        let env_frame = guest.recv::<SandboxControlFrame>().await.unwrap().unwrap();
+        match env_frame.body {
+            Some(ScfBody::CredentialEnv(env)) => {
+                assert_eq!(env.entries.len(), 1);
+                assert_eq!(env.entries[0].name, "MY_SECRET");
+                assert_eq!(env.entries[0].value, "shared-secret-bytes");
+            }
+            other => panic!("expected CredentialEnv frame, got {other:?}"),
+        }
+
+        // Only after delivery is the channel exposed.
+        assert!(th.host.has_live_control_channel(sandbox_id).await);
+    }
+}

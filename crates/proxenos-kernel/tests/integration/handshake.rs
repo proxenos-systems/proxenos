@@ -7,6 +7,12 @@
 //! socket — `Connection::from_parts` is `pub(crate)`, so a raw
 //! `UnixStream::pair()` shortcut isn't available, and going through the
 //! listener has the side benefit of exercising peer-cred verification.
+//!
+//! Whole-module `cfg(unix)` (the attach_channel.rs idiom): the UDS
+//! `Listener::bind` / `Connection::connect` surface doesn't exist on
+//! Windows, and the consolidated binary must still compile there.
+
+#![cfg(unix)]
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};

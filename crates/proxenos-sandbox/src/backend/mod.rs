@@ -34,6 +34,10 @@
 // (`proxenos_proto::sandbox_control::*`, `proxenos_ipc::Connection`,
 // tokio mpsc) are transport-agnostic.
 pub mod control_channel;
+// byzantion/7.1: the transport-agnostic control-channel host shared by
+// the three platform backends (`docs/future/0047` remedy 1). Always
+// compiled, like `control_channel`/`gate`.
+pub mod control_host;
 pub mod gate;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
@@ -56,12 +60,16 @@ pub mod vm_supervisor_task;
 #[cfg(target_os = "windows")]
 pub mod windows_uvm_supervisor_task;
 
+// One shared `ReconcileReport` (byzantion/7.1) — the three per-file
+// twins collapsed into `control_host`; the re-export path consumers
+// use (`crate::backend::ReconcileReport`) is unchanged.
+pub use control_host::ReconcileReport;
 #[cfg(target_os = "linux")]
-pub use native_linux::{NativeLinuxBackend, ReconcileReport};
+pub use native_linux::NativeLinuxBackend;
 #[cfg(target_os = "macos")]
-pub use native_macos_vm::{NativeMacOsVmBackend, ReconcileReport};
+pub use native_macos_vm::NativeMacOsVmBackend;
 #[cfg(target_os = "windows")]
-pub use native_windows_vm::{NativeWindowsVmBackend, ReconcileReport};
+pub use native_windows_vm::NativeWindowsVmBackend;
 
 use crate::exec::Signal;
 use proxenos_proto::audit::{

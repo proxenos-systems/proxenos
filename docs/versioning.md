@@ -97,6 +97,7 @@ row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
 | `0.17.0` | byzantion/phase-5 close (fleet discovery & the embedded coordinator: mesh-cert format v2 — the authorized-relay ceiling + domain separation; coord serving in proxd under the ZDR guard; the m55 capstone `results/M5.5.jsonl` PASS on all 12) |
 | `0.18.0` | byzantion/phase-6 close (fleet UI: the mesh-status read — tag 98; the Fleet pane; the relay-selection editor — `future/0043` §2; ceiling-only ceremony compose; the m65 capstone, macOS + Linux) |
 | `0.18.1` | patch: the adversarial-review fix batch — sqlx `Transaction` guards replace the raw `BEGIN IMMEDIATE` idiom (cancellation safety); `AuditLogExt::append_or_log` closes the silent audit-discard tier (23 sites); the app's `http_listen` toggle ports to `toml_edit` (the line-strip idiom corrupted `[mesh]`-bearing configs — daemon-bricking); the IPC decode-error classifier pinned by test; dispatch rustdocs + `DispatchCtx`; the shared `proxenos_types::hex`; `[workspace.lints]`; futures 0047/0048 record the deferred twin-dedup + decomposition refactors |
+| `0.19.0` | byzantion/phase-7 close (the Windows seat: the `future/0047` control-host extraction, `future/0036` custody discharged in full, mesh on Windows + the hosted `windows` CI lane, the m74 capstone — Mjolnir a permanent fleet member at epoch 14, both inference directions) |
 
 ## One-time artifacts
 

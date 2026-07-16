@@ -36,6 +36,11 @@ mod connection;
 mod listener;
 #[cfg(any(unix, windows))]
 mod peer;
+// Windows-only: owner-scoped file-ACL custody for the mesh key files
+// (byzantion/7.3, `future/0036` half b) — the safe API proxenos-mesh calls
+// (that crate is `unsafe`-free; the Win32 FFI lives here).
+#[cfg(windows)]
+mod file_acl;
 // Windows-only: scoped named-pipe security descriptor (the M12.5b helper pipe ACL).
 #[cfg(windows)]
 mod pipe_security;
@@ -57,6 +62,8 @@ mod vsock;
 pub use codec::MAX_FRAME_BYTES;
 #[cfg(any(unix, windows))]
 pub use connection::Connection;
+#[cfg(windows)]
+pub use file_acl::{acl_grants_beyond_owner, create_owner_only_file, set_owner_only_acl};
 #[cfg(any(unix, windows))]
 pub use listener::Listener;
 #[cfg(windows)]

@@ -253,6 +253,51 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps -p proxenos-app --features desktop
 
+  # byzantion/7.3 (ledger entry 4): the hosted Windows cfg tripwire —
+  # check/clippy ONLY, no test execution (execution truth stays the Mjolnir
+  # fleet box; live HCS is impossible in hosted CI — the recorded trigger for
+  # a test lane is the Windows seat becoming a supported public posture).
+  # This is the standing guard the 7.1 extraction needs: `control_host.rs`
+  # (and every other cfg(windows) surface) is always-compiled on an OS the
+  # default gate never sees, and always-compiled shared code is
+  # dead-code-linted PER-OS.
+  windows:
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install protoc
+        uses: taiki-e/install-action@v2
+        with:
+          tool: protoc
+      - name: clippy
+        # --exclude proxenos-prover: no system libz3 on the runner (the same
+        # exclusion the Mjolnir dev loop uses). No guest-image hatch is
+        # needed, unlike the macos job: on a Windows target proxenos-sandbox's
+        # build.rs short-circuits every image to an empty placeholder (the
+        # Linux image returns on target_os != "linux" BEFORE its podman
+        # preflight; the Windows guest image is produced out-of-band by
+        # design — env unset => empty placeholder).
+        run: cargo clippy --workspace --exclude proxenos-prover --all-targets -- -D warnings
+      - name: clippy (mesh, per-crate)
+        # The Windows twin of the linux job's mesh clippy block — the first
+        # hosted coverage of the mesh lane on Windows (per-crate invocations:
+        # cargo refuses `--features` across multiple `-p` selections).
+        # shell: bash, deliberately — the default pwsh wrapper only checks
+        # the LAST command's exit code in a multi-line run block, so an early
+        # clippy failure would false-pass; bash runs with -e.
+        shell: bash
+        run: |
+          cargo clippy -p proxenos-ipc --features mesh --all-targets -- -D warnings
+          cargo clippy -p proxenos-mesh --features mesh --all-targets -- -D warnings
+          cargo clippy -p proxenos-daemon --features mesh --all-targets -- -D warnings
+          cargo clippy -p proxenos-agora --features mesh --all-targets -- -D warnings
+
   app:
     needs: preflight
     if: needs.preflight.outputs.run == 'true'

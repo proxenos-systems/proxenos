@@ -72,14 +72,17 @@ links here rather than carrying the detail inline.
   fix it; detail in `docs/future/0021-rootless-hosted-ci-pty-substrate.md`. See
   `docs/decisions/0008-rootless-by-default.md`.
 - **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
-  M12.5b)**: the native-Windows daemon has no user-scoped OS credential store —
-  `keyring`'s `windows-native` feature is off, so the Windows daemon runs with
-  `PROXENOS_SKIP_BACKEND_DOCTOR`. A **hard gate** before the native-Windows tier is
-  offered as a production posture (the per-user-daemon thesis's credential half — the
-  privilege split landed in M12.5b, but its credential half did not): enable + verify
-  per-user DPAPI custody (confirm a daemon-enrolled secret is not readable by another
-  user / by SYSTEM), then drop the skip. Detail + steps:
-  `docs/future/0036-windows-dpapi-credential-custody.md`.
+  M12.5b)** — **credential-vault half DISCHARGED at byzantion/7.2** (2026-07-13):
+  `keyring`'s `windows-native` feature is on, the Windows daemon boots
+  doctor-enabled against the real Credential Manager (no `PROXENOS_SKIP_BACKEND_DOCTOR`),
+  and per-user DPAPI custody is proven on Mjolnir (a daemon-enrolled secret reads
+  back for its owner but returns `ERROR_NOT_FOUND` for a second local user AND
+  SYSTEM). **The mesh-keyfile custody half DISCHARGED at byzantion/7.3**
+  (owner-scoped DACL enforcement on `transport.key`/`capability.key`, the unix
+  `0600` twin) — **`future/0036` is CLOSED IN FULL and this hard gate is
+  cleared.** Detail + the session-type matrix:
+  `docs/future/0036-windows-dpapi-credential-custody.md` and the
+  byzantion/phase-7 PRD 7.2/7.3 closes.
 - **Windows guest: fat-initramfs → VHDX rootdisk + host-visible workspace shares
   (v1.0/phase-12, production-hardening)**: the M12.6 fat flagship guest is a fat
   gzip-cpio **initramfs** (Node 24 + Bun grown onto the disk-less

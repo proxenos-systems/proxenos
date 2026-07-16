@@ -102,6 +102,32 @@ plain `scp` is already reliable: `scp x 'mjolnir:C:/Users/dustin/...'`. Backgrou
 gotchas (the gh-token DPAPI trap, the memory directory-junction) is in the
 `project_mjolnir_setup` fleet-memory fact.
 
+## win-custody-probe.ps1 — Credential Manager custody probe (Mjolnir)
+
+`win-custody-probe.ps1` probes the Windows Credential Manager exactly the way
+keyring 3's `windows-native` store uses it (`CRED_TYPE_GENERIC`,
+`CRED_PERSIST_ENTERPRISE`, target `{account}.{service}`), so its PASS/FAIL in a
+given session type predicts what proxd's `KeyringBackend` will see there. Born
+for byzantion/7.2's two evidence jobs:
+
+- **The DPAPI session-type matrix**: key-based SSH logons can't unlock the
+  user's DPAPI master key (the recorded gh-CLI trap), so vault ops may fail in
+  exactly the session type the dev loop uses. Run `-Mode probe` (a put→get→
+  delete round-trip plus session context) in each session type and record it:
+  ```sh
+  tools/fleet/win-pwsh -c 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <repo>\tools\fleet\win-custody-probe.ps1 -Mode probe'
+  ```
+- **The per-user custody proof** (`future/0036` item 3): `-Mode write|read|delete
+  -Target <name>` single ops, run as a second local user / SYSTEM via
+  `schtasks`, against a credential the per-user daemon enrolled — the reads
+  MUST fail (per-user vault isolation). A read never prints secret bytes
+  (length + SHA-256 prefix only).
+
+Parameters need a real `-File` invocation (`win-pwsh -f` inlines the script
+body and cannot pass them — use `-c` with the synced-tree path as above).
+Scripts here are ASCII-only: `-EncodedCommand` re-encodes to UTF-16LE and
+non-ASCII has burned us in transit before.
+
 ## Not yet built
 
 A `--git` reproducible mode (push the branch to a bare fleet remote on the box and

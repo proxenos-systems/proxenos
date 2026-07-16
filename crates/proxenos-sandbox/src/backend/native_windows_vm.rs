@@ -49,7 +49,10 @@
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
-use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
+use crate::backend::control_host::{
+    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    orphan_active_rows, read_bound_control_hello,
+};
 use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
@@ -62,29 +65,21 @@ use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_capabilities::{CapabilityCheckPass, CredentialOperation};
+use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_hcs::{
     ComputeSystemDocument, HvSocketListener, OwnedHvSocket, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES,
 };
 use proxenos_hcs_helper::HelperClient;
-use proxenos_ipc::Connection;
-use proxenos_proto::audit::{
-    SandboxCreateFailedPayload, SandboxCreatedPayload, SandboxExecCompletedPayload,
-    SandboxOrphanReconciledPayload, SandboxSignalSentPayload,
-};
-use proxenos_proto::ipc::{self, ServerFrame, server_frame};
-use proxenos_proto::sandbox_control::{
-    ExecRequest as ScExecRequest, SandboxControlFrame, SignalRequest as ScSignalRequest,
-    sandbox_control_frame::Body as ScfBody,
-};
-use proxenos_types::{CapabilityId, Guid, HandleId, SandboxId, SessionId, TaskId, UserId};
+use proxenos_ipc::{Connection, PeerInfo};
+use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
+use proxenos_types::{CapabilityId, Guid, SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use time::OffsetDateTime;
-use tokio::sync::{RwLock, mpsc, oneshot};
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Per-sandbox runtime state held by the backend after a successful `create()`.
@@ -135,33 +130,6 @@ pub(super) struct ActiveUvm {
     /// to M12.5 (same raw-stream blocker as egress). `destroy()` aborts it when
     /// wired.
     inference_task: Option<tokio::task::JoinHandle<()>>,
-}
-
-/// Result of [`NativeWindowsVmBackend::reconcile_at_startup`]. Same shape as the
-/// Linux/macOS counterparts; defined locally so the module compiles without
-/// depending on a `target_os`-gated definition.
-#[derive(Debug, Default, Clone)]
-pub struct ReconcileReport {
-    /// Number of `sandboxes` rows the reconcile pass examined.
-    pub probed: usize,
-    /// Number of rows the reconcile pass marked terminated as orphans.
-    pub orphaned_terminated: usize,
-}
-
-/// One `EnvValue::Credential` entry from the spec, deferred to post-handshake
-/// delivery (the `CredentialEnv` control frame). Mirrors the same type in the AVF
-/// twin; defined locally because the backend modules never both compile.
-struct PendingCredentialEntry {
-    name: String,
-    handle_id: HandleId,
-    operation: CredentialOperation,
-}
-
-/// Per-sandbox pending credential set held until handshake. Keyed by [`SandboxId`]
-/// in [`NativeWindowsVmBackend::pending_credentials`].
-struct PendingCredentials {
-    owning_task: Option<TaskId>,
-    entries: Vec<PendingCredentialEntry>,
 }
 
 /// Constructor inputs for [`NativeWindowsVmBackend::new`]. Bundled rather than
@@ -248,7 +216,6 @@ pub struct NativeWindowsVmBackend {
     /// (the daemon hands the same `Attribution` to every backend).
     #[allow(dead_code)]
     attribution: Arc<Attribution>,
-    broker: Arc<dyn Broker>,
     /// Linux kernel image path (`${state_dir}/windows-guest/bzImage`).
     guest_kernel: PathBuf,
     /// Initramfs image path (`${state_dir}/windows-guest/initrd.img`).
@@ -279,20 +246,10 @@ pub struct NativeWindowsVmBackend {
     /// `attribute_connection_vsock` (`u32`); this is its replacement. Populated in
     /// `create()`, consulted in `accept_control_handshake`, cleared in `destroy()`.
     vm_attribution: Arc<RwLock<HashMap<Guid, SandboxId>>>,
-    /// Pending-nonce table: `create()` populates an entry before booting the UVM;
-    /// `accept_control_handshake` looks it up, bytewise-compares the inbound hello,
-    /// and removes on match. Never persisted — daemon restarts forfeit pending
-    /// sandboxes via reconcile.
-    pending_nonces: Arc<RwLock<HashMap<SandboxId, [u8; 32]>>>,
-    /// Pending credential resolutions deferred from `create()` to post-handshake
-    /// delivery via the `CredentialEnv` control frame.
-    pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
-    /// Active control-channel state per sandbox, installed by
-    /// `accept_control_handshake` and consulted by `exec_in` / `signal`. Cleared by
-    /// `destroy()` and by the supervisor task on the wall-clock cap.
-    live_control_channels: Arc<RwLock<HashMap<SandboxId, LiveControlChannel>>>,
-    /// Monotonically-increasing exec_id allocator.
-    next_exec_id: Arc<AtomicI64>,
+    /// The shared control-channel state (nonces, pending
+    /// credentials, live channels, exec-id allocator) —
+    /// single-sourced in [`ControlHost`] (byzantion/7.1).
+    control: ControlHost,
 }
 
 impl std::fmt::Debug for NativeWindowsVmBackend {
@@ -332,9 +289,8 @@ impl NativeWindowsVmBackend {
         Self {
             state_dir: deps.state_dir,
             store: deps.store,
-            audit: deps.audit,
+            audit: deps.audit.clone(),
             attribution: deps.attribution,
-            broker: deps.broker,
             guest_kernel: deps.guest_kernel,
             guest_initrd: deps.guest_initrd,
             control_service_principals: deps.control_service_principals,
@@ -344,10 +300,7 @@ impl NativeWindowsVmBackend {
             inference: deps.inference,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             vm_attribution: Arc::new(RwLock::new(HashMap::new())),
-            pending_nonces: Arc::new(RwLock::new(HashMap::new())),
-            pending_credentials: Arc::new(RwLock::new(HashMap::new())),
-            live_control_channels: Arc::new(RwLock::new(HashMap::new())),
-            next_exec_id: Arc::new(AtomicI64::new(1)),
+            control: ControlHost::new("native_windows_vm", deps.audit, deps.broker),
         }
     }
 
@@ -356,10 +309,7 @@ impl NativeWindowsVmBackend {
     /// `SandboxControlHello` handshake. Mirrors the AVF twin's accessor; consulted
     /// by the handshake unit tests (and the future M12.4 live twin).
     pub async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
-        self.live_control_channels
-            .read()
-            .await
-            .contains_key(&sandbox_id)
+        self.control.has_live_control_channel(sandbox_id).await
     }
 
     /// Generate a fresh per-sandbox 256-bit nonce. Returns both hex-encoded form
@@ -636,12 +586,13 @@ impl NativeWindowsVmBackend {
         //    inserts (the AVF register-before-start property; HvSocket uses the
         //    backend-local GUID map instead of the shared vsock map).
         self.vm_attribution.write().await.insert(vm_id, sandbox_id);
-        self.pending_nonces
+        self.control
+            .pending_nonces
             .write()
             .await
             .insert(sandbox_id, nonce_bytes);
         if !pending_creds.is_empty() {
-            self.pending_credentials.write().await.insert(
+            self.control.pending_credentials.write().await.insert(
                 sandbox_id,
                 PendingCredentials {
                     owning_task,
@@ -662,8 +613,16 @@ impl NativeWindowsVmBackend {
         if let Err(e) = self.helper.start_uvm(vm_id).await {
             control_accept_task.abort();
             self.vm_attribution.write().await.remove(&vm_id);
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             // Ask the helper to shut the created-but-unbooted UVM down.
             let _ = self.helper.shutdown_uvm(vm_id).await;
             self.audit_create_failed(&spec, "hcs_start", &e.to_string(), pass)
@@ -709,8 +668,16 @@ impl NativeWindowsVmBackend {
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             control_accept_task.abort();
             self.vm_attribution.write().await.remove(&vm_id);
-            self.pending_nonces.write().await.remove(&sandbox_id);
-            self.pending_credentials.write().await.remove(&sandbox_id);
+            self.control
+                .pending_nonces
+                .write()
+                .await
+                .remove(&sandbox_id);
+            self.control
+                .pending_credentials
+                .write()
+                .await
+                .remove(&sandbox_id);
             let _ = self.helper.shutdown_uvm(vm_id).await;
             return Err(insert_err);
         }
@@ -763,8 +730,8 @@ impl NativeWindowsVmBackend {
                 actor_user: owner,
                 vm_id,
                 vm_attribution: self.vm_attribution.clone(),
-                live_control_channels: self.live_control_channels.clone(),
-                pending_nonces: self.pending_nonces.clone(),
+                live_control_channels: self.control.live_control_channels.clone(),
+                pending_nonces: self.control.pending_nonces.clone(),
                 active_vms: self.active_vms.clone(),
             },
         );
@@ -821,252 +788,39 @@ impl NativeWindowsVmBackend {
         self.audit.append_or_log(event).await;
     }
 
-    /// Run a one-shot command inside an existing Windows-UVM sandbox.
-    /// Transport-agnostic: routes over the [`LiveControlChannel`] installed by
-    /// the handshake, mirroring the AVF twin (and the Linux backend)
-    /// line-for-line — there is no HCS/HvSocket call on this path.
+    /// Run a one-shot command inside an existing Windows-UVM sandbox —
+    /// delegates to `ControlHost::exec_in` (byzantion/7.1), which
+    /// owns the exec surface shared by the three platform backends.
+    /// There is no HCS/HvSocket call on this path.
     pub async fn exec_in(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: ExecCommand,
     ) -> Result<ExecutionReport, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let argv_hash = sha256_argv_hash(&command.argv);
-        let wall_time_ms = command.wall_time.as_millis() as u64;
-
-        let (sender, mut stdout_rx, mut stderr_rx, exit_rx) = {
-            let channels = self.live_control_channels.read().await;
-            let Some(ch) = channels.get(&sandbox_id) else {
-                return Err(SandboxError::NotFound);
-            };
-            let (stdout_tx, stdout_rx) = mpsc::channel::<Vec<u8>>(16);
-            let (stderr_tx, stderr_rx) = mpsc::channel::<Vec<u8>>(16);
-            let (exit_tx, exit_rx) = oneshot::channel();
-            ch.active_execs.lock().await.insert(
-                exec_id,
-                ActiveExec {
-                    stdout_tx,
-                    stderr_tx,
-                    exit_tx: Some(exit_tx),
-                },
-            );
-            (ch.outgoing.clone(), stdout_rx, stderr_rx, exit_rx)
-        };
-
-        let started = super::exec_started_payload(
-            sandbox_id,
-            &argv_hash,
-            &pass.capability_id().to_string(),
-            wall_time_ms,
-            false,
-        );
-        let event = proxenos_audit::build_event(started, None, None, None, Some(sandbox_id));
-        self.audit.append_or_log(event).await;
-
-        let env_strs: Vec<String> = command
-            .env
-            .iter()
-            .filter_map(|e| match &e.value {
-                EnvValue::Literal(v) => Some(format!("{}={v}", e.name)),
-                EnvValue::Credential { .. } => None,
-            })
-            .collect();
-
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::ExecRequest(ScExecRequest {
-                exec_id,
-                argv: command.argv.clone(),
-                env: env_strs,
-                working_dir: command
-                    .cwd
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                wall_time_ms,
-                // Pipe-mode exec; the PTY fields belong to attach_in.
-                tty: false,
-                init_rows: 0,
-                init_cols: 0,
-            })),
-        };
-        let started_at = std::time::Instant::now();
-        if sender.send(frame).await.is_err() {
-            self.cleanup_active_exec(sandbox_id, exec_id).await;
-            self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
-                .await;
-            return Err(SandboxError::Backend(
-                "control channel closed before exec_request send".into(),
-            ));
-        }
-
-        let want_stdout = command.capture_stdout;
-        let want_stderr = command.capture_stderr;
-        let stdout_collector = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            while let Some(chunk) = stdout_rx.recv().await {
-                if want_stdout {
-                    buf.extend_from_slice(&chunk);
-                }
-            }
-            buf
-        });
-        let stderr_collector = tokio::spawn(async move {
-            let mut buf = Vec::new();
-            while let Some(chunk) = stderr_rx.recv().await {
-                if want_stderr {
-                    buf.extend_from_slice(&chunk);
-                }
-            }
-            buf
-        });
-
-        let exit_frame = match exit_rx.await {
-            Ok(f) => f,
-            Err(_) => {
-                self.cleanup_active_exec(sandbox_id, exec_id).await;
-                self.audit_exec_failed(sandbox_id, &argv_hash, "entrypoint_disconnected", "")
-                    .await;
-                return Err(SandboxError::Backend(
-                    "control channel closed before exit_frame".into(),
-                ));
-            }
-        };
-
-        let elapsed = started_at.elapsed();
-        let stdout_bytes = stdout_collector.await.unwrap_or_default();
-        let stderr_bytes = stderr_collector.await.unwrap_or_default();
-
-        let (exit_code_opt, termination) = if exit_frame.signal != 0 {
-            (
-                None,
-                Some(TerminationReason::Killed {
-                    signal: exit_frame.signal,
-                }),
-            )
-        } else {
-            (Some(exit_frame.exit_code), None)
-        };
-
-        let report = ExecutionReport {
-            exit_code: exit_code_opt,
-            termination: termination.clone(),
-            stdout: if want_stdout {
-                Some(stdout_bytes)
-            } else {
-                None
-            },
-            stderr: if want_stderr {
-                Some(stderr_bytes)
-            } else {
-                None
-            },
-            wall_time_elapsed: elapsed,
-            // HCS does not expose a host-visible guest cgroup (same as AVF).
-            peak_memory_bytes: 0,
-        };
-
-        if termination.is_none() && exit_code_opt == Some(0) {
-            let payload = SandboxExecCompletedPayload {
-                sandbox_id: sandbox_id.to_string(),
-                argv_hash,
-                exit_code: 0,
-                wall_time_elapsed_ms: elapsed.as_millis() as u64,
-                peak_memory_bytes: 0,
-            };
-            let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-            self.audit.append_or_log(event).await;
-        } else {
-            let detail = match (&termination, exit_code_opt) {
-                (Some(TerminationReason::Killed { signal }), _) => format!("signal={signal}"),
-                (_, Some(code)) => format!("exit_code={code}"),
-                _ => String::new(),
-            };
-            self.audit_exec_failed(sandbox_id, &argv_hash, "child_spawn", &detail)
-                .await;
-        }
-
-        Ok(report)
+        self.control.exec_in(pass, sandbox_id, command).await
     }
 
-    /// Start an interactive PTY exec (the `exec_in` attach sibling). The capability
-    /// gate ran in dispatch, exactly like `exec_in`; `pass` attributes the audit.
-    /// The shared start logic lives on [`LiveControlChannel::start_attach`] — both
-    /// backends are its callers. Transport-agnostic, no HCS call.
+    /// Start an interactive PTY exec (v1.0/8.1) — `exec_in`'s attach
+    /// sibling; delegates to `ControlHost::attach_in`.
     pub async fn attach_in(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         command: AttachCommand,
     ) -> Result<AttachSession, SandboxError> {
-        let exec_id = self.next_exec_id.fetch_add(1, Ordering::Relaxed);
-        let channels = self.live_control_channels.read().await;
-        let Some(ch) = channels.get(&sandbox_id) else {
-            return Err(SandboxError::NotFound);
-        };
-        ch.start_attach(
-            sandbox_id,
-            exec_id,
-            &command,
-            self.audit.clone(),
-            pass.capability_id().to_string(),
-        )
-        .await
+        self.control.attach_in(pass, sandbox_id, command).await
     }
 
-    /// Send a signal to a Windows-UVM sandbox's entrypoint. Transport-agnostic:
-    /// pushes a `SignalRequest` frame onto the live control channel, no HCS call.
+    /// Best-effort signal delivery to the sandbox's entrypoint —
+    /// delegates to `ControlHost::signal`.
     pub async fn signal(
         &self,
         pass: CapabilityCheckPass,
         sandbox_id: SandboxId,
         signal: Signal,
     ) -> Result<(), SandboxError> {
-        let outgoing = {
-            let channels = self.live_control_channels.read().await;
-            channels.get(&sandbox_id).map(|ch| ch.outgoing.clone())
-        };
-        let Some(sender) = outgoing else {
-            return Err(SandboxError::NotFound);
-        };
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::SignalRequest(ScSignalRequest {
-                exec_id: 0,
-                signal: super::signal_to_int(signal),
-            })),
-        };
-        sender
-            .send(frame)
-            .await
-            .map_err(|_| SandboxError::Backend("control channel closed".into()))?;
-
-        let payload = SandboxSignalSentPayload {
-            sandbox_id: sandbox_id.to_string(),
-            signal: super::signal_str(signal).to_string(),
-            authorizing_capability: pass.capability_id().to_string(),
-        };
-        let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        self.audit.append_or_log(event).await;
-        Ok(())
-    }
-
-    async fn audit_exec_failed(
-        &self,
-        sandbox_id: SandboxId,
-        argv_hash: &str,
-        reason: &str,
-        detail: &str,
-    ) {
-        let payload = super::exec_failed_payload(sandbox_id, argv_hash, reason, detail);
-        let event = proxenos_audit::build_event(payload, None, None, None, Some(sandbox_id));
-        self.audit.append_or_log(event).await;
-    }
-
-    async fn cleanup_active_exec(&self, sandbox_id: SandboxId, exec_id: i64) {
-        let channels = self.live_control_channels.read().await;
-        if let Some(ch) = channels.get(&sandbox_id) {
-            ch.active_execs.lock().await.remove(&exec_id);
-        }
+        self.control.signal(pass, sandbox_id, signal).await
     }
 
     /// Destroy a Windows-UVM sandbox. Mirrors the AVF twin's gate -> abort -> stop
@@ -1108,9 +862,21 @@ impl NativeWindowsVmBackend {
         let _ = self.helper.shutdown_uvm(active.vm_id).await;
 
         self.vm_attribution.write().await.remove(&active.vm_id);
-        self.pending_nonces.write().await.remove(&sandbox_id);
-        self.pending_credentials.write().await.remove(&sandbox_id);
-        self.live_control_channels.write().await.remove(&sandbox_id);
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
 
         let when = OffsetDateTime::now_utc();
         self.store
@@ -1140,28 +906,7 @@ impl NativeWindowsVmBackend {
     /// `"daemon_restart"` reason — identical in shape to the AVF twin.
     pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
         let active = self.store.list_active_native_windows().await?;
-        let mut report = ReconcileReport {
-            probed: active.len(),
-            orphaned_terminated: 0,
-        };
-        for record in active {
-            let sandbox_id = record.sandbox.id;
-            let owner = record.sandbox.owner_user;
-            let when = OffsetDateTime::now_utc();
-            let _ = self
-                .store
-                .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Orphaned)
-                .await;
-            let payload = SandboxOrphanReconciledPayload {
-                sandbox_id: sandbox_id.to_string(),
-                reason: "daemon_restart".to_string(),
-            };
-            let event =
-                proxenos_audit::build_event(payload, Some(owner), None, None, Some(sandbox_id));
-            self.audit.append_or_log(event).await;
-            report.orphaned_terminated += 1;
-        }
-        Ok(report)
+        Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
 }
 
@@ -1175,185 +920,31 @@ impl super::NativeSandboxBackend for NativeWindowsVmBackend {
 impl SandboxSupervisor for NativeWindowsVmBackend {
     async fn accept_control_handshake(
         &self,
-        mut conn: Connection,
+        conn: Connection,
         hello: SandboxControlHello,
     ) -> Result<(), SandboxError> {
-        // 1. Nonce verification: pull the pending entry and bytewise-compare
-        //    against the inbound hello. Verbatim from the AVF twin.
-        let expected_nonce = match self.pending_nonces.write().await.remove(&hello.sandbox_id) {
-            Some(n) => n,
-            None => {
-                tracing::warn!(
-                    sandbox_id = %hello.sandbox_id,
-                    "windows control handshake rejected: no pending nonce for this sandbox"
-                );
-                let _ = send_handshake_error(
-                    &mut conn,
-                    hello.request_id,
-                    "no pending nonce for this sandbox",
-                )
-                .await;
-                return Err(SandboxError::Backend("nonce_mismatch".into()));
-            }
-        };
-        if expected_nonce != hello.nonce {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                "windows control handshake rejected: nonce bytewise mismatch"
-            );
-            let _ = send_handshake_error(&mut conn, hello.request_id, "nonce mismatch").await;
-            return Err(SandboxError::Backend("nonce_mismatch".into()));
-        }
+        self.control
+            .accept_control_handshake(self, conn, hello)
+            .await
+    }
+}
 
-        // 2. Peer-VmId match: the connecting guest's hypervisor-stamped `VmId`
-        //    (from `PeerInfo.vm_id`) must map to this sandbox in the backend-local
-        //    GUID attribution map. The GUID counterpart of the AVF twin's peer-CID
-        //    check (the frozen `attribute_connection_vsock(u32)` can't carry it).
-        let peer_vm = conn.peer().vm_id;
-        let attributed = match peer_vm {
+/// The HCS peer hook: the hypervisor-stamped `VmId` GUID → the
+/// backend-local `vm_attribution` map, populated by `create()`
+/// (the 128-bit GUID cannot ride the frozen u32 vsock attribution
+/// surface — see the module doc).
+#[async_trait]
+impl PeerAttribution for NativeWindowsVmBackend {
+    fn peer_kind(&self) -> &'static str {
+        "vm_id"
+    }
+
+    async fn attribute(&self, peer: &PeerInfo) -> Option<SandboxId> {
+        match peer.vm_id {
             Some(g) => self.vm_attribution.read().await.get(&g).copied(),
             None => None,
-        };
-        if attributed != Some(hello.sandbox_id) {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                peer_vm_id = ?peer_vm,
-                attributed = ?attributed,
-                "windows control handshake rejected: peer vm_id does not match attribution"
-            );
-            let _ = send_handshake_error(
-                &mut conn,
-                hello.request_id,
-                "peer vm_id does not match sandbox attribution",
-            )
-            .await;
-            return Err(SandboxError::Backend("nonce_mismatch".into()));
         }
-
-        // 3. Send SandboxControlReady with the same request_id.
-        let ready = ServerFrame {
-            request_id: hello.request_id,
-            body: Some(server_frame::Body::SandboxControlReady(
-                ipc::SandboxControlReady {},
-            )),
-        };
-        if let Err(e) = conn.send(&ready).await {
-            tracing::warn!(
-                sandbox_id = %hello.sandbox_id,
-                error = %e,
-                "windows control handshake: failed to send SandboxControlReady"
-            );
-            return Err(SandboxError::Backend(format!("send ready: {e}")));
-        }
-
-        // 4. Spawn the LiveControlChannel and keep a clone of the outgoing sender.
-        //    Do NOT insert it into `live_control_channels` yet: the `CredentialEnv`
-        //    frame must be enqueued first (step 5) so it is ordered ahead of any
-        //    exec. `exec_in` returns `not_found` until the insert in step 6, so the
-        //    first exec necessarily arrives after the credentials. (The
-        //    deliver-then-expose invariant — verbatim from the AVF twin.)
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn);
-        let outgoing = channel.outgoing.clone();
-
-        // 5. Deliver pending credentials. The control_channel owner task scrubs the
-        //    in-frame strings via `String::zeroize()` after `conn.send` returns.
-        let pending = self
-            .pending_credentials
-            .write()
-            .await
-            .remove(&hello.sandbox_id);
-        if let Some(pending) = pending {
-            if let Err(e) = self
-                .send_credential_env(hello.sandbox_id, pending, &outgoing)
-                .await
-            {
-                tracing::warn!(
-                    sandbox_id = %hello.sandbox_id,
-                    error = %e,
-                    "windows credential delivery failed; agent will see env vars as unset"
-                );
-            }
-        }
-
-        // 6. Only NOW expose the channel to `exec_in` — the `CredentialEnv` frame is
-        //    already enqueued ahead of any exec the caller can dispatch.
-        self.live_control_channels
-            .write()
-            .await
-            .insert(hello.sandbox_id, channel);
-        tracing::info!(
-            sandbox_id = %hello.sandbox_id,
-            "windows control channel established"
-        );
-
-        Ok(())
     }
-}
-
-impl NativeWindowsVmBackend {
-    /// Resolve each pending credential via the broker, assemble a `CredentialEnv`
-    /// frame, and push it onto the LiveControlChannel's outgoing mpsc. Verbatim
-    /// from the AVF twin; the owner task handles the post-send scrub.
-    async fn send_credential_env(
-        &self,
-        sandbox_id: SandboxId,
-        pending: PendingCredentials,
-        outgoing: &mpsc::Sender<SandboxControlFrame>,
-    ) -> Result<(), SandboxError> {
-        let mut entries: Vec<proxenos_proto::sandbox_control::CredentialEntry> =
-            Vec::with_capacity(pending.entries.len());
-        for entry in pending.entries {
-            let secret = self
-                .broker
-                .use_handle_from_sandbox(
-                    entry.handle_id,
-                    entry.operation.clone(),
-                    pending.owning_task,
-                    sandbox_id,
-                )
-                .await
-                .map_err(|e| SandboxError::Backend(format!("credential resolution: {e}")))?;
-            let value = std::str::from_utf8(secret.as_bytes())
-                .map_err(|_| {
-                    SandboxError::Backend(
-                        "credential bytes are not valid UTF-8 (cannot deliver as env)".into(),
-                    )
-                })?
-                .to_string();
-            entries.push(proxenos_proto::sandbox_control::CredentialEntry {
-                name: entry.name,
-                value,
-            });
-        }
-
-        let frame = SandboxControlFrame {
-            body: Some(ScfBody::CredentialEnv(
-                proxenos_proto::sandbox_control::CredentialEnv { entries },
-            )),
-        };
-        outgoing
-            .send(frame)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("credential env send: {e}")))?;
-        Ok(())
-    }
-}
-
-async fn send_handshake_error(
-    conn: &mut Connection,
-    request_id: u64,
-    message: &str,
-) -> Result<(), SandboxError> {
-    let frame = ServerFrame {
-        request_id,
-        body: Some(server_frame::Body::Error(ipc::Error {
-            code: "permission_denied".to_string(),
-            message: message.to_string(),
-        })),
-    };
-    conn.send(&frame)
-        .await
-        .map_err(|e| SandboxError::Backend(format!("send handshake error: {e}")))
 }
 
 /// Per-UVM control-service HvSocket accept loop — the Windows analog of the AVF
@@ -1569,9 +1160,11 @@ fn spawn_com0_console_reader(pipe_name: String, sandbox_id: SandboxId) {
 
 /// Adopt an accepted HvSocket as a [`Connection`] (a **safe** seam — no raw-handle
 /// contract, no `unsafe`, unlike the AVF twin's `from_owned_vsock_fd` + `libc`),
-/// read the first frame, ensure it's `SandboxControlHello`, and hand the connection
-/// to the backend's `accept_control_handshake`. The peer's hypervisor-stamped
-/// `VmId` rides through `from_owned_hvsocket` into `PeerInfo.vm_id`.
+/// read the first frame, ensure it's a `SandboxControlHello` bound to THIS
+/// listener's sandbox (the shared [`read_bound_control_hello`] middle), and hand
+/// the connection to the backend's `accept_control_handshake`. The peer's
+/// hypervisor-stamped `VmId` rides through `from_owned_hvsocket` into
+/// `PeerInfo.vm_id`.
 async fn handshake_one_conn(
     backend: Arc<NativeWindowsVmBackend>,
     sandbox_id: SandboxId,
@@ -1580,75 +1173,8 @@ async fn handshake_one_conn(
     let (sock, peer_vm_id) = owned.into_parts();
     let mut conn = Connection::from_owned_hvsocket(sock, peer_vm_id)
         .map_err(|e| SandboxError::Backend(format!("wrap hvsocket: {e}")))?;
-
-    let frame: ipc::ClientFrame = match conn.recv().await {
-        Ok(Some(f)) => f,
-        Ok(None) => {
-            return Err(SandboxError::Backend(
-                "guest closed connection before first frame".into(),
-            ));
-        }
-        Err(e) => {
-            return Err(SandboxError::Backend(format!("read first frame: {e}")));
-        }
-    };
-    let hello = match frame.body {
-        Some(ipc::client_frame::Body::SandboxControlHello(h)) => h,
-        Some(_) | None => {
-            let _ = send_handshake_error(
-                &mut conn,
-                frame.request_id,
-                "expected SandboxControlHello as first frame",
-            )
-            .await;
-            return Err(SandboxError::Backend(
-                "first frame was not SandboxControlHello".into(),
-            ));
-        }
-    };
-
-    let claimed = match Uuid::from_slice(&hello.sandbox_id_bytes) {
-        Ok(u) => SandboxId(u),
-        Err(_) => {
-            let _ = send_handshake_error(
-                &mut conn,
-                frame.request_id,
-                "sandbox_id_bytes must be a 16-byte UUID",
-            )
-            .await;
-            return Err(SandboxError::Backend("bad sandbox_id_bytes".into()));
-        }
-    };
-    if claimed != sandbox_id {
-        let _ = send_handshake_error(
-            &mut conn,
-            frame.request_id,
-            "claimed sandbox_id does not match this listener's UVM",
-        )
-        .await;
-        return Err(SandboxError::Backend(
-            "sandbox_id mismatch on per-UVM listener".into(),
-        ));
-    }
-    let nonce: [u8; 32] = match hello.nonce.as_slice().try_into() {
-        Ok(n) => n,
-        Err(_) => {
-            let _ =
-                send_handshake_error(&mut conn, frame.request_id, "nonce must be 32 bytes").await;
-            return Err(SandboxError::Backend("bad nonce length".into()));
-        }
-    };
-
-    backend
-        .accept_control_handshake(
-            conn,
-            SandboxControlHello {
-                sandbox_id,
-                nonce,
-                request_id: frame.request_id,
-            },
-        )
-        .await
+    let hello = read_bound_control_hello(&mut conn, sandbox_id, "this listener's UVM").await?;
+    backend.accept_control_handshake(conn, hello).await
 }
 
 #[cfg(test)]
@@ -1660,6 +1186,7 @@ mod tests {
     };
     use proxenos_credentials::BrokerImpl;
     use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
     use std::os::windows::io::OwnedSocket;
     use tempfile::TempDir;
@@ -1763,6 +1290,7 @@ mod tests {
         let nonce = [7u8; 32];
 
         env.backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -1801,6 +1329,7 @@ mod tests {
         // The nonce is consumed on a successful handshake.
         assert!(
             !env.backend
+                .control
                 .pending_nonces
                 .read()
                 .await
@@ -1818,6 +1347,7 @@ mod tests {
         let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
 
         env.backend
+            .control
             .pending_nonces
             .write()
             .await
@@ -1859,6 +1389,7 @@ mod tests {
         let peer_vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
 
         env.backend
+            .control
             .pending_nonces
             .write()
             .await

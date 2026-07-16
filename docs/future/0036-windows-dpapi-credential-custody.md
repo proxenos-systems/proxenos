@@ -2,10 +2,28 @@
 
 **Severity:** Deferred feature — a hard gate for the production Windows posture.
 
-**Status:** **Deferred** out of v1.0/phase-12 M12.5b (the privilege split) per the
-owner decision. The privilege *split* landed (the per-user daemon delegates the
-elevated HCS lifecycle to a narrow helper and never runs as SYSTEM); this stub
-tracks the **credential half** that completes the "per-user daemon" thesis.
+**Status:** **CLOSED IN FULL (byzantion/7.3, 2026-07-15 — both halves).**
+Deferred out of v1.0/phase-12 M12.5b (the privilege split) per the owner decision.
+The privilege *split* landed (the per-user daemon delegates the elevated HCS
+lifecycle to a narrow helper and never runs as SYSTEM); this stub tracked the
+**credential half** that completes the "per-user daemon" thesis. Two halves,
+split across two phase-7 milestones, both discharged:
+
+- **Half a — the broker-secret vault (keyring): DONE at byzantion/7.2.** `keyring`'s
+  `windows-native` feature is on; the Windows daemon boots doctor-enabled against
+  the real Credential Manager; per-user custody is proven (see "What to do" items
+  1–3 below, all discharged). Evidence + the DPAPI session-type matrix: the
+  byzantion/phase-7 PRD 7.2 close.
+- **Half b — the mesh-identity keyfiles (owner-scoped ACLs): DONE at byzantion/7.3.**
+  `keyfile.rs`'s `cfg(not(unix))` silent `Ok(())` is GONE: `check_permissions`
+  refuses any DACL grant beyond owner/SYSTEM/Administrators (the unix `0600`
+  twin, the error naming the offending principal) and `create` writes through
+  `proxenos_ipc::create_owner_only_file` — a share-nothing handle whose
+  protected owner-only DACL is set before anyone else can open the file (the
+  mode-at-`open(2)` twin). The Win32 ACL helper lives in `proxenos-ipc`
+  (`file_acl.rs`); proxenos-mesh stays `unsafe`-free. Both `transport.key` and
+  `capability.key` ride the same functions. Evidence: the byzantion/phase-7
+  PRD 7.3 close (the live loose-ACL refusal recorded on Mjolnir).
 
 ## The gap
 
@@ -21,20 +39,30 @@ daemon boots + drives the split" from "wincred works").
 
 ## What to do
 
-1. Enable `keyring`'s `windows-native` feature on the workspace dep (a NEW feature
-   on the existing crate, not a new crate) — or add a small `wincred` `StorageBackend`
-   if the `keyring` surface doesn't give per-user DPAPI custody cleanly.
-2. Verify on Mjolnir that the Windows daemon's `KeyringBackend` reads/writes
-   per-user (not machine-scope) and that the backend doctor passes — then drop the
-   e2e's `PROXENOS_SKIP_BACKEND_DOCTOR`.
-3. Confirm a credential enrolled by the per-user daemon is **not** readable by
-   another user / by SYSTEM (the user-scoping the thesis depends on).
+1. ~~Enable `keyring`'s `windows-native` feature on the workspace dep~~ **DONE
+   (byzantion/7.2)** — the feature is on; keyring's Credential Manager store gives
+   per-user DPAPI custody cleanly, so the `wincred` `StorageBackend` fallback did
+   not fire and no `proxenos-credentials` code changed.
+2. ~~Verify on Mjolnir that the daemon's `KeyringBackend` is per-user and the doctor
+   passes — then drop the e2e's `PROXENOS_SKIP_BACKEND_DOCTOR`~~ **DONE
+   (byzantion/7.2)** — the doctor passes against the real vault in a DPAPI-capable
+   (interactive/console) session; the `windows_daemon_e2e` spawn dropped the skip
+   and runs doctor-enabled (3/3).
+3. ~~Confirm a daemon-enrolled credential is **not** readable by another user / by
+   SYSTEM~~ **DONE (byzantion/7.2)** — owner reads back (blob-hash match); a second
+   local user and SYSTEM both get `ERROR_NOT_FOUND` (1168).
+4. ~~**(half b, byzantion/7.3)** Enforce owner-scoped ACLs on the mesh keyfiles
+   (`keyfile.rs`'s Windows arm), the unix-`0600` twin~~ **DONE
+   (byzantion/7.3)** — see the half-b status entry above. Nothing remains.
 
 ## Trigger / revisit
 
-Before the native-Windows tier is offered as a production posture (the v1.0
-public-release Windows story). Until then the privilege split is the structural
-least-authority win; this completes it for credentials.
+Discharged — the per-user thesis is complete for credentials (privilege split
+at M12.5b, vault custody at 7.2, keyfile custody at 7.3). The recorded tier
+ABOVE this posture (VBS/VSM trustlet custody) remains `future/0032`, on its
+own demand-driven trigger; DPAPI-wrapping the keyfile contents was DECLINED
+(phase-7 ledger entry 2 — parity beats asymmetric strength), revisited only on
+a cross-platform at-rest-wrap decision or 0032 going live.
 
 ## References
 

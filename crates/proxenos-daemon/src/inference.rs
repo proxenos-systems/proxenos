@@ -631,6 +631,8 @@ mod tests {
                 std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o600))
                     .unwrap();
             }
+            #[cfg(windows)]
+            proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         }
         let store = Store::open(dir).await.unwrap();
         let audit: Arc<dyn AuditLog> =

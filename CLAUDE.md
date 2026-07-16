@@ -240,6 +240,32 @@ ceiling ceremonies under `Production` + the M1.5 SE root; the fleet ends at
 epoch 13, fsn1-only). Kinds stay **51**; one new IPC tag (98), no migration,
 no new dep.
 
+**Closed: byzantion/phase-7 — the Windows seat** (`0.19.0`; PRD
+`docs/prds/byzantion/phase-7-windows-seat.md`; ADR 0013): Windows parity in
+four moves — 7.1 the `future/0047` control-channel-host extraction (the three
+sandbox-backend twins single-sourced in an always-compiled
+`backend/control_host.rs` behind ONE `PeerAttribution` hook; net ≈ −670 LOC
+of duplicated logic, wire-invisible) · 7.2 the credential half of
+`future/0036` (keyring `windows-native` ON; the backend doctor real against
+Mjolnir's Credential Manager; the DPAPI session-type matrix — key-SSH is
+vault-dead, the interactive-token schtasks vehicle is the path; the per-user
+custody proof) · 7.3 mesh on Windows (the first-ever Windows mesh compile —
+ZERO debt; `future/0036` CLOSED IN FULL — `keyfile.rs`'s Windows arm enforces
+owner-only DACLs via the new `proxenos-ipc/file_acl.rs`, mesh stays
+`unsafe`-free; the hosted `windows` CI lane — clippy-only, now REQUIRED) ·
+7.4 the m74 capstone (`results/M7.4.jsonl` PASS on all eight arms, ZERO
+deferrals: Mjolnir joins by a phone-signed member-add ceremony — epoch 13→14
+under `Production` + the M1.5 SE root — and the seat is proven BOTH
+directions: presence + a2a with FleetPeer attribution, and mesh inference
+consumed FROM an HCS sandbox on Mjolnir (served by odin) AND served BY
+Mjolnir's LM Studio to a mac AVF sandbox with the ONE rewrite;
+`hosted_never_offered` re-asserted both ways). The M12.5b privilege split
+proved load-bearing at runtime (a helper on the interactive-token LIMITED
+token fails `HcsCreateComputeSystem` — the narrow helper needs its LocalSystem
+floor). Kinds stay **51**; ZERO new IPC tags, proto, migration, grants, deps
+(keyring gains a feature; the m74 runners live in the spike workspace).
+Deep-dive: `invariants.md` "Windows native sandbox" + the M7.x commit bodies.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -250,10 +276,11 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.18.1** (the
-adversarial-review fix batch — cancellation-safe store transactions, the
-loud audit-append tier, the app endpoint-toggle `toml_edit` port, and
-grooming; kinds UNCHANGED at 51, no IPC tag, no migration; the count moved
+Registered audit kinds total **51**; workspace version **0.19.0** (the
+byzantion/phase-7 close — the Windows seat: the `future/0047` control-host
+extraction, `future/0036` custody discharged in full, mesh on Windows + the
+hosted `windows` CI lane, the m74 capstone landing Mjolnir as a fleet member;
+kinds UNCHANGED at 51, no IPC tag, no migration, no new dep; the count moved
 49→51 back at byzantion/4.3 with the two `mesh.inference_*`
 kinds). The full version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
@@ -306,7 +333,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 billing (sketch) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 billing (sketch) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original

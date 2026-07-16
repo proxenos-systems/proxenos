@@ -3,9 +3,10 @@
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
-> phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 is a sketch (the
-> discovery phase was inserted as phase-5 at the phase-4 kickoff — fleet UI
-> and billing shifted to 6 and 7).
+> phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 OPEN (the Windows seat,
+> ratified 2026-07-13 — billing shifted again, 7 → 8; the discovery phase
+> was inserted as phase-5 at the phase-4 kickoff, which had shifted fleet UI
+> and billing to 6 and 7).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -31,7 +32,8 @@ v1.x extension phases; the phase-11 precedent). Pre-1.0, a phase close bumps the
 ## Phase plan
 
 Phase-1 is the serialized trunk (the transport one-way doors); phases 2–5 build on it
-in order; 6 and 7 ride the product layer. Detailed PRDs land per-phase as each opens.
+in order; 6 rides the product layer; 7 completes the seat-platform matrix (Windows);
+8 (billing) rides the product layer. Detailed PRDs land per-phase as each opens.
 
 ### byzantion/phase-1 — Mesh transport — **CLOSED 2026-07-04, `0.13.0`** ([PRD](phase-1-mesh-transport.md))
 
@@ -136,7 +138,22 @@ STAYED 51. All seven planning forks operator-ratified 2026-07-10 (the
 PRD's resolved-decisions ledger); the close text is in the PRD 6.5
 section.
 
-### byzantion/phase-7 — Billing and subscription (sketch)
+### byzantion/phase-7 — The Windows seat — **OPEN** ([PRD](phase-7-windows-seat.md))
+
+Windows parity: the fleet's third seat platform. Discharges the standing
+`future/0036` deferral in BOTH halves (keyring `windows-native` credential
+custody + the mesh-keyfile owner-scoped-ACL arm), pays the `future/0047`
+control-channel-host extraction as milestone 1 (the backend twins
+de-duplicated in the phase that validates on all three platforms anyway),
+brings `--features mesh` to Windows for the first time (compile debt + a
+hosted check/clippy CI lane), and closes with the m74 capstone: Mjolnir
+joins the real fleet by phone ceremony (`Production` + the SE root) and
+mesh inference over `proxenos/inference/1` records BOTH directions —
+Windows consuming AND Windows serving. Scope ratified 2026-07-13 (billing
+shifted 7 → 8, the second such shift); four milestones; close version
+`0.19.0`; audit kinds stay 51.
+
+### byzantion/phase-8 — Billing and subscription (sketch)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
 cost model is the input; ADR 0005's pricing precondition). Recorded direction:

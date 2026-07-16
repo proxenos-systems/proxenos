@@ -126,10 +126,13 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
         .arg(state_dir.path())
         .arg("--log-level")
         .arg("info")
-        // Isolate "the daemon boots" from "wincred works" on first bring-up (R3).
+        // Doctor-enabled since byzantion/7.2 (the M12.5b R3 skip is retired): the
+        // startup probe runs against the real Credential Manager, so this suite
+        // needs a DPAPI-capable session — an interactive/console logon, NOT a
+        // key-based SSH one (see the 7.2 session-type matrix; tools/fleet/
+        // win-custody-probe.ps1 -Mode probe checks a session in seconds).
         // (M12.5b retired PROXENOS_WINDOWS_ALLOW_ADMIN_BIND: the backend appends the
         // daemon's own user SID to the bind SDDL, covering both postures.)
-        .env("PROXENOS_SKIP_BACKEND_DOCTOR", "1")
         // A short reconcile interval (the default is 30s): the startup probe fires
         // before the brokered-flagship test registers its backend, so the pool is
         // only discovered on a later periodic tick. 2s keeps the wait_for_pool wait

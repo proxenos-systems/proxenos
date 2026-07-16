@@ -1,14 +1,27 @@
 # future/0047 — Sandbox backend twin de-duplication (or a checked parity tripwire)
 
-> **Status:** Recorded refactor option — raised by the 0.18.1 adversarial
-> code-quality review (F3) and deliberately deferred out of the patch.
-> Nothing here is a defect; the triplication is a *chosen* structure whose
-> enforcement is currently manual.
-> **Severity:** Low (maintainability liability, no runtime impact).
-> **Date:** 2026-07-12.
+> **Status: EXECUTED — remedy 1, at byzantion/7.1 (2026-07-13).** The
+> transport-agnostic control-channel host now lives in the always-compiled
+> `crates/proxenos-sandbox/src/backend/control_host.rs`, parameterized over
+> exactly ONE hook (`PeerAttribution` — the peer-kind word + the
+> `PeerInfo → Option<SandboxId>` lookup, implemented by the three backends
+> themselves). The VM-lifecycle axis needed NO parameterization — lifecycle
+> never entered the catalogued functions. Remedy 2 (the text-level parity
+> tripwire) is SUPERSEDED: with the twins' shared bodies single-sourced,
+> there is nothing left for a text comparison to guard; the standing
+> compile tripwire for the now-always-compiled shared code is the
+> byzantion/7.3 hosted `windows` CI lane. Still per-backend by design:
+> listener bind/accept loops + `Connection` construction (three genuinely
+> different transports), `create`/`destroy`, the supervisor tasks, and
+> Linux `reconcile_at_startup` (procfs + cgroup-scoped kills); the
+> macOS/Windows reconcile bodies collapsed into the shared
+> `orphan_active_rows`. Close detail in the phase-7 PRD's 7.1 close text.
+> **Severity:** — (discharged).
+> **Date:** 2026-07-12; executed 2026-07-13.
 > **Related:** `invariants.md` "Windows native sandbox — HCS Linux-UVM
 > backend" (the AVF-twin structure is normative there), ADR 0013 (the HCS
-> backend as the structural twin of AVF), `docs/architecture/sandboxing.md`.
+> backend as the structural twin of AVF), `docs/architecture/sandboxing.md`,
+> `docs/prds/byzantion/phase-7-windows-seat.md` (7.1).
 
 ## The measurement
 

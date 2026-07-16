@@ -413,9 +413,20 @@ fn recipe(name: &str) -> HarnessRecipe {
     }
 }
 
+/// An absolute host path in the running platform's own shape — the
+/// FAKE registry never touches the filesystem, but launch validation
+/// requires `Path::is_absolute()`, and a unix-style `/home/…` is not
+/// absolute on Windows.
+fn host_proj() -> PathBuf {
+    #[cfg(unix)]
+    return PathBuf::from("/home/op/proj");
+    #[cfg(windows)]
+    return PathBuf::from(r"C:\Users\op\proj");
+}
+
 fn params() -> LaunchParams {
     LaunchParams {
-        host_paths: vec![(MountRole::Workspace, PathBuf::from("/home/op/proj"))],
+        host_paths: vec![(MountRole::Workspace, host_proj())],
     }
 }
 
@@ -565,7 +576,7 @@ async fn launch_provisions_pre_issues_and_emits() {
             call.spec_mounts,
             vec![
                 Mount::Bind {
-                    host: PathBuf::from("/home/op/proj"),
+                    host: host_proj(),
                     guest: PathBuf::from("/workspace"),
                     readonly: false,
                 },

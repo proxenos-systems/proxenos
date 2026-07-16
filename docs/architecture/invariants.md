@@ -406,6 +406,32 @@ See also `docs/architecture/credentials.md`,
   (`sandbox_live_e2e.rs`) and macOS (`sandbox_live_e2e_macos.rs`) via an exact-value
   (sha256) credential check at the ready-gate. (The macOS ordering fix shipped in
   `eeb040c`; the Linux one in `4fda00e`.)
+- **The keyring OS store is per-user custody on all three platforms; the backend
+  doctor is real everywhere; `PROXENOS_SKIP_BACKEND_DOCTOR` is a test/dev hatch,
+  never a shipped posture** (byzantion/7.2, `future/0036` half a). On Windows the
+  store is the user's **Credential Manager vault** (`keyring`'s `windows-native`
+  feature — DPAPI-backed, `CRED_TYPE_GENERIC` / `CRED_PERSIST_ENTERPRISE`,
+  per-user by construction), the macOS Keychain and Linux Secret Service twins.
+  The feature flip is load-bearing, not cosmetic: keyring on Windows *without*
+  `windows-native` silently selects an in-process MOCK store, so the doctor would
+  false-pass against a fake — the anti-mock proof is the same real code path
+  passing in a DPAPI-capable session and failing outside one. **Session-type
+  constraint** (Windows dev-loop fact, recorded 2026-07-13 on Mjolnir): a
+  key-based SSH logon cannot unlock the user's DPAPI master key, so vault ops (and
+  the doctor, and any brokered enroll/rotate) fail with `NoStorageAccess`
+  (`ERROR_NO_SUCH_LOGON_SESSION`) over SSH and succeed in an interactive/console
+  session — the daemon's refuse-to-start doctor contract is therefore live on
+  Windows, and dev-loop runs use an interactive-token scheduled task, not the SSH
+  session. **Per-user boundary proven** (`future/0036` item 3): a credential
+  enrolled by the per-user daemon reads back for its owner but returns
+  `ERROR_NOT_FOUND` (1168) for both a second local user and SYSTEM — the vault is
+  the per-user DPAPI store, the strongest claim a file-less backend makes; SYSTEM
+  custody or a machine-scope store would re-open the IMDSv1 trap the M12.5b
+  privilege split exists to close. No `proxenos-credentials` code change was
+  needed (keyring's error enum maps through the existing `map_keyring_err` arms);
+  the recorded `wincred`-StorageBackend fallback did not fire. The cross-platform
+  hermetic test spawn helpers keep the skip (they run `--backend memory`, store-
+  independent by design). Full text: the byzantion/phase-7 PRD 7.2 close.
 
 ---
 
@@ -1475,10 +1501,41 @@ following are normative.
   transport-agnostic. Recorded on Mjolnir 2026-06-30 (`claude -p` replied `proxenos`).
   The LM Studio model must be loaded with enough context for Claude Code's ~20k-token
   system prompt — LM Studio's default 8k context 500s every request
-  (`n_keep >= n_ctx`). The credential half (user-scoped DPAPI custody) is the named
-  deferral (`docs/future/0036`; the Windows daemon stays on
-  `PROXENOS_SKIP_BACKEND_DOCTOR` until it lands — PRD acceptance criterion 6);
-  Lemonade + LM Studio Windows hardening is M12.7 (criterion 8, separable).
+  (`n_keep >= n_ctx`). The credential half (user-scoped DPAPI custody) that this
+  phase-12 flagship deferred **landed at byzantion/7.2** — the Windows daemon now
+  boots doctor-enabled against the real Credential Manager (`keyring` `windows-native`,
+  `future/0036` half a; see the "Credentials" section) and no longer runs on
+  `PROXENOS_SKIP_BACKEND_DOCTOR`; the mesh-keyfile custody half (`future/0036` half b)
+  landed at byzantion/7.3 (owner-scoped DACL enforcement — see "Mesh coordinator &
+  device identity"), closing `future/0036` IN FULL. Lemonade + LM Studio Windows
+  hardening is M12.7 (criterion 8, separable).
+
+- **The control-channel host is single-sourced across the three backends
+  (byzantion/7.1).** The transport-agnostic control-channel logic — the handshake
+  accept, the deliver-then-expose credential-env ordering, exec/attach/signal, the
+  hello parse, `orphan_active_rows` — lives ONCE in an always-compiled
+  `backend/control_host.rs`; `native_{linux,macos_vm,windows_vm}.rs` keep only their
+  genuinely-different transport (listener bind + accept, `Connection` adoption),
+  lifecycle (`create`/`destroy`, supervisor tasks), and one-line delegates. The seam
+  is exactly ONE hook — `PeerAttribution` (PID / CID / VmId GUID) — implemented by the
+  three backends themselves; the VM-lifecycle axis never enters it. Behavior-preserving
+  and WIRE-INVISIBLE: the shared refusal strings are single-sourced and the per-backend
+  peer-kind word + listener label are parameterized to stay byte-identical on the wire.
+  This is the parity discipline made STRUCTURAL — a Windows-only control-path
+  divergence now requires diverging shared code, which the hosted `windows` CI lane
+  dead-code-lints per-OS.
+
+- **Mjolnir is a permanent fleet seat (byzantion/7.4), and the Windows daemon runs
+  doctor-enabled.** The native-Windows box joined the real fleet by a phone-signed
+  member-add ceremony (epoch 14, `Production` + the durable M1.5 SE root) and served +
+  consumed mesh inference BOTH directions over `proxenos/inference/1` — the seat
+  boundary is the mesh ingress (`Requestor::FleetPeer`, the five-clause serving gate),
+  identical to the unix seats, gaining NO Windows-specific authority. The seat runs
+  proxd `--features mesh`, UNELEVATED, in a DPAPI-capable interactive-token session,
+  with the narrow HCS helper in its own LocalSystem context — the M12.5b split is
+  load-bearing at RUNTIME, not just install: a helper riding the interactive-token
+  LIMITED token fails `HcsCreateComputeSystem` (`hr=0x8037011b`); the privilege must
+  sit on the helper alone (`results/M7.4.jsonl`, recorded on Mjolnir 2026-07-16).
 
 ---
 
@@ -1874,8 +1931,20 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `verifier_policy` absent = `Production` (the explicit dev opt-in is
   `"allow-dev-software"`, WARN-logged; the startup line names the resolved
   policy). The transport secret is file-custodied
-  (`<state_dir>/mesh/transport.key`, 0600 enforced at startup, never
-  logged; the at-rest wrap rides `future/0036`). Production ALPNs are
+  (`<state_dir>/mesh/transport.key`, never logged) with owner-only custody
+  ENFORCED at startup on both platforms (byzantion/7.3, `future/0036`
+  discharged): unix `0600` + refuse-group/world ↔ Windows owner-only DACL +
+  refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
+  posture; the check cannot exclude SYSTEM/Administrators — a file ACL is no
+  boundary against the OS TCB; same `InsecurePermissions` refusal, the error
+  naming the offending principal). Creation is custody-at-birth on both:
+  0600 at `open(2)` / `proxenos_ipc::create_owner_only_file` (a share-nothing
+  handle whose protected owner-only DACL — owner + SYSTEM — is set before
+  anyone else can open the file). The Win32 ACL helper lives in
+  `proxenos-ipc` (`file_acl.rs`, beside the M12.5b pipe SDDL code);
+  proxenos-mesh stays `unsafe`-free. DPAPI-wrapping the file is DECLINED
+  (phase-7 ledger 2 — parity beats asymmetric strength); the at-rest-wrap
+  tier is `future/0032` VBS/VSM. Production ALPNs are
   namespaced `proxenos/<service>/<version>` and the registry is
   APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/coord/1`
   (bound — the coordination service: served by `proxenos-agora` AND, as of
@@ -2025,8 +2094,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   secrets) with a standing per-epoch export list DECOUPLED from import
   state; no subsequent import — including the monotonic-guard replay —
   may clobber a signed snapshot's export. Capability-key custody is the
-  transport-key idiom: `<state_dir>/mesh/capability.key`, 0600,
-  hex-seed, never logged, at-rest wrap rides `future/0036`.
+  transport-key idiom: `<state_dir>/mesh/capability.key`, hex-seed, never
+  logged, the same owner-only enforcement on both platforms (0600 /
+  owner-only DACL — byzantion/7.3, the same functions); the at-rest-wrap
+  tier is `future/0032`.
   The app carries a SECOND composer (byzantion/6.4, ceiling-only over
   the unchanged membership): it emits the same v3 schema under the same
   mint-mirror validation and the same explicit-LAN-only discipline;
