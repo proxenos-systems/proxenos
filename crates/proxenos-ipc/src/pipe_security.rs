@@ -13,8 +13,8 @@
 //! (each accepted pipe instance is recreated with it) and is freed with
 //! `LocalFree` on drop.
 //!
-//! All `unsafe` Win32 FFI in this crate stays here + `peer.rs` (`proxenos-ipc` is
-//! one of the allowed-`unsafe` crates).
+//! All `unsafe` Win32 FFI in this crate stays here + `peer.rs` + `file_acl.rs`
+//! (`proxenos-ipc` is one of the allowed-`unsafe` crates).
 
 use std::ffi::c_void;
 use std::io;
