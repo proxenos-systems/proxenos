@@ -79,6 +79,12 @@ impl BackendBuilder {
         Self::new(id, BackendKind::LmStudio, PagingPolicy::DemandPaged)
     }
 
+    /// A local vLLM-shaped backend (Pinned — one model per process, no
+    /// eviction; Local sovereignty; dual-flavor like oMLX and LM Studio).
+    pub fn vllm(id: BackendInstanceId) -> Self {
+        Self::new(id, BackendKind::Vllm, PagingPolicy::Pinned)
+    }
+
     /// A hosted Anthropic-shaped backend (Hosted paging, HostedTrusted).
     pub fn anthropic(id: BackendInstanceId) -> Self {
         Self::new(id, BackendKind::Anthropic, PagingPolicy::Hosted)
