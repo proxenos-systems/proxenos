@@ -630,6 +630,8 @@ mod tests {
                 std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o600))
                     .unwrap();
             }
+            #[cfg(windows)]
+            proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         }
         let (kernel, store) = build_kernel(dir).await;
         let transport_key_path = mesh_dir.join("transport.key");

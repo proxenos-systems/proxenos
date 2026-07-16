@@ -3006,6 +3006,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
+        #[cfg(windows)]
+        proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         let sup = MeshSupervisor::start(config(&paths, inert_keepalive(), vec![]))
             .await
             .unwrap();
@@ -3340,6 +3342,8 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&cap_path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
+        #[cfg(windows)]
+        proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         let (mut tap, sup) = start_tapped(config(&paths, inert_keepalive(), static_p)).await;
         let client = sup.a2a_client();
         let token = CancellationToken::new();

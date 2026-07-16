@@ -104,7 +104,9 @@ impl TestAgora {
     async fn start(dir: &Path, root: &MeshRoot, boot: &[u8]) -> Self {
         let key_path = dir.join("transport.key");
         if !key_path.exists() {
-            // Provision (inject) a fixed identity: hex seed, mode 0600.
+            // Provision (inject) a fixed identity: hex seed, owner-only
+            // custody (0600 / owner-only DACL — what load_transport_key
+            // demands).
             std::fs::write(&key_path, "aa".repeat(32)).unwrap();
             #[cfg(unix)]
             {
@@ -112,6 +114,8 @@ impl TestAgora {
                 std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
                     .unwrap();
             }
+            #[cfg(windows)]
+            proxenos_ipc::set_owner_only_acl(&key_path).unwrap();
         }
         let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
         let id = key.endpoint_id();

@@ -6,27 +6,51 @@
 //! bind it — is generated on first mesh startup and persisted PLAINTEXT at
 //! `<state_dir>/mesh/transport.key` with the sshd posture:
 //!
-//! - created atomically with mode 0600 (mode set AT CREATION, never
-//!   chmod-after-write);
-//! - startup HARD-REFUSES a group/world-accessible key file;
+//! - created atomically with owner-only custody in force BEFORE the first
+//!   secret byte lands (unix: mode 0600 set at `open(2)`, never
+//!   chmod-after-write; Windows: `proxenos_ipc::create_owner_only_file` — a
+//!   share-nothing handle whose protected owner-only DACL is set while nobody
+//!   else can open the file at all);
+//! - startup HARD-REFUSES a key file readable beyond its owner;
 //! - `Zeroizing` in memory; never logged (the `EndpointId` is what's logged).
 //!
+//! **Custody equivalence (byzantion/7.3, `future/0036` half b — stated
+//! once):** unix `0600` + refuse-group/world ↔ Windows owner-only DACL +
+//! refuse any grant beyond owner/SYSTEM/Administrators (the Win32-OpenSSH
+//! user-key posture). The Windows check cannot exclude SYSTEM/Administrators
+//! — they can take ownership regardless; a file ACL is no boundary against
+//! the OS TCB, exactly as `0600` is none against root. Its job is the same
+//! as unix's: no OTHER USER can read the key. Same refusal
+//! ([`KeyfileError::InsecurePermissions`]), same never-logged handling, same
+//! no-at-rest-wrap posture; the Win32 FFI lives in `proxenos-ipc` (this
+//! crate stays `unsafe`-free).
+//!
 //! No at-rest wrap (decision 2026-07-03): the daemon reads the key unattended
-//! (launchd/systemd), so a passphrase is out and a wrap key needs custody of
-//! its own; the recorded trigger is `future/0036` platform key custody. The
-//! NAMED residual gap is backup exfiltration — bounded by the three-keys rule
-//! (impersonate ONE device's `EndpointId`; never grants, never the root), and
-//! recovery is the frozen retirement mechanism (re-mint + snapshot omission).
+//! (launchd/systemd/logon task), so a passphrase is out and a wrap key needs
+//! custody of its own. DPAPI-wrapping on Windows is DECLINED for the same
+//! parity reason (byzantion/phase-7 ledger entry 2 — it would fork the
+//! on-disk format for zero cross-seat benefit); the recorded stronger tier
+//! is `future/0032` VBS/VSM custody. The NAMED residual gap is backup
+//! exfiltration — bounded by the three-keys rule (impersonate ONE device's
+//! `EndpointId`; never grants, never the root), and recovery is the frozen
+//! retirement mechanism (re-mint + snapshot omission).
 //!
 //! File format: 64 lowercase hex chars encoding the 32-byte Ed25519 seed —
 //! the same shape as the spike provisioner's `<device>.secret` artifacts, so
 //! an operator can seed a daemon's identity by copying a provisioned secret
-//! into place (the live-run mechanism).
+//! into place (the live-run mechanism). Two Windows provisioning traps: the
+//! copied file must be plain ASCII with no BOM (PowerShell 5's `>`/`Out-File`
+//! write UTF-16 — use `Set-Content -Encoding ascii -NoNewline`), and a file
+//! copied in by a DIFFERENT account is owned by that account, so any grant
+//! back to the daemon's user reads as "beyond the file owner" and is refused
+//! — transfer ownership too (the `chown` analogue:
+//! `icacls <path> /setowner <daemon-account>`).
 //!
 //! Since byzantion/3.1 the same custody discipline covers the seat's
 //! **capability signing key** (`<state_dir>/mesh/capability.key` — the
 //! private half of the cert's tag-9 slot, [`load_capability_key`]): same
-//! file format, same 0600 refusal, same never-logged rule. Two deliberate
+//! file format, same owner-only refusal (the custody equivalence above),
+//! same never-logged rule. Two deliberate
 //! differences from the transport key: it is OPTIONAL (absent = the
 //! outbound-refusal posture of the phase-3 rider — inbound serving and
 //! envelope verification need only cert slots), and it is NEVER generated
@@ -76,14 +100,33 @@ pub enum KeyfileError {
         /// The underlying error.
         source: std::io::Error,
     },
-    /// The key file is group- or world-accessible — refused wholesale (the
-    /// sshd posture); fix the mode (0600) or re-provision.
-    #[error("mesh key at {path} is group/world-accessible (mode {mode:o}); refusing")]
+    /// The key file is readable beyond its owner — refused wholesale (the
+    /// sshd posture). Unix: group/world bits set; fix the mode (0600).
+    /// Windows: the DACL grants a principal beyond owner/SYSTEM/
+    /// Administrators; fix the ACL or re-provision. The custody equivalence
+    /// is in the module docs; the fields are per-platform because the unix
+    /// evidence is a mode word and the Windows evidence is a principal — a
+    /// sentinel in the other field would be a field that lies.
+    #[cfg_attr(
+        unix,
+        error("mesh key at {path} is group/world-accessible (mode {mode:o}); refusing")
+    )]
+    #[cfg_attr(
+        windows,
+        error(
+            "mesh key at {path} is accessible to {principal} beyond owner/SYSTEM/Administrators; refusing"
+        )
+    )]
     InsecurePermissions {
         /// The offending path.
         path: String,
         /// The observed permission bits.
+        #[cfg(unix)]
         mode: u32,
+        /// The offending principal, rendered `NAME (SID)` (the SID is always
+        /// present — account names are locale-dependent).
+        #[cfg(windows)]
+        principal: String,
     },
     /// The key file is not 64 hex chars encoding 32 bytes.
     #[error("mesh key at {path} is malformed (expected 64 hex chars)")]
@@ -159,8 +202,10 @@ pub fn load_capability_key(
     }
 }
 
-/// The sshd-posture refusal: a group- or world-accessible key file is never
-/// read. (On Windows, ACL custody rides `future/0036`.)
+/// The sshd-posture refusal: a key file readable beyond its owner is never
+/// read (the custody equivalence in the module docs). Check-then-read has
+/// the same TOCTOU shape on both platforms (`metadata`/ACL read, then a
+/// fresh open) — deliberate parity with the unix arm, not a Windows gap.
 fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), KeyfileError> {
     #[cfg(unix)]
     {
@@ -173,8 +218,26 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
             });
         }
     }
-    #[cfg(not(unix))]
-    let _ = (path, meta);
+    #[cfg(windows)]
+    {
+        // ACLs live on the file's security descriptor, not in `Metadata` —
+        // the callers' stat result is only their existence probe here.
+        let _ = meta;
+        if let Some(principal) =
+            proxenos_ipc::acl_grants_beyond_owner(path).map_err(|e| KeyfileError::io(path, e))?
+        {
+            return Err(KeyfileError::InsecurePermissions {
+                path: path.display().to_string(),
+                principal,
+            });
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!(
+        "mesh key custody is unimplemented on this target: keyfile.rs enforces 0600 on \
+         unix and an owner-only DACL on Windows. A new target must add its arm here - \
+         never fall through to Ok(())."
+    );
     Ok(())
 }
 
@@ -202,6 +265,9 @@ fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
     if let Some(parent) = path.parent() {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
+        // The 0700 dir mode has no Windows twin BY DESIGN (byzantion/7.3):
+        // the key file's own DACL is the enforced boundary; the parent dir
+        // rides profile-dir inheritance. Don't add one.
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
         builder
@@ -209,20 +275,41 @@ fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
             .map_err(|e| KeyfileError::io(parent, e))?;
     }
 
-    // Atomic + mode-at-creation: write `<path>.tmp` opened with 0600 (the
-    // mode applies at open(2) — never chmod-after-write), sync, then rename
-    // into place. `create_new` refuses to follow a pre-existing tmp file.
+    // Atomic + custody-at-creation: write `<path>.tmp` with owner-only
+    // custody in force before the first secret byte lands (unix: 0600 at
+    // open(2), never chmod-after-write; Windows: a share-nothing handle
+    // whose protected owner-only DACL is set while nobody else can open the
+    // file). The rename is same-directory, which on Windows is what carries
+    // the explicit protected DACL over unchanged (a cross-directory move
+    // would re-inherit — don't relocate the tmp). `create_new` refuses to
+    // follow a pre-existing tmp file; failure paths remove the tmp, else a
+    // stranded one (e.g. an exFAT state dir, where the DACL set fails
+    // wholesale) would make every later create fail forever.
     let tmp = path.with_extension("key.tmp");
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut file = opts.open(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?;
-    file.write_all(hex.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| KeyfileError::io(&tmp, e))?;
+    let mut file = {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        opts.open(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?
+    };
+    #[cfg(windows)]
+    let mut file =
+        proxenos_ipc::create_owner_only_file(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?;
+    // Close before any cleanup: with the share-nothing Windows handle open,
+    // even our own by-name remove_file would fail.
+    let written = file
+        .write_all(hex.as_bytes())
+        .and_then(|()| file.sync_all());
     drop(file);
-    std::fs::rename(&tmp, path).map_err(|e| KeyfileError::io(path, e))?;
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(KeyfileError::io(&tmp, e));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        KeyfileError::io(path, e)
+    })?;
 
     Ok(TransportKey {
         secret: iroh::SecretKey::from_bytes(&seed),
@@ -246,6 +333,36 @@ fn decode_hex32(s: &str) -> Option<Zeroizing<[u8; 32]>> {
 mod tests {
     use super::*;
 
+    /// Provision a key file with the platform's owner-only custody — the
+    /// same posture the loaders demand, so every test is hermetic against
+    /// the ambient umask (unix) and the tempdir's inherited DACL (Windows:
+    /// a volume-root `%TEMP%` inherits `C:\`'s `BUILTIN\Users` grant, which
+    /// the real check refuses).
+    fn provision(path: &Path, contents: &str) {
+        std::fs::write(path, contents).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        #[cfg(windows)]
+        proxenos_ipc::set_owner_only_acl(path).unwrap();
+    }
+
+    /// Grant Everyone (S-1-1-0) read alongside the owner — the Windows twin
+    /// of `chmod 0640` for the refusal tests. icacls is fine for SETTING in
+    /// a test (the phase-7 ledger-3 objection is to PARSING its localized
+    /// output in production); `*S-1-1-0` is the locale-independent SID form.
+    #[cfg(windows)]
+    fn grant_everyone_read(path: &Path) {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "icacls /grant failed: {out:?}");
+    }
+
     #[test]
     fn first_startup_creates_0600_and_reload_is_stable() {
         let dir = tempfile::tempdir().unwrap();
@@ -260,6 +377,18 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600, "mode set at creation");
             let dir_mode = std::fs::metadata(path.parent().unwrap()).unwrap().mode();
             assert_eq!(dir_mode & 0o777, 0o700, "key dir created private");
+        }
+        #[cfg(windows)]
+        {
+            // The 0600 twin: the created key carries the protected
+            // owner-only DACL. Deliberately NO parent-dir assert — the dir
+            // ACL is out of custody scope (unix 0700 has no Windows twin by
+            // design; see create()).
+            assert_eq!(
+                proxenos_ipc::acl_grants_beyond_owner(&path).unwrap(),
+                None,
+                "owner-only DACL set at creation"
+            );
         }
 
         // The stable EndpointId is load-bearing: a reload yields the same key.
@@ -287,16 +416,58 @@ mod tests {
         ));
     }
 
+    /// The `group_or_world_accessible_key_is_refused` twin (chmod 0640 ↔ an
+    /// Everyone read grant), plus the ledger-2 requirement that the error
+    /// TEXT names the offending principal.
+    #[cfg(windows)]
+    #[test]
+    fn acl_grant_beyond_owner_key_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("transport.key");
+        load_or_create_transport_key(&path).unwrap();
+        grant_everyone_read(&path);
+        let err = load_or_create_transport_key(&path).unwrap_err();
+        assert!(matches!(err, KeyfileError::InsecurePermissions { .. }));
+        let text = err.to_string();
+        assert!(
+            text.contains("S-1-1-0"),
+            "the refusal names the offending principal: {text}"
+        );
+    }
+
+    /// The load-bearing Windows creation test (no unix twin): the created
+    /// DACL is PROTECTED, so custody holds even under a parent directory
+    /// that grants Everyone with inheritance — the actual content of unix's
+    /// "mode set at creation, regardless of umask".
+    #[cfg(windows)]
+    #[test]
+    fn created_key_dacl_is_protected_from_a_permissive_parent_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("mesh");
+        std::fs::create_dir_all(&parent).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&parent)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)(R)"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "icacls on parent failed: {out:?}");
+
+        let path = parent.join("transport.key");
+        let key = load_or_create_transport_key(&path).unwrap();
+        assert_eq!(
+            proxenos_ipc::acl_grants_beyond_owner(&path).unwrap(),
+            None,
+            "the protected DACL defeats parent-dir inheritance"
+        );
+        let again = load_or_create_transport_key(&path).unwrap();
+        assert_eq!(again.endpoint_id(), key.endpoint_id());
+    }
+
     #[test]
     fn malformed_key_file_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("transport.key");
-        std::fs::write(&path, "not hex").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        provision(&path, "not hex");
         assert!(matches!(
             load_or_create_transport_key(&path).unwrap_err(),
             KeyfileError::Malformed { .. }
@@ -318,12 +489,7 @@ mod tests {
         // Provisioned: adopts the identity, same checks as the create path.
         let seed = [7u8; 32];
         let expected = *iroh::SecretKey::from_bytes(&seed).public().as_bytes();
-        std::fs::write(&path, encode_hex(&seed)).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        provision(&path, &encode_hex(&seed));
         assert_eq!(load_transport_key(&path).unwrap().endpoint_id(), expected);
 
         // Loose permissions refused, exactly like the create path's loader.
@@ -334,6 +500,14 @@ mod tests {
             assert!(matches!(
                 load_transport_key(&path).unwrap_err(),
                 KeyfileError::InsecurePermissions { mode: 0o640, .. }
+            ));
+        }
+        #[cfg(windows)]
+        {
+            grant_everyone_read(&path);
+            assert!(matches!(
+                load_transport_key(&path).unwrap_err(),
+                KeyfileError::InsecurePermissions { .. }
             ));
         }
     }
@@ -352,16 +526,14 @@ mod tests {
         // the seed (what the ceremony request will carry).
         let seed = [9u8; 32];
         let expected = proxenos_mesh_cert::CapabilityKey::from_seed(&seed).public_bytes();
-        std::fs::write(&path, encode_hex(&seed)).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        provision(&path, &encode_hex(&seed));
         let key = load_capability_key(&path).unwrap().expect("provisioned");
         assert_eq!(key.public_bytes(), expected);
 
         // Loose permissions refused, exactly like the transport loaders.
+        // (The re-provision below restores custody either way — unix by the
+        // 0600 chmod, Windows because set_owner_only_acl replaces the whole
+        // DACL.)
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -370,16 +542,18 @@ mod tests {
                 load_capability_key(&path).unwrap_err(),
                 KeyfileError::InsecurePermissions { mode: 0o640, .. }
             ));
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            grant_everyone_read(&path);
+            assert!(matches!(
+                load_capability_key(&path).unwrap_err(),
+                KeyfileError::InsecurePermissions { .. }
+            ));
         }
 
         // Malformed content refused.
-        std::fs::write(&path, "not hex").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        provision(&path, "not hex");
         assert!(matches!(
             load_capability_key(&path).unwrap_err(),
             KeyfileError::Malformed { .. }
@@ -394,12 +568,7 @@ mod tests {
         let path = dir.path().join("transport.key");
         let seed = [7u8; 32];
         let expected = *iroh::SecretKey::from_bytes(&seed).public().as_bytes();
-        std::fs::write(&path, encode_hex(&seed)).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
+        provision(&path, &encode_hex(&seed));
         let key = load_or_create_transport_key(&path).unwrap();
         assert_eq!(key.endpoint_id(), expected);
     }
