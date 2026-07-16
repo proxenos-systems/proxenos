@@ -126,20 +126,20 @@ async fn exec_sh(
     }
 }
 
+#[cfg(windows)]
 async fn connect(flags: &Flags) -> anyhow::Result<Connection> {
-    #[cfg(windows)]
-    {
-        if flags.get("state-dir").is_none() {
-            let default = proxenos_ipc::default_pipe_name();
-            let name = flags
-                .get("pipe")
-                .map(str::to_string)
-                .unwrap_or_else(|| default.to_string_lossy().to_string());
-            return Connection::connect_pipe(&name)
-                .await
-                .map_err(|e| anyhow!("connect pipe {name}: {e}"));
-        }
-    }
+    let default = proxenos_ipc::default_pipe_name();
+    let name = flags
+        .get("pipe")
+        .map(str::to_string)
+        .unwrap_or_else(|| default.to_string_lossy().to_string());
+    Connection::connect_pipe(&name)
+        .await
+        .map_err(|e| anyhow!("connect pipe {name}: {e}"))
+}
+
+#[cfg(unix)]
+async fn connect(flags: &Flags) -> anyhow::Result<Connection> {
     let state_dir = PathBuf::from(flags.require("state-dir")?);
     let discovery = state_dir.join("socket-path");
     let socket = PathBuf::from(
