@@ -1,0 +1,16 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "After adjusting the brake pads, the car's braking system felt much stronger with an 8-inch wheel upgrade.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 25,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 866,
+    "total_tokens": 891
+  }
+}

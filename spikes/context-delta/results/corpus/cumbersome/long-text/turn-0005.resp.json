@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The inventory listed 53 pieces of processed iron ore for shipment.",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user wants a single, short sentence that mentions two specific items: 'iron' and the number '53'.\n2.  **Constraint Check:** The response must be natural-sounding while incorporating both elements.\n3.  **Drafting - Attempt 1 (Focus on quantity):** There were 53 pieces of iron detected near the site. (Simple, effective)\n4.  **Drafting - Attempt 2 (Focus on measurement):** The blacksmith hammered 53 large ingots of raw iron. (More descriptive, still short)\n5.  **Selection:** Attempt 1 is concise and directly addresses the prompt without unnecessary elaboration.\n\n6.  **Final Output Generation:** Select a clear, definitive sentence incorporating 'iron' and '53'.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 192,
+    "completion_tokens_details": {
+      "reasoning_tokens": 174
+    },
+    "prompt_tokens": 500,
+    "total_tokens": 692
+  }
+}

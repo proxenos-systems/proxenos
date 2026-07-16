@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is setting up a sequence of tasks (Synthetic corpus turns) where I must generate a single, short sentence for each turn, constrained by two keywords: a specific geological/color term and a corresponding number.\n",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

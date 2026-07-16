@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The meridian marks the line of highest north-south position on Earth.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

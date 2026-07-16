@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A fjord is a deep, narrow inlet of the sea carved by glaciers.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

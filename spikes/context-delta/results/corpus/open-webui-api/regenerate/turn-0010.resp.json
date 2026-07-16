@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper trees grow at location 309.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

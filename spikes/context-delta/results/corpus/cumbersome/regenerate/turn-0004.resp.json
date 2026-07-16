@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Aight, bet! 🔥 We'll hit 'em all then and see where we land. Since you said let's just go with it, I'm gonna start us off with a **Wild Fact** to kick things off. Get ready for your brain to do the *pop*. 🧠\n\nDid you know that **a group of flamingos is called a \"flamboyance\"?** 😂\n\nIt's fitting, right? They are seriously extra.\n\nNow... does that fact make us feel like we wanna:\n1. **Vibe with some music recommendation** to match the sheer fabulousness of flamingos? 🎶\n2. Or should we pivot and get into a **Pizza Debate** (e.g., Pineapple belongs on pizza, yes or no)? 🍕\n\nYour call, bro! 👇",
+    "reasoning_content": "\nThe user is continuing the playful, conversational tone (\"Mang,\" \"let's do it right up\"). They have previously indicated a willingness to engage with different topics (Wild Fact, Music Vibe Check, Pizza Debate).\n\nSince they used \"Hell yea mang, let’s do it right up,\" it suggests enthusiasm and readiness for *any* suggestion. I should pick one of the suggested options or offer a small selection to maintain the fun momentum.\n\nI think offering a fun, surprising fact is a good way to keep the energy high while delivering immediate content. I will pivot to giving an interesting random fact.\n\n**Plan:**\n1. Acknowledge the enthusiastic agreement.\n2. Deliver an engaging, unexpected \"Wild Fact.\"",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 326,
+    "completion_tokens_details": {
+      "reasoning_tokens": 151
+    },
+    "prompt_tokens": 629,
+    "total_tokens": 955
+  }
+}

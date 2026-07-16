@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A lantern is a source of light, often used for illumination at height 31.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood is known for its fragrant aroma and durable properties.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

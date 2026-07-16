@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is running a sequence of prompts (Synthetic corpus turns). Each turn requires a single, short sentence mentioning a specific word and a corresponding number. I must adhere to the persona: \"terse synthetic-corpus assistant",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The store shelf displayed exactly 13 different types of soy milk.",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user wants a \"short sentence\" that mentions two specific items: 'soy' and the number '13'.\n2.  **Constraint Checklist & Confidence Score:**\n    *   Short sentence? Yes.\n    *   Mention 'soy'? Yes.\n    *   Mention '13'? Yes.\n    *   Confidence Score: 5/5 (Straightforward creative writing task).\n3.  **Drafting - Attempt 1 (Focus on product):** The store received a shipment of 13 containers of soy beans. (A bit dry, but works.)\n4.  **Drafting - Attempt 2 (Focus on quantity/variety):** There are 13 different varieties of soy milk available in the market. (Natural flow.)\n5.  **Selecting the Best Option:** Attempt 2 is clear and flows well. I will refine it to be punchy and short, matching the pattern established in previous turns.\n\n6.  **Final Sentence Construction:** The pantry stocked exactly 13 varieties of soy products.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 250,
+    "completion_tokens_details": {
+      "reasoning_tokens": 232
+    },
+    "prompt_tokens": 539,
+    "total_tokens": 789
+  }
+}

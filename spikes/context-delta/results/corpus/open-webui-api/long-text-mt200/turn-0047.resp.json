@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A harbor is a safe haven for ships, situated at maritime location 47.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

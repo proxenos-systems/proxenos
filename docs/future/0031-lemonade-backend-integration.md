@@ -264,6 +264,20 @@ the spike above, **build pairwise natively, do not adopt**. Either way,
 `BackendKind::Lemonade` + the auth boundary + the NPU-fallback routing + the version
 pin are common groundwork.
 
+**Status check 2026-07-15 — the trigger has NOT fired.** #2187 is out of draft
+(ready for review, last commit 2026-07-14) but still open. What *did* merge
+(2026-07-12) is the sibling fix **PR #2664** ("forward ctx_size to auto-loaded
+models," closes #2663): its sole `/v1/messages` touch threads the request
+body's `ctx_size` into auto-load — real progress on the auto-load-at-4096
+failure class, but the Anthropic wire format carries no `ctx_size`, so Claude
+Code gains nothing directly. The actual Claude-Code blocker, **issue #2662**
+(the endpoint silently drops inline `role: system` messages,
+`thinking: {type: adaptive}`, and top-level `metadata` → empty `end_turn`
+responses), remains OPEN — its fix **PR #2673 was closed UNMERGED** (only its
+ctx_size portion re-landed as #2664). #1370 is also still open (its
+claimed-fix PR #2450 likewise closed unmerged; successor #2452 open).
+Stopgap-and-wait stands; the event to watch is #2187 merging.
+
 The broader signal strengthens the wait: the reasoning gap is closing on **all three**
 local engines, not just Lemonade. vLLM's native `/v1/messages` already emits `thinking`
 (issue #29915 → **PR #33671, merged**); llama.cpp added thinking-block support to its
@@ -282,8 +296,11 @@ time-boxed, cheap-to-delete bridge.
 - v1.0/phase-7 — the deferred cross-flavor translation (Path B finally builds it).
 - Deep-dive: "Running Lemonade server on Bazzite for Strix Halo" — deployment eval
   + the proxd integration decisions distilled above.
-- Upstream: `lemonade-sdk/lemonade` issues #1370, #1511, PRs #1423 (closed) / #2187
-  (draft); vLLM issue #29915 → PR #33671 (merged); llama.cpp issue #20090 (fixed);
+- Upstream: `lemonade-sdk/lemonade` issues #1370, #1511, #2662 (Claude Code
+  empty responses — dropped fields), PRs #1423 (closed) / #2187 (open,
+  ready-for-review as of 2026-07-15) / #2664 (merged — ctx_size auto-load
+  forwarding only) / #2673 + #2450 (closed unmerged); vLLM issue #29915 →
+  PR #33671 (merged); llama.cpp issue #20090 (fixed);
   `docs/server/server_spec.md` (the "initial" Anthropic endpoint scope).
 - Build-vs-adopt spike (2026-06-30) — vendoring candidates inspected at pinned
   commits: `lipish/llm-connector`@16a9269 (MIT), `temm1e-labs/temm1e`@7cb5b5c (MIT,

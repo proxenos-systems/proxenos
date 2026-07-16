@@ -1,0 +1,4 @@
+scripts/.venv/
+# Provision artifacts (milestone 3+): spike-grade device secrets + the
+# software-root snapshot — regenerated per host, never committed.
+mesh-fixtures/

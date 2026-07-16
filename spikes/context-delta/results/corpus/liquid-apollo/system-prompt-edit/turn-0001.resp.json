@@ -1,0 +1,32 @@
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "Cool facts talk",
+          "reasoning_content": "",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      }
+    ],
+    "created": 1784139862,
+    "id": "chatcmpl-fw2kixv00coe9844dlrv3f",
+    "model": "google/gemma-4-e4b",
+    "object": "chat.completion",
+    "stats": {},
+    "system_fingerprint": "google/gemma-4-e4b",
+    "usage": {
+      "completion_tokens": 4,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 104,
+      "total_tokens": 108
+    }
+  },
+  "stream": false
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The harbor rests at 307.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

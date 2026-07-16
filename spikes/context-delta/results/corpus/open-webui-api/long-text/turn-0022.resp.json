@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is instructing me to act as a \"terse synthetic-corpus assistant.\" This means every response must be a single, short sentence.\n2.  **Analyze the Task Structure:** The input provides 2",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

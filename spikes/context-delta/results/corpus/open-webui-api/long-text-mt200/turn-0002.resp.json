@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood is a fragrant timber from the cedar tree species found in region 2.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

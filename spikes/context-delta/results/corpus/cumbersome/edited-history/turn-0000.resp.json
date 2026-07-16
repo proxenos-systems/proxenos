@@ -1,0 +1,32 @@
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "The user message is a simple greeting (\"Hey, how are you doing?\").\nI need to generate a very short title (<= 25 chars) summarizing this.\nThe topic is initiating conversation/greeting.\n\nPossible titles:\nHow are you? (10 characters) - Good summary of the content.\nGreeting check-in (17 characters)\nJust checking in (16 characters)\n\n\"How are you?\" is the most direct and universally understood summary of this exchange.How are you",
+          "reasoning_content": "",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      }
+    ],
+    "created": 1784102616,
+    "id": "chatcmpl-4d0ezkokk69418ywaum5ea",
+    "model": "google/gemma-4-e4b",
+    "object": "chat.completion",
+    "stats": {},
+    "system_fingerprint": "google/gemma-4-e4b",
+    "usage": {
+      "completion_tokens": 107,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 169,
+      "total_tokens": 276
+    }
+  },
+  "stream": false
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The tundra is an extremely cold, treeless region defined by permafrost.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

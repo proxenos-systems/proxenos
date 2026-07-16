@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A fjord is a long, deep inlet of the sea carved by glacial erosion.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

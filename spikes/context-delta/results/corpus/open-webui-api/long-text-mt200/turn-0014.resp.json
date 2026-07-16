@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Obsidian is a naturally occurring volcanic glass found in geological strata at level 14.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

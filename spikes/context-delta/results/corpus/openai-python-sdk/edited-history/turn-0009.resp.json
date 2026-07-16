@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper is connected to the value 209.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

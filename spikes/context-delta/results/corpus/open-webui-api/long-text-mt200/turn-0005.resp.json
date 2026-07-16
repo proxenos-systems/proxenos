@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A fjord is a long, narrow, deep inlet of the sea, often found in region 5.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

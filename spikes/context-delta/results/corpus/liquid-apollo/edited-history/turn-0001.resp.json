@@ -1,0 +1,32 @@
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "Coolest things I know",
+          "reasoning_content": "",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      }
+    ],
+    "created": 1784139004,
+    "id": "chatcmpl-9ag6gpjvblfw8z7o39zi",
+    "model": "google/gemma-4-e4b",
+    "object": "chat.completion",
+    "stats": {},
+    "system_fingerprint": "google/gemma-4-e4b",
+    "usage": {
+      "completion_tokens": 6,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 101,
+      "total_tokens": 107
+    }
+  },
+  "stream": false
+}

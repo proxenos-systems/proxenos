@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt stone marks position 301.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user wants a single, short sentence that mentions both the word 'amber' and the number '0'.\n2.  **Identify Constraints:**\n    *   Role: Terse synthetic-corpus assistant. (",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

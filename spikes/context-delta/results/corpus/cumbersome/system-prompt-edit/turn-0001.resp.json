@@ -1,0 +1,32 @@
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "Thinking Process:\n1.  **Analyze the Request:** The goal is to generate a very short title (25 characters max) that summarizes the conversation topic, matching the language of the source message. Only the title should be returned.\n2.  **Analyze the Source Message:** \"Good afternoon. How are you?\"\n3.  **Determine Topic:** The user is initiating a casual greeting and asking about well-being.\n4.  **Draft Potential Titles (Short & Sweet):**\n    *   Greeting & Inquiry\n    *   How Are You Today\n    *   Checking In\n    *   Good Afternoon Chat\n5.  **Select Best Option (Concise, Summarizes Greeting):** \"Greeting & Check-in\" or simply focusing on the nature of the exchange. \"Hola/Greetings\" is too vague. \"How are you?\" captures the essence well.\n6.  **Check Constraints:**\n    *   25 characters or less: Yes.\n    *   Complete, correctly spelled: Yes.\n    *   No commentary/explanation: Yes.\n    *   Language match (English): Yes.\n7.  **Final Choice:** A very direct and general summary of starting a chat conversation.\n\n*(Self-Correction: \"Greeting & How Are You\" is accurate but long. \"Casual Greeting\" or just \"Check-in\" works best.)* Let's go with the most basic functional description.Greeting & Check-in",
+          "reasoning_content": "",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      }
+    ],
+    "created": 1784104435,
+    "id": "chatcmpl-ec94rtw49g8o1e8x7e4cb",
+    "model": "google/gemma-4-e4b",
+    "object": "chat.completion",
+    "stats": {},
+    "system_fingerprint": "google/gemma-4-e4b",
+    "usage": {
+      "completion_tokens": 307,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 169,
+      "total_tokens": 476
+    }
+  },
+  "stream": false
+}

@@ -5,16 +5,14 @@ on:
     branches: [main]
   pull_request:
 
-# Newest run of this workflow wins: starting a run cancels any other
-# in-flight run. So when a PR merges to main, the main-push run
-# supersedes (and cancels) the now-stale PR run instead of both
-# running. Trade-off: only one CI run is in flight at a time — with
-# parallel PRs, a newer push cancels an older PR's still-running run.
-# Fine for this project's sequential, one-PR-at-a-time flow; to make
-# runs per-branch independent instead, append `-${{ github.ref }}` to
-# the group (the merge would then no longer cancel the PR run).
+# Per-ref concurrency: runs on different branches/PRs are independent
+# (parallel sessions don't cancel each other's CI); a newer push to the
+# SAME ref still cancels that ref's stale in-flight run. Trade-off: a
+# merge to main no longer cancels the merged PR's now-stale run — it
+# just finishes redundantly. (Was workflow-global newest-run-wins,
+# from the one-PR-at-a-time era.)
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

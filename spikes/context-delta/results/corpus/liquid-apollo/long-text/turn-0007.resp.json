@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Golf is now checking in from site 7.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

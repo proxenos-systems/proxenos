@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A rivulet is a small stream or brook flowing in a narrow channel.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

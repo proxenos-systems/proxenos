@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Ember represents glowing, residual heat from a past fire at state 44.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

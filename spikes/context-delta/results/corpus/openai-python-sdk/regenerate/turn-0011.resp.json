@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Krill swim in the deep at 350.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

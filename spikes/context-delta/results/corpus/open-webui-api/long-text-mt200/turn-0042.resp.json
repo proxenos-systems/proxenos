@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood is aromatic timber from the cedar tree species prevalent in region 42.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper trees are evergreen conifers, often found in mountainous regions.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

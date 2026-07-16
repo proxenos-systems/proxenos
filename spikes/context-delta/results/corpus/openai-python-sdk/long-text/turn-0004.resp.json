@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Ember glows with residual heat, representing the fourth stage of a fire.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

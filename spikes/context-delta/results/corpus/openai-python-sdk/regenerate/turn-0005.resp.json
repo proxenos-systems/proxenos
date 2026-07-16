@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The fjord stretches to 305.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

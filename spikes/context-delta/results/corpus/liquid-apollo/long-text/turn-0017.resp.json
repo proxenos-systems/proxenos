@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Quebec reports being active at station 17.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

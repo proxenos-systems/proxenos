@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The nadir is the point directly below an observer, located at depth 13.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

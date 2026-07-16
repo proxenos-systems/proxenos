@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Tango arrived at sector 20 an hour ago.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

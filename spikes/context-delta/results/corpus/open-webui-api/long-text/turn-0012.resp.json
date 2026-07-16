@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is setting up a sequence of requests (synthetic corpus turns). The core instruction is to act as a \"terse synthetic-corpus assistant\" and answer in \"one short sentence.\" Each turn has specific constraints:",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

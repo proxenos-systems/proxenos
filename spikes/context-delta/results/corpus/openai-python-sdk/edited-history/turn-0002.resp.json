@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood is present in the data for turn 202.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

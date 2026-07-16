@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Ember is glowing remains from a fire, often found in the ash pile at position 24.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

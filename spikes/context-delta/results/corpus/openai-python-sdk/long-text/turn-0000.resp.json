@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber is found in fossilized resin, often associated with the zero point of time.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

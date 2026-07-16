@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The lantern is observed at sequence 251.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

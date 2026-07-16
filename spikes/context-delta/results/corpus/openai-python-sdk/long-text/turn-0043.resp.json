@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The delta is the landform where a river deposits its sediment into a larger body of water.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

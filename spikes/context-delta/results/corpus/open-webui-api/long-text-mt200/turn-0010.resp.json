@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Krill are small crustaceans found in the ocean at depth level 10.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

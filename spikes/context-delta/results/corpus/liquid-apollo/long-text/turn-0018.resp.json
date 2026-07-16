@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Romeo is stationed at post 18 for the night.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

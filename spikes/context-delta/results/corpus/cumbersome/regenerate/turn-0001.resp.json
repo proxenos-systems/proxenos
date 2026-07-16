@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Yo! Thanks, my guy. I appreciate the vibes! 😎 What can I help you with today?",
+    "reasoning_content": "\nThe user is giving a highly informal, complimentary message (\"Sup bro, you are are the coolest, nocap, straight bussin\"). This is pure casual slang and praise.\n\n1.  **Analyze the intent:** The user is trying to be friendly and compliment the AI.\n2.  **Identify required action:** No external tools (like `searchWeb` or `openWebPageLocally`) are needed as this is a conversational response.\n3.  **Determine tone:** The response must match the casual, positive, and slang-heavy tone of the user's input to maintain rapport.\n\nI should respond with friendly enthusiasm using similar informal language.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 161,
+    "completion_tokens_details": {
+      "reasoning_tokens": 136
+    },
+    "prompt_tokens": 348,
+    "total_tokens": 509
+  }
+}

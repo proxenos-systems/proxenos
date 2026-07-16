@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Krill swarmed the waters at 450.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Obsidian is a naturally occurring volcanic glass formed from rapidly cooled lava at temperature level 34.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

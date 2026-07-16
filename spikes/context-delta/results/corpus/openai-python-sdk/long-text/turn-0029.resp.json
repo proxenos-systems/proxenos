@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper trees are hardy conifers often found in dry, rocky environments.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

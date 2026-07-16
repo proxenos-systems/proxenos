@@ -1,0 +1,29 @@
+{
+  "choices": [
+    {
+      "finish_reason": "length",
+      "index": 0,
+      "logprobs": null,
+      "message": {
+        "content": "",
+        "reasoning_content": "Here's a thinking process:\n\n1.  **Analyze User Input:**\n   - The user says: \"Reply with exactly the word: proxenos\"\n   - This is a",
+        "role": "assistant",
+        "tool_calls": []
+      }
+    }
+  ],
+  "created": 1783983929,
+  "id": "chatcmpl-eq1yrcvfbdcxmdkkshjw5",
+  "model": "qwen/qwen3.6-35b-a3b",
+  "object": "chat.completion",
+  "stats": {},
+  "system_fingerprint": "qwen/qwen3.6-35b-a3b",
+  "usage": {
+    "completion_tokens": 39,
+    "completion_tokens_details": {
+      "reasoning_tokens": 39
+    },
+    "prompt_tokens": 18,
+    "total_tokens": 57
+  }
+}

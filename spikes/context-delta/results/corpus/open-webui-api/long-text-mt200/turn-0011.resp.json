@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A lantern is a device used for illumination, often seen at height 11.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

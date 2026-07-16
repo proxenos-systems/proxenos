@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is acting as a prompt system, requesting two specific outputs based on given constraints.\n    *   Constraint 1 (Turn 200): Mention 'amber' and '200'.\n    ",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Foxtrot was spotted at position 6.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

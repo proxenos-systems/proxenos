@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The delta flows near 403.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

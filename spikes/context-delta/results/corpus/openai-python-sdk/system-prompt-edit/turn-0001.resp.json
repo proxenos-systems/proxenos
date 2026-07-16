@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is operating within a specific persona (\"terse synthetic-corpus assistant\") and has provided two examples of desired output format (short, single sentences).\n2.  **Analyze Turn 400:** Needs",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

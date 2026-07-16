@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juliet took up position 10 at last.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}
