@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Nadir was the low tide at 453.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

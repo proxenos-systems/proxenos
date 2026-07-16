@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is providing a sequence of prompts (Synthetic corpus turns) requiring a single, short sentence that must include a specific geological/natural term and a corresponding number from the turn count. The persona requested is \"terse",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

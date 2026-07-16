@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is providing a sequence of prompts (synthetic corpus turns) and expects me to respond according to the persona instructions.\n2.  **Determine Persona/Constraint:** The core instruction is: \"You are a terse",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,26 @@
+# Quarantined evaluation spike — NOT a member of the root workspace.
+#
+# This is its own workspace root, so the main Proxenos acceptance gate
+# (`cargo build/clippy/test --workspace`) and root `cargo deny` never touch
+# it, and the spike's dependency tree (blake3, serde_jcs; iroh from
+# milestone 3) stays out of the root Cargo.lock unless/until the canon
+# crate graduates on a keep decision (see
+# docs/spikes/context-delta-transport.md → "Graduation path").
+#
+# Quarantine pattern mirrors spikes/iroh-mesh (and before it
+# crates/proxenos-sandbox/tests/fixtures/seccomp-probe). Built explicitly:
+#
+#   cd spikes/context-delta && cargo build && cargo test
+#
+# Layout: `canon/` is proxenos-context-canon, THE GRADUATING ARTIFACT
+# (zero protocol deps); `harness/` is spike-only and retires at the
+# 2026-07-31 kill/keep decision.
+
+[workspace]
+resolver = "3"
+members = ["canon", "harness"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+publish = false

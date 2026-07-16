@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "An ember represents the glowing remains of fire, often associated with warmth.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

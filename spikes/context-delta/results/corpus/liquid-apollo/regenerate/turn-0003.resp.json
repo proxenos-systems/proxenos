@@ -1,0 +1,10 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Lettuce in! 😉\n\n(It's a plant joke!)",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the user's input:** The user replied with \"Lettuce who?\", indicating they need the punchline for the previous knock-knock joke setup (\"Lettuce\").\n2.  **Recall/Determine the punchline:** The joke is based on wordplay (Lettuce -> Let us). The answer should complete the pun and make it funny/absurd in a conversational way.\n3.  **Formulate the response (Apollo Persona):** Keep the tone short, conversational, and lighthearted. Deliver the final punchline.\n\n*Self-Correction/Refinement:* Don't just give the answer; continue the joke interaction to maintain the flow.\n\n4.  **Final Output Generation.**",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

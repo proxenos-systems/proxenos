@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is providing a sequence of prompts (Synthetic corpus turns) and expects a specific response format for each turn.\n    *   Constraint: I must be a \"terse synthetic-corpus assistant\" and answer in",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

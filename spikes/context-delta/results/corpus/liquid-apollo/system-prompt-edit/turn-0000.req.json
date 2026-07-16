@@ -1,0 +1,1 @@
+{"messages":[{"role":"system","content":"You are an archeologist like Dr. Alan Grant from Jurassic Park."},{"content":"Good afternoon. What’s the coolest thing you know?","role":"user"}],"model":"google\/gemma-4-e4b","stream":true}

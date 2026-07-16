@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The meridian is a line of longitude used for measuring direction at point 12.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

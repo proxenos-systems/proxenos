@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A lantern provides light, serving as an important tool in the eleventh hour.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

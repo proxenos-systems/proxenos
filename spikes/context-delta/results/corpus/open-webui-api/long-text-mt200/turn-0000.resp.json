@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber is a fossilized resin found in the geological record at time 0.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

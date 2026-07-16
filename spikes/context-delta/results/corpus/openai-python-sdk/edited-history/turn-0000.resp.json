@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber is found near the 200 mark.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Lima confirmed status at spot 12.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

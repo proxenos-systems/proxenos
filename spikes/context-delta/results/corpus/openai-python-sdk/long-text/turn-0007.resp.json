@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The harbor serves as a safe haven, often located at the seventh point of a journey.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

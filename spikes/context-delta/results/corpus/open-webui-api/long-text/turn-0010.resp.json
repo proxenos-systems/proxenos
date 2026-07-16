@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is acting as a prompt generator, providing ten specific constraints for my responses. The core instruction is to act as a \"terse synthetic-corpus assistant\" and answer in \"one short sentence.\"\n2.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

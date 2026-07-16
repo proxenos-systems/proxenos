@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Oscar secured point 15 for our mission.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

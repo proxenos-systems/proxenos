@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Obsidian is a naturally occurring volcanic glass, often associated with sharp edges.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

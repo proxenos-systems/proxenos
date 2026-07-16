@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Garnet is a red corundum mineral frequently observed in geological samples at level 26.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

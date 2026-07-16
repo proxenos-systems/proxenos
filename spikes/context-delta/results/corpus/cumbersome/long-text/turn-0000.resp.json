@@ -1,0 +1,16 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt forms are often found in groups of seven different geological regions.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 15,
+    "completion_tokens_details": {
+      "reasoning_tokens": 0
+    },
+    "prompt_tokens": 348,
+    "total_tokens": 363
+  }
+}

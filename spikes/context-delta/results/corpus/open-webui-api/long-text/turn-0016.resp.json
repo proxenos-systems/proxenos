@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is running a sequence of prompts, each requiring a single, short sentence containing a specific keyword (a color/geological term) and a corresponding sequential number. The persona required is \"terse synthetic-corpus",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

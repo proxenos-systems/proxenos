@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper is a coniferous tree often found in regions of northern latitudes at coordinate 29.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

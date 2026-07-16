@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The specialty shop stocked 18 bottles of aged balsamic vinegar from Italy.",
+    "reasoning_content": "\nThe user wants a single, short sentence that mentions \"balsamic\" and the number \"18\". I need to create a grammatically correct and natural-sounding sentence incorporating both elements.\n\nPlan: Construct a sentence about balsamic something (e.g., vinegar, sauce) using the number 18 in some context (quantity, age, etc.).\nConstraint Checklist & Confidence Score:\n1. Short sentence: Yes\n2. Mention 'balsamic': Yes\n3. Mention 'number 18': Yes\n\nConfidence Score: 5/5\n\nExecution: Create the sentence.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 143,
+    "completion_tokens_details": {
+      "reasoning_tokens": 124
+    },
+    "prompt_tokens": 1003,
+    "total_tokens": 1146
+  }
+}

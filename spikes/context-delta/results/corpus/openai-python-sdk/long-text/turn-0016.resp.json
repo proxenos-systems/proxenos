@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A quarry is an area where stone or other materials are extracted for use.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

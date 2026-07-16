@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The museum displayed 93 unique artifacts made of solid gold.",
+    "reasoning_content": "\nThe user is asking for a single, short sentence that mentions \"gold\" and the number \"93\". This is a creative writing task with specific constraints. I should generate a simple, grammatically correct sentence that includes both keywords naturally.\n\nNo tools are needed as this is a general knowledge/creative language generation task.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 83,
+    "completion_tokens_details": {
+      "reasoning_tokens": 66
+    },
+    "prompt_tokens": 462,
+    "total_tokens": 545
+  }
+}

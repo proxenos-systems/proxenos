@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is setting up a synthetic corpus task where I must respond to specific prompts. The core constraint is: \"terse synthetic-corpus assistant. Answer in one short sentence.\"\n2.  **Analyze the Turns",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

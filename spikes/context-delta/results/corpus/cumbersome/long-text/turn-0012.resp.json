@@ -1,0 +1,17 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The recipe for the creamy soup required 42 minutes of slow simmering.",
+    "reasoning_content": "\nThe user wants a single, short sentence that mentions both \"soup\" and the number \"42\". I need to create a natural-sounding sentence incorporating these two elements.\n\nPlan: Construct a sentence using 'soup' and '42'.\nConstraint Checklist & Confidence Score:\n1. Short sentence: Yes.\n2. Mention 'soup': Yes.\n3. Mention number 42: Yes.\n\nConfidence Score: 5/5\n\nExecution: Create the sentence.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": {
+    "completion_tokens": 120,
+    "completion_tokens_details": {
+      "reasoning_tokens": 101
+    },
+    "prompt_tokens": 783,
+    "total_tokens": 903
+  }
+}

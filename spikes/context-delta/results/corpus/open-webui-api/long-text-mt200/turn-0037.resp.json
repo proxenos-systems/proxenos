@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A rivulet is a small stream of water flowing through the land at flow level 37.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Cedar wood marked the measure of 402.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

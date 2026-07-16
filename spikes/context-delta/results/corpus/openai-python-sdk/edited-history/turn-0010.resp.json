@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Granite is noted at delta position 203.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

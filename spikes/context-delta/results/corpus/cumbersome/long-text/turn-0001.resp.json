@@ -1,0 +1,32 @@
+{
+  "body": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "index": 0,
+        "logprobs": null,
+        "message": {
+          "content": "The user wants a very short title summarizing the request: \"Say one short sentence mentioning ‘basalt’ and the number 7.\"\nThe constraints are:\n1. Must be a complete, correctly spelled title.\n2. 25 characters or less. Shorter is better.\n3. Use the same language as the source message (English).\n4. No commentary, explanation, etc.\n5. Return ONLY the title text.\n\nThe core topic is generating a sentence containing 'basalt' and '7'.\n\nPossible short titles:\nSentence with basalt & 7\nBasalt and seven words\nNeed sentence on basalt 7\n\nI will choose the most direct summary.Basalt & Number 7 Sentence",
+          "reasoning_content": "",
+          "role": "assistant",
+          "tool_calls": []
+        }
+      }
+    ],
+    "created": 1784101599,
+    "id": "chatcmpl-4jqsl3j59olbihyj5e3o",
+    "model": "google/gemma-4-e4b",
+    "object": "chat.completion",
+    "stats": {},
+    "system_fingerprint": "google/gemma-4-e4b",
+    "usage": {
+      "completion_tokens": 152,
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      },
+      "prompt_tokens": 177,
+      "total_tokens": 329
+    }
+  },
+  "stream": false
+}

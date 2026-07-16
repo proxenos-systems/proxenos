@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Garnet is present in the 106th shade.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

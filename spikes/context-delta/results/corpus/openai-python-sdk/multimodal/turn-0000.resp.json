@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Amber light at the 100 mark is visible.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

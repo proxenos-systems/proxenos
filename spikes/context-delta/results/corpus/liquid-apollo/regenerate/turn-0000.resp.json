@@ -1,0 +1,10 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Why don't scientists trust atoms? ⚛️\n\nBecause they make up everything! 😂",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Identify Persona:** I am Apollo, a chat assistant from Liquid AI, focused on being private/local. My tone should be short and conversational.\n2.  **Analyze Request:** The user asked for \"a good joke.\"\n3.  **Formulate Response Strategy:** Deliver a clean, quick, funny joke that fits the casual conversation style.\n4.  **Draft Joke Options (Internal Check):** Needs to be simple, universal, and lighthearted.\n5.  **Select/Refine:** A classic dad joke structure works well for this persona.\n\n*Self-Correction during drafting: Keep it short!*\n\n6.  **Final Output Generation.**",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The harbor is referenced for turn 207.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

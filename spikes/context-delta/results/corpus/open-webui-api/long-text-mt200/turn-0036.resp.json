@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A quarry is an excavation site for extracting stone or minerals from the earth at location 36.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

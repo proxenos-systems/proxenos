@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The lantern shone upon 451.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

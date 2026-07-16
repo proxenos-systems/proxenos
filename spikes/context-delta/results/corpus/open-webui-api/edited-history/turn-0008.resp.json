@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is prompting a synthetic-corpus assistant to generate a single, short sentence for several turns. Each turn has two constraints:\n    *   Mention a specific word (e.g., 'amber', 'bas",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

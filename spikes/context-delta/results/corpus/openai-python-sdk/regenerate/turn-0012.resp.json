@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The lantern casts light at 351.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

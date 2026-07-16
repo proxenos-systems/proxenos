@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The tundra is a cold, treeless region characterized by permafrost at latitude 39.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

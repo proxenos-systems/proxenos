@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt rock forms the foundation of the 101th layer.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

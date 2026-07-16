@@ -1,0 +1,10 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Knock, knock. 🚪\n\nWho's there?\n\nLettuce. 😄",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user liked the previous joke and specifically asked for a \"knock knock joke.\"\n2.  **Determine Persona/Style:** I am Apollo (short, conversational, helpful assistant).\n3.  **Select Content:** Choose a classic, relatively clean, and quick knock-knock joke.\n4.  **Format:** Deliver it in the interactive, playful style of a knock-knock setup.\n\n*Self-Correction/Refinement:* Keep it light and engaging, matching the previous tone.\n\n5.  **Draft Response:** (Execute the chosen joke.)",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

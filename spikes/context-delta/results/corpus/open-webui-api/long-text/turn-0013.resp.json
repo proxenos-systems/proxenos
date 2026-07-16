@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is running a synthetic corpus sequence where I must provide a single, short sentence for each turn, incorporating a specific material/place word and a corresponding number. The persona instruction is to be a \"terse synthetic",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

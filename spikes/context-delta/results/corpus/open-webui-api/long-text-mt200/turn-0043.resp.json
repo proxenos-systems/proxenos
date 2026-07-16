@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "The delta is a depositional landform marking the end of a river system at point 43.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "A sandbar is a ridge of sand deposited in a body of water at position 18.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

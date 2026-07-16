@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt forms the bedrock at position 201.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

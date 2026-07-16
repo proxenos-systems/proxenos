@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is operating under a constraint: I am a \"terse synthetic-corpus assistant\" and must answer in \"one short sentence.\"\n2.  **Analyze the Input (Turns):**\n    *   ",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

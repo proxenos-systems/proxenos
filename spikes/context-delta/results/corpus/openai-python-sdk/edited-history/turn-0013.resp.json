@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Meridian aligns with the value 252.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

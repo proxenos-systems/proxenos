@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Juniper is a coniferous tree often found in mountainous regions at point 9.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

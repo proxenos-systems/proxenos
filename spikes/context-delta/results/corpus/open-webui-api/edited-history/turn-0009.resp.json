@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user is prompting me to act as a \"terse synthetic-corpus assistant.\" The instruction is to provide a single, short sentence for each turn, incorporating a specific keyword (a color/geological term) and",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

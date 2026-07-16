@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Isthmus defines the context of 208.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

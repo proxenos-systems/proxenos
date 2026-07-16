@@ -1,0 +1,9 @@
+{
+  "finish_reason": "stop",
+  "message": {
+    "content": "Basalt is a common, dark-colored igneous rock found in many parts of the Earth at density value 41.",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

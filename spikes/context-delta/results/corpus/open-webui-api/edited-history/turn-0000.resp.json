@@ -1,0 +1,10 @@
+{
+  "finish_reason": "length",
+  "message": {
+    "content": "",
+    "reasoning_content": "\nThinking Process:\n\n1.  **Analyze the Request:** The user wants a single, short sentence that must contain both the word 'amber' and the number '200'.\n2.  **Analyze the Persona Constraint:** I am a \"terse synthetic-corpus",
+    "role": "assistant"
+  },
+  "stream": true,
+  "usage": null
+}

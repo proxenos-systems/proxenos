@@ -1,0 +1,26 @@
+# proxenos-context-canon — the spike's graduating artifact (see the PRD's
+# "Graduation path": on a keep decision this crate moves under the root
+# workspace, gaining SPDX headers + version.workspace; blake3 is flagged as
+# a new workspace dep at that point). Zero protocol dependencies by design:
+# canonicalization is serialization normalization, never NLP or transport.
+
+[package]
+name = "proxenos-context-canon"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_jcs = "0.2"
+blake3 = "1"
+base64 = "0.22"
+
+[dev-dependencies]
+proptest = "1"
+# Integration tests can't see regular deps — re-listed for tests/*.rs.
+blake3 = "1"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
