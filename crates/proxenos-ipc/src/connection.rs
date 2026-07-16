@@ -134,7 +134,9 @@ impl Connection {
     }
 
     /// Connect to a daemon listening on the named pipe `name` (Windows host
-    /// client; the analog of [`Self::connect`] over a UDS path). Retries
+    /// client; the analog of the unix-only `Self::connect` over a UDS path —
+    /// plain text, not a doc link: the target is `cfg(unix)` and a link would
+    /// break the Windows-target doc build). Retries
     /// briefly on `ERROR_PIPE_BUSY` — the transient window where every server
     /// instance is momentarily busy between accepts. The resulting [`PeerInfo`]
     /// records the daemon (server) side; the client does not itself verify it.
