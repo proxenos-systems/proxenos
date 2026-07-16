@@ -77,10 +77,12 @@ links here rather than carrying the detail inline.
   doctor-enabled against the real Credential Manager (no `PROXENOS_SKIP_BACKEND_DOCTOR`),
   and per-user DPAPI custody is proven on Mjolnir (a daemon-enrolled secret reads
   back for its owner but returns `ERROR_NOT_FOUND` for a second local user AND
-  SYSTEM). Remaining before the hard gate fully clears: the mesh-keyfile custody
-  half (`future/0036` half b — owner-scoped ACLs, byzantion/7.3). Detail + the
-  session-type matrix: `docs/future/0036-windows-dpapi-credential-custody.md` and
-  the byzantion/phase-7 PRD 7.2 close.
+  SYSTEM). **The mesh-keyfile custody half DISCHARGED at byzantion/7.3**
+  (owner-scoped DACL enforcement on `transport.key`/`capability.key`, the unix
+  `0600` twin) — **`future/0036` is CLOSED IN FULL and this hard gate is
+  cleared.** Detail + the session-type matrix:
+  `docs/future/0036-windows-dpapi-credential-custody.md` and the
+  byzantion/phase-7 PRD 7.2/7.3 closes.
 - **Windows guest: fat-initramfs → VHDX rootdisk + host-visible workspace shares
   (v1.0/phase-12, production-hardening)**: the M12.6 fat flagship guest is a fat
   gzip-cpio **initramfs** (Node 24 + Bun grown onto the disk-less

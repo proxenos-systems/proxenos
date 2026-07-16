@@ -626,6 +626,61 @@ gone (grep-provable); loose-ACL refusal recorded on Mjolnir; the `windows`
 CI job green; `docs/future/0036` discharged in full (both halves), status
 updated.
 
+*Close (recorded 2026-07-15; commits `a29513c..f9759e0` + this docs close,
+on `feat/byzantion-7-windows-seat`):* **The compile debt was ZERO** — the
+first-ever Windows mesh compile (check + clippy `--all-targets -D warnings`
++ test, all four crates at `13ff1a5`) came back clean on Mjolnir; the 7.1
+platform-gap fixes and the cfg-gated fixture discipline held. The
+measurement's one find was OUTSIDE the formal lane: a Windows-TARGET doc
+build (a lane nothing runs — the hosted lane is clippy-only by ledger 4)
+broke on `connection.rs`' `[Self::connect]` doc link into `cfg(unix)`;
+de-linked (`a29513c`). The custody arm landed per ledger 2/3 with one
+operator-ratified upgrade: `create` is HANDLE-based
+(`proxenos_ipc::create_owner_only_file` — `create_new` + `share_mode(0)` +
+`access_mode(FILE_GENERIC_WRITE|WRITE_DAC)`, the protected owner+SYSTEM
+DACL set via `SetSecurityInfo` on the open handle), closing the
+inherited-ACL window UNCONDITIONALLY rather than under the profile-dir
+premise — the PRD's path-based sketch was "(indicative)"; the by-name
+`set_owner_only_acl` remains for provisioning/fixtures. "Owner-only" on
+create was ratified as explicit-and-protected, NOT literally-one-ACE: the
+SDDL grants owner + SYSTEM (unix 0600 cannot exclude root either — the
+DACL writes the implicit "+TCB" down; excluding SYSTEM buys zero against
+SeBackupPrivilege and costs AV/VSS noise; Administrators is tolerated on
+read, never granted on create). The ACE walk is fail-closed (deny types
+skip; allow types 0/9 walk; object/unknown types + NULL DACL refuse;
+mask-blind like `mode & 0o077`); `InsecurePermissions` stays ONE variant
+with per-platform cfg'd fields (unix `mode: u32` / windows
+`principal: String` rendered `NAME (SID)`) and `cfg_attr`'d `#[error]`
+texts — the unix message character-identical AT the attribute. As-builts
+beyond the resolved shapes: (a) the silent arm's replacement includes a
+`cfg(not(any(unix, windows)))` `compile_error!`; (b) `create`'s failure
+paths now remove the tmp on BOTH platforms (an exFAT DACL-set failure +
+`create_new` would otherwise brick creation permanently; checked
+after-drop — the share-nothing handle blocks even our own by-name remove);
+(c) FIVE fixtures (supervisor ×2, daemon a2a + inference, agora coord)
+wrote keys un-chmod'd and passed only by `%TEMP%` inheritance — each
+gained the `cfg(windows)` custody twin; (d) keyfile's tests gained
+`provision()` + the Windows twins incl.
+`created_key_dacl_is_protected_from_a_permissive_parent_dir` (the
+protected DACL defeats an Everyone-inheriting parent — the content of
+mode-at-creation); (e) ZERO new windows-sys features (every Win32 symbol
+already under `Win32_Security(+Authorization)`); the ledger-4 hedge is
+answered — the guest-image hatch is NOT needed on `windows-latest`
+(build.rs short-circuits every image to a placeholder on a Windows
+target). Evidence (Mjolnir 2026-07-15): the post-change lane green —
+clippy 0 warnings ×4; tests proxenos-ipc 16+2+1 (the 7 `file_acl` tests
+named green), proxenos-mesh 53+7+1+4 (the 7 keyfile tests named green),
+proxenos-agora 18+10, proxenos-daemon 44+3; the loose-ACL refusal recorded
+live in `acl_grant_beyond_owner_key_is_refused` (a real `icacls` Everyone
+grant on a real created key → `InsecurePermissions`, the error text pinned
+to carry `S-1-1-0`). macOS: the unix arm byte-identical — mesh 64/64,
+agora 28/28, daemon mesh suite green, workspace fast gate green. The
+hosted `windows` lane rides the DRAFT PR opened at this close
+(operator-ratified: `ci.yml` triggers only on `pull_request`, so criterion
+7's green-at-7.3 needs the PR early; it stays draft until the 7.4 close —
+the one-merge-commit discipline unchanged). Kinds stay 51; no IPC tag; no
+proto/migration; no new dep; no version bump.
+
 **byzantion/7.4 — the m74 capstone: Mjolnir joins the fleet (recorded-live;
 the close IS the phase close at `0.19.0`).**
 
