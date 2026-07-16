@@ -1,9 +1,12 @@
 # PRD: byzantion/phase-7 — The Windows seat (Windows parity: the 0047 extraction, DPAPI custody, mesh on Windows, the live fleet seat)
 
-> **Status: OPEN** — scope operator-ratified 2026-07-13 (the parallel-kickoff
-> planning session on main @ `0.18.1`: phase-7 = the Windows seat, billing
-> shifts to phase-8, the `future/0047` extraction is milestone 1); this PRD's
-> resolved-decisions ledger awaits operator greenlight before any code lands.
+> **Status: CLOSED** at `0.19.0` (2026-07-16) — all four milestones landed on
+> `feat/byzantion-7-windows-seat`; the m74 capstone `results/M7.4.jsonl` is
+> PASS on every gating criterion, zero deferrals (Mjolnir a permanent fleet
+> member, epoch 14, both inference directions). Scope operator-ratified
+> 2026-07-13 (the parallel-kickoff planning session on main @ `0.18.1`:
+> phase-7 = the Windows seat, billing shifts to phase-8, the `future/0047`
+> extraction is milestone 1). Close texts in each milestone section.
 > Four milestones on `feat/byzantion-7-windows-seat`, the executable-spec
 > pattern (each milestone section IS the spec the implementation session
 > executes; the phase-4/5/6 precedent).
@@ -747,6 +750,73 @@ ceiling change (fsn1-only stands); no app work; no Windows service-mode
 records the as-builts + any honest descope; the phase closes: version
 `0.19.0` + the CLAUDE.md status/citation edits + the invariants.md staged
 annotations, one closing merge to main (merge-commit, never squash).
+
+*Close (recorded 2026-07-16; the m74 runner `bdfadd7`/`f2248c7` + this close,
+on `feat/byzantion-7-windows-seat`):* **`results/M7.4.jsonl` is PASS on every
+gating criterion — all eight arms, ZERO deferrals** — under `Production` + the
+durable M1.5 iPhone Secure-Enclave root. Mjolnir (AMD Ryzen AI MAX+ 395 /
+Strix Halo, Windows 11 Pro 26200) is a permanent fleet member; the fleet ends
+at **epoch 14**, six members {mac, odin, frigg, agora, pub, **mjolnir**},
+fsn1-only ceiling, phone `last_signed = 14`. The one member-add ceremony was
+phone-signed epoch 13 → 14 (the operator drove the phone; the session stopped
+at the gate — ledger 6; diff = `+mjolnir`, relays untouched; fingerprint
+`9ed016bec53df028` on both the composer and the phone). Both inference
+directions gate green (ledger 5): **arm (a)** an HCS-sandboxed Claude Code on
+Mjolnir → `proxenos://broker` → `proxenos/inference/1` → **odin's**
+`openai/gpt-oss-120b` (reply `proxenos`; Mjolnir's `route.decided` attributes
+the sandbox + `remote_device_uuid=odin`; odin's chain carries the FleetPeer
+with the nil sentinel + all-None actors); **arm (b)** a mac **AVF**-sandboxed
+Claude Code → **Mjolnir's** `qwen/qwen3.5-9b` (reply `proxenos`; the ONE
+rewrite on Mjolnir — request alias `proxenos/m74-remote` → served
+`qwen/qwen3.5-9b`; FleetPeer=mac on Mjolnir's chain). Model disjointness
+(only odin serves gpt-oss-120b, only Mjolnir serves qwen3.5-9b, mac serves
+nothing) made the cross-node selection structural. `hosted_never_offered`
+re-asserted from BOTH fleet views (`endpoint_url` structurally absent).
+
+**The first-ever Windows mesh-daemon boot is the milestone's real find, and it
+worked** — proxd `--features mesh`, doctor-enabled (7.2), booted under the
+interactive-token schtasks vehicle, installed the epoch-14 snapshot from its
+boot file, dialed fsn1, and served + consumed cross-node. Run-surfaced items
+(each its own honest record, none masking a pass):
+- **The 7.3 custody arm fired for real BEFORE the deliberate control:** the
+  first boot refused because `scp` over the elevated SSH session had set the
+  key files' owner to `BUILTIN\Administrators` (not the daemon user) — the
+  load-path ACL check caught it, remedied with `icacls /setowner MJOLNIR\Dustin`
+  (the recorded Windows provisioning trap). The deliberate `Everyone:R` grant
+  then produced the specced `InsecurePermissions` refusal naming `S-1-1-0`. Two
+  live refusals, one arm.
+- **The M12.5b privilege split is load-bearing at RUNTIME, not just at install:**
+  the first sandbox launch failed `HcsCreateComputeSystem (hr=0x8037011b)`
+  because the HCS helper had ridden inside the *interactive-token* task, which
+  carries the LIMITED token. The fix put the narrow helper in a **separate
+  SYSTEM (LocalSystem) scheduled task** (operator-authorized for the run,
+  unregistered at teardown) with the pipe SDDL-scoped to the daemon SID —
+  proxd stayed UNELEVATED. This is exactly ADR 0013's split, and the run proved
+  a per-user daemon genuinely cannot create an HCS UVM without the privileged
+  helper. (The m74 runner's emitted seat bundle now splits helper/seat
+  accordingly.)
+- **The flagship needs a ONE-SESSION driver:** a recipe launch pre-issues
+  session-bound capabilities (they cascade-revoke at session close), so
+  launch + exec cannot chain across `proxenos-test-client` invocations. The
+  `m74-flagship` bin (spike workspace) runs the whole flagship in one IPC
+  session — the `windows_daemon_e2e` frame sequence onto the running seat.
+- **The mac AVF seat needed the virtualization entitlement re-applied** after
+  the dev rebuild (the standing `project_avf_entitlement` fact); ad-hoc
+  codesign with `proxd.entitlements`.
+- **The seat log colors `key=value` pairs with separate ANSI runs**, breaking
+  contiguous matching under cmd-style redirection; the custody folds
+  strip-ANSI per line (the m22 parser precedent), unit-pinned.
+- **fsn1's boot-file refresh** installed root-owned and crash-looped the agora
+  (User=proxenos); `chown proxenos:proxenos` fixed it, then the fetch probe
+  read `epoch=14 verified=true`. Recorded in the graduation mark.
+No product-code change: audit kinds stay **51**, no IPC tag, no proto/migration,
+no new dep (the m74 + m74-flagship runners live in the spike workspace). Two
+spike commits surfaced (`bdfadd7` the runner; `f2248c7` the flagship driver's
+per-OS `connect` cfg — the first Windows spike compile caught the
+always-compiled drift class the 7.3 CI lane exists for, here in the spike no
+hosted lane covers). Evidence: `~/m74-fleet/` (logs · reads · arms · collected ·
+phases.jsonl); `results/M7.4.jsonl`. The fleet ends fsn1-only at epoch 14 with
+Mjolnir a permanent seat.
 
 ## The Mjolnir runbook (byzantion/7.x prerequisites — the load-bearing dev-loop facts)
 

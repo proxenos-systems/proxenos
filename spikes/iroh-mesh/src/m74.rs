@@ -32,6 +32,8 @@
 
 use serde_json::Value;
 
+use crate::m14::strip_ansi;
+
 pub use crate::m34::M15_FINGERPRINT;
 pub use crate::m55::{FSN1, PRESENTER, SECOND, SERVING};
 pub use crate::m65::{status_member_uuids, status_peer, status_relay_names};
@@ -82,24 +84,31 @@ pub fn normalize_crlf(s: &str) -> String {
 
 /// The 7.2 doctor's success line — the doctor-enabled boot's evidence
 /// (`run_backend_doctor` logs per-backend probe results; `keyring` is the
-/// real Credential Manager store on Windows).
+/// real Credential Manager store on Windows). ANSI-stripped per line: the
+/// seat log carries color codes BETWEEN key and value even under cmd-style
+/// redirection (the run-surfaced find — the m22 parser strips too).
 pub fn doctor_ok(log: &str) -> bool {
-    log.contains("backend doctor probe ok")
+    log.lines()
+        .any(|l| strip_ansi(l).contains("backend doctor probe ok"))
 }
 
 /// A `mesh_started` line naming `Production` — the seat's mesh supervisor is
-/// up under the fail-closed default policy.
+/// up under the fail-closed default policy. ANSI-stripped per line.
 pub fn mesh_started_production(log: &str) -> bool {
-    log.lines()
-        .any(|l| l.contains("mesh_started") && l.contains("policy=Production"))
+    log.lines().any(|l| {
+        let s = strip_ansi(l);
+        s.contains("mesh_started") && s.contains("policy=Production")
+    })
 }
 
 /// The 7.3 Windows custody refusal, verbatim from `KeyfileError::
 /// InsecurePermissions`'s windows `#[error]` text — a loosened key file must
 /// abort the boot with this line (the enforcement is IN the load path). The
 /// caller additionally pins the offending principal's SID in the detail.
+/// ANSI-stripped per line.
 pub fn custody_refusal(log: &str) -> bool {
-    log.contains("beyond owner/SYSTEM/Administrators; refusing")
+    log.lines()
+        .any(|l| strip_ansi(l).contains("beyond owner/SYSTEM/Administrators; refusing"))
 }
 
 // ---------------------------------------------------- the a2a read fold ----
@@ -181,6 +190,18 @@ mod tests {
     fn mesh_started_requires_production() {
         let dev = "ts INFO mesh: mesh_started policy=AllowDevSoftware members=6\n";
         assert!(!mesh_started_production(dev));
+    }
+
+    #[test]
+    fn custody_folds_see_through_ansi_colored_logs() {
+        // The seat log colors keys/values SEPARATELY, breaking contiguous
+        // `key=value` matching — the exact live-run find. Codes between
+        // "policy" and "=Production" and inside the doctor line.
+        let colored = "\x1b[2m2026-07-16T06:52:06Z\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mmesh\x1b[0m\x1b[2m:\x1b[0m \
+                       mesh_started \x1b[3mpolicy\x1b[0m\x1b[2m=\x1b[0mProduction \x1b[3mepoch\x1b[0m\x1b[2m=\x1b[0m13\n\
+                       \x1b[2mts\x1b[0m \x1b[32m INFO\x1b[0m \x1b[2mproxd\x1b[0m\x1b[2m:\x1b[0m backend doctor probe ok \x1b[3mbackend_kind\x1b[0m\x1b[2m=\x1b[0m\"keyring\"\n";
+        assert!(mesh_started_production(colored));
+        assert!(doctor_ok(colored));
     }
 
     #[test]

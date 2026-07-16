@@ -509,22 +509,46 @@ fn prep(flags: &Flags) -> anyhow::Result<()> {
     )?;
 
     // run-m74-seat.ps1: what the scheduled task executes IN the interactive-
-    // token session (DPAPI-capable, 7.2): helper first (M12.5b split), then
-    // proxd doctor-enabled via cmd-style redirection (raw bytes — PowerShell
-    // `>` writes UTF-16 and would poison every later parse).
+    // token session (DPAPI-capable, 7.2): proxd ONLY, UNELEVATED, via
+    // cmd-style redirection (raw bytes — PowerShell `>` writes UTF-16 and
+    // would poison every later parse). The HCS helper runs SEPARATELY under
+    // a SYSTEM task (below) — the run-surfaced find: an interactive-token
+    // task carries the LIMITED token, so a helper riding inside it fails
+    // HcsCreateComputeSystem (0x8037011b); the M12.5b split puts the
+    // privilege on the NARROW helper alone, never proxd.
     std::fs::write(
         mj.join("run-m74-seat.ps1"),
         "# m74 seat runner - executed BY the proxenos-m74-seat scheduled task\n\
-         # (interactive token; the 7.2 DPAPI session matrix). ASCII-only.\n\
+         # (interactive token; the 7.2 DPAPI session matrix). The HCS helper\n\
+         # runs SEPARATELY under the proxenos-m74-helper SYSTEM task (the\n\
+         # M12.5b split: proxd is NEVER elevated; the narrow helper owns the\n\
+         # HCS lifecycle). ASCII-only.\n\
          $base = 'C:\\Users\\dustin\\m74'\n\
          $target = 'C:\\Users\\dustin\\workspace\\proxenos\\target\\release'\n\
-         $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value\n\
-         Start-Process -FilePath \"$target\\proxenos-hcs-helper.exe\" `\n\
-           -ArgumentList \"console --allow-sid $sid\" -WindowStyle Hidden `\n\
-           -RedirectStandardOutput \"$base\\helper.log\" -RedirectStandardError \"$base\\helper-err.log\"\n\
-         Start-Sleep -Seconds 2\n\
          $env:PROXENOS_POOL_PROBE_INTERVAL = '5'\n\
          cmd /c \"`\"$target\\proxd.exe`\" --state-dir `\"$base\\state`\" --log-level info,mesh=debug > `\"$base\\proxd-m74.log`\" 2>&1\"\n",
+    )?;
+
+    // start-m74-helper.ps1: the M12.5b privilege split's other half — the
+    // NARROW helper at the LocalSystem floor (SYSTEM ServiceAccount task;
+    // operator-ratified for the m74 run), the pipe SDDL-scoped to the
+    // daemon user's SID.
+    std::fs::write(
+        mj.join("start-m74-helper.ps1"),
+        "# Register + start the m74 HCS helper task — the M12.5b privilege split:\n\
+         # the NARROW helper runs at the LocalSystem floor (SYSTEM ServiceAccount\n\
+         # task; operator-authorized for the m74 run, unregistered at teardown);\n\
+         # the pipe stays SDDL-scoped to the daemon user's SID (--allow-sid).\n\
+         # proxd itself stays in the UNELEVATED interactive-token task. ASCII-only.\n\
+         $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value\n\
+         $target = 'C:\\Users\\dustin\\workspace\\proxenos\\target\\release'\n\
+         $cmdline = \"/c `\"`\"$target\\proxenos-hcs-helper.exe`\" console --allow-sid $sid > C:\\Users\\dustin\\m74\\helper.log 2>&1`\"\"\n\
+         $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument $cmdline\n\
+         $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount\n\
+         Unregister-ScheduledTask -TaskName 'proxenos-m74-helper' -Confirm:$false -ErrorAction SilentlyContinue\n\
+         Register-ScheduledTask -TaskName 'proxenos-m74-helper' -Action $action -Principal $principal | Out-Null\n\
+         Start-ScheduledTask -TaskName 'proxenos-m74-helper'\n\
+         Write-Output (\"m74 helper task started (SYSTEM floor, pipe scoped to \" + $sid + \")\")\n",
     )?;
 
     // start/stop: register + start the interactive-token task; stop kills
@@ -543,9 +567,19 @@ fn prep(flags: &Flags) -> anyhow::Result<()> {
     std::fs::write(
         mj.join("stop-m74.ps1"),
         "Stop-ScheduledTask -TaskName 'proxenos-m74-seat' -ErrorAction SilentlyContinue\n\
+         Stop-ScheduledTask -TaskName 'proxenos-m74-helper' -ErrorAction SilentlyContinue\n\
          Stop-Process -Name proxd -Force -ErrorAction SilentlyContinue\n\
          Stop-Process -Name proxenos-hcs-helper -Force -ErrorAction SilentlyContinue\n\
          Write-Output 'm74 seat stopped'\n",
+    )?;
+    // teardown-m74.ps1: the SYSTEM helper task is unregistered at the run's
+    // end (the operator-authorized privileged task does not persist).
+    std::fs::write(
+        mj.join("teardown-m74.ps1"),
+        "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\Users\\dustin\\m74\\stop-m74.ps1\n\
+         Unregister-ScheduledTask -TaskName 'proxenos-m74-seat' -Confirm:$false -ErrorAction SilentlyContinue\n\
+         Unregister-ScheduledTask -TaskName 'proxenos-m74-helper' -Confirm:$false -ErrorAction SilentlyContinue\n\
+         Write-Output 'm74 tasks unregistered'\n",
     )?;
 
     println!(
@@ -1483,12 +1517,22 @@ fn aggregate(flags: &Flags) -> anyhow::Result<()> {
         seats_started &= !started.is_empty();
         all_named &= started.iter().all(|e| e.f("policy") == "Production");
     }
+    // No seat SETS verifier_policy (absent = Production). A COMMENT naming
+    // the key — the mjolnir seat config explains the deliberate absence — is
+    // not the key; test for an active assignment (first non-ws char not `#`,
+    // an `=` after the key), never the bare substring.
     let mut configs_clean = true;
     for node in NODES {
         let cfg = collected.join(node).join("config.toml");
         let content = std::fs::read_to_string(&cfg)
             .with_context(|| format!("read {} (collect the seat config)", cfg.display()))?;
-        configs_clean &= !content.contains("verifier_policy");
+        let assigned = content.lines().any(|l| {
+            let t = l.trim_start();
+            !t.starts_with('#')
+                && t.strip_prefix("verifier_policy")
+                    .is_some_and(|after| after.trim_start().starts_with('='))
+        });
+        configs_clean &= !assigned;
     }
     r.assert_true(
         "M7.4.production_policy_named",
