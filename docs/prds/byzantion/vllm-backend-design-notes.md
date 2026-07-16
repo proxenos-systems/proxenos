@@ -300,11 +300,16 @@ researched shapes in decisions 2/4/5 all held; verbatim bodies:
   metrics field — the `future/0027` strengthener) and
   `"system_fingerprint":"vllm-0.25.1-09cffdea"` (a second version source;
   `/version` remains the probe's — it needs no inference call).
-- **Not captured live: the LoRA arm** (no adapter artifact staged). The
-  `parent != null` discriminator + absent-`max_model_len` claims in decision 2
-  rest on vLLM source/docs (`OpenAIServingModels.show_available_models`, the
-  LoRA docs page) — **verify at M1** with a real `--lora-modules` boot before
-  freezing the LoRA-entry mapping.
+- **The LoRA arm — captured live at M1 (2026-07-16), decision 2 CONFIRMED**
+  (a real `--enable-lora --lora-modules` boot against 0.25.1 on Odin; body in
+  `crates/proxenos-backends/tests/integration/fixtures/vllm-2026-07-16/models.lora.json`):
+  the adapter entry carries `parent:"Qwen/Qwen3-0.6B"` (non-null — the
+  discriminator holds) and `root:"/lora/qwen3-0.6b-test-lora"` — the serving
+  host's **filesystem path**, confirming both the never-store-`root` posture
+  and that the alias dedupe-by-`root` needs no LoRA carve-out (adapter roots
+  are distinct paths). One as-built precision: `max_model_len` is
+  present-but-**`null`** on the LoRA entry, not absent — the mapping outcome
+  (`context_window: None`) is unchanged.
 
 Operational notes for the M1 fixture capture + M3 flagship on Odin (all hit
 this session): podman + CDI needs **`--security-opt=label=disable`** on
