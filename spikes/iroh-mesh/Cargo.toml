@@ -185,3 +185,27 @@ path = "src/bin/m55.rs"
 [[bin]]
 name = "m65"
 path = "src/bin/m65.rs"
+
+# byzantion/7.4 — the m74 capstone runner (the phase close): Mjolnir joins
+# the fleet by a phone-signed member-add ceremony (epoch 13 -> 14) and the
+# Windows seat is proven BOTH directions — the 7.3 custody arm live in the
+# load path (rehearsal + loosened-key refusal), presence/a2a both ways with
+# FleetPeer attribution + one refusal control, mesh inference consumed FROM
+# an HCS sandbox (served by odin) AND served BY Mjolnir's LM Studio (the ONE
+# rewrite), hosted_never_offered re-asserted from both directions; computes
+# the §7.4 criteria into results/M7.4.jsonl. Folds + the join constants in
+# src/m74.rs; Windows-crossing captures are CRLF-normalized before parsing.
+[[bin]]
+name = "m74"
+path = "src/bin/m74.rs"
+
+# byzantion/7.4 — the one-session brokered-flagship driver for the m74
+# inference arms: a recipe launch pre-issues SESSION-BOUND capabilities, so
+# launch + exec cannot chain across test-client invocations; this bin runs
+# the whole flagship (find recipe -> launch -> setup gate -> claude -p ->
+# reply on stdout -> destroy) in ONE IPC session against the RUNNING seat —
+# the windows_daemon_e2e frame sequence, lifted. Windows named pipe (arm a,
+# on Mjolnir) or unix socket via --state-dir (arm b, on the Mac).
+[[bin]]
+name = "m74-flagship"
+path = "src/bin/m74_flagship.rs"
