@@ -1510,6 +1510,33 @@ following are normative.
   device identity"), closing `future/0036` IN FULL. Lemonade + LM Studio Windows
   hardening is M12.7 (criterion 8, separable).
 
+- **The control-channel host is single-sourced across the three backends
+  (byzantion/7.1).** The transport-agnostic control-channel logic — the handshake
+  accept, the deliver-then-expose credential-env ordering, exec/attach/signal, the
+  hello parse, `orphan_active_rows` — lives ONCE in an always-compiled
+  `backend/control_host.rs`; `native_{linux,macos_vm,windows_vm}.rs` keep only their
+  genuinely-different transport (listener bind + accept, `Connection` adoption),
+  lifecycle (`create`/`destroy`, supervisor tasks), and one-line delegates. The seam
+  is exactly ONE hook — `PeerAttribution` (PID / CID / VmId GUID) — implemented by the
+  three backends themselves; the VM-lifecycle axis never enters it. Behavior-preserving
+  and WIRE-INVISIBLE: the shared refusal strings are single-sourced and the per-backend
+  peer-kind word + listener label are parameterized to stay byte-identical on the wire.
+  This is the parity discipline made STRUCTURAL — a Windows-only control-path
+  divergence now requires diverging shared code, which the hosted `windows` CI lane
+  dead-code-lints per-OS.
+
+- **Mjolnir is a permanent fleet seat (byzantion/7.4), and the Windows daemon runs
+  doctor-enabled.** The native-Windows box joined the real fleet by a phone-signed
+  member-add ceremony (epoch 14, `Production` + the durable M1.5 SE root) and served +
+  consumed mesh inference BOTH directions over `proxenos/inference/1` — the seat
+  boundary is the mesh ingress (`Requestor::FleetPeer`, the five-clause serving gate),
+  identical to the unix seats, gaining NO Windows-specific authority. The seat runs
+  proxd `--features mesh`, UNELEVATED, in a DPAPI-capable interactive-token session,
+  with the narrow HCS helper in its own LocalSystem context — the M12.5b split is
+  load-bearing at RUNTIME, not just install: a helper riding the interactive-token
+  LIMITED token fails `HcsCreateComputeSystem` (`hr=0x8037011b`); the privilege must
+  sit on the helper alone (`results/M7.4.jsonl`, recorded on Mjolnir 2026-07-16).
+
 ---
 
 ## Build, image & versioning
