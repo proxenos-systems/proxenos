@@ -444,7 +444,9 @@ See also `docs/architecture/sandboxing.md`,
 
 - **v1.0 ships harnesses in sandboxes by default.** Per Amendment 06 (extends
   Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
-  libcontainer-managed Linux containers or Apple Virtualization Framework VMs, with
+  libcontainer-managed Linux containers or Firecracker micro-VMs (native Linux —
+  the capability-scoped separate-kernel tier, ADR 0023), Apple Virtualization
+  Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013), with
   the daemon socket bind-mounted in as the only outbound surface. The
   harness-neutral platform commitment from Amendment 04 (Principle 17) stays
   intact: recipes describe what a specific harness needs, but no daemon code path

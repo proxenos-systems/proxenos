@@ -2,7 +2,7 @@
 
 > **Status:** Proposal (pre-ADR sketch). **Not normative — superseded by
 > [ADR 0023](../decisions/0023-linux-microvm-firecracker-backend.md)
-> (Proposed 2026-07-16; ratifies Accepted at byzantion/8.0).** The
+> (Accepted — ratified 2026-07-16 at byzantion/8.0).** The
 > production phase is **byzantion/phase-8** (PRD:
 > `docs/prds/byzantion/phase-8-firecracker-microvm.md`). This sketch is
 > retained as the seed; ADR 0023 + the phase-8 PRD are authoritative.

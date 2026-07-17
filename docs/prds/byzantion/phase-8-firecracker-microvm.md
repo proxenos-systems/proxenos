@@ -2,8 +2,8 @@
 
 > **Status: OPEN** — scope authored 2026-07-16 on the recorded GO spike
 > ([`0023-evidence/`](../../decisions/0023-evidence/), all five gating arms,
-> Odin, unprivileged); ADR 0023 is **Proposed**, ratifying Proposed → Accepted
-> at 8.0. Billing shifts **8 → 9** (the third such shift; the README records
+> Odin, unprivileged); ADR 0023 is **Accepted** (ratified 2026-07-16 at
+> 8.0). Billing shifts **8 → 9** (the third such shift; the README records
 > the lineage). Operator sign-off on the resolved-decisions ledger below IS
 > the PRD greenlight (the phase-2/3/6/7 pattern). Milestones follow the
 > executable-spec pattern (each milestone section is the spec the
@@ -431,6 +431,20 @@ Linux's only vehicle. The versioning PLANNED row, the byzantion README
 phase-8 entry (billing → 9), the decisions README rows (0023 + the 0022
 backfill), and the sketch banner land with the PRD authoring commit; 8.0
 verifies them coherent. *Exit:* ADR Accepted; docs coherent; zero code.
+
+*Close (recorded 2026-07-16; this ratification commit):* executed as
+specified, on the operator's sign-off of the resolved-decisions ledger
+(the same act). ADR 0023 **Accepted** (`Ratified: 2026-07-16 —
+Ratified-by: Dustin Douglas`, the 0013 header format; the in-body M0-gate
+sentence recast to record the act); the decisions README row flipped.
+`invariants.md`'s universal backend-enumeration line and Amendment 06's
+default-backends sentence now name the Firecracker micro-VM tier — and
+gained the HCS Linux-UVM clause neither line acquired at v1.0/phase-12
+(the coherence fix, operator-approved at the 8.0 plan review). The sketch
+banner and this PRD's own banner flipped Accepted. Coherence verified
+against the authoring commit's edits: the versioning `0.20.0` PLANNED row,
+the byzantion README phase-8 entry (billing → 9), the decisions README
+0022 backfill, futures 0049–0051. Zero code; kinds stay 51; no bump.
 
 **byzantion/8.1 — the backend skeleton + VMM lifecycle (trunk).**
 *What lands where:* `crates/proxenos-sandbox/src/backend/firecracker.rs`

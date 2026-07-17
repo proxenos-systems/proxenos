@@ -1,8 +1,8 @@
 # ADR 0023 — The Linux micro-VM sandbox backend: Firecracker (the third VM twin)
 
-> **Status:** Proposed (ratification = operator review of the recorded spike
-> evidence + the phase-8 PRD's decisions ledger; ratifies at byzantion/8 M0)
+> **Status:** Accepted
 > **Date:** 2026-07-16
+> **Ratified:** 2026-07-16 — Ratified-by: Dustin Douglas
 > **Evidence:** [`0023-evidence/`](0023-evidence/) (environment report +
 > findings memo + `results.jsonl`/`console-s2.log` + the fully re-runnable
 > spike harness under `spike/`), recorded on Odin 2026-07-16 — **GO on all
@@ -60,8 +60,10 @@ accepted by the host on the hybrid-vsock UDS mux (`<uds>_52000`) with a
 rootdisk with tmpfs writable; and the orphan-survival/scoped-kill pair that
 shapes reconcile. This ADR graduates the sketch on that evidence; the
 production phase is **byzantion/phase-8** (PRD:
-`docs/prds/byzantion/phase-8-firecracker-microvm.md`), and ratification
-Proposed → Accepted is the phase's M0 gate.
+`docs/prds/byzantion/phase-8-firecracker-microvm.md`). **It was ratified by
+the operator on 2026-07-16** (Dustin Douglas) at byzantion/8.0, on the
+recorded spike evidence + the phase-8 PRD's decisions-ledger sign-off; the
+decisions below are normative.
 
 ## Decision
 
