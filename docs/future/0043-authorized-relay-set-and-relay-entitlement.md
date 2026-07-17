@@ -82,7 +82,7 @@ signed payload type makes domain separation more pressing, not less). No
 format bump happens on a routine workspace-version bump; this is an
 ADR-level event.
 
-## 5. Relay entitlement without customer identity (byzantion/phase-8; billing shifted 7 → 8 at the 2026-07-13 phase-7 "Windows seat" kickoff)
+## 5. Relay entitlement without customer identity (byzantion/phase-9; billing shifted 7 → 8 at the 2026-07-13 phase-7 "Windows seat" kickoff, then 8 → 9 at the 2026-07-16 phase-8 "Firecracker micro-VM" kickoff)
 
 The subscription gate for Proxenos-operated relays, preserving the
 zero-knowledge posture: the phone app (it holds BOTH the mesh root and the

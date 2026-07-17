@@ -1,11 +1,27 @@
 # Proposal — a separate-kernel isolation tier for Linux (micro-VM)
 
-> **Status:** Proposal (pre-ADR sketch). **Not normative** — nothing here
-> is committed; it exists to capture the recommended approach for review.
+> **Status:** Proposal (pre-ADR sketch). **Not normative — superseded by
+> [ADR 0023](../decisions/0023-linux-microvm-firecracker-backend.md)
+> (Proposed 2026-07-16; ratifies Accepted at byzantion/8.0).** The
+> production phase is **byzantion/phase-8** (PRD:
+> `docs/prds/byzantion/phase-8-firecracker-microvm.md`). This sketch is
+> retained as the seed; ADR 0023 + the phase-8 PRD are authoritative.
 > **Date:** 2026-06-03
-> **Graduates to:** ADR 0008 + a numbered sandboxing milestone, when
-> greenlit. Sequenced **after** phase-4 close (4.9 demo / 4.10) and the
-> v1.0 egress/inference phases (6–7) — see "Sequencing".
+> **Graduated to:** ADR 0023 + the byzantion/phase-8 milestone track. (The
+> original "Graduates to: ADR 0008" line predated 0008's assignment to
+> rootless-by-default.)
+> **Spike outcome (2026-07-16):** **GO on all five gating arms**
+> ([`0023-evidence/`](../decisions/0023-evidence/), Odin, fully
+> unprivileged): 0.68 s boot-to-init on a from-source virtio-delta kernel +
+> RO ext4 rootdisk; the guest-dialed CID2:52000 control-frame echo over the
+> hybrid-vsock UDS mux; `EROFS` on the rootdisk; the VMM-orphan-survival /
+> scoped-kill pair. The five "Open decisions" below are resolved: (1) VMM =
+> Firecracker (ADR 0023 D1; gVisor recorded as `future/0050`); (2) tier
+> selection = capability-scoped (ADR 0023 D4 + PRD ledger 1); (3)
+> default-vs-opt-in = the seeded harness recipes request the VM tier, no
+> global default flip (PRD ledger 12); (4) target release = byzantion/phase-8
+> (`0.20.0`); (5) guest-kernel ownership = in-repo pinned build, the
+> `future/0007` config carrier (PRD ledger 6).
 > **Related:** [landscape.md](landscape.md) (the gap this closes),
 > [sandboxing.md](sandboxing.md), ADR
 > [0007](../decisions/0007-sandbox-session-authority-hardening.md),

@@ -1,0 +1,644 @@
+# PRD: byzantion/phase-8 — The Firecracker micro-VM tier (Linux separate-kernel parity: the third VM twin, capability-scoped tiers, the VM-isolated harness default)
+
+> **Status: OPEN** — scope authored 2026-07-16 on the recorded GO spike
+> ([`0023-evidence/`](../../decisions/0023-evidence/), all five gating arms,
+> Odin, unprivileged); ADR 0023 is **Proposed**, ratifying Proposed → Accepted
+> at 8.0. Billing shifts **8 → 9** (the third such shift; the README records
+> the lineage). Operator sign-off on the resolved-decisions ledger below IS
+> the PRD greenlight (the phase-2/3/6/7 pattern). Milestones follow the
+> executable-spec pattern (each milestone section is the spec the
+> implementation session executes; close texts append inline).
+> **Read first (verify against the tree — don't trust this PRD's summaries):**
+> [ADR 0023](../../decisions/0023-linux-microvm-firecracker-backend.md) (the
+> seven durable decisions this phase implements) + its evidence dir (the
+> validated API/mux/boot mechanics), the sketch
+> ([strong-isolation-linux-microvm.md](../../architecture/strong-isolation-linux-microvm.md)
+> — the seed; banner graduated), ADR
+> [0013](../../decisions/0013-windows-native-hcs-uvm-backend.md) + the
+> v1.0/phase-12 PRD (the structural-twin precedent, incl. the M12.6b flagship
+> format), `invariants.md` "Sandboxing" (the universal rules) + "Windows
+> native sandbox" (the section shape this phase's new invariants block twins),
+> `crates/proxenos-sandbox/src/backend/control_host.rs` (the byzantion/7.1
+> extraction — the shared host this backend delegates into),
+> `backend/native_macos_vm.rs` + `backend/native_windows_vm.rs` (the twins;
+> AVF is the vsock model, HCS is the bind-before-start model),
+> `proto/sandbox.proto` (`SandboxKindRequestProto` — the enum whose comment
+> anticipates this phase's one wire addition), `proto/recipes.proto`
+> (`HarnessRecipeProto.kind_requested = 6` — the tier-selection vehicle that
+> already exists).
+> **Spike basis:** `docs/decisions/0023-evidence/` — GO 5/5 (2026-07-16,
+> Odin, uid 1000, no `kvm` group, no sudo): 0.68 s boot-to-init; the
+> 61-byte control-frame echo over `<uds>_52000`; `EROFS` on the RO rootdisk;
+> the orphan-survival/`killpg` pair. The harness under `spike/` is fully
+> re-runnable.
+> **Sequencing:** 8.1 (backend skeleton + lifecycle) is the trunk. 8.2
+> (production guest image) parallelizes against 8.1's tail (8.1 runs on the
+> spike-grade guest). 8.3 (tier selection) and 8.4 (data planes) follow 8.1
+> and are mutually independent; 8.5 (the m85 capstone) depends on all and its
+> close IS the phase close. Odin is the one Linux truth box — live
+> validation serializes operationally.
+> **Version:** NO bump during the phase (bump-at-close only). Close version:
+> **`0.20.0`** — the next `0.x` minor (`docs/versioning.md`; the row is
+> pre-written marked PLANNED; the close drops the marker). Audit kinds **STAY
+> 51** — ZERO new kinds, ZERO IPC `oneof` tags, ZERO new message fields,
+> ZERO migration, ZERO new grant kinds. The phase's ONE wire addition is an
+> **append-only enum value** (`SANDBOX_KIND_REQUEST_NATIVE_VM = 3` — the
+> addition `sandbox.proto`'s own comment reserves for "their owning
+> milestone"). In-tree deps: none intended (ledger rider). External pinned
+> deps: the Firecracker binary + the guest kernel (ADR 0023 decision 7).
+> `cargo clean` before the bump rebuild.
+
+## Phase summary
+
+Standing commitments this phase inherits:
+
+1. **Linux is the last seat platform without a separate-kernel tier** — AVF
+   (macOS) and HCS (Windows, v1.0/phase-12) already run every harness inside
+   a micro-VM; Linux harnesses run in youki containers (the strongest
+   shared-kernel posture in the landscape, but a shared kernel). The sketch
+   recorded the closing move in June; its sequencing preconditions (the
+   v1.0/6–7 network model) discharged long ago.
+2. **The fourth twin is cheap by prior investment.** byzantion/7.1's
+   `control_host.rs` extraction (`future/0047`) reduced a new backend's
+   control-plane cost to one `PeerAttribution` hook; the vsock attribution
+   path (`Attribution::register_vsock` / `lookup_vsock`,
+   `attribute_connection_vsock(cid)`) has been on the frozen trait since
+   foundation/phase-4 with Linux returning `None` — this phase makes it
+   return a sandbox on Linux for the first time, exactly as the sketch
+   predicted.
+3. **The rootless posture is non-negotiable** (ADR 0008): the spike proved
+   the whole tier runs unprivileged on a stock Fedora-family host (udev's
+   0666 `/dev/kvm` default; no helper, no group change, no sudo anywhere) —
+   the sharpest possible contrast with the HCS LocalSystem helper split.
+4. **Odin is the Linux source of truth** (Bazzite, AMD 9950X3D, the
+   `tools/fleet` gate box and the vLLM/LM Studio host). One box: Linux live
+   validation is a serial bottleneck by construction.
+
+The phase lands the tier in five moves plus a gate: **(8.0)** ratify ADR 0023
+and amend the universal invariants line; **(8.1)** the `FirecrackerBackend` —
+lifecycle over the API UDS, the three hybrid-vsock muxes with control riding
+`control_host.rs`, the first runtime two-backend registry composition, and
+the kill-based reconcile the spike's S5 arm demands; **(8.2)** the production
+guest image — the virtio-delta kernel + the Debian-trixie RO rootdisk on the
+existing pipeline, full entrypoint integration; **(8.3)** capability-scoped
+tier selection — the `SandboxKindRequest::NativeVm` floor, the
+`SandboxLifecycle` allowed-tier bound, recipe threading, and the seeded
+harness recipes flipping to the VM tier; **(8.4)** the egress + inference
+data planes on muxes 52001/52002 with VM-OOM classification; **(8.5)** the
+m85 capstone — the recorded brokered flagship inside a Firecracker sandbox on
+Odin, coexistence and refusal arms live, close at `0.20.0`.
+
+## Goals
+
+1. **The Firecracker backend behind the frozen registry** (byzantion/8.1):
+   `backend/firecracker.rs` — spawn/configure/boot via the API UDS (the
+   spike-validated five-PUT sequence), bind-before-start mux listeners,
+   control channel delegating to `control_host.rs`
+   (`PeerAttribution::peer_kind() == "cid"`, the AVF attribution verbatim),
+   own-pgid spawn + PID/start-time identity + scoped-kill reconcile, the
+   two-backend `SandboxRegistryImpl` composition, `SandboxKind::NativeLinuxVm`
+   additive, the doctor's KVM/binary probe.
+2. **The production guest** (byzantion/8.2): `assets/firecracker-guest/` —
+   the linux-6.6 virtio-delta `vmlinux` (Landlock-ABI-capable config, the
+   `future/0007` carrier) + the RO ext4 rootdisk carrying the Debian-trixie
+   base userland; digest-pinned, SHA-256-validated at unpack; the full
+   entrypoint path live (nonce handshake, `CredentialEnv` delivery +
+   zeroization, `tmpfs.N` tokens, the in-guest MAC stack).
+3. **Capability-scoped tier selection** (byzantion/8.3): the
+   `SANDBOX_KIND_REQUEST_NATIVE_VM` enum value with floor semantics; the
+   `SandboxLifecycle` allowed-tier bound on the `Attenuable` lattice
+   (proptest + table in lockstep); `recipe_launch` threading; typed refusals
+   (KVM-less host, Bind-mount × VM-floor); the seeded harness recipes
+   request the VM tier under a new seed generation.
+4. **The data planes** (byzantion/8.4): egress CONNECT proxy on `_52001`,
+   the inference channel on `_52002` (iff `proxenos://broker`), NIC-less
+   guest posture, VM-level OOM in `TerminationReason`.
+5. **The recorded flagship** (byzantion/8.5, the m85 capstone): Claude Code
+   inside a Firecracker sandbox on Odin → the per-sandbox inference channel →
+   the daemon → a local engine (vLLM or LM Studio) with `route.decided`
+   attributed to the sandbox; coexistence (a youki sandbox alive beside it);
+   the refusal arms recorded; evidence `results/M8.5.jsonl`.
+
+## Non-goals (each with its recorded trigger)
+
+- **Host-visible `Bind` mounts under the micro-VM tier** — Firecracker has
+  no virtio-fs, deliberately; v1 is RO-rootdisk + tmpfs. Bind-declaring
+  recipes (the interactive `claude-code-subscription` mount pattern) stay on
+  the youki tier; Bind × VM-floor is a typed refusal
+  ([`future/0049`](../../future/0049-firecracker-host-shares.md)). Trigger:
+  a recipe needing host binds AND a micro-VM floor; Cloud Hypervisor
+  (virtio-fs) is the recorded revisit path.
+- **The jailer** — fails unprivileged at `unshare(CLONE_NEWNS)` (spike S6);
+  adopting it forces the privileged-helper split Linux doesn't need (ADR
+  0023 decision 6). Trigger: multi-tenant density or a security review
+  recommending VMM chroot/namespace jailing.
+- **gVisor / `runsc` middle tier** — a user-space kernel is not
+  separate-kernel parity
+  ([`future/0050`](../../future/0050-gvisor-middle-tier.md)). Trigger: a
+  KVM-less deployment demanding stronger-than-container isolation.
+- **aarch64-linux guest** —
+  ([`future/0051`](../../future/0051-aarch64-linux-microvm-guest.md)).
+  Trigger: an aarch64 Linux fleet seat (none exists; the fleet's aarch64
+  boxes are Macs).
+- **VM pooling / pre-warm / snapshot-restore** — the 0.68 s cold boot makes
+  latency machinery premature. Trigger: measured launch-latency pressure at
+  fleet density (record numbers first). No design content — deliberately no
+  stub (the no-premature-docs rule).
+- **Bundling the Firecracker binary** — operator-installed + doctor-verified
+  in v1 (ADR 0023 decision 7). Trigger: the standalone-distribution
+  release-engineering work (the `future/0028` installed-then-bundled seam is
+  the model).
+- **The Landlock ABI-ratchet *code*** (`future/0007`) — the new guest
+  kernel's config enables the newer ABIs (the natural carrier, ledger 6);
+  the best-effort runtime ratchet stays 0007's own independently-shippable
+  item. Trigger: 0007's own.
+- **AVF in-guest seccomp parity** (`future/0011` point 1) — this phase's
+  guest KEEPS the MAC stack (ADR 0023 decision 5), which sharpens the
+  recorded AVF asymmetry but stays AVF's own item. Trigger: 0011's own.
+  (Point 2 — VM-OOM classification — IS discharged here for Linux, 8.4.)
+- **WSL2 micro-VMs** — the Windows seat's sandbox story is HCS (ADR 0013);
+  nested-KVM-under-WSL2 is nobody's posture. Trigger: none foreseen;
+  recorded only so the youki-on-WSL line's scope is unambiguous.
+
+## The resolved decisions ledger (operator sign-off at the PRD greenlight)
+
+The phase scope (Firecracker tier; billing → phase-9; spike-before-PRD;
+capability/recipe-scoped selection, no global default flip; mounts deferred)
+was operator-ratified at the 2026-07-16 planning session. The entries below
+resolve the remaining forks; the PRD greenlight is their sign-off.
+
+**1 — Tier selection = the existing `kind_requested` vehicle + an
+allowed-tier capability bound.** The request side rides what already exists:
+`HarnessRecipeProto.kind_requested` (field 6, already persisted in
+`descriptor_blob`) and `SandboxSpec.kind_requested` gain
+`SandboxKindRequest::NativeVm` via the ONE append-only enum value
+(`SANDBOX_KIND_REQUEST_NATIVE_VM = 3` — `sandbox.proto`'s comment reserves
+exactly this addition). **Floor semantics:** `NativeVm` means "the
+platform's separate-kernel tier" — on macOS/Windows it resolves identically
+to `Native` (the VM is already the only primitive; the sketch's
+cheapest-tier-meeting-the-floor model), on Linux it requires the Firecracker
+backend. `Native` keeps meaning "the platform's default primitive" (Linux:
+the youki container). The authority side is the `SandboxLifecycle`
+capability gaining an **allowed-tier set bound** (attenuation = subset, the
+existing set-bound idiom; proptest + table tests in lockstep — the standing
+lattice rule): who may request which tier is lattice property, not flat
+policy, and a grant attenuated to `{separate_kernel}` makes the VM floor
+*mandatory* for its holder — under-isolation refused by the keystone.
+`recipe_launch` pre-issues the `SandboxLifecycle` grant attenuated to the
+recipe's declared tier, exactly as it already direct-scopes `NetworkPolicy`.
+Rejected: a tier field outside the capability system (bypasses the
+keystone); a new proto message field (unnecessary — field 6 exists);
+TOML-side-only selection (unenforceable at create). Revisit trigger:
+cross-node tier requests (the `future/0022` envelope carrying tier claims).
+
+**2 — `SandboxKind::NativeLinuxVm`, tier-named.** The concrete kind mirrors
+`NativeMacOsVm`/`NativeWindowsVm` — the tier, not the vendor
+(`FirecrackerVm` rejected: wire naming outlives VMM choices; Cloud
+Hypervisor is the recorded fallback and must not force a rename).
+`#[non_exhaustive]` holds; the store's `sandboxes.kind` TEXT gains the
+`'native_linux_vm'` discriminator string — **zero migration** (verified:
+0002's column is free TEXT). `ensure_native` admits the new kind;
+`HOST_NATIVE_KIND` becomes per-request resolution on Linux.
+
+**3 — Two-backend composition: kind-keyed enum dispatch, not `dyn`.** On
+Linux `SandboxRegistryImpl` holds BOTH concrete backends (`youki` +
+`firecracker`; the Firecracker arm `Option`-al — absent when the doctor
+probe fails) and dispatches on the resolved kind; macOS/Windows keep the
+single-backend shape via the existing per-target alias. `NativeSandboxBackend`
+stays a marker trait; promoting it to a full `dyn` object trait is rejected
+(the shared logic already lives in `control_host.rs` — a trait would
+abstract two call sites, against no-premature-abstraction). The daemon's
+Linux wiring block constructs the Firecracker backend iff the probe passes
+and logs the tier's availability either way (the ADR-0008 observability
+contract). Revisit trigger: a third same-target backend.
+
+**4 — KVM/binary probe + typed refusal, never silent downgrade.** The
+daemon startup probe: `/dev/kvm` opens RW AND the pinned `firecracker`
+binary resolves (config-keyed path, version-checked). Failure ⇒ the VM tier
+is *absent*: a `NativeVm` request refuses `unavailable` naming the missing
+prerequisite (the doctor says which: no KVM / no binary / version mismatch /
+0660-KVM-without-group on non-Fedora-family hosts), and the youki tier is
+untouched. Silent fallback rejected (ADR 0008: degraded hosts are
+observable; under-isolation is exactly what the floor exists to prevent).
+Revisit trigger: an explicit best-effort request semantics if operator
+demand appears (would be a NEW enum value, never a reinterpretation of
+`NativeVm`).
+
+**5 — Guest image: virtio-delta kernel + RO ext4 rootdisk (AVF-shaped, not
+HCS-shaped).** The pair is the ELF `vmlinux` (linux-6.6 series, the spike's
+recipe promoted into `assets/firecracker-guest/build-kernel.sh`) + a
+read-only ext4 rootdisk built from the existing Debian-trixie base-image
+pipeline — demand-paged, host-page-cache-shared; the fat-initramfs RAM tax
+(`future/0037`) is rejected for a fleet-density tier. Writable space is
+tmpfs via the existing `proxenos.tmpfs.<i>` tokens. Embed/validate via a
+`firecracker_guest_image.rs` twin of `macos_guest_image.rs` (SHA-256
+sentinel, wipe-and-reunpack on drift). x86_64 only (aarch64-linux
+named-deferred, `future/0051`).
+
+**6 — We own the kernel pin; the config carries the Landlock ratchet.**
+`build-kernel.sh` adapted from the windows-guest script (virtio delta for
+hv_sock; `vmlinux` for bzImage; same pinned-version + deterministic-KBUILD
+discipline — the spike already built it). The config enables the newer
+Landlock ABIs so the guest kernel is ratchet-capable the day `future/0007`'s
+code lands; the ratchet code itself does NOT ride (kernel-config-only — the
+operator-ratified split). Rejected: consuming a distro/upstream prebuilt
+kernel (unpinned, un-reproducible).
+
+**7 — In-guest DiD: the full MAC stack runs inside the guest.** seccomp
+allow-list + Landlock + cgroups + entrypoint, verbatim from the container
+tier (ADR 0023 decision 5) — nearly free on the Linux-guest path and the
+sketch's stated posture. The AVF divergence (no in-guest seccomp there) is
+recorded, not resolved here (`future/0011`). One shift of role: the host-UID
+userns mapping becomes in-guest hygiene (the VM boundary owns host
+separation).
+
+**8 — Reconcile is identity-checked scoped kill, then orphan.** The backend
+spawns `firecracker` into its **own process group**; `backend_handle`
+records `fc_<pid>_<starttime>` (the PID-reuse guard — start-time from
+`/proc/<pid>/stat` field 22). `reconcile_at_startup`: for each active
+`native_linux_vm` row, verify identity (PID alive AND start-time matches) ⇒
+`killpg(SIGKILL)` (S5-validated to reap), then mark `Orphaned` /
+`daemon_restart` via the shared `orphan_active_rows` body; identity-mismatch
+or already-dead ⇒ straight to orphan (never a raw `kill(pid)` at a recycled
+PID — the youki idiom). Rejected: pure metadata orphaning (S5: the VMM
+child SURVIVES a daemon crash — AVF's in-process assumption does not hold
+here); cgroup-scope-per-VM (heavier than pgid for a single supervised
+process; revisit at density alongside the jailer trigger).
+
+**9 — No jailer in v1** (ADR 0023 decision 6; spike S6 evidence). The
+daemon cgroup-bounds the VMM process (the wall-clock/memory supervisor);
+the guest holds no host resources beyond the API socket + two image fds.
+Trigger: density / security review.
+
+**10 — Firecracker distribution: operator-installed, pinned, doctored.**
+The doctor verifies presence + version (`firecracker --version` against the
+pinned `v1.16.x` line; the config key `firecracker_binary` overrides the
+PATH default). NOT bundled in v1 (release-engineering owns bundling; the
+`future/0028` installed-then-bundled seam is the model). The pin is a
+security-review-flagged external dep (the `libcontainer`/`arcbox-vz`
+precedent) — the spike's checksum-verified upstream-release flow
+(`spike/get-firecracker.sh`) is the documented install shape.
+
+**11 — Mount posture: `Bind` never silently drops.** The backend translates
+`Tmpfs` (cmdline tokens, unchanged), skips `DaemonSocket`/`InferenceSocket`
+as mounts (vsock, ADR-0007 D1 — the AVF arm), and **refuses `Bind`**:
+`recipe_launch` refuses a VM-floor recipe declaring Bind mounts
+`bad_request` naming `future/0049` (BEFORE create, the pre-issuance-abort
+idiom), and `create` itself carries the same guard (defense against
+non-recipe callers). Verified: the `mount.N` cmdline tokens are
+virtiofs-specific (`agent-entrypoint/src/linux.rs` `mount_one(...,
+"virtiofs", ...)`) and are simply never emitted by this backend. Bind
+recipes stay youki-tier (their seeds/registration keep `Native`).
+
+**12 — The seeded harness recipes flip to `NativeVm` — a new seed
+generation.** `claude-code-local`, `pi`, and `opencode` brokered recipes
+(keyless, no Bind mounts) request the VM tier; on macOS/Windows this is a
+semantic no-op (floor already met), on Linux it moves the default harness
+posture to the micro-VM — the phase's headline behavior change, realized
+through recipe declarations exactly as the operator ratified (no
+registry-level default flip). Sentinel-gated per-generation (the
+`default-recipes-*` idiom): a fresh generation seeds the new
+`kind_requested`; operator-modified/removed recipes are never overwritten.
+**Recorded consequence:** on a Linux host WITHOUT KVM/firecracker, the
+seeded harness recipes now refuse with the typed `unavailable` (remedy in
+the message: install firecracker, or `recipe register --tier container` /
+re-register `Native`) instead of silently launching containers —
+operator-ratified as the honest posture; the `--tier` escape hatch ships in
+the same milestone (8.3). The interactive-broker variant
+(`--interactive`, Bind-mounted config dir) keeps `Native` (ledger 11).
+Rejected: keeping seeds `Native` (the phase's stated purpose unrealized);
+per-platform seed forks (one seed value has per-platform floor semantics by
+construction).
+
+**13 — Data planes: the AVF wiring on muxes.** Egress: the guest's
+`HTTPS_PROXY` relay dials CID2:52001 → `<uds>_52001` → the per-sandbox
+CONNECT proxy (hostname allow-list, CONNECT-passthrough-only — the proxy
+code is NOT modified; the egress-diff-is-empty rule from v1.0/phase-7
+applies to this phase too). Inference: `<uds>_52002` → the endpoint
+dispatch, channel exists iff the recipe targets `proxenos://broker`
+(fail-closed). No nonce on either (per-sandbox by construction — each mux
+UDS belongs to exactly one VM); the CID allocator is monotonic per daemon
+lifetime (reuse/extract the AVF allocator — the recorded invariant caveat
+that keeps the no-handshake posture sound). The NIC-less guest (no
+virtio-net device is ever configured) IS the no-route posture: DNS fails
+closed, the proxy is the only off-box path.
+
+**14 — VM-OOM classification.** The supervisor reads the VMM process's
+cgroup `memory.events` (the daemon places the firecracker process in a
+per-sandbox scope — rootless via the systemd user manager, the youki
+precedent) and classifies ceiling kills as `MemoryLimitExceeded`
+(VM-level), joined with the in-guest cgroup flow; spontaneous VMM exit
+without OOM evidence stays `Graceful`/`BackendError` (the AVF supervisor's
+poll shape — but with a REAL exit signal: `wait()` on the child, no 100 ms
+poll). Discharges the sketch's composition note + `future/0011` point 2 for
+Linux.
+
+**Rider — kinds/tags/wire.** Audit kinds STAY **51** (sandbox lifecycle
+kinds are backend-agnostic — the AVF/HCS precedent; the new refusals reuse
+the eight wire codes + append-only denial-reason strings where needed).
+ZERO new IPC `oneof` tags; ZERO new message fields; ZERO migration; the ONE
+wire change is the append-only `SANDBOX_KIND_REQUEST_NATIVE_VM = 3` enum
+value. Each claim re-verified against the tree at authoring (recipes
+descriptor_blob is a BLOB; `sandboxes.kind` is free TEXT;
+`SandboxKindRequestProto` is an enum with the reservation comment).
+
+**Rider — deps.** No new cargo dependency intended: the Firecracker API is
+five JSON PUTs over a UDS — a minimal hand-rolled HTTP/1.1-over-`UnixStream`
+client (~50 lines, `tokio` + `serde_json`, both workspace deps) beats a
+client crate for provenance and footprint. If the executor judges a crate
+warranted mid-phase, that is a flagged dep decision, not a quiet add.
+`proxenos-sandbox` is already an allowed-`unsafe` crate; the backend itself
+is expected to add NO new `unsafe` (the vsock-fd wrapping it reuses already
+lives behind existing SAFETY blocks).
+
+**Rider — the versioning row.** `docs/versioning.md` gains the `0.20.0`
+row marked PLANNED at authoring (the phase-7 precedent); the close drops
+the marker.
+
+## Architecture
+
+```
+proxd (rootless, per-user)                                    Linux seat
+│
+├─ doctor probe: /dev/kvm RW? firecracker binary+version?  ──► tier offered / absent (logged)
+│
+├─ SandboxRegistryImpl ── the FIRST runtime two-backend composition
+│    ├─ NativeLinuxBackend (youki)          kind = native_linux        ◄─ SandboxKindRequest::Native
+│    └─ FirecrackerBackend (NEW)            kind = native_linux_vm     ◄─ SandboxKindRequest::NativeVm
+│         │                                                               (floor: separate-kernel;
+│         │  spawn: firecracker --api-sock <sbx>/fc-api.sock              macOS/Windows: ≡ Native)
+│         │         (own pgid; handle fc_<pid>_<starttime>)
+│         │  configure (5 PUTs): machine-config · boot-source ·
+│         │         drives/rootfs(RO) · vsock(cid, <sbx>/v.sock) · InstanceStart
+│         │  bind BEFORE InstanceStart (the HCS posture):
+│         │    <sbx>/v.sock_52000 ─ control  ─► ControlHost (hello+nonce, exec/attach, CredentialEnv)
+│         │    <sbx>/v.sock_52001 ─ egress   ─► per-sandbox CONNECT proxy (hostname allow-list)
+│         │    <sbx>/v.sock_52002 ─ inference─► endpoint dispatch (iff proxenos://broker)
+│         │  supervisor: wait() on the child (real exit signal) + wall-clock
+│         │         + cgroup memory.events ─► TerminationReason (incl. VM-OOM)
+│         └─ guest: vmlinux (virtio delta) + RO ext4 rootdisk (/dev/vda, EROFS)
+│              └─ /sbin/proxenos-init → proxenos-agent-entrypoint
+│                   proxenos.transport=vsock (the AVF in-guest ABI, unchanged)
+│                   dials AF_VSOCK CID2:52000; tmpfs.N tokens; NO virtio-net (DNS fails closed)
+│                   in-guest seccomp allow-list + Landlock + cgroups (DiD, verbatim)
+│
+└─ Attribution: register_vsock(cid, sandbox_id) — attribute_connection_vsock
+                returns Some on Linux for the first time
+```
+
+## The isolation-tier contract (normative for the tier claim)
+
+1. **Floor semantics.** `SandboxKindRequest::NativeVm` names a *minimum
+   isolation strength* (separate kernel), not a VMM: each platform maps it
+   to its cheapest primitive meeting the floor (Linux: Firecracker; macOS:
+   AVF; Windows: HCS — the latter two identically to `Native`). `Native`
+   names the platform default and never implies the floor on Linux.
+2. **No silent tier movement, either direction.** A `NativeVm` request on a
+   host without the tier is a typed refusal naming the remedy — never a
+   container launch. A `Native` request never silently upgrades (the VM tax
+   is a choice, not a surprise).
+3. **The tier is capability-gated.** The `SandboxLifecycle` allowed-tier
+   bound (subset attenuation) decides who may request which tier;
+   `recipe_launch` pre-issues at the recipe's declared tier. Under-floor
+   requests die at the capability check with the standing denial idiom.
+4. **Both tiers stay first-class.** The youki container is not legacy debt:
+   KVM-less hosts, Bind-mount recipes, and density workloads are its
+   permanent constituency. Retiring it is out of scope for any phase
+   without its own ADR.
+5. **Per-sandbox by construction, three ports, no more.** One mux UDS trio
+   per sandbox (52000 control · 52001 egress · 52002 inference); egress and
+   inference carry no nonce; the control protocol retains the
+   `SandboxControlHello` nonce (on this transport the CID is implied by the
+   accepting socket, not hypervisor-stamped — the nonce does real work, as
+   on AVF). New control ops extend `SandboxControlFrame.body`, never a
+   port; a fourth port needs the standing data-plane justification.
+6. **CID hygiene.** The CID allocator is monotonic per daemon lifetime;
+   listener teardown precedes any possible reuse. If CIDs ever become
+   reusable, the recorded egress/inference handshake trigger fires.
+7. **The VMM is reaped, never leaked.** Every exit path (destroy,
+   wall-clock, OOM, daemon restart) ends with the VMM process group dead —
+   scoped kills only, identity-checked at reconcile.
+
+## Implementation plan (milestones — each section is the executable spec)
+
+**byzantion/8.0 — ratify + amend (gate; no code).** ADR 0023 Proposed →
+Accepted (operator ratification recorded in the ADR header; the ledger
+above signed off as the same act). Amend `invariants.md`'s universal
+backend-enumeration line ("libcontainer-managed Linux containers or Apple
+Virtualization Framework VMs…" gains the Firecracker tier) and Amendment
+06's default-backends sentence — the two places the container is pinned as
+Linux's only vehicle. The versioning PLANNED row, the byzantion README
+phase-8 entry (billing → 9), the decisions README rows (0023 + the 0022
+backfill), and the sketch banner land with the PRD authoring commit; 8.0
+verifies them coherent. *Exit:* ADR Accepted; docs coherent; zero code.
+
+**byzantion/8.1 — the backend skeleton + VMM lifecycle (trunk).**
+*What lands where:* `crates/proxenos-sandbox/src/backend/firecracker.rs`
+(the fourth twin, ~1,500 LOC by precedent) + the two-backend
+`registry_impl.rs` composition + `SandboxKind::NativeLinuxVm` +
+`SANDBOX_KIND_REQUEST_NATIVE_VM = 3` decode plumbing (the enum value lands
+here; 8.3 wires selection semantics) + the daemon Linux wiring block + the
+doctor probe. *Resolved shapes (the executor refines; semantics normative):*
+the five-PUT lifecycle behind a minimal HTTP/1.1-over-UDS helper; mux trio
+bound before `InstanceStart`; control accept loop → `read_bound_control_hello`
+→ `accept_control_handshake` with `PeerAttribution{peer_kind: "cid"}`;
+`ActiveVm`-shaped state (pgid, cid, gate, supervisor + three listener
+tasks); supervisor `wait()`s the child racing the wall-clock; destroy
+follows the AVF order (gate, abort tasks, killpg, attribution/nonce sweep,
+`Killed{9}`, audit); reconcile per ledger 8. Live tests run on the
+**spike-grade guest** (the committed `spike/build-guest.sh` artifacts) —
+the production image is 8.2's. *Test matrix:* hermetic (no KVM): lifecycle
+state machine against a scripted fake API socket, refusal/probe arms,
+handle parse/identity-check unit tests; Odin (env-gated, the AVF live-test
+idiom + the nextest serial-sandboxes group): create→exec→destroy, handshake,
+orphan-kill (SIGKILL the daemon mid-sandbox, restart, assert reaped+orphaned).
+*Milestone non-goals:* production guest, tier capability, data planes.
+*Exit:* the round-trip on Odin; hermetic lane green without KVM; the
+orphan-kill test.
+
+**byzantion/8.2 — the production guest image (leaf; parallelizes against
+8.1's tail).** *What lands where:* `assets/firecracker-guest/`
+(`build-kernel.sh` promoted from the spike + `build.sh` composing the
+rootdisk from the base-image pipeline + Containerfile as needed) +
+`firecracker_guest_image.rs` (embed, hash sentinel, unpack validation —
+the `macos_guest_image.rs` twin) + entrypoint integration.
+*Resolved shapes:* kernel config = spike delta + the Landlock-ABI enables
+(ledger 6); rootdisk = Debian-trixie base userland + `/sbin/proxenos-init`
+trampoline + the x86_64-musl entrypoint (the existing cross-compile), ext4,
+RO; cmdline carries `proxenos.sandbox_id/nonce/transport=vsock/env.N/tmpfs.N`
+(NO `mount.N` — ledger 11); `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE`
+env hatch (the windows-guest precedent — kernel builds don't run at cargo
+time). *Test matrix:* hermetic: image module unit tests (sentinel, drift
+re-unpack); Odin: the full handshake + `CredentialEnv` delivery/zeroization
++ in-guest MAC stack asserted (the seccomp/landlock probes the container
+tests already use, run in-VM), boot budget recorded. *Exit:* hardened-guest
+exec with the full handshake on Odin; digests pinned; boot-to-init recorded
+against the 2 s budget.
+
+**byzantion/8.3 — capability-scoped tier selection + recipe wiring.**
+*What lands where:* the `SandboxLifecycle` allowed-tier bound
+(`proxenos-capabilities`: lattice arm + attenuate + proptest/table in
+lockstep), `recipe_launch` threading (pre-issue at the recipe's tier;
+Bind × VM-floor refusal BEFORE create), the create-side guards, the seed
+generation flip (ledger 12) + `recipe register --tier
+<container|separate-kernel>` (the escape hatch + the operator surface),
+refusal wiring (`unavailable` naming the doctor finding). *Test matrix:*
+hermetic: lattice proptest+table, under-floor denial, KVM-less refusal
+(probe stubbed absent), Bind × floor refusal, seed-generation
+idempotence/sentinel tests; Odin: recipe-launched Firecracker sandbox
+end-to-end, **coexistence** (a youki sandbox and a Firecracker sandbox
+alive under one daemon — the acceptance-2 arm), the `--tier container`
+re-register path. *Exit:* the seeded `claude-code` recipe launches into a
+Firecracker sandbox on Odin; coexistence recorded; every refusal arm
+hermetically tested.
+
+**byzantion/8.4 — the egress + inference data planes.** *What lands
+where:* the `_52001`/`_52002` mux accept loops feeding the EXISTING
+per-sandbox CONNECT proxy and endpoint dispatch (the egress-proxy diff is
+empty — the v1.0/phase-7 rule re-asserted for this phase); env injection
+(`HTTPS_PROXY`/`NO_PROXY`, the broker base URL) mirrors AVF; the VM-OOM
+classification (ledger 14). *Test matrix:* hermetic: mux-wiring unit
+tests, OOM classification from a synthesized `memory.events`; Odin:
+in-guest `git clone` allow AND deny arms through the CONNECT proxy (the
+v1.0/3.8 E2E shape), a brokered inference call attributed to the sandbox,
+an OOM-killed VM classified `MemoryLimitExceeded`. *Exit:* both egress
+arms + attributed inference + OOM classification live on Odin.
+
+**byzantion/8.5 — the m85 capstone: the recorded flagship (merge gate) +
+close.** The one-session recorded run on Odin, `results/M8.5.jsonl`
+(deferred-never-masks-pass): **(a)** the seeded `claude-code` recipe →
+Firecracker sandbox → interactive-grade `claude -p` through the per-sandbox
+inference channel → the daemon → a local engine (vLLM `gpt-oss-120b` or LM
+Studio — executor's call at run time) → a reply, with `route.decided`
+attributed to the sandbox (the M12.6b transcript-block format goes in this
+section's close text); **(b)** coexistence live (a youki sandbox concurrent);
+**(c)** the KVM-less refusal arm (binary path stubbed away) + the
+Bind × floor refusal recorded; **(d)** orphan-kill under a real daemon
+crash; **(e)** the gate green on BOTH lanes (hosted hermetic no-KVM +
+Odin host-native `tools/fleet/remote-gate`). Then the close: staged
+annotations applied (below), `0.20.0` bump + CLAUDE.md citation in the
+closing commit, the versioning row's PLANNED marker dropped, the README
+phase-8 entry flipped CLOSED. *Exit:* the phase close.
+
+## The Odin runbook (byzantion/8.x prerequisites — the load-bearing dev-loop facts)
+
+- Odin = `dustin@192.168.1.107` (Bazzite 44, AMD 9950X3D 16C/32T, 30 GiB;
+  `tools/fleet` `FLEET_LINUX_HOST`). `/dev/kvm` is **0666 by udev default**
+  (`50-udev-default.rules` `static_node=kvm`) — no group work needed there;
+  the 0660-distro story is the doctor's to surface, not Odin's.
+- Firecracker is NOT packaged: install per
+  `docs/decisions/0023-evidence/spike/get-firecracker.sh` (pinned release +
+  published-checksum verify). v1.16.1 is the spike-validated pin.
+- The guest builds via podman (`debian:trixie-slim`; the kernel compile is
+  ~3–4 min at `-j32`, dominated by the source fetch on first run). SELinux:
+  keep the `:z` volume relabels (the standing Fedora-family gotcha).
+- A vLLM container (`vllm-gptoss` quadlet, loopback-only, ~75 s warm start)
+  and LM Studio live on Odin — the flagship's backends. Don't disturb the
+  quadlet; it autostarts OFF.
+- Leaked-VM cleanup between test runs: `pkill -g <pgid>` per handle, or
+  bluntly `pkill -f 'firecracker --api-sock'` — then verify with
+  `pgrep -af firecracker` in a SEPARATE command (the exit-144 wrapper gotcha
+  from the youki cleanup applies to any pkill chain).
+- The live tests are env-gated and serialized (`serial-sandboxes`); don't
+  run two full gates on the box at once (the standing rule).
+
+## Testing strategy
+
+- **Hermetic (hosted CI, both lanes — no KVM anywhere):** the lifecycle
+  state machine against a scripted fake API socket; probe/refusal arms with
+  the probe stubbed; the tier-bound lattice proptest (1024 cases) + table
+  twins; seed-generation sentinels; image-module sentinel/drift tests;
+  handle parse + identity-check; OOM classification from synthesized
+  `memory.events`. The `linux` `--workspace` gate stays green with no
+  KVM/firecracker present — the tier's absence is a first-class tested
+  state, not a skip.
+- **Odin devbox (env-gated live, the AVF-idiom gate + serial-sandboxes):**
+  create→exec→destroy; the full handshake + credential delivery; the
+  in-guest MAC probes; egress allow/deny; attributed inference; OOM;
+  orphan-kill; coexistence; the recipe path. Driven via
+  `tools/fleet/remote-gate` / `remote-sh`.
+- **Recorded-live (8.5):** `results/M8.5.jsonl`, deferred-never-masks-pass;
+  the transcript block lands in the 8.5 close text.
+
+## Acceptance criteria
+
+1. The recorded flagship on Odin — in-sandbox Claude Code → inference
+   channel → daemon → local engine, `route.decided` attributed to the
+   Firecracker sandbox (8.5) — **the merge gate**.
+2. Coexistence: a youki sandbox and a Firecracker sandbox concurrently
+   alive under one daemon; a Bind-mount recipe stays youki-tier (8.3/8.5).
+3. KVM-less/binary-less hosts: the typed `unavailable` refusal + doctor
+   surfacing; the hermetic lane proves the tier's absence is green (8.1/8.3).
+4. Control-plane parity over `_52000`: exec/attach/signal/destroy +
+   `CredentialEnv` delivery with zeroization, through the shared
+   `control_host.rs` with zero control-frame changes (8.1/8.2).
+5. RO rootdisk enforced (`EROFS`); tmpfs writable; Bind × VM-floor refused
+   at `recipe_launch` AND at create (8.2/8.3).
+6. Egress is CONNECT-only over `_52001` with the allow AND deny arms
+   recorded; the inference channel exists iff `proxenos://broker`; the
+   guest is NIC-less (8.4).
+7. Orphan-kill: a daemon crash leaves no VMM alive after restart —
+   identity-checked scoped kill, rows `Orphaned`/`daemon_restart` (8.1).
+8. VM-level OOM classified `MemoryLimitExceeded` (8.4).
+9. The tier bound rides the `Attenuable` lattice with proptest + table in
+   lockstep; under-floor requests refused via the standing denial idiom
+   (8.3).
+10. Gates green on BOTH lanes (hosted hermetic; Odin host-native full
+    gate); audit kinds **51**; the wire diff is exactly the one enum value
+    (8.5 verifies).
+11. Guest kernel + rootdisk digest-pinned and SHA-256-validated at unpack;
+    the boot budget recorded against 2 s (8.2).
+12. The Firecracker binary pinned + doctor-verified; the install runbook
+    documented (8.1).
+
+## Risks and open questions
+
+- **The two-backend composition is the phase's real novelty** — every
+  prior backend hid behind a per-target alias. The risk is scope creep into
+  a general backend-registry refactor; the tripwire below guards it.
+- **Seed-flip UX on tier-less Linux hosts** (ledger 12's recorded
+  consequence): the refusal must name the remedy crisply or out-of-box
+  Linux feels broken. Mitigation: the doctor line + the error text carry
+  the same two remedies; 8.3's exit includes reading both cold.
+- **Kernel-pin maintenance** joins the standing image-pin set (base image,
+  AVF guest, Windows guest) — a fourth artifact to rebuild on CVE-class
+  kernel events. Accepted; the deterministic build keeps it one-command.
+- **firecracker version drift**: the API surface the backend uses is five
+  stable PUTs; the doctor pins the version line to keep drift visible.
+  Upstream's release cadence is the revisit input at each phase boundary.
+- **Scope-creep tripwire:** ANY work toward host-visible shares
+  (virtiofsd, block-sync, copy-in/out), VM pooling, jailer adoption, or a
+  `dyn` backend trait ⇒ stop and record; those are `future/0049`/the
+  named non-goals, not this phase.
+- **Open (deliberately deferred, recorded):** the `--tier` flag's exact
+  CLI shape (flag vs kind string) is the executor's at 8.3; the flagship
+  engine choice (vLLM vs LM Studio) is the executor's at 8.5.
+
+## Staged annotations (applied at the named close; recast as-built per the standing rule)
+
+- **8.0:** `invariants.md` universal backend-enumeration line; Amendment 06
+  default-backends sentence; ADR 0023 → Accepted. (The README/versioning/
+  banner/index edits land with the PRD authoring commit.)
+- **8.1:** `invariants.md` gains the tier's reconcile line (kill-based,
+  identity-checked — the one rule that diverges from the VM-twins' pure
+  orphaning); CLAUDE.md checklist one-liner for the new backend.
+- **8.3:** `invariants.md` capability section gains the allowed-tier-bound
+  line (append-only lattice discipline); the recipe section gains the
+  Bind × floor refusal line.
+- **8.5 (close):** the NEW `invariants.md` section "Linux micro-VM sandbox
+  — Firecracker backend" (the Windows-section twin: full normative text;
+  this PRD's contract section is its seed); CLAUDE.md status snapshot +
+  checklist; `versioning.md` PLANNED marker dropped; byzantion README
+  phase-8 CLOSED; `future/0011` point 2 gains the Linux-arm-discharged
+  note; `future/0007` gains the kernel-config-carrier note.
+
+## What this phase does NOT cover
+
+Host-visible Bind mounts under the micro-VM tier (`future/0049` — youki
+carries Bind recipes; Cloud Hypervisor is the recorded revisit path), the
+jailer (density/review trigger), gVisor (`future/0050`), aarch64-linux
+guests (`future/0051`), VM pooling/pre-warm (no stub — record numbers
+first), bundling the firecracker binary (release engineering), the Landlock
+ratchet code (`future/0007` — config-only rides), AVF in-guest-seccomp
+parity (`future/0011` point 1), WSL2 micro-VMs, and any billing work —
+billing is byzantion/phase-9, shifted at this kickoff (the third shift).

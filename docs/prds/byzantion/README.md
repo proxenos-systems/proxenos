@@ -3,10 +3,12 @@
 > **Status:** Active — phase-1 CLOSED (2026-07-04, `0.13.0`); phase-2 CLOSED
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
-> phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 OPEN (the Windows seat,
-> ratified 2026-07-13 — billing shifted again, 7 → 8; the discovery phase
-> was inserted as phase-5 at the phase-4 kickoff, which had shifted fleet UI
-> and billing to 6 and 7).
+> phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 CLOSED (2026-07-16,
+> `0.19.0`); phase-8 OPEN (the Firecracker micro-VM tier, spike-validated
+> 2026-07-16 — **billing shifted again, 8 → 9, the third such shift**; the
+> lineage: the discovery phase was inserted as phase-5 at the phase-4
+> kickoff, shifting fleet UI and billing to 6 and 7; the Windows seat took
+> 7 at its kickoff, shifting billing to 8).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -33,7 +35,9 @@ v1.x extension phases; the phase-11 precedent). Pre-1.0, a phase close bumps the
 
 Phase-1 is the serialized trunk (the transport one-way doors); phases 2–5 build on it
 in order; 6 rides the product layer; 7 completes the seat-platform matrix (Windows);
-8 (billing) rides the product layer. Detailed PRDs land per-phase as each opens.
+8 completes the sandbox-isolation matrix (the Linux separate-kernel tier — platform
+work in the phase-7/vLLM lineage, not mesh work); 9 (billing) rides the product
+layer. Detailed PRDs land per-phase as each opens.
 
 ### byzantion/phase-1 — Mesh transport — **CLOSED 2026-07-04, `0.13.0`** ([PRD](phase-1-mesh-transport.md))
 
@@ -138,7 +142,7 @@ STAYED 51. All seven planning forks operator-ratified 2026-07-10 (the
 PRD's resolved-decisions ledger); the close text is in the PRD 6.5
 section.
 
-### byzantion/phase-7 — The Windows seat — **OPEN** ([PRD](phase-7-windows-seat.md))
+### byzantion/phase-7 — The Windows seat — **CLOSED 2026-07-16, `0.19.0`** ([PRD](phase-7-windows-seat.md))
 
 Windows parity: the fleet's third seat platform. Discharges the standing
 `future/0036` deferral in BOTH halves (keyring `windows-native` credential
@@ -146,12 +150,14 @@ custody + the mesh-keyfile owner-scoped-ACL arm), pays the `future/0047`
 control-channel-host extraction as milestone 1 (the backend twins
 de-duplicated in the phase that validates on all three platforms anyway),
 brings `--features mesh` to Windows for the first time (compile debt + a
-hosted check/clippy CI lane), and closes with the m74 capstone: Mjolnir
-joins the real fleet by phone ceremony (`Production` + the SE root) and
-mesh inference over `proxenos/inference/1` records BOTH directions —
-Windows consuming AND Windows serving. Scope ratified 2026-07-13 (billing
-shifted 7 → 8, the second such shift); four milestones; close version
-`0.19.0`; audit kinds stay 51.
+hosted check/clippy CI lane), and closed with the m74 capstone
+(`results/M7.4.jsonl` PASS on all eight arms, zero deferrals): Mjolnir a
+PERMANENT fleet member by phone-signed ceremony (`Production` + the SE
+root, epoch 14) with mesh inference over `proxenos/inference/1` recorded
+BOTH directions — Windows consuming AND Windows serving. Scope ratified
+2026-07-13 (billing shifted 7 → 8, the second such shift); four
+milestones; closed at `0.19.0`; audit kinds stayed 51. Close texts in the
+PRD milestone sections.
 
 ### Patch items (between phase closes)
 
@@ -164,7 +170,25 @@ shifted 7 → 8, the second such shift); four milestones; close version
   daemon → vLLM `/v1/messages` on gpt-oss-120b). Cited `vllm/M1`–`M4`;
   kinds stay 51; zero wire change.
 
-### byzantion/phase-8 — Billing and subscription (sketch)
+### byzantion/phase-8 — The Firecracker micro-VM tier — **OPEN** ([PRD](phase-8-firecracker-microvm.md))
+
+Linux separate-kernel parity: the third VM twin. A `FirecrackerBackend`
+behind the frozen `SandboxRegistry` (one micro-VM per sandbox; the
+hybrid-vsock muxes carrying the unchanged 52000/52001/52002 split, control
+riding the byzantion/7.1 `control_host.rs`), the production virtio-delta
+guest kernel + RO ext4 rootdisk on the existing image pipeline,
+capability-scoped isolation tiers (`SandboxKindRequest::NativeVm` floor
+semantics — the ONE wire change, an append-only enum value; the
+`SandboxLifecycle` allowed-tier bound), the seeded harness recipes flipping
+to the VM tier (no global default flip — youki stays first-class for
+KVM-less hosts and Bind-mount recipes), and the m85 capstone: the recorded
+brokered flagship inside a Firecracker sandbox on Odin. Spike-validated
+2026-07-16 (GO 5/5, unprivileged, 0.68 s boot —
+[ADR 0023](../../decisions/0023-linux-microvm-firecracker-backend.md) +
+[`0023-evidence/`](../../decisions/0023-evidence/)); six milestones; close
+version `0.20.0`; audit kinds stay 51.
+
+### byzantion/phase-9 — Billing and subscription (sketch; shifted from 8 at the phase-8 kickoff)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
 cost model is the input; ADR 0005's pricing precondition). Recorded direction:
