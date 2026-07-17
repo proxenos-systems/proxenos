@@ -518,7 +518,7 @@ async fn launch_provisions_pre_issues_and_emits() {
         .await
         .unwrap()
         .expect("lifecycle cap exists");
-    assert_eq!(lifecycle.grant, CapabilityGrant::SandboxLifecycle);
+    assert_eq!(lifecycle.grant, CapabilityGrant::sandbox_lifecycle_all());
     assert!(
         lifecycle
             .label

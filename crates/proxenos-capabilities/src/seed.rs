@@ -124,10 +124,12 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
         // Phase 4 (workspace 0.0.3 / milestone 4.8): owner gains the
         // right to create, signal, and destroy sandboxes.
         // SandboxExec is intentionally NOT seeded (minted per-sandbox;
-        // see SANDBOX_BASELINE).
+        // see SANDBOX_BASELINE). byzantion/phase-8: the grant carries the
+        // MAXIMAL allowed-tier set — the owner may create any tier;
+        // recipe_launch attenuates per its declared tier.
         template(
             "owner",
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
             BindingKind::SessionBound,
             "owner.sandbox_lifecycle.session.",
             SANDBOX_BASELINE,
@@ -247,7 +249,7 @@ mod tests {
             if matches!(
                 t.grant,
                 CapabilityGrant::CredentialManage
-                    | CapabilityGrant::SandboxLifecycle
+                    | CapabilityGrant::SandboxLifecycle { .. }
                     | CapabilityGrant::PoolManage
                     | CapabilityGrant::RecipeManage
             ) {
@@ -287,7 +289,7 @@ mod tests {
         let templates = default_templates();
         let sandbox: Vec<_> = templates
             .iter()
-            .filter(|t| matches!(t.grant, CapabilityGrant::SandboxLifecycle))
+            .filter(|t| matches!(t.grant, CapabilityGrant::SandboxLifecycle { .. }))
             .collect();
         assert_eq!(
             sandbox.len(),

@@ -235,7 +235,10 @@ pub(crate) async fn handle_sandbox_destroy(
         user_id,
         session_id,
         &req.lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle,
+        // Destroy is tier-AGNOSTIC — it acts on an already-created
+        // sandbox regardless of its tier — so the required grant names no
+        // tier (the empty set ⊆ any held lifecycle grant, byzantion/8.3).
+        &CapabilityGrant::sandbox_lifecycle_any(),
         "sandbox_destroy",
     )
     .await?
@@ -311,7 +314,8 @@ pub(crate) async fn handle_sandbox_signal(
         user_id,
         session_id,
         &req.lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle,
+        // Signal is tier-agnostic (see sandbox_destroy) — no tier named.
+        &CapabilityGrant::sandbox_lifecycle_any(),
         "sandbox_signal",
     )
     .await?

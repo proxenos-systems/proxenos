@@ -223,7 +223,10 @@ pub async fn recipe_launch(
     // ---- pre-issuance (see the module doc for the authority model) ------
     let lifecycle_template = kernel
         .capabilities
-        .find_session_template("owner", grant_kind_str(&CapabilityGrant::SandboxLifecycle))
+        .find_session_template(
+            "owner",
+            grant_kind_str(&CapabilityGrant::sandbox_lifecycle_all()),
+        )
         .await?
         .ok_or(RecipeLaunchError::LifecycleTemplateMissing)?;
     let lifecycle = kernel

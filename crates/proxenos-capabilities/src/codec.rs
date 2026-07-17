@@ -12,7 +12,8 @@
 
 use crate::error::CapabilityError;
 use crate::grant::{
-    CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, PathGlob, PathGlobError,
+    CapabilityGrant, CredentialOperation, HostPattern, HttpMethodSet, IsolationTier, PathGlob,
+    PathGlobError,
 };
 use crate::policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
 use crate::{BindingKind, CapabilityBinding};
@@ -37,7 +38,7 @@ pub fn grant_kind_str(g: &CapabilityGrant) -> &'static str {
         CapabilityIssue => "capability_issue",
         CredentialUse { .. } => "credential_use",
         CredentialManage => "credential_manage",
-        SandboxLifecycle => "sandbox_lifecycle",
+        SandboxLifecycle { .. } => "sandbox_lifecycle",
         SandboxExec { .. } => "sandbox_exec",
         WasmModuleManage => "wasm_module_manage",
         WasmModuleExec { .. } => "wasm_module_exec",
@@ -127,7 +128,16 @@ fn grant_to_proto(grant: &CapabilityGrant) -> proto::CapabilityGrantProto {
         }),
         CapabilityGrant::CredentialManage => V::CredentialManage(unit()),
 
-        CapabilityGrant::SandboxLifecycle => V::SandboxLifecycle(unit()),
+        // Always encode to the tag-26 tiered form (byzantion/phase-8);
+        // tag 6 (`UnitGrant`) is retained decode-only for legacy blobs.
+        CapabilityGrant::SandboxLifecycle { allowed_tiers } => {
+            V::SandboxLifecycleTiered(proto::SandboxLifecycleGrant {
+                allowed_tiers: allowed_tiers
+                    .iter()
+                    .map(|t| tier_to_proto(*t) as i32)
+                    .collect(),
+            })
+        }
         CapabilityGrant::SandboxExec { sandbox_patterns } => {
             V::SandboxExec(proto::SandboxExecGrant {
                 sandbox_patterns: sandbox_patterns.clone(),
@@ -242,7 +252,18 @@ fn proto_to_grant(msg: proto::CapabilityGrantProto) -> Result<CapabilityGrant, C
         }
         V::CredentialManage(_) => CapabilityGrant::CredentialManage,
 
-        V::SandboxLifecycle(_) => CapabilityGrant::SandboxLifecycle,
+        // Legacy pre-8.3 unit grant → the MAXIMAL allowed-tier set
+        // (the old unit grant was unrestricted). Distinguishable from an
+        // explicit empty (bottom) set by tag: legacy is tag 6, the
+        // explicit form is tag 26.
+        V::SandboxLifecycle(_) => CapabilityGrant::sandbox_lifecycle_all(),
+        V::SandboxLifecycleTiered(g) => CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: g
+                .allowed_tiers
+                .into_iter()
+                .map(proto_to_tier)
+                .collect::<Result<_, _>>()?,
+        },
         V::SandboxExec(g) => CapabilityGrant::SandboxExec {
             sandbox_patterns: g.sandbox_patterns,
         },
@@ -388,6 +409,31 @@ pub fn proto_to_cred_op(
         None => Err(CapabilityError::InvalidBinding(
             "credential operation missing",
         )),
+    }
+}
+
+// =============================================================================
+// IsolationTier codec (byzantion/phase-8)
+// =============================================================================
+
+fn tier_to_proto(t: IsolationTier) -> proto::IsolationTierProto {
+    match t {
+        IsolationTier::Container => proto::IsolationTierProto::IsolationTierContainer,
+        IsolationTier::SeparateKernel => proto::IsolationTierProto::IsolationTierSeparateKernel,
+    }
+}
+
+fn proto_to_tier(i: i32) -> Result<IsolationTier, CapabilityError> {
+    match proto::IsolationTierProto::try_from(i)
+        .unwrap_or(proto::IsolationTierProto::IsolationTierUnspecified)
+    {
+        proto::IsolationTierProto::IsolationTierContainer => Ok(IsolationTier::Container),
+        proto::IsolationTierProto::IsolationTierSeparateKernel => Ok(IsolationTier::SeparateKernel),
+        proto::IsolationTierProto::IsolationTierUnspecified => {
+            Err(CapabilityError::InvalidBinding(
+                "isolation tier UNSPECIFIED (or unknown) is not a valid value",
+            ))
+        }
     }
 }
 
@@ -542,7 +588,6 @@ mod tests {
             CapabilityGrant::TaskManage,
             CapabilityGrant::CapabilityIssue,
             CapabilityGrant::CredentialManage,
-            CapabilityGrant::SandboxLifecycle,
             CapabilityGrant::WasmModuleManage,
             CapabilityGrant::ContextPin,
             CapabilityGrant::McpServerManage,
@@ -673,6 +718,72 @@ mod tests {
         roundtrip(CapabilityGrant::WasmModuleExec {
             module_patterns: vec!["math.*".into()],
         });
+    }
+
+    #[test]
+    fn roundtrip_sandbox_lifecycle_tiered() {
+        // Full set, each single-tier set, and the empty (bottom) set all
+        // round-trip through the tag-26 form.
+        roundtrip(CapabilityGrant::sandbox_lifecycle_all());
+        roundtrip(CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: vec![IsolationTier::Container],
+        });
+        roundtrip(CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: vec![IsolationTier::SeparateKernel],
+        });
+        roundtrip(CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: vec![],
+        });
+    }
+
+    #[test]
+    fn legacy_unit_sandbox_lifecycle_decodes_to_all_tiers() {
+        // A pre-8.3 blob encoded the empty `UnitGrant` at tag 6. That
+        // exact wire form must decode to the MAXIMAL set so the persisted
+        // owner template keeps full authority across the upgrade — never
+        // to the bottom (empty) set, which tag 26's empty means.
+        let legacy = proto::CapabilityGrantProto {
+            variant: Some(proto::capability_grant_proto::Variant::SandboxLifecycle(
+                proto::UnitGrant {},
+            )),
+        };
+        let decoded = decode_grant(&legacy.encode_to_vec()).unwrap();
+        assert_eq!(decoded, CapabilityGrant::sandbox_lifecycle_all());
+        // And it is NOT the bottom element.
+        assert_ne!(
+            decoded,
+            CapabilityGrant::SandboxLifecycle {
+                allowed_tiers: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn sandbox_lifecycle_discriminant_is_stable() {
+        assert_eq!(
+            grant_kind_str(&CapabilityGrant::sandbox_lifecycle_all()),
+            "sandbox_lifecycle"
+        );
+        assert_eq!(
+            grant_kind_str(&CapabilityGrant::sandbox_lifecycle_any()),
+            "sandbox_lifecycle"
+        );
+    }
+
+    #[test]
+    fn unknown_isolation_tier_fails_closed() {
+        // A repeated-enum value outside the known set must be a decode
+        // error, not silently dropped or mapped to a default tier.
+        let msg = proto::CapabilityGrantProto {
+            variant: Some(
+                proto::capability_grant_proto::Variant::SandboxLifecycleTiered(
+                    proto::SandboxLifecycleGrant {
+                        allowed_tiers: vec![999],
+                    },
+                ),
+            ),
+        };
+        assert!(decode_grant(&msg.encode_to_vec()).is_err());
     }
 
     #[test]

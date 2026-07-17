@@ -140,7 +140,7 @@ async fn roundtrip_every_grant_variant() {
             ],
         },
         CapabilityGrant::CredentialManage,
-        CapabilityGrant::SandboxLifecycle,
+        CapabilityGrant::sandbox_lifecycle_all(),
         CapabilityGrant::SandboxExec {
             sandbox_patterns: vec!["builder-*".into()],
         },

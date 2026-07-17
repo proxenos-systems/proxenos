@@ -105,7 +105,7 @@ impl Harness {
         let cap = self
             .capabilities
             .issue(
-                proxenos_capabilities::CapabilityGrant::SandboxLifecycle,
+                proxenos_capabilities::CapabilityGrant::sandbox_lifecycle_all(),
                 proxenos_capabilities::CapabilityBinding::Session(self.actor),
                 self.user,
                 self.actor,

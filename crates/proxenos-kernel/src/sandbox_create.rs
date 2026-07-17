@@ -20,11 +20,31 @@
 //! [`RecipeLaunchError`]: crate::recipe_launch::RecipeLaunchError
 
 use crate::Kernel;
-use proxenos_capabilities::{CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext};
-use proxenos_sandbox::{NetworkingMode, Sandbox, SandboxError, SandboxSpec};
+use proxenos_capabilities::{
+    CapabilityCheckPass, CapabilityError, CapabilityGrant, CheckContext, IsolationTier,
+};
+use proxenos_sandbox::{NetworkingMode, Sandbox, SandboxError, SandboxKindRequest, SandboxSpec};
 use proxenos_types::{CapabilityId, SessionId, TaskId, UserId};
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Map a requested sandbox kind to the isolation tier a `SandboxLifecycle`
+/// grant must authorize for CREATE (byzantion/phase-8). `NativeVm` is the
+/// separate-kernel floor; `Native` maps to the container tier. `Wasm` maps
+/// to the container tier too and is refused at the registry immediately
+/// after the gate, so its tier is inert. Lives kernel-side because it
+/// bridges the wire `SandboxKindRequest` (proxenos-sandbox) and the
+/// capability-domain `IsolationTier` (proxenos-capabilities), which cannot
+/// depend on each other.
+pub(crate) fn tier_of(kind: SandboxKindRequest) -> IsolationTier {
+    match kind {
+        SandboxKindRequest::NativeVm => IsolationTier::SeparateKernel,
+        SandboxKindRequest::Native | SandboxKindRequest::Wasm => IsolationTier::Container,
+        // `SandboxKindRequest` is #[non_exhaustive]; a future kind maps
+        // conservatively to the container tier until it is classified.
+        _ => IsolationTier::Container,
+    }
+}
 
 /// Why the create core refused (or failed) a create. The dispatch layer
 /// maps each variant to its pre-extraction wire frame; `recipe_launch`
@@ -149,12 +169,19 @@ pub(crate) async fn create_sandbox_in_process(
     // Authorize BEFORE the backend-availability guard: an unauthorized
     // caller gets `permission_denied` on every host, never a leak of
     // whether this host has a sandbox backend.
+    // byzantion/phase-8: the required grant names the isolation tier the
+    // request would create, so a lifecycle cap attenuated to a narrower
+    // tier set (the recipe-declared floor) is denied `permission_denied`
+    // if it does not admit this tier. The tier is host-agnostic here; the
+    // registry resolves availability (a KVM-less host → `unavailable`).
     let pass = match check_supplied_capability_value(
         kernel,
         user_id,
         session_id,
         lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle,
+        &CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: vec![tier_of(spec.kind_requested)],
+        },
         "sandbox_create",
     )
     .await?

@@ -62,6 +62,16 @@ message CapabilityGrantProto {
 
     // ---- byzantion/phase-4 (fleet inference) ----
     MeshInferenceGrant mesh_inference = 25;
+
+    // ---- byzantion/phase-8 (Firecracker micro-VM tier) ----
+    // The tier-scoped sandbox-lifecycle grant. `sandbox_lifecycle = 6`
+    // (UnitGrant) is retained decode-only: a pre-8.3 blob decodes to the
+    // MAXIMAL allowed-tier set (unrestricted, matching the old unit
+    // grant's authority). The Rust variant ALWAYS encodes to tag 26, so
+    // an empty `allowed_tiers` here means "no tier" (bottom — the
+    // destroy/signal-only element), distinguishable from the legacy
+    // empty at tag 6 by tag number.
+    SandboxLifecycleGrant sandbox_lifecycle_tiered = 26;
   }
 }
 
@@ -88,6 +98,23 @@ message CredentialOperationProto {
 
 message SandboxExecGrant {
   repeated string sandbox_patterns = 1;
+}
+
+// byzantion/phase-8: the allowed-tier bound on SandboxLifecycle. The
+// grant authorizes CREATING sandboxes of the listed isolation tiers;
+// attenuation is set-subset (child tiers ⊆ parent tiers). An empty set
+// is the lattice bottom (destroy/signal, which are tier-agnostic, still
+// pass; create authorizes no tier). Tags are append-only.
+message SandboxLifecycleGrant {
+  repeated IsolationTierProto allowed_tiers = 1;
+}
+
+// Isolation strength a sandbox request may name. `NativeVm` maps to
+// SEPARATE_KERNEL, `Native` to CONTAINER (see the kernel's `tier_of`).
+enum IsolationTierProto {
+  ISOLATION_TIER_UNSPECIFIED = 0;      // proto3 default; rejected on decode
+  ISOLATION_TIER_CONTAINER = 1;        // the platform's default primitive
+  ISOLATION_TIER_SEPARATE_KERNEL = 2;  // at least a separate kernel (micro-VM)
 }
 
 message WasmModuleExecGrant {

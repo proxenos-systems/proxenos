@@ -97,7 +97,7 @@ async fn build_fixture() -> Fixture {
         Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
     let cap = capabilities
         .issue(
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
             CapabilityBinding::Session(session.id),
             user.id,
             session.id,
@@ -248,7 +248,7 @@ async fn build_live_fixture() -> Option<Fixture> {
         Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
     let cap = capabilities
         .issue(
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
             CapabilityBinding::Session(session.id),
             user.id,
             session.id,
@@ -286,7 +286,7 @@ impl Fixture {
         self.capabilities
             .check(
                 self.cap_id,
-                &CapabilityGrant::SandboxLifecycle,
+                &CapabilityGrant::sandbox_lifecycle_all(),
                 CheckContext {
                     calling_task: None,
                     calling_session: self.session,

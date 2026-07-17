@@ -9,7 +9,7 @@
 
 use proxenos_capabilities::{
     AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation, DnsHostPattern,
-    HostPattern, HttpMethod, HttpMethodSet, NetworkPolicy, PathGlob, Protocol,
+    HostPattern, HttpMethod, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob, Protocol,
 };
 use proxenos_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -60,10 +60,8 @@ fn reflexive_phase_3_variants() {
 
 #[test]
 fn reflexive_phase_4_variants() {
-    assert!(
-        CapabilityGrant::SandboxLifecycle
-            .is_at_most_as_permissive_as(&CapabilityGrant::SandboxLifecycle)
-    );
+    let sl = CapabilityGrant::sandbox_lifecycle_all();
+    assert!(sl.is_at_most_as_permissive_as(&sl));
     let g = CapabilityGrant::SandboxExec {
         sandbox_patterns: vec!["builder-*".into()],
     };
@@ -317,6 +315,39 @@ fn mesh_inference_narrows_on_model_patterns() {
     assert!(empty.is_at_most_as_permissive_as(&narrow_parent));
 }
 
+#[test]
+fn sandbox_lifecycle_narrows_on_tiers() {
+    let all = CapabilityGrant::sandbox_lifecycle_all();
+    let container = CapabilityGrant::SandboxLifecycle {
+        allowed_tiers: vec![IsolationTier::Container],
+    };
+    let vm = CapabilityGrant::SandboxLifecycle {
+        allowed_tiers: vec![IsolationTier::SeparateKernel],
+    };
+    // A single-tier child ⊆ the all-tiers parent; the reverse is not.
+    assert!(container.is_at_most_as_permissive_as(&all));
+    assert!(vm.is_at_most_as_permissive_as(&all));
+    assert!(!all.is_at_most_as_permissive_as(&container));
+
+    // The two single-tier grants are incomparable (neither ⊆ the other)
+    // — this is the under-floor refusal: a VM-request (`required = {vm}`)
+    // against a container-only grant is denied.
+    assert!(!vm.is_at_most_as_permissive_as(&container));
+    assert!(!container.is_at_most_as_permissive_as(&vm));
+
+    // The empty (bottom) set — the destroy/signal tier-agnostic required
+    // transient — authorizes creating nothing, so ≤ every grant; and
+    // attenuating any parent down to empty yields a child ≤ that parent.
+    let any = CapabilityGrant::sandbox_lifecycle_any();
+    assert!(any.is_at_most_as_permissive_as(&all));
+    assert!(any.is_at_most_as_permissive_as(&container));
+    assert!(any.is_at_most_as_permissive_as(&vm));
+    // ...but the bottom set does NOT authorize creating any tier: a
+    // create `required = {container}` is not ≤ the empty grant.
+    assert!(!container.is_at_most_as_permissive_as(&any));
+    assert!(!vm.is_at_most_as_permissive_as(&any));
+}
+
 // =============================================================================
 // Cross-variant pairs are never comparable.
 // =============================================================================
@@ -339,7 +370,7 @@ fn cross_variant_pairs_are_never_comparable() {
         ),
         (
             CapabilityGrant::CredentialManage,
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
         ),
         (
             CapabilityGrant::CredentialManage,
@@ -347,7 +378,7 @@ fn cross_variant_pairs_are_never_comparable() {
         ),
         (
             CapabilityGrant::NetworkPolicy(simple_policy()),
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
         ),
         (
             CapabilityGrant::PoolManage,
