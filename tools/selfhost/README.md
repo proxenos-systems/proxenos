@@ -28,6 +28,16 @@ So this daemon is a **fully separate artifact**:
   ad-hoc), so the keychain recognizes proxd across updates — one "Always Allow"
   becomes permanent. **Linux has no per-binary signing step** (the Secret Service
   keys by service name, not binary identity), so the copy is run as-is.
+- **Fleet member** (2026-07-16, the ADR 0012 dogfood-topology decision): each
+  selfhost is an ordinary phone-ceremonied member of the operator's fleet, so
+  proxd builds with `--features proxenos-daemon/mesh` by default
+  (`SELFHOST_FEATURES` overrides; a mesh-less proxd refuses a `config.toml`
+  carrying a `[mesh]` table). Off-box models are consumed over the mesh
+  (`[mesh] use_fleet_inference`) or served over it (`serve_inference`) — never
+  by registering another box's engine at a LAN `endpoint_url`; the daemon
+  refuses that at registration (the ADR 0012 addendum, full text in
+  `docs/architecture/invariants.md`). The `[mesh]` table is an operator edit;
+  `ensure_config` never overwrites an existing `config.toml`.
 
 The dev/test harness still uses a *different* binary (`target/debug/proxd`,
 ad-hoc-signed on macOS) and runs `--backend memory` with the host listener off,
