@@ -88,7 +88,8 @@ impl SandboxRegistryImpl {
     /// `store` cloned from the same pool the backend uses, and the
     /// **same** `attribution` the backend registers sandbox PIDs into.
     /// On Linux the micro-VM tier starts absent; the daemon wiring
-    /// adds it via [`Self::with_firecracker`] when the probe passes.
+    /// adds it via `with_firecracker` (cfg-gated with the tier, so no
+    /// doc link on non-Linux builds) when the probe passes.
     pub fn new(
         native: Arc<NativeBackend>,
         store: SandboxStore,

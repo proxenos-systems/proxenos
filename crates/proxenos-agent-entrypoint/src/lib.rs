@@ -4,7 +4,9 @@
 //! Proxenos agent entrypoint: PID 1 of every native-Linux sandbox.
 //!
 //! The real logic lives in the `linux` module (Linux-only); `main.rs`
-//! is a thin shim that calls [`run`]. This crate is compiled BOTH as a
+//! is a thin shim that calls `run` (cfg-gated with the module, so no
+//! doc link — the item does not exist on non-Linux doc builds). This
+//! crate is compiled BOTH as a
 //! binary (the sandbox-internal PID 1, cross-built to
 //! `{x86_64,aarch64}-unknown-linux-musl`) AND as a library — the library
 //! target exists solely to export one all-targets item,
