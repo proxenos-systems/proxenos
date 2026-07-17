@@ -1431,27 +1431,10 @@ pub async fn drive_live_seeded_claude_code_install(
     // The daemon seeded the brokered `claude-code` at first boot; launch THAT
     // one. (This is an install / `claude --version` smoke test — no inference —
     // so the brokered recipe exercises the same setup path; the direct
-    // `claude-code-local` is no longer seeded as of v1.0/0.10.5.)
-    let id = d.req_id();
-    let body = round_trip(
-        &mut d.conn,
-        id,
-        proto::client_frame::Body::ListRecipes(proto::ListRecipesRequest {
-            capability_id: cap.clone(),
-            include_disabled: false,
-        }),
-    )
-    .await?;
-    let list = expect_ok(body, |b| match b {
-        proto::server_frame::Body::ListRecipes(r) => Some(r),
-        _ => None,
-    })?;
-    let recipe_id = list
-        .recipes
-        .iter()
-        .find(|r| r.name == "claude-code")
-        .map(|r| r.id.clone())
-        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
+    // `claude-code-local` is no longer seeded as of v1.0/0.10.5. On the youki
+    // lane the seed's VM floor means a container-tier copy is launched — see
+    // `launchable_recipe_id`.)
+    let recipe_id = launchable_recipe_id(&mut d, &cap, "claude-code", expected_kind).await?;
 
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
@@ -1897,11 +1880,21 @@ pub async fn set_class_override(
     Ok(())
 }
 
-/// Find a recipe id by name via tag 82.
-pub async fn find_recipe_by_name(
+/// The recipe id a container-lane live driver should LAUNCH for a seeded
+/// harness (byzantion/8.3). The seeded brokered recipes request the VM
+/// floor (ledger 12), so on the youki lane (`expected_kind ==
+/// "native_linux"`) launching the seed would refuse (`unavailable` without
+/// Firecracker; the GuestTmpfs realization refuses host paths). These
+/// drivers instead register a container-tier copy of the seed — ledger
+/// 12's recorded remedy (`recipe register --tier container`), exercised
+/// for real — and launch that. Every other lane (macOS AVF, the future FC
+/// lane) launches the seed unedited: `NativeVm` resolves to the platform
+/// VM there and role mounts keep their Bind realization.
+pub async fn launchable_recipe_id(
     d: &mut LiveDaemon,
     recipe_cap: &str,
     name: &str,
+    expected_kind: &str,
 ) -> Result<String> {
     let id = d.req_id();
     let body = round_trip(
@@ -1917,11 +1910,26 @@ pub async fn find_recipe_by_name(
         proto::server_frame::Body::ListRecipes(r) => Some(r),
         _ => None,
     })?;
-    list.recipes
+    let seed = list
+        .recipes
         .iter()
         .find(|r| r.name == name)
-        .map(|r| r.id.clone())
-        .ok_or_else(|| anyhow!("recipe {name:?} not found"))
+        .ok_or_else(|| anyhow!("the seeded {name:?} recipe is missing"))?;
+    let vm_floor =
+        seed.kind_requested == sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32;
+    if expected_kind != "native_linux" || !vm_floor {
+        return Ok(seed.id.clone());
+    }
+    let mut copy = seed.clone();
+    copy.id = String::new(); // server-assigned on register
+    copy.name = format!("{name}-container");
+    copy.kind_requested = sbx::SandboxKindRequestProto::SandboxKindRequestNative as i32;
+    let copy_id = recipe_register(d, recipe_cap, copy).await?;
+    eprintln!(
+        "launchable_recipe_id: seeded {name:?} requests the VM floor; registered the \
+         container-tier copy {copy_id} (the `--tier container` remedy path) for the youki lane"
+    );
+    Ok(copy_id)
 }
 
 /// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, acceptance #8):
@@ -1934,11 +1942,15 @@ pub async fn find_recipe_by_name(
 ///    zero-operator-action promise is the point: no `set_class_override`,
 ///    no edits of any kind (the `proxenos/<class>` floors are the
 ///    graduation path, not the starting requirement).
-/// 2. Launch the **daemon-seeded `claude-code` recipe UNEDITED** — broker
-///    sentinel base URL, `model_override: "proxenos/default"` (the seeded
+/// 2. Launch the **daemon-seeded `claude-code` recipe** — broker sentinel
+///    base URL, `model_override: "proxenos/default"` (the seeded
 ///    `AliasTarget::Any` alias: "my best available", no class floor — so
 ///    the unclassified pool routes; the 4.7 friction retired with zero
-///    setup). The real `npm install -g` rides the CONNECT egress.
+///    setup). The real `npm install -g` rides the CONNECT egress. On the
+///    macOS lane the seed launches unedited; on the youki lane the seed's
+///    byzantion/8.3 VM floor means a container-tier copy is registered
+///    and launched instead (`launchable_recipe_id` — the `--tier
+///    container` remedy path, exercised for real).
 /// 3. In-guest env assertion: `$ANTHROPIC_BASE_URL` is the TRANSLATED pump
 ///    address (`http://127.0.0.1:52002`, no `/v1` — the suffix convention)
 ///    and `$ANTHROPIC_MODEL` is the alias — the sentinel never reached the
@@ -2006,8 +2018,9 @@ async fn drive_live_claude_code_broker_local_engine(
         engine.engine_label
     );
 
-    // ---- the daemon-SEEDED broker recipe, launched UNEDITED ----------------
-    let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, "claude-code").await?;
+    // ---- the daemon-seeded broker recipe (youki lane: its container-tier
+    // copy — byzantion/8.3, see launchable_recipe_id) --------------------
+    let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, "claude-code", expected_kind).await?;
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
         &recipe_cap,
@@ -2202,7 +2215,9 @@ pub async fn drive_live_claude_code_broker_flagship(
 /// the same founding loop, proving LM Studio is a dual-flavor local peer Claude
 /// Code reaches with no translation (the macOS half of decision 9; the Linux
 /// half is the next phase's hard gate). The seeded `claude-code` recipe is
-/// launched UNEDITED: the Anthropic `/v1/messages` flavor passes through to LM
+/// launched via `launchable_recipe_id` (macOS: the seed unedited; youki
+/// lane: its container-tier copy — byzantion/8.3): the Anthropic
+/// `/v1/messages` flavor passes through to LM
 /// Studio byte-for-byte. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
 /// `PROXENOS_LIVE_LMSTUDIO_TESTS` + `PROXENOS_LIVE_LMSTUDIO_MODEL`
 /// (`PROXENOS_LIVE_LMSTUDIO_BASE_URL` overrides the `http://127.0.0.1:1234/v1`
@@ -2230,7 +2245,9 @@ pub async fn drive_live_claude_code_broker_lmstudio(
 /// local **vLLM** backend — the same founding loop, proving vLLM is a
 /// dual-flavor local peer Claude Code reaches with no translation (its native
 /// Anthropic `/v1/messages` ships on the default server since v0.11.1). The
-/// seeded `claude-code` recipe is launched UNEDITED. The serving side needs the
+/// seeded `claude-code` recipe is launched via `launchable_recipe_id`
+/// (macOS: unedited; youki lane: its container-tier copy — byzantion/8.3).
+/// The serving side needs the
 /// tool flags (`--enable-auto-tool-choice --tool-call-parser <parser>`) for
 /// Claude Code's tool calls — a launch-flag matter, not a Proxenos one. Gated on
 /// `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_VLLM_TESTS` +
@@ -2348,7 +2365,7 @@ async fn drive_live_harness_broker_local_engine(
 
     // Both phase-11 harnesses are seeded defaults — the daemon seeds claude-code
     // + pi + opencode on first boot, so launch the seeded recipe by name.
-    let recipe_id = find_recipe_by_name(&mut d, &recipe_cap, harness.name).await?;
+    let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, harness.name, expected_kind).await?;
     let Some(launched) = recipe_launch_or_skip(
         &mut d,
         &recipe_cap,

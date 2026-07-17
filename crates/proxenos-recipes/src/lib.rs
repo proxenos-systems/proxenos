@@ -40,6 +40,7 @@ pub use launch::{
 };
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
+pub use store::ReseedOutcome;
 pub use types::{
     ApiFlavor, BROKER_BASE_URL, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
     MountRole, RecipeEnvEntry, RecipeMount,

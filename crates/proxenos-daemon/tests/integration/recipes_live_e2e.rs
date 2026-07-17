@@ -90,7 +90,8 @@ async fn live_recipe_launch_claude_code_api_flagship() -> Result<()> {
 /// The v1.0/phase-7 FLAGSHIP live validation (milestone 7.4, Linux half):
 /// in-sandbox Claude Code → the daemon's brokered endpoint (the per-sandbox
 /// `inference.sock` UDS + the in-guest pump) → local oMLX, launched from
-/// the daemon-seeded `claude-code` recipe UNEDITED, with the alias default
+/// the daemon-seeded `claude-code` recipe (as its container-tier copy —
+/// the seed requests the VM floor as of byzantion/8.3), with the alias default
 /// and the structural `sandbox:<id>` attribution asserted via
 /// `route.decided`. The drive is backend-neutral
 /// (`common::drive_live_claude_code_broker_flagship`); the macOS twin is in
@@ -114,7 +115,7 @@ async fn live_recipe_launch_claude_code_broker_flagship() -> Result<()> {
 /// `/v1/messages`. This is the "UI + backends e2e on Linux" goal LM Studio was
 /// added to enable — Claude Code reaches a dual-flavor local peer on Linux with
 /// no translation, launched from the daemon-seeded `claude-code` recipe
-/// UNEDITED, with the alias default and the structural `sandbox:<id>`
+/// (as its container-tier copy — byzantion/8.3), with the alias default and the structural `sandbox:<id>`
 /// attribution asserted via `route.decided`. The drive is backend-neutral
 /// (`common::drive_live_claude_code_broker_lmstudio`); the macOS twin is in
 /// `recipes_live_e2e_macos.rs`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
@@ -134,7 +135,8 @@ async fn live_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
 /// the centerpiece): the same in-sandbox brokered loop, routed to a local
 /// **vLLM** backend through the rootless youki sandbox → daemon → vLLM
 /// `/v1/messages` — Claude Code reaching the first CUDA-class GPU server
-/// engine with no translation, the seeded `claude-code` recipe UNEDITED, the
+/// engine with no translation, the seeded `claude-code` recipe (as its
+/// container-tier copy — byzantion/8.3), the
 /// alias default and the structural `sandbox:<id>` attribution asserted via
 /// `route.decided`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
 /// `PROXENOS_LIVE_VLLM_TESTS` + `PROXENOS_LIVE_VLLM_MODEL`

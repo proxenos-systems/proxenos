@@ -916,6 +916,66 @@ async fn main() -> anyhow::Result<()> {
             ),
         }
     }
+
+    // byzantion/8.3 (ledger 12): the vm-floor generation FLIPS existing
+    // seeded rows to the NativeVm builders — a RESEED, not a seed:
+    // `seed_recipes` is insert-only, so a same-name generation no-ops on
+    // installs that already carry the rows. Update-only, per-row guarded:
+    // a row is replaced IFF it still matches the prior (Native) default
+    // exactly; operator-modified rows are skipped and removed rows never
+    // resurrected. On a fresh install the loop above already seeded the
+    // flipped builders, so every pair reports AlreadyNew. Runs AFTER the
+    // insert generations so the fresh-install ordering converges in one
+    // boot. Skipped pairs are logged loudly — the remedy is re-registering
+    // by hand (`recipe register`) if the flip is wanted on a modified row.
+    let vm_floor_sentinel = state_dir.join("default-recipes-vm-floor.seeded");
+    if !vm_floor_sentinel.exists() {
+        let pairs: Vec<(
+            proxenos_recipes::HarnessRecipe,
+            proxenos_recipes::HarnessRecipe,
+        )> = [
+            proxenos_recipes::claude_code_broker_recipe(),
+            proxenos_recipes::pi_broker_recipe(),
+            proxenos_recipes::opencode_broker_recipe(),
+        ]
+        .into_iter()
+        .map(|new| {
+            // The prior generation's exact shape = today's builder with the
+            // one flipped field restored (nothing else changed at 8.3).
+            let mut old = new.clone();
+            old.kind_requested = proxenos_sandbox::SandboxKindRequest::Native;
+            (old, new)
+        })
+        .collect();
+        match recipe_registry_concrete.reseed_recipes(&pairs).await {
+            Ok(outcomes) => {
+                if let Err(e) = std::fs::write(&vm_floor_sentinel, "claude-code pi opencode\n") {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the vm-floor reseed sentinel; the reseed will be \
+                         re-attempted next start (it is idempotent)"
+                    );
+                } else {
+                    tracing::info!(?outcomes, "vm-floor default-recipe reseed complete");
+                }
+                for (name, outcome) in &outcomes {
+                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
+                        tracing::warn!(
+                            recipe = %name,
+                            "vm-floor reseed skipped an operator-modified default recipe; \
+                             re-register it with `recipe register --tier separate-kernel` \
+                             if the VM floor is wanted"
+                        );
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "vm-floor default-recipe reseed failed; will retry on next start"
+            ),
+        }
+    }
+
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 

@@ -334,3 +334,91 @@ async fn get_unknown_is_none() {
             .is_none()
     );
 }
+
+// =============================================================================
+// byzantion/8.3 — the vm-floor reseed primitive (seed-flip generations)
+// =============================================================================
+
+/// The (prior default, new default) pair exactly as the daemon's vm-floor
+/// generation builds it: the new builder, and the same shape with the one
+/// flipped field restored.
+fn vm_floor_pair() -> (HarnessRecipe, HarnessRecipe) {
+    let new = proxenos_recipes::claude_code_broker_recipe();
+    let mut old = new.clone();
+    old.kind_requested = SandboxKindRequest::Native;
+    (old, new)
+}
+
+#[tokio::test]
+async fn reseed_replaces_an_unmodified_prior_default() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let (old, new) = vm_floor_pair();
+    reg.seed_recipes(std::slice::from_ref(&old)).await.unwrap();
+
+    let outcomes = reg
+        .reseed_recipes(&[(old.clone(), new.clone())])
+        .await
+        .unwrap();
+    assert_eq!(
+        outcomes,
+        vec![(
+            "claude-code".to_string(),
+            proxenos_recipes::ReseedOutcome::Replaced
+        )]
+    );
+    let row = reg.get_recipe(&new.id).await.unwrap().expect("row kept");
+    assert_eq!(row, new, "the row now carries the flipped shape, same id");
+    assert_eq!(row.kind_requested, SandboxKindRequest::NativeVm);
+}
+
+#[tokio::test]
+async fn reseed_noops_when_the_row_is_already_new() {
+    // The fresh-install ordering: the insert generation already seeded the
+    // flipped builder, then the vm-floor generation runs in the same boot.
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let (old, new) = vm_floor_pair();
+    reg.seed_recipes(std::slice::from_ref(&new)).await.unwrap();
+
+    let outcomes = reg.reseed_recipes(&[(old, new.clone())]).await.unwrap();
+    assert_eq!(
+        outcomes[0].1,
+        proxenos_recipes::ReseedOutcome::AlreadyNew,
+        "already-new must be distinguished from operator-modified"
+    );
+    let row = reg.get_recipe(&new.id).await.unwrap().expect("row kept");
+    assert_eq!(row, new);
+}
+
+#[tokio::test]
+async fn reseed_skips_an_operator_modified_row() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let (old, new) = vm_floor_pair();
+    // The operator edited the seeded default (a different model override).
+    let mut modified = old.clone();
+    modified.endpoint_config.model_override = Some("proxenos/large".into());
+    reg.seed_recipes(std::slice::from_ref(&modified))
+        .await
+        .unwrap();
+
+    let outcomes = reg.reseed_recipes(&[(old, new.clone())]).await.unwrap();
+    assert_eq!(outcomes[0].1, proxenos_recipes::ReseedOutcome::Skipped);
+    let row = reg.get_recipe(&new.id).await.unwrap().expect("row kept");
+    assert_eq!(
+        row, modified,
+        "an operator-modified row is never overwritten"
+    );
+    assert_eq!(row.kind_requested, SandboxKindRequest::Native);
+}
+
+#[tokio::test]
+async fn reseed_never_resurrects_an_absent_row() {
+    let (_tmp, _store, _audit, reg, _actor) = open_registry().await;
+    let (old, new) = vm_floor_pair();
+    // Operator removed the default (or it was never seeded): nothing exists.
+    let outcomes = reg.reseed_recipes(&[(old, new.clone())]).await.unwrap();
+    assert_eq!(outcomes[0].1, proxenos_recipes::ReseedOutcome::Absent);
+    assert!(
+        reg.get_recipe(&new.id).await.unwrap().is_none(),
+        "a reseed must never insert"
+    );
+}

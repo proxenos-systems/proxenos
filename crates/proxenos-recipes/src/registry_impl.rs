@@ -71,6 +71,28 @@ impl SqliteRecipeRegistry {
         }
         Ok(inserted)
     }
+
+    /// Silently flip seeded defaults in place — the byzantion/8.3 companion
+    /// to [`seed_recipes`](Self::seed_recipes) for a generation that CHANGES
+    /// an already-seeded default (`seed_recipes` is insert-only, so a new
+    /// generation with the same names no-ops on existing installs). Each
+    /// pair is `(the prior default's exact shape, the new shape)`; per pair
+    /// the store replaces the row IFF it still matches the prior default —
+    /// operator-modified rows are skipped, removed rows never resurrected
+    /// (decision 12's contract). Same silence rationale as `seed_recipes`
+    /// (a startup system action with no acting session; no audit kind).
+    /// Returns `(name, outcome)` per pair for the daemon's log line.
+    pub async fn reseed_recipes(
+        &self,
+        pairs: &[(crate::HarnessRecipe, crate::HarnessRecipe)],
+    ) -> Result<Vec<(String, crate::ReseedOutcome)>, RecipeError> {
+        let mut outcomes = Vec::with_capacity(pairs.len());
+        for (old, new) in pairs {
+            let outcome = self.store.reseed_if_unmodified(old, new).await?;
+            outcomes.push((new.name.clone(), outcome));
+        }
+        Ok(outcomes)
+    }
 }
 
 #[async_trait]
