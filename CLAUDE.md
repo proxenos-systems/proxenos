@@ -618,6 +618,18 @@ or change an invariant, write it **in full there** and add/update **one line** h
   is destructive (a reachable-but-unreadable `/api/v1/models` is `Err`); `trigger_bench`
   stays `Unsupported`; credential optional (keyless default). No new audit kinds, no
   transport/translation change. Deep-dive: `docs/architecture/backends.md`.
+- vLLM adapter (byzantion-arc `0.19.1` patch): `Vllm` is **`Local` + dual-flavor**
+  (both `flavor_admits_kind` arms + the direct guard test; routes without
+  `allow_hosted`); the probe is the oMLX three-call shape with **`Pinned` degenerate
+  residency — every listed model `Resident`, never `Evictable`/`PagedOut`**;
+  destructive-empty AND **parseable-but-empty `/v1/models` → `Err`** (impossible
+  under `Pinned`); alias dedupe by `root` keeping the FIRST, **`root` never stored**
+  (leaks host paths — LoRA roots are paths); LoRA entries (`parent != null`) are own
+  pools; the generative assertion is **registration-scoped** (no type field in the
+  listing — a mechanism narrowing, never generalize it); **the probe attaches
+  `Bearer`** (401 → `Unauthorized` → the reconcile retry-once); bench `Unsupported`;
+  kinds stay 51, no tag/proto/migration/dep. Full text in `invariants.md`; deep-dive
+  `docs/architecture/backends.md`.
 - Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
   grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
   direct-scoped to the recipe's policy, before the shared create core validates them;

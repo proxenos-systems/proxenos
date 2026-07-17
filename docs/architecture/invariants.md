@@ -901,6 +901,47 @@ See also `docs/architecture/sandboxing.md`,
   live field shapes were re-grounded against a live instance (the design-notes
   decisions 2 & 3 described the older `/api/v0` form — see the dated amendment).
   Subsystem treatment: `docs/architecture/backends.md`.
+- **vLLM is a `Local`, dual-flavor backend** (the byzantion-arc `0.19.1` patch
+  item; the kind reserved since v1.0/phase-1, activated here with ZERO wire
+  change). `BackendKind::Vllm` is `SovereigntyClass::Local` and
+  `flavor_admits_kind` admits it on **both** `ApiFlavor` arms — vLLM core ships
+  a native Anthropic `/v1/messages` beside the OpenAI surface on the default
+  server since v0.11.1, so Claude Code reaches the CUDA GPU class with no
+  translation and it routes WITHOUT `allow_hosted`. The direct guard
+  (`flavor_admits_vllm_on_both_flavors`) pins both arms of the
+  non-compile-checked `matches!` allow-list — the kind was wired everywhere
+  *except* this filter for six phases, i.e. silently unroutable (the exact
+  phase-9 trap). The proto tag (`BACKEND_KIND_VLLM = 3`) and the `"vllm"`
+  discriminant are append-only like their peers.
+- **`VllmAdapter` probes the oMLX three-call shape with the `Pinned` degenerate
+  residency** (the `0.19.1` patch item). `GET {origin}/health` is liveness (2xx;
+  a connection failure OR an answered non-2xx — a dead engine answers 503 — is a
+  clean `reachable:false`); `/version` is best-effort; `/v1/models` is mandatory
+  once live, and its bad result is destructive — non-2xx/unparseable → `Err`,
+  **and a parseable-but-EMPTY list → `Err` too** (structurally impossible under
+  one-model-per-process `Pinned`; pools preserved via the down-no-churn rule).
+  Residency is the degenerate honest case: **every listed model → `Resident`,
+  never `Evictable`/`PagedOut`** (claiming dynamics the engine doesn't have —
+  Amendment 07 cutting the opposite way from LM Studio); `ensure_loaded` keeps
+  the default no-op. `--served-model-name` aliases dedupe by `root` keeping the
+  FIRST (vLLM's own echo convention); **`root` is never stored** — it can leak
+  the serving host's filesystem paths (a LoRA entry's `root` IS the adapter
+  path, live-verified 2026-07-16). LoRA entries (`parent != null`) are their own
+  dispatchable pools with an honest `None` context. **The generative assertion
+  is registration-scoped for vLLM** (recorded, deliberate): the listing carries
+  no type/task field, so the `{llm,vlm}` allow-list cannot apply at probe level;
+  the operator's registration of a generation-serving instance is the generative
+  claim, a mis-registered embedding server fails dispatch cleanly → failover —
+  a narrowing of the rule's *mechanism*, never its intent; do not silently
+  generalize it to other backends. Quantization comes from the shared HF-style
+  id-token parse (hoisted from `mlx.rs` at its second user). **The probe itself
+  attaches `Authorization: Bearer`** when a credential is configured (vLLM's
+  `--api-key` guards `/v1/models` while `/health`/`/version` stay open); a 401
+  maps to `AdapterError::Unauthorized` — the first LOCAL adapter on the
+  reconcile's invalidate → re-resolve → retry-once path. `trigger_bench` stays
+  `Unsupported` (`future/0027`). Inference dispatch, transport, credentials,
+  routing, and audit are reused unchanged (kinds stay 51; no IPC tag, proto,
+  migration, or dep). Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
   `RecipeManage`.** It issues `SandboxLifecycle` (via `issue_from_template` from the seeded
   owner template) and `NetworkPolicy` (direct scoped `issue`, grant = EXACTLY the recipe's
