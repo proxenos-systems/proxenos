@@ -233,6 +233,32 @@ anything would touch a normative posture. Device-bound arms that don't land
 are named honestly in the close text and become the next hard gate (the
 standing rule).
 
+> **CLOSED 2026-07-16 — recorded live on Odin, both arms, first run (24.8 s).**
+> vLLM 0.25.1 serving `openai/gpt-oss-120b` (RTX PRO 6000; `--served-model-name
+> gpt-oss-120b-vllm --gpu-memory-utilization 0.85 --max-model-len 32768
+> --enable-auto-tool-choice --tool-call-parser openai`; 83 GB resident). The
+> live drives are the env-gated `live_recipe_launch_claude_code_broker_vllm` +
+> `live_recipe_launch_pi_broker_vllm` (`PROXENOS_LIVE_VLLM_TESTS` +
+> `PROXENOS_LIVE_VLLM_MODEL`, base-URL override idiom), riding the
+> backend-neutral phase-9/11 drives:
+>
+> - **The founding loop on the CUDA class**: in-sandbox (rootless youki)
+>   `claude -p` → pump → channel → daemon → vLLM `/v1/messages` replied
+>   `proxenos`; `route.decided` attributed `sandbox:5a6dbd7b…` → the UNEDITED
+>   `proxenos/default` alias → the vLLM pool; keyless end-to-end. **Claude
+>   Code pinned in-guest at 2.1.212** (the shared drive now captures
+>   `claude --version` — the #44000-churn defense, all engines benefit).
+> - **The OpenAI-flavor arm (Pi)**: a real tool call (read the planted magic
+>   word) over `/v1/chat/completions` against the same pool, sandbox-attributed,
+>   with the cloud-egress probe (api.openai.com) DENIED at the policy gate.
+>
+> The Bearer live arm was skipped as not-cheap (a reboot of the 61 GB pinned
+> engine); it is wiremock-pinned at M2 (probe + dispatch + 401-retry). As-built
+> observation recorded in the design-notes amendments: gpt-oss DOES emit
+> `thinking` blocks on vLLM's `/v1/messages` — a non-event under byte
+> pass-through. The instance is left standing as Odin's primary serving engine
+> (the operator's 2026-07-16 call: vLLM-first on Odin; LM Studio deprioritized).
+
 ### Milestone vllm/M4 — UI label + docs + close (Session B)
 Confirm the backend/pool panes render `vllm` pools (kind label + `Resident`
 residency; no new panes; **no detect-and-offer** — decision 8; engine ops

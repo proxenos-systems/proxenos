@@ -323,6 +323,12 @@ re-check headroom when gpt-oss-120b is resident.
 
 ## Amendments / as-built corrections
 
-*Reserved — populated at implementation time if the live shapes diverge from
-the decisions above (the phase-9 discipline: re-ground, don't paper over;
-each correction names the decision it supersedes).*
+- **2026-07-16 (M3, amends the decision-4 churn caveat):** "thinking blocks
+  are modeled but historically not emitted (#29915)" is superseded for
+  harmony-format models — the recorded flagship's engine (gpt-oss-120b on
+  0.25.1) DOES emit `{"type":"thinking","thinking":…,"signature":…}` content
+  blocks on `/v1/messages`. A non-event under byte pass-through (the client
+  owns the vocabulary), recorded so a transcript reader isn't surprised.
+- No other corrections: the M1 fixture capture and the M3 live flagship both
+  matched the decisions as written (the LoRA `max_model_len` null-vs-absent
+  precision is recorded inline in "Live grounding").

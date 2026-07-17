@@ -130,6 +130,41 @@ async fn live_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
     drive_live_claude_code_broker_lmstudio("native_linux", test_name).await
 }
 
+/// The byzantion-arc vLLM patch item's FLAGSHIP live validation (`vllm/M3`,
+/// the centerpiece): the same in-sandbox brokered loop, routed to a local
+/// **vLLM** backend through the rootless youki sandbox → daemon → vLLM
+/// `/v1/messages` — Claude Code reaching the first CUDA-class GPU server
+/// engine with no translation, the seeded `claude-code` recipe UNEDITED, the
+/// alias default and the structural `sandbox:<id>` attribution asserted via
+/// `route.decided`. Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_VLLM_TESTS` + `PROXENOS_LIVE_VLLM_MODEL`
+/// (`PROXENOS_LIVE_VLLM_BASE_URL` overrides `http://127.0.0.1:8000/v1`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_claude_code_broker_vllm() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_claude_code_broker_vllm";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_claude_code_broker_vllm("native_linux", test_name).await
+}
+
+/// The vLLM OpenAI-flavor arm (`vllm/M3`): the **Pi** brokered in-sandbox
+/// flagship against the same vLLM pool — `/v1/chat/completions` beside the
+/// Claude Code flagship's `/v1/messages` (the phase-9 dual-flavor pairing).
+/// Same gates as the vLLM flagship above.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_recipe_launch_pi_broker_vllm() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_recipe_launch_pi_broker_vllm";
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    drive_live_pi_broker_vllm("native_linux", test_name).await
+}
+
 /// The v1.0/phase-11 **Pi** brokered in-sandbox flagship (youki half) — the
 /// Linux twin of the AVF-recorded Pi flagship. The shared drive is
 /// backend-neutral (`common::drive_live_pi_broker_flagship`); the macOS twin
