@@ -522,6 +522,84 @@ tests already use, run in-VM), boot budget recorded. *Exit:* hardened-guest
 exec with the full handshake on Odin; digests pinned; boot-to-init recorded
 against the 2 s budget.
 
+*Close (recorded 2026-07-17; three commits — the MAC-stack arming, the guest
+image + daemon flip, then the live lane):* landed as specified, live-proven on
+Odin. **The recorded run:** create → vsock handshake-ready in **0.87 s** (well
+under the 2 s budget; the 486 MB Debian+Node userland demand-pages, so it stays
+close to the spike's 0.68 s minimal guest), `node v24.16.0` runs jailed, and
+every in-guest MAC probe passes — all in one VM boot. Guest digests (Odin
+`assets/firecracker-guest/build.sh`, linux-6.6.87): `vmlinux`
+`d3ecb779…ccf2fd8` (51,000,016 B), `rootdisk.ext4` `87b65e65…1cd51790`
+(486,539,264 B), `proxenos-firecracker-guest.tar.zst` `685a4599…962cb5b4`
+(114,549,271 B).
+
+**AS-BUILT refinements (flagged per the standing rule):**
+
+- **Ledger 7 was NOT "nearly free."** The plan assumed the full in-guest MAC
+  stack was mostly image plumbing. In fact NO VM guest applied seccomp before
+  this phase — the container tier's filter is installed by libcontainer from
+  the OCI spec, and the entrypoint had zero seccomp code; landlock's
+  env-gated pass was inert on every VM path (no backend emitted its env), and
+  `no_new_privs` was set nowhere. So the arming is genuinely NEW entrypoint
+  machinery: `seccomp_filter.rs` (the new `seccompiler` dep — rust-vmm,
+  Apache-2.0/BSD-3, security-review-flagged) + the prelude NNP-set + the
+  backend's `proxenos.seccomp=allowlist` token + landlock-env emission.
+
+- **`clone3` → `ENOSYS`, via TWO stacked filters (a blocking bug caught in
+  review).** The container tier gives `clone3` an explicit `ENOSYS` (not the
+  `EPERM` default) so glibc ≥ 2.34 `pthread_create` falls back to the
+  allow-listed `clone`; without it every glibc harness (Node, Claude Code,
+  git) aborts at startup — and the name-set lockstep structurally cannot catch
+  it (`clone3` is in neither allow-list). `seccompiler` is a two-action model,
+  so `apply_allowlist` installs the allow-list filter THEN a `clone3`→`ENOSYS`
+  override (install order load-bearing: the override, installed last, wins the
+  `ERRNO` tie; its `Allow` default can never re-permit anything). Proven
+  behaviorally: `node --version` running in-guest IS the proof (libuv's
+  threadpool exercises exactly this path). Guarded hermetically by a forked
+  `clone3_returns_enosys_after_arming` test.
+
+- **The applier is `x86_64`-gated, not just `linux`-gated.** The macro's
+  `libc::SYS_*` table is x86_64-only (aarch64 lacks `SYS_pause` etc.), and the
+  SAME entrypoint is cross-built to aarch64-musl for the macOS AVF guest — so
+  `seccomp_filter` + its prelude wiring are `all(target_os="linux",
+  target_arch="x86_64")`. The AVF guest never emits the token, so gating it out
+  is correct. (CI never cross-builds the aarch64 guest — it uses the empty-image
+  hatch — so this surfaced only on a real macOS-guest build.)
+
+- **An 8.1 `fc_api` bug the fake VMM masked (the live lane's first blocker).**
+  `fc_api::put` read the HTTP response to EOF, assuming firecracker closes on
+  `Connection: close`. The `fc-fake-vmm` stub DOES close, so hermetic tests
+  passed; REAL firecracker keeps the API connection open, so the read hung on
+  the FIRST successful (204) PUT — create() never reached `/boot-source`. Fixed
+  to a framed HTTP read (204/304 → no body; else `Content-Length`; else
+  EOF-delimited); guarded by a `put_returns_when_server_keeps_connection_open`
+  regression test.
+
+- **The FC landlock RW set is computed tier-locally**, NOT via the container
+  tier's `compute_paths`: that helper adds `/run/proxenos` (a real bind-mount
+  there) to RW, but on the VM tier the daemon socket + inference are vsock, so
+  the backend never creates it and the entrypoint's `PathFd::new` would fail
+  fatally on a path that isn't there. FC emits RO=`/`, RW=the tmpfs mounts only.
+  (The `/dev/tty` + `/dev/pts` landlock skips seen in the live console are the
+  non-fatal best-effort `DEFAULT_WRITABLE_DEVICES` grants — absent in this
+  minimal guest, correctly skipped.)
+
+- **The daemon guest-artifact env overrides RETIRED.** The embedded,
+  SHA-256-validated image is the daemon's only source (a runtime path override
+  would bypass the `.hash` validation); `PROXENOS_FIRECRACKER_GUEST_{KERNEL,
+  ROOTDISK}` survive ONLY as live-test inputs (the backend takes plain paths).
+  The tier is OFFERED iff the probe passes AND the image unpacked; a Linux host
+  without the embedded image gets the tier ABSENT naming the prebuilt hatch.
+
+**Scope honesty:** the `CredentialEnv` post-handshake frame rides the SHARED
+`control_host.rs` (host-side-tested + AVF/HCS-live-proven); this lane proves
+exec-time env delivery live and leaves the full brokered-credential path to the
+8.5 flagship. The recipe/daemon-path e2e (a recipe launching INTO a Firecracker
+sandbox) awaits 8.3's tier selection — pre-8.3 there is no request surface that
+routes to the FC backend. The live run is backend-direct (env-sourced
+artifacts); the embedded-image daemon wiring is compile- + unit-validated (the
+`firecracker_guest_image` module tests + the tier-absent gate path).
+
 **byzantion/8.3 — capability-scoped tier selection + recipe wiring.**
 *What lands where:* the `SandboxLifecycle` allowed-tier bound
 (`proxenos-capabilities`: lattice arm + attenuate + proptest/table in

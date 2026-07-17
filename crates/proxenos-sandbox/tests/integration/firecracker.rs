@@ -32,8 +32,9 @@ use proxenos_sandbox::backend::firecracker::{
     FcHandle, FirecrackerBackendDeps, read_proc_starttime,
 };
 use proxenos_sandbox::{
-    Attribution, Mount, NetworkingMode, ResourceLimits, Sandbox, SandboxKind, SandboxKindRequest,
-    SandboxRecord, SandboxSpec, SandboxStore, WasiFeatures,
+    Attribution, EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, NetworkingMode,
+    ResourceLimits, Sandbox, SandboxKind, SandboxKindRequest, SandboxRecord, SandboxSpec,
+    SandboxStore, WasiFeatures,
 };
 use proxenos_store::Store;
 use proxenos_types::{SandboxId, SessionId, UserId};
@@ -120,13 +121,50 @@ async fn build_fixture() -> Fixture {
     std::fs::write(&guest_kernel, b"fake").unwrap();
     std::fs::write(&guest_rootdisk, b"fake").unwrap();
 
+    build_fixture_with(
+        tmp,
+        state_dir,
+        sandbox_store,
+        audit,
+        attribution,
+        broker,
+        capabilities,
+        user.id,
+        session.id,
+        cap.id,
+        PathBuf::from(FAKE_VMM),
+        guest_kernel,
+        guest_rootdisk,
+    )
+}
+
+/// Assemble a [`Fixture`] from an already-built dep set + the VMM binary and
+/// guest-artifact paths. Shared by the hermetic [`build_fixture`] (fake VMM +
+/// dummy artifacts) and the env-gated [`build_live_fixture`] (real firecracker
+/// + a real Odin-built guest image).
+#[allow(clippy::too_many_arguments)]
+fn build_fixture_with(
+    tmp: TempDir,
+    state_dir: PathBuf,
+    sandbox_store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    broker: Arc<BrokerImpl>,
+    capabilities: Arc<dyn CapabilityEngine>,
+    user: UserId,
+    session: SessionId,
+    cap_id: proxenos_types::CapabilityId,
+    firecracker_binary: PathBuf,
+    guest_kernel: PathBuf,
+    guest_rootdisk: PathBuf,
+) -> Fixture {
     let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
         state_dir: state_dir.clone(),
         store: sandbox_store.clone(),
         audit: audit.clone(),
         attribution,
         broker,
-        firecracker_binary: PathBuf::from(FAKE_VMM),
+        firecracker_binary,
         guest_kernel,
         guest_rootdisk,
         egress: None,
@@ -139,10 +177,108 @@ async fn build_fixture() -> Fixture {
         backend,
         store: sandbox_store,
         capabilities,
-        user: user.id,
-        session: session.id,
-        cap_id: cap.id,
+        user,
+        session,
+        cap_id,
     }
+}
+
+/// The env-gated live-lane fixture (Odin): a REAL `firecracker` binary + a
+/// REAL guest image (`vmlinux` + `rootdisk.ext4`), returned iff
+/// `PROXENOS_LIVE_FIRECRACKER_TESTS=1` AND the three artifact env vars point at
+/// existing files. `None` skips the test (the AVF-idiom gate). The artifact
+/// env vars are TEST inputs only — the daemon reads the embedded, digest-pinned
+/// image (byzantion/8.2); the backend takes plain paths, so a live test sources
+/// them however it likes.
+async fn build_live_fixture() -> Option<Fixture> {
+    if std::env::var_os("PROXENOS_LIVE_FIRECRACKER_TESTS").is_none() {
+        eprintln!(
+            "skipping firecracker live test: set PROXENOS_LIVE_FIRECRACKER_TESTS=1 \
+             (boots a real Firecracker micro-VM; needs /dev/kvm + firecracker + a \
+             built guest image)."
+        );
+        return None;
+    }
+    let binary = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_BINARY")?);
+    let guest_kernel = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_GUEST_KERNEL")?);
+    let guest_rootdisk = PathBuf::from(std::env::var_os("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")?);
+    for (name, p) in [
+        ("PROXENOS_FIRECRACKER_BINARY", &binary),
+        ("PROXENOS_FIRECRACKER_GUEST_KERNEL", &guest_kernel),
+        ("PROXENOS_FIRECRACKER_GUEST_ROOTDISK", &guest_rootdisk),
+    ] {
+        if !p.exists() {
+            eprintln!(
+                "skipping firecracker live test: {name} = {} does not exist",
+                p.display()
+            );
+            return None;
+        }
+    }
+
+    let tmp = TempDir::new().unwrap();
+    let state_dir = tmp.path().to_path_buf();
+    let store_handle = Store::open(&state_dir).await.unwrap();
+    let pool = store_handle.pool().clone();
+    let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+    let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
+    let attribution = Arc::new(Attribution::new());
+    let identity: Arc<dyn IdentityStore> =
+        Arc::new(SqliteIdentityStore::new(pool.clone(), audit.clone()));
+    let user = identity
+        .get_or_create_local_user(OsUserInfo {
+            uid_or_sid: "1000".into(),
+            username: "fc-live".into(),
+            display_name: "U".into(),
+        })
+        .await
+        .unwrap();
+    let session = identity
+        .open_session(
+            &user,
+            ClientInfo {
+                name: "fc-live".into(),
+                version: "0".into(),
+                host: "odin".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let capabilities: Arc<dyn CapabilityEngine> =
+        Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+    let cap = capabilities
+        .issue(
+            CapabilityGrant::SandboxLifecycle,
+            CapabilityBinding::Session(session.id),
+            user.id,
+            session.id,
+            Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.fc_live".into(),
+        )
+        .await
+        .unwrap();
+    let broker = Arc::new(BrokerImpl::new(
+        pool.clone(),
+        Box::new(MemoryBackend::new()),
+        capabilities.clone(),
+        audit.clone(),
+    ));
+
+    Some(build_fixture_with(
+        tmp,
+        state_dir,
+        sandbox_store,
+        audit,
+        attribution,
+        broker,
+        capabilities,
+        user.id,
+        session.id,
+        cap.id,
+        binary,
+        guest_kernel,
+        guest_rootdisk,
+    ))
 }
 
 impl Fixture {
@@ -194,6 +330,24 @@ fn native_vm_spec() -> SandboxSpec {
         },
         label: "fc".into(),
         name_hint: "fc".into(),
+    }
+}
+
+/// A live-lane spec: more memory + PID headroom than the hermetic
+/// [`native_vm_spec`] (whose limits the fake VMM ignores), so a real glibc
+/// Node harness + its libuv threadpool have room. 512 MB VM RAM; the RO
+/// rootdisk is demand-paged (not RAM-resident).
+fn live_vm_spec() -> SandboxSpec {
+    SandboxSpec {
+        limits: ResourceLimits {
+            memory_bytes: 512 * 1024 * 1024,
+            cpu_millicores: 2000,
+            pids_max: Some(256),
+            wall_time: Duration::from_secs(120),
+            wasm_fuel: None,
+            wasm_epoch_deadline_ms: None,
+        },
+        ..native_vm_spec()
     }
 }
 
@@ -550,4 +704,226 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
         network_policy_blob: None,
     };
     fx.store.insert_sandbox(&record).await.unwrap();
+}
+
+// ============================================================
+// byzantion/8.2 live lane (Odin, env-gated: PROXENOS_LIVE_FIRECRACKER_TESTS=1)
+// ============================================================
+
+/// Run `argv` in the live guest, capturing stdout+stderr. Mints a fresh
+/// lifecycle pass per exec (the container `exec_in_echo_hello` idiom).
+async fn exec_full(
+    fx: &Fixture,
+    id: proxenos_types::SandboxId,
+    argv: &[&str],
+    env: Vec<EnvEntry>,
+) -> ExecutionReport {
+    let argv_dbg = argv.join(" ");
+    let fut = fx.backend.exec_in(
+        fx.mint_pass().await,
+        id,
+        ExecCommand {
+            argv: argv.iter().map(|s| s.to_string()).collect(),
+            env,
+            cwd: None,
+            stdin: None,
+            capture_stdout: true,
+            capture_stderr: true,
+            wall_time: Duration::from_secs(15),
+        },
+    );
+    // Host-side timeout so a non-responding guest daemon loop fails FAST with a
+    // clear message instead of hanging to nextest's global cap.
+    tokio::time::timeout(Duration::from_secs(25), fut)
+        .await
+        .unwrap_or_else(|_| {
+            panic!("exec_in({argv_dbg:?}) timed out after 25s (guest not responding)")
+        })
+        .expect("exec_in in the live guest")
+}
+
+async fn exec_sh(fx: &Fixture, id: proxenos_types::SandboxId, script: &str) -> ExecutionReport {
+    exec_full(fx, id, &["sh", "-c", script], vec![]).await
+}
+
+fn out(r: &ExecutionReport) -> String {
+    String::from_utf8_lossy(&r.stdout.clone().unwrap_or_default()).to_string()
+}
+fn err(r: &ExecutionReport) -> String {
+    String::from_utf8_lossy(&r.stderr.clone().unwrap_or_default()).to_string()
+}
+
+/// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the
+/// production guest image, complete the vsock handshake (the happy path 8.1
+/// deferred), and prove the FULL in-guest MAC stack + exec via the guest's
+/// own userland — no binary upload. One VM boot covers every probe (the boot
+/// is the expensive part). Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_boot_handshake_exec_and_mac_stack() {
+    // Surface the guest serial console (the backend logs it via
+    // `tracing::info!(… "guest console: …")`). Run with --no-capture to see it.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+
+    let t0 = std::time::Instant::now();
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    assert_eq!(sandbox.kind, SandboxKind::NativeLinuxVm);
+
+    // Handshake: guest boots vmlinux -> /sbin/proxenos-init -> the x86_64-musl
+    // entrypoint -> AF_VSOCK 2:52000 -> SandboxControlHello nonce handshake.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut reached = false;
+    while std::time::Instant::now() < deadline {
+        if fx.backend.has_live_control_channel(sandbox.id).await {
+            reached = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let handshake_elapsed = t0.elapsed();
+    assert!(
+        reached,
+        "guest did not complete the vsock handshake within 10s of create() \
+         (sandbox_id={})",
+        sandbox.id
+    );
+    eprintln!(
+        "FC-LIVE: create -> handshake-ready in {:.2}s (2s boot budget)",
+        handshake_elapsed.as_secs_f64()
+    );
+
+    // (a) node --version — the DEFINITIVE clone3->ENOSYS proof. Node's libuv
+    // threadpool calls pthread_create -> clone3; if the in-guest seccomp filter
+    // returned EPERM (not ENOSYS) for clone3, glibc would NOT fall back to
+    // clone and node would abort. It running proves the stacked clone3 override
+    // works AND that a multithreaded glibc harness runs under the jail.
+    let node = exec_full(&fx, sandbox.id, &["node", "--version"], vec![]).await;
+    assert_eq!(
+        node.exit_code,
+        Some(0),
+        "node --version exit; stderr={}",
+        err(&node)
+    );
+    let node_out = out(&node);
+    assert!(
+        node_out.starts_with("v24"),
+        "node --version => {node_out:?} (want v24.x)"
+    );
+    eprintln!(
+        "FC-LIVE: node {} runs jailed (clone3->ENOSYS fallback OK)",
+        node_out.trim()
+    );
+
+    // (b) seccomp + no_new_privs on PID 1 (the entrypoint), inherited by every
+    // child. Seccomp: 2 == SECCOMP_MODE_FILTER.
+    let status = exec_sh(
+        &fx,
+        sandbox.id,
+        "grep -E '^(Seccomp|NoNewPrivs):' /proc/1/status",
+    )
+    .await;
+    let status_out = out(&status);
+    assert!(
+        status_out.contains("Seccomp:\t2"),
+        "PID1 Seccomp mode: {status_out:?} (want 2)"
+    );
+    assert!(
+        status_out.contains("NoNewPrivs:\t1"),
+        "PID1 NoNewPrivs: {status_out:?} (want 1)"
+    );
+
+    // (c) landlock scoping: the tmpfs /tmp is RW (allowed); creating a file
+    // under /dev (devtmpfs — a WRITABLE fs, but landlock grants only RO on `/`)
+    // is DENIED. The RO ext4 rootdisk cannot explain the /dev denial (it is a
+    // separate writable fs), so this discriminates landlock specifically.
+    let tmp_ok = exec_sh(&fx, sandbox.id, "touch /tmp/proxenos-rw && echo TMPOK").await;
+    assert!(
+        out(&tmp_ok).contains("TMPOK"),
+        "landlock should ALLOW RW on tmpfs /tmp: {}",
+        out(&tmp_ok)
+    );
+    let dev = exec_sh(
+        &fx,
+        sandbox.id,
+        "touch /dev/proxenos-probe 2>&1; echo EXIT=$?",
+    )
+    .await;
+    assert!(
+        !out(&dev).contains("EXIT=0"),
+        "landlock should DENY creating /dev/<file>: {}",
+        out(&dev)
+    );
+
+    // (d) RO rootdisk: EROFS on the ext4 rootfs.
+    let etc = exec_sh(
+        &fx,
+        sandbox.id,
+        "touch /etc/proxenos-probe 2>&1; echo EXIT=$?",
+    )
+    .await;
+    assert!(
+        !out(&etc).contains("EXIT=0"),
+        "the RO ext4 rootdisk should reject /etc writes: {}",
+        out(&etc)
+    );
+
+    // (e) seccomp DENIES a non-allow-listed syscall: mount(2). As root the
+    // guest could otherwise mount; the filter returns EPERM.
+    let mnt = exec_sh(
+        &fx,
+        sandbox.id,
+        "mkdir -p /tmp/m; mount -t tmpfs none /tmp/m 2>&1; echo EXIT=$?",
+    )
+    .await;
+    assert!(
+        !out(&mnt).contains("EXIT=0"),
+        "seccomp should DENY mount(2): {}",
+        out(&mnt)
+    );
+
+    // (f) exec-time env delivery to children (the post-handshake CredentialEnv
+    // frame rides the same shared control channel — covered by control_host's
+    // host-side test + the AVF/HCS live proofs; the full credential path is the
+    // 8.5 flagship).
+    let env_echo = exec_full(
+        &fx,
+        sandbox.id,
+        &["sh", "-c", "printf %s \"$PROXENOS_LIVE\""],
+        vec![EnvEntry {
+            name: "PROXENOS_LIVE".into(),
+            value: EnvValue::Literal("marker-8-2".into()),
+        }],
+    )
+    .await;
+    assert_eq!(
+        out(&env_echo),
+        "marker-8-2",
+        "exec-time env var must reach the child"
+    );
+
+    eprintln!("FC-LIVE: all MAC-stack + exec probes passed");
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
+        .await
+        .expect("destroy");
 }

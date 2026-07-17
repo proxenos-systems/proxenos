@@ -177,9 +177,9 @@ the tier runs the full in-guest MAC stack (ADR 0023 decision 5), unlike the
 AVF/HCS guests. `make vmlinux` (ELF), not `bzImage`. x86_64 only
 (aarch64-linux is `future/0051`).
 
-<!-- Firecracker guest SHA-256 baselines are recorded at the byzantion/8.2
-     close (after the first Odin build), in the "Verifying a rebuild" block
-     below, beside the macOS/Linux/Windows baselines. The runtime net is the
+<!-- Firecracker guest SHA-256 baselines (recorded at the byzantion/8.2 close,
+     2026-07-17) are in the "Verifying a rebuild" block below, beside the
+     macOS/Linux/Windows baselines. The runtime net is the
      firecracker_guest_image.rs .hash sentinel. -->
 
 ## Reproducibility
@@ -301,6 +301,35 @@ change):
 #     guest's M12.6a recipe-launch proof on Mjolnir (npm install -g
 #     @anthropic-ai/claude-code + claude --version in a real HCS UVM) is PENDING.
 #     Doc baselines only (the runtime net is the .hash sentinel).
+#
+#   * Firecracker guest kernel (vmlinux) — CAPTURED 2026-07-17 on x86_64 Odin
+#     via assets/firecracker-guest/build-kernel.sh:
+#       d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
+#     51,000,016 bytes. linux-6.6.87, x86_64 defconfig + the virtio delta
+#     (VIRTIO_MMIO(+CMDLINE_DEVICES) / VIRTIO_BLK / VIRTIO_VSOCKETS) + the
+#     in-guest-MAC delta (SECURITY_LANDLOCK / SECCOMP_FILTER / MEMCG) — the ELF
+#     `vmlinux` (make vmlinux, NOT bzImage) Firecracker PUTs to /boot-source.
+#     Unlike the AVF/HCS guests, this kernel carries the security options that
+#     let the guest run the FULL in-guest MAC stack (ADR 0023 decision 5).
+#
+#   * Firecracker guest rootdisk (rootdisk.ext4) — CAPTURED 2026-07-17 on
+#     x86_64 Odin:
+#       87b65e654603332a0ba2c660b665d54da264e9860aef1f4eae9552331cd51790
+#     486,539,264 bytes. A read-only ext4 (mkfs.ext4 -d; EROFS-enforced) of the
+#     Debian-trixie-slim rootfs + Node 24 + Bun + curl/git/ca-certificates + the
+#     static x86_64-musl entrypoint + the /sbin/proxenos-init trampoline. Large
+#     on disk (64 MB headroom) but demand-paged over virtio-block — not
+#     RAM-resident; the empty ext4 space compresses to ~nothing in the archive.
+#
+#   * Firecracker guest archive (proxenos-firecracker-guest.tar.zst) — CAPTURED
+#     2026-07-17 on x86_64 Odin via assets/firecracker-guest/build.sh:
+#       685a45992fecc700ddaf46f8994bbab69e43dfefc471e8bd3fc5a626962cb5b4
+#     114,549,271 bytes. vmlinux + rootdisk.ext4 packed together (zstd -19) —
+#     the artifact firecracker_guest_image.rs embeds + unpacks. LIVE-PROVEN on
+#     Odin 2026-07-17: boot -> vsock handshake in 0.87 s, node v24.16.0 runs
+#     under the in-guest seccomp+landlock jail, all MAC probes pass
+#     (firecracker::live_boot_handshake_exec_and_mac_stack). Doc baselines only
+#     (the runtime net is the .hash sentinel).
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
