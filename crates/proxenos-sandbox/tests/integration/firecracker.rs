@@ -17,19 +17,25 @@
 
 #![cfg(target_os = "linux")]
 
-use proxenos_audit::{AuditLog, SqliteAuditLog};
+use prost::Message;
+use proxenos_audit::{AuditEntry, AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityCheckPass, CapabilityEngine, CapabilityEngineImpl,
-    CapabilityGrant, CheckContext,
+    AllowedDestination, CapabilityBinding, CapabilityCheckPass, CapabilityEngine,
+    CapabilityEngineImpl, CapabilityGrant, CheckContext, DnsHostPattern, NetworkPolicy, Protocol,
 };
 use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
 use proxenos_ipc::Connection;
+use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc;
 use proxenos_sandbox::backend::FirecrackerBackend;
 use proxenos_sandbox::backend::firecracker::{
     FcHandle, FirecrackerBackendDeps, read_proc_starttime,
+};
+use proxenos_sandbox::egress::EgressProxy;
+use proxenos_sandbox::inference::{
+    BoxedInferenceStream, InferenceChannelHandle, InferenceConnectionSink,
 };
 use proxenos_sandbox::{
     Attribution, EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, NetworkingMode,
@@ -44,6 +50,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 use time::OffsetDateTime;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, UnixStream};
 use uuid::Uuid;
 
 /// Path to the fake-VMM helper binary (cargo sets this for
@@ -56,12 +64,40 @@ struct Fixture {
     backend: Arc<FirecrackerBackend>,
     store: Arc<SandboxStore>,
     capabilities: Arc<dyn CapabilityEngine>,
+    audit: Arc<dyn AuditLog>,
     user: UserId,
     session: SessionId,
     cap_id: proxenos_types::CapabilityId,
+    /// The egress proxy the backend was wired with (byzantion/8.4
+    /// fixtures), for registration/lifecycle assertions.
+    egress: Option<Arc<EgressProxy>>,
+    /// The recording inference sink (byzantion/8.4 fixtures), for
+    /// `open`-call + delivered-stream assertions.
+    sink: Option<Arc<RecordingSink>>,
 }
 
-async fn build_fixture() -> Fixture {
+/// The shared dep set behind every fixture flavor — hermetic, wired
+/// (byzantion/8.4), and live. One struct instead of a 13-positional
+/// signature.
+struct FixtureDeps {
+    tmp: TempDir,
+    state_dir: PathBuf,
+    sandbox_store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    broker: Arc<BrokerImpl>,
+    capabilities: Arc<dyn CapabilityEngine>,
+    user: UserId,
+    session: SessionId,
+    cap_id: proxenos_types::CapabilityId,
+    guest_kernel: PathBuf,
+    guest_rootdisk: PathBuf,
+}
+
+/// Build the hermetic dep set: real `Store`/audit/identity/engine/
+/// broker over a tempdir, dummy guest artifacts the fake VMM never
+/// reads (it 204s /boot-source and /drives/rootfs).
+async fn build_deps() -> FixtureDeps {
     let tmp = TempDir::new().unwrap();
     let state_dir = tmp.path().to_path_buf();
     let store_handle = Store::open(&state_dir).await.unwrap();
@@ -114,14 +150,12 @@ async fn build_fixture() -> Fixture {
         audit.clone(),
     ));
 
-    // Guest artifacts: dummy files the fake VMM never reads (it 204s
-    // /boot-source and /drives/rootfs).
     let guest_kernel = state_dir.join("vmlinux");
     let guest_rootdisk = state_dir.join("rootdisk.ext4");
     std::fs::write(&guest_kernel, b"fake").unwrap();
     std::fs::write(&guest_rootdisk, b"fake").unwrap();
 
-    build_fixture_with(
+    FixtureDeps {
         tmp,
         state_dir,
         sandbox_store,
@@ -129,57 +163,108 @@ async fn build_fixture() -> Fixture {
         attribution,
         broker,
         capabilities,
-        user.id,
-        session.id,
-        cap.id,
-        PathBuf::from(FAKE_VMM),
+        user: user.id,
+        session: session.id,
+        cap_id: cap.id,
         guest_kernel,
         guest_rootdisk,
-    )
+    }
 }
 
-/// Assemble a [`Fixture`] from an already-built dep set + the VMM binary and
-/// guest-artifact paths. Shared by the hermetic [`build_fixture`] (fake VMM +
-/// dummy artifacts) and the env-gated [`build_live_fixture`] (real firecracker
-/// + a real Odin-built guest image).
-#[allow(clippy::too_many_arguments)]
+async fn build_fixture() -> Fixture {
+    build_fixture_with(build_deps().await, PathBuf::from(FAKE_VMM), None, None)
+}
+
+/// The byzantion/8.4 wired fixture: the fake VMM plus a REAL
+/// [`EgressProxy`] (over the same engine/audit/attribution/store as
+/// the backend — the daemon's composition) and a [`RecordingSink`]
+/// standing in for the daemon's endpoint sink.
+async fn build_wired_fixture() -> Fixture {
+    let deps = build_deps().await;
+    let egress = Arc::new(EgressProxy::new(
+        deps.capabilities.clone(),
+        deps.audit.clone(),
+        deps.attribution.clone(),
+        deps.sandbox_store.clone(),
+    ));
+    let sink = Arc::new(RecordingSink::default());
+    build_fixture_with(deps, PathBuf::from(FAKE_VMM), Some(egress), Some(sink))
+}
+
+/// Assemble a [`Fixture`] from a dep set + the VMM binary and the
+/// optional byzantion/8.4 data-plane deps. Shared by the hermetic
+/// [`build_fixture`]/[`build_wired_fixture`] (fake VMM) and the
+/// env-gated [`build_live_fixture`] (real firecracker + a real
+/// Odin-built guest image).
 fn build_fixture_with(
-    tmp: TempDir,
-    state_dir: PathBuf,
-    sandbox_store: Arc<SandboxStore>,
-    audit: Arc<dyn AuditLog>,
-    attribution: Arc<Attribution>,
-    broker: Arc<BrokerImpl>,
-    capabilities: Arc<dyn CapabilityEngine>,
-    user: UserId,
-    session: SessionId,
-    cap_id: proxenos_types::CapabilityId,
+    deps: FixtureDeps,
     firecracker_binary: PathBuf,
-    guest_kernel: PathBuf,
-    guest_rootdisk: PathBuf,
+    egress: Option<Arc<EgressProxy>>,
+    sink: Option<Arc<RecordingSink>>,
 ) -> Fixture {
     let backend = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
-        state_dir: state_dir.clone(),
-        store: sandbox_store.clone(),
-        audit: audit.clone(),
-        attribution,
-        broker,
+        state_dir: deps.state_dir.clone(),
+        store: deps.sandbox_store.clone(),
+        audit: deps.audit.clone(),
+        attribution: deps.attribution,
+        broker: deps.broker,
         firecracker_binary,
-        guest_kernel,
-        guest_rootdisk,
-        egress: None,
-        inference: None,
+        guest_kernel: deps.guest_kernel,
+        guest_rootdisk: deps.guest_rootdisk,
+        egress: egress.clone(),
+        inference: sink.clone().map(|s| s as Arc<dyn InferenceConnectionSink>),
     }));
 
     Fixture {
-        _tmp: tmp,
-        state_dir,
+        _tmp: deps.tmp,
+        state_dir: deps.state_dir,
         backend,
-        store: sandbox_store,
-        capabilities,
-        user,
-        session,
-        cap_id,
+        store: deps.sandbox_store,
+        capabilities: deps.capabilities,
+        audit: deps.audit,
+        user: deps.user,
+        session: deps.session,
+        cap_id: deps.cap_id,
+        egress,
+        sink,
+    }
+}
+
+/// Test double for the daemon's inference sink: records each `open`
+/// and hands the test the receiver half of the channel, so a test can
+/// assert both the gate (`open` called iff `Mount::InferenceSocket`)
+/// and the delivered bytes.
+#[derive(Default)]
+struct RecordingSink {
+    #[allow(clippy::type_complexity)]
+    opened: std::sync::Mutex<Vec<(SandboxId, tokio::sync::mpsc::Receiver<BoxedInferenceStream>)>>,
+}
+
+impl RecordingSink {
+    fn opened_ids(&self) -> Vec<SandboxId> {
+        self.opened
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn take_receiver(
+        &self,
+        id: SandboxId,
+    ) -> Option<tokio::sync::mpsc::Receiver<BoxedInferenceStream>> {
+        let mut opened = self.opened.lock().unwrap();
+        let idx = opened.iter().position(|(i, _)| *i == id)?;
+        Some(opened.remove(idx).1)
+    }
+}
+
+impl InferenceConnectionSink for RecordingSink {
+    fn open(&self, sandbox_id: SandboxId) -> InferenceChannelHandle {
+        let (tx, rx) = tokio::sync::mpsc::channel(16);
+        self.opened.lock().unwrap().push((sandbox_id, rx));
+        InferenceChannelHandle::new(tx)
     }
 }
 
@@ -265,19 +350,23 @@ async fn build_live_fixture() -> Option<Fixture> {
     ));
 
     Some(build_fixture_with(
-        tmp,
-        state_dir,
-        sandbox_store,
-        audit,
-        attribution,
-        broker,
-        capabilities,
-        user.id,
-        session.id,
-        cap.id,
+        FixtureDeps {
+            tmp,
+            state_dir,
+            sandbox_store,
+            audit,
+            attribution,
+            broker,
+            capabilities,
+            user: user.id,
+            session: session.id,
+            cap_id: cap.id,
+            guest_kernel,
+            guest_rootdisk,
+        },
         binary,
-        guest_kernel,
-        guest_rootdisk,
+        None,
+        None,
     ))
 }
 
@@ -462,6 +551,423 @@ async fn create_emits_the_in_guest_mac_tokens() {
 
     fx.backend
         .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+}
+
+// ---------------------------------------------------------------------
+// byzantion/8.4 — the egress + inference data planes on the muxes.
+// Hermetic: the fake VMM stands in for firecracker; the tests dial the
+// per-VM mux sockets exactly as Firecracker's hybrid vsock would
+// surface the guest relay/pump dials, against the REAL EgressProxy /
+// a recording inference sink.
+// ---------------------------------------------------------------------
+
+/// A localhost TCP echo server (the egress_uds.rs idiom): plays the
+/// CONNECT destination, echoing bytes until the peer half-closes.
+async fn spawn_echo_server() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::spawn(async move {
+                let (mut r, mut w) = stream.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
+/// A policy allowing exactly `localhost:<port>` over HTTPS.
+fn localhost_policy(port: u16) -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("localhost").unwrap(),
+                vec![port],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// Issue a session-bound `NetworkPolicy` capability for `policy` — the
+/// stand-in for what the create-time gate validates before dispatching
+/// a `DnsAllowList` create to the backend.
+async fn issue_network_policy_cap(
+    fx: &Fixture,
+    policy: &NetworkPolicy,
+) -> proxenos_types::CapabilityId {
+    fx.capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(policy.clone()),
+            CapabilityBinding::Session(fx.session),
+            fx.user,
+            fx.session,
+            Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.fc_network_policy".into(),
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+/// [`native_vm_spec`] with a `DnsAllowList` policy.
+fn dns_spec(policy: NetworkPolicy) -> SandboxSpec {
+    SandboxSpec {
+        networking: NetworkingMode::DnsAllowList(policy),
+        ..native_vm_spec()
+    }
+}
+
+/// The per-VM mux socket path for `port`.
+fn mux_path(fx: &Fixture, id: SandboxId, port: u32) -> PathBuf {
+    fx.state_dir
+        .join("fc")
+        .join(id.to_string())
+        .join(format!("v.sock_{port}"))
+}
+
+/// Read the full response head (through the terminating CRLFCRLF, or
+/// to EOF) and return the first line — leaves the stream positioned at
+/// the start of the tunnel body.
+async fn read_status_line(client: &mut UnixStream) -> String {
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        let n = client.read(&mut byte).await.unwrap();
+        if n == 0 {
+            break;
+        }
+        buf.push(byte[0]);
+        if buf.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    text.lines().next().unwrap_or("").to_string()
+}
+
+/// Dial the egress mux as the in-guest relay would, send one
+/// `CONNECT host:port`, and return the stream + the status line.
+async fn connect_mux_and_request(
+    mux: &std::path::Path,
+    host: &str,
+    port: u16,
+) -> (UnixStream, String) {
+    let mut client = UnixStream::connect(mux).await.unwrap();
+    let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    client.write_all(req.as_bytes()).await.unwrap();
+    let status = read_status_line(&mut client).await;
+    (client, status)
+}
+
+async fn entries_of_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> Vec<AuditEntry> {
+    audit
+        .query(AuditQuery {
+            event_kind: Some(kind.to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+}
+
+/// Poll until at least one entry of `kind` appears (the proxy audits on
+/// a spawned task), or panic after a short timeout.
+async fn wait_for_kind(audit: &Arc<dyn AuditLog>, kind: &str) -> Vec<AuditEntry> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let entries = entries_of_kind(audit, kind).await;
+        if !entries.is_empty() {
+            return entries;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no `{kind}` audit entry within 5s"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_registers_egress_policy_iff_dns_allowlist() {
+    let fx = build_wired_fixture().await;
+    let egress = fx.egress.clone().unwrap();
+
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let dns_sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(policy),
+            fx.user,
+            None,
+            fx.session,
+            Some(np_cap),
+        )
+        .await
+        .unwrap();
+    assert!(
+        egress.is_registered(dns_sandbox.id).await,
+        "a DnsAllowList create must register the egress policy"
+    );
+
+    let plain = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !egress.is_registered(plain.id).await,
+        "a NetworkingMode::None create must not register a policy"
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, dns_sandbox.id, "done".into())
+        .await
+        .unwrap();
+    assert!(
+        !egress.is_registered(dns_sandbox.id).await,
+        "destroy must unregister the policy"
+    );
+    fx.backend
+        .destroy(fx.mint_pass().await, plain.id, "done".into())
+        .await
+        .unwrap();
+}
+
+/// End-to-end through the REAL proxy over the `_52001` mux: the allow
+/// arm tunnels + echoes, the deny arm is refused at the proxy, and the
+/// attempt is attributed to THIS sandbox (structural attribution — the
+/// per-VM mux is the identity; no handshake).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn egress_mux_serves_connect_allow_and_deny() {
+    let fx = build_wired_fixture().await;
+    let echo_port = spawn_echo_server().await;
+    let policy = localhost_policy(echo_port);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(policy),
+            fx.user,
+            None,
+            fx.session,
+            Some(np_cap),
+        )
+        .await
+        .unwrap();
+    let mux = mux_path(&fx, sandbox.id, 52001);
+
+    // Allow: the policy's one destination tunnels and echoes.
+    let (mut client, status) = connect_mux_and_request(&mux, "localhost", echo_port).await;
+    assert!(
+        status.contains("200"),
+        "expected 200 Connection established, got: {status:?}"
+    );
+    let payload = b"fc egress ping";
+    client.write_all(payload).await.unwrap();
+    client.shutdown().await.unwrap();
+    let mut echoed = Vec::new();
+    client.read_to_end(&mut echoed).await.unwrap();
+    assert_eq!(&echoed, payload, "echo round-trip mismatch");
+
+    // Deny: a host outside the allow-list is refused at the proxy.
+    let (_denied_client, status) = connect_mux_and_request(&mux, "denied.example", 443).await;
+    assert!(status.contains("403"), "expected 403, got: {status:?}");
+
+    let attempted = wait_for_kind(&fx.audit, "network.connection_attempted").await;
+    assert!(
+        attempted.iter().any(|e| {
+            let p = audit_proto::NetworkConnectionAttemptedPayload::decode(e.payload.as_slice())
+                .unwrap();
+            p.sandbox_id == sandbox.id.0.to_string() && p.destination_host == "localhost"
+        }),
+        "the CONNECT must be attributed to the originating sandbox"
+    );
+    wait_for_kind(&fx.audit, "network.connection_allowed").await;
+    wait_for_kind(&fx.audit, "network.connection_denied").await;
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+}
+
+/// `Mount::InferenceSocket` ⇒ `open` called exactly once for this
+/// sandbox, and a mux dial-in is pushed through the channel handle —
+/// bytes proven both directions.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inference_mux_opens_sink_and_delivers_stream() {
+    let fx = build_wired_fixture().await;
+    let sink = fx.sink.clone().unwrap();
+    let mut spec = native_vm_spec();
+    spec.mounts.push(Mount::InferenceSocket);
+    let sandbox = fx
+        .backend
+        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sink.opened_ids(),
+        vec![sandbox.id],
+        "create must open the inference channel exactly once, for this sandbox"
+    );
+    let mut rx = sink.take_receiver(sandbox.id).unwrap();
+
+    let mux = mux_path(&fx, sandbox.id, 52002);
+    let mut client = UnixStream::connect(&mux).await.unwrap();
+    client.write_all(b"pump->daemon").await.unwrap();
+    let mut delivered = rx
+        .recv()
+        .await
+        .expect("the accept loop must push the stream");
+    let mut buf = [0u8; 12];
+    delivered.read_exact(&mut buf).await.unwrap();
+    assert_eq!(&buf, b"pump->daemon");
+    delivered.write_all(b"daemon->pump").await.unwrap();
+    delivered.flush().await.unwrap();
+    let mut back = [0u8; 12];
+    client.read_exact(&mut back).await.unwrap();
+    assert_eq!(&back, b"daemon->pump");
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+}
+
+/// Without the mount the channel is never opened and the `_52002` mux
+/// keeps the fail-closed drop loop (the guest sees an immediate EOF).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inference_mux_stays_dropped_without_the_mount() {
+    let fx = build_wired_fixture().await;
+    let sink = fx.sink.clone().unwrap();
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        sink.opened_ids().is_empty(),
+        "no Mount::InferenceSocket ⇒ the channel must not be opened"
+    );
+
+    let mux = mux_path(&fx, sandbox.id, 52002);
+    let mut client = UnixStream::connect(&mux).await.unwrap();
+    let mut buf = [0u8; 1];
+    let n = client.read(&mut buf).await.unwrap();
+    assert_eq!(n, 0, "the drop loop must close the connection (EOF)");
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+}
+
+/// The l.540/l.553 guards go live with the wired deps: a gated sandbox
+/// gets the proxy env + `NO_PROXY` + the pump listen env on the
+/// cmdline; an ungated one gets none of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_injects_data_plane_env_iff_wired_and_gated() {
+    let fx = build_wired_fixture().await;
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let mut spec = dns_spec(policy);
+    spec.mounts.push(Mount::InferenceSocket);
+    let wired = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            Some(np_cap),
+        )
+        .await
+        .unwrap();
+    let capture = std::fs::read_to_string(
+        fx.state_dir
+            .join("fc")
+            .join(wired.id.to_string())
+            .join("fc-fake-vmm-capture.log"),
+    )
+    .unwrap();
+    for needle in [
+        "PROXENOS_EGRESS_PROXY=127.0.0.2:3128",
+        "HTTPS_PROXY=http://127.0.0.2:3128",
+        "NO_PROXY=localhost,127.0.0.1,::1",
+        "PROXENOS_INFERENCE_LISTEN=127.0.0.1:52002",
+    ] {
+        assert!(
+            capture.contains(needle),
+            "the cmdline must carry {needle}; captured:\n{capture}"
+        );
+    }
+
+    let plain = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .unwrap();
+    let capture = std::fs::read_to_string(
+        fx.state_dir
+            .join("fc")
+            .join(plain.id.to_string())
+            .join("fc-fake-vmm-capture.log"),
+    )
+    .unwrap();
+    for needle in [
+        "PROXENOS_EGRESS_PROXY",
+        "HTTPS_PROXY",
+        "PROXENOS_INFERENCE_LISTEN",
+    ] {
+        assert!(
+            !capture.contains(needle),
+            "an ungated sandbox must not get {needle}; captured:\n{capture}"
+        );
+    }
+
+    fx.backend
+        .destroy(fx.mint_pass().await, wired.id, "done".into())
+        .await
+        .unwrap();
+    fx.backend
+        .destroy(fx.mint_pass().await, plain.id, "done".into())
         .await
         .unwrap();
 }

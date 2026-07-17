@@ -37,11 +37,14 @@
 //!   (the AVF arm).
 //!
 //! The egress (52001) and inference (52002) mux listeners are bound
-//! with control (guest-ABI stability), but their accepted connections
-//! are dropped until byzantion/8.4 wires them into the existing
-//! per-sandbox CONNECT proxy and endpoint dispatch — the tier fails
-//! closed in the interim (the guest is NIC-less; the muxes are its
-//! only conceivable path off-box).
+//! with control (guest-ABI stability). As of byzantion/8.4 their
+//! accepted connections feed the EXISTING per-sandbox CONNECT proxy
+//! and endpoint dispatch (PRD ledger 13 — the AVF wiring on muxes;
+//! the proxy and dispatch code are shared across backends and
+//! unmodified). An unwired dep, or a sandbox outside the gate (no
+//! `DnsAllowList` policy / no `Mount::InferenceSocket`), keeps the
+//! 8.2 accept-and-drop posture — fail-closed (the guest is NIC-less;
+//! the muxes are its only conceivable path off-box).
 
 use crate::attach::{AttachCommand, AttachSession};
 use crate::attribution::Attribution;
@@ -54,7 +57,7 @@ use crate::backend::gate::ExitGate;
 use crate::egress::EgressProxy;
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
-use crate::inference::InferenceConnectionSink;
+use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
 use crate::record::SandboxRecord;
 use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
 use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
@@ -299,10 +302,14 @@ pub(super) struct ActiveVm {
     supervisor: tokio::task::JoinHandle<()>,
     /// Control-mux (`<uds>_52000`) accept-loop handle.
     control_accept_task: tokio::task::JoinHandle<()>,
-    /// Egress-mux (`_52001`) accept loop. Bound with control for
-    /// guest-ABI stability; accept-and-drop until byzantion/8.4.
+    /// Egress-mux (`_52001`) accept loop: feeds the per-sandbox
+    /// CONNECT proxy when the egress dep is wired and the sandbox is
+    /// `DnsAllowList` (byzantion/8.4); the drop loop otherwise
+    /// (fail-closed).
     egress_task: Option<tokio::task::JoinHandle<()>>,
-    /// Inference-mux (`_52002`) accept loop; the same 8.4 posture.
+    /// Inference-mux (`_52002`) accept loop: pushes into the sandbox's
+    /// inference channel when wired (`Mount::InferenceSocket` + a
+    /// sink); the drop loop otherwise.
     inference_task: Option<tokio::task::JoinHandle<()>>,
     /// The per-sandbox socket dir, removed on teardown.
     sandbox_dir: PathBuf,
@@ -348,11 +355,14 @@ pub struct FirecrackerBackendDeps {
     pub guest_kernel: PathBuf,
     /// The read-only ext4 rootdisk attached as `/dev/vda`.
     pub guest_rootdisk: PathBuf,
-    /// Daemon-side egress proxy. `None` until byzantion/8.4 wires the
-    /// `_52001` mux into it; the env-injection guards below are
-    /// already in place and inert at `None` (the AVF shape).
+    /// Daemon-side egress proxy (byzantion/8.4): the `_52001` mux
+    /// feeds it for `DnsAllowList` sandboxes, which also get the proxy
+    /// env injected. `None` keeps the fail-closed drop loop and
+    /// suppresses the injection (the AVF shape).
     pub egress: Option<Arc<EgressProxy>>,
-    /// Daemon-side inference sink; the same 8.4 posture.
+    /// Daemon-side inference sink (byzantion/8.4): the `_52002` mux
+    /// pushes into it iff the spec carries `Mount::InferenceSocket`.
+    /// `None` keeps the drop loop.
     pub inference: Option<Arc<dyn InferenceConnectionSink>>,
 }
 
@@ -534,10 +544,13 @@ impl FirecrackerBackend {
         }
 
         // Egress proxy env for `DnsAllowList` sandboxes — the AVF
-        // injection verbatim, inert while `egress` is `None`
-        // (byzantion/8.4 wires the proxy; the guard means 8.4's diff
-        // here is the deps, not the logic).
-        if self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_)) {
+        // injection verbatim. `egress_wired` also gates the policy
+        // registration + the `_52001` serving loop below (one flag,
+        // three consumers — env, registration, loop — so the guest
+        // relay, the proxy policy, and the mux feed arm together).
+        let egress_wired =
+            self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
+        if egress_wired {
             literal_env.push(format!(
                 "PROXENOS_EGRESS_PROXY={}",
                 crate::egress::EGRESS_RELAY_ADDR
@@ -828,19 +841,47 @@ impl FirecrackerBackend {
             sandbox_id,
             cid,
         ));
-        // byzantion/8.4 wires these muxes into the existing CONNECT
-        // proxy / endpoint dispatch; until then accepted connections
-        // drop (fail-closed — the NIC-less guest has no other path).
-        let egress_task = Some(tokio::spawn(run_drop_loop(
-            egress_listener,
-            sandbox_id,
-            "egress",
-        )));
-        let inference_task = Some(tokio::spawn(run_drop_loop(
-            inference_listener,
-            sandbox_id,
-            "inference",
-        )));
+
+        // v1.0/3.5, arriving here at byzantion/8.4: register the egress
+        // policy BEFORE spawning the egress accept loop, so a connection
+        // that arrives the instant the guest relay dials 52001 finds a
+        // registered policy. The authorizing capability is the
+        // `NetworkPolicy` capability the create-time gate validated
+        // against this spec's requested policy (v1.0/3.7) — the gate
+        // guarantees `Some` whenever `networking` is `DnsAllowList`
+        // (the AVF wiring, verbatim).
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
+            (&self.egress, &spec.networking)
+        {
+            let np_cap = network_policy_cap
+                .expect("DnsAllowList sandbox reached create without a network-policy capability");
+            egress
+                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .await;
+        }
+
+        // byzantion/8.4 (PRD ledger 13 — the AVF wiring on muxes): the
+        // egress mux feeds the EXISTING per-sandbox CONNECT proxy and
+        // the inference mux the daemon's endpoint dispatch. An unwired
+        // dep, or a sandbox outside the gate, keeps the 8.2 drop loop —
+        // fail-closed, never a silent bypass.
+        let egress_task = Some(match (egress_wired, self.egress.clone()) {
+            (true, Some(egress)) => {
+                tokio::spawn(run_egress_accept_loop(egress_listener, egress, sandbox_id))
+            }
+            _ => tokio::spawn(run_drop_loop(egress_listener, sandbox_id, "egress")),
+        });
+        let inference_task = Some(match &self.inference {
+            Some(sink) if inference_wired => {
+                let handle = sink.open(sandbox_id);
+                tokio::spawn(run_inference_accept_loop(
+                    inference_listener,
+                    handle,
+                    sandbox_id,
+                ))
+            }
+            _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
+        });
 
         self.active_vms.write().await.insert(
             sandbox_id,
@@ -1113,10 +1154,88 @@ async fn run_control_accept_loop(
     }
 }
 
-/// Accept-and-drop loop for the egress/inference muxes until
-/// byzantion/8.4 wires them into the existing per-sandbox CONNECT
-/// proxy and endpoint dispatch. Dropping the stream closes the guest's
-/// connection immediately — fail-closed.
+/// Per-VM egress-mux accept loop (`v.sock_52001`, byzantion/8.4). Each
+/// accepted `UnixStream` is a guest dial of `AF_VSOCK` CID2:52001 that
+/// Firecracker surfaced on this VM's mux — one `CONNECT` tunnel the
+/// in-guest egress relay opened. The stream is handed to the shared
+/// [`EgressProxy`], which parses the `CONNECT`, matches the policy,
+/// re-checks the capability, audits, and (on allow) splices the tunnel
+/// — the proxy code is shared with the UDS/AVF/HCS paths and
+/// unmodified (the egress-diff-is-empty rule, v1.0/phase-7).
+///
+/// The originating sandbox is this listener's own `sandbox_id` — the
+/// listener is per-VM, so no per-connection attribution lookup and no
+/// handshake (the data-plane posture, ADR 0023 decision 2; the
+/// monotonic CID allocator is what keeps it sound).
+async fn run_egress_accept_loop(
+    listener: UnixListener,
+    egress: Arc<EgressProxy>,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "firecracker egress mux accept loop ending"
+                );
+                break;
+            }
+        };
+        let egress = Arc::clone(&egress);
+        tokio::spawn(async move {
+            egress.serve_vsock_connection(sandbox_id, stream).await;
+        });
+    }
+}
+
+/// Per-VM inference-mux accept loop (`v.sock_52002`, byzantion/8.4).
+/// Each accepted `UnixStream` is one HTTP connection the in-guest
+/// inference pump opened on behalf of a harness; it is pushed through
+/// the sandbox's [`InferenceChannelHandle`] — the daemon's endpoint
+/// serves it with structural `sandbox:<id>` attribution. Like egress,
+/// no per-connection attribution lookup and **no handshake**: the
+/// per-VM listener is the identity.
+///
+/// The loop owns the handle; when it ends (the supervisor walk-back or
+/// `destroy()` aborts the task) the handle drops and the daemon-side
+/// server for this sandbox drains. Push failures mean the daemon side
+/// is gone (shutdown) — the stream is dropped and the guest sees a
+/// closed connection.
+async fn run_inference_accept_loop(
+    listener: UnixListener,
+    handle: InferenceChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "firecracker inference mux accept loop ending"
+                );
+                break;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "inference channel server gone; dropping connection"
+            );
+        }
+    }
+}
+
+/// Accept-and-drop loop for an UNWIRED egress/inference mux — a `None`
+/// backend dep, or a sandbox outside the data-plane gate (no
+/// `DnsAllowList` policy / no `Mount::InferenceSocket`). Dropping the
+/// stream closes the guest's connection immediately — fail-closed; the
+/// wired paths are [`run_egress_accept_loop`] /
+/// [`run_inference_accept_loop`] (byzantion/8.4).
 async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'static str) {
     loop {
         match listener.accept().await {

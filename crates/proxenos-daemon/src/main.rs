@@ -555,7 +555,7 @@ async fn main() -> anyhow::Result<()> {
             audit: audit.clone(),
             attribution: attribution.clone(),
             broker: broker.clone(),
-            egress: Some(egress),
+            egress: Some(egress.clone()),
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
         }));
@@ -623,9 +623,12 @@ async fn main() -> anyhow::Result<()> {
                         firecracker_binary: fc_binary,
                         guest_kernel: paths.kernel,
                         guest_rootdisk: paths.rootdisk,
-                        // 8.4 wires the egress + inference data planes.
-                        egress: None,
-                        inference: None,
+                        // byzantion/8.4: the egress + inference data
+                        // planes — the SAME shared proxy + sink the
+                        // youki backend gets (one policy registry, one
+                        // endpoint dispatch; the per-VM muxes feed them).
+                        egress: Some(egress),
+                        inference: Some(inference_sink.clone()),
                     }));
                     let fc_report = fc
                         .reconcile_at_startup()
