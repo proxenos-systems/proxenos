@@ -54,6 +54,36 @@ pub struct BackendConfig {
     pub model_filter: Vec<String>,
 }
 
+impl BackendConfig {
+    /// ADR 0012 (registration-enforcement addendum): local backends are
+    /// loopback-only — the mesh is the only supported off-box inference path,
+    /// so a plaintext LAN endpoint must be refused at registration, not
+    /// discovered in an audit later.
+    ///
+    /// True when this config is local by EITHER signal — a local-engine
+    /// [`BackendKind`] or `sovereignty_default == Local` (each alone is
+    /// evadable by mis-declaring the other) — AND `endpoint_url` parses to a
+    /// non-loopback host (`localhost`, 127.0.0.0/8, `::1` pass). Malformed or
+    /// host-less URLs return false: insert-time normalization already refuses
+    /// those with the right message.
+    pub fn violates_loopback_rule(&self) -> bool {
+        let local =
+            self.kind.is_local_engine() || self.sovereignty_default == SovereigntyClass::Local;
+        if !local {
+            return false;
+        }
+        let Ok(parsed) = url::Url::parse(&self.endpoint_url) else {
+            return false;
+        };
+        match parsed.host() {
+            Some(url::Host::Domain(d)) => !d.eq_ignore_ascii_case("localhost"),
+            Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
+            None => false,
+        }
+    }
+}
+
 /// What a v1.0/phase-2 probe discovered about one model on a backend. The registry
 /// upserts this into a [`Pool`], generating the [`PoolId`] on first sight and
 /// preserving the operator `enabled` flag on a repeat sight.
@@ -192,4 +222,71 @@ pub trait PoolRegistry: Send + Sync {
         class: Option<CapabilityClass>,
         actor: SessionId,
     ) -> Result<(), PoolError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(kind: BackendKind, sovereignty: SovereigntyClass, endpoint: &str) -> BackendConfig {
+        BackendConfig {
+            node: NodeId::local(),
+            kind,
+            paging_policy: PagingPolicy::DemandPaged,
+            endpoint_url: endpoint.to_string(),
+            memory_ceiling_bytes: None,
+            concurrency_budget: 1,
+            concurrency_profile: ConcurrencyProfile::SerializesWithQueue { depth: 1 },
+            batch_behavior: BatchBehavior::Neutral,
+            sovereignty_default: sovereignty,
+            trust_class_isolation: TrustClassIsolation::Shared,
+            backend_management: BackendManagement::External,
+            credential: None,
+            model_filter: vec![],
+        }
+    }
+
+    /// The ADR 0012 loopback-guard table. Loopback in every spelling passes;
+    /// a non-loopback host on a backend that is local by EITHER signal (kind
+    /// or sovereignty) violates; hosted-by-both-signals is exempt; malformed
+    /// and host-less URLs fall through to insert-time normalization.
+    #[test]
+    fn loopback_rule_table() {
+        use BackendKind::*;
+        use SovereigntyClass::*;
+        let cases: &[(BackendKind, SovereigntyClass, &str, bool)] = &[
+            // Local engine + non-loopback host -> violation.
+            (Mlx, Local, "http://192.168.1.107:8000/v1", true),
+            (Vllm, Local, "http://10.0.0.5:8000/v1", true),
+            (LmStudio, Local, "http://odin.lan:1234/v1", true),
+            // Loopback in every spelling passes.
+            (Mlx, Local, "http://127.0.0.1:8000/v1", false),
+            (Vllm, Local, "http://127.1.2.3:8000/v1", false),
+            (LmStudio, Local, "http://localhost:1234/v1", false),
+            (LmStudio, Local, "HTTP://LocalHost:1234/v1", false),
+            (Vllm, Local, "http://[::1]:8000/v1", false),
+            // Hosted by both signals: remote endpoints are their nature.
+            (Anthropic, HostedTrusted, "https://api.anthropic.com", false),
+            (
+                OpenAiCompatible,
+                HostedAggregator,
+                "https://openrouter.ai/api/v1",
+                false,
+            ),
+            // Either-signal: a hosted kind declared sovereignty-Local, or a
+            // local engine declared hosted, is still guarded.
+            (OpenAiCompatible, Local, "http://192.168.1.34:8000/v1", true),
+            (Mlx, HostedTrusted, "http://192.168.1.34:8000/v1", true),
+            // Malformed / host-less URLs are normalization's job, not ours.
+            (Mlx, Local, "not a url", false),
+            (Mlx, Local, "unix:/tmp/backend.sock", false),
+        ];
+        for (kind, sovereignty, endpoint, expect) in cases {
+            assert_eq!(
+                config(*kind, *sovereignty, endpoint).violates_loopback_rule(),
+                *expect,
+                "{kind:?} / {sovereignty:?} / {endpoint}"
+            );
+        }
+    }
 }

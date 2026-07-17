@@ -194,6 +194,11 @@ and **no node** — the dispatch handler stamps the daemon's pinned node identit
 into `BackendConfig.node`, so clients never assert node identity (cross-node
 registration is a v2 question). A duplicate `(node, endpoint_url)` is rejected
 `bad_request`; the URL is normalized (`http`/`https` + host required) at insert.
+A LOCAL backend (local-engine kind OR `sovereignty_default = Local`) whose
+`endpoint_url` host is not loopback is also rejected `bad_request` at the
+handler (the ADR 0012 addendum — off-box models are served over the mesh, never
+a plaintext LAN registration; dev hatch `PROXENOS_ALLOW_NONLOCAL_BACKENDS`;
+full text in `invariants.md`).
 `set_class_override` uses an explicit-bool clear/set encoding (`clear = true`
 requires `class = UNSPECIFIED`; `clear = false` requires a valid class), so
 `UNSPECIFIED` never has to mean two things.
