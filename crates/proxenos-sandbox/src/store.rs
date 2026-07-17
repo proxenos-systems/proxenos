@@ -202,6 +202,31 @@ impl SandboxStore {
         rows.into_iter().map(row_to_sandbox_record).collect()
     }
 
+    /// Linux micro-VM analog of [`Self::list_active_native`]
+    /// (byzantion/8.1). Used by the Firecracker backend's
+    /// `reconcile_at_startup` (Linux-only; not an intra-doc link — the
+    /// backend is `cfg`-gated off elsewhere) to enumerate
+    /// `terminated_at IS NULL` rows surviving a previous daemon
+    /// process. Unlike the AVF/HCS rows these may name a VMM process
+    /// that is STILL ALIVE (spike S5) — the caller identity-checks the
+    /// `fc_<pid>_<starttime>` handle and kills the group before
+    /// orphaning (ledger 8).
+    pub async fn list_active_native_linux_vm(&self) -> Result<Vec<SandboxRecord>, SandboxError> {
+        let rows = sqlx::query(
+            "SELECT id, kind, name, owner_user, owning_task, created_by_session, \
+                    authorizing_capability, spec_payload, limits_payload, \
+                    wasm_module_id, backend_handle, effective_cpu_millicores, \
+                    created_at, terminated_at, termination_reason, label, \
+                    network_policy_capability_id, network_policy_blob \
+             FROM sandboxes \
+             WHERE kind = 'native_linux_vm' AND terminated_at IS NULL \
+             ORDER BY created_at",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(row_to_sandbox_record).collect()
+    }
+
     /// Native-macOS analog of [`Self::list_active_native`]. Used by
     /// `NativeMacOsVmBackend::reconcile_at_startup` (macOS-only; not an
     /// intra-doc link because that backend is `cfg`-gated off on Linux)

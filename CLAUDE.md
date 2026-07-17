@@ -569,6 +569,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors (4.7); kills are
   ALWAYS cgroup-scoped, never a raw `kill(pid)`; reasons `pid_dead` /
   `daemon_restart` / `backend_unreachable`.
+- The Firecracker backend (byzantion/8.1, ADR 0023) is the fourth VM twin behind the
+  frozen registry — `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT, zero
+  migration), `SandboxKindRequest::NativeVm` (`SANDBOX_KIND_REQUEST_NATIVE_VM = 3`, the
+  append-only floor). One external `firecracker` micro-VM per sandbox over the five-PUT
+  API UDS; mux trio bound before `InstanceStart` (52000/52001/52002); control rides
+  `control_host.rs` (`PeerAttribution` "cid", `lookup_vsock` now `Some` on Linux). Its
+  reconcile diverges from the VM-twins' pure orphaning: identity-checked `killpg` (a
+  VMM survives a daemon crash — spike S5) then orphan; no `unsafe`; no new audit kind.
+  The first runtime two-backend registry composition (youki + Firecracker, kind-keyed).
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
 - The 4 `network.*` audit kinds (`connection_attempted/allowed/denied/closed`) and the
   `NETWORK_DENIAL_REASONS` strings are append-only (parity with `sandbox.*`); v1.0 egress is

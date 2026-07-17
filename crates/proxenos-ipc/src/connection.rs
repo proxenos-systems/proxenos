@@ -133,6 +133,35 @@ impl Connection {
         Ok(Self::from_parts(stream, peer))
     }
 
+    /// Adopt a server-side Unix stream accepted from a Firecracker
+    /// hybrid-vsock port mux (`<uds>_<port>`) and wrap it as a
+    /// `Connection` — the Linux micro-VM member of the `from_*`
+    /// adoption family (byzantion/8.1, ADR 0023). On hybrid vsock the
+    /// transport is an ordinary `UnixStream`: the guest dials
+    /// `AF_VSOCK` CID 2 and Firecracker surfaces the connection on the
+    /// per-VM mux socket the daemon bound, so the guest's CID is
+    /// implied by WHICH mux the connection arrived on — not stamped by
+    /// a hypervisor. The caller (the per-VM accept loop) supplies the
+    /// `cid` it allocated for that VM at create-time; it lands in
+    /// [`PeerInfo::cid`] for the backend's attribution check, exactly
+    /// like the AVF path. `SO_PEERCRED` is deliberately NOT read: the
+    /// connecting process is the Firecracker VMM, whose PID attributes
+    /// nothing.
+    ///
+    /// Like `from_owned_hvsocket`, a **safe** fn: it adopts an owned
+    /// stream, so there is no raw-fd ownership contract to uphold.
+    #[cfg(unix)]
+    pub fn from_uds_with_cid(stream: UnixStream, cid: u32) -> Self {
+        let peer = PeerInfo {
+            uid: 0,
+            pid: None,
+            cid: Some(cid),
+            vm_id: None,
+            mesh_id: None,
+        };
+        Self::from_parts(stream, peer)
+    }
+
     /// Connect to a daemon listening on the named pipe `name` (Windows host
     /// client; the analog of the unix-only `Self::connect` over a UDS path —
     /// plain text, not a doc link: the target is `cfg(unix)` and a link would

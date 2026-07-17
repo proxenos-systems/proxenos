@@ -548,11 +548,84 @@ async fn main() -> anyhow::Result<()> {
         // the shared pool, and the SAME attribution the backend
         // registers PIDs into. The sandbox-management IPC RPCs (4.8)
         // are its only consumer; nothing dispatches to it yet.
-        let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
+        let mut registry = SandboxRegistryImpl::new(
             backend.clone(),
             SandboxStore::new(store.pool().clone()),
-            attribution,
-        ));
+            attribution.clone(),
+        );
+
+        // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
+        // first runtime two-backend composition. The startup probe
+        // decides whether the tier is OFFERED; either way the daemon
+        // logs its availability (the ADR-0008 observability contract).
+        // A `NativeVm` request on a tier-less host refuses `unavailable`
+        // naming the probe finding — never a silent container downgrade.
+        {
+            use proxenos_sandbox::backend::firecracker::{
+                FirecrackerBackend, FirecrackerBackendDeps, probe_host,
+            };
+            let fc_binary: std::path::PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    launch
+                        .firecracker_binary
+                        .as_ref()
+                        .map(std::path::PathBuf::from)
+                })
+                .unwrap_or_else(|| std::path::PathBuf::from("firecracker"));
+            // Guest artifacts are env-sourced (spike-grade) in 8.1; the
+            // embedded, digest-pinned image lands at 8.2.
+            let fc_kernel =
+                std::env::var_os("PROXENOS_FIRECRACKER_GUEST_KERNEL").map(std::path::PathBuf::from);
+            let fc_rootdisk = std::env::var_os("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")
+                .map(std::path::PathBuf::from);
+            match (probe_host(&fc_binary), fc_kernel, fc_rootdisk) {
+                (Ok(()), Some(guest_kernel), Some(guest_rootdisk)) => {
+                    let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
+                    let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
+                        state_dir: state_dir.clone(),
+                        store: fc_store,
+                        audit: audit.clone(),
+                        attribution: attribution.clone(),
+                        broker: broker.clone(),
+                        firecracker_binary: fc_binary,
+                        guest_kernel,
+                        guest_rootdisk,
+                        // 8.4 wires the egress + inference data planes.
+                        egress: None,
+                        inference: None,
+                    }));
+                    let fc_report = fc
+                        .reconcile_at_startup()
+                        .await
+                        .context("reconcile firecracker sandbox backend on startup")?;
+                    tracing::info!(
+                        probed = fc_report.probed,
+                        orphaned_terminated = fc_report.orphaned_terminated,
+                        "firecracker (micro-VM) tier OFFERED; reconcile complete"
+                    );
+                    registry = registry.with_firecracker(fc);
+                }
+                (Ok(()), kernel, rootdisk) => {
+                    let reason = "guest image not resolved (set \
+                                  PROXENOS_FIRECRACKER_GUEST_KERNEL + \
+                                  PROXENOS_FIRECRACKER_GUEST_ROOTDISK; the embedded \
+                                  image lands at byzantion/8.2)";
+                    tracing::info!(
+                        have_kernel = kernel.is_some(),
+                        have_rootdisk = rootdisk.is_some(),
+                        "firecracker (micro-VM) tier ABSENT: {reason}"
+                    );
+                    registry = registry.with_vm_tier_absent_reason(reason.to_string());
+                }
+                (Err(probe_err), _, _) => {
+                    tracing::info!("firecracker (micro-VM) tier ABSENT: {probe_err}");
+                    registry = registry.with_vm_tier_absent_reason(probe_err.to_string());
+                }
+            }
+        }
+
+        let registry: Arc<dyn SandboxRegistry> = Arc::new(registry);
         registry
     };
 

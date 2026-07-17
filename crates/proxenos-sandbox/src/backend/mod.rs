@@ -38,6 +38,19 @@ pub mod control_channel;
 // the three platform backends (`docs/future/0047` remedy 1). Always
 // compiled, like `control_channel`/`gate`.
 pub mod control_host;
+// byzantion/8.1: the Firecracker machine-API client (five JSON PUTs
+// over the VMM's UDS) — used only by the sibling `firecracker` module.
+#[cfg(target_os = "linux")]
+mod fc_api;
+// byzantion/8.1: the per-Firecracker-VM supervisor (owns the VMM
+// child; a real `wait()` exit signal racing the wall-clock).
+#[cfg(target_os = "linux")]
+pub mod fc_supervisor_task;
+// byzantion/8.1 (ADR 0023): the Linux micro-VM backend — the fourth
+// twin. Coexists with `native_linux` in one binary (the first runtime
+// two-backend target); the registry dispatches by kind.
+#[cfg(target_os = "linux")]
+pub mod firecracker;
 pub mod gate;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
@@ -64,6 +77,8 @@ pub mod windows_uvm_supervisor_task;
 // twins collapsed into `control_host`; the re-export path consumers
 // use (`crate::backend::ReconcileReport`) is unchanged.
 pub use control_host::ReconcileReport;
+#[cfg(target_os = "linux")]
+pub use firecracker::FirecrackerBackend;
 #[cfg(target_os = "linux")]
 pub use native_linux::NativeLinuxBackend;
 #[cfg(target_os = "macos")]

@@ -470,6 +470,39 @@ orphan-kill (SIGKILL the daemon mid-sandbox, restart, assert reaped+orphaned).
 *Exit:* the round-trip on Odin; hermetic lane green without KVM; the
 orphan-kill test.
 
+*Close (recorded 2026-07-17; two commits — the additive kind/wire layer,
+then the backend + composition):* landed as specified, with these
+as-built refinements. **The hermetic lane exceeded the plan** — a
+committed `fc-fake-vmm` stand-in binary (`src/bin/fc_fake_vmm.rs`, located
+via `CARGO_BIN_EXE`) binds the API socket and answers `204`, so the FULL
+spawn → own-pgid → handle-capture → mux-bind → five-PUT-configure →
+killpg-reap lifecycle AND the surviving-VMM reconcile-kill run with NO KVM
+on hosted CI (`create_spawns_configures_and_destroy_reaps`,
+`reconcile_kills_a_surviving_vmm_process_group` reaping a real SIGKILLed
+group). The control-mux wiring is proven hermetically via the rejection
+arms (non-hello first frame; a right-id/wrong-nonce hello that reaches the
+shared handshake's `pending_nonces` pop) — the happy-path handshake needs
+the create-internal nonce and stays the Odin lane, alongside
+create→exec→destroy and the daemon-crash orphan-survival case. **Shapes
+that firmed up:** the API client is a ~130-line hand-rolled
+HTTP/1.1-over-`UnixStream` (`fc_api.rs`, `Connection: close` → read-to-EOF;
+no dep); the supervisor OWNS the `tokio::process::Child` and gets a REAL
+`wait()` exit signal (no poll), `kill_on_drop(false)` so a crash orphans
+rather than kills; `destroy` signals `killpg` and the supervisor reaps; the
+egress/inference muxes are bound-then-accept-and-drop until 8.4 (guest-ABI
+stability, fail-closed — the NIC-less guest has no other path); a new
+`Connection::from_uds_with_cid` (safe — the hybrid-vsock CID is implied by
+the mux socket, no `SO_PEERCRED`); a typed `SandboxError::TierUnavailable`
+→ the `unavailable` wire code (vs `FeatureUnsupported`'s `bad_request`);
+`firecracker_binary` a config-file key (env `PROXENOS_FIRECRACKER_BINARY` ▸
+file ▸ PATH default); 8.1 guest artifacts env-sourced
+(`PROXENOS_FIRECRACKER_GUEST_{KERNEL,ROOTDISK}`) pending 8.2's embedded
+image; the doctor's Linux `virtualization` arm is self-contained (no
+backend-crate dep — the Windows-arm precedent; the pinned-version constant
+duplicated in lockstep). ZERO new `unsafe`; ZERO new audit kind (stays 51);
+ZERO new IPC tag/proto/migration/dep. Gates green on macOS AND Odin
+host-native (`tools/fleet/remote-gate`).
+
 **byzantion/8.2 — the production guest image (leaf; parallelizes against
 8.1's tail).** *What lands where:* `assets/firecracker-guest/`
 (`build-kernel.sh` promoted from the spike + `build.sh` composing the

@@ -53,6 +53,13 @@ pub struct FileConfig {
     pub log_level: Option<String>,
     /// Credential storage backend (`keyring` | `memory`).
     pub backend: Option<BackendChoice>,
+    /// Path to the pinned `firecracker` VMM binary (byzantion/8.1, ADR
+    /// 0023 decision 10). Linux-only; ignored elsewhere. Precedence is
+    /// env `PROXENOS_FIRECRACKER_BINARY` ▸ this key ▸ PATH-resolved
+    /// `firecracker`. The daemon's startup probe verifies presence +
+    /// the pinned version line and offers the micro-VM tier iff it
+    /// passes (never bundled in v1 — operator-installed).
+    pub firecracker_binary: Option<String>,
     /// The mesh supervisor's config table (byzantion/1.3). **Table presence
     /// = mesh on**; keys are FILE-only (no flags, no env). Compiled
     /// UNCONDITIONALLY (pure serde, no iroh) so `deny_unknown_fields` never
@@ -184,6 +191,14 @@ pub struct ResolvedLaunchDefaults {
     pub route_policy: String,
     pub log_level: String,
     pub backend: BackendChoice,
+    /// The `firecracker` binary path from the config file (byzantion/8.1).
+    /// The env leg (`PROXENOS_FIRECRACKER_BINARY`) and the PATH default
+    /// are applied at the daemon's Linux wiring, not here — this carries
+    /// only the file value through (no flag participates). Read only in
+    /// the Linux sandbox wiring; inert (but still parsed + validated) on
+    /// other targets.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub firecracker_binary: Option<String>,
     /// File-only (no flag/env participates): the `[mesh]` table, passed
     /// through verbatim. Presence = mesh on.
     pub mesh: Option<MeshFileConfig>,
@@ -245,6 +260,7 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
         route_policy,
         log_level,
         backend,
+        firecracker_binary: file.firecracker_binary,
         mesh: file.mesh,
     }
 }
@@ -269,6 +285,7 @@ mod tests {
             route_policy: Some("prefer_fastest".into()),
             log_level: Some("debug".into()),
             backend: Some(BackendChoice::Memory),
+            firecracker_binary: None,
             mesh: None,
         }
     }

@@ -11,6 +11,13 @@ repository.workspace = true
 name = "tmpfs-socket-smoke"
 path = "src/bin/tmpfs_socket_smoke.rs"
 
+# byzantion/8.1: a stand-in `firecracker` binary for the Firecracker
+# backend's hermetic integration tests (no KVM, no real VMM). The test
+# locates it via CARGO_BIN_EXE_fc-fake-vmm.
+[[bin]]
+name = "fc-fake-vmm"
+path = "src/bin/fc_fake_vmm.rs"
+
 [dependencies]
 proxenos-types.workspace = true
 proxenos-capabilities.workspace = true
@@ -30,8 +37,10 @@ thiserror.workspace = true
 time.workspace = true
 # `io-util` (added in v1.0/3.3) supplies `copy_bidirectional`
 # and the `AsyncRead/WriteExt` helpers the egress proxy's CONNECT
-# handshake and byte-copy use.
-tokio = { workspace = true, features = ["sync", "time", "macros", "rt", "io-util", "net"] }
+# handshake and byte-copy use. `process` (byzantion/8.1) supplies
+# `tokio::process::Command` for the Firecracker backend's VMM spawn
+# + the supervisor's real `child.wait()` exit signal.
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt", "io-util", "net", "process"] }
 tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true

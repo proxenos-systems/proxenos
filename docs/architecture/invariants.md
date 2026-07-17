@@ -620,6 +620,21 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
+- **The Firecracker backend's reconcile is identity-checked scoped kill, then
+  orphan (byzantion/8.1, ADR 0023 — the ONE rule that diverges from the VM
+  twins' pure orphaning).** A `firecracker` child SURVIVES a daemon crash (spike
+  S5), unlike AVF/HCS VMs whose references die with the daemon. So
+  `reconcile_at_startup` cannot be pure metadata orphaning: the backend spawns the
+  VMM into its **own process group** and records `backend_handle =
+  fc_<pid>_<starttime>` (start-time from `/proc/<pid>/stat` field 22 — the
+  PID-reuse guard); reconcile parses the handle and, per surviving
+  `kind = 'native_linux_vm'` row, identity-checks (PID alive AND start-time
+  matches) ⇒ `killpg(SIGKILL)` (S5-validated to reap), then marks the row
+  `Orphaned` / `daemon_restart` via the shared `orphan_active_rows` body;
+  identity-mismatch, dead PID, or an unparseable handle ⇒ straight to orphan,
+  never a kill at a recycled PID (the youki idiom applied to the VMM process).
+  Every kill is group-scoped (`killpg`), never a raw `kill(pid)`. `destroy` uses
+  the same `killpg` primitive and leaves the reap to the supervisor's `wait()`.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,

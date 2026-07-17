@@ -389,6 +389,8 @@ async fn attribute_connection_consults_shared_attribution() {
 
     assert_eq!(fx.registry.attribute_connection(4242).await, Some(sid));
     assert_eq!(fx.registry.attribute_connection(999).await, None);
-    // The Linux backend never populates the vsock map.
+    // The youki backend never populates the vsock map (the
+    // Firecracker backend does, since byzantion/8.1 — but this
+    // fixture has no VM tier), so an unregistered CID is None.
     assert_eq!(fx.registry.attribute_connection_vsock(7).await, None);
 }
