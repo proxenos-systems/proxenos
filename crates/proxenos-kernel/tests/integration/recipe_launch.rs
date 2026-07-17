@@ -12,7 +12,7 @@ use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
     AllowedDestination, CapabilityBinding, CapabilityCheckPass, CapabilityEngine,
     CapabilityEngineImpl, CapabilityGrant, CheckContext, CredentialOperation, DnsHostPattern,
-    NetworkPolicy, Protocol, default_templates,
+    IsolationTier, NetworkPolicy, Protocol, default_templates,
 };
 use proxenos_credentials::backend::MemoryBackend;
 use proxenos_credentials::{Broker, BrokerImpl, CredentialKind, Secret};
@@ -518,12 +518,20 @@ async fn launch_provisions_pre_issues_and_emits() {
         .await
         .unwrap()
         .expect("lifecycle cap exists");
-    assert_eq!(lifecycle.grant, CapabilityGrant::sandbox_lifecycle_all());
+    // byzantion/8.3: direct-scoped to the recipe's tier (this recipe is
+    // Native → Container), NOT the maximal owner template, and labeled by
+    // the launch (not the template prefix).
+    assert_eq!(
+        lifecycle.grant,
+        CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: vec![IsolationTier::Container],
+        }
+    );
     assert!(
         lifecycle
             .label
-            .starts_with("owner.sandbox_lifecycle.session."),
-        "issued from the seeded owner template (got label {})",
+            .starts_with("recipe_launch.claude-code.sandbox_lifecycle"),
+        "direct-scoped by recipe_launch (got label {})",
         lifecycle.label
     );
 

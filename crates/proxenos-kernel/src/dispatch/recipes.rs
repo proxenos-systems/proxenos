@@ -171,11 +171,6 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         RecipeLaunchError::Credential(e) => credential_error_wire_code(e),
         RecipeLaunchError::Create(refusal) => create_refusal_wire_code(refusal),
         RecipeLaunchError::Sandbox(e) => sandbox_error_wire_code(e),
-        e @ RecipeLaunchError::LifecycleTemplateMissing => {
-            // A server seed/schema fault, not a caller error.
-            tracing::warn!(error = %e, "recipe_launch: owner SandboxLifecycle template missing");
-            (error_codes::INTERNAL, "internal error".to_string())
-        }
         e @ RecipeLaunchError::SetupCommandFailed { .. } => {
             // The sandbox WAS created and is still running; the failure is the
             // recipe's own setup step (e.g. an `npm install`). Report it with
