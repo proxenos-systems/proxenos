@@ -224,6 +224,53 @@ pub fn read_proc_starttime(pid: i32) -> Option<u64> {
     after_comm.split_whitespace().nth(19)?.parse().ok()
 }
 
+/// The two `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env entries (as
+/// `NAME=colon:joined:paths` literals) the guest entrypoint reads to arm
+/// its in-guest landlock ruleset (byzantion/8.2, ADR 0023 decision 5): the
+/// RO surface is the rootfs `/` (the RO ext4 rootdisk is `EROFS`); the RW
+/// surfaces are exactly the tmpfs mounts.
+///
+/// This deliberately does NOT reuse the container tier's
+/// `landlock::compute_paths`: that helper also pushes `/run/proxenos` into
+/// the RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because
+/// on the container tier those are realized as real bind-mounts that CREATE
+/// the directory. On the micro-VM tier they are vsock channels, NOT
+/// filesystem mounts — this backend never creates `/run/proxenos` (it skips
+/// those mounts, see `create`), so a landlock grant for it would make the
+/// entrypoint's `PathFd::new("/run/proxenos")` fail FATALLY (`exit 64`) on a
+/// path the tier never materializes. Every path emitted here is one the FC
+/// guest actually has at landlock time: `/` is the rootfs, and each tmpfs is
+/// mounted (at a pre-baked guest mountpoint) before the landlock pass runs.
+///
+/// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
+/// always arms; an empty RW set yields `PROXENOS_LANDLOCK_RW_PATHS=` (the
+/// entrypoint's `split(':')` filters empty segments). The AVF/HCS backends
+/// emit neither var, keeping their VM-boundary-only posture.
+fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
+    let ro = [PathBuf::from("/")];
+    let rw: Vec<PathBuf> = spec
+        .mounts
+        .iter()
+        .filter_map(|m| match m {
+            Mount::Tmpfs { guest, .. } => Some(guest.clone()),
+            // Bind is refused before create on this tier; DaemonSocket /
+            // InferenceSocket are vsock, not filesystem mounts.
+            _ => None,
+        })
+        .collect();
+    let join = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    [
+        format!("PROXENOS_LANDLOCK_RO_PATHS={}", join(&ro)),
+        format!("PROXENOS_LANDLOCK_RW_PATHS={}", join(&rw)),
+    ]
+}
+
 /// Send SIGKILL to a whole process group, best-effort. The ONLY kill
 /// primitive this backend uses — never a raw `kill(pid)` (the youki
 /// idiom, applied to the VMM process; ledger 8). Safe rustix wrapper,
@@ -513,13 +560,30 @@ impl FirecrackerBackend {
             ));
         }
 
+        // byzantion/8.2: arm the in-guest landlock ruleset. The Firecracker
+        // guest runs the FULL in-guest MAC stack (ADR 0023 decision 5), so —
+        // unlike the AVF guest, which leaves these unset (the VM boundary is
+        // the isolation there) — the backend emits the same landlock
+        // allow-list paths the container tier computes, via the shared pure
+        // `landlock::compute_paths`. The guest entrypoint reads them and
+        // applies `restrict_self` (gated on the `proxenos.seccomp=allowlist`
+        // token, which also sets no_new_privs first). Every RW path is a
+        // pre-baked guest mountpoint or a tmpfs mounted before landlock, so
+        // the ruleset's `PathFd::new` opens succeed.
+        literal_env.extend(landlock_env_tokens(&spec));
+
         // The kernel cmdline: the AVF identity/env/tmpfs token scheme
         // verbatim, with Firecracker's serial console + the microVM
         // boot flags the spike validated (`reboot=k panic=1 pci=off`).
+        // `proxenos.seccomp=allowlist` (byzantion/8.2) tells the guest
+        // entrypoint to arm the full in-guest MAC stack (no_new_privs +
+        // landlock + the seccomp allow-list) — there is no OCI runtime
+        // inside the VM to do it (ADR 0023 decision 5). Only this backend
+        // emits the token; the AVF/HCS backends never do.
         let mut cmdline = format!(
             "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
-             proxenos.transport=vsock console=ttyS0 reboot=k panic=1 pci=off \
-             root=/dev/vda ro init=/sbin/proxenos-init",
+             proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 \
+             reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init",
         );
         for (i, lit) in literal_env.iter().enumerate() {
             cmdline.push(' ');

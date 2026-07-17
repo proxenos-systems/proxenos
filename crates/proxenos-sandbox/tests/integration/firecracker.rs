@@ -260,6 +260,58 @@ async fn create_spawns_configures_and_destroy_reaps() {
     assert!(!dir.exists(), "the sandbox dir must be removed on destroy");
 }
 
+/// byzantion/8.2: the backend must PUT the in-guest-MAC-stack tokens on the
+/// `/boot-source` kernel cmdline — `proxenos.seccomp=allowlist` (arms the
+/// entrypoint's in-guest seccomp + no_new_privs) and the
+/// `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env (arms the in-guest landlock
+/// ruleset). Without the seccomp token the guest would run UNCONFINED, so
+/// this is a security-load-bearing assertion. The fake VMM captures every
+/// request; here we read what `create()` actually PUT (end-to-end — not a
+/// unit test on a helper a refactor could stop calling).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_emits_the_in_guest_mac_tokens() {
+    let fx = build_fixture().await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            native_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("create over the fake VMM");
+
+    // The fake VMM appended each request to <sandbox-dir>/fc-fake-vmm-capture.log;
+    // all five PUTs are durable by the time create() returned (it awaited
+    // the InstanceStart 204).
+    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+    let capture = std::fs::read_to_string(dir.join("fc-fake-vmm-capture.log"))
+        .expect("fake VMM should have captured the API requests");
+
+    assert!(
+        capture.contains("proxenos.seccomp=allowlist"),
+        "the /boot-source cmdline must carry proxenos.seccomp=allowlist \
+         (arms the in-guest seccomp filter); captured:\n{capture}"
+    );
+    // native_vm_spec() mounts a tmpfs at /tmp, so RO=/ and RW=/tmp.
+    assert!(
+        capture.contains("PROXENOS_LANDLOCK_RO_PATHS=/"),
+        "the cmdline must carry the landlock RO rootfs path; captured:\n{capture}"
+    );
+    assert!(
+        capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/tmp"),
+        "the cmdline must carry the landlock RW tmpfs path; captured:\n{capture}"
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn control_mux_rejects_non_hello_first_frame() {
     let fx = build_fixture().await;

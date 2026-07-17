@@ -104,6 +104,13 @@ getrandom.workspace = true
 
 [dev-dependencies]
 proxenos-identity.workspace = true
+# byzantion/8.2: test-only edge to the agent entrypoint's all-targets
+# `SECCOMP_ALLOWLIST` const, for the lockstep test in `backend::seccomp`
+# that keeps the container-tier OCI allow-list (`allowed_syscalls()`) and
+# the micro-VM-tier in-guest allow-list in sync. Dev-only — never enters
+# `cargo build`; on Linux the test build pulls the entrypoint's Linux deps
+# (landlock/seccompiler/prost), which is acceptable for a test binary.
+proxenos-agent-entrypoint = { path = "../proxenos-agent-entrypoint" }
 # `test-memory-backend` is the same feature flag the daemon enables
 # in production for now (pre-release). It's a dev-only path here
 # so the integration tests can drive the broker without needing a
