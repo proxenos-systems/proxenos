@@ -361,7 +361,9 @@ fn pid_alive(pid: i32) -> bool {
 /// least once during the sandbox's lifetime — we treat that as
 /// `MemoryLimitExceeded` regardless of which process inside the
 /// cgroup was killed (consistent with Docker/k8s semantics).
-fn read_oom_kill_count(cgroup_path: &std::path::Path) -> u64 {
+/// `pub(crate)` since byzantion/8.4: the Firecracker supervisor reads
+/// the VMM scope's `memory.events` through the same parser.
+pub(crate) fn read_oom_kill_count(cgroup_path: &std::path::Path) -> u64 {
     let path = cgroup_path.join("memory.events");
     let Ok(contents) = std::fs::read_to_string(&path) else {
         return 0;

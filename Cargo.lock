@@ -5926,6 +5926,7 @@ dependencies = [
  "libc",
  "libcgroups",
  "libcontainer",
+ "nix 0.29.0",
  "oci-spec",
  "prost",
  "proxenos-agent-entrypoint",

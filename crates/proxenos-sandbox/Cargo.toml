@@ -65,6 +65,9 @@ rustix = { workspace = true, features = ["mount", "thread", "system", "pipe"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 libcontainer.workspace = true
 libcgroups.workspace = true
+# byzantion/8.4: `Pid::from_raw` for libcgroups' `add_task` — see the
+# flagged-dep note in the workspace manifest.
+nix.workspace = true
 oci-spec.workspace = true
 landlock.workspace = true
 getrandom.workspace = true

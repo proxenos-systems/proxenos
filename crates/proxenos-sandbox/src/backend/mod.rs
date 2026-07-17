@@ -42,6 +42,10 @@ pub mod control_host;
 // over the VMM's UDS) — used only by the sibling `firecracker` module.
 #[cfg(target_os = "linux")]
 mod fc_api;
+// byzantion/8.4: per-VMM cgroup placement (PRD ledgers 9 + 14) — used
+// only by the sibling `firecracker` module + its supervisor.
+#[cfg(target_os = "linux")]
+mod fc_cgroup;
 // byzantion/8.1: the per-Firecracker-VM supervisor (owns the VMM
 // child; a real `wait()` exit signal racing the wall-clock).
 #[cfg(target_os = "linux")]
@@ -109,6 +113,26 @@ pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
 pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
     /// Stable identifier for the backend. Example: `"wasmtime"`.
     fn name(&self) -> &'static str;
+}
+
+/// Resolve a live process's cgroup-v2 filesystem path from
+/// `/proc/<pid>/cgroup` (the `0::<path>` unified-hierarchy line) as
+/// `/sys/fs/cgroup<path>`. `None` when the pid is gone or the file has
+/// no v2 line. Shared (byzantion/8.4) by the youki supervisor's OOM
+/// read — which layers its own root-mode fallback on top — and the
+/// Firecracker VMM cgroup placement.
+#[cfg(target_os = "linux")]
+pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
+    let contents = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    for line in contents.lines() {
+        if let Some(rel) = line.strip_prefix("0::") {
+            return Some(std::path::PathBuf::from(format!(
+                "/sys/fs/cgroup{}",
+                rel.trim()
+            )));
+        }
+    }
+    None
 }
 
 /// Map a [`Signal`] to its POSIX number. Shared by all three native backends —

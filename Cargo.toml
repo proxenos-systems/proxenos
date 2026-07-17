@@ -162,6 +162,14 @@ zstd = { version = "0.13", default-features = false }
 # required on hosts running the daemon.
 libcontainer = { version = "=0.6.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
 libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "systemd"] }
+# byzantion/8.4 (VM-OOM classification): the FLAGGED direct-dep
+# declaration the PRD deps rider requires — `libcgroups`'s public
+# `CgroupManager::add_task` takes `nix::unistd::Pid` (not re-exported;
+# the pid-as-u32 dbus client is private), so placing the Firecracker
+# VMM in its per-sandbox scope needs `Pid::from_raw` and nothing else.
+# Pinned `=0.29.0` to libcgroups' own pin so the types unify; already
+# in Cargo.lock via libcgroups — zero new compiled code.
+nix = { version = "=0.29.0", default-features = false }
 oci-spec = { version = "=0.9.0", default-features = false, features = ["runtime"] }
 landlock = "0.4"
 getrandom = "0.4"

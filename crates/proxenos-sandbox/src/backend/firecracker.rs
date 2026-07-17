@@ -732,6 +732,39 @@ impl FirecrackerBackend {
         };
         spawn_console_drainers(&mut child, sandbox_id);
 
+        // byzantion/8.4 (PRD ledgers 9 + 14): place the VMM in its
+        // per-sandbox cgroup BEFORE InstanceStart, so every guest
+        // memory fault from first boot is charged to the scope.
+        // Failure DEGRADES loudly — no VM-OOM classification, guest
+        // RAM still capped by mem_size_mib — never a create failure
+        // (cgroup-less hosts ran 8.1–8.3 sandboxes and must keep
+        // running them; the hermetic CI lane has no session bus).
+        let memory_bytes = spec.limits.memory_bytes;
+        let vmm_cgroup = match tokio::task::spawn_blocking(move || {
+            super::fc_cgroup::place_vmm(sandbox_id, pid, memory_bytes)
+        })
+        .await
+        {
+            Ok(Ok(cg)) => Some(cg),
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "vmm cgroup placement failed; VM-OOM classification degraded \
+                     (guest RAM still capped by mem_size_mib)"
+                );
+                None
+            }
+            Err(join_err) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %join_err,
+                    "vmm cgroup placement task failed; VM-OOM classification degraded"
+                );
+                None
+            }
+        };
+
         // Configure + start over the API socket: the spike-validated
         // five-PUT sequence, with the mux trio already bound above
         // (bind-before-start — the HCS posture).
@@ -782,6 +815,10 @@ impl FirecrackerBackend {
             let err = SandboxError::Backend(format!("firecracker configure: {e}"));
             rollback(Some(pgid)).await;
             let _ = child.wait().await; // reap the killed VMM
+            if let Some(cg) = vmm_cgroup {
+                // Reaped ⇒ the scope is empty; reap it too.
+                let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
+            }
             self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
                 .await;
             return Err(err);
@@ -815,6 +852,9 @@ impl FirecrackerBackend {
         if let Err(insert_err) = self.store.insert_sandbox(&record).await {
             rollback(Some(pgid)).await;
             let _ = child.wait().await;
+            if let Some(cg) = vmm_cgroup {
+                let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
+            }
             return Err(insert_err);
         }
 
@@ -834,6 +874,7 @@ impl FirecrackerBackend {
             pending_nonces: self.control.pending_nonces.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
+            vmm_cgroup,
         });
         let control_accept_task = tokio::spawn(run_control_accept_loop(
             control_listener,
@@ -1062,6 +1103,12 @@ impl FirecrackerBackend {
                 killpg_sigkill(handle.pid);
             }
             let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
+            // byzantion/8.4: reap the root-mode VMM cgroup directory,
+            // best-effort (a just-killed group may empty it a beat
+            // later; a rootless scope self-GCs and this path simply
+            // does not exist).
+            let _ =
+                std::fs::remove_dir(format!("/sys/fs/cgroup/proxenos-vm/{}", record.sandbox.id));
         }
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }

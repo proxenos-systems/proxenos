@@ -1203,27 +1203,20 @@ async fn handshake_one_uds(
     backend.accept_control_handshake(conn, hello).await
 }
 
-/// Resolve a live process's cgroup-v2 filesystem path from
-/// `/proc/<pid>/cgroup`, returning `/sys/fs/cgroup<path>`.
+/// Resolve a live process's cgroup-v2 filesystem path — the shared
+/// `/proc/<pid>/cgroup` parse (`super::cgroup_fs_path_for_pid`,
+/// byzantion/8.4) plus this backend's root-cgroupfs fallback.
 ///
-/// The cgroup-v2 line is `0::<path>` (the `0::` prefix marks the
-/// unified hierarchy). For a root daemon this resolves to
-/// `/sys/fs/cgroup/proxenos/<id>`; for a rootless daemon it resolves
-/// to the systemd scope nested under `user@<uid>.service` (which is
-/// NOT `/proxenos/<id>`) — see [`oci_spec::build_linux`] and
-/// docs/future/0005. Falls back to the root cgroupfs convention if
-/// `/proc/<pid>/cgroup` is unreadable or malformed (e.g. the pid
-/// already exited), keeping the OOM read defensive rather than
-/// fallible.
+/// For a root daemon this resolves to `/sys/fs/cgroup/proxenos/<id>`;
+/// for a rootless daemon it resolves to the systemd scope nested under
+/// `user@<uid>.service` (which is NOT `/proxenos/<id>`) — see
+/// [`oci_spec::build_linux`] and docs/future/0005. Falls back to the
+/// root cgroupfs convention if `/proc/<pid>/cgroup` is unreadable or
+/// malformed (e.g. the pid already exited), keeping the OOM read
+/// defensive rather than fallible.
 fn cgroup_fs_path_for_pid(init_pid: i32, sandbox_id: SandboxId) -> PathBuf {
-    if let Ok(contents) = std::fs::read_to_string(format!("/proc/{init_pid}/cgroup")) {
-        for line in contents.lines() {
-            if let Some(rel) = line.strip_prefix("0::") {
-                return PathBuf::from(format!("/sys/fs/cgroup{}", rel.trim()));
-            }
-        }
-    }
-    PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}"))
+    super::cgroup_fs_path_for_pid(init_pid)
+        .unwrap_or_else(|| PathBuf::from(format!("/sys/fs/cgroup/proxenos/{sandbox_id}")))
 }
 
 #[cfg(test)]

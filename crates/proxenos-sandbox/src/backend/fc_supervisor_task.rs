@@ -23,8 +23,13 @@
 //!    when the VM dies), so the supervisor must take the `ActiveVm`
 //!    entry and abort its accept-loop tasks explicitly or they leak.
 //!
-//! VM-level OOM classification (`memory.events`) is byzantion/8.4's;
-//! this task classifies wall-clock and spontaneous-exit only.
+//! VM-level OOM classification (byzantion/8.4, PRD ledger 14): on
+//! exit, the task IMMEDIATELY reads the VMM scope's `memory.events`
+//! (before any other await — an emptied rootless transient scope is
+//! garbage-collected by systemd tens of milliseconds later; the
+//! youki-accepted race posture) and a nonzero `oom_kill` classifies
+//! the exit `MemoryLimitExceeded`, even over exit-0. No cgroup or no
+//! OOM evidence ⇒ the 8.1 arms stand (`Graceful`/`BackendError`).
 
 use crate::attribution::Attribution;
 use crate::backend::control_channel::LiveControlChannel;
@@ -66,6 +71,10 @@ pub(super) struct Context {
     /// The per-sandbox socket dir (`<state_dir>/fc/<id>`), removed
     /// best-effort on supervisor-owned termination.
     pub sandbox_dir: PathBuf,
+    /// The placed per-VMM cgroup (byzantion/8.4) — the OOM
+    /// observation point, removed here on EVERY exit path. `None`
+    /// when placement degraded at create (no OOM classification).
+    pub vmm_cgroup: Option<super::fc_cgroup::VmmCgroup>,
 }
 
 impl std::fmt::Debug for Context {
@@ -93,6 +102,27 @@ enum Outcome {
     Exited(std::process::ExitStatus),
 }
 
+/// Pure classification of a VMM exit (byzantion/8.4, ledger 14): OOM
+/// evidence from the scope's `memory.events` wins — even over exit-0
+/// (the youki posture: a fired ceiling kill IS the reason, whichever
+/// process in the scope died first) — else the 8.1 arms stand:
+/// spontaneous exit without OOM evidence stays `Graceful` /
+/// `BackendError`.
+fn classify_exit(status: std::process::ExitStatus, oom_kill: u64) -> (TerminationReason, i32) {
+    let code = status.code().unwrap_or(-1);
+    if oom_kill > 0 {
+        return (TerminationReason::MemoryLimitExceeded, code);
+    }
+    if status.success() {
+        (TerminationReason::Graceful, 0)
+    } else {
+        (
+            TerminationReason::BackendError(format!("firecracker exited: {status}")),
+            code,
+        )
+    }
+}
+
 async fn run(mut ctx: Context) {
     let outcome = tokio::select! {
         status = ctx.child.wait() => match status {
@@ -111,6 +141,17 @@ async fn run(mut ctx: Context) {
         _ = tokio::time::sleep(ctx.wall_time) => Outcome::WallClock,
     };
 
+    // byzantion/8.4 (ledger 14): read the scope's `memory.events`
+    // IMMEDIATELY — before any other await — while the emptied
+    // transient scope survives systemd's GC (the youki-accepted race
+    // posture). In the WallClock arm the child is still alive here and
+    // the value goes unused (the wall-clock claimed the kill).
+    let oom_kill = ctx
+        .vmm_cgroup
+        .as_ref()
+        .map(|cg| super::supervisor_task::read_oom_kill_count(&cg.fs_path))
+        .unwrap_or(0);
+
     if matches!(outcome, Outcome::WallClock) {
         ctx.gate
             .wall_clock_kill_started
@@ -118,6 +159,15 @@ async fn run(mut ctx: Context) {
         super::firecracker::killpg_sigkill(ctx.pgid);
         // Reap the corpse so the kill leaves no zombie.
         let _ = ctx.child.wait().await;
+    }
+
+    // byzantion/8.4: this task runs on EVERY exit path (spontaneous,
+    // wall-clock, destroy-killed — the destroy-owned arm below returns
+    // AFTER this), so it owns the scope removal: best-effort, after
+    // the read (rootless scopes also self-GC; the root-mode cgroupfs
+    // directory would leak without it).
+    if let Some(cg) = ctx.vmm_cgroup.take() {
+        let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
     }
 
     let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
@@ -135,17 +185,7 @@ async fn run(mut ctx: Context) {
 
     let (reason, exit_code) = match outcome {
         Outcome::WallClock => (TerminationReason::WallClockExceeded, -1),
-        Outcome::Exited(status) => {
-            let code = status.code().unwrap_or(-1);
-            if status.success() {
-                (TerminationReason::Graceful, 0)
-            } else {
-                (
-                    TerminationReason::BackendError(format!("firecracker exited: {status}")),
-                    code,
-                )
-            }
-        }
+        Outcome::Exited(status) => classify_exit(status, oom_kill),
     };
 
     // Walk-back of all per-sandbox state, matching destroy()'s order.
@@ -184,4 +224,85 @@ async fn run(mut ctx: Context) {
         Some(ctx.sandbox_id),
     );
     ctx.audit.append_or_log(event).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::supervisor_task::read_oom_kill_count;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    fn sigkill() -> ExitStatus {
+        // Raw wait status: low byte = terminating signal.
+        ExitStatus::from_raw(9)
+    }
+
+    fn exit_code(code: i32) -> ExitStatus {
+        ExitStatus::from_raw(code << 8)
+    }
+
+    #[test]
+    fn classify_exit_matrix() {
+        // A SIGKILLed VMM with OOM evidence is the ceiling kill.
+        assert_eq!(
+            classify_exit(sigkill(), 1),
+            (TerminationReason::MemoryLimitExceeded, -1)
+        );
+        // OOM evidence wins even over a clean exit (the youki posture).
+        assert!(matches!(
+            classify_exit(exit_code(0), 2),
+            (TerminationReason::MemoryLimitExceeded, _)
+        ));
+        // No evidence: the 8.1 arms stand.
+        assert_eq!(
+            classify_exit(exit_code(0), 0),
+            (TerminationReason::Graceful, 0)
+        );
+        assert!(matches!(
+            classify_exit(exit_code(1), 0),
+            (TerminationReason::BackendError(_), 1)
+        ));
+        assert!(matches!(
+            classify_exit(sigkill(), 0),
+            (TerminationReason::BackendError(_), -1)
+        ));
+    }
+
+    /// The PRD-named hermetic arm: OOM classification from a
+    /// synthesized `memory.events` — the real parser over a real file,
+    /// composed into the real classifier.
+    #[test]
+    fn oom_classification_from_synthesized_memory_events() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("memory.events"),
+            "low 0\nhigh 4\nmax 12\noom 3\noom_kill 2\n",
+        )
+        .unwrap();
+        let count = read_oom_kill_count(tmp.path());
+        assert_eq!(count, 2);
+        assert_eq!(
+            classify_exit(sigkill(), count),
+            (TerminationReason::MemoryLimitExceeded, -1)
+        );
+    }
+
+    #[test]
+    fn memory_events_parser_is_defensive() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        // Missing file ⇒ 0 (no evidence, classification degrades).
+        assert_eq!(read_oom_kill_count(tmp.path()), 0);
+        // Malformed count ⇒ 0.
+        std::fs::write(tmp.path().join("memory.events"), "oom_kill x\n").unwrap();
+        assert_eq!(read_oom_kill_count(tmp.path()), 0);
+        // A file without the oom_kill line ⇒ 0.
+        std::fs::write(tmp.path().join("memory.events"), "low 0\noom 3\n").unwrap();
+        assert_eq!(read_oom_kill_count(tmp.path()), 0);
+        // And 0 never classifies as OOM.
+        assert_eq!(
+            classify_exit(exit_code(0), read_oom_kill_count(tmp.path())),
+            (TerminationReason::Graceful, 0)
+        );
+    }
 }
