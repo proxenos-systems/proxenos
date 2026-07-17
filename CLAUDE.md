@@ -276,13 +276,14 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.19.0** (the
-byzantion/phase-7 close — the Windows seat: the `future/0047` control-host
-extraction, `future/0036` custody discharged in full, mesh on Windows + the
-hosted `windows` CI lane, the m74 capstone landing Mjolnir as a fleet member;
-kinds UNCHANGED at 51, no IPC tag, no migration, no new dep; the count moved
-49→51 back at byzantion/4.3 with the two `mesh.inference_*`
-kinds). The full version history — every phase
+Registered audit kinds total **51**; workspace version **0.19.1** (the
+vLLM-backend patch — a byzantion-arc feature-bearing patch item, PRD
+`docs/prds/byzantion/vllm-backend.md`: `VllmAdapter` as the third local
+engine / first CUDA-class GPU server backend, dual-flavor + always-`Resident`
+under `Pinned`, the `flavor_admits_kind` silent-unroutability fix, the
+recorded Odin flagship; kinds UNCHANGED at 51, no IPC tag, no migration, no
+new dep; the count moved 49→51 back at byzantion/4.3 with the two
+`mesh.inference_*` kinds). The full version history — every phase
 close and patch batch back to `0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 

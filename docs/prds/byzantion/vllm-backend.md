@@ -1,6 +1,8 @@
 # PRD: vLLM backend integration (byzantion-arc patch item)
 
-> **Status:** Draft, ready for the executor to turn into an implementation plan.
+> **Status:** **CLOSED at `0.19.1`** (2026-07-16 — all four milestones, single
+> session; close texts in the milestone sections below; the flagship recorded
+> live on Odin).
 > **Track/version (founder's call, 2026-07-16):** a **patch-scoped item under
 > the byzantion arc — not a phase**. It closes at the **next patch** (e.g.
 > `0.19.1`; the digit is whatever the patch counter says at close, bumped
@@ -267,6 +269,20 @@ design-notes amendments dated; the v1.0 README "v1.1 and v1.2" section
 updated (the relabel + the superseded separate-crate sketch); the byzantion
 README line; `versioning.md` patch row + CLAUDE.md citation + **the patch
 bump, once, in the closing commit**.
+
+> **CLOSED 2026-07-16.** UI: confirm-only, as reserved — `backendKindLabel`
+> has carried `"vllm" → "vLLM"` since the panes shipped (matching the wire
+> discriminant; `PoolsPane`/`PoolsMemoryView` render kinds generically; no
+> frontend test harness exists to pin it, noted); no detect-and-offer exists
+> for vLLM (decision 8 by construction) and no pane change landed. Docs: the
+> `landscape.md` dual-flavor entry now carries the vLLM server-class
+> confirmation; the v1.0 README's `v1.2/phase-1` separate-crate sketch is
+> superseded in place; the byzantion README gains a patch-items section;
+> `versioning.md` gains the `0.19.1` row; CLAUDE.md's citation updated with
+> the bump — once, in this closing commit. Beyond the plan: the operator's
+> dogfood arm shipped alongside (both selfhosts on the branch build, the
+> vLLM pool aliased, offload per-arm `@k=v` annotations —
+> `gpt-oss-120b-vllm@reasoning_effort=high`, live-proven).
 
 ## Normative invariants (what reviewers must protect)
 

@@ -16,10 +16,11 @@ the comparison instead of re-deriving it.
 > "divergence" gets resolved — by us adopting it or by it failing — move
 > it to the ledger with a note rather than deleting it.
 
-**Last reviewed:** 2026-06-20 (the LM Studio dual-flavor local-engine entry +
-the local-engine-field-consolidation note added at v1.0/9; oMLX Integrations-pane
-entry from v1.0/8.6; IronClaw entry from 2026-06-10; MXC/OpenShell from
-2026-06-03).
+**Last reviewed:** 2026-07-16 (the vLLM server-class confirmation folded into
+the dual-flavor-consolidation entry at the byzantion-arc 0.19.1 patch item;
+the LM Studio entry + the consolidation note from v1.0/9, 2026-06-20; oMLX
+Integrations-pane entry from v1.0/8.6; IronClaw entry from 2026-06-10;
+MXC/OpenShell from 2026-06-03).
 
 ## The systems
 
@@ -128,14 +129,21 @@ only) cannot, which is the concrete unblock for the mesh-era "UI + backends e2e
 on Linux" goal. The broader observation worth tracking: the local-inference field
 is **consolidating on dual-flavor servers** that speak *both* the OpenAI
 (`/v1/chat/completions`) and a native **Anthropic-compatible** (`/v1/messages`)
-surface — oMLX and LM Studio both do, and Ollama / llama.cpp are the obvious next
-ones. That convergence is exactly what lets Proxenos broker any of them to Claude
+surface — oMLX and LM Studio both do, **and vLLM confirmed the trend from the
+server class** (core ships `/v1/messages` on the default server since v0.11.1,
+with an official Claude Code integration page; consumed as the third local
+engine, `VllmAdapter`, the byzantion-arc 0.19.1 patch item — the first
+CUDA-class GPU server backend). Ollama / llama.cpp are the obvious next ones.
+That convergence is exactly what lets Proxenos broker any of them to Claude
 Code **uniformly, with no translation** (the phase-7 cross-flavor-translation
 deferral stays deferred). Proxenos's per-engine surface is the four adapter
 specifics (probe / residency / flavor / calibration); everything downstream is
-backend-generic, so each new dual-flavor engine is an adapter, not a re-plumb.
-The same adjacency tenets apply per-engine: Proxenos never manages the engine
-(no model download/load/quantize UI) — `lms` and the LM Studio app own that.
+backend-generic, so each new dual-flavor engine is an adapter, not a re-plumb —
+vLLM's landed as exactly that, with the *degenerate* residency mapping
+(`Pinned`, always-`Resident`) evidencing the seam is right-sized. The same
+adjacency tenets apply per-engine: Proxenos never manages the engine (no model
+download/load/quantize UI) — `lms`, the LM Studio app, and `vllm serve` own
+that.
 
 ## Convergence ledger — bets the industry independently matched
 
