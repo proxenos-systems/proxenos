@@ -265,9 +265,32 @@ async function consumeSSE(res, onDelta) {
   return { text: stripTrailers(normalizePunct(stripThinking(text))), usage, model };
 }
 
+// Per-arm body annotations on a model id: `id@k=v[@k=v…]`, e.g.
+// `gpt-oss-120b-vllm@reasoning_effort=high`. The bare id goes on the wire as
+// `model`; each k=v lands in the request body (numeric values coerced), so an
+// arm can carry engine-specific knobs (vLLM's gpt-oss reasoning effort)
+// without a new CLI surface. A part WITHOUT '=' stays part of the id — LM
+// Studio variant ids legitimately contain '@' (`…@4bit`).
+function parseModelAnnotations(model) {
+  const parts = String(model).split('@');
+  const idParts = [parts[0]];
+  const extras = {};
+  for (const p of parts.slice(1)) {
+    const eq = p.indexOf('=');
+    if (eq > 0) {
+      const v = p.slice(eq + 1);
+      extras[p.slice(0, eq)] = /^\d+$/.test(v) ? Number(v) : v;
+    } else {
+      idParts.push(p);
+    }
+  }
+  return { wireModel: idParts.join('@'), extras };
+}
+
 async function callModel({ endpoint, model, system, user, maxTokens, temperature, stream, onDelta }) {
   const url = `${endpoint}/v1/messages`;
-  const body = { model, max_tokens: maxTokens, messages: [{ role: 'user', content: user }] };
+  const { wireModel, extras } = parseModelAnnotations(model);
+  const body = { model: wireModel, max_tokens: maxTokens, messages: [{ role: 'user', content: user }], ...extras };
   if (system) body.system = system;
   if (temperature != null) body.temperature = temperature;
   if (stream) body.stream = true;

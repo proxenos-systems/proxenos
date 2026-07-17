@@ -71,7 +71,7 @@ The data structure that drives routing. A pool descriptor is `(host × model × 
 
 ### v1.0/phase-2 — oMLX backend adapter — **SHIPPED `0.2.0`** ([PRD](phase-2-omlx-adapter.md) · [design notes](phase-2-design-notes.md) · [deep-dive](../../architecture/omlx-adapter.md))
 
-The first backend adapter, implementing the OpenAI-compatible-adapter pattern from [Amendment 02](../../architecture/amendments/02-inference-backends.md). The `proxenos-backends` crate ships a `BackendAdapter` trait + `MlxAdapter` that probes a registered oMLX instance — `/health` (liveness), `/openapi.json` (version), `/v1/models/status` (per-model residency) — and `reconcile_pools` applies the result to the phase-1 registry: backend reachability/version/ceiling and one pool per generative model with residency + facts. The daemon runs it as its first periodic background task (immediate first tick = startup probe). **As-built deltas from this sketch**, each a deliberate phase-2 decision: the probe target is `/v1/models/status`, not `/v1/models` (the latter is catalog-only); the probe **never runs a calibration prompt** (faulting a model into a demand-paged backend evicts the operator's working set — `effective_throughput` reads a prior bench or stays `None`); inference *forwarding* is phase-7, not this phase (phase-2 produces registry state, it does not route). Lemonade (`v1.1/phase-1`) and vLLM (`v1.2/phase-1`) ship as additional crates with the same shape.
+The first backend adapter, implementing the OpenAI-compatible-adapter pattern from [Amendment 02](../../architecture/amendments/02-inference-backends.md). The `proxenos-backends` crate ships a `BackendAdapter` trait + `MlxAdapter` that probes a registered oMLX instance — `/health` (liveness), `/openapi.json` (version), `/v1/models/status` (per-model residency) — and `reconcile_pools` applies the result to the phase-1 registry: backend reachability/version/ceiling and one pool per generative model with residency + facts. The daemon runs it as its first periodic background task (immediate first tick = startup probe). **As-built deltas from this sketch**, each a deliberate phase-2 decision: the probe target is `/v1/models/status`, not `/v1/models` (the latter is catalog-only); the probe **never runs a calibration prompt** (faulting a model into a demand-paged backend evicts the operator's working set — `effective_throughput` reads a prior bench or stays `None`); inference *forwarding* is phase-7, not this phase (phase-2 produces registry state, it does not route). Later engines ship as additional adapters with the same shape — in-crate modules, not crates (the phase-9 `LmStudioAdapter` precedent; `VllmAdapter` landed the same way at the byzantion-arc `0.19.1` patch item).
 
 ### v1.0/phase-3 — Network policy framework
 
@@ -153,8 +153,15 @@ v1.0 ships to soft public availability when:
 
 Incremental backend additions:
 
-- **v1.1** adds Lemonade backend (`v1.1/phase-1` — `proxenos-backend-lemonade` crate; same shape as the oMLX adapter).
-- **v1.2** adds vLLM-CUDA backend (`v1.2/phase-1` — `proxenos-backend-vllm` crate).
+- **v1.1** adds Lemonade backend (`v1.1/phase-1` — as an in-crate adapter in
+  `proxenos-backends`, the phase-9 pattern; the original separate-crate sketch
+  is superseded).
+- **vLLM — SHIPPED early** (superseding this section's `v1.2/phase-1` +
+  `proxenos-backend-vllm`-separate-crate sketch): it landed as a
+  **byzantion-arc patch item at `0.19.1`** — `VllmAdapter` in
+  `proxenos-backends`, dual-flavor (vLLM core ships the native Anthropic
+  `/v1/messages` since v0.11.1), live-proven on Odin 2026-07-16. PRD:
+  `docs/prds/byzantion/vllm-backend.md`.
 
 No other phases planned in v1.1 or v1.2.
 

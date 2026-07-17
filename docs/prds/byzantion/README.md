@@ -153,6 +153,17 @@ Windows consuming AND Windows serving. Scope ratified 2026-07-13 (billing
 shifted 7 → 8, the second such shift); four milestones; close version
 `0.19.0`; audit kinds stay 51.
 
+### Patch items (between phase closes)
+
+- **vLLM backend** (`0.19.1`, closed 2026-07-16; PRD
+  [`vllm-backend.md`](vllm-backend.md) + design notes): the third local
+  engine and the first CUDA-class GPU server backend — the long-reserved
+  `BackendKind::Vllm` activated (`VllmAdapter`, dual-flavor, `Pinned`
+  always-`Resident`), the `flavor_admits_kind` silent-unroutability trap
+  closed, and the flagship recorded live on Odin (in-sandbox Claude Code →
+  daemon → vLLM `/v1/messages` on gpt-oss-120b). Cited `vllm/M1`–`M4`;
+  kinds stay 51; zero wire change.
+
 ### byzantion/phase-8 — Billing and subscription (sketch)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c

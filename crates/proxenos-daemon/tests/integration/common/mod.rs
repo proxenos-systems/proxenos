@@ -2025,6 +2025,26 @@ async fn drive_live_claude_code_broker_local_engine(
     );
     eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
 
+    // Pin the installed Claude Code version in the transcript (the setup
+    // installs latest; the Anthropic-surface churn risk — e.g. vLLM's
+    // upstream #44000 — makes the exact CLI version a load-bearing fact of
+    // any recorded flagship run).
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh("claude --version", 60_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "`claude --version` failed (exit {}): {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    let cc_version = String::from_utf8_lossy(&report.stdout).trim().to_string();
+    eprintln!("{test_name}: in-guest claude {cc_version}");
+
     // ---- the broker translation, asserted in-guest -------------------------
     // The sentinel never reaches the guest: the base var carries the pump's
     // loopback address (anthropic flavor ⇒ host root, no /v1) and the model
@@ -2189,6 +2209,35 @@ pub async fn drive_live_claude_code_broker_lmstudio(
             base_url_env: "PROXENOS_LIVE_LMSTUDIO_BASE_URL",
             default_base_url: "http://127.0.0.1:1234/v1",
             kind: proxenos_pools::BackendKind::LmStudio,
+        },
+    )
+    .await
+}
+
+/// The byzantion-arc vLLM patch item's brokered flagship (`vllm/M3`) against a
+/// local **vLLM** backend — the same founding loop, proving vLLM is a
+/// dual-flavor local peer Claude Code reaches with no translation (its native
+/// Anthropic `/v1/messages` ships on the default server since v0.11.1). The
+/// seeded `claude-code` recipe is launched UNEDITED. The serving side needs the
+/// tool flags (`--enable-auto-tool-choice --tool-call-parser <parser>`) for
+/// Claude Code's tool calls — a launch-flag matter, not a Proxenos one. Gated on
+/// `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_VLLM_TESTS` +
+/// `PROXENOS_LIVE_VLLM_MODEL` (`PROXENOS_LIVE_VLLM_BASE_URL` overrides the
+/// `http://127.0.0.1:8000/v1` default).
+pub async fn drive_live_claude_code_broker_vllm(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_claude_code_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "vLLM",
+            tests_env: "PROXENOS_LIVE_VLLM_TESTS",
+            model_env: "PROXENOS_LIVE_VLLM_MODEL",
+            base_url_env: "PROXENOS_LIVE_VLLM_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Vllm,
         },
     )
     .await
@@ -2485,6 +2534,34 @@ pub async fn drive_live_pi_broker_flagship(expected_kind: &str, test_name: &str)
             base_url_env: "PROXENOS_LIVE_OMLX_BASE_URL",
             default_base_url: "http://127.0.0.1:8000/v1",
             kind: proxenos_pools::BackendKind::Mlx,
+        },
+        HarnessBrokerLive {
+            name: "pi",
+            config_guest_path: "/harness/.pi/agent/models.json",
+            tool_task_script: "cd /workspace && pi --provider proxenos --model proxenos/default \
+                 -p 'Read the file README.md in the current directory and reply with ONLY the \
+                 single magic word it contains, nothing else.'",
+        },
+    )
+    .await
+}
+
+/// The byzantion-arc vLLM patch item's OpenAI-flavor arm (`vllm/M3`): the
+/// **Pi** brokered in-sandbox flagship against a local **vLLM** backend —
+/// `/v1/chat/completions` against the same pool the Claude Code flagship
+/// reaches over `/v1/messages` (the phase-9 dual-flavor pairing). Same gates
+/// as [`drive_live_claude_code_broker_vllm`].
+pub async fn drive_live_pi_broker_vllm(expected_kind: &str, test_name: &str) -> Result<()> {
+    drive_live_harness_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "vLLM",
+            tests_env: "PROXENOS_LIVE_VLLM_TESTS",
+            model_env: "PROXENOS_LIVE_VLLM_MODEL",
+            base_url_env: "PROXENOS_LIVE_VLLM_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Vllm,
         },
         HarnessBrokerLive {
             name: "pi",

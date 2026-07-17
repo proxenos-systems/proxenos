@@ -182,6 +182,73 @@ The seeded `claude-code` recipe routes to an LM Studio pool with no edit (the
 the operator enables LM Studio auth, the backend's own key attaches via the
 phase-7 bind-time resolver (no new credential code).
 
+## `VllmAdapter`: the third local engine (byzantion-arc `0.19.1` patch)
+
+vLLM is the third *local* engine and the first **CUDA-class GPU server
+backend** — the fleet's GPU seats gain a first-party serving engine. Like its
+peers it is a **flavor-peer, not an OpenAI-only backend**: vLLM core ships a
+native Anthropic `/v1/messages` on the default server since v0.11.1 (an
+adapter over the chat path, streaming in Anthropic's own SSE vocabulary — the
+response `id` is cosmetically `chatcmpl-*`, harmless under byte pass-through),
+so Claude Code reaches it with no translation. `BackendKind::Vllm` had been
+wire-reserved since v1.0/phase-1 (proto tag 3, codec, `"vllm"` discriminant)
+and was activated with **zero wire change**; the one trap was
+`flavor_admits_kind` — wired everywhere else, admitted nowhere, i.e. silently
+unroutable — closed with both-arm admission + the direct
+`flavor_admits_vllm_on_both_flavors` guard.
+
+The four per-engine specifics (decision 7's seam, holding at the third engine):
+
+1. **Probe.** The oMLX three-call shape via `origin()`: `GET {origin}/health`
+   (liveness — 200 with a zero-byte body; a connection failure OR an answered
+   non-2xx — a dead engine answers 503 — is a clean `reachable:false`);
+   `GET /version` (best-effort `backend_version`); `GET /v1/models` mandatory
+   once live — non-2xx/unparseable → `Err` (destructive-empty), **and a
+   parseable-but-EMPTY `data[]` → `Err` too** (structurally impossible under
+   one-model-per-process `Pinned`; pools preserved). The probe attaches
+   **`Authorization: Bearer`** when a credential is configured — vLLM's
+   `--api-key` guards `/v1/models` while `/health`/`/version` stay open; a 401
+   maps to `Unauthorized`, making vLLM the first LOCAL adapter on the
+   reconcile's invalidate → re-resolve → retry-once path.
+2. **Residency.** The **degenerate honest case**: `PagingPolicy::Pinned` (one
+   model per process, no fault-in, no eviction), so every listed model is
+   `Resident` — never `Evictable`/`PagedOut` (claiming dynamics the engine
+   doesn't have; Amendment 07 cutting the opposite way from LM Studio).
+   `ensure_loaded` keeps the default no-op. Register with
+   `ConcurrencyProfile::SerializesWithQueue` (continuous batching).
+3. **Flavor.** Both `ApiFlavor` arms; `SovereigntyClass::Local` — it routes
+   **without** `allow_hosted`; mis-classifying it `Hosted` severs Claude Code
+   from the GPU engine.
+4. **Calibration.** No `trigger_bench` override → `Unsupported`
+   ([`future/0027`](../future/0027-generic-synthetic-throughput-calibration.md);
+   vLLM's 0.25.0 per-request `metrics` field strengthens its case).
+
+Normalization (grounded against the live `vllm-2026-07-16/` captures,
+LoRA arm included): `id` → `model_variant_id` (an alias or a LoRA name —
+exactly what both flavors accept as `model`); `--served-model-name` aliases
+are N entries sharing `root`, deduped by `root` keeping the FIRST (vLLM's own
+echo convention); **`root` is never stored** — it can leak the serving host's
+filesystem paths (a LoRA entry's `root` IS the adapter path); `parent != null`
+is the LoRA discriminator, and adapter entries become their own pools with an
+honest `None` context (`max_model_len` is present-but-null on them);
+`max_model_len` → `context_window`; `created` is query-time noise, ignored;
+quantization via the shared HF-style id-token parse (hoisted from `mlx.rs` at
+its second user; `awq`/`gptq`/`fp8` added); modality Text-only (no capability
+facts in the listing — a recorded limitation). **The generative assertion is
+registration-scoped** (the listing has no type/task field, so the `{llm,vlm}`
+allow-list cannot apply at probe level; the operator's registration is the
+generative claim and a mis-registered embedding server fails dispatch cleanly
+→ failover — a mechanism narrowing recorded in the PRD's normative
+invariants, never to be silently generalized).
+
+Everything downstream is reused **unchanged** (audit kinds stay 51; no IPC
+tag, proto, migration, or dep); dispatch needed zero code (`build_request`'s
+non-Anthropic arm already attaches Bearer; `inference_url` derives both flavor
+paths). The seeded `claude-code` recipe routes to a vLLM pool with no edit.
+The flagship is recorded live (Odin, 2026-07-16): in-sandbox Claude Code →
+daemon → vLLM `/v1/messages` on gpt-oss-120b, plus the Pi OpenAI-flavor arm —
+PRD `docs/prds/byzantion/vllm-backend.md`.
+
 ## The hosted adapters (v1.0/phase-5)
 
 Both hosted adapters are **one authenticated GET** against the provider's

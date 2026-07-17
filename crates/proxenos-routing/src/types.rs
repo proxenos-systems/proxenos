@@ -230,21 +230,28 @@ pub enum ApiFlavor {
 }
 
 /// Whether a backend of `kind` can serve `flavor` — the [`FilterStage::Flavor`]
-/// rule. oMLX and LM Studio speak both shapes natively; the hosted families each
-/// speak their own. New backend kinds are admitted **conservatively**: a kind not
-/// named here serves no flavor (it is filtered out until added deliberately — the
-/// v1.x vLLM/Lemonade backends will extend the OpenAI-compatible arm).
+/// rule. oMLX, LM Studio, and vLLM speak both shapes natively (vLLM ships a
+/// native Anthropic `/v1/messages` on the default server since v0.11.1 —
+/// superseding the older expectation that it would extend only the
+/// OpenAI-compatible arm); the hosted families each speak their own. New
+/// backend kinds are admitted **conservatively**: a kind not named here serves
+/// no flavor (it is filtered out until added deliberately — e.g. a future
+/// Lemonade backend).
 ///
 /// NOTE: the kind membership is a `matches!` allow-list, NOT a compile-checked
 /// exhaustive match — adding a `BackendKind` variant does **not** error here, so
 /// forgetting to admit a new dual-flavor local engine is a *silent* bug (it would
-/// be unroutable). `flavor_admits_lm_studio_on_both_flavors` guards exactly this.
+/// be unroutable). `flavor_admits_lm_studio_on_both_flavors` and
+/// `flavor_admits_vllm_on_both_flavors` guard exactly this.
 pub fn flavor_admits_kind(flavor: ApiFlavor, kind: BackendKind) -> bool {
     use BackendKind as K;
     match flavor {
-        ApiFlavor::Anthropic => matches!(kind, K::Mlx | K::LmStudio | K::Anthropic),
+        ApiFlavor::Anthropic => matches!(kind, K::Mlx | K::LmStudio | K::Vllm | K::Anthropic),
         ApiFlavor::OpenAiCompatible => {
-            matches!(kind, K::Mlx | K::LmStudio | K::OpenAiCompatible | K::OpenAi)
+            matches!(
+                kind,
+                K::Mlx | K::LmStudio | K::Vllm | K::OpenAiCompatible | K::OpenAi
+            )
         }
     }
 }

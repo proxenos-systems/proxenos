@@ -260,6 +260,223 @@ async fn lm_studio_dispatches_openai_flavor_keyless() {
     stop(shutdown, handle).await;
 }
 
+/// The byzantion-arc vLLM patch item: the full endpoint→vLLM path on the
+/// Anthropic flavor. Proves `flavor_admits_kind(Anthropic, Vllm)` drives real
+/// dispatch end-to-end: a vLLM (Local, dual-flavor) backend is selected and
+/// reached at `/v1/messages`, the model is rewritten, the body passes through
+/// verbatim, and the keyless vLLM default sends NO auth header. The mock body
+/// is the live-grounded 0.25.1 shape — note the `chatcmpl-*` id on the
+/// Anthropic surface (the adapter-over-chat implementation, harmless under
+/// byte pass-through).
+#[tokio::test]
+async fn vllm_dispatches_anthropic_flavor_keyless() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl-8a11943d0b8e741b", "type": "message", "role": "assistant",
+            "content": [{"type": "text", "text": "hi"}], "model": "Qwen/Qwen3-0.6B",
+            "stop_reason": "max_tokens",
+            "usage": {"input_tokens": 17, "output_tokens": 32}
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Vllm,
+        "Qwen/Qwen3-0.6B",
+        (0.0, 0.0),
+    )
+    .await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header("x-api-key", "sk-ant-CLIENT-DUMMY")
+        .json(&serde_json::json!({
+            "model": "Qwen/Qwen3-0.6B",
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["type"], "message");
+
+    let reqs = mock.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    let got: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_eq!(got["model"], "Qwen/Qwen3-0.6B");
+    assert!(
+        reqs[0].headers.get("x-api-key").is_none(),
+        "keyless vLLM ⇒ the client's key dies at ingress, no auth header forwarded"
+    );
+
+    stop(shutdown, handle).await;
+}
+
+/// The same, on the OpenAI flavor — `flavor_admits_kind(OpenAi…, Vllm)` drives
+/// dispatch to `/v1/chat/completions`.
+#[tokio::test]
+async fn vllm_dispatches_openai_flavor_keyless() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl_1", "object": "chat.completion",
+            "choices": [{"message": {"role": "assistant", "content": "hi"}}]
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Vllm,
+        "Qwen/Qwen3-0.6B",
+        (0.0, 0.0),
+    )
+    .await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/chat/completions"))
+        .header("authorization", "Bearer sk-CLIENT-DUMMY")
+        .json(&serde_json::json!({"model": "Qwen/Qwen3-0.6B", "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["object"], "chat.completion");
+
+    let reqs = mock.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    let got: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    assert_eq!(got["model"], "Qwen/Qwen3-0.6B");
+    assert!(
+        reqs[0].headers.get("authorization").is_none(),
+        "keyless vLLM ⇒ the client's Authorization dies at ingress"
+    );
+
+    stop(shutdown, handle).await;
+}
+
+/// A keyed vLLM (`--api-key`): the backend's bound credential is attached at
+/// bind time as `Authorization: Bearer` (the non-Anthropic kind arm of
+/// `build_request`), while the CLIENT's own auth still dies at ingress — the
+/// backend key is the only auth on the wire, never the client's.
+#[tokio::test]
+async fn vllm_dispatch_attaches_backend_bearer_and_strips_client_auth() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": "chatcmpl-1", "type": "message",
+            "content": [{"type": "text", "text": "hi"}]
+        })))
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    let cred = h.enroll_test_credential(b"vllm-backend-key").await;
+    h.register_backend_custom(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Vllm,
+        "Qwen/Qwen3-0.6B",
+        (0.0, 0.0),
+        proxenos_pools::Residency::Resident,
+        4,
+        proxenos_pools::SovereigntyClass::Local,
+        Some(cred),
+    )
+    .await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferLocal)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .header("x-api-key", "sk-ant-CLIENT-DUMMY")
+        .json(&serde_json::json!({
+            "model": "Qwen/Qwen3-0.6B",
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+
+    let reqs = mock.received_requests().await.unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(
+        reqs[0]
+            .headers
+            .get("authorization")
+            .map(|v| v.to_str().unwrap()),
+        Some("Bearer vllm-backend-key"),
+        "the backend's bound credential is the only auth on the wire"
+    );
+    assert!(
+        reqs[0].headers.get("x-api-key").is_none(),
+        "the client's x-api-key died at ingress"
+    );
+
+    stop(shutdown, handle).await;
+}
+
+/// Before-first-byte failover across two vLLM candidates: the dead (cheaper,
+/// so ranked first under PreferCheapest) instance refuses the connection and
+/// the chain walks to the live one — the instance-level cover for e.g. an
+/// operator running the /v1/messages-less Rust frontend.
+#[tokio::test]
+async fn vllm_failover_walks_to_the_live_instance() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/messages"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"type": "message"})),
+        )
+        .mount(&mock)
+        .await;
+
+    let h = Harness::new().await;
+    h.register_backend(
+        &dead_backend_url().await,
+        BackendKind::Vllm,
+        "Qwen/Qwen3-0.6B",
+        (0.0, 0.0),
+    )
+    .await;
+    h.register_backend(
+        &format!("{}/v1", mock.uri()),
+        BackendKind::Vllm,
+        "Qwen/Qwen3-0.6B",
+        (1.0, 2.0),
+    )
+    .await;
+    let (base, shutdown, handle) = serve(h.state(PolicyPreset::PreferCheapest)).await;
+
+    let resp = reqwest::Client::new()
+        .post(format!("{base}/v1/messages"))
+        .json(&serde_json::json!({
+            "model": "Qwen/Qwen3-0.6B",
+            "messages": [{"role": "user", "content": "hi"}]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "failover reached the live vLLM"
+    );
+    assert_eq!(mock.received_requests().await.unwrap().len(), 1);
+
+    stop(shutdown, handle).await;
+}
+
 #[tokio::test]
 async fn failover_walks_to_the_next_candidate_before_first_byte() {
     let mock = MockServer::start().await;

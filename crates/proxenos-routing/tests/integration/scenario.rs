@@ -602,6 +602,73 @@ fn lm_studio_routes_without_allow_hosted() {
     }
 }
 
+/// The same load-bearing guard for the vLLM backend (the byzantion-arc patch
+/// item): `BackendKind::Vllm` was wire-reserved since v1.0/phase-1 but admitted
+/// on NEITHER `flavor_admits_kind` arm — fully wired everywhere else and
+/// *silently unroutable* (the exact phase-9 trap, one engine later). vLLM
+/// serves the native Anthropic `/v1/messages` beside the OpenAI surface on the
+/// default server since v0.11.1, so it speaks BOTH wire flavors natively.
+#[test]
+fn flavor_admits_vllm_on_both_flavors() {
+    assert!(
+        flavor_admits_kind(ApiFlavor::Anthropic, BackendKind::Vllm),
+        "vLLM must serve the Anthropic /v1/messages flavor"
+    );
+    assert!(
+        flavor_admits_kind(ApiFlavor::OpenAiCompatible, BackendKind::Vllm),
+        "vLLM must serve the OpenAI /v1/chat/completions flavor"
+    );
+}
+
+/// A vLLM pool (Local, dual-flavor, `Resident` under `Pinned`) survives the
+/// flavor hard-filter under BOTH flavors — the routing-side proof of the
+/// `flavor_admits_kind` wiring.
+#[test]
+fn vllm_pool_admitted_under_both_flavors() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::vllm(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "vllm-mid").build())
+        .class("vllm-mid", CapabilityClass::Mid)
+        .alias(class_alias("proxenos/mid", CapabilityClass::Mid))
+        .build();
+
+    for flavor in [ApiFlavor::OpenAiCompatible, ApiFlavor::Anthropic] {
+        let mut req = request("proxenos/mid");
+        req.api_flavor = Some(flavor);
+        let out = route(&snap, &req, PolicyPreset::PreferLocal);
+        assert!(
+            contains(&out, pid(1)),
+            "vLLM pool admitted under {flavor:?}"
+        );
+    }
+}
+
+/// A vLLM pool routes with the hosted gate CLOSED (`allow_hosted = false`) —
+/// it is `SovereigntyClass::Local`, never gated by `FilterStage::HostedGate`.
+/// This is the out-of-box path the seeded `claude-code` recipe takes (anthropic
+/// flavor, `proxenos/default` → `AliasTarget::Any`): a dry-run resolves to a
+/// local vLLM backend with no recipe edit and no opt-in to "hosted".
+#[test]
+fn vllm_routes_without_allow_hosted() {
+    let snap = SnapshotBuilder::new()
+        .backend(BackendBuilder::vllm(bid(1)).build())
+        .pool(PoolBuilder::new(pid(1), bid(1), "vllm-any").build())
+        .alias(proxenos_routing::default_any_alias())
+        .build();
+
+    for preset in PRESETS {
+        let mut req = request("proxenos/default");
+        req.api_flavor = Some(ApiFlavor::Anthropic);
+        assert!(!req.allow_hosted, "the gate is closed by default");
+        let out = route(&snap, &req, preset);
+        assert_eq!(
+            chain_ids(&out),
+            vec![pid(1)],
+            "vLLM (Local) routes through the Any default with the gate closed, preset {preset:?}"
+        );
+    }
+}
+
 /// With only a wrong-flavor pool target-eligible, the result is NoEligible and
 /// that pool is reported under `FilterStage::Flavor` (not the hosted gate — the
 /// gate is open).

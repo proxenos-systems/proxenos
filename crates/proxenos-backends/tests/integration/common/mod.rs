@@ -93,6 +93,34 @@ pub fn lmstudio_backend_config(node: &str, endpoint_url: &str) -> BackendConfig 
     }
 }
 
+/// A vLLM register config (the byzantion-arc vLLM patch item): a local,
+/// **Pinned**, dual-flavor engine — one model per process (every listed model
+/// maps `Resident`), `SerializesWithQueue` + `RewardsBatch` (vLLM continuous
+/// batching), `Local` sovereignty (routes without `allow_hosted`). Keyless by
+/// default; `credential` set exercises the probe's Bearer attach + the 401
+/// retry path (vLLM's `--api-key` guards `/v1/models`).
+pub fn vllm_backend_config(
+    node: &str,
+    endpoint_url: &str,
+    credential: Option<CredentialId>,
+) -> BackendConfig {
+    BackendConfig {
+        node: NodeId::new(node).unwrap(),
+        kind: BackendKind::Vllm,
+        paging_policy: PagingPolicy::Pinned,
+        endpoint_url: endpoint_url.to_string(),
+        memory_ceiling_bytes: None,
+        concurrency_budget: 8,
+        concurrency_profile: ConcurrencyProfile::SerializesWithQueue { depth: 8 },
+        batch_behavior: BatchBehavior::RewardsBatch,
+        sovereignty_default: SovereigntyClass::Local,
+        trust_class_isolation: TrustClassIsolation::Shared,
+        backend_management: BackendManagement::External,
+        credential,
+        model_filter: vec![],
+    }
+}
+
 /// A hosted-backend register config: `Hosted` paging, the given kind / endpoint
 /// / credential / model_filter, `HostedTrusted` sovereignty (v1.0/phase-5).
 pub fn hosted_backend_config(
