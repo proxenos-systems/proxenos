@@ -53,9 +53,10 @@ use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
-use proxenos_recipes::{LaunchParams, RecipeError, resolve_launch};
+use proxenos_recipes::{LaunchParams, MountRealization, RecipeError, resolve_launch};
 use proxenos_sandbox::{
-    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, codec as sandbox_codec,
+    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, SandboxKindRequest,
+    codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::time::Duration;
@@ -212,7 +213,21 @@ pub async fn recipe_launch(
         return Err(RecipeLaunchError::RecipeDisabled);
     }
 
-    let mut resolved = resolve_launch(&recipe, &params)?;
+    // byzantion/8.3: role-mount realization is platform × tier. The
+    // Linux separate-kernel tier (Firecracker) has no host shares
+    // (ADR 0023 decision 6, docs/future/0049), so role mounts become
+    // guest tmpfs there; every other combination keeps the Bind shape
+    // (Linux containers bind; AVF realizes Bind as virtio-fs; HCS keeps
+    // its recorded skip). The twin of the registry's Linux-only
+    // NativeVm→Firecracker resolution — the knowledge lives HERE so
+    // proxenos-recipes stays pure and every arm unit-tests on every lane.
+    let realization =
+        if cfg!(target_os = "linux") && recipe.kind_requested == SandboxKindRequest::NativeVm {
+            MountRealization::GuestTmpfs
+        } else {
+            MountRealization::HostBind
+        };
+    let mut resolved = resolve_launch(&recipe, &params, realization)?;
 
     // ---- pre-issuance (see the module doc for the authority model) ------
     // byzantion/8.3: the lifecycle grant is DIRECT-SCOPED to the recipe's

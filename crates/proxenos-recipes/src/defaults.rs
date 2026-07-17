@@ -970,7 +970,7 @@ mod tests {
     /// not a fixture — produces a working brokered OpenAI launch.
     #[test]
     fn pi_recipe_resolves_to_brokered_openai_env() {
-        use crate::{KEYLESS_LOCAL_API_KEY, LaunchParams, resolve_launch};
+        use crate::{KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, resolve_launch};
         use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
         use proxenos_sandbox::{EnvValue, Mount};
 
@@ -989,7 +989,8 @@ mod tests {
                 (MountRole::Harness, abs("/h/harness")),
             ],
         };
-        let resolved = resolve_launch(&pi_broker_recipe(), &params).expect("pi resolves");
+        let resolved = resolve_launch(&pi_broker_recipe(), &params, MountRealization::HostBind)
+            .expect("pi resolves");
         let env = |name: &str| {
             resolved.spec.env.iter().find(|e| e.name == name).map(|e| {
                 let EnvValue::Literal(v) = &e.value else {

@@ -34,7 +34,10 @@ pub use defaults::{
     opencode_broker_recipe, pi_broker_recipe,
 };
 pub use error::RecipeError;
-pub use launch::{KEYLESS_LOCAL_API_KEY, LaunchParams, ResolvedLaunch, resolve_launch};
+pub use launch::{
+    KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, ResolvedLaunch,
+    VM_ROLE_TMPFS_SIZE_BYTES, resolve_launch,
+};
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
 pub use types::{
