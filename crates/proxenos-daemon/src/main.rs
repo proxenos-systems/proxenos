@@ -37,7 +37,7 @@ use cli::BackendChoice;
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_backends::{
     AnthropicAdapter, BackendAdapter, LmStudioAdapter, MlxAdapter, OpenAiCompatibleAdapter,
-    reconcile_pools,
+    VllmAdapter, reconcile_pools,
 };
 use proxenos_capabilities::{CapabilityEngine, CapabilityEngineImpl, default_templates};
 use proxenos_credentials::backend::{KeyringBackend, StorageBackend};
@@ -400,7 +400,7 @@ async fn main() -> anyhow::Result<()> {
     // kernel's `calibrate_pool` handler (v1.0/6.4, kind-dispatched), the periodic
     // reconcile task, AND the inference endpoint's `ensure_loaded` (v1.0/0.10.5
     // Item 3 — load a paged-out target before dispatch). Dispatch is by kind, so a
-    // slice suffices: the local engines (oMLX, LM Studio) + the v1.0/phase-5
+    // slice suffices: the local engines (oMLX, LM Studio, vLLM) + the v1.0/phase-5
     // hosted adapters (Anthropic + the OpenAI-compatible catch-all, e.g.
     // OpenRouter). Built here (ahead of the endpoint state) so the endpoint shares
     // the same `Arc`.
@@ -408,6 +408,7 @@ async fn main() -> anyhow::Result<()> {
         let v: Vec<Box<dyn BackendAdapter>> = vec![
             Box::new(MlxAdapter::new().context("init oMLX backend adapter")?),
             Box::new(LmStudioAdapter::new().context("init LM Studio backend adapter")?),
+            Box::new(VllmAdapter::new().context("init vLLM backend adapter")?),
             Box::new(AnthropicAdapter::new().context("init Anthropic backend adapter")?),
             Box::new(
                 OpenAiCompatibleAdapter::new().context("init OpenAI-compatible backend adapter")?,

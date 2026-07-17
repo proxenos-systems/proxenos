@@ -418,21 +418,6 @@ fn derive_residency(loaded: bool, pinned: bool) -> Residency {
     }
 }
 
-/// Quantization parsed from the model id — oMLX has no quant field; it is
-/// embedded in the id/path. Recognized precision tokens only; unrecognized →
-/// `None` (never guessed). Named formats precede generic bit-widths so a
-/// multi-token id (`…-OptiQ-4bit`, `…-MXFP4-Q8`) resolves to the real weight
-/// precision (`4bit`, `mxfp4`). The 0.4.2 capture added `bf16`/`mxfp4`.
-const QUANT_TOKENS: &[&str] = &["mxfp4", "fp16", "bf16", "8bit", "4bit"];
-
-fn parse_quantization(id: &str) -> Option<String> {
-    let lower = id.to_ascii_lowercase();
-    QUANT_TOKENS
-        .iter()
-        .find(|token| lower.contains(*token))
-        .map(|token| (*token).to_string())
-}
-
 /// Map one oMLX model-status entry onto a [`DiscoveredPool`], or `None` if it is
 /// not generative. The filter is an **allow-list** `{llm, vlm}` (not a deny-list
 /// of known non-generative types), so a new oMLX `model_type` — like the
@@ -461,7 +446,10 @@ fn map_model(m: &ModelStatus) -> Option<DiscoveredPool> {
             // `Some(0)`/`null` → None (the phase-1 codec rejects Some(0)).
             context_window: m.max_context_window.filter(|&w| w > 0),
             modality,
-            quantization: parse_quantization(&m.id),
+            // oMLX has no quant field; the precision is embedded in the id —
+            // the shared id-token parse (hoisted to lib.rs at its second user,
+            // the vLLM adapter).
+            quantization: crate::parse_quantization(&m.id),
             mtp_capable: false,
             family,
             // Measured size wins over the estimate; 0/null -> None (the
@@ -516,25 +504,6 @@ mod tests {
         assert_eq!(derive_residency(false, false), Residency::PagedOut);
         // A pinned-but-not-yet-loaded model is still PagedOut (load-cost).
         assert_eq!(derive_residency(false, true), Residency::PagedOut);
-    }
-
-    #[test]
-    fn quantization_recognizes_real_tokens_and_rejects_unknown() {
-        for (id, want) in [
-            ("Qwen3.6-35B-A3B-OptiQ-4bit", Some("4bit")),
-            ("Qwen3-Coder-Next-8bit", Some("8bit")),
-            ("gemma-4-E2B-it-assistant-bf16", Some("bf16")),
-            ("bge-m3-mlx-fp16", Some("fp16")),
-            // mxfp4 wins over the trailing -Q8.
-            ("gpt-oss-120b-MXFP4-Q8", Some("mxfp4")),
-            ("some-model-without-a-quant-tag", None),
-        ] {
-            assert_eq!(
-                parse_quantization(id).as_deref(),
-                want,
-                "quant parse for {id}"
-            );
-        }
     }
 
     /// Build a `ModelStatus` for the mapper tests.

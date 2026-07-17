@@ -163,6 +163,23 @@ fixtures (alias dedupe, LoRA discriminator, destructive-empty AND
 empty-parsed-list → `Err`, quantization tokens, origin-path construction, the
 401 → `Unauthorized` map); wire into the daemon adapter set.
 
+> **CLOSED 2026-07-16.** The dated fixture dir landed first
+> (`vllm-2026-07-16/` — three fresh boots on Odin against 0.25.1), including
+> the LoRA arm live-captured for the first time: decision 2 CONFIRMED
+> (`parent != null` discriminator; `root` = the adapter's host filesystem
+> path, so the alias dedupe needs no LoRA carve-out; one as-built precision —
+> `max_model_len` is present-but-`null` on LoRA entries, not absent, same
+> `None` mapping). `flavor_admits_kind` admits `Vllm` on BOTH arms with the
+> stale comment rewritten, pinned by the direct
+> `flavor_admits_vllm_on_both_flavors` guard + the both-flavor and
+> no-`allow_hosted` scenario rows. `VllmAdapter` shipped per decision 2/3
+> (probe attaches `Bearer`; empty-parseable → `Err`; every pool `Resident`;
+> bench inherits `Unsupported`; `ensure_loaded` stays the default no-op),
+> with the oMLX id-token quantization parse hoisted to a shared `lib.rs`
+> helper at its second user (`awq`/`gptq`/`fp8` tokens added per the
+> decision-2 examples), and wired into the daemon adapter set. No shape
+> divergence; zero amendments needed.
+
 ### Milestone vllm/M2 — Registration + dispatch end-to-end (Session A)
 Register a vLLM backend through the daemon (confirm the test-client CLI's
 `--kind vllm` parses — grep says it exists); reconcile → pools appear

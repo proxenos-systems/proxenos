@@ -25,12 +25,14 @@ pub mod lmstudio;
 pub mod mlx;
 pub mod openai_compatible;
 pub mod reconcile;
+pub mod vllm;
 
 pub use anthropic::AnthropicAdapter;
 pub use lmstudio::LmStudioAdapter;
 pub use mlx::MlxAdapter;
 pub use openai_compatible::OpenAiCompatibleAdapter;
 pub use reconcile::{ReconcileReport, reconcile_pools};
+pub use vllm::VllmAdapter;
 
 use async_trait::async_trait;
 use proxenos_credentials::Secret;
@@ -232,8 +234,8 @@ pub enum AdapterError {
 /// `/openapi.json`, `/api/v1/models`) while inference rides `/v1/…` under it, so
 /// the adapter builds absolute paths from the origin rather than joining onto the
 /// `/v1` base (where a missing trailing slash would silently drop the `/v1`
-/// segment). Shared by [`mlx`] and [`lmstudio`] — the second user is the rule's
-/// trigger for the helper, not a violation.
+/// segment). Shared by [`mlx`], [`lmstudio`], and [`vllm`] — the second user was
+/// the rule's trigger for the helper, not a violation.
 pub(crate) fn origin(endpoint_url: &str) -> Result<String, AdapterError> {
     let parsed = url::Url::parse(endpoint_url).map_err(|e| AdapterError::InvalidEndpoint {
         url: endpoint_url.to_string(),
@@ -247,6 +249,28 @@ pub(crate) fn origin(endpoint_url: &str) -> Result<String, AdapterError> {
         });
     }
     Ok(origin.ascii_serialization())
+}
+
+/// Quantization parsed from a model id — for backends with no quantization
+/// field, where the precision is embedded in the HF-style id/path. Recognized
+/// precision tokens only; unrecognized → `None` (never guessed). Named formats
+/// precede generic bit-widths so a multi-token id (`…-OptiQ-4bit`,
+/// `…-MXFP4-Q8`) resolves to the real weight precision (`4bit`, `mxfp4`). The
+/// oMLX 0.4.2 capture added `bf16`/`mxfp4`; the vLLM work added
+/// `awq`/`gptq`/`fp8` (the HF-conventional CUDA-class suffixes the
+/// design-notes decision-2 table names — e.g. `…-AWQ`, `…-GPTQ`, `…-FP8`).
+/// Shared by [`mlx`] and [`vllm`] — hoisted at the second user, the
+/// [`origin`] precedent.
+const QUANT_TOKENS: &[&str] = &[
+    "mxfp4", "awq", "gptq", "fp16", "bf16", "fp8", "8bit", "4bit",
+];
+
+pub(crate) fn parse_quantization(id: &str) -> Option<String> {
+    let lower = id.to_ascii_lowercase();
+    QUANT_TOKENS
+        .iter()
+        .find(|token| lower.contains(*token))
+        .map(|token| (*token).to_string())
 }
 
 #[cfg(test)]
@@ -265,5 +289,28 @@ mod tests {
             origin("file:///etc/passwd"),
             Err(AdapterError::InvalidEndpoint { .. })
         ));
+    }
+
+    #[test]
+    fn quantization_recognizes_real_tokens_and_rejects_unknown() {
+        for (id, want) in [
+            ("Qwen3.6-35B-A3B-OptiQ-4bit", Some("4bit")),
+            ("Qwen3-Coder-Next-8bit", Some("8bit")),
+            ("gemma-4-E2B-it-assistant-bf16", Some("bf16")),
+            ("bge-m3-mlx-fp16", Some("fp16")),
+            // mxfp4 wins over the trailing -Q8.
+            ("gpt-oss-120b-MXFP4-Q8", Some("mxfp4")),
+            // The HF-conventional CUDA-class suffixes (the vLLM capture).
+            ("Qwen/Qwen2.5-7B-Instruct-AWQ", Some("awq")),
+            ("TheBloke/Llama-2-7B-GPTQ", Some("gptq")),
+            ("neuralmagic/Meta-Llama-3-8B-Instruct-FP8", Some("fp8")),
+            ("some-model-without-a-quant-tag", None),
+        ] {
+            assert_eq!(
+                parse_quantization(id).as_deref(),
+                want,
+                "quant parse for {id}"
+            );
+        }
     }
 }
