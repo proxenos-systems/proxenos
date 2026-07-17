@@ -14,7 +14,8 @@
 use proxenos_capabilities::CredentialOperation;
 use proxenos_sandbox::codec::{
     decode_features, decode_limits, decode_spec, encode_features, encode_limits, encode_spec,
-    kind_from_str, kind_str, termination_reason_from_str, termination_reason_str,
+    kind_from_str, kind_request_str, kind_request_to_proto, kind_str, proto_to_kind_request,
+    termination_reason_from_str, termination_reason_str,
 };
 use proxenos_sandbox::{
     EnvEntry, EnvValue, Mount, NetworkingMode, ResourceLimits, SandboxKind, SandboxKindRequest,
@@ -175,6 +176,7 @@ fn features_round_trip() {
 fn kind_str_round_trips_for_every_variant() {
     for k in [
         SandboxKind::NativeLinux,
+        SandboxKind::NativeLinuxVm,
         SandboxKind::NativeMacOsVm,
         SandboxKind::NativeWindowsVm,
         SandboxKind::WasmInstance,
@@ -188,9 +190,39 @@ fn kind_str_known_strings() {
     // Append-only: these strings appear in stored data and audit
     // payloads; reviewers must reject any rename.
     assert_eq!(kind_str(SandboxKind::NativeLinux), "native_linux");
+    assert_eq!(kind_str(SandboxKind::NativeLinuxVm), "native_linux_vm");
     assert_eq!(kind_str(SandboxKind::NativeMacOsVm), "native_macos_vm");
     assert_eq!(kind_str(SandboxKind::NativeWindowsVm), "native_windows_vm");
     assert_eq!(kind_str(SandboxKind::WasmInstance), "wasm_instance");
+}
+
+#[test]
+fn kind_request_str_known_strings() {
+    // Append-only: the `spec_kind` audit-payload discriminant
+    // (byzantion/8.1); reviewers must reject any rename.
+    assert_eq!(kind_request_str(SandboxKindRequest::Native), "native");
+    assert_eq!(kind_request_str(SandboxKindRequest::Wasm), "wasm");
+    assert_eq!(kind_request_str(SandboxKindRequest::NativeVm), "native_vm");
+}
+
+#[test]
+fn kind_request_proto_round_trips_and_pins_tags() {
+    // The wire tags are append-only (proto/sandbox.proto): NATIVE=1,
+    // WASM=2, NATIVE_VM=3 (byzantion/8.1). A re-tag would corrupt
+    // every persisted spec/recipe blob.
+    let cases = [
+        (SandboxKindRequest::Native, 1),
+        (SandboxKindRequest::Wasm, 2),
+        (SandboxKindRequest::NativeVm, 3),
+    ];
+    for (k, tag) in cases {
+        assert_eq!(kind_request_to_proto(k) as i32, tag, "tag pin {k:?}");
+        assert_eq!(proto_to_kind_request(tag), k, "round-trip {k:?}");
+    }
+    // UNSPECIFIED and unknown future values both decode to Native
+    // per the proto comment.
+    assert_eq!(proto_to_kind_request(0), SandboxKindRequest::Native);
+    assert_eq!(proto_to_kind_request(99), SandboxKindRequest::Native);
 }
 
 #[test]

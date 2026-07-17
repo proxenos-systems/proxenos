@@ -97,6 +97,7 @@ impl SandboxRegistryImpl {
             None => Err(SandboxError::NotFound),
             Some(record) => match record.sandbox.kind {
                 SandboxKind::NativeLinux
+                | SandboxKind::NativeLinuxVm
                 | SandboxKind::NativeMacOsVm
                 | SandboxKind::NativeWindowsVm => Ok(()),
                 SandboxKind::WasmInstance => Err(SandboxError::KindMismatch {
@@ -132,6 +133,36 @@ impl SandboxRegistry for SandboxRegistryImpl {
                         network_policy_cap,
                     )
                     .await
+            }
+            // The separate-kernel floor (byzantion/8.1, ADR 0023). On
+            // macOS/Windows the native backend IS a per-sandbox VM, so
+            // the floor is met and the request resolves exactly like
+            // `Native`. On Linux the floor requires the Firecracker
+            // backend; until it is wired the tier is absent and the
+            // refusal is typed — never a silent container downgrade.
+            SandboxKindRequest::NativeVm => {
+                #[cfg(not(target_os = "linux"))]
+                {
+                    self.native
+                        .create(
+                            pass,
+                            spec,
+                            owner,
+                            owning_task,
+                            by_session,
+                            network_policy_cap,
+                        )
+                        .await
+                }
+                #[cfg(target_os = "linux")]
+                {
+                    Err(SandboxError::TierUnavailable(
+                        "the separate-kernel (micro-VM) tier is not offered by this \
+                         daemon; request the container tier, or see \
+                         `proxenos-doctor virtualization` for the prerequisites"
+                            .into(),
+                    ))
+                }
             }
             // future/0017: component host, not a process-trait backend.
             SandboxKindRequest::Wasm => Err(SandboxError::FeatureUnsupported(

@@ -831,6 +831,14 @@ pub(crate) fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, Stri
             error_codes::BAD_REQUEST,
             format!("feature not supported: {m}"),
         ),
+        // The isolation-tier refusal is `unavailable`, not
+        // `bad_request`: the request is well-formed, the HOST lacks
+        // the tier (byzantion/8.1, ADR 0023 — the message names the
+        // missing prerequisite and the remedy).
+        SandboxError::TierUnavailable(m) => (
+            error_codes::UNAVAILABLE,
+            format!("isolation tier unavailable: {m}"),
+        ),
         SandboxError::InvalidLimits(m) => (
             error_codes::BAD_REQUEST,
             format!("invalid resource limits: {m}"),
