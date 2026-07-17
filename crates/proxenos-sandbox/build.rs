@@ -75,6 +75,7 @@ fn main() {
     build_linux_base_image(&workspace_dir, &out_dir, &target_os);
     build_macos_guest_image(&workspace_dir, &out_dir, &target_os);
     build_windows_guest_image(&workspace_dir, &out_dir, &target_os);
+    build_firecracker_guest_image(&workspace_dir, &out_dir, &target_os);
 }
 
 /// Build (or placeholder-skip) the `proxenos-base-image.tar.zst`
@@ -227,6 +228,42 @@ fn build_windows_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &
     }
 
     // No cargo-time build path: the guest is a Linux artifact. Always
+    // placeholder absent the prebuilt hatch, on every platform.
+    write_placeholder(out_dir, artifact);
+}
+
+/// Stage (or placeholder-skip) the `proxenos-firecracker-guest.tar.zst`
+/// artifact the Linux Firecracker micro-VM backend embeds (`vmlinux` +
+/// `rootdisk.ext4`).
+///
+/// **Never built at cargo time** (like the Windows guest, unlike the
+/// Linux/macOS images): building it compiles a Linux kernel (~3-4 min), which
+/// does not belong in a `cargo build`. It is produced out-of-band on a Linux
+/// box (`assets/firecracker-guest/build.sh`, run on Odin) and supplied via the
+/// prebuilt env hatch. Behavior:
+///
+/// - `PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` env-var set → copy the named
+///   file into `OUT_DIR` and skip.
+/// - otherwise (any platform) → write an empty placeholder. On Linux the daemon
+///   then comes up with the micro-VM tier absent (the doctor probe may still
+///   pass, but the tier is offered only with a real embedded image — the macOS
+///   empty-image posture); on other targets the const is `&[]` and the
+///   placeholder is never read.
+fn build_firecracker_guest_image(workspace_dir: &Path, out_dir: &Path, _target_os: &str) {
+    let asset_dir = workspace_dir.join("assets").join("firecracker-guest");
+    for f in ["Containerfile", "build.sh", "build-kernel.sh"] {
+        println!("cargo:rerun-if-changed={}", asset_dir.join(f).display());
+    }
+
+    let artifact = "proxenos-firecracker-guest.tar.zst";
+
+    println!("cargo:rerun-if-env-changed=PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE");
+    if let Ok(prebuilt) = std::env::var("PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE") {
+        copy_prebuilt(&prebuilt, out_dir, artifact);
+        return;
+    }
+
+    // No cargo-time build path: the guest is a Linux kernel + rootdisk. Always
     // placeholder absent the prebuilt hatch, on every platform.
     write_placeholder(out_dir, artifact);
 }

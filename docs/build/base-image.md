@@ -77,9 +77,11 @@ Node v24.16.0, the Active LTS) captured 2026-06-09 via `docker buildx
 imagetools inspect node:24-trixie-slim`. Bun donor digest (multi-arch
 index; Bun 1.3.14, the stable Zig `1` line — do not bump across the
 Zig->Rust rewrite boundary) captured 2026-06-17 via `docker buildx
-imagetools inspect oven/bun:1-debian`. The same Node and Bun digests are
-pinned in `assets/macos-guest/Containerfile` — bump each pin in lockstep
-across both files.
+imagetools inspect oven/bun:1-debian`. The same three digests (Debian +
+Node + Bun) are pinned in `assets/macos-guest/Containerfile`,
+`assets/windows-guest/Containerfile`, and
+`assets/firecracker-guest/Containerfile` — bump each pin in lockstep across
+all four files.
 
 To bump:
 
@@ -142,6 +144,43 @@ du -sh /tmp/rootfs
 ls -la /tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint
 /tmp/rootfs/usr/local/bin/proxenos-agent-entrypoint /bin/echo it-runs
 ```
+
+## Firecracker micro-VM guest (byzantion/8.2)
+
+The Linux Firecracker micro-VM tier (ADR 0023) embeds a two-file guest —
+`vmlinux` (an ELF Linux kernel) + `rootdisk.ext4` (a read-only ext4 rootdisk
+of the same Debian-trixie userland) — as `proxenos-firecracker-guest.tar.zst`,
+consumed by `firecracker_guest_image.rs` (the `.hash`-sentinel unpack, the
+`macos_guest_image` twin). Like the Windows guest, it is **never built at
+cargo time** (the kernel compile is minutes); `build.rs` supplies it via the
+`PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE` hatch, else an empty placeholder
+(the tier is then absent).
+
+Build it out-of-band on a Linux host with `podman` (typically Odin), then
+point the hatch at it and rebuild `proxd`:
+
+```bash
+# Kernel compile ~3-4 min (cached in $OUT_DIR/vmlinux after the first run).
+OUT_DIR=$(mktemp -d) \
+WORKSPACE_DIR=/path/to/project-proxenos \
+bash assets/firecracker-guest/build.sh
+# -> $OUT_DIR/proxenos-firecracker-guest.tar.zst  (vmlinux + rootdisk.ext4)
+
+PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=$OUT_DIR/proxenos-firecracker-guest.tar.zst \
+  cargo build -p proxenos-daemon --release
+```
+
+The kernel (`build-kernel.sh`) is `linux-6.6.87`, x86_64 `defconfig` + the
+virtio delta (`VIRTIO_MMIO`(+cmdline devices)/`VIRTIO_BLK`/`VIRTIO_VSOCKETS`)
++ the in-guest-MAC delta (`SECURITY_LANDLOCK` + `SECCOMP_FILTER` + `MEMCG`) —
+the tier runs the full in-guest MAC stack (ADR 0023 decision 5), unlike the
+AVF/HCS guests. `make vmlinux` (ELF), not `bzImage`. x86_64 only
+(aarch64-linux is `future/0051`).
+
+<!-- Firecracker guest SHA-256 baselines are recorded at the byzantion/8.2
+     close (after the first Odin build), in the "Verifying a rebuild" block
+     below, beside the macOS/Linux/Windows baselines. The runtime net is the
+     firecracker_guest_image.rs .hash sentinel. -->
 
 ## Reproducibility
 

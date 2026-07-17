@@ -172,6 +172,30 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // byzantion/8.2: unpack the bundled Firecracker micro-VM guest image
+    // (vmlinux + rootdisk.ext4) if the embedded archive's hash differs from the
+    // on-disk `.hash`. The Linux Firecracker backend wires the two files into
+    // every micro-VM it spawns. On non-Linux daemons — and on a Linux daemon
+    // built without the embedded image — this is `NotApplicable`, and the
+    // micro-VM tier is left absent (below).
+    let firecracker_unpack =
+        proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
+            .context("unpack bundled Firecracker guest image")?;
+    match &firecracker_unpack {
+        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "Firecracker guest image unpacked");
+        }
+        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("Firecracker guest image up-to-date");
+        }
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!(
+                "Firecracker guest image: empty embedded archive (skipped on non-Linux, \
+                 or a Linux build without PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
+            );
+        }
+    }
+
     let audit: Arc<dyn AuditLog> = Arc::new(
         SqliteAuditLog::open(store.pool().clone())
             .await
@@ -573,14 +597,22 @@ async fn main() -> anyhow::Result<()> {
                         .map(std::path::PathBuf::from)
                 })
                 .unwrap_or_else(|| std::path::PathBuf::from("firecracker"));
-            // Guest artifacts are env-sourced (spike-grade) in 8.1; the
-            // embedded, digest-pinned image lands at 8.2.
-            let fc_kernel =
-                std::env::var_os("PROXENOS_FIRECRACKER_GUEST_KERNEL").map(std::path::PathBuf::from);
-            let fc_rootdisk = std::env::var_os("PROXENOS_FIRECRACKER_GUEST_ROOTDISK")
-                .map(std::path::PathBuf::from);
-            match (probe_host(&fc_binary), fc_kernel, fc_rootdisk) {
-                (Ok(()), Some(guest_kernel), Some(guest_rootdisk)) => {
+            // Guest artifacts come from the embedded, digest-pinned image
+            // (byzantion/8.2), unpacked above via
+            // `firecracker_guest_image::unpack_if_needed`. There is no runtime
+            // path override: the embedded image is the only source, so a real
+            // sandbox always runs the SHA-256-validated guest (an env override
+            // would bypass that validation). The tier is OFFERED iff the probe
+            // passes AND the image unpacked.
+            let image_ready = matches!(
+                firecracker_unpack,
+                proxenos_sandbox::UnpackOutcome::Unpacked { .. }
+                    | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
+            );
+            match (probe_host(&fc_binary), image_ready) {
+                (Ok(()), true) => {
+                    let paths =
+                        proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
                     let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
                     let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
                         state_dir: state_dir.clone(),
@@ -589,8 +621,8 @@ async fn main() -> anyhow::Result<()> {
                         attribution: attribution.clone(),
                         broker: broker.clone(),
                         firecracker_binary: fc_binary,
-                        guest_kernel,
-                        guest_rootdisk,
+                        guest_kernel: paths.kernel,
+                        guest_rootdisk: paths.rootdisk,
                         // 8.4 wires the egress + inference data planes.
                         egress: None,
                         inference: None,
@@ -606,19 +638,15 @@ async fn main() -> anyhow::Result<()> {
                     );
                     registry = registry.with_firecracker(fc);
                 }
-                (Ok(()), kernel, rootdisk) => {
-                    let reason = "guest image not resolved (set \
-                                  PROXENOS_FIRECRACKER_GUEST_KERNEL + \
-                                  PROXENOS_FIRECRACKER_GUEST_ROOTDISK; the embedded \
-                                  image lands at byzantion/8.2)";
-                    tracing::info!(
-                        have_kernel = kernel.is_some(),
-                        have_rootdisk = rootdisk.is_some(),
-                        "firecracker (micro-VM) tier ABSENT: {reason}"
-                    );
+                (Ok(()), false) => {
+                    let reason = "embedded Firecracker guest image is empty — build proxd with \
+                                  PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<path to \
+                                  proxenos-firecracker-guest.tar.zst> (assets/firecracker-guest/\
+                                  build.sh)";
+                    tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
                     registry = registry.with_vm_tier_absent_reason(reason.to_string());
                 }
-                (Err(probe_err), _, _) => {
+                (Err(probe_err), _) => {
                     tracing::info!("firecracker (micro-VM) tier ABSENT: {probe_err}");
                     registry = registry.with_vm_tier_absent_reason(probe_err.to_string());
                 }

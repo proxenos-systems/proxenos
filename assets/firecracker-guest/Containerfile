@@ -1,0 +1,107 @@
+# Proxenos Firecracker micro-VM guest image (byzantion/8.2, ADR 0023).
+# Built for linux/amd64 — Firecracker on the Linux fleet seats is x86_64
+# (aarch64-linux is named-deferred, future/0051).
+#
+# Two stages, mirroring assets/macos-guest/Containerfile:
+#
+# 1. `rootfs` — the production rootfs packaged into `rootdisk.ext4` (a
+#    read-only ext4 image on virtio-block, EROFS-enforced at the mount layer).
+#    Minimal Debian Trixie slim + Node 24 + Bun + the statically-linked
+#    proxenos-agent-entrypoint (x86_64-musl) + a boot trampoline. Unlike the
+#    AVF guest, this carries NO distro kernel — the ELF `vmlinux` is built
+#    separately by build-kernel.sh (Firecracker loads kernel + rootdisk as two
+#    files; nothing kernel-ish lives in the rootfs).
+#
+# 2. `builder` — extends `rootfs` with e2fsprogs, used only at build time by
+#    build.sh to run `mkfs.ext4 -d` against the exported rootfs. The mkfs
+#    binary never reaches the packaged image.
+#
+# The three donor digests are pinned in lockstep with the other three guest
+# Containerfiles (assets/base-image, assets/macos-guest, assets/windows-guest);
+# bump all four together. Same Debian snapshot => the same userland the base
+# image + AVF/HCS guests ship, which is the "same proxenos-agent-entrypoint
+# runs everywhere" property the platform relies on.
+
+# ---- Stage 0: Node.js LTS donor ----
+FROM node:24-trixie-slim@sha256:05c08ce4291e9a58f59456a7985176defb12cdd42271f35ff81a3e167ea61d4c AS node
+
+# ---- Stage 0b: Bun donor ----
+FROM oven/bun:1-debian@sha256:9dba1a1b43ce28c9d7931bfc4eb00feb63b0114720a0277a8f939ae4dfc9db6f AS bun
+
+# ---- Stage 1: rootfs (packaged into rootdisk.ext4) ----
+FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# `curl` + `git` are the in-guest HTTP(S) clients for mediated egress (the
+# byzantion/8.4 data plane); `ca-certificates` supplies TLS trust roots for the
+# real-HTTPS allow path. `kmod` is NOT needed: the Firecracker guest kernel
+# builds virtio-vsock / virtio-blk in (=y), so nothing is modprobe'd at boot
+# (contrast the AVF guest, whose distro cloud kernel ships those as modules).
+# `--no-install-recommends` keeps firmware/busybox-init out.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        git \
+ && rm -rf /var/lib/apt/lists/*
+
+# Node.js LTS runtime from the donor stage: the `node` binary + the npm/corepack
+# module tree with bin symlinks recreated. Mirrors the base image / AVF guest so
+# a recipe's userland is identical across backends.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
+
+# Bun runtime from the donor stage — a single binary.
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+
+# The static-pie x86_64-musl entrypoint, staged into the build context by
+# build.sh from target/x86_64-unknown-linux-musl/release/.
+COPY proxenos-agent-entrypoint /sbin/proxenos-agent-entrypoint
+RUN chmod 0755 /sbin/proxenos-agent-entrypoint
+
+# Pre-provisioned mount points. The rootdisk is mounted read-only, so the
+# entrypoint cannot mkdir a mount point at boot — but `mount` overlays an
+# existing empty dir even on a read-only rootfs, so bake the canonical ones
+# here (the AVF pre-baked-mountpoint rule):
+#   /workspace /scratch /harness -- the recipe tmpfs scratch + the seeded
+#     harness's Work mount (proxenos-recipes/src/defaults.rs);
+#   /run/proxenos -- a mountpoint the base userland expects to exist (on the
+#     micro-VM tier the daemon socket + inference are vsock, not bind-mounts,
+#     so nothing is mounted here — but it exists so the landlock pass and any
+#     userland reference resolve);
+#   /dev/pts -- the devpts instance the trampoline mounts for PTY attach
+#     (the youki PTY-twin lesson: a missing /dev/pts breaks openpty).
+# /proc and /sys already exist in the Debian base rootfs; the trampoline mounts
+# them (the RO-rootdisk boot has no initramfs to pre-mount pseudo-filesystems).
+RUN mkdir -p /workspace /scratch /harness /run/proxenos /dev/pts
+
+# Boot trampoline `init=` target. Unlike the AVF trampoline (which modprobes
+# vsock/virtiofs and relies on Debian initramfs-tools having pre-mounted the
+# pseudo-filesystems before switch_root), the Firecracker guest boots the ELF
+# kernel DIRECTLY into this script from the RO ext4 rootdisk — nothing is
+# mounted except /dev (CONFIG_DEVTMPFS_MOUNT=y auto-mounts devtmpfs). So the
+# trampoline mounts the pseudo-filesystems the entrypoint + the in-guest MAC
+# stack need (/proc for the cmdline, /sys, /dev/pts for PTY), then execs PID 1.
+# virtio-vsock/blk are built into the kernel, so there is no modprobe.
+RUN printf '%s\n' \
+        '#!/bin/sh' \
+        '# Proxenos Firecracker init trampoline (RO ext4 rootdisk, no initramfs):' \
+        '# mount the pseudo-filesystems, then exec PID 1. virtio is built-in.' \
+        'mount -t proc     proc   /proc    2>/dev/null' \
+        'mount -t sysfs    sysfs  /sys     2>/dev/null' \
+        'mount -t devpts   devpts /dev/pts 2>/dev/null' \
+        'exec /sbin/proxenos-agent-entrypoint "$@"' \
+    > /sbin/proxenos-init \
+ && chmod 0755 /sbin/proxenos-init
+
+# ---- Stage 2: builder (mkfs.ext4 -d helper, never packaged) ----
+FROM rootfs AS builder
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+        e2fsprogs \
+ && rm -rf /var/lib/apt/lists/*
