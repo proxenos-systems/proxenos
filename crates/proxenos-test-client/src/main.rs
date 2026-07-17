@@ -949,16 +949,22 @@ async fn sandbox_dispatch(
             label,
             name_hint,
         } => {
-            // Loud on an unknown kind — the old catch-all silently mapped
-            // any string to "native", the exact silent-tier-movement the
-            // isolation contract forbids (byzantion/8.3).
-            if !matches!(kind.as_str(), "native" | "native-vm" | "wasm") {
-                return Err(anyhow!(
-                    "--kind must be one of native | native-vm | wasm (got {kind:?})"
-                ));
-            }
+            // ONE mapping, loud on an unknown kind — a catch-all here would
+            // be the silent tier movement the isolation contract forbids
+            // (byzantion/8.3); build_spec_payload takes the mapped enum so
+            // there is no second string list to drift.
+            let kind_requested = match kind.as_str() {
+                "native" => sbx::SandboxKindRequestProto::SandboxKindRequestNative,
+                "native-vm" => sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
+                "wasm" => sbx::SandboxKindRequestProto::SandboxKindRequestWasm,
+                other => {
+                    return Err(anyhow!(
+                        "--kind must be one of native | native-vm | wasm (got {other:?})"
+                    ));
+                }
+            };
             let spec_payload = build_spec_payload(
-                kind,
+                kind_requested,
                 *memory_bytes,
                 *cpu_millicores,
                 *wall_time_ms,
@@ -1005,21 +1011,13 @@ async fn sandbox_dispatch(
 /// are left at their inert defaults — enough to exercise the create
 /// RPC end-to-end; richer specs are a daemon-side concern.
 fn build_spec_payload(
-    kind: &str,
+    kind_requested: sbx::SandboxKindRequestProto,
     memory_bytes: u64,
     cpu_millicores: u32,
     wall_time_ms: u64,
     label: &str,
     name_hint: &str,
 ) -> Vec<u8> {
-    // "native-vm" (byzantion/8.3) requests the separate-kernel floor. The
-    // dispatch site validates the string, so the fallback arm here is only
-    // the documented "native" default.
-    let kind_requested = match kind {
-        "wasm" => sbx::SandboxKindRequestProto::SandboxKindRequestWasm,
-        "native-vm" => sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
-        _ => sbx::SandboxKindRequestProto::SandboxKindRequestNative,
-    };
     let spec = sbx::SandboxSpecProto {
         kind_requested: kind_requested as i32,
         limits: Some(sbx::ResourceLimitsProto {
@@ -2794,11 +2792,23 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             },
         })
     });
+    // byzantion/8.3: the tier is a first-class recipe property (the seeds
+    // request the VM floor) — surfaced so `recipe list`/`get` show it. The
+    // UNSPECIFIED zero decodes as native (the documented decode default);
+    // an unknown future value renders a placeholder, never a wrong tier.
+    let kind_requested = match sbx::SandboxKindRequestProto::try_from(r.kind_requested) {
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestWasm) => "wasm",
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm) => "native_vm",
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNative)
+        | Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified) => "native",
+        Err(_) => "<unknown kind>",
+    };
     json!({
         "id": r.id,
         "name": r.name,
         "recipe_version": r.recipe_version,
         "enabled": r.enabled,
+        "kind_requested": kind_requested,
         "lifetime": recipe_lifetime_str(r.lifetime),
         "entrypoint": r.entrypoint,
         "setup_command": r.setup_command.as_ref().map(|s| Value::from(s.argv.clone())),

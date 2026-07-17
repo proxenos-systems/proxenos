@@ -1887,9 +1887,14 @@ pub async fn set_class_override(
 /// Firecracker; the GuestTmpfs realization refuses host paths). These
 /// drivers instead register a container-tier copy of the seed — ledger
 /// 12's recorded remedy (`recipe register --tier container`), exercised
-/// for real — and launch that. Every other lane (macOS AVF, the future FC
-/// lane) launches the seed unedited: `NativeVm` resolves to the platform
-/// VM there and role mounts keep their Bind realization.
+/// for real — and launch that. The macOS lane launches the seed unedited
+/// (`NativeVm` resolves to AVF; role mounts keep their Bind realization,
+/// so the drivers' host paths still apply). CAUTION for the 8.5 FC lane:
+/// a Linux `native_linux_vm` driver ALSO gets the seed unedited from this
+/// helper, but its realization is GuestTmpfs — such a driver must launch
+/// with NO host paths (the existing `recipe_launch_or_skip`, which always
+/// supplies both, would be refused; the FC lane needs its own launch
+/// helper).
 pub async fn launchable_recipe_id(
     d: &mut LiveDaemon,
     recipe_cap: &str,

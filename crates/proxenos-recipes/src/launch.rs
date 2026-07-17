@@ -124,6 +124,16 @@ pub fn resolve_launch(
     recipe.validate()?;
 
     // ---- params ↔ mount_spec reconciliation (all-or-nothing, loud) ------
+    // Under GuestTmpfs every role is guest scratch, so ANY supplied host
+    // path — declared role or not, absolute or not — gets THE tier refusal
+    // (checked FIRST so a shape nit never masks the operator's actual
+    // problem: this launch takes no host paths at all; byzantion/8.3).
+    if realization == MountRealization::GuestTmpfs && !params.host_paths.is_empty() {
+        return Err(RecipeError::InvalidLaunchParams(
+            "host path supplied for a role realized as guest tmpfs under \
+             the micro-VM tier; host-visible mounts are docs/future/0049",
+        ));
+    }
     let mut seen_param_roles: Vec<MountRole> = Vec::new();
     for (role, host) in &params.host_paths {
         if seen_param_roles.contains(role) {
@@ -140,15 +150,6 @@ pub fn resolve_launch(
         if !recipe.mount_spec.iter().any(|m| m.role == *role) {
             return Err(RecipeError::InvalidLaunchParams(
                 "host path supplied for a role the recipe does not mount",
-            ));
-        }
-        // Under GuestTmpfs every declared role is guest scratch — a
-        // supplied host path would be silently unmountable, so it is a
-        // typed refusal instead (never a silent drop; byzantion/8.3).
-        if realization == MountRealization::GuestTmpfs {
-            return Err(RecipeError::InvalidLaunchParams(
-                "host path supplied for a role realized as guest tmpfs under \
-                 the micro-VM tier; host-visible mounts are docs/future/0049",
             ));
         }
     }

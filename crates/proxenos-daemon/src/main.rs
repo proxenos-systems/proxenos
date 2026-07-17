@@ -930,23 +930,46 @@ async fn main() -> anyhow::Result<()> {
     // by hand (`recipe register`) if the flip is wanted on a modified row.
     let vm_floor_sentinel = state_dir.join("default-recipes-vm-floor.seeded");
     if !vm_floor_sentinel.exists() {
-        let pairs: Vec<(
-            proxenos_recipes::HarnessRecipe,
-            proxenos_recipes::HarnessRecipe,
-        )> = [
-            proxenos_recipes::claude_code_broker_recipe(),
-            proxenos_recipes::pi_broker_recipe(),
-            proxenos_recipes::opencode_broker_recipe(),
-        ]
-        .into_iter()
-        .map(|new| {
-            // The prior generation's exact shape = today's builder with the
-            // one flipped field restored (nothing else changed at 8.3).
+        // Per recipe: every KNOWN shape a stock (never-touched) install may
+        // hold. Base = today's builder with the one 8.3-flipped field
+        // restored. claude-code additionally has the pre-v1.0/8.6 `/work`
+        // era: the 7672cc9 rename amended the builder IN PLACE under the
+        // already-tripped `default-recipes-v2` sentinel, so an install
+        // first seeded in the [v1.0/7.4, v1.0/8.6) window still carries
+        // `/work` in the harness mount's guest path and the env values —
+        // without that shape here, the flip would mislabel such a stock
+        // row "operator-modified" and permanently skip it. pi/opencode
+        // postdate the rename (v1.0/phase-11): exactly one prior shape.
+        let unflip = |new: &proxenos_recipes::HarnessRecipe| {
             let mut old = new.clone();
             old.kind_requested = proxenos_sandbox::SandboxKindRequest::Native;
-            (old, new)
-        })
-        .collect();
+            old
+        };
+        let work_era = |base: &proxenos_recipes::HarnessRecipe| {
+            let mut r = base.clone();
+            for m in &mut r.mount_spec {
+                if m.guest_path == std::path::Path::new("/harness") {
+                    m.guest_path = "/work".into();
+                }
+            }
+            for e in &mut r.extra_env {
+                e.value = e.value.replace("/harness", "/work");
+            }
+            r
+        };
+        let cc = proxenos_recipes::claude_code_broker_recipe();
+        let pi = proxenos_recipes::pi_broker_recipe();
+        let oc = proxenos_recipes::opencode_broker_recipe();
+        let cc_old = unflip(&cc);
+        let cc_work_era = work_era(&cc_old);
+        let pairs: Vec<(
+            Vec<proxenos_recipes::HarnessRecipe>,
+            proxenos_recipes::HarnessRecipe,
+        )> = vec![
+            (vec![cc_old, cc_work_era], cc),
+            (vec![unflip(&pi)], pi),
+            (vec![unflip(&oc)], oc),
+        ];
         match recipe_registry_concrete.reseed_recipes(&pairs).await {
             Ok(outcomes) => {
                 if let Err(e) = std::fs::write(&vm_floor_sentinel, "claude-code pi opencode\n") {
@@ -960,11 +983,15 @@ async fn main() -> anyhow::Result<()> {
                 }
                 for (name, outcome) in &outcomes {
                     if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
+                        // The remedy names the remove step: the modified row
+                        // still holds the enabled name, so a bare re-register
+                        // would hit the unique-enabled-name conflict.
                         tracing::warn!(
                             recipe = %name,
                             "vm-floor reseed skipped an operator-modified default recipe; \
-                             re-register it with `recipe register --tier separate-kernel` \
-                             if the VM floor is wanted"
+                             if the VM floor is wanted, `recipe remove <id>` the modified \
+                             row and re-register it with `recipe register --tier \
+                             separate-kernel` (or register the copy under a new name)"
                         );
                     }
                 }

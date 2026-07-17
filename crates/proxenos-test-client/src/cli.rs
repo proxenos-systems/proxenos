@@ -633,16 +633,18 @@ pub enum RecipeCommand {
     /// Show the `NetworkPolicy` a recipe would launch with (tag-60).
     Policy { recipe_id: String },
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
-    /// mount's host path; `--harness` supplies the harness mount's host path
-    /// (each required iff the recipe declares that role AND runs on the
-    /// container tier). For a Linux VM-floor recipe (byzantion/8.3) OMIT
-    /// both: the roles are guest-local tmpfs scratch, and a supplied host
-    /// path is refused (`docs/future/0049`).
+    /// mount's host path; `--harness` supplies the harness mount's host path.
+    /// Each is required iff the recipe declares that role — EXCEPT on Linux
+    /// for a VM-floor (`separate-kernel`) recipe, where the roles are
+    /// guest-local tmpfs scratch: OMIT both there, a supplied host path is
+    /// refused (byzantion/8.3, `docs/future/0049`). On macOS/Windows a
+    /// VM-floor recipe still takes host paths (the platform VM has host
+    /// shares).
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
-        /// Host path bound at the recipe's `workspace` mount role (container
-        /// tier only — omit for a Linux VM-floor recipe).
+        /// Host path bound at the recipe's `workspace` mount role. Omit for
+        /// a Linux VM-floor recipe (guest tmpfs — a supplied path refuses).
         #[arg(long)]
         workspace: Option<String>,
         /// Host path bound at the recipe's `harness` mount role, if it has one.
