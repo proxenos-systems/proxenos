@@ -197,6 +197,15 @@ pub(crate) fn adapter_error_wire_code(err: &AdapterError) -> (&'static str, Stri
     }
 }
 
+/// The ADR 0012 dev hatch: set `PROXENOS_ALLOW_NONLOCAL_BACKENDS` (any value)
+/// to admit non-loopback local backends at registration — bring-up flows only,
+/// never a shipped posture (the `PROXENOS_SKIP_BACKEND_DOCTOR` precedent).
+/// Read once per process; per-call cost is a cached bool.
+fn allow_nonlocal_backends() -> bool {
+    static ALLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOW.get_or_init(|| std::env::var("PROXENOS_ALLOW_NONLOCAL_BACKENDS").is_ok())
+}
+
 /// Handles `RegisterBackend`: a `PoolManage`-gated write registering a backend
 /// instance; the daemon stamps its own node identity — the client never
 /// asserts one.
@@ -240,6 +249,27 @@ pub(crate) async fn handle_register_backend(
         Ok(c) => c,
         Err(e) => return map_pool_error_to_wire(conn, request_id, e).await,
     };
+    // ADR 0012 (registration-enforcement addendum): local backends are
+    // loopback-only — the mesh is the only supported off-box inference path.
+    if config.violates_loopback_rule() {
+        if !allow_nonlocal_backends() {
+            return map_pool_error_to_wire(
+                conn,
+                request_id,
+                PoolError::InvalidDescriptor(
+                    "a local backend's endpoint_url must be loopback (ADR 0012); \
+                     serve off-box models over the mesh, or set \
+                     PROXENOS_ALLOW_NONLOCAL_BACKENDS for a dev bring-up",
+                ),
+            )
+            .await;
+        }
+        tracing::warn!(
+            endpoint_url = %config.endpoint_url,
+            "admitting a non-loopback local backend via the \
+             PROXENOS_ALLOW_NONLOCAL_BACKENDS dev hatch (ADR 0012)"
+        );
+    }
     match registry.register_backend(config, session_id).await {
         Ok(id) => {
             send_pool_frame(

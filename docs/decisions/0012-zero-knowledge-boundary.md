@@ -153,6 +153,29 @@ path, so multi-user/observability/policy features never generate cert churn.
   backends + mesh federation; no supported configuration exposes a plaintext port.
   The easy thing is the secure thing.
 
+> ⚠ **Addendum (2026-07-16): the localhost-only line is now ENFORCED at backend
+> registration.** Until now nothing checked it, and an expedient plaintext-LAN
+> registration (a dogfood daemon consuming another box's vLLM directly) slid
+> through on exactly that gap. The daemon now REFUSES (`bad_request`) a
+> registration whose `endpoint_url` host is not loopback (`localhost`,
+> 127.0.0.0/8, `::1`) when the backend is local by EITHER signal — a
+> local-engine `BackendKind` (proto tags 1–99) or
+> `sovereignty_default = Local` — since either signal alone is evadable by
+> mis-declaring the other. Hosted providers are exempt (remote endpoints are
+> their nature; the hosted gate already keeps them off the mesh). Dev escape
+> hatch: `PROXENOS_ALLOW_NONLOCAL_BACKENDS` on the daemon (bring-up flows
+> only, never a shipped posture — the `PROXENOS_SKIP_BACKEND_DOCTOR` idiom).
+> The check is registration-time only; previously stored rows keep probing.
+> Enforcement site: `handle_register_backend` /
+> `BackendConfig::violates_loopback_rule`.
+>
+> Context recorded with the same decision: the dogfood selfhost daemons became
+> ordinary members of the operator's production fleet (membership ≠ authority;
+> the capability envelope stays the containment). The explicit trigger to
+> revisit that co-mingling is when a dedicated root-of-trust device is
+> available for a separate dev fleet (a second ceremony domain) or dev pools
+> start polluting production routing in practice.
+
 ## Consequences
 
 - **Resolves `0011`'s `mesh_ip` bind-vs-assign (→ bind / N) and tightens `0011`

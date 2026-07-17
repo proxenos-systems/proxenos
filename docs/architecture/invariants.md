@@ -1774,6 +1774,28 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   localhost backend — never a direct cross-host backend connection or an exposed
   plain-HTTP port), so no supported configuration exposes a plaintext port and the
   secure configuration is the path of least resistance.
+- **Local backends are loopback-only, ENFORCED at registration (ADR 0012 addendum
+  2026-07-16).** `handle_register_backend` REFUSES (`bad_request`, via the existing
+  `PoolError::InvalidDescriptor` mapping — no new wire code, IPC tag, or audit kind)
+  any registration whose `endpoint_url` host is not loopback (`localhost`,
+  127.0.0.0/8, `::1`) when the backend is local by EITHER signal: a local-engine
+  `BackendKind` (the proto tag 1–99 convention; `BackendKind::is_local_engine` is an
+  exhaustive within-crate match, so a new kind must be classified at compile time,
+  and a codec test pins it to the tag convention) OR
+  `sovereignty_default = SovereigntyClass::Local` — either signal alone is evadable
+  by mis-declaring the other. Hosted providers are exempt: remote endpoints are
+  their nature, and the hosted gate already keeps them off the mesh. Malformed or
+  host-less URLs fall through to insert-time normalization (which refuses them with
+  its own message). The dev escape hatch is `PROXENOS_ALLOW_NONLOCAL_BACKENDS` on
+  the daemon process — read once per process, each admitted violation logged at
+  `warn` — a test/dev bring-up hatch, never a shipped posture (the
+  `PROXENOS_SKIP_BACKEND_DOCTOR` idiom). The check is REGISTRATION-TIME ONLY:
+  reconcile/probe never re-validates locality, so rows registered before the guard
+  (or through the hatch) keep probing — retiring them is an operator action, not a
+  daemon sweep. Predicate: `BackendConfig::violates_loopback_rule`
+  (`proxenos-pools/src/registry.rs`); guard site: `handle_register_backend`
+  (`proxenos-kernel/src/dispatch/pools.rs`); e2e: `pools_e2e.rs` (refusal arm +
+  the hatch-admits twin).
 - **Cert/root signing is P-256/ECDSA, one algorithm per `format_version` (ADR 0011).**
   Device and root signing keys are P-256/ECDSA, hardware-resident in each platform's
   secure element (Secure Enclave / StrongBox / TPM), with EXACTLY one signature

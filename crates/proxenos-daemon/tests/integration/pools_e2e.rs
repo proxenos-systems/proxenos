@@ -286,6 +286,26 @@ async fn pool_management_through_ipc() -> Result<()> {
         other => return Err(anyhow!("malformed url should error: {other:?}")),
     }
 
+    // ADR 0012 addendum: a non-loopback endpoint on a local backend (the
+    // helper's config is kind mlx / sovereignty Local) -> bad_request naming
+    // the rule. The hatch-admits twin is its own daemon spawn below.
+    match register_backend(&mut d, &cap, "http://192.168.1.107:8000/v1").await? {
+        proto::server_frame::Body::Error(e) => {
+            anyhow::ensure!(
+                e.code == "bad_request",
+                "loopback guard: {} {}",
+                e.code,
+                e.message
+            );
+            anyhow::ensure!(e.message.contains("loopback"), "guard msg: {}", e.message);
+        }
+        other => {
+            return Err(anyhow!(
+                "non-loopback local register should error: {other:?}"
+            ));
+        }
+    }
+
     // list_pools / list_routable_pools are empty (no probe ran) but authorized.
     for body in [
         {
@@ -448,6 +468,28 @@ async fn pool_rpcs_require_pool_manage() -> Result<()> {
             anyhow::ensure!(e.code == "not_found", "got {} {}", e.code, e.message);
         }
         other => return Err(anyhow!("unknown cap should be not_found: {other:?}")),
+    }
+    Ok(())
+}
+
+/// ADR 0012 (registration-enforcement addendum), the hatch arm: with
+/// `PROXENOS_ALLOW_NONLOCAL_BACKENDS` set on the daemon, a non-loopback local
+/// backend registers (bring-up flows) — the refusal arm lives inside
+/// `pool_management_through_ipc`. Its own spawn because the hatch is read once
+/// per daemon process.
+#[tokio::test]
+async fn loopback_guard_hatch_admits_nonlocal_backend() -> Result<()> {
+    let _serial = serial_guard().await;
+    let mut d = LiveDaemon::spawn_with_env(&[("PROXENOS_ALLOW_NONLOCAL_BACKENDS", "1")]).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "pool_manage")?;
+    match register_backend(&mut d, &cap, "http://192.168.7.7:8000/v1").await? {
+        proto::server_frame::Body::RegisterBackend(r) => {
+            anyhow::ensure!(!r.backend_id.is_empty(), "hatch register returned no id");
+        }
+        other => return Err(anyhow!("hatch should admit the register: {other:?}")),
     }
     Ok(())
 }

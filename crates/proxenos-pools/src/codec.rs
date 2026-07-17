@@ -699,6 +699,27 @@ mod tests {
         CredentialId::from_str("00000000-0000-4000-8000-000000000003").unwrap()
     }
 
+    /// `is_local_engine` must agree with the durable proto tag convention
+    /// (local engines 1–99, hosted providers 100+) — the ADR 0012 loopback
+    /// guard keys on it. Extend the list when a kind lands; the exhaustive
+    /// match in `is_local_engine` already forces the classification itself.
+    #[test]
+    fn is_local_engine_matches_proto_tag_convention() {
+        for kind in [
+            BackendKind::Mlx,
+            BackendKind::Lemonade,
+            BackendKind::Vllm,
+            BackendKind::LmStudio,
+            BackendKind::OpenAiCompatible,
+            BackendKind::Anthropic,
+            BackendKind::OpenAi,
+            BackendKind::Google,
+        ] {
+            let tag = backend_kind_to_proto(kind) as i32;
+            assert_eq!(kind.is_local_engine(), tag < 100, "{kind:?} (tag {tag})");
+        }
+    }
+
     fn sample_backend() -> BackendInstance {
         BackendInstance {
             id: bid(),

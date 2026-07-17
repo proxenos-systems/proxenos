@@ -118,6 +118,17 @@ impl LiveDaemon {
     /// are created only by the probe write surface), so it spawns with a
     /// short interval instead of the default far-out pin.
     pub async fn spawn_with_probe_interval(probe_interval_secs: u64) -> Result<Self> {
+        Self::spawn_inner(probe_interval_secs, &[]).await
+    }
+
+    /// Spawn with extra environment on the daemon process — for tests
+    /// exercising a daemon env hatch (e.g. the ADR 0012
+    /// `PROXENOS_ALLOW_NONLOCAL_BACKENDS` loopback-guard override).
+    pub async fn spawn_with_env(extra_env: &[(&str, &str)]) -> Result<Self> {
+        Self::spawn_inner(86_400, extra_env).await
+    }
+
+    async fn spawn_inner(probe_interval_secs: u64, extra_env: &[(&str, &str)]) -> Result<Self> {
         let state_dir = TempDir::new().context("create tempdir")?;
         let daemon_bin = env!("CARGO_BIN_EXE_proxd");
         // macOS AVF `create()` needs the `com.apple.security.virtualization`
@@ -160,6 +171,7 @@ impl LiveDaemon {
             // discovery file keeps client wiring transparent.
             .env("TMPDIR", state_dir.path())
             .env("XDG_RUNTIME_DIR", state_dir.path())
+            .envs(extra_env.iter().copied())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
             .spawn()

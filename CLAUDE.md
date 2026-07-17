@@ -894,7 +894,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - Self-host / no-plaintext (ADR 0012): the coordinator control channel is
   mesh-trust-root-authenticated with no plaintext mode; backends are localhost-only and
   reached *through* the encrypted mesh (iroh QUIC/TLS 1.3); no supported config exposes
-  a plaintext port.
+  a plaintext port. ENFORCED at registration since the 2026-07-16 addendum: a
+  non-loopback `endpoint_url` on a local backend (either signal — local-engine kind OR
+  sovereignty `Local`) refuses `bad_request`; dev hatch
+  `PROXENOS_ALLOW_NONLOCAL_BACKENDS` (never a shipped posture).
 - Signature algorithm (ADRs 0011+0015): device/root signing is P-256/ECDSA,
   hardware-resident in each platform's secure element, exactly one algorithm per cert
   `format_version` (no runtime agility); software signing uses RFC 6979;

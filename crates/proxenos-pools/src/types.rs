@@ -108,6 +108,26 @@ pub enum BackendKind {
     Google,
 }
 
+impl BackendKind {
+    /// True for node-local inference engines (the proto tag 1–99 convention),
+    /// false for hosted / remote API providers (tags 100+). One input to the
+    /// ADR 0012 registration-time loopback guard. The match is deliberately
+    /// exhaustive: a new kind must be classified here at compile time, never
+    /// defaulted past the guard.
+    pub fn is_local_engine(self) -> bool {
+        match self {
+            BackendKind::Mlx
+            | BackendKind::Lemonade
+            | BackendKind::Vllm
+            | BackendKind::LmStudio => true,
+            BackendKind::OpenAiCompatible
+            | BackendKind::Anthropic
+            | BackendKind::OpenAi
+            | BackendKind::Google => false,
+        }
+    }
+}
+
 /// The trust / sovereignty domain a backend serves (Amendment 02). This is the
 /// authoritative locality signal (see [`BackendKind`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
