@@ -192,6 +192,29 @@ reconcile path**, failover, and the routing scenario rows (both-flavor
 admission; routes without `allow_hosted`). Confirm the seeded `claude-code`
 recipe resolves to a vLLM pool in a dry-run.
 
+> **CLOSED 2026-07-16.** The test-client CLI already parsed `--kind vllm`
+> (`BackendKindArg::Vllm`, confirmed — nothing to write). `vllm_backend_config`
+> (`Pinned` + `SerializesWithQueue` + `RewardsBatch` + `Local`, optional
+> credential) joined the tests' `common/mod.rs`; the nine-test
+> `vllm_wiremock_e2e` (the `lmstudio_wiremock_e2e` twin over the real adapter +
+> `reconcile_pools` + a real `SqlitePoolRegistry`) pins: the plain/alias/LoRA
+> capture mappings through to the registry (`Resident`, version `0.25.1`
+> recorded, alias dedupe to ONE pool, base+adapter pools), down-backend
+> no-churn, the dead-engine 503 arm (liveness gates discovery), the
+> destructive-empty AND the vLLM-specific **empty-parseable → `Err`** arms
+> (pools survive both), keyless-sends-no-auth, **Bearer attached on
+> `/v1/models` only** (`/health`/`/version` stay bare), and the
+> **401 → invalidate → re-resolve → retry-once** recovery (exactly two
+> `/v1/models` calls — the first local adapter on the hosted-only path).
+> Four endpoint dispatch twins landed in `dispatch_wiremock.rs`: both flavors
+> keyless (rewrite asserted at the mock, client auth dies at ingress, the
+> live-grounded `chatcmpl-*`-id Anthropic body), the keyed arm (backend
+> `Bearer` is the only auth on the wire), and vLLM-to-vLLM before-first-byte
+> failover. The routing scenario rows + the `default_any_alias` dry-run proof
+> landed with M1's flavor commit (same logical unit, noted there). Dispatch
+> itself needed **zero code** — `build_request`'s non-Anthropic arm and
+> `inference_url` already cover `Vllm`, as designed.
+
 ### Milestone vllm/M3 — The live flagship on Odin (Session B; the centerpiece)
 vLLM 0.25.x serving a tool-capable model on Odin (the retained
 `vllm/vllm-openai` image; `--security-opt=label=disable` under podman/SELinux;
