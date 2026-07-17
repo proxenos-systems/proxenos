@@ -309,9 +309,11 @@ pub enum SandboxCommand {
         /// create.
         #[arg(long)]
         lifecycle_cap: String,
-        /// Requested kind: "native" | "wasm". (wasm is rejected until
-        /// milestone 4.6 — useful for exercising the FeatureUnsupported
-        /// path.)
+        /// Requested kind: "native" | "native-vm" | "wasm". `native-vm`
+        /// requests the separate-kernel floor (byzantion/8.3 — Linux:
+        /// Firecracker, or `unavailable` on a KVM-less host; macOS/Windows:
+        /// resolves to the platform VM). (wasm is rejected until milestone
+        /// 4.6 — useful for exercising the FeatureUnsupported path.)
         #[arg(long, default_value = "native")]
         kind: String,
         /// Optional owning-task UUID; empty = session-scoped.
@@ -606,6 +608,17 @@ pub enum RecipeCommand {
         /// runbook in `harness-recipes.md`.
         #[arg(long, default_value_t = false)]
         interactive: bool,
+        /// Isolation tier the registered recipe requests (byzantion/8.3).
+        /// `container` (the default) is the platform's default primitive —
+        /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
+        /// Linux hosts. `separate-kernel` requests the micro-VM floor (the
+        /// seeded defaults' posture): on Linux it requires the Firecracker
+        /// tier (role mounts become guest tmpfs — `--workspace` at launch is
+        /// refused), on macOS/Windows it resolves to the platform VM.
+        /// Rejected with `--interactive` (that runbook is the config-dir
+        /// Bind-mount pattern, container-only — `docs/future/0049`).
+        #[arg(long, value_enum, default_value = "container")]
+        tier: TierArg,
     },
     /// Remove a recipe by id.
     Remove { recipe_id: String },
@@ -621,14 +634,17 @@ pub enum RecipeCommand {
     Policy { recipe_id: String },
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path
-    /// (required iff the recipe declares a `harness` mount — the seeded Claude
-    /// Code recipe does).
+    /// (each required iff the recipe declares that role AND runs on the
+    /// container tier). For a Linux VM-floor recipe (byzantion/8.3) OMIT
+    /// both: the roles are guest-local tmpfs scratch, and a supplied host
+    /// path is refused (`docs/future/0049`).
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
-        /// Host path bound at the recipe's `workspace` mount role.
+        /// Host path bound at the recipe's `workspace` mount role (container
+        /// tier only — omit for a Linux VM-floor recipe).
         #[arg(long)]
-        workspace: String,
+        workspace: Option<String>,
         /// Host path bound at the recipe's `harness` mount role, if it has one.
         #[arg(long)]
         harness: Option<String>,
@@ -640,6 +656,19 @@ pub enum RecipeCommand {
         #[arg(long = "async")]
         submit_async: bool,
     },
+}
+
+/// Isolation tier a registered recipe requests (byzantion/8.3). Clap renders
+/// these kebab-case (`container` / `separate-kernel`); the `main.rs` mapper
+/// sets the built descriptor's `kind_requested`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum TierArg {
+    /// The platform's default sandbox primitive (Linux: the youki
+    /// container) — the register default.
+    Container,
+    /// The micro-VM floor ("at least a separate kernel"; Linux:
+    /// Firecracker — refused `unavailable` on a KVM-less host).
+    SeparateKernel,
 }
 
 /// Which built-in harness `recipe register` builds the descriptor for. Clap

@@ -111,7 +111,15 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
         entrypoint: r.entrypoint.clone(),
         kind_requested: match r.kind_requested {
             SandboxKindRequest::Wasm => "wasm".to_string(),
-            _ => "native".to_string(),
+            SandboxKindRequest::Native => "native".to_string(),
+            // byzantion/8.3: the seeded defaults request the VM floor —
+            // label it, never fold it into "native" (no silent tier
+            // movement, not even at the display layer).
+            SandboxKindRequest::NativeVm => "native_vm".to_string(),
+            // #[non_exhaustive]: a future kind renders as a placeholder
+            // rather than silently mislabeling a tier (the pattern_text
+            // precedent). The register direction rejects it.
+            _ => "<unknown kind>".to_string(),
         },
         limits: RecipeLimitsView {
             memory_bytes: r.limits.memory_bytes,
@@ -200,6 +208,8 @@ fn view_to_recipe(v: &RecipeView) -> Result<HarnessRecipe, AppError> {
         kind_requested: match v.kind_requested.as_str() {
             "wasm" => SandboxKindRequest::Wasm,
             "native" => SandboxKindRequest::Native,
+            // byzantion/8.3: the separate-kernel floor.
+            "native_vm" => SandboxKindRequest::NativeVm,
             other => return Err(bad(format!("unknown sandbox kind: {other}"))),
         },
         limits: ResourceLimits {

@@ -488,8 +488,9 @@ pub struct RecipeView {
     pub setup_command: Option<Vec<String>>,
     /// The harness invocation argv (e.g. `["claude"]`).
     pub entrypoint: Vec<String>,
-    /// `"native"` | `"wasm"` (pane-local projection of the request
-    /// enum; v1.0 launches are native).
+    /// `"native"` | `"native_vm"` | `"wasm"` (pane-local projection of
+    /// the request enum). `"native_vm"` is the separate-kernel floor
+    /// (byzantion/8.3) — the seeded defaults' posture.
     pub kind_requested: String,
     pub limits: RecipeLimitsView,
     pub mount_spec: Vec<RecipeMountView>,

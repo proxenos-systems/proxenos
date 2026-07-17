@@ -48,3 +48,7 @@ pub use types::{
 // Re-export the id newtypes the public API takes so downstream crates
 // import them from one place.
 pub use proxenos_types::{CredentialId, RecipeId};
+// Part of `HarnessRecipe`'s public field surface (`kind_requested`), so
+// callers that build/adjust descriptors need it without a direct
+// proxenos-sandbox edge (byzantion/8.3 — the CLI's `--tier` mapper).
+pub use proxenos_sandbox::SandboxKindRequest;
