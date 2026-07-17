@@ -151,6 +151,28 @@ See also `docs/architecture/capabilities.md`,
   Any change to the match arms requires updated property tests AND the
   table-driven unit tests in lockstep. (`attenuate` IS bounded — child `≤` parent —
   and stays so.)
+- **`SandboxLifecycle` carries the allowed-isolation-tier bound (byzantion/8.3,
+  ADR 0023 D4).** The grant is `SandboxLifecycle { allowed_tiers:
+  Vec<IsolationTier> }` — `IsolationTier { Container, SeparateKernel }`, a
+  self-contained capability-domain enum (the crate cannot see
+  `SandboxKindRequest`; the kernel's `tier_of` bridges: `Native`/`Wasm` ⇒
+  `Container`, `NativeVm` ⇒ `SeparateKernel`). Attenuation is set-subset; the
+  EMPTY set is the lattice bottom — it authorizes creating no tier, while
+  destroy/signal build the empty *required* transient (tier-agnostic, ⊆ any held
+  grant). Create's required grant names exactly the requested tier, so a grant
+  attenuated to `{SeparateKernel}` makes the VM floor MANDATORY for its holder;
+  under-floor is the standing `grant_exceeded` → `permission_denied` denial (no
+  new reason string). **Wire:** the tiered grant is oneof tag **26**
+  (`sandbox_lifecycle_tiered`); tag 6 (`UnitGrant sandbox_lifecycle`) is
+  RETAINED decode-only — a pre-8.3 blob decodes to the MAXIMAL set (the legacy
+  unit grant was unrestricted), distinguished from an explicit-empty (bottom)
+  grant by TAG NUMBER, never by overloading empty (an explicit empty stays
+  expressible — the delegation-safety property a tag-6 in-place swap would have
+  destroyed). An unknown tier value fails decode closed. `IsolationTier::all()`
+  and the codec's two tier maps are the three compile-tripwires a future tier
+  must extend together (the `all_contains_every_isolation_tier` guard +
+  `roundtrip_sandbox_lifecycle_tiered` / `legacy_unit_sandbox_lifecycle_decodes_to_all_tiers`
+  pin this; attenuation proptest + table carry the lattice).
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
   `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
   phases extend the enum and add variants but never renumber. Same rule for the
@@ -960,11 +982,14 @@ See also `docs/architecture/sandboxing.md`,
   routing, and audit are reused unchanged (kinds stay 51; no IPC tag, proto,
   migration, or dep). Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
-  `RecipeManage`.** It issues `SandboxLifecycle` (via `issue_from_template` from the seeded
-  owner template) and `NetworkPolicy` (direct scoped `issue`, grant = EXACTLY the recipe's
+  `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated
+  to EXACTLY the recipe's declared isolation tier — byzantion/8.3; formerly
+  `issue_from_template` from the maximal owner template, recast so a VM-floor recipe's
+  holder is BOUND to the separate-kernel tier) and `NetworkPolicy` (direct scoped `issue`,
+  grant = EXACTLY the recipe's
   declared policy) *before* calling the shared create core, which validates them — the
   `requested ⊆ grant` lattice check holds by construction and the caller cannot widen the
-  policy beyond the recipe. Since v1.0/5.4 it also issues one session-bound credential
+  policy (or the tier) beyond the recipe. Since v1.0/5.4 it also issues one session-bound credential
   HANDLE per declared `CredentialHandleRef`, on the same model: a minimal `CredentialUse`
   capability (that credential + operation, no wider) is minted, checked, and spent on
   `issue_handle` (`handle.issued` audits; 1h TTL — the supervisor resolves once
@@ -981,6 +1006,36 @@ See also `docs/architecture/sandboxing.md`,
   the created sandbox + an error carrying its id — evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests +
   the `recipes_live_e2e{,_macos}` daemon suites.)
+- **VM-floor role mounts realize as guest tmpfs; a supplied host path is a typed
+  refusal, never a silent drop (byzantion/8.3 — ledger 11's `recipe_launch` arm, recast
+  as-built).** `resolve_launch` takes a caller-computed `MountRealization`: the kernel
+  maps Linux × `NativeVm` ⇒ `GuestTmpfs` (Firecracker has no virtio-fs — ADR 0023 D6,
+  `future/0049`); every other platform × kind keeps `HostBind` (macOS AVF realizes Bind
+  as virtio-fs — ledger 12's "semantic no-op" holds; HCS keeps its recorded skip). Under
+  `GuestTmpfs` each role mount becomes `Mount::Tmpfs` at its declared guest path (1 GiB
+  cap per role, riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW
+  set), and BOTH a supplied host path for a role and a read-only role mount (tmpfs has no
+  ro arm; realizing one would silently widen it writable) are `InvalidLaunchParams` →
+  `bad_request` naming `future/0049`. The recipe path can therefore never present a Bind
+  to the FC backend; the backend's own create-time raw-Bind refusal (8.1, hermetically
+  tested) stays the defense-in-depth arm for non-recipe callers — acceptance-5's two
+  enforcement points. The realization knowledge lives in the KERNEL caller so
+  `proxenos-recipes` stays cfg-free and every arm (refusals included) unit-tests on every
+  CI lane.
+- **The seeded brokered recipes request the VM floor; the flip generation is
+  update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
+  builders set `kind_requested: NativeVm`; the interactive-broker variant and the
+  `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
+  silently inherit the floor; `--tier separate-kernel` is the explicit opt-in,
+  `--interactive --tier separate-kernel` is refused — the Bind-mount runbook is
+  container-only). Existing installs flip via the `default-recipes-vm-floor.seeded`
+  generation calling `reseed_recipes` — the update-only companion to the insert-only
+  `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
+  (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped
+  loudly with the re-register remedy, removed rows are never resurrected, and a fresh
+  install's same-boot ordering converges (insert generations seed the flipped builders →
+  the reseed reports `AlreadyNew`). Silent like `seed_recipes` (a startup system action;
+  no audit kind — kinds stay 51).
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
   `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.

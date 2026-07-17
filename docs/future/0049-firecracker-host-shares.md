@@ -9,6 +9,15 @@
 > stay on the youki tier; Bind × VM-floor is a typed refusal at
 > `recipe_launch` and at create).
 
+> **byzantion/8.3 update:** role-based scratch is RESOLVED-for-scratch — a
+> VM-floor recipe's `Workspace`/`Harness` role mounts realize as guest-local
+> tmpfs (`MountRealization::GuestTmpfs`; 1 GiB/role, VM-ephemeral), so the
+> seeded harnesses launch on the tier without host shares. What stays OPEN
+> here is exactly **host-visible, persistent** shares: a supplied host path
+> for a VM-floor role is a typed `bad_request` naming this note, and
+> Bind-pattern recipes (the interactive/subscription runbook) stay
+> container-tier. The trigger and options below stand unchanged.
+
 Firecracker deliberately has no virtio-fs, so the micro-VM tier cannot offer
 the live host shares the AVF backend maps `Mount::Bind` to
 (`docs/future/0037` records the adjacent Windows-guest trade-offs). When the

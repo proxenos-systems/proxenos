@@ -84,7 +84,8 @@ existing pipeline, full entrypoint integration; **(8.3)** capability-scoped
 tier selection — the `SandboxKindRequest::NativeVm` floor, the
 `SandboxLifecycle` allowed-tier bound, recipe threading, and the seeded
 harness recipes flipping to the VM tier; **(8.4)** the egress + inference
-data planes on muxes 52001/52002 with VM-OOM classification; **(8.5)** the
+data planes on muxes 52001/52002 with VM-OOM classification; **(8.4b,
+inserted at the 8.3 close)** the app's tier-aware launch UX; **(8.5)** the
 m85 capstone — the recorded brokered flagship inside a Firecracker sandbox on
 Odin, coexistence and refusal arms live, close at `0.20.0`.
 
@@ -617,6 +618,97 @@ re-register path. *Exit:* the seeded `claude-code` recipe launches into a
 Firecracker sandbox on Odin; coexistence recorded; every refusal arm
 hermetically tested.
 
+*Close (recorded 2026-07-17; seven commits — the capability tier bound + its
+required-side wiring, the direct-scoped recipe pre-issue, the tier-aware
+mount realization, the seed flip + reseed primitive, the CLI/app surfaces,
+the review-fix batch, and this close):* landed as specified with four
+AS-BUILT recasts, live-proven on Odin.
+
+**The recorded run (Odin, host-native, one session):** the daemon offered the
+tier (probe + the embedded 8.2 image) and the vm-floor reseed reported
+`AlreadyNew ×3` (a fresh state dir — the insert generations had already
+seeded the flipped builders, the designed same-boot convergence); all three
+seeds listed `kind_requested=native_vm`; `--workspace` on the VM-floor seed
+refused `bad_request` naming `future/0049`; the seeded launch booted the
+guest (~0.97 s console: RO ext4 root, `/sbin/proxenos-init`) and
+**established the control channel on `backend="native_linux_vm"`** — the
+sandbox ALIVE with `kind=native_linux_vm` — while the setup
+`npm install -g` failed `EAI_AGAIN` (EXPECTED at 8.3: the guest is NIC-less
+and the egress data plane is 8.4 — DNS fails closed by the no-route posture;
+the full provision is 8.5's flagship); `recipe register --name cc-container
+--tier container` produced `kind_requested=native` and its launch FULLY
+provisioned through the live youki egress (`kind=native_linux`), leaving
+**coexistence recorded: `['native_linux', 'native_linux_vm']` concurrently
+alive under one daemon** (the acceptance-2 arm + the re-register path in one
+move). The hosted-hermetic gate (macOS) AND the Odin host-native
+`tools/fleet/remote-gate` both `GATE: PASSED (full)`.
+
+AS-BUILT recasts (flagged per the as-built-beats-staged rule):
+
+1. **The wire is a NEW oneof tag, not a tag-6 swap.** The old `UnitGrant`
+   and an empty tiered grant are wire-indistinguishable (both zero bytes),
+   so an in-place swap would force empty→ALL decode normalization — making
+   "no tiers" unexpressible and silently promoting a future
+   attenuate-to-empty (deny-all intent) to grant-all. As built:
+   `SandboxLifecycleGrant sandbox_lifecycle_tiered = 26` (the Rust variant
+   always encodes there); tag 6 is RETAINED decode-only, a legacy blob → the
+   MAXIMAL set — distinguished by TAG, never by overloading empty. No added
+   authority (`IssueCapability` is unbounded per ADR 0007 D2 and the pre-8.3
+   unit grant was already maximal); the empty set is the lattice BOTTOM
+   (destroy/signal's tier-agnostic required transient; no create authority).
+2. **Ledger 12's "no Bind mounts" premise was stale; ledger 11's
+   `recipe_launch` Bind×floor refusal recast.** Every brokered seed declares
+   Workspace/Harness ROLE mounts (host Bind pre-8.3) — a naive flip would
+   have refused every seeded launch. As built: role mounts are tier-aware
+   (`MountRealization`, computed by the KERNEL caller so `proxenos-recipes`
+   stays cfg-free and every arm — refusals included — hermetically tests on
+   every CI lane): Linux × `NativeVm` ⇒ guest tmpfs (1 GiB/role,
+   VM-ephemeral — the scratch dies with the VMM); everything else keeps Bind
+   (macOS AVF virtio-fs — the "semantic no-op" promise holds; HCS keeps its
+   recorded skip). The recipe path can never present a Bind to the FC
+   backend; the pre-create refusals that remain are a SUPPLIED host path
+   (checked FIRST, so a shape nit never masks it) and an ro role mount
+   (tmpfs has no ro arm — refusing beats silently widening), both
+   `bad_request` naming `future/0049`; the backend's create-time raw-Bind
+   refusal stays the non-recipe-caller arm (acceptance-5's two points).
+3. **The lifecycle pre-issue moved off the owner template.** `recipe_launch`
+   direct-scopes `SandboxLifecycle` attenuated to exactly the recipe's tier
+   (decision 1's own wording), as it already direct-scopes `NetworkPolicy`;
+   `LifecycleTemplateMissing` is gone.
+4. **The flip generation is a RESEED, not a seed — and it knows the seed's
+   HISTORY.** `seed_recipes` is insert-only, so
+   `default-recipes-vm-floor.seeded` rides the new `reseed_recipes`:
+   update-only by the seeds' stable UUIDs, replacing a row IFF it equals a
+   KNOWN prior shape (Replaced / AlreadyNew / Skipped-loudly-with-the-remove
+   -then-re-register remedy / Absent-never-resurrected). The review caught
+   that "today's builder minus the flip" alone would strand pre-v1.0/8.6
+   stock installs (the `/work`→`/harness` rename was an in-place builder
+   amendment under the same `-v2` sentinel), so claude-code carries the
+   reconstructed `/work`-era shape as a second recognized prior;
+   pi/opencode postdate the rename.
+
+Also recorded: the interactive-broker AND `recipe register` variants PIN the
+container tier (a clone of the flipped base can never silently inherit the
+floor; `--tier separate-kernel` is the explicit opt-in, refused ×
+`--interactive`); `recipe list`/`get` surface `kind_requested`; `sandbox
+create --kind native-vm` is CLI-reachable and an unknown kind is a loud
+error; the app labels `native_vm` (the silent future-kind fold removed) —
+the full tier-aware launch-pane UX is the operator-inserted **8.4b**
+milestone (below), which also resolves the review's app-on-Linux finding;
+the youki live-lane drivers launch a container-tier COPY of the seed through
+the real tag-80 register (ledger 12's remedy exercised on every run; the
+macOS lane launches the seed unedited; the 8.5 FC lane needs a
+no-host-paths launch helper — noted on `launchable_recipe_id`); live
+coverage of the VM-floor seeded launch is 8.5's recorded flagship by phase
+design (this close's Odin run is the interim evidence). The keystone diff
+survived a four-lens adversarial review (one confirmed finding — the
+`IsolationTier::all()` lockstep guard — fixed in-commit) and the full slice
+a 19-agent high-effort review (the `/work`-era reseed miss + five smaller,
+fixed in 5.5/6); two pre-existing macOS doc-gate breaks from the 8.1/8.2
+commits (cfg-gated intra-doc links) were found by this milestone's gate and
+fixed. Kinds stay **51**; the one wire addition is grant-body oneof tag 26;
+no IPC tag, no migration, no new dep.
+
 **byzantion/8.4 — the egress + inference data planes.** *What lands
 where:* the `_52001`/`_52002` mux accept loops feeding the EXISTING
 per-sandbox CONNECT proxy and endpoint dispatch (the egress-proxy diff is
@@ -628,6 +720,22 @@ in-guest `git clone` allow AND deny arms through the CONNECT proxy (the
 v1.0/3.8 E2E shape), a brokered inference call attributed to the sandbox,
 an OOM-killed VM classified `MemoryLimitExceeded`. *Exit:* both egress
 arms + attributed inference + OOM classification live on Odin.
+
+**byzantion/8.4b — the app tier-aware launch UX** *(inserted at the 8.3
+close — the operator's call: the app work the 8.3 mount realization makes
+necessary, kept out of 8.3's scope).* *What lands where:* the app's launch
+pane becomes tier-aware — for a `native_vm` recipe it SKIPS the
+workspace/harness folder pickers (the roles are guest tmpfs; a supplied
+host path is the resolve_launch `bad_request` refusal, which today the
+pane would hit on Linux) and says so in plain language (the
+friendly-UI-explanations rule); the recipes pane renders the
+`native_vm` label 8.3 already wired (+ any pane copy the tier needs).
+Svelte-runes-only; ts-rs codegen drift-checked; no daemon change of any
+kind. *Test matrix:* `svelte-check` + the app job; a manual Linux
+launch-pane drive of the seeded VM-floor recipe (create reaches
+`TierUnavailable`/success rather than the host-path refusal). *Exit:* the
+seeded VM-floor `claude-code` launches from the app pane on a
+Firecracker-capable Linux host without hand-edits.
 
 **byzantion/8.5 — the m85 capstone: the recorded flagship (merge gate) +
 close.** The one-session recorded run on Odin, `results/M8.5.jsonl`

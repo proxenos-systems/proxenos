@@ -479,9 +479,16 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `query_mesh_status` 98 (byzantion/6.1 — the tag-97 twin)
   (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24, `mesh_inference` at 25 —
-  byzantion/4.3, never template-seeded); `ExecCommandProto` /
+  byzantion/4.3, never template-seeded — and `sandbox_lifecycle_tiered` at 26 —
+  byzantion/8.3; tag 6 is RETAINED decode-only, legacy → the maximal tier set);
+  `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
+- `SandboxLifecycle` carries the allowed-isolation-tier bound (byzantion/8.3):
+  set-subset attenuation, empty = bottom (destroy/signal only); create requires the
+  requested tier, so a `{SeparateKernel}`-attenuated grant makes the VM floor
+  MANDATORY (`grant_exceeded` → `permission_denied` — the standing denial idiom);
+  legacy tag-6 blobs decode to the MAXIMAL set, by tag, never by overloading empty.
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
 - Capability templates are append-only; owner set = **8** (7 session-bound ⇒ a fresh
@@ -640,7 +647,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   kinds stay 51, no tag/proto/migration/dep. Full text in `invariants.md`; deep-dive
   `docs/architecture/backends.md`.
 - Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
-  grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
+  grants, `RecipeManage`-gated (`SandboxLifecycle` direct-scoped to the recipe's declared
+  TIER — byzantion/8.3, formerly from the owner template — + `NetworkPolicy`
   direct-scoped to the recipe's policy, before the shared create core validates them;
   since v1.0/5.4 also one session-bound credential handle per `CredentialHandleRef` — a
   minimal `CredentialUse` cap spent on `issue_handle`, failures abort BEFORE create; the
@@ -654,6 +662,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   error maps warn on catch-all; the 3 `recipe.*` audit kinds are append-only and the default
   seed is silent + sentinel-gated (operator removal survives restart). Subsystem deep-dive:
   `docs/architecture/harness-recipes.md`.
+- Tier-aware role mounts + the VM-floor seeds (byzantion/8.3): Linux × `NativeVm` role
+  mounts realize as guest tmpfs (a supplied host path / an ro role mount = `bad_request`
+  naming `future/0049` — never a silent drop; every other platform × kind keeps Bind);
+  the seeded brokered recipes request the VM floor, the interactive + `register` variants
+  pin container (`--tier separate-kernel` opts in; `--interactive` × VM floor refused);
+  existing installs flip via the `default-recipes-vm-floor.seeded` reseed generation —
+  update-only-if-unmodified, never resurrecting. Full text in `invariants.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs
