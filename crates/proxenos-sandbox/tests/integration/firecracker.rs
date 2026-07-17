@@ -40,7 +40,7 @@ use proxenos_sandbox::inference::{
 use proxenos_sandbox::{
     Attribution, EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, NetworkingMode,
     ResourceLimits, Sandbox, SandboxKind, SandboxKindRequest, SandboxRecord, SandboxSpec,
-    SandboxStore, WasiFeatures,
+    SandboxStore, TerminationReason, WasiFeatures,
 };
 use proxenos_store::Store;
 use proxenos_types::{SandboxId, SessionId, UserId};
@@ -349,25 +349,31 @@ async fn build_live_fixture() -> Option<Fixture> {
         audit.clone(),
     ));
 
-    Some(build_fixture_with(
-        FixtureDeps {
-            tmp,
-            state_dir,
-            sandbox_store,
-            audit,
-            attribution,
-            broker,
-            capabilities,
-            user: user.id,
-            session: session.id,
-            cap_id: cap.id,
-            guest_kernel,
-            guest_rootdisk,
-        },
-        binary,
-        None,
-        None,
-    ))
+    let deps = FixtureDeps {
+        tmp,
+        state_dir,
+        sandbox_store,
+        audit,
+        attribution,
+        broker,
+        capabilities,
+        user: user.id,
+        session: session.id,
+        cap_id: cap.id,
+        guest_kernel,
+        guest_rootdisk,
+    };
+    // byzantion/8.4: the live lane runs data-plane-wired, like the
+    // daemon — a REAL EgressProxy (the live egress arms tunnel real
+    // CONNECTs through it) + the recording sink.
+    let egress = Arc::new(EgressProxy::new(
+        deps.capabilities.clone(),
+        deps.audit.clone(),
+        deps.attribution.clone(),
+        deps.sandbox_store.clone(),
+    ));
+    let sink = Arc::new(RecordingSink::default());
+    Some(build_fixture_with(deps, binary, Some(egress), Some(sink)))
 }
 
 impl Fixture {
@@ -1216,13 +1222,29 @@ async fn insert_vm_row(fx: &Fixture, handle: &str) {
 // byzantion/8.2 live lane (Odin, env-gated: PROXENOS_LIVE_FIRECRACKER_TESTS=1)
 // ============================================================
 
-/// Run `argv` in the live guest, capturing stdout+stderr. Mints a fresh
-/// lifecycle pass per exec (the container `exec_in_echo_hello` idiom).
-async fn exec_full(
+/// Wait for the guest's vsock `SandboxControlHello` handshake, or
+/// panic after 10s (shared by every live arm; byzantion/8.4 extracted
+/// it from the 8.2 boot test).
+async fn wait_for_handshake(fx: &Fixture, id: SandboxId) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < deadline {
+        if fx.backend.has_live_control_channel(id).await {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("guest did not complete the vsock handshake within 10s (sandbox_id={id})");
+}
+
+/// Run `argv` in the live guest with an explicit wall budget,
+/// capturing stdout+stderr. Mints a fresh lifecycle pass per exec (the
+/// container `exec_in_echo_hello` idiom).
+async fn exec_with_wall(
     fx: &Fixture,
     id: proxenos_types::SandboxId,
     argv: &[&str],
     env: Vec<EnvEntry>,
+    wall: Duration,
 ) -> ExecutionReport {
     let argv_dbg = argv.join(" ");
     let fut = fx.backend.exec_in(
@@ -1235,17 +1257,31 @@ async fn exec_full(
             stdin: None,
             capture_stdout: true,
             capture_stderr: true,
-            wall_time: Duration::from_secs(15),
+            wall_time: wall,
         },
     );
     // Host-side timeout so a non-responding guest daemon loop fails FAST with a
     // clear message instead of hanging to nextest's global cap.
-    tokio::time::timeout(Duration::from_secs(25), fut)
+    let host_cap = wall + Duration::from_secs(10);
+    tokio::time::timeout(host_cap, fut)
         .await
         .unwrap_or_else(|_| {
-            panic!("exec_in({argv_dbg:?}) timed out after 25s (guest not responding)")
+            panic!(
+                "exec_in({argv_dbg:?}) timed out after {}s (guest not responding)",
+                host_cap.as_secs()
+            )
         })
         .expect("exec_in in the live guest")
+}
+
+/// [`exec_with_wall`] at the 8.2 default 15s budget.
+async fn exec_full(
+    fx: &Fixture,
+    id: proxenos_types::SandboxId,
+    argv: &[&str],
+    env: Vec<EnvEntry>,
+) -> ExecutionReport {
+    exec_with_wall(fx, id, argv, env, Duration::from_secs(15)).await
 }
 
 async fn exec_sh(fx: &Fixture, id: proxenos_types::SandboxId, script: &str) -> ExecutionReport {
@@ -1297,22 +1333,8 @@ async fn live_boot_handshake_exec_and_mac_stack() {
 
     // Handshake: guest boots vmlinux -> /sbin/proxenos-init -> the x86_64-musl
     // entrypoint -> AF_VSOCK 2:52000 -> SandboxControlHello nonce handshake.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let mut reached = false;
-    while std::time::Instant::now() < deadline {
-        if fx.backend.has_live_control_channel(sandbox.id).await {
-            reached = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    wait_for_handshake(&fx, sandbox.id).await;
     let handshake_elapsed = t0.elapsed();
-    assert!(
-        reached,
-        "guest did not complete the vsock handshake within 10s of create() \
-         (sandbox_id={})",
-        sandbox.id
-    );
     eprintln!(
         "FC-LIVE: create -> handshake-ready in {:.2}s (2s boot budget)",
         handshake_elapsed.as_secs_f64()
@@ -1432,4 +1454,259 @@ async fn live_boot_handshake_exec_and_mac_stack() {
         .destroy(fx.mint_pass().await, sandbox.id, "live test done".into())
         .await
         .expect("destroy");
+}
+
+/// The byzantion/8.4 live egress arms (the v1.0/3.8 E2E shape on the
+/// micro-VM tier): an in-guest `git clone` of an allowed host tunnels
+/// guest relay → `_52001` mux → the real CONNECT proxy → real DNS +
+/// TLS (no `-k`: verification against the guest CA bundle), and a
+/// clone of a real, resolvable OUT-of-policy host is 403'd at the
+/// proxy on the CONNECT line — no gitlab traffic ever leaves the
+/// host. Additionally gated on `PROXENOS_LIVE_INTERNET_TESTS`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_egress_git_clone_allow_and_deny() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+    if std::env::var_os("PROXENOS_LIVE_INTERNET_TESTS").is_none() {
+        eprintln!("skipping live egress git-clone arms: set PROXENOS_LIVE_INTERNET_TESTS=1");
+        return;
+    }
+
+    // github.com apex (load-bearing: a SubdomainGlob does NOT match
+    // the bare apex git dials) + *.github.com (codeload and friends),
+    // 443/HTTPS — the daemon e2e's `github_clone_policy` shape.
+    let dest = |host: &str| {
+        AllowedDestination::new(
+            DnsHostPattern::parse(host).unwrap(),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .unwrap()
+    };
+    let policy = NetworkPolicy::new(
+        vec![dest("github.com"), dest("*.github.com")],
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let spec = SandboxSpec {
+        networking: NetworkingMode::DnsAllowList(policy),
+        ..live_vm_spec()
+    };
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            spec,
+            fx.user,
+            None,
+            fx.session,
+            Some(np_cap),
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    // Explicit proxy env on the exec — the daemon e2e's git idiom
+    // (git/libcurl reads the lowercase form; the injected PID-1 env
+    // also carries both, this makes the exec self-contained).
+    let proxy_env = || {
+        ["https_proxy", "HTTPS_PROXY"]
+            .into_iter()
+            .map(|name| EnvEntry {
+                name: name.into(),
+                value: EnvValue::Literal("http://127.0.0.2:3128".into()),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Allow: a shallow clone of the tiny public repo materializes.
+    let clone = exec_with_wall(
+        &fx,
+        sandbox.id,
+        &[
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "https://github.com/octocat/Hello-World.git",
+            "/tmp/hello",
+        ],
+        proxy_env(),
+        Duration::from_secs(60),
+    )
+    .await;
+    assert_eq!(
+        clone.exit_code,
+        Some(0),
+        "allow-arm git clone must succeed through the proxy; stderr={}",
+        err(&clone)
+    );
+    let readme = exec_sh(&fx, sandbox.id, "test -f /tmp/hello/README && echo HAVE").await;
+    assert!(
+        out(&readme).contains("HAVE"),
+        "the clone must materialize content, not just exit 0"
+    );
+    eprintln!("FC-LIVE: allow-arm git clone through the CONNECT proxy OK");
+
+    // Deny: the out-of-policy host is refused at the proxy.
+    let denied = exec_with_wall(
+        &fx,
+        sandbox.id,
+        &[
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "https://gitlab.com/gitlab-org/gitlab-test.git",
+            "/tmp/blocked",
+        ],
+        proxy_env(),
+        Duration::from_secs(60),
+    )
+    .await;
+    assert_ne!(
+        denied.exit_code,
+        Some(0),
+        "deny-arm git clone must fail (proxy 403); stdout={} stderr={}",
+        out(&denied),
+        err(&denied)
+    );
+    eprintln!("FC-LIVE: deny-arm git clone refused at the proxy OK");
+
+    // Both decisions audited through the shared proxy (the 4
+    // `network.*` kinds; the FC diff added none).
+    wait_for_kind(&fx.audit, "network.connection_allowed").await;
+    wait_for_kind(&fx.audit, "network.connection_denied").await;
+
+    fx.backend
+        .destroy(
+            fx.mint_pass().await,
+            sandbox.id,
+            "live egress arms done".into(),
+        )
+        .await
+        .expect("destroy");
+}
+
+/// The `/proc/<pid>/cgroup` → `/sys/fs/cgroup<path>` derivation, local
+/// to the test crate (the crate-internal helper is `pub(crate)`).
+fn cgroup_dir_of(pid: i32) -> Option<PathBuf> {
+    let contents = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    contents.lines().find_map(|l| {
+        l.strip_prefix("0::")
+            .map(|rel| PathBuf::from(format!("/sys/fs/cgroup{}", rel.trim())))
+    })
+}
+
+/// The byzantion/8.4 live VM-OOM arm (ledger 14): tighten the live
+/// scope's memory ceiling under a booted guest — the kernel genuinely
+/// OOM-kills the real VMM, the supervisor's immediate `memory.events`
+/// read classifies `MemoryLimitExceeded`, and the audit trail records
+/// the discriminant. The ceiling is tightened HOST-side because with
+/// the `VMM_MEMORY_OVERHEAD_BYTES` headroom no in-guest workload can
+/// trip the host kill by design — in-guest exhaustion is the GUEST
+/// kernel's OOM killer (`future/0011` pt 2's own observation).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_vm_oom_classified_memory_limit_exceeded() {
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            live_vm_spec(),
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("create a real Firecracker sandbox");
+    wait_for_handshake(&fx, sandbox.id).await;
+
+    // The VMM pid from the persisted handle; its scope from /proc.
+    let record = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+    let handle = FcHandle::parse(record.backend_handle.as_deref().unwrap()).unwrap();
+    let scope = cgroup_dir_of(handle.pid).expect(
+        "the VMM must be resolvable to a cgroup (placement degraded? \
+         no session bus on this host?)",
+    );
+    assert!(
+        scope.to_string_lossy().contains("proxenos-vm"),
+        "expected the per-sandbox scope, got {}",
+        scope.display()
+    );
+
+    // Fault incompressible ANON guest RAM (not /tmp — a 16 MiB tmpfs)
+    // so the VMM RSS sits well above the tightened ceiling: guest
+    // memory once faulted stays mapped in the balloonless VMM even
+    // after the in-guest process exits (the monotone-RSS property),
+    // and random content defeats zram folding.
+    let fault = exec_sh(
+        &fx,
+        sandbox.id,
+        "node -e 'const b = Buffer.alloc(64 << 20); \
+         require(\"crypto\").randomFillSync(b); console.log(\"FAULTED\")'",
+    )
+    .await;
+    assert!(
+        out(&fault).contains("FAULTED"),
+        "guest RAM faulting failed; stdout={} stderr={}",
+        out(&fault),
+        err(&fault)
+    );
+
+    // Tighten: swap off FIRST (else host swap absorbs the pressure and
+    // no kill fires), then a 32 MiB ceiling — far below the booted
+    // guest's faulted RSS. The scope is user-owned (Delegate), so
+    // plain fs writes work.
+    std::fs::write(scope.join("memory.swap.max"), "0").expect("write memory.swap.max");
+    std::fs::write(scope.join("memory.max"), "33554432").expect("write memory.max");
+
+    // The kernel kills the VMM; the supervisor classifies + audits.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    let reason = loop {
+        let r = fx.store.get_sandbox(sandbox.id).await.unwrap().unwrap();
+        if let Some(reason) = r.sandbox.termination_reason {
+            break reason;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "sandbox not terminated within 15s of the ceiling kill"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(
+        reason,
+        TerminationReason::MemoryLimitExceeded,
+        "the OOM-killed VM must classify MemoryLimitExceeded"
+    );
+
+    // The audit record carries the (existing, append-only) string.
+    let entries = wait_for_kind(&fx.audit, "sandbox.unexpected_termination").await;
+    assert!(
+        entries.iter().any(|e| {
+            audit_proto::SandboxUnexpectedTerminationPayload::decode(e.payload.as_slice())
+                .map(|p| {
+                    p.sandbox_id == sandbox.id.0.to_string()
+                        && p.termination_reason == "memory_limit_exceeded"
+                })
+                .unwrap_or(false)
+        }),
+        "expected sandbox.unexpected_termination with memory_limit_exceeded"
+    );
+    eprintln!("FC-LIVE: VM-level OOM classified memory_limit_exceeded OK");
 }

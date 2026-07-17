@@ -721,6 +721,59 @@ v1.0/3.8 E2E shape), a brokered inference call attributed to the sandbox,
 an OOM-killed VM classified `MemoryLimitExceeded`. *Exit:* both egress
 arms + attributed inference + OOM classification live on Odin.
 
+*Close (recorded 2026-07-17; three commits — the data planes, the VM-OOM
+classification, and this live lane + close):* landed as specified,
+live-proven on Odin; every exit arm recorded.
+
+**The recorded run (Odin, host-native):** the automated live lane
+(`PROXENOS_LIVE_FIRECRACKER_TESTS=1`, real firecracker v1.16.1 + the
+Odin-built guest) PASSED all three arms — the 8.2 boot/MAC test unchanged
+(handshake 0.88 s), `live_egress_git_clone_allow_and_deny` (a real
+`git clone --depth 1` of github.com/octocat/Hello-World through guest
+relay → `_52001` mux → the CONNECT proxy with full TLS verification,
+content materialized; the out-of-policy gitlab.com clone 403'd at the
+proxy with both decisions audited), and
+`live_vm_oom_classified_memory_limit_exceeded` (a REAL kernel ceiling
+kill: the scope's `memory.max` tightened under a booted guest →
+`oom_kill` in `memory.events` → the row AND the
+`sandbox.unexpected_termination` audit read `memory_limit_exceeded`).
+The daemon-level m84 run (proxd + test-client, fresh state dir, the m83
+idiom): the seeded VM-floor `claude-code` launch **FULLY provisioned** —
+the setup `npm install` exited 0 ("added 2 packages in 3s") through the
+CONNECT proxy on `kind=native_linux_vm`, closing the 8.3 recorded
+`EAI_AGAIN` as the before-picture — and an in-sandbox brokered call
+through the pump (`ANTHROPIC_BASE_URL=http://127.0.0.1:52002`, model
+`proxenos/default`) was served by the registered vLLM pool
+(`gpt-oss-120b-vllm` via the ONE model rewrite), replying the single
+word `proxenos` in 1.6 s, with **`route.decided` attributed
+`actor_sandbox=<the FC sandbox>`** — structural attribution through the
+per-VM mux, no handshake. Both platform gates `GATE: PASSED (full)`
+(macOS hosted-hermetic + Odin host-native `remote-gate`).
+
+As-built notes (small, no spec recast): the ONE egress-module edit is
+the cfg attribute widening `serve_vsock_connection` to Linux (zero
+proxy-logic change — the empty-diff rule holds); the FC data-plane gates
+reuse one flag pair (`egress_wired` feeds env + policy registration +
+the loop choice; `inference_wired` feeds env + `sink.open` + the loop);
+an unwired dep or ungated sandbox keeps the 8.2 drop loop (fail-closed).
+The OOM half required the FLAGGED dep declaration the deps rider
+anticipated: `nix = "=0.29.0"` (default-features off, already in
+Cargo.lock via libcgroups — zero new compiled code) because libcgroups'
+public `add_task` takes `nix::unistd::Pid` and re-exports nothing. The
+ceiling is `memory_bytes + 32 MiB` headroom (`VMM_MEMORY_OVERHEAD_BYTES`
+— the balloonless VMM's RSS is monotone and guest page cache faults ~all
+guest RAM, so an exact ceiling would host-kill healthy IO-heavy guests);
+consequently NO in-guest workload can trip the host kill by design — the
+live OOM arm tightens the live scope host-side (in-guest exhaustion is
+the guest kernel's OOM killer, `future/0011` pt 2's own observation).
+Cgroup placement failure DEGRADES loudly (WARN; guest RAM stays capped
+by `mem_size_mib`; no OOM classification) — never a create failure (the
+hermetic CI lane has no session bus; 8.1–8.3 hosts keep running).
+Promotions at their second user: `read_oom_kill_count` → pub(crate),
+the `/proc/<pid>/cgroup` parse → `backend/mod.rs`. Kinds stay **51**
+(`memory_limit_exceeded` is the existing discriminant); no IPC tag, no
+proto field, no migration.
+
 **byzantion/8.4b — the app tier-aware launch UX** *(inserted at the 8.3
 close — the operator's call: the app work the 8.3 mount realization makes
 necessary, kept out of 8.3's scope).* *What lands where:* the app's launch
