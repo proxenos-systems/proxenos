@@ -4,9 +4,9 @@
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
 > phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 CLOSED (2026-07-16,
-> `0.19.0`); phase-8 OPEN (the Firecracker micro-VM tier, spike-validated
-> 2026-07-16 — **billing shifted again, 8 → 9, the third such shift**; the
-> lineage: the discovery phase was inserted as phase-5 at the phase-4
+> `0.19.0`); phase-8 CLOSED (2026-07-17, `0.20.0`; the Firecracker
+> micro-VM tier — **billing shifted again, 8 → 9, the third such shift**;
+> the lineage: the discovery phase was inserted as phase-5 at the phase-4
 > kickoff, shifting fleet UI and billing to 6 and 7; the Windows seat took
 > 7 at its kickoff, shifting billing to 8).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
@@ -170,7 +170,7 @@ PRD milestone sections.
   daemon → vLLM `/v1/messages` on gpt-oss-120b). Cited `vllm/M1`–`M4`;
   kinds stay 51; zero wire change.
 
-### byzantion/phase-8 — The Firecracker micro-VM tier — **OPEN** ([PRD](phase-8-firecracker-microvm.md))
+### byzantion/phase-8 — The Firecracker micro-VM tier — **CLOSED** (2026-07-17, `0.20.0`) ([PRD](phase-8-firecracker-microvm.md))
 
 Linux separate-kernel parity: the third VM twin. A `FirecrackerBackend`
 behind the frozen `SandboxRegistry` (one micro-VM per sandbox; the

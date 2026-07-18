@@ -266,6 +266,23 @@ floor). Kinds stay **51**; ZERO new IPC tags, proto, migration, grants, deps
 (keyring gains a feature; the m74 runners live in the spike workspace).
 Deep-dive: `invariants.md` "Windows native sandbox" + the M7.x commit bodies.
 
+**Closed: byzantion/phase-8 — the Firecracker micro-VM tier** (`0.20.0`; PRD
+`docs/prds/byzantion/phase-8-firecracker-microvm.md`; ADR 0023): Linux
+separate-kernel parity in six milestones — 8.1 `FirecrackerBackend` + the
+first runtime two-backend registry composition · 8.2 the production
+virtio-delta guest (linux-6.6.87) + the in-guest MAC stack · 8.3
+capability-scoped tier selection (grant tag 26) + the VM-floor seed flip ·
+8.4 the egress/inference data planes + VM-OOM classification · 8.4b the
+app's tier-aware launch UX · 8.5 the m85 capstone
+(`docs/prds/byzantion/results/M8.5.jsonl` **PASS on 10/10**: the recorded
+flagship — in-sandbox Claude Code 2.1.214 → the per-sandbox inference mux →
+local vLLM `gpt-oss-120b` replied `proxenos`, `route.decided`
+sandbox-attributed; coexistence live, both typed refusals, orphan-kill of
+the SIGKILL-surviving VMM, both gates full-PASS). Kinds stay **51**; the ONE
+wire change is the append-only `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`; no
+proto/migration/dep, no new `unsafe`. Deep-dive: `invariants.md` "Linux
+micro-VM sandbox — Firecracker backend".
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -276,15 +293,12 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.19.1** (the
-vLLM-backend patch — a byzantion-arc feature-bearing patch item, PRD
-`docs/prds/byzantion/vllm-backend.md`: `VllmAdapter` as the third local
-engine / first CUDA-class GPU server backend, dual-flavor + always-`Resident`
-under `Pinned`, the `flavor_admits_kind` silent-unroutability fix, the
-recorded Odin flagship; kinds UNCHANGED at 51, no IPC tag, no migration, no
-new dep; the count moved 49→51 back at byzantion/4.3 with the two
-`mesh.inference_*` kinds). The full version history — every phase
-close and patch batch back to `0.0.1` — is the phase↔version table in
+Registered audit kinds total **51**; workspace version **0.20.0** (the
+byzantion/phase-8 close; the count moved 49→51 back at byzantion/4.3 with
+the two `mesh.inference_*` kinds — the 0.19.1 vLLM-backend patch detail
+lives in the versioning table + PRD `docs/prds/byzantion/vllm-backend.md`).
+The full version history — every phase close and patch batch back to
+`0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
@@ -334,7 +348,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 billing (sketch) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 billing (sketch) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -585,6 +599,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   reconcile diverges from the VM-twins' pure orphaning: identity-checked `killpg` (a
   VMM survives a daemon crash — spike S5) then orphan; no `unsafe`; no new audit kind.
   The first runtime two-backend registry composition (youki + Firecracker, kind-keyed).
+  Full text: `invariants.md` "Linux micro-VM sandbox — Firecracker backend" (the
+  phase-8 close's consolidated twin section).
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
 - The 4 `network.*` audit kinds (`connection_attempted/allowed/denied/closed`) and the
   `NETWORK_DENIAL_REASONS` strings are append-only (parity with `sandbox.*`); v1.0 egress is

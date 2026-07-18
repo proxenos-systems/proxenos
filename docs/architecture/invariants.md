@@ -1652,6 +1652,109 @@ following are normative.
 
 ---
 
+## Linux micro-VM sandbox — Firecracker backend (byzantion/phase-8)
+
+The Linux separate-kernel sandbox tier: `proxd` drives one external
+`firecracker` micro-VM per sandbox over the five-PUT API UDS, behind the frozen
+`SandboxRegistry` — the third VM twin (AVF · HCS · Firecracker; ADR 0023,
+Accepted) and the FIRST runtime two-backend registry composition on one target
+(youki + Firecracker, kind-keyed). All of the following are normative.
+
+- **One micro-VM per sandbox, behind the frozen registry.**
+  `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
+  AVF/HCS/youki; `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT,
+  zero migration); the phase's ONE wire change is the append-only enum value
+  `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`. The tier adds NO audit kind (stays
+  51), no new IPC tag, no proto/migration, and NO new `unsafe` (the allowed
+  set is unchanged). The VMM binary is external and version-pinned
+  (`v1.16.x`, checksum-verified install; `PROXENOS_FIRECRACKER_BINARY` ▸
+  config `firecracker_binary` ▸ PATH); no jailer in v1 (it cannot run
+  unprivileged — spike S6); `/dev/kvm` access rides the host's own posture.
+
+- **Floor semantics; no silent tier movement, either direction.**
+  `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
+  (separate kernel), not a VMM: each platform maps it to its cheapest
+  primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS —
+  the latter two identically to `Native`); `Native` names the platform
+  default and never implies the floor on Linux. A `NativeVm` request on a
+  host without the tier (no KVM / no pinned binary / empty embedded guest) is
+  the typed `unavailable` refusal naming the probe finding and the remedy —
+  never a container launch; a `Native` request never silently upgrades (the
+  VM tax is a choice, not a surprise). The tier's absence is a first-class
+  tested state, not a skip.
+
+- **The tier is capability-gated.** The `SandboxLifecycle` allowed-tier bound
+  (grant tag 26, set-subset attenuation; tag 6 retained decode-only → the
+  maximal set) decides who may request which tier; `recipe_launch` pre-issues
+  at the recipe's declared tier; under-floor requests die at the capability
+  check with the standing denial idiom (`grant_exceeded` →
+  `permission_denied`).
+
+- **Both tiers stay first-class.** The youki container is not legacy debt:
+  KVM-less hosts, Bind-mount recipes, and density workloads are its permanent
+  constituency. Retiring it is out of scope for any phase without its own
+  ADR.
+
+- **Per-sandbox by construction, three ports, no more.** One hybrid-vsock mux
+  UDS trio per sandbox (`<uds>_52000` control · `_52001` egress · `_52002`
+  inference), all three bound BEFORE `InstanceStart`; egress + inference
+  carry no nonce (the daemon attributes by the per-sandbox listener — AVF
+  parity); the control protocol RETAINS the `SandboxControlHello` nonce (on
+  this transport the CID is implied by the accepting socket, not
+  hypervisor-stamped — the nonce does real work). New control ops extend
+  `SandboxControlFrame.body`, never a port; a fourth port needs the standing
+  data-plane justification. Control rides the shared `control_host.rs`
+  (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
+  time).
+
+- **CID hygiene.** The guest-facing CID allocator is monotonic per daemon
+  lifetime; listener teardown precedes any possible reuse. If CIDs ever
+  become reusable, the recorded egress/inference handshake trigger fires
+  (the no-nonce data planes assume non-reusable attribution).
+
+- **The VMM is reaped, never leaked.** Every exit path (destroy, wall-clock,
+  OOM, daemon crash/restart) ends with the VMM process GROUP dead — scoped
+  `killpg` only, never a raw `kill(pid)`. The tier's reconcile DIVERGES from
+  the VM-twins' pure orphaning because the firecracker child SURVIVES daemon
+  death (spike S5): `reconcile_at_startup` identity-checks the persisted
+  `backend_handle` (`fc_<pid>_<starttime>`, starttime = `/proc/<pid>/stat`
+  field 22 — the PID-reuse guard) and `killpg`s a live survivor before
+  orphaning the row (reason `daemon_restart` — the alive-survivor branch).
+
+- **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
+  entrypoint (the seccomp allow-list via two stacked seccompiler filters —
+  `clone3`→`ENOSYS`, install order load-bearing; landlock with tier-local RW
+  paths = the tmpfs mounts only; NNP); the applier is `all(linux, x86_64)`.
+  RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
+  mounts realize as guest tmpfs — a supplied host path / an ro role mount is
+  `bad_request` naming `future/0049`, checked BEFORE tier availability (full
+  text in the sandboxing section above).
+
+- **VM-OOM is classified; host kills are engineered away.** The VMM runs in
+  a per-VM cgroup scope (rootless: the systemd user transient
+  `proxenos-vm-<id>.scope`; root: cgroupfs `/proxenos-vm/<id>`) whose ceiling
+  is `memory_bytes` + the fixed VMM overhead headroom — no in-guest workload
+  can trip the host kill by design; the supervisor classifies the guest
+  kernel's own ceiling kill as `memory_limit_exceeded` from `memory.events`;
+  cgroup placement failure DEGRADES (WARN), never blocks the launch.
+
+- **The merge-gate flagship is recorded (m85, Odin 2026-07-17).** Claude Code
+  (2.1.214) in a Firecracker sandbox — the seeded VM-floor `claude-code`
+  recipe launched UNEDITED with no host paths — installs itself through the
+  CONNECT egress and brokers a real `claude -p` through the per-sandbox
+  inference mux (`_52002`) → the daemon endpoint → the local vLLM
+  (`gpt-oss-120b-vllm`, keyless, via the ONE model rewrite), replying
+  `proxenos`; the daemon records `route.decided` attributed to the sandbox
+  (`requestor_context = sandbox:<id>`, `target = proxenos/default` via the
+  seeded `Any` alias, `resolution = alias`, `selected_pool_id =` the vLLM
+  pool). Evidence: `docs/prds/byzantion/results/M8.5.jsonl` + the transcript
+  block in the PRD §8.5 close text; coexistence (a youki sandbox concurrent,
+  execs served in both tiers), both typed refusals, and orphan-kill under a
+  real daemon SIGKILL (the surviving VMM identity-check-reaped,
+  `daemon_restart`) are recorded in the same run.
+
+---
+
 ## Build, image & versioning
 
 See also `docs/build/base-image.md`, `README.md` (Building from source),

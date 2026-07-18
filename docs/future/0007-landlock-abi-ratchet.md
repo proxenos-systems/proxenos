@@ -63,3 +63,10 @@ independent of the Linux micro-VM tier
 ([`docs/architecture/strong-isolation-linux-microvm.md`](../architecture/strong-isolation-linux-microvm.md)).
 Defer the network-rules and fail-closed questions to that milestone unless
 a concrete need surfaces first.
+
+*Carrier note (byzantion/phase-8):* the concrete vehicle this recommendation
+was waiting on now exists — the phase ships a pinned from-source guest kernel
+(`linux-6.6.87` virtio-delta, `assets/firecracker-guest/build.sh`), and the
+Firecracker guest APPLIES landlock in-guest (tier-local RW paths), so a
+ratchet would harden both tiers at once. The next FC guest-kernel bump is the
+natural moment; the item stays Open.

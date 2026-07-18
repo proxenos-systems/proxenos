@@ -68,6 +68,12 @@ prove nothing. The honest macOS analogue of the Linux landlock-escape test is th
    `memory.events`; the `MemoryLimitExceeded` classification path is Linux-only
    and untested on AVF. A macOS analogue (observe the guest OOM and classify)
    would need a probe and is lower priority than (1).
+   *Linux arm DISCHARGED (byzantion/8.4):* the Firecracker micro-VM tier now
+   classifies a real guest-kernel ceiling kill as `memory_limit_exceeded`
+   live (`live_vm_oom_classified_memory_limit_exceeded`; the per-VMM cgroup
+   scope + the supervisor's `memory.events` read) — so VM-tier OOM
+   classification is proven on Linux, and this item narrows to the macOS
+   (AVF) analogue only.
 
 ## Original options (for the record)
 
