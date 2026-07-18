@@ -827,6 +827,24 @@ pub async fn sandbox_destroy(
     })
 }
 
+/// Poll until `/proc/<pid>` disappears (or timeout). Used to confirm a
+/// reconcile's scoped kill actually reaped the sandbox process — the youki
+/// container init (cgroup-scoped SIGKILL) and, as of byzantion/8.5, the
+/// surviving Firecracker VMM (identity-checked `killpg`).
+pub async fn wait_pid_gone(pid: i64, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    let proc = format!("/proc/{pid}");
+    loop {
+        if !Path::new(&proc).exists() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 // =============================================================================
 // Spec builders (kind_requested = Native is platform-dispatched to the
 // backend the daemon composes — libcontainer on Linux, AVF on macOS).
@@ -1096,6 +1114,18 @@ pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessReci
     proxenos_recipes::codec::recipe_to_proto(&r)
 }
 
+/// The no-internet launch-validation variant at the VM FLOOR
+/// (byzantion/8.5): the same descriptor with `kind_requested` flipped to
+/// `NativeVm`, for the Firecracker twins of the coexistence + orphan
+/// drives — launched with no host paths (the roles realize as guest
+/// tmpfs). The `node --version` setup doubles as the in-micro-VM proof of
+/// the guest Node payload.
+pub fn no_internet_vm_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
+    let mut r = no_internet_launch_recipe_proto(name);
+    r.kind_requested = sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32;
+    r
+}
+
 /// Register a recipe through tag 80, returning the server-assigned id.
 pub async fn recipe_register(
     d: &mut LiveDaemon,
@@ -1152,15 +1182,25 @@ pub async fn recipe_launch_or_skip(
         }),
     )
     .await?;
+    launch_body_or_skip(body, test_name)
+}
+
+/// The shared `LaunchRecipe` response tail for the launch-or-skip helpers
+/// (extracted at byzantion/8.5 so the host-path and no-host-paths variants
+/// cannot drift).
+fn launch_body_or_skip(
+    body: proto::server_frame::Body,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
     match body {
         proto::server_frame::Body::LaunchRecipe(r) => Ok(Some(r)),
         // ONLY backend-trouble codes self-skip: missing live prerequisites
         // (unsigned proxd / no virtualization entitlement / empty embedded
-        // image / no youki-able kernel) surface from the create as
-        // `internal` or `unavailable`. Anything else (`not_found`,
-        // `bad_request`, `permission_denied`) is a launch-path LOGIC error
-        // and must fail the test loudly — an earlier broader skip masked a
-        // real exec-before-handshake bug.
+        // image / no youki-able kernel / a tier-less Firecracker host)
+        // surface from the create as `internal` or `unavailable`. Anything
+        // else (`not_found`, `bad_request`, `permission_denied`) is a
+        // launch-path LOGIC error and must fail the test loudly — an
+        // earlier broader skip masked a real exec-before-handshake bug.
         proto::server_frame::Body::Error(e) if e.code == "internal" || e.code == "unavailable" => {
             eprintln!(
                 "skipping {test_name}: LaunchRecipe failed (live-backend prerequisites \
@@ -1175,6 +1215,57 @@ pub async fn recipe_launch_or_skip(
             e.message
         )),
         other => Err(anyhow!("unexpected LaunchRecipe response: {other:?}")),
+    }
+}
+
+/// Launch through tag 84 with NO mounts — the Linux × `NativeVm`
+/// (Firecracker) lane, where role mounts realize as guest tmpfs
+/// (byzantion/8.3): a supplied host path is the `bad_request` tier refusal
+/// (`docs/future/0049`), so an FC driver submits an empty mount list and
+/// the daemon realizes the roles as VM-private scratch — the same shape the
+/// 8.4b app pane submits (validation stays daemon-side, one enforcement
+/// point). Same skip contract as [`recipe_launch_or_skip`]: a tier-less
+/// host (no firecracker binary / no KVM / empty embedded guest image)
+/// surfaces `unavailable` from the create and self-skips, keeping the
+/// hosted no-KVM lanes green; `bad_request` here would mean a host path
+/// leaked into the request and stays a loud failure.
+pub async fn recipe_launch_no_host_paths_or_skip(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.into(),
+            recipe_id: recipe_id.into(),
+            mounts: vec![],
+        }),
+    )
+    .await?;
+    launch_body_or_skip(body, test_name)
+}
+
+/// Kind-dispatched launch for the shared drivers (byzantion/8.5): the
+/// Firecracker lane (`native_linux_vm`) must launch with NO host paths
+/// (GuestTmpfs realization — see [`launchable_recipe_id`]); every other
+/// lane keeps the two-host-dir launch (Bind realization).
+pub async fn recipe_launch_for_kind_or_skip(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+    expected_kind: &str,
+    project: &Path,
+    work: &Path,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
+    if expected_kind == "native_linux_vm" {
+        recipe_launch_no_host_paths_or_skip(d, cap, recipe_id, test_name).await
+    } else {
+        recipe_launch_or_skip(d, cap, recipe_id, project, work, test_name).await
     }
 }
 
@@ -2024,12 +2115,14 @@ async fn drive_live_claude_code_broker_local_engine(
     );
 
     // ---- the daemon-seeded broker recipe (youki lane: its container-tier
-    // copy — byzantion/8.3, see launchable_recipe_id) --------------------
+    // copy — byzantion/8.3; FC lane: the seed UNEDITED, launched with no
+    // host paths — byzantion/8.5; see launchable_recipe_id) --------------
     let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, "claude-code", expected_kind).await?;
-    let Some(launched) = recipe_launch_or_skip(
+    let Some(launched) = recipe_launch_for_kind_or_skip(
         &mut d,
         &recipe_cap,
         &recipe_id,
+        expected_kind,
         project.path(),
         work.path(),
         test_name,
@@ -2044,6 +2137,10 @@ async fn drive_live_claude_code_broker_local_engine(
         launched.kind
     );
     let sandbox_id = launched.sandbox_id.clone();
+    eprintln!(
+        "{test_name}: launched sandbox {sandbox_id} (kind {})",
+        launched.kind
+    );
 
     let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
         .context("decode setup ExecutionReportProto")?;

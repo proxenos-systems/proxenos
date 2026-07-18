@@ -1,0 +1,19 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+────────────
+ Nextest run ID dd242c35-505c-442d-a9b5-58d265509721 with nextest profile: default
+    Starting 1 test across 1 binary (43 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_coexists_with_youki_sandbox
+
+running 1 test
+[2m2026-07-18T04:26:35.202283Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-07-18T04:26:35.202329Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+[2m2026-07-18T04:26:36.348799Z[0m [33m WARN[0m [2mlibcontainer::seccomp[0m[2m:[0m failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+proxenos-agent-entrypoint: landlock: skipping absent device /dev/tty: failed to open "/dev/tty": No such device or address (os error 6)
+live_fc_coexists_with_youki_sandbox: COEXISTENCE d8ff88ac-f2ad-4c26-8438-76f6c3e1aa72 (native_linux_vm) + 3f184003-4008-4715-9750-3a2ee71f789c (native_linux) both served execs concurrently
+test recipes_live_e2e::live_fc_coexists_with_youki_sandbox ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 9.29s
+
+        PASS [   9.289s] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_coexists_with_youki_sandbox
+────────────
+     Summary [   9.290s] 1 test run: 1 passed, 43 skipped

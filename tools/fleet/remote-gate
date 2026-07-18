@@ -62,6 +62,10 @@ remote_args=""
 for arg in "$@"; do remote_args+=" $(printf '%q' "$arg")"; done
 
 # Optional prebuilt rootfs so the privileged youki container tests run (else skip).
+# (Deliberately NO FC-guest embed hook: a non-empty embed makes every
+# proxd-spawning hermetic test unpack the ~540 MB guest into /tmp and the gate's
+# concurrency exhausts the tmpfs — the FC live arms run via tools/m85/run-odin.sh,
+# one test per invocation.)
 base_img=""
 [[ -n "$FLEET_BASE_IMAGE" ]] && base_img="export PROXENOS_PREBUILT_BASE_IMAGE=\"${FLEET_BASE_IMAGE}\";"
 

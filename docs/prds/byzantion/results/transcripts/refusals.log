@@ -1,0 +1,22 @@
+   Compiling proxenos-sandbox v0.19.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-sandbox)
+   Compiling proxenos-recipes v0.19.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.19.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-kernel)
+   Compiling proxenos-daemon v0.19.1 (/var/home/dustin/fleet/proxenos/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.03s
+────────────
+ Nextest run ID 07817f88-27f2-4767-bdcc-f35a04fe6e91 with nextest profile: default
+    Starting 1 test across 1 binary (43 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration recipes_e2e::fc_vm_floor_launch_refusals_bad_request_and_unavailable
+
+running 1 test
+[2m2026-07-18T04:26:26.890397Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-07-18T04:26:26.890445Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+fc_vm_floor_launch_refusals_bad_request_and_unavailable: Bind × floor refused: bad_request host path supplied for a role realized as guest tmpfs under the micro-VM tier; host-visible mounts are docs/future/0049
+fc_vm_floor_launch_refusals_bad_request_and_unavailable: tier-less VM-floor launch refused: unavailable isolation tier unavailable: the separate-kernel (micro-VM) tier is not offered by this daemon: firecracker binary not runnable at `/nonexistent/proxenos-stubbed-firecracker`: No such file or directory (os error 2) (install per docs/decisions/0023-evidence/spike/get-firecracker.sh, or set `firecracker_binary` in config.toml / PROXENOS_FIRECRACKER_BINARY)
+test recipes_e2e::fc_vm_floor_launch_refusals_bad_request_and_unavailable ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 3.12s
+
+        PASS [   3.122s] (1/1) proxenos-daemon::integration recipes_e2e::fc_vm_floor_launch_refusals_bad_request_and_unavailable
+────────────
+     Summary [   3.122s] 1 test run: 1 passed, 43 skipped

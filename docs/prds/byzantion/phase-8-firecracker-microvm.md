@@ -853,6 +853,113 @@ annotations applied (below), `0.20.0` bump + CLAUDE.md citation in the
 closing commit, the versioning row's PLANNED marker dropped, the README
 phase-8 entry flipped CLOSED. *Exit:* the phase close.
 
+*Close (recorded 2026-07-17; two commits — the milestone close [test-support
+lane + the committed runner + the recorded run], then the phase close):*
+landed as specified, with these as-built refinements (flagged per the
+standing rule):
+
+1. **The in-gate FC exercise was tried and REVERTED.** A
+   `FLEET_FIRECRACKER_GUEST_IMAGE`/`_BINARY` remote-gate hook (the
+   `FLEET_BASE_IMAGE` precedent) made EVERY proxd-spawning hermetic test
+   unpack the ~540 MB guest into /tmp at daemon startup; the gate's
+   concurrency exhausted Odin's 16 GiB tmpfs (24 ENOSPC failures). The hook
+   is gone — `remote-gate` carries the warning comment instead — and the FC
+   live arms are `tools/m85/run-odin.sh`'s job (ONE nextest invocation per
+   arm, env set there). The gate's FC posture is unchanged from 8.4:
+   tier-absent hermetic (the refusal test runs; the live tests self-skip).
+2. **The launch-or-skip response tail is shared** (`launch_body_or_skip`),
+   and the FC lane launches through the new
+   `recipe_launch_no_host_paths_or_skip` (mounts submitted EMPTY — the 8.4b
+   app-pane shape; `bad_request` stays a loud failure, only
+   `internal`/`unavailable` self-skip). The shared broker driver dispatches
+   by kind (`recipe_launch_for_kind_or_skip`) and gained the M12.6b
+   transcript opener; the youki container-copy remedy path is untouched.
+3. **The orphan arm's reason assertion is EXACT** (`daemon_restart`, not
+   the youki test's three-way tolerance): on this tier the reason doubles
+   as the survival proof — `daemon_restart` is reconcile's alive-survivor
+   branch, so recording it proves the VMM outlived the daemon SIGKILL
+   (spike S5) before the identity-checked `killpg` reaped it.
+
+**The recorded run (Odin, host-native, one session —
+`tools/m85/run-odin.sh`; record `results/M8.5.jsonl` [both lines kept: the
+trial with gates deferred, then the definitive PASS on 10/10 criteria],
+per-arm transcripts beside it; deferred-never-masks-pass is MECHANIZED in
+the runner — a `skipping <test>` marker forces `status:"deferred",
+pass:false`):**
+
+- **(c) refusals** (3.1 s, hermetic — the binary path stubbed to a
+  nonexistent file, deterministic on any Linux host): with host paths
+  supplied, `bad_request` — "host path supplied for a role realized as
+  guest tmpfs under the micro-VM tier; host-visible mounts are
+  docs/future/0049" (raised BEFORE the tier check); bare launch,
+  `unavailable` — "the separate-kernel (micro-VM) tier is not offered by
+  this daemon: firecracker binary not runnable at … (install per
+  docs/decisions/0023-evidence/spike/get-firecracker.sh, or set
+  `firecracker_binary` in config.toml / PROXENOS_FIRECRACKER_BINARY)" —
+  the typed refusal naming the probe finding AND the remedy, never a
+  container downgrade.
+- **(d) orphan-kill** (4.4 s): the VMM `fc_2148512_12422045` SURVIVED the
+  proxd SIGKILL (spike S5, live); the restarted daemon's
+  `reconcile_at_startup` identity-checked the persisted handle and
+  `killpg`ed the group; row `orphaned`, `sandbox.orphan_reconciled`
+  `reason=daemon_restart` (the alive-survivor branch — the survival proof),
+  chain valid.
+- **(b) coexistence** (9.3 s): `d8ff88ac…` (`native_linux_vm`) +
+  `3f184003…` (`native_linux`) alive under ONE daemon, concurrency proven
+  by an exec SERVED IN EACH while both ran; two `recipe.launched` audits,
+  chain valid — acceptance #2 re-confirmed live.
+- **(a) THE FLAGSHIP** (11.0 s end-to-end) — the M12.6b transcript block:
+
+  Host: Odin (Bazzite 44, AMD 9950X3D), `/dev/kvm` 0666 (udev default),
+  firecracker v1.16.1 (`~/fc-spike/bin`), the embedded FC guest
+  (`685a4599…`, linux-6.6.87). Backend: the local **vLLM**
+  (`http://127.0.0.1:8000/v1`, keyless), model `gpt-oss-120b-vllm`
+  (auto-detected from `/v1/models`, left UNCLASSIFIED — the
+  zero-operator-action shape). The env-gated test
+  `live_fc_recipe_launch_claude_code_broker_vllm` in
+  `crates/proxenos-daemon/tests/integration/recipes_live_e2e.rs` (gates
+  `PROXENOS_LIVE_INTERNET_TESTS` + `PROXENOS_LIVE_VLLM_TESTS`/`_MODEL`).
+
+  The sequence: register vLLM (tag 70) → the daemon's probe discovers the
+  pool → the SEEDED VM-floor `claude-code` recipe launched UNEDITED with NO
+  host paths (GuestTmpfs realization) into a Firecracker micro-VM →
+  `npm install -g @anthropic-ai/claude-code` through the CONNECT egress →
+  in-guest broker env `ANTHROPIC_BASE_URL=http://127.0.0.1:52002` + the
+  alias → `claude -p 'Reply with exactly the single word: proxenos'`
+  brokers over the per-sandbox inference mux → daemon endpoint → vLLM.
+
+  Recorded result:
+
+  ```
+  live_fc_recipe_launch_claude_code_broker_vllm: vLLM pool 19774f87-… for gpt-oss-120b-vllm discovered (left unclassified)
+  live_fc_recipe_launch_claude_code_broker_vllm: launched sandbox f82bfb94-2e59-4060-b0e4-cfbbd9c70223 (kind native_linux_vm)
+  live_fc_recipe_launch_claude_code_broker_vllm: npm install -g @anthropic-ai/claude-code OK
+  live_fc_recipe_launch_claude_code_broker_vllm: in-guest claude 2.1.214 (Claude Code)
+  live_fc_recipe_launch_claude_code_broker_vllm: in-guest env carries the translated pump address + the alias
+  live_fc_recipe_launch_claude_code_broker_vllm: claude (brokered, local vLLM) replied: proxenos
+  live_fc_recipe_launch_claude_code_broker_vllm: route.decided sandbox:f82bfb94-… → alias proxenos/default → pool 19774f87-… ✓
+  test result: ok. 1 passed; 0 failed; finished in 10.98s
+  ```
+
+  The `route.decided` evidence: `requestor_context = sandbox:f82bfb94-…`,
+  `outcome = decided`, `target = proxenos/default` (the seeded `Any`
+  alias), `resolution = alias`, `selected_pool_id =` the vLLM pool — the
+  response provably came THROUGH the daemon. Engine choice: vLLM was the
+  executor's call (the m84 + `0.19.1`-flagship precedents; 32k context
+  clears Claude Code's ~20k system prompt); the LM Studio alternate test
+  ships beside it, same drive.
+
+- **(e) gates** — hosted hermetic no-KVM: `GATE: PASSED (full)` (macOS,
+  2026-07-17); Odin host-native `tools/fleet/remote-gate`: `GATE: PASSED
+  (full)` (2026-07-17); both recorded in the JSONL as evaluated criteria
+  (`--gate-hosted=pass --gate-odin=pass`).
+
+ZERO new `unsafe`; ZERO new audit kind (stays 51); ZERO new IPC
+tag/proto/migration/dep. Coexistence re-confirms acceptance #2 live;
+acceptance #1 (the merge-gate flagship) and #10 (both-lane gates; the wire
+diff = exactly the one append-only enum value) close with this run — **the
+phase close.**
+
 ## The Odin runbook (byzantion/8.x prerequisites — the load-bearing dev-loop facts)
 
 - Odin = `dustin@192.168.1.107` (Bazzite 44, AMD 9950X3D 16C/32T, 30 GiB;

@@ -47,7 +47,6 @@ use proxenos_types::CredentialId;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::time::Instant;
 use uuid::Uuid;
 
 // =============================================================================
@@ -690,26 +689,6 @@ async fn live_multi_user_isolation() -> Result<()> {
     }
     sandbox_destroy(&mut d, &sandbox_id, &lifecycle).await?;
     Ok(())
-}
-
-// =============================================================================
-// /proc liveness check (Linux-only)
-// =============================================================================
-
-/// Poll until `/proc/<pid>` disappears (or timeout). Used to confirm the
-/// reconcile cgroup-scoped kill actually reaped the container init.
-async fn wait_pid_gone(pid: i64, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    let proc = format!("/proc/{pid}");
-    loop {
-        if !Path::new(&proc).exists() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
 }
 
 // =============================================================================
