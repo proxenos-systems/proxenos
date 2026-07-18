@@ -11,6 +11,16 @@ repository.workspace = true
 name = "proxenos-agent-entrypoint"
 path = "src/main.rs"
 
+# The library target exists ONLY to export the all-targets
+# `SECCOMP_ALLOWLIST` const so `proxenos-sandbox` can dev-depend on it for
+# the seccomp allow-list lockstep test (byzantion/8.2) without pulling this
+# crate's Linux-only deps into its build. Everything Linux-specific stays
+# behind `#[cfg(target_os = "linux")]` inside the lib, so it still compiles
+# on macOS/Windows hosts. The binary is a thin shim over the lib's `run()`.
+[lib]
+name = "proxenos_agent_entrypoint"
+path = "src/lib.rs"
+
 # Phase 4 / milestone 4.3: stub binary that lives at
 # /usr/local/bin/proxenos-agent-entrypoint inside the bundled
 # rootfs. Two modes:
@@ -54,6 +64,10 @@ landlock = { workspace = true }
 libc = { workspace = true }
 prost = { workspace = true }
 proxenos-proto = { path = "../proxenos-proto" }
+# byzantion/8.2: in-guest seccomp allow-list applier (Firecracker VM path,
+# where no OCI runtime installs the filter). Linux-only — the seccomp code
+# is `#[cfg(target_os = "linux")]`.
+seccompiler = { workspace = true }
 
 [lints]
 workspace = true

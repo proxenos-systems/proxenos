@@ -269,7 +269,7 @@ async fn issue_sandbox_lifecycle(
     let cap = harness
         .capabilities
         .issue(
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
             CapabilityBinding::Session(session.id),
             user.id,
             session.id,
@@ -283,7 +283,7 @@ async fn issue_sandbox_lifecycle(
         .capabilities
         .check(
             cap.id,
-            &CapabilityGrant::SandboxLifecycle,
+            &CapabilityGrant::sandbox_lifecycle_all(),
             CheckContext {
                 calling_task: None,
                 calling_session: session.id,
@@ -694,7 +694,7 @@ async fn reconcile_fixture() -> ReconcileFixture {
 
     let cap = capabilities
         .issue(
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
             CapabilityBinding::Session(session.id),
             user.id,
             session.id,

@@ -24,6 +24,11 @@ use time::OffsetDateTime;
 pub enum SandboxKind {
     /// `youki`-managed OCI container on Linux or WSL2.
     NativeLinux,
+    /// Firecracker micro-VM on native Linux — the capability-scoped
+    /// separate-kernel tier (byzantion/8.1, ADR 0023). Tier-named,
+    /// not vendor-named: the wire/store discriminant outlives VMM
+    /// choices (Cloud Hypervisor is the recorded fallback).
+    NativeLinuxVm,
     /// Apple Virtualization Framework lightweight VM on macOS.
     NativeMacOsVm,
     /// Windows Host Compute Service (HCS) Linux UVM (v1.0/phase-12).

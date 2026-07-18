@@ -1,0 +1,19 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+────────────
+ Nextest run ID 72afc7fe-6cd9-473e-9aea-146e6ab2b3dc with nextest profile: default
+    Starting 1 test across 1 binary (43 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan
+
+running 1 test
+[2m2026-07-18T04:26:30.406417Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-07-18T04:26:30.406466Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+[2m2026-07-18T04:26:31.605111Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-07-18T04:26:31.605155Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+live_fc_daemon_restart_reconciles_orphan: ORPHAN-KILL — VMM fc_2148512_12422045 survived the proxd SIGKILL, reaped by the identity-checked killpg; row orphaned, sandbox.orphan_reconciled reason=daemon_restart
+test recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 4.41s
+
+        PASS [   4.409s] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan
+────────────
+     Summary [   4.410s] 1 test run: 1 passed, 43 skipped

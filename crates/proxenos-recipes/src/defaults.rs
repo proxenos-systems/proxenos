@@ -123,7 +123,14 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
             "@anthropic-ai/claude-code".into(),
         ]),
         entrypoint: vec!["claude".into()],
-        kind_requested: SandboxKindRequest::Native,
+        // byzantion/8.3 (ledger 12): the seeded brokered harnesses request
+        // the separate-kernel floor. Floor semantics make this a no-op on
+        // macOS/Windows (the native backend IS a VM); on Linux it routes
+        // to the Firecracker tier — role mounts become guest tmpfs, and a
+        // KVM-less host refuses `unavailable` (never a silent container
+        // downgrade). The container-tier escape hatch is
+        // `recipe register --tier container`.
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 4 << 30,
             cpu_millicores: 2000,
@@ -253,6 +260,13 @@ pub fn claude_code_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
+    // byzantion/8.3: registered variants default to the CONTAINER tier —
+    // the cloned base requests the VM floor (the seeds' posture), but an
+    // operator-registered recipe is an explicit choice and `--tier
+    // container` re-registration is ledger 12's recorded remedy on
+    // VM-less hosts. The CLI's `--tier separate-kernel` opts back in by
+    // setting this field after the build.
+    r.kind_requested = SandboxKindRequest::Native;
     // The endpoint defaults to the broker (the cloned base); an explicit
     // base_url may redirect it at a direct backend. `None` stays brokered.
     let base = base_url.unwrap_or(crate::types::BROKER_BASE_URL);
@@ -341,6 +355,12 @@ pub fn claude_code_interactive_broker_variant(
 ) -> Result<HarnessRecipe, RecipeError> {
     let mut r = claude_code_broker_recipe();
     r.name = name.into();
+    // byzantion/8.3 (ledger 11): the interactive variant STAYS on the
+    // container tier — its runbook is the config-dir Bind-mount pattern
+    // (`claude-code-subscription`), and host Bind mounts are exactly what
+    // the Linux VM tier cannot offer (`docs/future/0049`). Pinned
+    // explicitly so the clone never silently inherits the base's VM floor.
+    r.kind_requested = SandboxKindRequest::Native;
     // The brokered base's npm+github policy, plus the two hosts interactive
     // claude's hardcoded startup preflight + auth gate require (HTTPS — v1.0
     // egress is CONNECT-passthrough only). Inference still rides the
@@ -450,7 +470,9 @@ fn openai_broker_recipe(
         recipe_version: "1".into(),
         setup_command: Some(setup_command),
         entrypoint,
-        kind_requested: SandboxKindRequest::Native,
+        // byzantion/8.3 (ledger 12): the VM floor, exactly as
+        // `claude_code_broker_recipe` — see the comment there.
+        kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
             memory_bytes: 4 << 30,
             cpu_millicores: 2000,
@@ -673,6 +695,39 @@ mod tests {
                 env_name: "ANTHROPIC_API_KEY".into(),
             }]
         );
+    }
+
+    /// byzantion/8.3 (ledger 12): the three brokered SEEDS request the
+    /// separate-kernel floor; the registered variants stay container-tier
+    /// — the interactive one because its runbook is the Bind-mount
+    /// pattern (ledger 11), the register shape because `--tier` is the
+    /// operator's explicit choice. Pinned so a clone of the flipped base
+    /// can never silently inherit the VM floor.
+    #[test]
+    fn seed_tiers_are_vm_floor_and_variants_stay_container() {
+        for seed in [
+            claude_code_broker_recipe(),
+            pi_broker_recipe(),
+            opencode_broker_recipe(),
+        ] {
+            assert_eq!(
+                seed.kind_requested,
+                SandboxKindRequest::NativeVm,
+                "seed {} must request the VM floor",
+                seed.name
+            );
+        }
+        let registered =
+            claude_code_variant("cc-api", Some("https://api.anthropic.com"), None, None)
+                .expect("variant builds");
+        assert_eq!(registered.kind_requested, SandboxKindRequest::Native);
+        let interactive = claude_code_interactive_broker_variant(
+            "cc-interactive",
+            None,
+            CredentialId(Uuid::from_u128(9)),
+        )
+        .expect("interactive variant builds");
+        assert_eq!(interactive.kind_requested, SandboxKindRequest::Native);
     }
 
     /// The v1.0/7.4 brokered seed: sentinel base URL, alias model default,
@@ -970,7 +1025,7 @@ mod tests {
     /// not a fixture — produces a working brokered OpenAI launch.
     #[test]
     fn pi_recipe_resolves_to_brokered_openai_env() {
-        use crate::{KEYLESS_LOCAL_API_KEY, LaunchParams, resolve_launch};
+        use crate::{KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, resolve_launch};
         use proxenos_sandbox::inference::INFERENCE_GUEST_ADDR;
         use proxenos_sandbox::{EnvValue, Mount};
 
@@ -989,7 +1044,8 @@ mod tests {
                 (MountRole::Harness, abs("/h/harness")),
             ],
         };
-        let resolved = resolve_launch(&pi_broker_recipe(), &params).expect("pi resolves");
+        let resolved = resolve_launch(&pi_broker_recipe(), &params, MountRealization::HostBind)
+            .expect("pi resolves");
         let env = |name: &str| {
             resolved.spec.env.iter().find(|e| e.name == name).map(|e| {
                 let EnvValue::Literal(v) = &e.value else {

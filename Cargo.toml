@@ -24,7 +24,7 @@ exclude = ["third_party/arcbox-vz"]
 # Templates seeded by code carry a semver string in
 # `capability_templates.introduced_in_version` matching the workspace
 # version at first seed.
-version = "0.19.1"
+version = "0.20.0"
 edition = "2024"
 rust-version = "1.85"
 license = "AGPL-3.0-only"
@@ -162,9 +162,28 @@ zstd = { version = "0.13", default-features = false }
 # required on hosts running the daemon.
 libcontainer = { version = "=0.6.0", default-features = false, features = ["v2", "systemd", "libseccomp"] }
 libcgroups = { version = "=0.6.0", default-features = false, features = ["v2", "systemd"] }
+# byzantion/8.4 (VM-OOM classification): the FLAGGED direct-dep
+# declaration the PRD deps rider requires — `libcgroups`'s public
+# `CgroupManager::add_task` takes `nix::unistd::Pid` (not re-exported;
+# the pid-as-u32 dbus client is private), so placing the Firecracker
+# VMM in its per-sandbox scope needs `Pid::from_raw` and nothing else.
+# Pinned `=0.29.0` to libcgroups' own pin so the types unify; already
+# in Cargo.lock via libcgroups — zero new compiled code.
+nix = { version = "=0.29.0", default-features = false }
 oci-spec = { version = "=0.9.0", default-features = false, features = ["runtime"] }
 landlock = "0.4"
 getrandom = "0.4"
+# byzantion/8.2 (Firecracker micro-VM tier): in-guest seccomp-bpf filter
+# applier for `proxenos-agent-entrypoint`. On the container tier
+# libcontainer installs the seccomp filter from the OCI spec; inside a
+# Firecracker VM there is no OCI runtime, so the entrypoint installs the
+# same allow-list itself. `default-features = false` keeps the optional
+# `json` frontend (serde/serde_json) out — we only need BPF assembly +
+# `apply_filter`. Linux-only; wired ONLY into the entrypoint's
+# `cfg(target_os = "linux")` deps. License "Apache-2.0 OR BSD-3-Clause"
+# (both deny.toml-allowed); rust-vmm, the Firecracker project's own filter
+# library — a security-review-flagged dep like libcontainer/arcbox-vz.
+seccompiler = { version = "0.5", default-features = false }
 # Phase 4.5b: vsock socket transport. Cross-platform (Linux +
 # macOS); Linux exposes the full `VMADDR_CID_LOCAL` constant via
 # its target-specific module while macOS uses the same socket

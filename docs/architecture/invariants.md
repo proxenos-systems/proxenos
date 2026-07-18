@@ -151,6 +151,28 @@ See also `docs/architecture/capabilities.md`,
   Any change to the match arms requires updated property tests AND the
   table-driven unit tests in lockstep. (`attenuate` IS bounded — child `≤` parent —
   and stays so.)
+- **`SandboxLifecycle` carries the allowed-isolation-tier bound (byzantion/8.3,
+  ADR 0023 D4).** The grant is `SandboxLifecycle { allowed_tiers:
+  Vec<IsolationTier> }` — `IsolationTier { Container, SeparateKernel }`, a
+  self-contained capability-domain enum (the crate cannot see
+  `SandboxKindRequest`; the kernel's `tier_of` bridges: `Native`/`Wasm` ⇒
+  `Container`, `NativeVm` ⇒ `SeparateKernel`). Attenuation is set-subset; the
+  EMPTY set is the lattice bottom — it authorizes creating no tier, while
+  destroy/signal build the empty *required* transient (tier-agnostic, ⊆ any held
+  grant). Create's required grant names exactly the requested tier, so a grant
+  attenuated to `{SeparateKernel}` makes the VM floor MANDATORY for its holder;
+  under-floor is the standing `grant_exceeded` → `permission_denied` denial (no
+  new reason string). **Wire:** the tiered grant is oneof tag **26**
+  (`sandbox_lifecycle_tiered`); tag 6 (`UnitGrant sandbox_lifecycle`) is
+  RETAINED decode-only — a pre-8.3 blob decodes to the MAXIMAL set (the legacy
+  unit grant was unrestricted), distinguished from an explicit-empty (bottom)
+  grant by TAG NUMBER, never by overloading empty (an explicit empty stays
+  expressible — the delegation-safety property a tag-6 in-place swap would have
+  destroyed). An unknown tier value fails decode closed. `IsolationTier::all()`
+  and the codec's two tier maps are the three compile-tripwires a future tier
+  must extend together (the `all_contains_every_isolation_tier` guard +
+  `roundtrip_sandbox_lifecycle_tiered` / `legacy_unit_sandbox_lifecycle_decodes_to_all_tiers`
+  pin this; attenuation proptest + table carry the lattice).
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
   `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
   phases extend the enum and add variants but never renumber. Same rule for the
@@ -444,7 +466,9 @@ See also `docs/architecture/sandboxing.md`,
 
 - **v1.0 ships harnesses in sandboxes by default.** Per Amendment 06 (extends
   Principle 17), agentic harnesses (Claude Code, OpenCode, Open WebUI) run inside
-  libcontainer-managed Linux containers or Apple Virtualization Framework VMs, with
+  libcontainer-managed Linux containers or Firecracker micro-VMs (native Linux —
+  the capability-scoped separate-kernel tier, ADR 0023), Apple Virtualization
+  Framework VMs (macOS), or HCS Linux UVMs (Windows, ADR 0013), with
   the daemon socket bind-mounted in as the only outbound surface. The
   harness-neutral platform commitment from Amendment 04 (Principle 17) stays
   intact: recipes describe what a specific harness needs, but no daemon code path
@@ -618,6 +642,21 @@ See also `docs/architecture/sandboxing.md`,
   in v1; see the PRD's 4.7 acceptance annotation. The "keep-healthy"
   cgroup-membership classifier and its `metadata_inconsistent` reason were NOT
   adopted; that reason stays reserved for a future re-attach milestone.
+- **The Firecracker backend's reconcile is identity-checked scoped kill, then
+  orphan (byzantion/8.1, ADR 0023 — the ONE rule that diverges from the VM
+  twins' pure orphaning).** A `firecracker` child SURVIVES a daemon crash (spike
+  S5), unlike AVF/HCS VMs whose references die with the daemon. So
+  `reconcile_at_startup` cannot be pure metadata orphaning: the backend spawns the
+  VMM into its **own process group** and records `backend_handle =
+  fc_<pid>_<starttime>` (start-time from `/proc/<pid>/stat` field 22 — the
+  PID-reuse guard); reconcile parses the handle and, per surviving
+  `kind = 'native_linux_vm'` row, identity-checks (PID alive AND start-time
+  matches) ⇒ `killpg(SIGKILL)` (S5-validated to reap), then marks the row
+  `Orphaned` / `daemon_restart` via the shared `orphan_active_rows` body;
+  identity-mismatch, dead PID, or an unparseable handle ⇒ straight to orphan,
+  never a kill at a recycled PID (the youki idiom applied to the VMM process).
+  Every kill is group-scoped (`killpg`), never a raw `kill(pid)`. `destroy` uses
+  the same `killpg` primitive and leaves the reap to the supervisor's `wait()`.
 - **The 9 `sandbox.*` audit kinds and their reason strings are append-only.** New
   kinds extend the registry; new reason strings extend the documented sets.
   `sandbox.create_failed` reasons: `oci_spec_invalid`, `libcontainer_create`,
@@ -943,11 +982,14 @@ See also `docs/architecture/sandboxing.md`,
   routing, and audit are reused unchanged (kinds stay 51; no IPC tag, proto,
   migration, or dep). Subsystem treatment: `docs/architecture/backends.md`.
 - **`recipe_launch` pre-issues exactly the recipe's declared grants, gated by
-  `RecipeManage`.** It issues `SandboxLifecycle` (via `issue_from_template` from the seeded
-  owner template) and `NetworkPolicy` (direct scoped `issue`, grant = EXACTLY the recipe's
+  `RecipeManage`.** It issues `SandboxLifecycle` (direct scoped `issue`, grant attenuated
+  to EXACTLY the recipe's declared isolation tier — byzantion/8.3; formerly
+  `issue_from_template` from the maximal owner template, recast so a VM-floor recipe's
+  holder is BOUND to the separate-kernel tier) and `NetworkPolicy` (direct scoped `issue`,
+  grant = EXACTLY the recipe's
   declared policy) *before* calling the shared create core, which validates them — the
   `requested ⊆ grant` lattice check holds by construction and the caller cannot widen the
-  policy beyond the recipe. Since v1.0/5.4 it also issues one session-bound credential
+  policy (or the tier) beyond the recipe. Since v1.0/5.4 it also issues one session-bound credential
   HANDLE per declared `CredentialHandleRef`, on the same model: a minimal `CredentialUse`
   capability (that credential + operation, no wider) is minted, checked, and spent on
   `issue_handle` (`handle.issued` audits; 1h TTL — the supervisor resolves once
@@ -964,6 +1006,36 @@ See also `docs/architecture/sandboxing.md`,
   the created sandbox + an error carrying its id — evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests +
   the `recipes_live_e2e{,_macos}` daemon suites.)
+- **VM-floor role mounts realize as guest tmpfs; a supplied host path is a typed
+  refusal, never a silent drop (byzantion/8.3 — ledger 11's `recipe_launch` arm, recast
+  as-built).** `resolve_launch` takes a caller-computed `MountRealization`: the kernel
+  maps Linux × `NativeVm` ⇒ `GuestTmpfs` (Firecracker has no virtio-fs — ADR 0023 D6,
+  `future/0049`); every other platform × kind keeps `HostBind` (macOS AVF realizes Bind
+  as virtio-fs — ledger 12's "semantic no-op" holds; HCS keeps its recorded skip). Under
+  `GuestTmpfs` each role mount becomes `Mount::Tmpfs` at its declared guest path (1 GiB
+  cap per role, riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW
+  set), and BOTH a supplied host path for a role and a read-only role mount (tmpfs has no
+  ro arm; realizing one would silently widen it writable) are `InvalidLaunchParams` →
+  `bad_request` naming `future/0049`. The recipe path can therefore never present a Bind
+  to the FC backend; the backend's own create-time raw-Bind refusal (8.1, hermetically
+  tested) stays the defense-in-depth arm for non-recipe callers — acceptance-5's two
+  enforcement points. The realization knowledge lives in the KERNEL caller so
+  `proxenos-recipes` stays cfg-free and every arm (refusals included) unit-tests on every
+  CI lane.
+- **The seeded brokered recipes request the VM floor; the flip generation is
+  update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
+  builders set `kind_requested: NativeVm`; the interactive-broker variant and the
+  `recipe register` shape pin `Native` explicitly (a clone of the flipped base must never
+  silently inherit the floor; `--tier separate-kernel` is the explicit opt-in,
+  `--interactive --tier separate-kernel` is refused — the Bind-mount runbook is
+  container-only). Existing installs flip via the `default-recipes-vm-floor.seeded`
+  generation calling `reseed_recipes` — the update-only companion to the insert-only
+  `seed_recipes`: a row is replaced IFF it still equals the prior default's exact shape
+  (by the seeds' stable UUIDs); operator-modified rows (disabling included) are skipped
+  loudly with the re-register remedy, removed rows are never resurrected, and a fresh
+  install's same-boot ordering converges (insert generations seed the flipped builders →
+  the reseed reports `AlreadyNew`). Silent like `seed_recipes` (a startup system action;
+  no audit kind — kinds stay 51).
 - **A recipe's `NetworkPolicy` is the single source for both its launches and tag-60.**
   `recipe_launch` issues the `NetworkPolicy` capability from the stored descriptor field and
   `get_network_policy_for_recipe` (tag 60) returns the same field — they can never diverge.
@@ -1577,6 +1649,115 @@ following are normative.
   load-bearing at RUNTIME, not just install: a helper riding the interactive-token
   LIMITED token fails `HcsCreateComputeSystem` (`hr=0x8037011b`); the privilege must
   sit on the helper alone (`results/M7.4.jsonl`, recorded on Mjolnir 2026-07-16).
+
+---
+
+## Linux micro-VM sandbox — Firecracker backend (byzantion/phase-8)
+
+The Linux separate-kernel sandbox tier: `proxd` drives one external
+`firecracker` micro-VM per sandbox over the five-PUT API UDS, behind the frozen
+`SandboxRegistry` — the third VM twin (AVF · HCS · Firecracker; ADR 0023,
+Accepted) and the FIRST runtime two-backend registry composition on one target
+(youki + Firecracker, kind-keyed). All of the following are normative.
+
+- **One micro-VM per sandbox, behind the frozen registry.**
+  `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
+  AVF/HCS/youki; `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT,
+  zero migration); the phase's wire footprint is exactly two append-only
+  proto additions — the enum value `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`
+  (sandbox.proto) and the tag-26 `sandbox_lifecycle_tiered` grant +
+  `IsolationTierProto` (capabilities.proto — the 8.3 as-built; the
+  kickoff's "one wire change" phrasing predated it). The tier adds NO audit
+  kind (stays 51), no new IPC RPC tag, no migration, and NO new `unsafe`
+  (the allowed set is unchanged); the two flagged deps are `seccompiler`
+  (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
+  libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
+  The VMM binary is external and version-pinned
+  (`v1.16.x`, checksum-verified install; `PROXENOS_FIRECRACKER_BINARY` ▸
+  config `firecracker_binary` ▸ PATH); no jailer in v1 (it cannot run
+  unprivileged — spike S6); `/dev/kvm` access rides the host's own posture.
+
+- **Floor semantics; no silent tier movement, either direction.**
+  `SandboxKindRequest::NativeVm` names a *minimum isolation strength*
+  (separate kernel), not a VMM: each platform maps it to its cheapest
+  primitive meeting the floor (Linux: Firecracker; macOS: AVF; Windows: HCS —
+  the latter two identically to `Native`); `Native` names the platform
+  default and never implies the floor on Linux. A `NativeVm` request on a
+  host without the tier (no KVM / no pinned binary / empty embedded guest) is
+  the typed `unavailable` refusal naming the probe finding and the remedy —
+  never a container launch; a `Native` request never silently upgrades (the
+  VM tax is a choice, not a surprise). The tier's absence is a first-class
+  tested state, not a skip.
+
+- **The tier is capability-gated.** The `SandboxLifecycle` allowed-tier bound
+  (grant tag 26, set-subset attenuation; tag 6 retained decode-only → the
+  maximal set) decides who may request which tier; `recipe_launch` pre-issues
+  at the recipe's declared tier; under-floor requests die at the capability
+  check with the standing denial idiom (`grant_exceeded` →
+  `permission_denied`).
+
+- **Both tiers stay first-class.** The youki container is not legacy debt:
+  KVM-less hosts, Bind-mount recipes, and density workloads are its permanent
+  constituency. Retiring it is out of scope for any phase without its own
+  ADR.
+
+- **Per-sandbox by construction, three ports, no more.** One hybrid-vsock mux
+  UDS trio per sandbox (`<uds>_52000` control · `_52001` egress · `_52002`
+  inference), all three bound BEFORE `InstanceStart`; egress + inference
+  carry no nonce (the daemon attributes by the per-sandbox listener — AVF
+  parity); the control protocol RETAINS the `SandboxControlHello` nonce (on
+  this transport the CID is implied by the accepting socket, not
+  hypervisor-stamped — the nonce does real work). New control ops extend
+  `SandboxControlFrame.body`, never a port; a fourth port needs the standing
+  data-plane justification. Control rides the shared `control_host.rs`
+  (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
+  time).
+
+- **CID hygiene.** The guest-facing CID allocator is monotonic per daemon
+  lifetime; listener teardown precedes any possible reuse. If CIDs ever
+  become reusable, the recorded egress/inference handshake trigger fires
+  (the no-nonce data planes assume non-reusable attribution).
+
+- **The VMM is reaped, never leaked.** Every exit path (destroy, wall-clock,
+  OOM, daemon crash/restart) ends with the VMM process GROUP dead — scoped
+  `killpg` only, never a raw `kill(pid)`. The tier's reconcile DIVERGES from
+  the VM-twins' pure orphaning because the firecracker child SURVIVES daemon
+  death (spike S5): `reconcile_at_startup` identity-checks the persisted
+  `backend_handle` (`fc_<pid>_<starttime>`, starttime = `/proc/<pid>/stat`
+  field 22 — the PID-reuse guard) and `killpg`s a live survivor before
+  orphaning the row (reason `daemon_restart` — the alive-survivor branch).
+
+- **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
+  entrypoint (the seccomp allow-list via two stacked seccompiler filters —
+  `clone3`→`ENOSYS`, install order load-bearing; landlock with tier-local RW
+  paths = the tmpfs mounts only; NNP); the applier is `all(linux, x86_64)`.
+  RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
+  mounts realize as guest tmpfs — a supplied host path / an ro role mount is
+  `bad_request` naming `future/0049`, checked BEFORE tier availability (full
+  text in the sandboxing section above).
+
+- **VM-OOM is classified; host kills are engineered away.** The VMM runs in
+  a per-VM cgroup scope (rootless: the systemd user transient
+  `proxenos-vm-<id>.scope`; root: cgroupfs `/proxenos-vm/<id>`) whose ceiling
+  is `memory_bytes` + the fixed VMM overhead headroom — no in-guest workload
+  can trip the host kill by design; the supervisor classifies the guest
+  kernel's own ceiling kill as `memory_limit_exceeded` from `memory.events`;
+  cgroup placement failure DEGRADES (WARN), never blocks the launch.
+
+- **The merge-gate flagship is recorded (m85, Odin 2026-07-17).** Claude Code
+  (2.1.214) in a Firecracker sandbox — the seeded VM-floor `claude-code`
+  recipe launched UNEDITED with no host paths — installs itself through the
+  CONNECT egress and brokers a real `claude -p` through the per-sandbox
+  inference mux (`_52002`) → the daemon endpoint → the local vLLM
+  (`gpt-oss-120b-vllm`, keyless, via the ONE model rewrite), replying
+  `proxenos`; the daemon records `route.decided` attributed to the sandbox
+  (`requestor_context = sandbox:<id>`, `target = proxenos/default` via the
+  seeded `Any` alias, `resolution = alias`, `selected_pool_id =` the vLLM
+  pool). Evidence: `docs/prds/byzantion/results/M8.5.jsonl` + the transcript
+  block in the PRD §8.5 close text; coexistence (a youki sandbox concurrent,
+  execs served in both tiers), both typed refusals, and orphan-kill under a
+  real daemon SIGKILL (the surviving VMM identity-check-reaped,
+  `daemon_restart`) are recorded in the same run.
 
 ---
 

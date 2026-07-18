@@ -214,6 +214,43 @@ pub enum CredentialOperation {
 }
 
 // =============================================================================
+// IsolationTier
+// =============================================================================
+
+/// The isolation strength a sandbox request may name — the attenuation
+/// axis of [`CapabilityGrant::SandboxLifecycle`] (byzantion/phase-8).
+///
+/// `SeparateKernel` is the micro-VM floor ("at least a separate
+/// kernel"); `Container` is the platform's default primitive. A
+/// `SandboxLifecycle` grant lists the tiers its holder may *create*;
+/// attenuation is set-subset, so a grant scoped to `{SeparateKernel}`
+/// makes the VM floor MANDATORY for its holder. Kept self-contained
+/// here (proxenos-capabilities cannot depend on proxenos-sandbox — the
+/// `CredentialOperation` precedent); the kernel's `tier_of` maps the
+/// wire `SandboxKindRequest` onto this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum IsolationTier {
+    /// The platform's default sandbox primitive (Linux: the youki
+    /// container). Does NOT imply a separate kernel on Linux.
+    Container,
+    /// At least a separate kernel — a micro-VM (Linux: Firecracker;
+    /// macOS AVF / Windows HCS already meet the floor).
+    SeparateKernel,
+}
+
+impl IsolationTier {
+    /// Every isolation tier — the maximal allowed-tier set. The legacy
+    /// (pre-8.3) unit `sandbox_lifecycle` grant decodes to this, and the
+    /// owner template carries it. Single source of truth for "all tiers"
+    /// so the constructor and the legacy-decode path stay in lockstep if
+    /// a tier is ever added.
+    pub fn all() -> Vec<IsolationTier> {
+        vec![IsolationTier::Container, IsolationTier::SeparateKernel]
+    }
+}
+
+// =============================================================================
 // CapabilityGrant
 // =============================================================================
 
@@ -253,8 +290,16 @@ pub enum CapabilityGrant {
     CredentialManage,
 
     // ---- Phase 4 ----
-    /// Create, signal, and destroy sandboxes.
-    SandboxLifecycle,
+    /// Create, signal, and destroy sandboxes. The `allowed_tiers` set
+    /// bounds which isolation tiers the holder may CREATE
+    /// (byzantion/phase-8): attenuation is set-subset; the empty set is
+    /// the lattice bottom (no create authority — destroy/signal are
+    /// tier-agnostic and always pass). The legacy pre-8.3 unit grant
+    /// decodes to the maximal set (all tiers).
+    SandboxLifecycle {
+        /// Isolation tiers this grant authorizes creating.
+        allowed_tiers: Vec<IsolationTier>,
+    },
 
     /// Execute commands or write files inside sandboxes whose names
     /// match one of the patterns.
@@ -392,6 +437,28 @@ pub enum CapabilityGrant {
     },
 }
 
+impl CapabilityGrant {
+    /// A [`SandboxLifecycle`](CapabilityGrant::SandboxLifecycle) grant
+    /// permitting every isolation tier — the owner/maximal grant, and
+    /// the target the legacy unit grant decodes to.
+    pub fn sandbox_lifecycle_all() -> Self {
+        CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: IsolationTier::all(),
+        }
+    }
+
+    /// A tier-AGNOSTIC `SandboxLifecycle` *required* grant (the empty
+    /// set ⊆ any held grant). Used to authorize destroy/signal, which
+    /// act on an already-created sandbox regardless of its tier and so
+    /// name no tier. Never persisted or sent on the wire — built and
+    /// consumed in-process as the `required` side of a check.
+    pub fn sandbox_lifecycle_any() -> Self {
+        CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: Vec::new(),
+        }
+    }
+}
+
 // =============================================================================
 // Attenuable
 // =============================================================================
@@ -429,7 +496,13 @@ impl Attenuable for CapabilityGrant {
             (CredentialManage, CredentialManage) => true,
 
             // ---- Phase 4 ----
-            (SandboxLifecycle, SandboxLifecycle) => true,
+            // Set-subset on allowed tiers (byzantion/phase-8). An empty
+            // child authorizes creating nothing ⇒ ≤ any parent (the
+            // destroy/signal tier-agnostic required transient rides this
+            // arm); a strict-superset child is not ≤ a narrower parent.
+            (SandboxLifecycle { allowed_tiers: c }, SandboxLifecycle { allowed_tiers: p }) => {
+                c.iter().all(|t| p.contains(t))
+            }
             (
                 SandboxExec {
                     sandbox_patterns: c,
@@ -608,6 +681,27 @@ fn glob_pattern_is_subset(child: &str, parent: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_contains_every_isolation_tier() {
+        // The legacy-maximal tag-6 decode (codec.rs) and the owner
+        // template's create authority (seed.rs) both route through
+        // `IsolationTier::all()`; if a future tier were omitted from it,
+        // a pre-8.3 blob would decode NON-maximal and the owner would
+        // silently lose that tier — fail-safe, but a broken invariant.
+        // Rust cannot enumerate an enum's variants without a derive, so
+        // the wildcard-free `match` below is the compile tripwire: adding
+        // a variant fails to compile HERE, a reminder to extend `all()`
+        // (and this list) in lockstep. `tier_to_proto`/`proto_to_tier`
+        // are the other two compile-forced reminders.
+        let all = IsolationTier::all();
+        for &t in &[IsolationTier::Container, IsolationTier::SeparateKernel] {
+            match t {
+                IsolationTier::Container | IsolationTier::SeparateKernel => {}
+            }
+            assert!(all.contains(&t), "IsolationTier::all() omits {t:?}");
+        }
+    }
 
     #[test]
     fn pathglob_canonicalization_rejects_relative() {

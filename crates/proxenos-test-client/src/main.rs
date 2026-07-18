@@ -949,8 +949,22 @@ async fn sandbox_dispatch(
             label,
             name_hint,
         } => {
+            // ONE mapping, loud on an unknown kind — a catch-all here would
+            // be the silent tier movement the isolation contract forbids
+            // (byzantion/8.3); build_spec_payload takes the mapped enum so
+            // there is no second string list to drift.
+            let kind_requested = match kind.as_str() {
+                "native" => sbx::SandboxKindRequestProto::SandboxKindRequestNative,
+                "native-vm" => sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm,
+                "wasm" => sbx::SandboxKindRequestProto::SandboxKindRequestWasm,
+                other => {
+                    return Err(anyhow!(
+                        "--kind must be one of native | native-vm | wasm (got {other:?})"
+                    ));
+                }
+            };
             let spec_payload = build_spec_payload(
-                kind,
+                kind_requested,
                 *memory_bytes,
                 *cpu_millicores,
                 *wall_time_ms,
@@ -997,18 +1011,13 @@ async fn sandbox_dispatch(
 /// are left at their inert defaults — enough to exercise the create
 /// RPC end-to-end; richer specs are a daemon-side concern.
 fn build_spec_payload(
-    kind: &str,
+    kind_requested: sbx::SandboxKindRequestProto,
     memory_bytes: u64,
     cpu_millicores: u32,
     wall_time_ms: u64,
     label: &str,
     name_hint: &str,
 ) -> Vec<u8> {
-    let kind_requested = if kind == "wasm" {
-        sbx::SandboxKindRequestProto::SandboxKindRequestWasm
-    } else {
-        sbx::SandboxKindRequestProto::SandboxKindRequestNative
-    };
     let spec = sbx::SandboxSpecProto {
         kind_requested: kind_requested as i32,
         limits: Some(sbx::ResourceLimitsProto {
@@ -2328,6 +2337,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             model,
             credential,
             interactive,
+            tier,
         } => {
             recipe_register(
                 conn,
@@ -2337,6 +2347,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 model.as_deref(),
                 credential.as_deref(),
                 *interactive,
+                *tier,
             )
             .await
         }
@@ -2353,7 +2364,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             recipe_launch(
                 conn,
                 recipe_id,
-                workspace,
+                workspace.as_deref(),
                 harness.as_deref(),
                 *submit_async,
             )
@@ -2362,6 +2373,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
     }
 }
 
+#[allow(clippy::too_many_arguments)] // a 1:1 CLI-flag mapper, not an API
 async fn recipe_register(
     conn: &mut Connection,
     name: &str,
@@ -2370,8 +2382,22 @@ async fn recipe_register(
     model: Option<&str>,
     credential: Option<&str>,
     interactive: bool,
+    tier: cli::TierArg,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
+    // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
+    // pattern (ledger 11) — container-only by construction.
+    if interactive && tier == cli::TierArg::SeparateKernel {
+        return Err(anyhow!(
+            "--interactive is container-tier only (its config-dir Bind-mount \
+             runbook needs host mounts, which the micro-VM tier does not \
+             offer — docs/future/0049); drop --tier separate-kernel"
+        ));
+    }
+    let kind_for_tier = match tier {
+        cli::TierArg::Container => proxenos_recipes::SandboxKindRequest::Native,
+        cli::TierArg::SeparateKernel => proxenos_recipes::SandboxKindRequest::NativeVm,
+    };
     // Build the descriptor client-side from the selected built-in harness; the
     // daemon ignores the descriptor's id and assigns a server-side one.
     let credential_id = credential
@@ -2411,6 +2437,10 @@ async fn recipe_register(
             cli::HarnessArg::ClaudeCode => unreachable!("guarded by the outer match"),
         };
         r.name = name.to_string();
+        // The seeded builders request the VM floor (byzantion/8.3); a
+        // REGISTERED copy carries the operator's explicit `--tier` choice
+        // (default: container — the escape-hatch posture).
+        r.kind_requested = kind_for_tier;
         if let Some(m) = model {
             r.endpoint_config.model_override = Some(m.to_string());
         }
@@ -2447,8 +2477,14 @@ async fn recipe_register(
         proxenos_recipes::claude_code_interactive_broker_variant(name, model, credential_id)
             .map_err(|e| anyhow!("could not build the interactive recipe variant: {e}"))?
     } else {
-        proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
-            .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?
+        let mut r = proxenos_recipes::claude_code_variant(name, base_url, model, credential_id)
+            .map_err(|e| anyhow!("could not build the recipe variant: {e}"))?;
+        // The builder pins the container tier; `--tier separate-kernel`
+        // opts a registered claude-code copy back onto the VM floor.
+        r.kind_requested = kind_for_tier;
+        r.validate()
+            .map_err(|e| anyhow!("the recipe variant is invalid: {e}"))?;
+        r
     };
     register_built_recipe(conn, &capability_id, &recipe).await
 }
@@ -2577,15 +2613,22 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
 async fn recipe_launch(
     conn: &mut Connection,
     recipe_id: &str,
-    workspace: &str,
+    workspace: Option<&str>,
     harness: Option<&str>,
     submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    let mut mounts = vec![proto::RecipeLaunchMount {
-        role: recipesproto::MountRoleProto::MountRoleWorkspace as i32,
-        host_path: workspace.to_string(),
-    }];
+    // Both roles are optional at the CLI (byzantion/8.3): a Linux VM-floor
+    // recipe takes NO host paths (guest tmpfs scratch) — the daemon refuses
+    // a supplied one, and a container-tier launch missing a declared role
+    // is refused server-side too (one enforcement point, resolve_launch).
+    let mut mounts = Vec::new();
+    if let Some(w) = workspace {
+        mounts.push(proto::RecipeLaunchMount {
+            role: recipesproto::MountRoleProto::MountRoleWorkspace as i32,
+            host_path: w.to_string(),
+        });
+    }
     if let Some(w) = harness {
         mounts.push(proto::RecipeLaunchMount {
             role: recipesproto::MountRoleProto::MountRoleHarness as i32,
@@ -2749,11 +2792,23 @@ fn recipe_summary_json(r: &recipesproto::HarnessRecipeProto) -> Value {
             },
         })
     });
+    // byzantion/8.3: the tier is a first-class recipe property (the seeds
+    // request the VM floor) — surfaced so `recipe list`/`get` show it. The
+    // UNSPECIFIED zero decodes as native (the documented decode default);
+    // an unknown future value renders a placeholder, never a wrong tier.
+    let kind_requested = match sbx::SandboxKindRequestProto::try_from(r.kind_requested) {
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestWasm) => "wasm",
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNativeVm) => "native_vm",
+        Ok(sbx::SandboxKindRequestProto::SandboxKindRequestNative)
+        | Ok(sbx::SandboxKindRequestProto::SandboxKindRequestUnspecified) => "native",
+        Err(_) => "<unknown kind>",
+    };
     json!({
         "id": r.id,
         "name": r.name,
         "recipe_version": r.recipe_version,
         "enabled": r.enabled,
+        "kind_requested": kind_requested,
         "lifetime": recipe_lifetime_str(r.lifetime),
         "entrypoint": r.entrypoint,
         "setup_command": r.setup_command.as_ref().map(|s| Value::from(s.argv.clone())),

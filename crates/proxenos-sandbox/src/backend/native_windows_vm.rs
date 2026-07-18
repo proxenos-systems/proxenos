@@ -774,10 +774,7 @@ impl NativeWindowsVmBackend {
         detail: &str,
         pass: CapabilityCheckPass,
     ) {
-        let spec_kind = match spec.kind_requested {
-            SandboxKindRequest::Native => "native",
-            SandboxKindRequest::Wasm => "wasm",
-        };
+        let spec_kind = crate::codec::kind_request_str(spec.kind_requested);
         let payload = SandboxCreateFailedPayload {
             spec_kind: spec_kind.to_string(),
             reason: reason.to_string(),

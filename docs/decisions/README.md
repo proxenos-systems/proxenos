@@ -48,6 +48,8 @@ When the same change touches all three, write the ADR first (decision + rational
 | [0019](./0019-mesh-cert-format-v2-relay-set-and-domain-separation.md) | Mesh-cert format v2: the authorized relay set + signature domain separation | Accepted |
 | [0020](./0020-embedded-coordinator-serving-in-proxd.md) | The embedded coordinator: the coord serving half in proxd, under the ZDR guard | Accepted |
 | [0021](./0021-fleet-ui-daemon-contract.md) | The fleet UI's daemon contract: the mesh-status read + file-mediated relay selection | Accepted |
+| [0022](./0022-context-delta-transport.md) | Hash-anchored context-delta transport | Draft (recommendation: ADOPT) |
+| [0023](./0023-linux-microvm-firecracker-backend.md) | The Linux micro-VM sandbox backend: Firecracker (the third VM twin) | Accepted |
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
 

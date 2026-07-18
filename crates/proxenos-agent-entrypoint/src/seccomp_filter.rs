@@ -1,0 +1,648 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! In-guest seccomp allow-list application for the Firecracker micro-VM
+//! tier (byzantion/8.2, ADR 0023 decision 5).
+//!
+//! On the **container** tier, libcontainer/youki installs the seccomp
+//! filter from the OCI spec before it hands control to this entrypoint, so
+//! the entrypoint's own daemon loop already runs jailed. Inside a
+//! **Firecracker** micro-VM there is no OCI runtime — so the entrypoint
+//! installs the SAME allow-list itself, as PID 1, before dispatching any
+//! exec. seccomp filters and `no_new_privs` are inherited across `execve`
+//! and `clone`, so every harness child the entrypoint spawns inherits the
+//! jail.
+//!
+//! The AVF (macOS) and HCS (Windows) guests deliberately do NOT install an
+//! in-guest seccomp filter today (the VM boundary is the isolation there);
+//! only the Firecracker backend emits the `proxenos.seccomp=allowlist`
+//! kernel-cmdline token that arms this path (`docs/future/0011`).
+//!
+//! **`clone3` parity.** The container tier gives `clone3` a THIRD outcome —
+//! `ENOSYS`, not the `EPERM` default — so glibc ≥ 2.34 `pthread_create` falls
+//! back to the allow-listed `clone` instead of aborting. `seccompiler` is a
+//! two-action-per-filter model, so [`apply_allowlist`] installs TWO stacked
+//! filters to reproduce it (allow-list, then a `clone3`→`ENOSYS` override);
+//! the ordering rationale is on that function. Note the name-set lockstep
+//! CANNOT catch a `clone3` regression (`clone3` is in neither allow-list), so
+//! the `clone3_returns_enosys_after_arming` test proves it behaviorally.
+//!
+//! **Name↔number integrity.** [`PRESENT_SYSCALLS`] is built by the
+//! [`sys_table!`] macro, which pairs `stringify!(SYS_x)` with `libc::SYS_x`
+//! — both derive from a single `SYS_x` identifier token, so a mis-pairing
+//! (a name bound to the wrong number) cannot compile. The 22 allow-list
+//! names with no x86_64 syscall number (32-bit/compat/`*_time64`/
+//! socketcall-era) are listed in `ABSENT_ON_X86_64` (test-only); a
+//! Linux-only unit test asserts `PRESENT ∪ ABSENT` equals
+//! [`crate::SECCOMP_ALLOWLIST`] exactly, so every canonical name is either
+//! given a number or explicitly classified absent. x86_64 only (the
+//! Firecracker guest is x86_64; aarch64-linux is `future/0051`).
+
+use std::collections::BTreeMap;
+
+use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, SeccompRule, TargetArch};
+
+/// Pair each `SYS_<name>` identifier with its `libc::SYS_<name>` number,
+/// deriving the display name via `stringify!` from the SAME token — so the
+/// name and the number can never disagree (a typo fails to compile: there
+/// is no `libc::SYS_<typo>`).
+macro_rules! sys_table {
+    ($($id:ident),+ $(,)?) => {
+        &[$((stringify!($id), ::libc::$id as i64)),+]
+    };
+}
+
+/// The allow-list as `(SYS_-prefixed name, x86_64 syscall number)` pairs —
+/// the 262 members of [`crate::SECCOMP_ALLOWLIST`] that have an x86_64
+/// `libc::SYS_*` constant. The remaining 22 names are `ABSENT_ON_X86_64`.
+///
+/// `set_thread_area` / `get_thread_area` / `epoll_ctl_old` / `epoll_wait_old`
+/// reserve x86_64 syscall numbers that resolve to `sys_ni_syscall`
+/// (`ENOSYS`) — they are harmless allow-rules that never match a real call.
+#[allow(clippy::unnecessary_cast)] // `c_long as i64` is a no-op on 64-bit but keeps the macro arch-agnostic
+const PRESENT_SYSCALLS: &[(&str, i64)] = sys_table!(
+    SYS_execve,
+    SYS_execveat,
+    SYS_exit,
+    SYS_exit_group,
+    SYS_fork,
+    SYS_vfork,
+    SYS_clone,
+    SYS_wait4,
+    SYS_waitid,
+    SYS_getpid,
+    SYS_gettid,
+    SYS_getppid,
+    SYS_getpgrp,
+    SYS_getpgid,
+    SYS_setpgid,
+    SYS_setsid,
+    SYS_getsid,
+    SYS_getuid,
+    SYS_geteuid,
+    SYS_getgid,
+    SYS_getegid,
+    SYS_setuid,
+    SYS_setgid,
+    SYS_setreuid,
+    SYS_setregid,
+    SYS_setresuid,
+    SYS_setresgid,
+    SYS_getresuid,
+    SYS_getresgid,
+    SYS_getgroups,
+    SYS_setgroups,
+    SYS_setpriority,
+    SYS_getpriority,
+    SYS_capget,
+    SYS_capset,
+    SYS_prctl,
+    SYS_arch_prctl,
+    SYS_personality,
+    SYS_set_thread_area,
+    SYS_get_thread_area,
+    SYS_sched_getaffinity,
+    SYS_sched_setaffinity,
+    SYS_sched_yield,
+    SYS_sched_getparam,
+    SYS_sched_setparam,
+    SYS_sched_getscheduler,
+    SYS_sched_setscheduler,
+    SYS_sched_get_priority_min,
+    SYS_sched_get_priority_max,
+    SYS_sched_rr_get_interval,
+    SYS_sched_getattr,
+    SYS_sched_setattr,
+    SYS_membarrier,
+    SYS_gettimeofday,
+    SYS_settimeofday,
+    SYS_time,
+    SYS_clock_gettime,
+    SYS_clock_getres,
+    SYS_clock_nanosleep,
+    SYS_nanosleep,
+    SYS_alarm,
+    SYS_getitimer,
+    SYS_setitimer,
+    SYS_times,
+    SYS_adjtimex,
+    SYS_clock_adjtime,
+    SYS_getrusage,
+    SYS_getrlimit,
+    SYS_setrlimit,
+    SYS_prlimit64,
+    SYS_sysinfo,
+    SYS_brk,
+    SYS_mmap,
+    SYS_munmap,
+    SYS_mremap,
+    SYS_mprotect,
+    SYS_madvise,
+    SYS_mlock,
+    SYS_mlock2,
+    SYS_munlock,
+    SYS_mlockall,
+    SYS_munlockall,
+    SYS_msync,
+    SYS_mincore,
+    SYS_get_mempolicy,
+    SYS_set_mempolicy,
+    SYS_mbind,
+    SYS_read,
+    SYS_write,
+    SYS_readv,
+    SYS_writev,
+    SYS_pread64,
+    SYS_pwrite64,
+    SYS_preadv,
+    SYS_pwritev,
+    SYS_preadv2,
+    SYS_pwritev2,
+    SYS_open,
+    SYS_openat,
+    SYS_openat2,
+    SYS_close,
+    SYS_close_range,
+    SYS_lseek,
+    SYS_dup,
+    SYS_dup2,
+    SYS_dup3,
+    SYS_pipe,
+    SYS_pipe2,
+    SYS_fstat,
+    SYS_lstat,
+    SYS_stat,
+    SYS_statx,
+    SYS_newfstatat,
+    SYS_faccessat,
+    SYS_faccessat2,
+    SYS_access,
+    SYS_fcntl,
+    SYS_flock,
+    SYS_ioctl,
+    SYS_poll,
+    SYS_ppoll,
+    SYS_pselect6,
+    SYS_select,
+    SYS_epoll_create,
+    SYS_epoll_create1,
+    SYS_epoll_ctl,
+    SYS_epoll_ctl_old,
+    SYS_epoll_pwait,
+    SYS_epoll_pwait2,
+    SYS_epoll_wait,
+    SYS_epoll_wait_old,
+    SYS_eventfd,
+    SYS_eventfd2,
+    SYS_signalfd,
+    SYS_signalfd4,
+    SYS_timerfd_create,
+    SYS_timerfd_settime,
+    SYS_timerfd_gettime,
+    SYS_fadvise64,
+    SYS_readahead,
+    SYS_sync_file_range,
+    SYS_splice,
+    SYS_tee,
+    SYS_vmsplice,
+    SYS_copy_file_range,
+    SYS_chdir,
+    SYS_fchdir,
+    SYS_getcwd,
+    SYS_mkdir,
+    SYS_mkdirat,
+    SYS_rmdir,
+    SYS_rename,
+    SYS_renameat,
+    SYS_renameat2,
+    SYS_link,
+    SYS_linkat,
+    SYS_symlink,
+    SYS_symlinkat,
+    SYS_unlink,
+    SYS_unlinkat,
+    SYS_readlink,
+    SYS_readlinkat,
+    SYS_chmod,
+    SYS_fchmod,
+    SYS_fchmodat,
+    SYS_chown,
+    SYS_fchown,
+    SYS_fchownat,
+    SYS_lchown,
+    SYS_umask,
+    SYS_utime,
+    SYS_utimes,
+    SYS_futimesat,
+    SYS_utimensat,
+    SYS_truncate,
+    SYS_ftruncate,
+    SYS_sync,
+    SYS_syncfs,
+    SYS_fsync,
+    SYS_fdatasync,
+    SYS_getdents,
+    SYS_getdents64,
+    SYS_creat,
+    SYS_memfd_create,
+    SYS_name_to_handle_at,
+    SYS_open_by_handle_at,
+    SYS_fallocate,
+    SYS_statfs,
+    SYS_fstatfs,
+    SYS_getxattr,
+    SYS_lgetxattr,
+    SYS_fgetxattr,
+    SYS_listxattr,
+    SYS_llistxattr,
+    SYS_flistxattr,
+    SYS_setxattr,
+    SYS_lsetxattr,
+    SYS_fsetxattr,
+    SYS_removexattr,
+    SYS_lremovexattr,
+    SYS_fremovexattr,
+    SYS_socket,
+    SYS_socketpair,
+    SYS_bind,
+    SYS_connect,
+    SYS_listen,
+    SYS_accept,
+    SYS_accept4,
+    SYS_getsockname,
+    SYS_getpeername,
+    SYS_sendto,
+    SYS_recvfrom,
+    SYS_sendmsg,
+    SYS_recvmsg,
+    SYS_sendmmsg,
+    SYS_recvmmsg,
+    SYS_shutdown,
+    SYS_getsockopt,
+    SYS_setsockopt,
+    SYS_kill,
+    SYS_tkill,
+    SYS_tgkill,
+    SYS_rt_sigaction,
+    SYS_rt_sigprocmask,
+    SYS_rt_sigsuspend,
+    SYS_rt_sigreturn,
+    SYS_rt_sigpending,
+    SYS_rt_sigtimedwait,
+    SYS_rt_sigqueueinfo,
+    SYS_rt_tgsigqueueinfo,
+    SYS_sigaltstack,
+    SYS_pause,
+    SYS_restart_syscall,
+    SYS_futex,
+    SYS_futex_waitv,
+    SYS_set_tid_address,
+    SYS_set_robust_list,
+    SYS_get_robust_list,
+    SYS_shmget,
+    SYS_shmat,
+    SYS_shmdt,
+    SYS_shmctl,
+    SYS_semget,
+    SYS_semop,
+    SYS_semtimedop,
+    SYS_semctl,
+    SYS_msgget,
+    SYS_msgsnd,
+    SYS_msgrcv,
+    SYS_msgctl,
+    SYS_mq_open,
+    SYS_mq_unlink,
+    SYS_mq_timedsend,
+    SYS_mq_timedreceive,
+    SYS_mq_notify,
+    SYS_mq_getsetattr,
+    SYS_uname,
+    SYS_getrandom,
+    SYS_landlock_create_ruleset,
+    SYS_landlock_add_rule,
+    SYS_landlock_restrict_self,
+    SYS_seccomp,
+);
+
+/// The [`crate::SECCOMP_ALLOWLIST`] names that have NO x86_64 syscall
+/// number (so they get no in-guest BPF rule — they are not callable on
+/// x86_64 anyway, so omitting them over-denies nothing). Verified against
+/// the x86_64 syscall table + the `libc` crate's x86_64 module: 32-bit /
+/// compat `*64` variants, the `*_time64` variants (x86_64 has always been
+/// 64-bit-time), the socketcall-era `send`/`recv` (x86_64 has only
+/// `sendto`/`recvfrom`), and `gethostname` (a libc wrapper over `uname`,
+/// never an x86_64 syscall). Exists only to let the coverage test assert
+/// that `PRESENT_SYSCALLS` plus this set account for exactly
+/// [`crate::SECCOMP_ALLOWLIST`], so it is `#[cfg(test)]` (no runtime use —
+/// the filter is built from `PRESENT_SYSCALLS` alone).
+#[cfg(test)]
+const ABSENT_ON_X86_64: &[&str] = &[
+    "_llseek",
+    "_newselect",
+    "fadvise64_64",
+    "fcntl64",
+    "fstat64",
+    "fstatat64",
+    "fstatfs64",
+    "ftruncate64",
+    "futex_time64",
+    "gethostname",
+    "lstat64",
+    "mmap2",
+    "pselect6_time64",
+    "recv",
+    "send",
+    "stat64",
+    "statfs64",
+    "timerfd_gettime64",
+    "timerfd_settime64",
+    "truncate64",
+    "ugetrlimit",
+    "utimensat_time64",
+];
+
+/// Set `PR_SET_NO_NEW_PRIVS` on the calling (PID-1, single-threaded)
+/// process.
+///
+/// Required BEFORE [`apply_allowlist`] and before the entrypoint's landlock
+/// pass: an unprivileged `landlock_restrict_self` requires NNP, and
+/// `seccompiler::apply_filter` also sets NNP itself — but landlock runs
+/// first (see `linux::run`), so the entrypoint sets NNP explicitly here so
+/// the landlock pass finds it already set. Inherited across `execve`, so no
+/// exec'd child can regain privileges via a set-uid binary. This is the
+/// FIRST `PR_SET_NO_NEW_PRIVS` call site in the tree — the container tier
+/// gets NNP from the OCI spec (`oci_spec.rs`, `no_new_privileges(true)`);
+/// the micro-VM guest has no OCI runtime, so the entrypoint sets it.
+pub fn set_no_new_privs() -> Result<(), String> {
+    // SAFETY: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) takes only scalar
+    // arguments (no pointers) and is a one-way latch. Returns 0 on success.
+    let rc = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    if rc != 0 {
+        return Err(format!(
+            "prctl(PR_SET_NO_NEW_PRIVS) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+/// Build and install the in-guest seccomp jail on the calling (PID-1,
+/// single-threaded) process. After this returns, every syscall in
+/// [`PRESENT_SYSCALLS`] is allowed with any arguments, `clone3` returns
+/// `ENOSYS`, and every other syscall returns `EPERM`.
+///
+/// **Why two stacked filters.** `seccompiler` is a strict two-action model
+/// (one match + one mismatch action per filter), but the container tier —
+/// which this must match exactly — gives `clone3` a THIRD outcome: `ENOSYS`,
+/// not the `EPERM` default. That distinction is load-bearing: glibc ≥ 2.34
+/// `pthread_create` / `posix_spawn` probe `clone3` FIRST and fall back to the
+/// allow-listed `clone` ONLY on `ENOSYS` (on `EPERM` they abort), so a Node /
+/// Claude Code / git harness (all glibc, Debian-trixie) would fail to spawn
+/// threads under a plain `EPERM` default (`seccomp.rs::default_profile` gives
+/// `clone3` an explicit `ScmpActErrno(ENOSYS)` rule for this reason). Since
+/// one seccompiler filter can't express three actions, we stack two.
+///
+/// **Order is load-bearing** (seccomp(2): all installed filters run in
+/// reverse install order — most-recent first — and for an equal-precedence
+/// tie the first-seen filter's data wins):
+/// 1. the ALLOW-LIST filter first — `clone3` is NOT allow-listed, so it hits
+///    that filter's `EPERM` default (fails safe if step 2 aborts);
+/// 2. the CLONE3 override last — most-recently-installed ⇒ evaluated first ⇒
+///    for `clone3`'s `ERRNO`-vs-`ERRNO` tie its `ENOSYS` is what the kernel
+///    returns. Its `Allow` default can never re-permit anything the allow-list
+///    denied — seccomp only narrows, and `ERRNO` outranks `ALLOW`.
+///
+/// Must be called AFTER the entrypoint's landlock pass and while still
+/// single-threaded (before the control loop spawns any thread), so the jail —
+/// inherited across `clone`/`execve` — covers every later thread and every
+/// exec'd harness child. `apply_filter` sets `no_new_privs` itself, so this
+/// succeeds unprivileged; the guest entrypoint is nonetheless real root, so
+/// `CAP_SYS_ADMIN` would suffice too.
+pub fn apply_allowlist() -> Result<(), String> {
+    // Build BOTH programs before installing EITHER, so a build error can't
+    // leave a half-jailed process.
+    let allowlist = build_allowlist_program()?;
+    let clone3 = build_clone3_enosys_program()?;
+
+    // Install order is load-bearing (see the doc comment): allow-list FIRST,
+    // clone3 override LAST. `apply_filter` also runs
+    // prctl(PR_SET_NO_NEW_PRIVS, 1) before installing.
+    seccompiler::apply_filter(&allowlist)
+        .map_err(|e| format!("apply allow-list seccomp filter: {e}"))?;
+    seccompiler::apply_filter(&clone3).map_err(|e| format!("apply clone3 seccomp filter: {e}"))?;
+    Ok(())
+}
+
+/// Filter A — the allow-list. Allow-listed syscalls → `Allow`; everything
+/// else (INCLUDING `clone3`, deliberately not allow-listed) → `Errno(EPERM)`.
+/// Split out so a unit test can validate assembly WITHOUT installing the
+/// filter (installing it would jail the test runner).
+fn build_allowlist_program() -> Result<BpfProgram, String> {
+    // An empty rule vec for a syscall number means "matches regardless of
+    // arguments" -> the filter's match action (Allow). Everything not in
+    // the map takes the mismatch action (Errno EPERM).
+    let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
+    for (_, nr) in PRESENT_SYSCALLS {
+        rules.insert(*nr, Vec::new());
+    }
+
+    // SeccompFilter::new arg order is (rules, MISMATCH action, MATCH action,
+    // arch) — the default/mismatch action comes first. It returns the
+    // backend error type; `map_err` bridges it to `String`.
+    let filter = SeccompFilter::new(
+        rules,
+        SeccompAction::Errno(libc::EPERM as u32), // default / mismatch: deny with EPERM
+        SeccompAction::Allow,                     // match: allow the listed syscalls
+        TargetArch::x86_64,
+    )
+    .map_err(|e| format!("build allow-list filter: {e}"))?;
+
+    filter
+        .try_into()
+        .map_err(|e| format!("compile allow-list filter to BPF: {e}"))
+}
+
+/// Filter B — the `clone3` override. `clone3` → `Errno(ENOSYS)`; EVERYTHING
+/// else → `Allow` (defer to filter A). Stacked ON TOP OF (installed AFTER)
+/// the allow-list filter; see [`apply_allowlist`] for the ordering rationale.
+#[allow(clippy::unnecessary_cast)] // SYS_clone3 is c_long == i64 on x86_64; cast stays arch-agnostic
+fn build_clone3_enosys_program() -> Result<BpfProgram, String> {
+    let mut rules: BTreeMap<i64, Vec<SeccompRule>> = BTreeMap::new();
+    rules.insert(libc::SYS_clone3 as i64, Vec::new()); // 435 on x86_64 (gnu + musl)
+
+    let filter = SeccompFilter::new(
+        rules,
+        SeccompAction::Allow, // mismatch: defer to the allow-list filter
+        SeccompAction::Errno(libc::ENOSYS as u32), // match: clone3 -> ENOSYS (glibc falls back to clone)
+        TargetArch::x86_64,
+    )
+    .map_err(|e| format!("build clone3 filter: {e}"))?;
+
+    filter
+        .try_into()
+        .map_err(|e| format!("compile clone3 filter to BPF: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// The load-bearing lockstep: every canonical allow-list name is either
+    /// resolved to a number ([`PRESENT_SYSCALLS`]) or explicitly classified
+    /// x86_64-absent ([`ABSENT_ON_X86_64`]), with no overlap and nothing
+    /// left over. Adding a syscall to `SECCOMP_ALLOWLIST` fails this test
+    /// until it is placed in exactly one of the two sets.
+    #[test]
+    fn present_plus_absent_covers_the_allowlist_exactly() {
+        // Guard first: a duplicate in SECCOMP_ALLOWLIST would be silently
+        // masked by the BTreeSet comparisons below (and by the sandbox-side
+        // lockstep), so assert the raw slice has no dups before set-folding.
+        let canonical_set: BTreeSet<&str> = crate::SECCOMP_ALLOWLIST.iter().copied().collect();
+        assert_eq!(
+            canonical_set.len(),
+            crate::SECCOMP_ALLOWLIST.len(),
+            "duplicate name in SECCOMP_ALLOWLIST"
+        );
+
+        let present: BTreeSet<&str> = PRESENT_SYSCALLS
+            .iter()
+            .map(|(name, _)| {
+                name.strip_prefix("SYS_")
+                    .expect("macro-derived name carries the SYS_ prefix")
+            })
+            .collect();
+        let absent: BTreeSet<&str> = ABSENT_ON_X86_64.iter().copied().collect();
+
+        let overlap: Vec<&&str> = present.intersection(&absent).collect();
+        assert!(
+            overlap.is_empty(),
+            "a name is both present and absent: {overlap:?}"
+        );
+
+        let union: BTreeSet<&str> = present.union(&absent).copied().collect();
+        assert_eq!(
+            union,
+            canonical_set,
+            "PRESENT ∪ ABSENT must equal SECCOMP_ALLOWLIST exactly \
+             (missing from present-or-absent: {:?}; extra: {:?})",
+            canonical_set.difference(&union).collect::<Vec<_>>(),
+            union.difference(&canonical_set).collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn present_syscalls_have_unique_names() {
+        let names: BTreeSet<&str> = PRESENT_SYSCALLS.iter().map(|(n, _)| *n).collect();
+        assert_eq!(
+            names.len(),
+            PRESENT_SYSCALLS.len(),
+            "duplicate name in PRESENT_SYSCALLS"
+        );
+    }
+
+    /// `clone3` must stay OUT of the allow-list: the `clone3` override filter
+    /// relies on the allow-list denying it (its `EPERM` default is the
+    /// fail-safe if the override never installs). Allow-listing `clone3` would
+    /// open its namespace-flag surface — exactly what the container tier
+    /// refuses (`seccomp.rs`: `clone3` is not allow-listed either).
+    #[test]
+    fn clone3_is_not_allow_listed() {
+        assert!(
+            !crate::SECCOMP_ALLOWLIST.contains(&"clone3"),
+            "clone3 must not be in SECCOMP_ALLOWLIST (it is denied with ENOSYS, not allowed)"
+        );
+        assert!(
+            !PRESENT_SYSCALLS.iter().any(|(n, _)| *n == "SYS_clone3"),
+            "clone3 must not be in PRESENT_SYSCALLS"
+        );
+    }
+
+    /// Both filters assemble to non-empty BPF programs. Deliberately does NOT
+    /// call `apply_filter` — installing a filter would jail the test runner
+    /// thread and break every subsequent test.
+    #[test]
+    fn both_filters_assemble_to_bpf() {
+        let allowlist =
+            build_allowlist_program().expect("allow-list must assemble to a BPF program");
+        assert!(
+            !allowlist.is_empty(),
+            "compiled allow-list BPF program is empty (would be rejected by apply_filter)"
+        );
+        let clone3 =
+            build_clone3_enosys_program().expect("clone3 override must assemble to a BPF program");
+        assert!(
+            !clone3.is_empty(),
+            "compiled clone3 BPF program is empty (would be rejected by apply_filter)"
+        );
+    }
+
+    /// The definitive behavioral proof, hermetic (no KVM): after arming the
+    /// full stack, `clone3` returns `ENOSYS` (the override) — NOT `EPERM` (the
+    /// allow-list default, which would break glibc thread creation) and NOT
+    /// `EINVAL` (which would mean the syscall reached the kernel, i.e. was not
+    /// filtered at all). Runs in a forked child because installing the filter
+    /// jails the caller; the child is alloc-free after `fork` (both programs
+    /// are built in the parent) and uses only async-signal-safe calls, so it
+    /// is safe under both the process-per-test nextest runner and the
+    /// `cargo test` fallback. `read`/`clone`/`exit` staying allowed is proven
+    /// implicitly — the child reads its own result and `_exit`s under the jail.
+    #[test]
+    fn clone3_returns_enosys_after_arming() {
+        // Build both programs in the PARENT so the child does no heap
+        // allocation after fork.
+        let allowlist = build_allowlist_program().expect("allow-list assembles");
+        let clone3 = build_clone3_enosys_program().expect("clone3 filter assembles");
+
+        // SAFETY: fork() in a single-threaded-at-this-point test process; the
+        // child performs only async-signal-safe operations (seccomp/prctl
+        // syscalls via apply_filter over pre-built slices, one raw syscall,
+        // errno read, _exit) and never returns to the test harness.
+        match unsafe { libc::fork() } {
+            0 => {
+                // Child: arm the jail, then probe clone3.
+                let armed = seccompiler::apply_filter(&allowlist).is_ok()
+                    && seccompiler::apply_filter(&clone3).is_ok();
+                if !armed {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(70) };
+                }
+                // clone3(NULL, 0): if filtered by the override -> ENOSYS; if
+                // only the allow-list applied -> EPERM; if unfiltered -> the
+                // kernel rejects the zero-size args with EINVAL (no process is
+                // ever created — size 0 fails before any clone work).
+                // SAFETY: raw clone3 syscall with a null args pointer + size 0;
+                // the kernel copies args first and returns EINVAL for size 0,
+                // so nothing is spawned even if the call were permitted.
+                let rc = unsafe { libc::syscall(libc::SYS_clone3, 0usize, 0usize) };
+                let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                let code = if rc == -1 && errno == libc::ENOSYS {
+                    0 // correct: the override converted clone3 to ENOSYS
+                } else if rc == -1 && errno == libc::EPERM {
+                    71 // wrong: only the allow-list default applied (order bug)
+                } else if rc == -1 && errno == libc::EINVAL {
+                    72 // wrong: clone3 reached the kernel — not filtered at all
+                } else {
+                    73 // wrong: unexpected outcome
+                };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(code) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "child did not exit normally");
+                let code = libc::WEXITSTATUS(status);
+                assert_eq!(
+                    code, 0,
+                    "clone3 must return ENOSYS after arming \
+                     (child exit {code}: 0=ENOSYS ok, 71=EPERM/order-bug, \
+                     72=EINVAL/not-filtered, 73=other, 70=arming-failed)"
+                );
+            }
+        }
+    }
+}

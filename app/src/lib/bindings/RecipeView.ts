@@ -35,8 +35,9 @@ setup_command: Array<string> | null,
  */
 entrypoint: Array<string>, 
 /**
- * `"native"` | `"wasm"` (pane-local projection of the request
- * enum; v1.0 launches are native).
+ * `"native"` | `"native_vm"` | `"wasm"` (pane-local projection of
+ * the request enum). `"native_vm"` is the separate-kernel floor
+ * (byzantion/8.3) — the seeded defaults' posture.
  */
 kind_requested: string, limits: RecipeLimitsView, mount_spec: Array<RecipeMountView>, 
 /**

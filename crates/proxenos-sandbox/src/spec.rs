@@ -33,6 +33,15 @@ pub enum SandboxKindRequest {
     /// execution primitive sharing the management plane, not a process-trait
     /// backend; fails today without a Wasmtime build.
     Wasm,
+    /// The separate-kernel isolation **floor** (byzantion/8.1, ADR
+    /// 0023): "at least a separate kernel", not a specific VMM. Linux
+    /// requires the Firecracker micro-VM tier (a typed refusal when
+    /// the tier is absent — never a silent container downgrade);
+    /// macOS/Windows resolve it identically to [`Native`] (the VM is
+    /// already the only primitive there, so the floor is met).
+    ///
+    /// [`Native`]: SandboxKindRequest::Native
+    NativeVm,
 }
 
 /// Hard caps the supervisor enforces over the sandbox's lifetime.

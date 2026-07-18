@@ -475,3 +475,118 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
     );
     Ok(())
 }
+
+/// byzantion/8.5 arm (c), the hermetic half: on Linux the VM-floor seeded
+/// recipe refuses BOTH ways at the daemon door on a tier-less host. The
+/// firecracker binary path is stubbed to a nonexistent file so the probe
+/// fails deterministically on ANY Linux host (KVM or not, embedded guest or
+/// not): (i) a supplied host path is the `bad_request` GuestTmpfs refusal
+/// naming `docs/future/0049` — raised BEFORE the tier-availability check;
+/// (ii) the bare no-mounts launch is the typed `unavailable` naming the
+/// probe finding — never a silent container downgrade (ADR 0008/0023).
+/// The tier's absence is a first-class tested state, not a skip; this runs
+/// green on the hosted no-KVM lanes and creates no sandbox.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "fc_vm_floor_launch_refusals_bad_request_and_unavailable";
+    let mut d = LiveDaemon::spawn_with_env(&[(
+        "PROXENOS_FIRECRACKER_BINARY",
+        "/nonexistent/proxenos-stubbed-firecracker",
+    )])
+    .await?;
+    let _open = open_session(&mut d).await?;
+    let caps = list_capabilities(&mut d, "session").await?;
+    let cap = find_cap(&caps, "recipe_manage")?;
+
+    let listed = list_recipes(&mut d, &cap, false).await?;
+    let seed = listed
+        .recipes
+        .iter()
+        .find(|r| r.name == "claude-code")
+        .ok_or_else(|| anyhow!("the seeded claude-code recipe is missing"))?;
+    anyhow::ensure!(
+        seed.kind_requested
+            == proxenos_proto::sandbox::SandboxKindRequestProto::SandboxKindRequestNativeVm as i32,
+        "the seeded claude-code requests the VM floor (byzantion/8.3)"
+    );
+
+    // (i) Bind × floor: host paths on a VM-floor launch refuse bad_request
+    // (the GuestTmpfs realization), BEFORE any tier check.
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.clone(),
+            recipe_id: seed.id.clone(),
+            mounts: vec![
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                    host_path: "/tmp".into(),
+                },
+                proto::RecipeLaunchMount {
+                    role: recipes_proto::MountRoleProto::MountRoleHarness as i32,
+                    host_path: "/var/tmp".into(),
+                },
+            ],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::Error(e) => {
+            anyhow::ensure!(
+                e.code == "bad_request",
+                "Bind × floor should refuse bad_request; got {} {}",
+                e.code,
+                e.message
+            );
+            anyhow::ensure!(
+                e.message.contains("guest tmpfs") && e.message.contains("0049"),
+                "the refusal names the GuestTmpfs realization + future/0049: {}",
+                e.message
+            );
+            eprintln!(
+                "{test_name}: Bind × floor refused: {} {}",
+                e.code, e.message
+            );
+        }
+        other => anyhow::bail!("expected the Bind × floor refusal; got {other:?}"),
+    }
+
+    // (ii) the tier-less bare launch: typed unavailable naming the probe
+    // finding.
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.clone(),
+            recipe_id: seed.id.clone(),
+            mounts: vec![],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::Error(e) => {
+            anyhow::ensure!(
+                e.code == "unavailable",
+                "the tier-less VM-floor launch should refuse unavailable; got {} {}",
+                e.code,
+                e.message
+            );
+            anyhow::ensure!(
+                e.message.contains("micro-VM") && e.message.contains("not offered"),
+                "the refusal names the absent tier + the probe finding: {}",
+                e.message
+            );
+            eprintln!(
+                "{test_name}: tier-less VM-floor launch refused: {} {}",
+                e.code, e.message
+            );
+        }
+        other => anyhow::bail!("expected the tier-less refusal; got {other:?}"),
+    }
+    Ok(())
+}

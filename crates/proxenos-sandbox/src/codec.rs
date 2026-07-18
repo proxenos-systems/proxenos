@@ -129,6 +129,7 @@ pub fn kind_str(kind: SandboxKind) -> &'static str {
     // the discriminant strings stay append-only.
     match kind {
         SandboxKind::NativeLinux => "native_linux",
+        SandboxKind::NativeLinuxVm => "native_linux_vm",
         SandboxKind::NativeMacOsVm => "native_macos_vm",
         SandboxKind::NativeWindowsVm => "native_windows_vm",
         SandboxKind::WasmInstance => "wasm_instance",
@@ -140,10 +141,24 @@ pub fn kind_str(kind: SandboxKind) -> &'static str {
 pub fn kind_from_str(s: &str) -> Option<SandboxKind> {
     match s {
         "native_linux" => Some(SandboxKind::NativeLinux),
+        "native_linux_vm" => Some(SandboxKind::NativeLinuxVm),
         "native_macos_vm" => Some(SandboxKind::NativeMacOsVm),
         "native_windows_vm" => Some(SandboxKind::NativeWindowsVm),
         "wasm_instance" => Some(SandboxKind::WasmInstance),
         _ => None,
+    }
+}
+
+/// Stable string discriminant of a [`SandboxKindRequest`] for the
+/// `spec_kind` field of `sandbox.create_failed` audit payloads.
+/// **Append-only**, like [`kind_str`] — the strings appear in audit
+/// BLOBs. Exhaustive within the producing crate on purpose: a new
+/// request variant must touch this match.
+pub fn kind_request_str(k: SandboxKindRequest) -> &'static str {
+    match k {
+        SandboxKindRequest::Native => "native",
+        SandboxKindRequest::Wasm => "wasm",
+        SandboxKindRequest::NativeVm => "native_vm",
     }
 }
 
@@ -315,6 +330,7 @@ pub fn kind_request_to_proto(k: SandboxKindRequest) -> proto::SandboxKindRequest
     match k {
         SandboxKindRequest::Native => P::SandboxKindRequestNative,
         SandboxKindRequest::Wasm => P::SandboxKindRequestWasm,
+        SandboxKindRequest::NativeVm => P::SandboxKindRequestNativeVm,
     }
 }
 
@@ -326,6 +342,7 @@ pub fn proto_to_kind_request(i: i32) -> SandboxKindRequest {
     use proto::SandboxKindRequestProto as P;
     match P::try_from(i).unwrap_or(P::SandboxKindRequestUnspecified) {
         P::SandboxKindRequestWasm => SandboxKindRequest::Wasm,
+        P::SandboxKindRequestNativeVm => SandboxKindRequest::NativeVm,
         // UNSPECIFIED and NATIVE both decode to Native per the
         // proto comment.
         _ => SandboxKindRequest::Native,

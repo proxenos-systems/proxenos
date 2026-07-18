@@ -13,7 +13,7 @@ Proxenos does not implement an agent loop, does not maintain conversational cont
 
 1. **A unified OpenAI-compatible inference endpoint** the harness configures as its model provider.
 2. **Brokered credentials** the harness requests via opaque handles, never possessing the secret bytes.
-3. **Sandboxed execution** of the harness itself: a libcontainer-managed Linux container on Linux/WSL, an Apple Virtualization Framework VM on macOS, with the daemon socket bind-mounted in as the only path back to the host.
+3. **Sandboxed execution** of the harness itself: a libcontainer-managed Linux container on Linux/WSL or a Firecracker micro-VM on native Linux (the capability-scoped separate-kernel tier, ADR 0023), an Apple Virtualization Framework VM on macOS, an HCS Linux UVM on Windows (ADR 0013), with the daemon socket bind-mounted in as the only path back to the host.
 
 The structural commitments:
 

@@ -279,22 +279,116 @@ fn hypervisor_signal(systeminfo_stdout: &str) -> Option<bool> {
     None
 }
 
-/// Report whether the native-Windows HCS sandbox tier is available on this host
-/// (see the module note above). Windows-only; on other hosts there is nothing to
-/// probe, so it reports "not applicable" and succeeds — keeping the macOS/Linux
-/// gate green (the subcommand parses + dispatches on every platform).
+/// Report whether the host can run a separate-kernel sandbox tier. On Windows this
+/// probes the HCS tier (v1.0/phase-12); on Linux it probes the Firecracker micro-VM
+/// tier (byzantion/8.1, ADR 0023); on macOS the tier is AVF and always present when
+/// the daemon runs, so there is nothing to probe.
 fn virtualization() -> Result<()> {
     #[cfg(windows)]
     {
         virtualization_windows()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        virtualization_linux()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         println!(
-            "OK: (not applicable — the native-Windows HCS sandbox tier is Windows-only; \
-             this host is not Windows, so there is nothing to probe)."
+            "OK: (not applicable — this host's sandbox tier is Apple Virtualization \
+             Framework, always available to the daemon; there is nothing to probe)."
         );
         Ok(())
+    }
+}
+
+/// The pinned Firecracker release line the micro-VM tier requires
+/// (`--version` must carry it). Kept in lockstep with
+/// `proxenos_sandbox::backend::firecracker::FIRECRACKER_PINNED_VERSION_LINE`
+/// — this binary is deliberately backend-crate-free (the Windows-arm
+/// precedent), so the constant is duplicated rather than imported.
+#[cfg(target_os = "linux")]
+const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
+
+/// The Linux probe body (byzantion/8.1): the two capability checks that gate the
+/// micro-VM tier — `/dev/kvm` opens read-write AND the pinned `firecracker` binary
+/// resolves and reports the pinned version line. On a capable host it prints `OK:`
+/// and exits 0; otherwise `FAIL:` with the remediation and exits 1. Self-contained
+/// (`std::fs` + a `--version` shell-out); no `proxenos-sandbox` dependency.
+#[cfg(target_os = "linux")]
+fn virtualization_linux() -> Result<()> {
+    use std::path::PathBuf;
+    use std::process::Command as ProcCommand;
+
+    println!("Linux micro-VM (Firecracker) sandbox-tier capability probe (byzantion/8.1):");
+    let mut failures: Vec<String> = Vec::new();
+
+    // (1) /dev/kvm read-write — the load-bearing capability.
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+    {
+        Ok(_) => println!("  /dev/kvm: opens read-write (OK)"),
+        Err(e) => {
+            println!("  /dev/kvm: NOT usable ({e})");
+            failures.push(format!(
+                "/dev/kvm is not openable read-write ({e}) — on distros shipping 0660 \
+                 /dev/kvm, add your user to the `kvm` group (Fedora-family ships 0666, \
+                 no group needed)"
+            ));
+        }
+    }
+
+    // (2) the pinned firecracker binary — env ▸ default PATH `firecracker`.
+    let binary: PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("firecracker"));
+    match ProcCommand::new(&binary).arg("--version").output() {
+        Ok(out) => {
+            let first = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            if first.contains(FIRECRACKER_PINNED_VERSION_LINE) {
+                println!("  firecracker `{}`: {first} (OK)", binary.display());
+            } else {
+                println!(
+                    "  firecracker `{}`: {first:?} (version mismatch)",
+                    binary.display()
+                );
+                failures.push(format!(
+                    "firecracker at `{}` reports {first:?}, but the pinned line is \
+                     {FIRECRACKER_PINNED_VERSION_LINE}x — install the pinned release per \
+                     docs/decisions/0023-evidence/spike/get-firecracker.sh",
+                    binary.display()
+                ));
+            }
+        }
+        Err(e) => {
+            println!("  firecracker `{}`: NOT runnable ({e})", binary.display());
+            failures.push(format!(
+                "firecracker binary `{}` is not runnable ({e}) — install per \
+                 docs/decisions/0023-evidence/spike/get-firecracker.sh, or point \
+                 PROXENOS_FIRECRACKER_BINARY / config.toml `firecracker_binary` at it",
+                binary.display()
+            ));
+        }
+    }
+
+    if failures.is_empty() {
+        println!("OK: the Linux micro-VM (Firecracker) sandbox tier is available on this host.");
+        Ok(())
+    } else {
+        println!("FAIL: the micro-VM tier is NOT available:");
+        for f in &failures {
+            println!("  - {f}");
+        }
+        anyhow::bail!(
+            "micro-VM tier prerequisites unmet ({} issue(s))",
+            failures.len()
+        )
     }
 }
 

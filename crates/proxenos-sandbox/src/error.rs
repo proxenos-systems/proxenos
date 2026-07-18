@@ -75,6 +75,19 @@ pub enum SandboxError {
         /// The kind the targeted sandbox actually has.
         actual: SandboxKind,
     },
+    /// The requested isolation tier is not offered by this daemon
+    /// (byzantion/8.1, ADR 0023): a
+    /// [`SandboxKindRequest::NativeVm`](crate::SandboxKindRequest::NativeVm)
+    /// floor on a host where the separate-kernel tier is absent. The
+    /// string names the missing prerequisite (no KVM, no firecracker
+    /// binary, version mismatch) and the remedy. A typed refusal by
+    /// design — never a silent container downgrade (ADR 0008:
+    /// degraded hosts are observable). Maps to the `unavailable`
+    /// wire code, unlike [`FeatureUnsupported`].
+    ///
+    /// [`FeatureUnsupported`]: SandboxError::FeatureUnsupported
+    #[error("isolation tier unavailable: {0}")]
+    TierUnavailable(String),
     /// The supervisor failed to resolve a credential handle into a
     /// [`Secret`](proxenos_credentials::Secret) at sandbox-spawn
     /// time. The original [`CredentialError`] is retained for audit

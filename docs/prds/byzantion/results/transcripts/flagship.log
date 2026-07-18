@@ -1,0 +1,23 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+────────────
+ Nextest run ID a88709f1-ba34-44e6-9667-c5a6724e4205 with nextest profile: default
+    Starting 1 test across 1 binary (43 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_vllm
+
+running 1 test
+[2m2026-07-18T04:26:44.931619Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-07-18T04:26:44.931665Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+live_fc_recipe_launch_claude_code_broker_vllm: vLLM pool 19774f87-36ba-4576-a0e2-6f7e98b68883 for gpt-oss-120b-vllm discovered (left unclassified)
+live_fc_recipe_launch_claude_code_broker_vllm: launched sandbox f82bfb94-2e59-4060-b0e4-cfbbd9c70223 (kind native_linux_vm)
+live_fc_recipe_launch_claude_code_broker_vllm: npm install -g @anthropic-ai/claude-code OK
+live_fc_recipe_launch_claude_code_broker_vllm: in-guest claude 2.1.214 (Claude Code)
+live_fc_recipe_launch_claude_code_broker_vllm: in-guest env carries the translated pump address + the alias
+live_fc_recipe_launch_claude_code_broker_vllm: claude (brokered, local vLLM) replied: proxenos
+live_fc_recipe_launch_claude_code_broker_vllm: route.decided sandbox:f82bfb94-2e59-4060-b0e4-cfbbd9c70223 → alias proxenos/default → pool 19774f87-36ba-4576-a0e2-6f7e98b68883 ✓
+test recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_vllm ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 43 filtered out; finished in 10.98s
+
+        PASS [  10.985s] (1/1) proxenos-daemon::integration recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_vllm
+────────────
+     Summary [  10.986s] 1 test run: 1 passed, 43 skipped

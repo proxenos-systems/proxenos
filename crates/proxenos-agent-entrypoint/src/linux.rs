@@ -95,9 +95,47 @@ pub fn run() {
         eprintln!("proxenos-agent-entrypoint: env setup failed: {e}");
         std::process::exit(64);
     }
+    // byzantion/8.2: the Firecracker micro-VM guest arms the FULL in-guest
+    // MAC stack itself — there is no OCI runtime inside the VM to install
+    // no_new_privs + seccomp the way libcontainer does on the container
+    // tier. The backend signals this with the `proxenos.seccomp=allowlist`
+    // cmdline token; the AVF (macOS) and HCS (Windows) backends never emit
+    // it, so their VM-boundary-only posture (no in-guest seccomp) is
+    // unchanged (`docs/future/0011`). NO_NEW_PRIVS is set here, BEFORE the
+    // landlock pass — an unprivileged `landlock_restrict_self` requires it,
+    // and on this path (unlike the container tier) nothing else has set it —
+    // and the seccomp filter itself is installed AFTER landlock (so the
+    // landlock_* syscalls, which the allow-list permits, are not needed to
+    // build the ruleset first). Still single-threaded here, so the filter
+    // covers every thread and exec'd child spawned later.
+    //
+    // x86_64 ONLY: the Firecracker tier is x86_64 (aarch64-linux Firecracker
+    // is future/0051), and the seccomp allow-list is an x86_64 syscall-number
+    // table — so the applier is compiled only for that arch. The same
+    // entrypoint binary is ALSO cross-built to aarch64-musl for the macOS AVF
+    // guest, which never emits the seccomp token, so gating the applier out
+    // there costs nothing and keeps the aarch64 build (no `SYS_pause` etc.)
+    // compiling. `landlock` stays arch-agnostic below (a no-op on AVF, where
+    // no landlock env is emitted).
+    #[cfg(target_arch = "x86_64")]
+    let arm_in_guest_mac = seccomp_allowlist_requested();
+    #[cfg(target_arch = "x86_64")]
+    if arm_in_guest_mac {
+        if let Err(e) = crate::seccomp_filter::set_no_new_privs() {
+            eprintln!("proxenos-agent-entrypoint: no_new_privs setup failed: {e}");
+            std::process::exit(64);
+        }
+    }
     if let Err(e) = apply_landlock_from_env() {
         eprintln!("proxenos-agent-entrypoint: landlock setup failed: {e}");
         std::process::exit(64);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if arm_in_guest_mac {
+        if let Err(e) = crate::seccomp_filter::apply_allowlist() {
+            eprintln!("proxenos-agent-entrypoint: seccomp setup failed: {e}");
+            std::process::exit(64);
+        }
     }
     let args: Vec<String> = std::env::args().collect();
     let explicit = args.get(1).map(String::as_str);
@@ -904,6 +942,22 @@ const VM_TRANSPORTS: [&str; 2] = ["vsock", "hvsock"];
 fn is_vm_transport(toks: &HashMap<&str, &str>) -> bool {
     toks.get("proxenos.transport")
         .is_some_and(|t| VM_TRANSPORTS.contains(t))
+}
+
+/// Whether `/proc/cmdline` carries `proxenos.seccomp=allowlist` — the
+/// Firecracker backend's signal (byzantion/8.2) to arm the in-guest MAC
+/// stack: `no_new_privs` + the landlock ruleset + the seccomp allow-list.
+/// Only the Firecracker backend emits it (the AVF/HCS backends never do),
+/// so this returns false on every other path, leaving their posture intact.
+/// x86_64-only: the seccomp applier this gates is an x86_64 syscall table
+/// (the aarch64 AVF-guest build never emits the token).
+#[cfg(target_arch = "x86_64")]
+fn seccomp_allowlist_requested() -> bool {
+    let cmdline = read_proc_cmdline();
+    matches!(
+        parse_cmdline(&cmdline).get("proxenos.seccomp"),
+        Some(&"allowlist")
+    )
 }
 
 // ============================================================

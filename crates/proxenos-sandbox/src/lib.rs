@@ -84,6 +84,7 @@ pub mod codec;
 pub mod egress;
 pub mod error;
 pub mod exec;
+pub mod firecracker_guest_image;
 pub mod inference;
 pub mod macos_guest_image;
 pub mod record;

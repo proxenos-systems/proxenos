@@ -11,6 +11,13 @@ repository.workspace = true
 name = "tmpfs-socket-smoke"
 path = "src/bin/tmpfs_socket_smoke.rs"
 
+# byzantion/8.1: a stand-in `firecracker` binary for the Firecracker
+# backend's hermetic integration tests (no KVM, no real VMM). The test
+# locates it via CARGO_BIN_EXE_fc-fake-vmm.
+[[bin]]
+name = "fc-fake-vmm"
+path = "src/bin/fc_fake_vmm.rs"
+
 [dependencies]
 proxenos-types.workspace = true
 proxenos-capabilities.workspace = true
@@ -30,8 +37,10 @@ thiserror.workspace = true
 time.workspace = true
 # `io-util` (added in v1.0/3.3) supplies `copy_bidirectional`
 # and the `AsyncRead/WriteExt` helpers the egress proxy's CONNECT
-# handshake and byte-copy use.
-tokio = { workspace = true, features = ["sync", "time", "macros", "rt", "io-util", "net"] }
+# handshake and byte-copy use. `process` (byzantion/8.1) supplies
+# `tokio::process::Command` for the Firecracker backend's VMM spawn
+# + the supervisor's real `child.wait()` exit signal.
+tokio = { workspace = true, features = ["sync", "time", "macros", "rt", "io-util", "net", "process"] }
 tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
@@ -56,6 +65,9 @@ rustix = { workspace = true, features = ["mount", "thread", "system", "pipe"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 libcontainer.workspace = true
 libcgroups.workspace = true
+# byzantion/8.4: `Pid::from_raw` for libcgroups' `add_task` — see the
+# flagged-dep note in the workspace manifest.
+nix.workspace = true
 oci-spec.workspace = true
 landlock.workspace = true
 getrandom.workspace = true
@@ -95,6 +107,13 @@ getrandom.workspace = true
 
 [dev-dependencies]
 proxenos-identity.workspace = true
+# byzantion/8.2: test-only edge to the agent entrypoint's all-targets
+# `SECCOMP_ALLOWLIST` const, for the lockstep test in `backend::seccomp`
+# that keeps the container-tier OCI allow-list (`allowed_syscalls()`) and
+# the micro-VM-tier in-guest allow-list in sync. Dev-only — never enters
+# `cargo build`; on Linux the test build pulls the entrypoint's Linux deps
+# (landlock/seccompiler/prost), which is acceptable for a test binary.
+proxenos-agent-entrypoint = { path = "../proxenos-agent-entrypoint" }
 # `test-memory-backend` is the same feature flag the daemon enables
 # in production for now (pre-release). It's a dev-only path here
 # so the integration tests can drive the broker without needing a

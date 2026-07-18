@@ -527,4 +527,38 @@ mod tests {
             );
         }
     }
+
+    /// Lockstep (byzantion/8.2): the container-tier OCI allow-list
+    /// (`allowed_syscalls()`, installed by libcontainer/youki from the OCI
+    /// spec) and the micro-VM-tier in-guest allow-list
+    /// (`proxenos_agent_entrypoint::SECCOMP_ALLOWLIST`, installed by the
+    /// entrypoint itself inside a Firecracker guest — there is no OCI runtime
+    /// there) MUST name exactly the same syscalls: a Firecracker sandbox must
+    /// be neither more nor less seccomp-confined than a youki container. This
+    /// binds the two lists so neither can drift — adding a syscall to one
+    /// side fails this test until it is added to the other. (The entrypoint
+    /// crate separately asserts, Linux-only, that its list partitions into
+    /// the x86_64-resolvable subset plus the known-x86_64-absent names.)
+    #[test]
+    fn in_guest_allowlist_matches_the_oci_allowlist() {
+        use std::collections::BTreeSet;
+        let oci: BTreeSet<&str> = allowed_syscalls().iter().copied().collect();
+        assert_eq!(
+            allowed_syscalls().len(),
+            oci.len(),
+            "duplicate syscall name in allowed_syscalls()"
+        );
+        let in_guest: BTreeSet<&str> = proxenos_agent_entrypoint::SECCOMP_ALLOWLIST
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(
+            oci,
+            in_guest,
+            "the OCI (container) and in-guest (Firecracker) seccomp allow-lists diverged \
+             (only in OCI: {:?}; only in-guest: {:?})",
+            oci.difference(&in_guest).collect::<Vec<_>>(),
+            in_guest.difference(&oci).collect::<Vec<_>>(),
+        );
+    }
 }

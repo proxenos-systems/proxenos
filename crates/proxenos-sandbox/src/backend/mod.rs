@@ -38,6 +38,23 @@ pub mod control_channel;
 // the three platform backends (`docs/future/0047` remedy 1). Always
 // compiled, like `control_channel`/`gate`.
 pub mod control_host;
+// byzantion/8.1: the Firecracker machine-API client (five JSON PUTs
+// over the VMM's UDS) — used only by the sibling `firecracker` module.
+#[cfg(target_os = "linux")]
+mod fc_api;
+// byzantion/8.4: per-VMM cgroup placement (PRD ledgers 9 + 14) — used
+// only by the sibling `firecracker` module + its supervisor.
+#[cfg(target_os = "linux")]
+mod fc_cgroup;
+// byzantion/8.1: the per-Firecracker-VM supervisor (owns the VMM
+// child; a real `wait()` exit signal racing the wall-clock).
+#[cfg(target_os = "linux")]
+pub mod fc_supervisor_task;
+// byzantion/8.1 (ADR 0023): the Linux micro-VM backend — the fourth
+// twin. Coexists with `native_linux` in one binary (the first runtime
+// two-backend target); the registry dispatches by kind.
+#[cfg(target_os = "linux")]
+pub mod firecracker;
 pub mod gate;
 #[cfg(target_os = "linux")]
 pub mod kernel_features;
@@ -64,6 +81,8 @@ pub mod windows_uvm_supervisor_task;
 // twins collapsed into `control_host`; the re-export path consumers
 // use (`crate::backend::ReconcileReport`) is unchanged.
 pub use control_host::ReconcileReport;
+#[cfg(target_os = "linux")]
+pub use firecracker::FirecrackerBackend;
 #[cfg(target_os = "linux")]
 pub use native_linux::NativeLinuxBackend;
 #[cfg(target_os = "macos")]
@@ -94,6 +113,26 @@ pub trait NativeSandboxBackend: Send + Sync + std::fmt::Debug {
 pub trait WasmSandboxBackend: Send + Sync + std::fmt::Debug {
     /// Stable identifier for the backend. Example: `"wasmtime"`.
     fn name(&self) -> &'static str;
+}
+
+/// Resolve a live process's cgroup-v2 filesystem path from
+/// `/proc/<pid>/cgroup` (the `0::<path>` unified-hierarchy line) as
+/// `/sys/fs/cgroup<path>`. `None` when the pid is gone or the file has
+/// no v2 line. Shared (byzantion/8.4) by the youki supervisor's OOM
+/// read — which layers its own root-mode fallback on top — and the
+/// Firecracker VMM cgroup placement.
+#[cfg(target_os = "linux")]
+pub(crate) fn cgroup_fs_path_for_pid(pid: i32) -> Option<std::path::PathBuf> {
+    let contents = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    for line in contents.lines() {
+        if let Some(rel) = line.strip_prefix("0::") {
+            return Some(std::path::PathBuf::from(format!(
+                "/sys/fs/cgroup{}",
+                rel.trim()
+            )));
+        }
+    }
+    None
 }
 
 /// Map a [`Signal`] to its POSIX number. Shared by all three native backends —

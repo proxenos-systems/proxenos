@@ -266,6 +266,27 @@ floor). Kinds stay **51**; ZERO new IPC tags, proto, migration, grants, deps
 (keyring gains a feature; the m74 runners live in the spike workspace).
 Deep-dive: `invariants.md` "Windows native sandbox" + the M7.x commit bodies.
 
+**Closed: byzantion/phase-8 — the Firecracker micro-VM tier** (`0.20.0`; PRD
+`docs/prds/byzantion/phase-8-firecracker-microvm.md`; ADR 0023): Linux
+separate-kernel parity in six milestones — 8.1 `FirecrackerBackend` + the
+first runtime two-backend registry composition · 8.2 the production
+virtio-delta guest (linux-6.6.87) + the in-guest MAC stack · 8.3
+capability-scoped tier selection (grant tag 26) + the VM-floor seed flip ·
+8.4 the egress/inference data planes + VM-OOM classification · 8.4b the
+app's tier-aware launch UX · 8.5 the m85 capstone
+(`docs/prds/byzantion/results/M8.5.jsonl` **PASS on 10/10**: the recorded
+flagship — in-sandbox Claude Code 2.1.214 → the per-sandbox inference mux →
+local vLLM `gpt-oss-120b` replied `proxenos`, `route.decided`
+sandbox-attributed; coexistence live, both typed refusals, orphan-kill of
+the SIGKILL-surviving VMM, both gates full-PASS). Kinds stay **51**; the
+wire footprint is exactly two append-only proto additions —
+`SANDBOX_KIND_REQUEST_NATIVE_VM = 3` (sandbox.proto) and the tag-26
+`sandbox_lifecycle_tiered` grant (capabilities.proto, the 8.3 as-built); no
+new IPC RPC tag, no migration; two flagged deps (`seccompiler` —
+guest-entrypoint-only; `nix =0.29.0` — the libcgroups `Pid` type shim, zero
+new compiled code); no new `unsafe`. Deep-dive: `invariants.md` "Linux
+micro-VM sandbox — Firecracker backend".
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -276,15 +297,12 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.19.1** (the
-vLLM-backend patch — a byzantion-arc feature-bearing patch item, PRD
-`docs/prds/byzantion/vllm-backend.md`: `VllmAdapter` as the third local
-engine / first CUDA-class GPU server backend, dual-flavor + always-`Resident`
-under `Pinned`, the `flavor_admits_kind` silent-unroutability fix, the
-recorded Odin flagship; kinds UNCHANGED at 51, no IPC tag, no migration, no
-new dep; the count moved 49→51 back at byzantion/4.3 with the two
-`mesh.inference_*` kinds). The full version history — every phase
-close and patch batch back to `0.0.1` — is the phase↔version table in
+Registered audit kinds total **51**; workspace version **0.20.0** (the
+byzantion/phase-8 close; the count moved 49→51 back at byzantion/4.3 with
+the two `mesh.inference_*` kinds — the 0.19.1 vLLM-backend patch detail
+lives in the versioning table + PRD `docs/prds/byzantion/vllm-backend.md`).
+The full version history — every phase close and patch batch back to
+`0.0.1` — is the phase↔version table in
 [`docs/versioning.md`](docs/versioning.md).
 
 Per-milestone detail lives in `docs/foundation/phase-N-summary.md`, the PRD
@@ -334,7 +352,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 billing (sketch) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 billing (sketch) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -479,9 +497,16 @@ or change an invariant, write it **in full there** and add/update **one line** h
   `query_mesh_status` 98 (byzantion/6.1 — the tag-97 twin)
   (+ grant variants: `NetworkPolicyGrant`
   at 22, `pool_manage` at 23, `recipe_manage` at 24, `mesh_inference` at 25 —
-  byzantion/4.3, never template-seeded); `ExecCommandProto` /
+  byzantion/4.3, never template-seeded — and `sandbox_lifecycle_tiered` at 26 —
+  byzantion/8.3; tag 6 is RETAINED decode-only, legacy → the maximal tier set);
+  `ExecCommandProto` /
   `ExecutionReportProto` proto tags too. Message-field tags are append-only as well
   (e.g. `SandboxCreateRequest.network_policy_capability_id = 4`, v1.0/3.7).
+- `SandboxLifecycle` carries the allowed-isolation-tier bound (byzantion/8.3):
+  set-subset attenuation, empty = bottom (destroy/signal only); create requires the
+  requested tier, so a `{SeparateKernel}`-attenuated grant makes the VM floor
+  MANDATORY (`grant_exceeded` → `permission_denied` — the standing denial idiom);
+  legacy tag-6 blobs decode to the MAXIMAL set, by tag, never by overloading empty.
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
 - Capability templates are append-only; owner set = **8** (7 session-bound ⇒ a fresh
@@ -569,6 +594,17 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `reconcile_at_startup` orphans ALL Linux daemon-restart survivors (4.7); kills are
   ALWAYS cgroup-scoped, never a raw `kill(pid)`; reasons `pid_dead` /
   `daemon_restart` / `backend_unreachable`.
+- The Firecracker backend (byzantion/8.1, ADR 0023) is the fourth VM twin behind the
+  frozen registry — `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT, zero
+  migration), `SandboxKindRequest::NativeVm` (`SANDBOX_KIND_REQUEST_NATIVE_VM = 3`, the
+  append-only floor). One external `firecracker` micro-VM per sandbox over the five-PUT
+  API UDS; mux trio bound before `InstanceStart` (52000/52001/52002); control rides
+  `control_host.rs` (`PeerAttribution` "cid", `lookup_vsock` now `Some` on Linux). Its
+  reconcile diverges from the VM-twins' pure orphaning: identity-checked `killpg` (a
+  VMM survives a daemon crash — spike S5) then orphan; no `unsafe`; no new audit kind.
+  The first runtime two-backend registry composition (youki + Firecracker, kind-keyed).
+  Full text: `invariants.md` "Linux micro-VM sandbox — Firecracker backend" (the
+  phase-8 close's consolidated twin section).
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
 - The 4 `network.*` audit kinds (`connection_attempted/allowed/denied/closed`) and the
   `NETWORK_DENIAL_REASONS` strings are append-only (parity with `sandbox.*`); v1.0 egress is
@@ -631,7 +667,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
   kinds stay 51, no tag/proto/migration/dep. Full text in `invariants.md`; deep-dive
   `docs/architecture/backends.md`.
 - Harness recipes (v1.0/phase-4): `recipe_launch` pre-issues EXACTLY the recipe's declared
-  grants, `RecipeManage`-gated (`SandboxLifecycle` from the owner template + `NetworkPolicy`
+  grants, `RecipeManage`-gated (`SandboxLifecycle` direct-scoped to the recipe's declared
+  TIER — byzantion/8.3, formerly from the owner template — + `NetworkPolicy`
   direct-scoped to the recipe's policy, before the shared create core validates them;
   since v1.0/5.4 also one session-bound credential handle per `CredentialHandleRef` — a
   minimal `CredentialUse` cap spent on `issue_handle`, failures abort BEFORE create; the
@@ -645,6 +682,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   error maps warn on catch-all; the 3 `recipe.*` audit kinds are append-only and the default
   seed is silent + sentinel-gated (operator removal survives restart). Subsystem deep-dive:
   `docs/architecture/harness-recipes.md`.
+- Tier-aware role mounts + the VM-floor seeds (byzantion/8.3): Linux × `NativeVm` role
+  mounts realize as guest tmpfs (a supplied host path / an ro role mount = `bad_request`
+  naming `future/0049` — never a silent drop; every other platform × kind keeps Bind);
+  the seeded brokered recipes request the VM floor, the interactive + `register` variants
+  pin container (`--tier separate-kernel` opts in; `--interactive` × VM floor refused);
+  existing installs flip via the `default-recipes-vm-floor.seeded` reseed generation —
+  update-only-if-unmodified, never resurrecting. Full text in `invariants.md`.
 - Daemon runtime needs `libseccomp.so.2`; `libcontainer`/`libcgroups` pinned
   `=0.6.0`; `arcbox-vz` pinned `=0.1.6` but **vendored under `third_party/arcbox-vz`
   via `[patch.crates-io]`** for a queue-affinity fix (upstream `stop()` SIGTRAPs

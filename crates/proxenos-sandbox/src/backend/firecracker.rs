@@ -1,0 +1,1404 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! [`FirecrackerBackend`] — the Linux micro-VM sandbox backend
+//! (byzantion/8.1, ADR 0023): one Firecracker micro-VM per sandbox,
+//! the fourth structural twin beside `native_linux` (youki),
+//! `native_macos_vm` (AVF), and `native_windows_vm` (HCS).
+//!
+//! The VMM is an **external process** driven over its Unix-socket JSON
+//! API — process spawn + UDS + serde_json, all safe Rust (ADR 0023
+//! decision 1; this module adds no `unsafe`). The control channel is
+//! Firecracker's hybrid vsock: the guest entrypoint dials `AF_VSOCK`
+//! CID 2 port 52000 exactly as under AVF/HCS (`proxenos.transport=vsock`,
+//! the unchanged in-guest ABI), and the connection surfaces host-side
+//! on the per-VM mux socket `<uds>_52000`, which this backend binds
+//! **before** `InstanceStart` (the HCS bind-before-start posture — no
+//! post-start accept race). Attribution reuses the frozen vsock path:
+//! `Attribution::register_vsock(cid, id)` at create,
+//! `PeerAttribution::peer_kind() == "cid"` — `lookup_vsock` returns a
+//! sandbox on Linux for the first time.
+//!
+//! Structural deltas from the VM twins, each deliberate:
+//!
+//! - **Reconcile is kill-based** (PRD ledger 8): a `firecracker` child
+//!   OUTLIVES a crashed daemon (spike S5) — unlike AVF's in-process
+//!   VMs — so `reconcile_at_startup` identity-checks each surviving
+//!   row's `fc_<pid>_<starttime>` handle (the PID-reuse guard) and
+//!   `killpg`s matching groups before the shared orphan body runs.
+//!   Kills are always group-scoped, never a raw `kill(pid)`.
+//! - **The supervisor owns the child** and gets a REAL exit signal
+//!   (`wait()`), racing the wall-clock — see
+//!   `super::fc_supervisor_task`.
+//! - **No host-visible `Bind` mounts** (ledger 11, `future/0049`):
+//!   Firecracker has no virtio-fs, deliberately. `Bind` is a typed
+//!   refusal at create; `Tmpfs` rides the existing `proxenos.tmpfs.<i>`
+//!   tokens; `DaemonSocket`/`InferenceSocket` are vsock, never mounts
+//!   (the AVF arm).
+//!
+//! The egress (52001) and inference (52002) mux listeners are bound
+//! with control (guest-ABI stability). As of byzantion/8.4 their
+//! accepted connections feed the EXISTING per-sandbox CONNECT proxy
+//! and endpoint dispatch (PRD ledger 13 — the AVF wiring on muxes;
+//! the proxy and dispatch code are shared across backends and
+//! unmodified). An unwired dep, or a sandbox outside the gate (no
+//! `DnsAllowList` policy / no `Mount::InferenceSocket`), keeps the
+//! 8.2 accept-and-drop posture — fail-closed (the guest is NIC-less;
+//! the muxes are its only conceivable path off-box).
+
+use crate::attach::{AttachCommand, AttachSession};
+use crate::attribution::Attribution;
+use crate::backend::control_host::{
+    ControlHost, PeerAttribution, PendingCredentialEntry, PendingCredentials, ReconcileReport,
+    orphan_active_rows, read_bound_control_hello,
+};
+use crate::backend::fc_api::FcApiClient;
+use crate::backend::gate::ExitGate;
+use crate::egress::EgressProxy;
+use crate::error::SandboxError;
+use crate::exec::{ExecCommand, ExecutionReport, Signal};
+use crate::inference::{InferenceChannelHandle, InferenceConnectionSink};
+use crate::record::SandboxRecord;
+use crate::sandbox::{Sandbox, SandboxKind, TerminationReason};
+use crate::spec::{EnvValue, Mount, NetworkingMode, SandboxKindRequest, SandboxSpec};
+use crate::store::SandboxStore;
+use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
+use async_trait::async_trait;
+use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_capabilities::CapabilityCheckPass;
+use proxenos_credentials::Broker;
+use proxenos_ipc::{Connection, PeerInfo};
+use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
+use proxenos_types::{CapabilityId, SandboxId, SessionId, TaskId, UserId};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+use time::OffsetDateTime;
+use tokio::net::UnixListener;
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+/// The pinned Firecracker release line the doctor and the startup
+/// probe verify against (`--version` must carry this substring; ADR
+/// 0023 decision 7 — the spike validated v1.16.1). Bumping it is a
+/// flagged external-dependency decision, not a routine edit.
+/// `proxenos-doctor`'s Linux `virtualization` arm carries its own copy
+/// (that binary is deliberately backend-crate-free, the Windows-arm
+/// precedent) — keep the two in lockstep.
+pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
+
+/// A host-probe failure — why the micro-VM tier is absent on this
+/// daemon. The `Display` text is what the daemon logs and what the
+/// registry's `TierUnavailable` refusal carries (ledger 4: the typed
+/// refusal names the missing prerequisite and the remedy).
+#[derive(Debug, thiserror::Error)]
+pub enum FirecrackerProbeError {
+    /// `/dev/kvm` could not be opened read-write.
+    #[error("/dev/kvm not usable: {detail} (on 0660-KVM distros, add the user to the `kvm` group)")]
+    Kvm {
+        /// The underlying open error.
+        detail: String,
+    },
+    /// The pinned binary is missing or not executable.
+    #[error(
+        "firecracker binary not runnable at `{path}`: {detail} (install per \
+         docs/decisions/0023-evidence/spike/get-firecracker.sh, or set \
+         `firecracker_binary` in config.toml / PROXENOS_FIRECRACKER_BINARY)"
+    )]
+    Binary {
+        /// The path (or PATH-resolved name) that failed to run.
+        path: PathBuf,
+        /// The underlying spawn error.
+        detail: String,
+    },
+    /// The binary runs but reports a version outside the pinned line.
+    #[error(
+        "firecracker version mismatch: `{path}` reports {found:?}, the pinned line is \
+         {FIRECRACKER_PINNED_VERSION_LINE}x"
+    )]
+    Version {
+        /// The binary that answered `--version`.
+        path: PathBuf,
+        /// Its first output line, verbatim.
+        found: String,
+    },
+}
+
+/// Startup probe: the micro-VM tier is offered iff `/dev/kvm` opens
+/// read-write AND the pinned `firecracker` binary resolves and reports
+/// the pinned version line. Failure ⇒ the tier is ABSENT and requests
+/// refuse `unavailable` — never a silent container downgrade (ADR
+/// 0008: degraded hosts are observable).
+pub fn probe_host(binary: &Path) -> Result<(), FirecrackerProbeError> {
+    probe_kvm()?;
+    probe_binary_version(binary)
+}
+
+fn probe_kvm() -> Result<(), FirecrackerProbeError> {
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+    {
+        Ok(_) => Ok(()),
+        Err(e) => Err(FirecrackerProbeError::Kvm {
+            detail: e.to_string(),
+        }),
+    }
+}
+
+fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> {
+    let output = std::process::Command::new(binary)
+        .arg("--version")
+        .output()
+        .map_err(|e| FirecrackerProbeError::Binary {
+            path: binary.to_path_buf(),
+            detail: e.to_string(),
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match version_line_matches_pin(&stdout) {
+        Ok(()) => Ok(()),
+        Err(found) => Err(FirecrackerProbeError::Version {
+            path: binary.to_path_buf(),
+            found,
+        }),
+    }
+}
+
+/// Pure half of the version check: `--version`'s first line must carry
+/// the pinned line (e.g. `Firecracker v1.16.1`). Returns the offending
+/// first line on mismatch.
+fn version_line_matches_pin(stdout: &str) -> Result<(), String> {
+    let first = stdout.lines().next().unwrap_or_default();
+    if first.contains(FIRECRACKER_PINNED_VERSION_LINE) {
+        Ok(())
+    } else {
+        Err(first.to_string())
+    }
+}
+
+/// The persisted `backend_handle` for a Firecracker sandbox:
+/// `fc_<pid>_<starttime>`, where `starttime` is `/proc/<pid>/stat`
+/// field 22 (clock ticks since boot at process start) — the PID-reuse
+/// guard reconcile identity-checks before any kill (ledger 8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FcHandle {
+    /// The VMM's PID — also its process-group id (`process_group(0)`).
+    pub pid: i32,
+    /// `/proc/<pid>/stat` field 22 at spawn (the PID-reuse guard).
+    pub starttime: u64,
+}
+
+impl FcHandle {
+    /// The persisted `backend_handle` string, `fc_<pid>_<starttime>`.
+    pub fn format(&self) -> String {
+        format!("fc_{}_{}", self.pid, self.starttime)
+    }
+
+    /// Reverse of [`Self::format`]. `None` for strings no shipped
+    /// milestone has recorded.
+    pub fn parse(s: &str) -> Option<Self> {
+        let rest = s.strip_prefix("fc_")?;
+        let (pid, starttime) = rest.split_once('_')?;
+        Some(Self {
+            pid: pid.parse().ok()?,
+            starttime: starttime.parse().ok()?,
+        })
+    }
+
+    /// Whether `/proc/<pid>` names a live process whose start time
+    /// matches — i.e. the handle still refers to the process it was
+    /// minted for, not a recycled PID.
+    pub fn identity_matches(&self) -> bool {
+        read_proc_starttime(self.pid) == Some(self.starttime)
+    }
+}
+
+/// `starttime` (field 22) from `/proc/<pid>/stat`, or `None` when the
+/// process is gone or the file is unreadable. Parsed after the LAST
+/// `)` — `comm` (field 2) may itself contain spaces and parentheses.
+pub fn read_proc_starttime(pid: i32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after_comm = stat.rsplit_once(')')?.1;
+    // Fields after `)` begin at field 3 (state); starttime is field 22
+    // overall, so index 19 here.
+    after_comm.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The two `PROXENOS_LANDLOCK_{RO,RW}_PATHS` env entries (as
+/// `NAME=colon:joined:paths` literals) the guest entrypoint reads to arm
+/// its in-guest landlock ruleset (byzantion/8.2, ADR 0023 decision 5): the
+/// RO surface is the rootfs `/` (the RO ext4 rootdisk is `EROFS`); the RW
+/// surfaces are exactly the tmpfs mounts.
+///
+/// This deliberately does NOT reuse the container tier's
+/// `landlock::compute_paths`: that helper also pushes `/run/proxenos` into
+/// the RW set for `Mount::DaemonSocket` / `Mount::InferenceSocket`, because
+/// on the container tier those are realized as real bind-mounts that CREATE
+/// the directory. On the micro-VM tier they are vsock channels, NOT
+/// filesystem mounts — this backend never creates `/run/proxenos` (it skips
+/// those mounts, see `create`), so a landlock grant for it would make the
+/// entrypoint's `PathFd::new("/run/proxenos")` fail FATALLY (`exit 64`) on a
+/// path the tier never materializes. Every path emitted here is one the FC
+/// guest actually has at landlock time: `/` is the rootfs, and each tmpfs is
+/// mounted (at a pre-baked guest mountpoint) before the landlock pass runs.
+///
+/// RO is always non-empty (`/`), so the entrypoint's env-gated landlock pass
+/// always arms; an empty RW set yields `PROXENOS_LANDLOCK_RW_PATHS=` (the
+/// entrypoint's `split(':')` filters empty segments). The AVF/HCS backends
+/// emit neither var, keeping their VM-boundary-only posture.
+fn landlock_env_tokens(spec: &SandboxSpec) -> [String; 2] {
+    let ro = [PathBuf::from("/")];
+    let rw: Vec<PathBuf> = spec
+        .mounts
+        .iter()
+        .filter_map(|m| match m {
+            Mount::Tmpfs { guest, .. } => Some(guest.clone()),
+            // Bind is refused before create on this tier; DaemonSocket /
+            // InferenceSocket are vsock, not filesystem mounts.
+            _ => None,
+        })
+        .collect();
+    let join = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    [
+        format!("PROXENOS_LANDLOCK_RO_PATHS={}", join(&ro)),
+        format!("PROXENOS_LANDLOCK_RW_PATHS={}", join(&rw)),
+    ]
+}
+
+/// Send SIGKILL to a whole process group, best-effort. The ONLY kill
+/// primitive this backend uses — never a raw `kill(pid)` (the youki
+/// idiom, applied to the VMM process; ledger 8). Safe rustix wrapper,
+/// no `unsafe`.
+pub(super) fn killpg_sigkill(pgid: i32) {
+    if let Some(pid) = rustix::process::Pid::from_raw(pgid) {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+}
+
+/// Per-sandbox runtime state after a successful `create()` — the
+/// `native_macos_vm::ActiveVm` twin, with the VMM handle replaced by
+/// the process-group id + persisted-handle pair (the child itself is
+/// owned by the supervisor task, which must `wait()` it — see
+/// `super::fc_supervisor_task`).
+pub(super) struct ActiveVm {
+    /// The VMM's process group (== its PID; spawned `process_group(0)`).
+    pgid: i32,
+    /// Allocated guest CID.
+    cid: u32,
+    /// Coordinates the wall-clock supervisor vs. `destroy()`.
+    gate: Arc<ExitGate>,
+    /// Supervisor task handle. `destroy()` deliberately does NOT abort
+    /// it — the supervisor must survive to reap the killed VMM.
+    #[allow(dead_code)] // held for ownership; the supervisor self-terminates
+    supervisor: tokio::task::JoinHandle<()>,
+    /// Control-mux (`<uds>_52000`) accept-loop handle.
+    control_accept_task: tokio::task::JoinHandle<()>,
+    /// Egress-mux (`_52001`) accept loop: feeds the per-sandbox
+    /// CONNECT proxy when the egress dep is wired and the sandbox is
+    /// `DnsAllowList` (byzantion/8.4); the drop loop otherwise
+    /// (fail-closed).
+    egress_task: Option<tokio::task::JoinHandle<()>>,
+    /// Inference-mux (`_52002`) accept loop: pushes into the sandbox's
+    /// inference channel when wired (`Mount::InferenceSocket` + a
+    /// sink); the drop loop otherwise.
+    inference_task: Option<tokio::task::JoinHandle<()>>,
+    /// The per-sandbox socket dir, removed on teardown.
+    sandbox_dir: PathBuf,
+}
+
+impl ActiveVm {
+    /// Abort the accept-loop tasks (NOT the supervisor). The host-side
+    /// mux listeners outlive the VMM and never error out on their own,
+    /// so every teardown path must abort them explicitly.
+    pub(super) fn abort_accept_tasks(&self) {
+        self.control_accept_task.abort();
+        if let Some(t) = &self.egress_task {
+            t.abort();
+        }
+        if let Some(t) = &self.inference_task {
+            t.abort();
+        }
+    }
+}
+
+/// Constructor inputs for [`FirecrackerBackend::new`] — the
+/// `NativeMacOsVmBackendDeps` twin.
+pub struct FirecrackerBackendDeps {
+    /// `${state_dir}` — per-sandbox socket dirs live under
+    /// `${state_dir}/fc/<sandbox_id>`.
+    pub state_dir: PathBuf,
+    /// Persistence layer for the `sandboxes` table.
+    pub store: Arc<SandboxStore>,
+    /// Hash-chained audit log; the backend appends `sandbox.*`
+    /// events through it.
+    pub audit: Arc<dyn AuditLog>,
+    /// The SAME map the daemon's other attribution consumers read;
+    /// `create()` populates the vsock side — on Linux for the first
+    /// time (the sketch's prediction, no trait change).
+    pub attribution: Arc<Attribution>,
+    /// Credential broker; pending `EnvValue::Credential` entries
+    /// resolve post-handshake via the `CredentialEnv` frame (H.3).
+    pub broker: Arc<dyn Broker>,
+    /// The pinned VMM binary (probe-verified by the daemon wiring
+    /// before this backend is constructed).
+    pub firecracker_binary: PathBuf,
+    /// The ELF `vmlinux` (Firecracker's x86_64 boot format).
+    pub guest_kernel: PathBuf,
+    /// The read-only ext4 rootdisk attached as `/dev/vda`.
+    pub guest_rootdisk: PathBuf,
+    /// Daemon-side egress proxy (byzantion/8.4): the `_52001` mux
+    /// feeds it for `DnsAllowList` sandboxes, which also get the proxy
+    /// env injected. `None` keeps the fail-closed drop loop and
+    /// suppresses the injection (the AVF shape).
+    pub egress: Option<Arc<EgressProxy>>,
+    /// Daemon-side inference sink (byzantion/8.4): the `_52002` mux
+    /// pushes into it iff the spec carries `Mount::InferenceSocket`.
+    /// `None` keeps the drop loop.
+    pub inference: Option<Arc<dyn InferenceConnectionSink>>,
+}
+
+impl std::fmt::Debug for FirecrackerBackendDeps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FirecrackerBackendDeps")
+            .field("state_dir", &self.state_dir)
+            .field("firecracker_binary", &self.firecracker_binary)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Native-Linux micro-VM sandbox backend (Firecracker). Construct via
+/// [`Self::new`]; `Send + Sync`, shared as `Arc<FirecrackerBackend>`.
+pub struct FirecrackerBackend {
+    state_dir: PathBuf,
+    store: Arc<SandboxStore>,
+    audit: Arc<dyn AuditLog>,
+    attribution: Arc<Attribution>,
+    firecracker_binary: PathBuf,
+    guest_kernel: PathBuf,
+    guest_rootdisk: PathBuf,
+    egress: Option<Arc<EgressProxy>>,
+    inference: Option<Arc<dyn InferenceConnectionSink>>,
+    active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
+    /// Monotonically-increasing CID allocator. Starts at 3 (CIDs 0,
+    /// 1, 2 are reserved: any, loopback, host). Process-local; daemon
+    /// restart resets to 3 — reconcile kills+orphans all surviving
+    /// rows first, so cross-restart CID collisions don't matter. The
+    /// monotonicity is the recorded invariant that keeps the
+    /// egress/inference muxes handshake-free (ADR 0023 decision 2).
+    next_cid: Arc<AtomicU32>,
+    control: ControlHost,
+}
+
+impl std::fmt::Debug for FirecrackerBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FirecrackerBackend")
+            .field("state_dir", &self.state_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FirecrackerBackend {
+    /// Construct a new backend rooted at the deps' `state_dir`.
+    pub fn new(deps: FirecrackerBackendDeps) -> Self {
+        Self {
+            state_dir: deps.state_dir,
+            store: deps.store,
+            audit: deps.audit.clone(),
+            attribution: deps.attribution,
+            firecracker_binary: deps.firecracker_binary,
+            guest_kernel: deps.guest_kernel,
+            guest_rootdisk: deps.guest_rootdisk,
+            egress: deps.egress,
+            inference: deps.inference,
+            active_vms: Arc::new(RwLock::new(HashMap::new())),
+            next_cid: Arc::new(AtomicU32::new(3)),
+            control: ControlHost::new("native_linux_vm", deps.audit, deps.broker),
+        }
+    }
+
+    /// The control mux port — byte-identical to the AVF/HCS split
+    /// (52000 control · 52001 egress · 52002 inference). On hybrid
+    /// vsock the ports are suffixes of the per-VM `uds_path`
+    /// (`v.sock_52000` …).
+    pub const CONTROL_PORT: u32 = 52000;
+    /// The egress mux port (see [`Self::CONTROL_PORT`]).
+    pub const EGRESS_PORT: u32 = 52001;
+    /// The inference mux port (see [`Self::CONTROL_PORT`]).
+    pub const INFERENCE_PORT: u32 = crate::inference::INFERENCE_PORT;
+
+    /// Whether the entrypoint inside the VM has completed the
+    /// `SandboxControlHello` handshake (test/observability surface,
+    /// the AVF twin).
+    pub async fn has_live_control_channel(&self, sandbox_id: SandboxId) -> bool {
+        self.control.has_live_control_channel(sandbox_id).await
+    }
+
+    /// Fresh per-sandbox 256-bit nonce, hex + raw (the AVF twin).
+    fn fresh_nonce_pair() -> Result<(String, [u8; 32]), SandboxError> {
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes)
+            .map_err(|e| SandboxError::Backend(format!("getrandom: {e}")))?;
+        Ok((proxenos_types::hex(&bytes), bytes))
+    }
+
+    /// Round millicores up to whole vCPUs, clamped to at least 1 —
+    /// the AVF rounding, replicated (Firecracker's `vcpu_count` is an
+    /// integer too). Returns `(vcpu_count, effective_millicores)`.
+    fn cpu_count_and_effective(cpu_millicores: u32) -> (u64, u32) {
+        let count = (cpu_millicores / 1000 + u32::from(cpu_millicores % 1000 > 0)).max(1) as u64;
+        (count, count as u32 * 1000)
+    }
+
+    /// Memory bytes → Firecracker's `mem_size_mib`, rounded up,
+    /// clamped to at least 1 MiB.
+    fn mem_size_mib(memory_bytes: u64) -> u64 {
+        memory_bytes.div_ceil(1024 * 1024).max(1)
+    }
+
+    /// The per-sandbox socket dir: `${state_dir}/fc/<sandbox_id>`.
+    fn sandbox_dir(&self, sandbox_id: SandboxId) -> PathBuf {
+        self.state_dir.join("fc").join(sandbox_id.to_string())
+    }
+
+    /// Create a Firecracker micro-VM sandbox. Byte-for-byte the VM
+    /// twins' signature so the registry dispatch is mechanical.
+    pub async fn create(
+        self: &Arc<Self>,
+        pass: CapabilityCheckPass,
+        spec: SandboxSpec,
+        owner: UserId,
+        owning_task: Option<TaskId>,
+        by_session: SessionId,
+        network_policy_cap: Option<CapabilityId>,
+    ) -> Result<Sandbox, SandboxError> {
+        if matches!(spec.kind_requested, SandboxKindRequest::Wasm) {
+            return Err(SandboxError::KindMismatch {
+                operation: "create",
+                expected: SandboxKind::NativeLinuxVm,
+                actual: SandboxKind::WasmInstance,
+            });
+        }
+
+        // Mount translation, with the ledger-11 posture: `Bind` is a
+        // typed refusal (Firecracker has no virtio-fs — deliberately;
+        // Bind recipes stay on the container tier), `Tmpfs` rides the
+        // existing cmdline tokens, `DaemonSocket`/`InferenceSocket`
+        // are vsock, never mounts (ADR-0007 D1, the AVF arm). NO
+        // `proxenos.mount.<i>` token is ever emitted by this backend
+        // (those are virtiofs-specific in the entrypoint).
+        let mut mount_tokens: Vec<String> = Vec::new();
+        let mut tmpfs_n = 0usize;
+        for m in &spec.mounts {
+            match m {
+                Mount::Bind { host, .. } => {
+                    return Err(SandboxError::FeatureUnsupported(format!(
+                        "host Bind mounts are not supported under the Linux micro-VM tier \
+                         (docs/future/0049): the request binds {}; keep Bind-mount recipes \
+                         on the container tier",
+                        host.display()
+                    )));
+                }
+                Mount::Tmpfs { guest, size_bytes } => {
+                    mount_tokens.push(format!(
+                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
+                        guest.display(),
+                    ));
+                    tmpfs_n += 1;
+                }
+                Mount::DaemonSocket => {}
+                Mount::InferenceSocket => {}
+            }
+        }
+
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let (nonce_hex, nonce_bytes) = Self::fresh_nonce_pair()?;
+        let cid = self.next_cid.fetch_add(1, Ordering::Relaxed);
+
+        // Env split: literal entries ride the cmdline as namespaced
+        // `proxenos.env.<i>` tokens; credentials NEVER touch the
+        // cmdline — deferred to the post-handshake `CredentialEnv`
+        // frame (H.3), verbatim from the AVF twin.
+        let mut literal_env: Vec<String> = Vec::new();
+        let mut pending_creds: Vec<PendingCredentialEntry> = Vec::new();
+        for entry in &spec.env {
+            match &entry.value {
+                EnvValue::Literal(v) => literal_env.push(format!("{}={v}", entry.name)),
+                EnvValue::Credential {
+                    handle_id,
+                    operation,
+                } => pending_creds.push(PendingCredentialEntry {
+                    name: entry.name.clone(),
+                    handle_id: *handle_id,
+                    operation: operation.clone(),
+                }),
+            }
+        }
+
+        // Egress proxy env for `DnsAllowList` sandboxes — the AVF
+        // injection verbatim. `egress_wired` also gates the policy
+        // registration + the `_52001` serving loop below (one flag,
+        // three consumers — env, registration, loop — so the guest
+        // relay, the proxy policy, and the mux feed arm together).
+        let egress_wired =
+            self.egress.is_some() && matches!(spec.networking, NetworkingMode::DnsAllowList(_));
+        if egress_wired {
+            literal_env.push(format!(
+                "PROXENOS_EGRESS_PROXY={}",
+                crate::egress::EGRESS_RELAY_ADDR
+            ));
+            let proxy_url = format!("http://{}", crate::egress::EGRESS_RELAY_ADDR);
+            for key in ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"] {
+                literal_env.push(format!("{key}={proxy_url}"));
+            }
+            for key in ["NO_PROXY", "no_proxy"] {
+                literal_env.push(format!("{key}=localhost,127.0.0.1,::1"));
+            }
+        }
+        let inference_wired =
+            self.inference.is_some() && spec.mounts.contains(&Mount::InferenceSocket);
+        if inference_wired {
+            literal_env.push(format!(
+                "{}={}",
+                crate::inference::INFERENCE_LISTEN_ENV,
+                crate::inference::INFERENCE_GUEST_ADDR
+            ));
+        }
+
+        // byzantion/8.2: arm the in-guest landlock ruleset. The Firecracker
+        // guest runs the FULL in-guest MAC stack (ADR 0023 decision 5), so —
+        // unlike the AVF guest, which leaves these unset (the VM boundary is
+        // the isolation there) — the backend emits the same landlock
+        // allow-list paths the container tier computes, via the shared pure
+        // `landlock::compute_paths`. The guest entrypoint reads them and
+        // applies `restrict_self` (gated on the `proxenos.seccomp=allowlist`
+        // token, which also sets no_new_privs first). Every RW path is a
+        // pre-baked guest mountpoint or a tmpfs mounted before landlock, so
+        // the ruleset's `PathFd::new` opens succeed.
+        literal_env.extend(landlock_env_tokens(&spec));
+
+        // The kernel cmdline: the AVF identity/env/tmpfs token scheme
+        // verbatim, with Firecracker's serial console + the microVM
+        // boot flags the spike validated (`reboot=k panic=1 pci=off`).
+        // `proxenos.seccomp=allowlist` (byzantion/8.2) tells the guest
+        // entrypoint to arm the full in-guest MAC stack (no_new_privs +
+        // landlock + the seccomp allow-list) — there is no OCI runtime
+        // inside the VM to do it (ADR 0023 decision 5). Only this backend
+        // emits the token; the AVF/HCS backends never do.
+        let mut cmdline = format!(
+            "proxenos.sandbox_id={sandbox_id} proxenos.nonce={nonce_hex} \
+             proxenos.transport=vsock proxenos.seccomp=allowlist console=ttyS0 \
+             reboot=k panic=1 pci=off root=/dev/vda ro init=/sbin/proxenos-init",
+        );
+        for (i, lit) in literal_env.iter().enumerate() {
+            cmdline.push(' ');
+            cmdline.push_str(&format!("proxenos.env.{i}={lit}"));
+        }
+        for tok in &mount_tokens {
+            cmdline.push(' ');
+            cmdline.push_str(tok);
+        }
+
+        // The per-sandbox socket dir + the mux trio, bound BEFORE the
+        // VMM exists (plain UDS paths need no VM — even simpler than
+        // HCS's create-then-bind). `sun_path` is 108 bytes; refuse a
+        // too-deep state dir with a typed error rather than a cryptic
+        // bind failure.
+        let dir = self.sandbox_dir(sandbox_id);
+        let api_sock = dir.join("api.sock");
+        let vsock_uds = dir.join("v.sock");
+        let longest = dir.join(format!("v.sock_{}", Self::INFERENCE_PORT));
+        if longest.as_os_str().len() > 107 {
+            return Err(SandboxError::Backend(format!(
+                "state dir too deep for the per-sandbox vsock mux socket: {} exceeds the \
+                 108-byte AF_UNIX path limit — shorten --state-dir",
+                longest.display()
+            )));
+        }
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| SandboxError::Backend(format!("create sandbox dir: {e}")))?;
+        let bind_mux = |port: u32| -> Result<UnixListener, SandboxError> {
+            let path = dir.join(format!("v.sock_{port}"));
+            let _ = std::fs::remove_file(&path);
+            UnixListener::bind(&path)
+                .map_err(|e| SandboxError::Backend(format!("bind mux {}: {e}", path.display())))
+        };
+        let (control_listener, egress_listener, inference_listener) = match (
+            bind_mux(Self::CONTROL_PORT),
+            bind_mux(Self::EGRESS_PORT),
+            bind_mux(Self::INFERENCE_PORT),
+        ) {
+            (Ok(c), Ok(e), Ok(i)) => (c, e, i),
+            (c, e, i) => {
+                let err = [c.err(), e.err(), i.err()]
+                    .into_iter()
+                    .flatten()
+                    .next()
+                    .expect("at least one bind failed in this arm");
+                let _ = std::fs::remove_dir_all(&dir);
+                self.audit_create_failed(&spec, "fc_listener_bind", &err.to_string(), pass)
+                    .await;
+                return Err(err);
+            }
+        };
+
+        // Pre-start registration: nonce + CID + pending credentials,
+        // so a fast-booting guest can't race the inserts.
+        self.attribution.register_vsock(cid, sandbox_id).await;
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce_bytes);
+        if !pending_creds.is_empty() {
+            self.control.pending_credentials.write().await.insert(
+                sandbox_id,
+                PendingCredentials {
+                    owning_task,
+                    entries: pending_creds,
+                },
+            );
+        }
+
+        // Roll back every pre-start registration + kill the VMM group
+        // if it was spawned — the HCS "every failure path actively
+        // tears the VM down" discipline (a `firecracker` child does
+        // NOT die with the daemon's Arc drops).
+        let rollback = |pgid: Option<i32>| {
+            let backend = Arc::clone(self);
+            let dir = dir.clone();
+            async move {
+                if let Some(pgid) = pgid {
+                    killpg_sigkill(pgid);
+                }
+                backend.attribution.unregister_vsock(cid).await;
+                backend
+                    .control
+                    .pending_nonces
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                backend
+                    .control
+                    .pending_credentials
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        };
+
+        // Spawn the VMM into its OWN process group (`process_group(0)`
+        // — the safe std/tokio API; pgid == pid), stdout/stderr piped
+        // to tracing drainers (the spike's free boot-diagnostics
+        // channel). `kill_on_drop(false)`: S5's orphan-survival
+        // premise — a daemon crash must orphan the VMM, never kill it;
+        // reconcile owns that path.
+        let mut command = tokio::process::Command::new(&self.firecracker_binary);
+        command
+            .arg("--api-sock")
+            .arg(&api_sock)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(false);
+        let mut child = match command.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                let err = SandboxError::Backend(format!(
+                    "spawn firecracker at {}: {e}",
+                    self.firecracker_binary.display()
+                ));
+                rollback(None).await;
+                self.audit_create_failed(&spec, "fc_spawn", &err.to_string(), pass)
+                    .await;
+                return Err(err);
+            }
+        };
+        let pid = child.id().unwrap_or_default() as i32;
+        let pgid = pid; // process_group(0): the child leads its own group
+        let handle = FcHandle {
+            pid,
+            starttime: read_proc_starttime(pid).unwrap_or_default(),
+        };
+        spawn_console_drainers(&mut child, sandbox_id);
+
+        // byzantion/8.4 (PRD ledgers 9 + 14): place the VMM in its
+        // per-sandbox cgroup BEFORE InstanceStart, so every guest
+        // memory fault from first boot is charged to the scope.
+        // Failure DEGRADES loudly — no VM-OOM classification, guest
+        // RAM still capped by mem_size_mib — never a create failure
+        // (cgroup-less hosts ran 8.1–8.3 sandboxes and must keep
+        // running them; the hermetic CI lane has no session bus).
+        let memory_bytes = spec.limits.memory_bytes;
+        let vmm_cgroup = match tokio::task::spawn_blocking(move || {
+            super::fc_cgroup::place_vmm(sandbox_id, pid, memory_bytes)
+        })
+        .await
+        {
+            Ok(Ok(cg)) => Some(cg),
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "vmm cgroup placement failed; VM-OOM classification degraded \
+                     (guest RAM still capped by mem_size_mib)"
+                );
+                None
+            }
+            Err(join_err) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %join_err,
+                    "vmm cgroup placement task failed; VM-OOM classification degraded"
+                );
+                None
+            }
+        };
+
+        // Configure + start over the API socket: the spike-validated
+        // five-PUT sequence, with the mux trio already bound above
+        // (bind-before-start — the HCS posture).
+        let api = FcApiClient::new(api_sock.clone());
+        let (vcpu_count, effective_cpu_millicores) =
+            Self::cpu_count_and_effective(spec.limits.cpu_millicores);
+        let puts: [(&str, serde_json::Value); 5] = [
+            (
+                "/machine-config",
+                serde_json::json!({
+                    "vcpu_count": vcpu_count,
+                    "mem_size_mib": Self::mem_size_mib(spec.limits.memory_bytes),
+                }),
+            ),
+            (
+                "/boot-source",
+                serde_json::json!({
+                    "kernel_image_path": self.guest_kernel,
+                    "boot_args": cmdline,
+                }),
+            ),
+            (
+                "/drives/rootfs",
+                serde_json::json!({
+                    "drive_id": "rootfs",
+                    "path_on_host": self.guest_rootdisk,
+                    "is_root_device": true,
+                    "is_read_only": true,
+                }),
+            ),
+            (
+                "/vsock",
+                serde_json::json!({ "guest_cid": cid, "uds_path": vsock_uds }),
+            ),
+            (
+                "/actions",
+                serde_json::json!({ "action_type": "InstanceStart" }),
+            ),
+        ];
+        let configure = async {
+            api.wait_ready(Duration::from_secs(5)).await?;
+            for (path, body) in &puts {
+                api.put(path, body).await?;
+            }
+            Ok::<(), crate::backend::fc_api::FcApiError>(())
+        };
+        if let Err(e) = configure.await {
+            let err = SandboxError::Backend(format!("firecracker configure: {e}"));
+            rollback(Some(pgid)).await;
+            let _ = child.wait().await; // reap the killed VMM
+            if let Some(cg) = vmm_cgroup {
+                // Reaped ⇒ the scope is empty; reap it too.
+                let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
+            }
+            self.audit_create_failed(&spec, "fc_api", &err.to_string(), pass)
+                .await;
+            return Err(err);
+        }
+
+        let now = OffsetDateTime::now_utc();
+        let sandbox = Sandbox {
+            id: sandbox_id,
+            kind: SandboxKind::NativeLinuxVm,
+            name: format!("{}-{}", spec.name_hint, &sandbox_id.to_string()[..8]),
+            owner_user: owner,
+            owning_task,
+            created_by_session: by_session,
+            authorizing_capability: pass.capability_id(),
+            created_at: now,
+            terminated_at: None,
+            termination_reason: None,
+            limits: spec.limits,
+        };
+        let record = SandboxRecord {
+            sandbox: sandbox.clone(),
+            spec_payload: crate::codec::encode_spec(&spec),
+            limits_payload: crate::codec::encode_limits(&spec.limits),
+            wasm_module_id: None,
+            backend_handle: Some(handle.format()),
+            effective_cpu_millicores,
+            label: spec.label.clone(),
+            network_policy_capability_id: network_policy_cap,
+            network_policy_blob: crate::codec::encode_network_policy_blob(&spec.networking),
+        };
+        if let Err(insert_err) = self.store.insert_sandbox(&record).await {
+            rollback(Some(pgid)).await;
+            let _ = child.wait().await;
+            if let Some(cg) = vmm_cgroup {
+                let _ = tokio::task::spawn_blocking(move || cg.remove_best_effort()).await;
+            }
+            return Err(insert_err);
+        }
+
+        let gate = Arc::new(ExitGate::default());
+        let supervisor = super::fc_supervisor_task::spawn(super::fc_supervisor_task::Context {
+            sandbox_id,
+            child,
+            pgid,
+            wall_time: spec.limits.wall_time,
+            gate: gate.clone(),
+            store: self.store.clone(),
+            audit: self.audit.clone(),
+            attribution: self.attribution.clone(),
+            actor_user: owner,
+            cid,
+            live_control_channels: self.control.live_control_channels.clone(),
+            pending_nonces: self.control.pending_nonces.clone(),
+            active_vms: self.active_vms.clone(),
+            sandbox_dir: dir.clone(),
+            vmm_cgroup,
+        });
+        let control_accept_task = tokio::spawn(run_control_accept_loop(
+            control_listener,
+            Arc::clone(self),
+            sandbox_id,
+            cid,
+        ));
+
+        // v1.0/3.5, arriving here at byzantion/8.4: register the egress
+        // policy BEFORE spawning the egress accept loop, so a connection
+        // that arrives the instant the guest relay dials 52001 finds a
+        // registered policy. The authorizing capability is the
+        // `NetworkPolicy` capability the create-time gate validated
+        // against this spec's requested policy (v1.0/3.7) — the gate
+        // guarantees `Some` whenever `networking` is `DnsAllowList`
+        // (the AVF wiring, verbatim).
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
+            (&self.egress, &spec.networking)
+        {
+            let np_cap = network_policy_cap
+                .expect("DnsAllowList sandbox reached create without a network-policy capability");
+            egress
+                .register_sandbox_policy(sandbox_id, policy.clone(), np_cap, by_session, None)
+                .await;
+        }
+
+        // byzantion/8.4 (PRD ledger 13 — the AVF wiring on muxes): the
+        // egress mux feeds the EXISTING per-sandbox CONNECT proxy and
+        // the inference mux the daemon's endpoint dispatch. An unwired
+        // dep, or a sandbox outside the gate, keeps the 8.2 drop loop —
+        // fail-closed, never a silent bypass.
+        let egress_task = Some(match (egress_wired, self.egress.clone()) {
+            (true, Some(egress)) => {
+                tokio::spawn(run_egress_accept_loop(egress_listener, egress, sandbox_id))
+            }
+            _ => tokio::spawn(run_drop_loop(egress_listener, sandbox_id, "egress")),
+        });
+        let inference_task = Some(match &self.inference {
+            Some(sink) if inference_wired => {
+                let handle = sink.open(sandbox_id);
+                tokio::spawn(run_inference_accept_loop(
+                    inference_listener,
+                    handle,
+                    sandbox_id,
+                ))
+            }
+            _ => tokio::spawn(run_drop_loop(inference_listener, sandbox_id, "inference")),
+        });
+
+        self.active_vms.write().await.insert(
+            sandbox_id,
+            ActiveVm {
+                pgid,
+                cid,
+                gate,
+                supervisor,
+                control_accept_task,
+                egress_task,
+                inference_task,
+                sandbox_dir: dir,
+            },
+        );
+
+        let payload = SandboxCreatedPayload {
+            sandbox_id: sandbox_id.to_string(),
+            kind: crate::codec::kind_str(SandboxKind::NativeLinuxVm).to_string(),
+            owner_user: owner.to_string(),
+            owning_task: owning_task.map(|t| t.to_string()).unwrap_or_default(),
+            authorizing_capability: pass.capability_id().to_string(),
+            effective_cpu_millicores,
+            label: spec.label.clone(),
+        };
+        let event =
+            proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(sandbox)
+    }
+
+    async fn audit_create_failed(
+        &self,
+        spec: &SandboxSpec,
+        reason: &str,
+        detail: &str,
+        pass: CapabilityCheckPass,
+    ) {
+        let spec_kind = crate::codec::kind_request_str(spec.kind_requested);
+        let payload = SandboxCreateFailedPayload {
+            spec_kind: spec_kind.to_string(),
+            reason: reason.to_string(),
+            detail: detail.to_string(),
+            authorizing_capability: pass.capability_id().to_string(),
+        };
+        let event = proxenos_audit::build_event(payload, None, None, None, None);
+        self.audit.append_or_log(event).await;
+    }
+
+    /// Delegates to `ControlHost::exec_in` (byzantion/7.1).
+    pub async fn exec_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: ExecCommand,
+    ) -> Result<ExecutionReport, SandboxError> {
+        self.control.exec_in(pass, sandbox_id, command).await
+    }
+
+    /// Delegates to `ControlHost::attach_in`.
+    pub async fn attach_in(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        command: AttachCommand,
+    ) -> Result<AttachSession, SandboxError> {
+        self.control.attach_in(pass, sandbox_id, command).await
+    }
+
+    /// Delegates to `ControlHost::signal`.
+    pub async fn signal(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        signal: Signal,
+    ) -> Result<(), SandboxError> {
+        self.control.signal(pass, sandbox_id, signal).await
+    }
+
+    /// Destroy a Firecracker sandbox: the AVF sequence, with two
+    /// deliberate differences — the kill is `killpg(SIGKILL)` (an
+    /// external process group, not an in-process VM handle), and the
+    /// supervisor task is NOT aborted (it must survive to `wait()`
+    /// the corpse so no zombie outlives the sequence).
+    pub async fn destroy(
+        &self,
+        pass: CapabilityCheckPass,
+        sandbox_id: SandboxId,
+        reason: String,
+    ) -> Result<(), SandboxError> {
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+
+        let active = match self.active_vms.write().await.remove(&sandbox_id) {
+            Some(a) => a,
+            None => return Ok(()),
+        };
+
+        active
+            .gate
+            .destroy_owns_cleanup
+            .store(true, Ordering::Release);
+        let _cleanup_guard = active.gate.cleanup_in_progress.lock().await;
+
+        active.abort_accept_tasks();
+        killpg_sigkill(active.pgid);
+
+        self.attribution.unregister_vsock(active.cid).await;
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
+        let _ = std::fs::remove_dir_all(&active.sandbox_dir);
+
+        let when = OffsetDateTime::now_utc();
+        self.store
+            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
+            .await?;
+
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    /// Reconcile Firecracker sandboxes at daemon startup — the ONE
+    /// rule that diverges from the VM twins' pure orphaning (ledger
+    /// 8): a `firecracker` child SURVIVES a daemon crash (spike S5),
+    /// so each surviving row's handle is identity-checked (PID alive
+    /// AND `/proc` start-time matches — the PID-reuse guard) and a
+    /// matching group is `killpg(SIGKILL)`ed before the shared orphan
+    /// body marks the rows `Orphaned`/`daemon_restart`.
+    /// Identity-mismatch or already-dead goes straight to orphan —
+    /// never a kill at a recycled PID (the youki idiom).
+    pub async fn reconcile_at_startup(&self) -> Result<ReconcileReport, SandboxError> {
+        let active = self.store.list_active_native_linux_vm().await?;
+        for record in &active {
+            let Some(handle) = record.backend_handle.as_deref().and_then(FcHandle::parse) else {
+                tracing::warn!(
+                    sandbox_id = %record.sandbox.id,
+                    handle = ?record.backend_handle,
+                    "firecracker reconcile: unparseable backend handle; orphaning without kill"
+                );
+                continue;
+            };
+            if handle.identity_matches() {
+                tracing::info!(
+                    sandbox_id = %record.sandbox.id,
+                    pgid = handle.pid,
+                    "firecracker reconcile: killing surviving VMM process group"
+                );
+                killpg_sigkill(handle.pid);
+            }
+            let _ = std::fs::remove_dir_all(self.sandbox_dir(record.sandbox.id));
+            // byzantion/8.4: reap the root-mode VMM cgroup directory,
+            // best-effort (a just-killed group may empty it a beat
+            // later; a rootless scope self-GCs and this path simply
+            // does not exist).
+            let _ =
+                std::fs::remove_dir(format!("/sys/fs/cgroup/proxenos-vm/{}", record.sandbox.id));
+        }
+        Ok(orphan_active_rows(&self.store, &self.audit, active).await)
+    }
+}
+
+impl super::NativeSandboxBackend for FirecrackerBackend {
+    fn name(&self) -> &'static str {
+        "native_linux_vm"
+    }
+}
+
+#[async_trait]
+impl SandboxSupervisor for FirecrackerBackend {
+    async fn accept_control_handshake(
+        &self,
+        conn: Connection,
+        hello: SandboxControlHello,
+    ) -> Result<(), SandboxError> {
+        self.control
+            .accept_control_handshake(self, conn, hello)
+            .await
+    }
+}
+
+/// The hybrid-vsock peer hook — the AVF impl verbatim: the CID the
+/// accept loop stamped (implied by WHICH per-VM mux the connection
+/// arrived on) against the shared `Attribution` map `create()`
+/// populated. `lookup_vsock` returning `Some` here is a Linux first.
+#[async_trait]
+impl PeerAttribution for FirecrackerBackend {
+    fn peer_kind(&self) -> &'static str {
+        "cid"
+    }
+
+    async fn attribute(&self, peer: &PeerInfo) -> Option<SandboxId> {
+        match peer.cid {
+            Some(cid) => self.attribution.lookup_vsock(cid).await,
+            None => None,
+        }
+    }
+}
+
+/// Per-VM control-mux accept loop (`<uds>_52000`). Each accepted
+/// `UnixStream` is a guest dial of `AF_VSOCK` CID2:52000 that
+/// Firecracker surfaced on this VM's mux; the CID is implied by the
+/// socket, so the loop stamps the CID it was spawned with (fixed per
+/// VM) via the safe `from_uds_with_cid` constructor and runs the
+/// shared bound-hello + handshake sequence.
+async fn run_control_accept_loop(
+    listener: UnixListener,
+    backend: Arc<FirecrackerBackend>,
+    sandbox_id: SandboxId,
+    cid: u32,
+) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "firecracker control mux accept loop ending"
+                );
+                break;
+            }
+        };
+        let backend = Arc::clone(&backend);
+        tokio::spawn(async move {
+            let mut conn = Connection::from_uds_with_cid(stream, cid);
+            let hello =
+                match read_bound_control_hello(&mut conn, sandbox_id, "this listener's VM").await {
+                    Ok(h) => h,
+                    Err(e) => {
+                        tracing::warn!(
+                            sandbox_id = %sandbox_id,
+                            error = %e,
+                            "firecracker guest handshake failed"
+                        );
+                        return;
+                    }
+                };
+            if let Err(e) = backend.accept_control_handshake(conn, hello).await {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "firecracker guest handshake failed"
+                );
+            }
+        });
+    }
+}
+
+/// Per-VM egress-mux accept loop (`v.sock_52001`, byzantion/8.4). Each
+/// accepted `UnixStream` is a guest dial of `AF_VSOCK` CID2:52001 that
+/// Firecracker surfaced on this VM's mux — one `CONNECT` tunnel the
+/// in-guest egress relay opened. The stream is handed to the shared
+/// [`EgressProxy`], which parses the `CONNECT`, matches the policy,
+/// re-checks the capability, audits, and (on allow) splices the tunnel
+/// — the proxy code is shared with the UDS/AVF/HCS paths and
+/// unmodified (the egress-diff-is-empty rule, v1.0/phase-7).
+///
+/// The originating sandbox is this listener's own `sandbox_id` — the
+/// listener is per-VM, so no per-connection attribution lookup and no
+/// handshake (the data-plane posture, ADR 0023 decision 2; the
+/// monotonic CID allocator is what keeps it sound).
+async fn run_egress_accept_loop(
+    listener: UnixListener,
+    egress: Arc<EgressProxy>,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "firecracker egress mux accept loop ending"
+                );
+                break;
+            }
+        };
+        let egress = Arc::clone(&egress);
+        tokio::spawn(async move {
+            egress.serve_vsock_connection(sandbox_id, stream).await;
+        });
+    }
+}
+
+/// Per-VM inference-mux accept loop (`v.sock_52002`, byzantion/8.4).
+/// Each accepted `UnixStream` is one HTTP connection the in-guest
+/// inference pump opened on behalf of a harness; it is pushed through
+/// the sandbox's [`InferenceChannelHandle`] — the daemon's endpoint
+/// serves it with structural `sandbox:<id>` attribution. Like egress,
+/// no per-connection attribution lookup and **no handshake**: the
+/// per-VM listener is the identity.
+///
+/// The loop owns the handle; when it ends (the supervisor walk-back or
+/// `destroy()` aborts the task) the handle drops and the daemon-side
+/// server for this sandbox drains. Push failures mean the daemon side
+/// is gone (shutdown) — the stream is dropped and the guest sees a
+/// closed connection.
+async fn run_inference_accept_loop(
+    listener: UnixListener,
+    handle: InferenceChannelHandle,
+    sandbox_id: SandboxId,
+) {
+    loop {
+        let stream = match listener.accept().await {
+            Ok((s, _)) => s,
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    error = %e,
+                    "firecracker inference mux accept loop ending"
+                );
+                break;
+            }
+        };
+        if !handle.push(Box::new(stream)) {
+            tracing::debug!(
+                sandbox_id = %sandbox_id,
+                "inference channel server gone; dropping connection"
+            );
+        }
+    }
+}
+
+/// Accept-and-drop loop for an UNWIRED egress/inference mux — a `None`
+/// backend dep, or a sandbox outside the data-plane gate (no
+/// `DnsAllowList` policy / no `Mount::InferenceSocket`). Dropping the
+/// stream closes the guest's connection immediately — fail-closed; the
+/// wired paths are [`run_egress_accept_loop`] /
+/// [`run_inference_accept_loop`] (byzantion/8.4).
+async fn run_drop_loop(listener: UnixListener, sandbox_id: SandboxId, label: &'static str) {
+    loop {
+        match listener.accept().await {
+            Ok(_) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    mux = label,
+                    "dropping mux connection (data plane lands at byzantion/8.4)"
+                );
+            }
+            Err(e) => {
+                tracing::debug!(
+                    sandbox_id = %sandbox_id,
+                    mux = label,
+                    error = %e,
+                    "firecracker mux accept loop ending"
+                );
+                break;
+            }
+        }
+    }
+}
+
+/// Drain the VMM's stdout/stderr into tracing, tagged with the
+/// sandbox id — the guest serial console rides stdout (the spike's
+/// free boot-diagnostics channel; ADR 0023 consequences).
+fn spawn_console_drainers(child: &mut tokio::process::Child, sandbox_id: SandboxId) {
+    use tokio::io::AsyncBufReadExt;
+    if let Some(stdout) = child.stdout.take() {
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::info!(sandbox_id = %sandbox_id, "guest console: {line}");
+            }
+        });
+    }
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                tracing::warn!(sandbox_id = %sandbox_id, "firecracker stderr: {line}");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handle_format_parse_round_trip() {
+        let h = FcHandle {
+            pid: 12345,
+            starttime: 987654321,
+        };
+        assert_eq!(h.format(), "fc_12345_987654321");
+        assert_eq!(FcHandle::parse(&h.format()), Some(h));
+    }
+
+    #[test]
+    fn handle_parse_rejects_foreign_shapes() {
+        for bad in ["", "fc_", "fc_12", "fc_x_1", "fc_1_y", "vm_3", "uvm_abc"] {
+            assert_eq!(FcHandle::parse(bad), None, "{bad:?} must not parse");
+        }
+    }
+
+    #[test]
+    fn read_proc_starttime_of_self_is_stable_and_nonzero() {
+        let pid = std::process::id() as i32;
+        let a = read_proc_starttime(pid).expect("own /proc stat readable");
+        let b = read_proc_starttime(pid).expect("own /proc stat readable");
+        assert_eq!(a, b, "starttime is fixed for a process's lifetime");
+        assert!(a > 0);
+    }
+
+    #[test]
+    fn read_proc_starttime_of_dead_pid_is_none() {
+        // PID 0 is the kernel's; /proc/0/stat does not exist.
+        assert_eq!(read_proc_starttime(0), None);
+    }
+
+    #[test]
+    fn identity_mismatch_never_matches_recycled_pid() {
+        let pid = std::process::id() as i32;
+        let real = read_proc_starttime(pid).unwrap();
+        let stale = FcHandle {
+            pid,
+            starttime: real.wrapping_add(1),
+        };
+        assert!(!stale.identity_matches());
+    }
+
+    #[test]
+    fn cpu_rounding_matches_the_avf_convention() {
+        assert_eq!(FirecrackerBackend::cpu_count_and_effective(1), (1, 1000));
+        assert_eq!(FirecrackerBackend::cpu_count_and_effective(1000), (1, 1000));
+        assert_eq!(FirecrackerBackend::cpu_count_and_effective(1500), (2, 2000));
+        assert_eq!(FirecrackerBackend::cpu_count_and_effective(0), (1, 1000));
+    }
+
+    #[test]
+    fn mem_size_rounds_up_to_mib() {
+        assert_eq!(FirecrackerBackend::mem_size_mib(1), 1);
+        assert_eq!(FirecrackerBackend::mem_size_mib(128 * 1024 * 1024), 128);
+        assert_eq!(FirecrackerBackend::mem_size_mib(128 * 1024 * 1024 + 1), 129);
+    }
+
+    #[test]
+    fn version_pin_accepts_the_line_and_refuses_others() {
+        assert!(version_line_matches_pin("Firecracker v1.16.1\n").is_ok());
+        assert!(version_line_matches_pin("Firecracker v1.16.4-dev").is_ok());
+        assert_eq!(
+            version_line_matches_pin("Firecracker v1.17.0\n"),
+            Err("Firecracker v1.17.0".to_string())
+        );
+        assert!(version_line_matches_pin("").is_err());
+    }
+}

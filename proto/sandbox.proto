@@ -50,6 +50,11 @@ enum SandboxKindRequestProto {
   SANDBOX_KIND_REQUEST_UNSPECIFIED = 0;  // proto3 default; treated as NATIVE on decode
   SANDBOX_KIND_REQUEST_NATIVE = 1;
   SANDBOX_KIND_REQUEST_WASM = 2;
+  // The separate-kernel isolation floor (byzantion/8.1, ADR 0023):
+  // Linux resolves it to the Firecracker micro-VM tier; macOS/Windows
+  // resolve it identically to NATIVE (the VM is already the only
+  // primitive there, so the floor is met).
+  SANDBOX_KIND_REQUEST_NATIVE_VM = 3;
 }
 
 enum NetworkingModeProto {

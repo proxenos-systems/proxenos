@@ -43,7 +43,12 @@ pub enum MountRole {
 }
 
 /// One mount-structure entry: target path + writability + which launch
-/// param supplies the host side. Always realized as a bind mount.
+/// param supplies the host side. Realization is tier-dependent
+/// (byzantion/8.3): a bind mount of the launch-supplied host path on
+/// every path EXCEPT Linux × `NativeVm`, where the Firecracker tier has
+/// no host shares and the role becomes guest-local tmpfs scratch at
+/// `guest_path` (see [`MountRealization`](crate::MountRealization) /
+/// `docs/future/0049`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecipeMount {
     /// Which launch-time host path this mount binds.

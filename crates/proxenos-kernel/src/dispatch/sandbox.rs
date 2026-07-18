@@ -235,7 +235,10 @@ pub(crate) async fn handle_sandbox_destroy(
         user_id,
         session_id,
         &req.lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle,
+        // Destroy is tier-AGNOSTIC — it acts on an already-created
+        // sandbox regardless of its tier — so the required grant names no
+        // tier (the empty set ⊆ any held lifecycle grant, byzantion/8.3).
+        &CapabilityGrant::sandbox_lifecycle_any(),
         "sandbox_destroy",
     )
     .await?
@@ -311,7 +314,8 @@ pub(crate) async fn handle_sandbox_signal(
         user_id,
         session_id,
         &req.lifecycle_capability_id,
-        &CapabilityGrant::SandboxLifecycle,
+        // Signal is tier-agnostic (see sandbox_destroy) — no tier named.
+        &CapabilityGrant::sandbox_lifecycle_any(),
         "sandbox_signal",
     )
     .await?
@@ -830,6 +834,14 @@ pub(crate) fn sandbox_error_wire_code(err: &SandboxError) -> (&'static str, Stri
         SandboxError::FeatureUnsupported(m) => (
             error_codes::BAD_REQUEST,
             format!("feature not supported: {m}"),
+        ),
+        // The isolation-tier refusal is `unavailable`, not
+        // `bad_request`: the request is well-formed, the HOST lacks
+        // the tier (byzantion/8.1, ADR 0023 — the message names the
+        // missing prerequisite and the remedy).
+        SandboxError::TierUnavailable(m) => (
+            error_codes::UNAVAILABLE,
+            format!("isolation tier unavailable: {m}"),
         ),
         SandboxError::InvalidLimits(m) => (
             error_codes::BAD_REQUEST,

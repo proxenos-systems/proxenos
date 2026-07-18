@@ -15,9 +15,11 @@
 //! The as-built create path *checks* supplied capability ids — it does not
 //! mint them — so `recipe_launch` issues them first:
 //!
-//! - `SandboxLifecycle` via [`issue_from_template`] from the seeded owner
-//!   template, so a launch-minted lifecycle capability is
-//!   provenance-identical to a session-open-instantiated one.
+//! - `SandboxLifecycle` via direct scoped [`issue`] (byzantion/8.3), its
+//!   grant attenuated to EXACTLY the recipe's declared isolation tier
+//!   (`tier_of(recipe.kind_requested)`) — not the maximal owner template.
+//!   A VM-floor recipe's holder is thus bound to the separate-kernel tier;
+//!   create's `required ⊆ grant` check refuses an under-floor request.
 //! - `NetworkPolicy` via direct scoped [`issue`] — its grant is EXACTLY
 //!   the recipe's declared policy (there is no `NetworkPolicy` template;
 //!   this matches how phase-3 mints these). Create's `requested ⊆ grant`
@@ -43,20 +45,18 @@
 //! it, and the evidence is worth more than the tidiness. `recipe.launched`
 //! is emitted only on a fully-provisioned launch.
 //!
-//! [`issue_from_template`]: proxenos_capabilities::CapabilityEngine::issue_from_template
 //! [`issue`]: proxenos_capabilities::CapabilityEngine::issue
 
 use crate::Kernel;
-use crate::sandbox_create::{CreateRefusal, create_sandbox_in_process};
+use crate::sandbox_create::{CreateRefusal, create_sandbox_in_process, tier_of};
 use proxenos_audit::build_event;
-use proxenos_capabilities::{
-    CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext, grant_kind_str,
-};
+use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
-use proxenos_recipes::{LaunchParams, RecipeError, resolve_launch};
+use proxenos_recipes::{LaunchParams, MountRealization, RecipeError, resolve_launch};
 use proxenos_sandbox::{
-    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, codec as sandbox_codec,
+    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, SandboxKindRequest,
+    codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::time::Duration;
@@ -138,11 +138,6 @@ pub enum RecipeLaunchError {
     #[error(transparent)]
     Recipe(#[from] RecipeError),
 
-    /// The seeded owner `SandboxLifecycle` template is missing from this
-    /// database — an out-of-band schema/seed problem, not a caller error.
-    #[error("the owner SandboxLifecycle template is missing; re-seed the capability templates")]
-    LifecycleTemplateMissing,
-
     /// A capability engine operation failed (pre-issue, the exec check,
     /// or a storage-level failure inside the create core's checks).
     #[error("capability operation failed: {0}")]
@@ -218,21 +213,41 @@ pub async fn recipe_launch(
         return Err(RecipeLaunchError::RecipeDisabled);
     }
 
-    let mut resolved = resolve_launch(&recipe, &params)?;
+    // byzantion/8.3: role-mount realization is platform × tier. The
+    // Linux separate-kernel tier (Firecracker) has no host shares
+    // (ADR 0023 decision 6, docs/future/0049), so role mounts become
+    // guest tmpfs there; every other combination keeps the Bind shape
+    // (Linux containers bind; AVF realizes Bind as virtio-fs; HCS keeps
+    // its recorded skip). The twin of the registry's Linux-only
+    // NativeVm→Firecracker resolution — the knowledge lives HERE so
+    // proxenos-recipes stays pure and every arm unit-tests on every lane.
+    let realization =
+        if cfg!(target_os = "linux") && recipe.kind_requested == SandboxKindRequest::NativeVm {
+            MountRealization::GuestTmpfs
+        } else {
+            MountRealization::HostBind
+        };
+    let mut resolved = resolve_launch(&recipe, &params, realization)?;
 
     // ---- pre-issuance (see the module doc for the authority model) ------
-    let lifecycle_template = kernel
-        .capabilities
-        .find_session_template("owner", grant_kind_str(&CapabilityGrant::SandboxLifecycle))
-        .await?
-        .ok_or(RecipeLaunchError::LifecycleTemplateMissing)?;
+    // byzantion/8.3: the lifecycle grant is DIRECT-SCOPED to the recipe's
+    // declared tier — exactly as NetworkPolicy is direct-scoped below,
+    // not issued from the owner template. A VM-floor recipe's holder is
+    // thus bound to the separate-kernel tier: an under-floor create is
+    // refused by the keystone, and a supplied lifecycle cap wider than
+    // the recipe declares cannot widen the launch. The create core
+    // re-checks the grant against the requested tier.
     let lifecycle = kernel
         .capabilities
-        .issue_from_template(
-            lifecycle_template.id,
+        .issue(
+            CapabilityGrant::SandboxLifecycle {
+                allowed_tiers: vec![tier_of(recipe.kind_requested)],
+            },
             CapabilityBinding::Session(session_id),
             user_id,
             session_id,
+            None,
+            format!("recipe_launch.{}.sandbox_lifecycle", recipe.name),
         )
         .await?;
     let network_policy = kernel

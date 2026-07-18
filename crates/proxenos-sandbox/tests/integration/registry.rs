@@ -97,7 +97,7 @@ async fn build_fixture() -> Fixture {
     // check against.
     let cap = capabilities
         .issue(
-            CapabilityGrant::SandboxLifecycle,
+            CapabilityGrant::sandbox_lifecycle_all(),
             CapabilityBinding::Session(session.id),
             user.id,
             session.id,
@@ -148,7 +148,7 @@ impl Fixture {
         self.capabilities
             .check(
                 self.cap_id,
-                &CapabilityGrant::SandboxLifecycle,
+                &CapabilityGrant::sandbox_lifecycle_all(),
                 CheckContext {
                     calling_task: None,
                     calling_session: self.session,
@@ -248,6 +248,41 @@ async fn create_wasm_request_is_feature_unsupported() {
         matches!(err, SandboxError::FeatureUnsupported(_)),
         "expected FeatureUnsupported, got {err:?}"
     );
+}
+
+#[tokio::test]
+async fn create_native_vm_request_refuses_tier_unavailable() {
+    // byzantion/8.1: on Linux the separate-kernel floor is a typed
+    // `TierUnavailable` refusal while the Firecracker backend is
+    // absent — NEVER a silent youki downgrade (ADR 0008 / ADR 0023).
+    let fx = build_fixture().await;
+    let pass = fx.mint_pass().await;
+    let spec = SandboxSpec {
+        kind_requested: SandboxKindRequest::NativeVm,
+        ..wasm_spec()
+    };
+    let err = fx
+        .registry
+        .create(pass, spec, fx.user, None, fx.session, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, SandboxError::TierUnavailable(_)),
+        "expected TierUnavailable, got {err:?}"
+    );
+}
+
+#[tokio::test]
+async fn store_round_trips_native_linux_vm_kind() {
+    // The `'native_linux_vm'` TEXT discriminator (byzantion/8.1) is
+    // append-only row data; prove it survives the SQLite round-trip
+    // and projects back through the registry.
+    let fx = build_fixture().await;
+    let rec = fx.record(SandboxKind::NativeLinuxVm, false);
+    let id = rec.sandbox.id;
+    fx.sandbox_store.insert_sandbox(&rec).await.unwrap();
+    let got = fx.registry.get(id).await.unwrap().unwrap();
+    assert_eq!(got.kind, SandboxKind::NativeLinuxVm);
 }
 
 #[tokio::test]
@@ -354,6 +389,8 @@ async fn attribute_connection_consults_shared_attribution() {
 
     assert_eq!(fx.registry.attribute_connection(4242).await, Some(sid));
     assert_eq!(fx.registry.attribute_connection(999).await, None);
-    // The Linux backend never populates the vsock map.
+    // The youki backend never populates the vsock map (the
+    // Firecracker backend does, since byzantion/8.1 — but this
+    // fixture has no VM tier), so an unregistered CID is None.
     assert_eq!(fx.registry.attribute_connection_vsock(7).await, None);
 }

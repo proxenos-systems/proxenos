@@ -51,7 +51,7 @@ pub use codec::{
 pub use error::CapabilityError;
 pub use grant::{
     Attenuable, CapabilityGrant, CredentialOperation, HostPattern, HttpMethod, HttpMethodSet,
-    PathGlob, PathGlobError,
+    IsolationTier, PathGlob, PathGlobError,
 };
 pub use pass::CapabilityCheckPass;
 pub use policy::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};

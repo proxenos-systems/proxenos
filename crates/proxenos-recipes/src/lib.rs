@@ -34,9 +34,13 @@ pub use defaults::{
     opencode_broker_recipe, pi_broker_recipe,
 };
 pub use error::RecipeError;
-pub use launch::{KEYLESS_LOCAL_API_KEY, LaunchParams, ResolvedLaunch, resolve_launch};
+pub use launch::{
+    KEYLESS_LOCAL_API_KEY, LaunchParams, MountRealization, ResolvedLaunch,
+    VM_ROLE_TMPFS_SIZE_BYTES, resolve_launch,
+};
 pub use registry::RecipeRegistry;
 pub use registry_impl::SqliteRecipeRegistry;
+pub use store::ReseedOutcome;
 pub use types::{
     ApiFlavor, BROKER_BASE_URL, CredentialHandleRef, EndpointConfig, HarnessRecipe, Lifetime,
     MountRole, RecipeEnvEntry, RecipeMount,
@@ -44,3 +48,7 @@ pub use types::{
 // Re-export the id newtypes the public API takes so downstream crates
 // import them from one place.
 pub use proxenos_types::{CredentialId, RecipeId};
+// Part of `HarnessRecipe`'s public field surface (`kind_requested`), so
+// callers that build/adjust descriptors need it without a direct
+// proxenos-sandbox edge (byzantion/8.3 — the CLI's `--tier` mapper).
+pub use proxenos_sandbox::SandboxKindRequest;

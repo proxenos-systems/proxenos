@@ -172,6 +172,30 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // byzantion/8.2: unpack the bundled Firecracker micro-VM guest image
+    // (vmlinux + rootdisk.ext4) if the embedded archive's hash differs from the
+    // on-disk `.hash`. The Linux Firecracker backend wires the two files into
+    // every micro-VM it spawns. On non-Linux daemons — and on a Linux daemon
+    // built without the embedded image — this is `NotApplicable`, and the
+    // micro-VM tier is left absent (below).
+    let firecracker_unpack =
+        proxenos_sandbox::firecracker_guest_image::unpack_if_needed(&state_dir)
+            .context("unpack bundled Firecracker guest image")?;
+    match &firecracker_unpack {
+        proxenos_sandbox::UnpackOutcome::Unpacked { hash } => {
+            tracing::info!(hash = %hash, "Firecracker guest image unpacked");
+        }
+        proxenos_sandbox::UnpackOutcome::AlreadyCurrent => {
+            tracing::info!("Firecracker guest image up-to-date");
+        }
+        proxenos_sandbox::UnpackOutcome::NotApplicable => {
+            tracing::debug!(
+                "Firecracker guest image: empty embedded archive (skipped on non-Linux, \
+                 or a Linux build without PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE)"
+            );
+        }
+    }
+
     let audit: Arc<dyn AuditLog> = Arc::new(
         SqliteAuditLog::open(store.pool().clone())
             .await
@@ -531,7 +555,7 @@ async fn main() -> anyhow::Result<()> {
             audit: audit.clone(),
             attribution: attribution.clone(),
             broker: broker.clone(),
-            egress: Some(egress),
+            egress: Some(egress.clone()),
             egress_socket_path: Some(egress_socket_path),
             inference: Some(inference_sink.clone()),
         }));
@@ -548,11 +572,91 @@ async fn main() -> anyhow::Result<()> {
         // the shared pool, and the SAME attribution the backend
         // registers PIDs into. The sandbox-management IPC RPCs (4.8)
         // are its only consumer; nothing dispatches to it yet.
-        let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
+        let mut registry = SandboxRegistryImpl::new(
             backend.clone(),
             SandboxStore::new(store.pool().clone()),
-            attribution,
-        ));
+            attribution.clone(),
+        );
+
+        // byzantion/8.1 (ADR 0023): the Firecracker micro-VM tier — the
+        // first runtime two-backend composition. The startup probe
+        // decides whether the tier is OFFERED; either way the daemon
+        // logs its availability (the ADR-0008 observability contract).
+        // A `NativeVm` request on a tier-less host refuses `unavailable`
+        // naming the probe finding — never a silent container downgrade.
+        {
+            use proxenos_sandbox::backend::firecracker::{
+                FirecrackerBackend, FirecrackerBackendDeps, probe_host,
+            };
+            let fc_binary: std::path::PathBuf = std::env::var_os("PROXENOS_FIRECRACKER_BINARY")
+                .map(std::path::PathBuf::from)
+                .or_else(|| {
+                    launch
+                        .firecracker_binary
+                        .as_ref()
+                        .map(std::path::PathBuf::from)
+                })
+                .unwrap_or_else(|| std::path::PathBuf::from("firecracker"));
+            // Guest artifacts come from the embedded, digest-pinned image
+            // (byzantion/8.2), unpacked above via
+            // `firecracker_guest_image::unpack_if_needed`. There is no runtime
+            // path override: the embedded image is the only source, so a real
+            // sandbox always runs the SHA-256-validated guest (an env override
+            // would bypass that validation). The tier is OFFERED iff the probe
+            // passes AND the image unpacked.
+            let image_ready = matches!(
+                firecracker_unpack,
+                proxenos_sandbox::UnpackOutcome::Unpacked { .. }
+                    | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
+            );
+            match (probe_host(&fc_binary), image_ready) {
+                (Ok(()), true) => {
+                    let paths =
+                        proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
+                    let fc_store = Arc::new(SandboxStore::new(store.pool().clone()));
+                    let fc = Arc::new(FirecrackerBackend::new(FirecrackerBackendDeps {
+                        state_dir: state_dir.clone(),
+                        store: fc_store,
+                        audit: audit.clone(),
+                        attribution: attribution.clone(),
+                        broker: broker.clone(),
+                        firecracker_binary: fc_binary,
+                        guest_kernel: paths.kernel,
+                        guest_rootdisk: paths.rootdisk,
+                        // byzantion/8.4: the egress + inference data
+                        // planes — the SAME shared proxy + sink the
+                        // youki backend gets (one policy registry, one
+                        // endpoint dispatch; the per-VM muxes feed them).
+                        egress: Some(egress),
+                        inference: Some(inference_sink.clone()),
+                    }));
+                    let fc_report = fc
+                        .reconcile_at_startup()
+                        .await
+                        .context("reconcile firecracker sandbox backend on startup")?;
+                    tracing::info!(
+                        probed = fc_report.probed,
+                        orphaned_terminated = fc_report.orphaned_terminated,
+                        "firecracker (micro-VM) tier OFFERED; reconcile complete"
+                    );
+                    registry = registry.with_firecracker(fc);
+                }
+                (Ok(()), false) => {
+                    let reason = "embedded Firecracker guest image is empty — build proxd with \
+                                  PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE=<path to \
+                                  proxenos-firecracker-guest.tar.zst> (assets/firecracker-guest/\
+                                  build.sh)";
+                    tracing::warn!("firecracker (micro-VM) tier ABSENT: {reason}");
+                    registry = registry.with_vm_tier_absent_reason(reason.to_string());
+                }
+                (Err(probe_err), _) => {
+                    tracing::info!("firecracker (micro-VM) tier ABSENT: {probe_err}");
+                    registry = registry.with_vm_tier_absent_reason(probe_err.to_string());
+                }
+            }
+        }
+
+        let registry: Arc<dyn SandboxRegistry> = Arc::new(registry);
         registry
     };
 
@@ -815,6 +919,93 @@ async fn main() -> anyhow::Result<()> {
             ),
         }
     }
+
+    // byzantion/8.3 (ledger 12): the vm-floor generation FLIPS existing
+    // seeded rows to the NativeVm builders — a RESEED, not a seed:
+    // `seed_recipes` is insert-only, so a same-name generation no-ops on
+    // installs that already carry the rows. Update-only, per-row guarded:
+    // a row is replaced IFF it still matches the prior (Native) default
+    // exactly; operator-modified rows are skipped and removed rows never
+    // resurrected. On a fresh install the loop above already seeded the
+    // flipped builders, so every pair reports AlreadyNew. Runs AFTER the
+    // insert generations so the fresh-install ordering converges in one
+    // boot. Skipped pairs are logged loudly — the remedy is re-registering
+    // by hand (`recipe register`) if the flip is wanted on a modified row.
+    let vm_floor_sentinel = state_dir.join("default-recipes-vm-floor.seeded");
+    if !vm_floor_sentinel.exists() {
+        // Per recipe: every KNOWN shape a stock (never-touched) install may
+        // hold. Base = today's builder with the one 8.3-flipped field
+        // restored. claude-code additionally has the pre-v1.0/8.6 `/work`
+        // era: the 7672cc9 rename amended the builder IN PLACE under the
+        // already-tripped `default-recipes-v2` sentinel, so an install
+        // first seeded in the [v1.0/7.4, v1.0/8.6) window still carries
+        // `/work` in the harness mount's guest path and the env values —
+        // without that shape here, the flip would mislabel such a stock
+        // row "operator-modified" and permanently skip it. pi/opencode
+        // postdate the rename (v1.0/phase-11): exactly one prior shape.
+        let unflip = |new: &proxenos_recipes::HarnessRecipe| {
+            let mut old = new.clone();
+            old.kind_requested = proxenos_sandbox::SandboxKindRequest::Native;
+            old
+        };
+        let work_era = |base: &proxenos_recipes::HarnessRecipe| {
+            let mut r = base.clone();
+            for m in &mut r.mount_spec {
+                if m.guest_path == std::path::Path::new("/harness") {
+                    m.guest_path = "/work".into();
+                }
+            }
+            for e in &mut r.extra_env {
+                e.value = e.value.replace("/harness", "/work");
+            }
+            r
+        };
+        let cc = proxenos_recipes::claude_code_broker_recipe();
+        let pi = proxenos_recipes::pi_broker_recipe();
+        let oc = proxenos_recipes::opencode_broker_recipe();
+        let cc_old = unflip(&cc);
+        let cc_work_era = work_era(&cc_old);
+        let pairs: Vec<(
+            Vec<proxenos_recipes::HarnessRecipe>,
+            proxenos_recipes::HarnessRecipe,
+        )> = vec![
+            (vec![cc_old, cc_work_era], cc),
+            (vec![unflip(&pi)], pi),
+            (vec![unflip(&oc)], oc),
+        ];
+        match recipe_registry_concrete.reseed_recipes(&pairs).await {
+            Ok(outcomes) => {
+                if let Err(e) = std::fs::write(&vm_floor_sentinel, "claude-code pi opencode\n") {
+                    tracing::warn!(
+                        error = %e,
+                        "failed to write the vm-floor reseed sentinel; the reseed will be \
+                         re-attempted next start (it is idempotent)"
+                    );
+                } else {
+                    tracing::info!(?outcomes, "vm-floor default-recipe reseed complete");
+                }
+                for (name, outcome) in &outcomes {
+                    if *outcome == proxenos_recipes::ReseedOutcome::Skipped {
+                        // The remedy names the remove step: the modified row
+                        // still holds the enabled name, so a bare re-register
+                        // would hit the unique-enabled-name conflict.
+                        tracing::warn!(
+                            recipe = %name,
+                            "vm-floor reseed skipped an operator-modified default recipe; \
+                             if the VM floor is wanted, `recipe remove <id>` the modified \
+                             row and re-register it with `recipe register --tier \
+                             separate-kernel` (or register the copy under a new name)"
+                        );
+                    }
+                }
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                "vm-floor default-recipe reseed failed; will retry on next start"
+            ),
+        }
+    }
+
     let recipe_registry: Arc<dyn proxenos_recipes::RecipeRegistry> =
         Arc::new(recipe_registry_concrete);
 

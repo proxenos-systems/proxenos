@@ -1,0 +1,19 @@
+# future/0050 — gVisor / `runsc` as a middle isolation tier
+
+> **Status: Open** (recorded at the byzantion/phase-8 kickoff, 2026-07-16 —
+> carrying forward the strong-isolation sketch's own "keep documented"
+> recommendation).
+> **Severity:** Optional hardening; no known demand.
+> **Trigger:** a KVM-less deployment (CI runners, nested virt, locked-down
+> hosts) demanding stronger-than-container isolation — the one constituency
+> neither existing Linux tier serves (the youki container needs no KVM but
+> shares the kernel; the Firecracker tier needs `/dev/kvm`).
+
+gVisor's user-space kernel shrinks (does not remove) the host-kernel attack
+surface — a *middle* tier, not separate-kernel parity (the
+`strong-isolation-linux-microvm.md` option-C verdict, reaffirmed in ADR
+0023's alternatives). If built: it is an OCI runtime swap (youki → runsc)
+beneath the existing container tier's spec, plus a Go toolchain dependency
+and syscall-compat caveats to review. The tier-floor model (phase-8's
+isolation-tier contract) accommodates a third rung without wire changes —
+`SandboxKindRequest` values are append-only.

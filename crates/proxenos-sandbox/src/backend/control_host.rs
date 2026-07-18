@@ -31,11 +31,11 @@ use crate::attach::{AttachCommand, AttachSession};
 use crate::backend::control_channel::{ActiveExec, LiveControlChannel, sha256_argv_hash};
 use crate::error::SandboxError;
 use crate::exec::{ExecCommand, ExecutionReport, Signal};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::record::SandboxRecord;
 use crate::sandbox::TerminationReason;
 use crate::spec::EnvValue;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use crate::store::SandboxStore;
 use crate::supervisor::SandboxControlHello;
 use async_trait::async_trait;
@@ -755,15 +755,17 @@ pub(crate) async fn read_bound_control_hello(
 
 /// Mark every supplied still-active row `Orphaned` with reason
 /// `"daemon_restart"` and audit each `sandbox.orphan_reconciled` —
-/// the shared reconcile body for the VM backends (AVF / HCS), whose
-/// sandboxes never survive daemon-process exit (the hypervisor
-/// references die with the daemon, and neither AVF nor the helper
-/// exposes a "list running VMs" recovery surface). The caller lists
-/// its own kind's rows and hands them in. Linux's
-/// `reconcile_at_startup` stays platform-local — it probes `/proc`
-/// and performs cgroup-scoped kills, genuinely platform logic.
-/// cfg'd to its two callers so Linux lib builds carry no dead fn.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+/// the shared reconcile body for the VM backends. For AVF / HCS the
+/// rows are orphans by definition (the hypervisor references die with
+/// the daemon and no "list running VMs" recovery surface exists); the
+/// Firecracker backend (byzantion/8.1) runs its identity-checked
+/// `killpg` pass FIRST — a `firecracker` child survives a daemon
+/// crash (spike S5) — then hands the rows here. The caller lists its
+/// own kind's rows. The youki `reconcile_at_startup` stays
+/// platform-local — it probes `/proc` and performs cgroup-scoped
+/// kills, genuinely platform logic. cfg'd to the targets with a
+/// caller so ports without one carry no dead fn.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) async fn orphan_active_rows(
     store: &SandboxStore,
     audit: &Arc<dyn AuditLog>,

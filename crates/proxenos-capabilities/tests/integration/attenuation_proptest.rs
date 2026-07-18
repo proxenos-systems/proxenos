@@ -12,7 +12,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use proxenos_capabilities::{
     AllowedDestination, Attenuable, CapabilityGrant, CredentialOperation, DnsHostPattern,
-    HostPattern, HttpMethodSet, NetworkPolicy, PathGlob, Protocol,
+    HostPattern, HttpMethodSet, IsolationTier, NetworkPolicy, PathGlob, Protocol,
 };
 use proxenos_types::{CredentialId, McpServerId};
 use uuid::Uuid;
@@ -58,6 +58,29 @@ fn path_segments_strategy() -> impl Strategy<Value = Vec<String>> {
 
 fn ns_segment_strategy() -> impl Strategy<Value = String> {
     "[a-z]{1,6}".prop_map(String::from)
+}
+
+fn tier_strategy() -> impl Strategy<Value = IsolationTier> {
+    prop_oneof![
+        Just(IsolationTier::Container),
+        Just(IsolationTier::SeparateKernel),
+    ]
+}
+
+/// A (possibly empty, deduped) subset of the tier set — the shape of a
+/// `SandboxLifecycle` grant's `allowed_tiers`.
+fn tier_set_strategy() -> impl Strategy<Value = Vec<IsolationTier>> {
+    vec(tier_strategy(), 0..3).prop_map(|mut v| {
+        // Canonicalize to a deduped set. `IsolationTier` is
+        // `#[non_exhaustive]`, so this external crate needs a wildcard.
+        v.sort_by_key(|t| match t {
+            IsolationTier::Container => 0u8,
+            IsolationTier::SeparateKernel => 1u8,
+            _ => u8::MAX,
+        });
+        v.dedup();
+        v
+    })
 }
 
 // =============================================================================
@@ -146,6 +169,12 @@ proptest! {
         let g = CapabilityGrant::MeshInference {
             model_patterns: vec![model.to_string()],
         };
+        prop_assert!(g.is_at_most_as_permissive_as(&g));
+    }
+
+    #[test]
+    fn sandbox_lifecycle_reflexive(tiers in tier_set_strategy()) {
+        let g = CapabilityGrant::SandboxLifecycle { allowed_tiers: tiers };
         prop_assert!(g.is_at_most_as_permissive_as(&g));
     }
 
@@ -283,6 +312,20 @@ proptest! {
             model_patterns: vec![model.to_string()],
         };
         prop_assert!(child.is_at_most_as_permissive_as(&parent));
+    }
+
+    #[test]
+    fn sandbox_lifecycle_subset_is_at_most(
+        parent in tier_set_strategy(),
+        child in tier_set_strategy(),
+    ) {
+        // The lattice's defining property: child ≤ parent IFF the child's
+        // tiers are a subset of the parent's. This holds both directions
+        // (narrowing accepted, widening rejected) for every generated pair.
+        let child_is_subset = child.iter().all(|t| parent.contains(t));
+        let cg = CapabilityGrant::SandboxLifecycle { allowed_tiers: child };
+        let pg = CapabilityGrant::SandboxLifecycle { allowed_tiers: parent };
+        prop_assert_eq!(cg.is_at_most_as_permissive_as(&pg), child_is_subset);
     }
 
     #[test]
@@ -456,7 +499,7 @@ fn anchor_set() -> Vec<CapabilityGrant> {
         CapabilityGrant::TaskManage,
         CapabilityGrant::CapabilityIssue,
         CapabilityGrant::CredentialManage,
-        CapabilityGrant::SandboxLifecycle,
+        CapabilityGrant::sandbox_lifecycle_all(),
         CapabilityGrant::WasmModuleManage,
         CapabilityGrant::ContextPin,
         CapabilityGrant::McpServerManage,

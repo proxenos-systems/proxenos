@@ -2,7 +2,7 @@
 
 > **Status:** Recorded design direction — operator-stated at the
 > byzantion/phase-6 kickoff (2026-07-10). The build-out of `future/0043` §5;
-> feeds byzantion/phase-8 (billing; shifted 7 → 8 at the 2026-07-13 phase-7
+> feeds byzantion/phase-9 (billing; shifted 7 → 8 at the 2026-07-13 phase-7 kickoff, 8 → 9 at the 2026-07-16 phase-8
 > "Windows seat" kickoff). The mechanism options below are verified
 > against the pinned iroh-relay 1.0.1 sources; nothing here is implemented;
 > nothing here is a defect.
