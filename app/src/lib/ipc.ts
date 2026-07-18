@@ -444,6 +444,13 @@ export function recipeLaunchSubmit(
   return invoke<string>("recipe_launch_submit", { recipeId, mounts });
 }
 
+/** The app host's OS (`"linux"` / `"macos"` / `"windows"`) — the
+ * platform half of the launch dialog's tier-aware skip (Linux ×
+ * `native_vm` role mounts are guest tmpfs, no host paths). */
+export function hostOs(): Promise<string> {
+  return invoke<string>("host_os");
+}
+
 /** The operator's sandboxes (owner-scoped daemon-side). */
 export function sandboxesList(
   includeTerminated: boolean,

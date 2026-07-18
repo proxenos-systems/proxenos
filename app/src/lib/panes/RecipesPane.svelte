@@ -17,6 +17,7 @@
   import {
     credentialsList,
     describeError,
+    hostOs,
     recipeLaunchesRecent,
     recipeLaunchSubmit,
     recipeRemove,
@@ -58,6 +59,11 @@
   let launching: RecipeView | null = $state(null);
   /** role -> picked host path. */
   let launchPaths: Record<string, string> = $state({});
+  /** The app host's OS (`"linux"` / `"macos"` / `"windows"`) — the
+   * platform half of the tier-aware launch skip; fetched once (it
+   * cannot change under a running app). */
+  let hostPlatform = $state("");
+  void hostOs().then((os) => (hostPlatform = os));
 
   const sandboxRecipeName = $derived(
     new Map(launches.map((l) => [l.sandbox_id, l.recipe_name])),
@@ -275,18 +281,31 @@
       ? Array.from(new Set(launching.mount_spec.map((m) => m.role)))
       : [],
   );
+  /** The tier-aware skip (byzantion/8.4b): on Linux a `native_vm`
+   * recipe's role mounts realize as VM-private tmpfs and the daemon
+   * refuses any supplied host path, so the dialog offers no pickers.
+   * Every other platform × kind keeps host Bind mounts (macOS AVF /
+   * Windows HCS share the picked folders). Mirrors the kernel's
+   * mount-realization predicate in
+   * `proxenos-kernel/src/recipe_launch.rs`. */
+  const vmScratch = $derived.by(
+    () => hostPlatform === "linux" && launching?.kind_requested === "native_vm",
+  );
   const launchReady = $derived(
-    launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r]),
+    vmScratch ||
+      (launchRoles.length > 0 && launchRoles.every((r) => launchPaths[r])),
   );
 
   async function submitLaunch(thenAttach: boolean) {
     if (!launching) return;
     busy = true;
     dialogError = null;
-    const mounts: LaunchMountArg[] = launchRoles.map((role) => ({
-      role,
-      host_path: launchPaths[role],
-    }));
+    const mounts: LaunchMountArg[] = vmScratch
+      ? []
+      : launchRoles.map((role) => ({
+          role,
+          host_path: launchPaths[role],
+        }));
     try {
       const jobId = await recipeLaunchSubmit(launching.id, mounts);
       trackLaunch(jobId, launching.id, launching.name);
@@ -323,6 +342,21 @@
       ? "brokered"
       : r.endpoint_config.base_url;
   }
+
+  /** Friendly isolation-tier labels. An unknown discriminant renders
+   * verbatim — no silent fold at the display layer (the DTO already
+   * sends a placeholder for future recipe kinds). */
+  const RECIPE_KIND_LABELS: Record<string, string> = {
+    native: "container",
+    native_vm: "micro-VM",
+    wasm: "wasm",
+  };
+  const SANDBOX_KIND_LABELS: Record<string, string> = {
+    native_linux: "container",
+    native_linux_vm: "micro-VM",
+    native_macos_vm: "AVF VM",
+    native_windows_vm: "HCS VM",
+  };
 
   function credentialLabel(id: string): string {
     const c = credentials.find((c) => c.id === id);
@@ -401,6 +435,7 @@
         <tr>
           <th>Name</th>
           <th>Version</th>
+          <th>Isolation</th>
           <th>Inference</th>
           <th>Model</th>
           <th>Lifetime</th>
@@ -413,6 +448,7 @@
           <tr class:disabled-row={!r.enabled}>
             <td class="mono">{r.name}</td>
             <td class="mono">{r.recipe_version}</td>
+            <td>{RECIPE_KIND_LABELS[r.kind_requested] ?? r.kind_requested}</td>
             <td class="mono">{endpointLabel(r)}</td>
             <td class="mono">{r.endpoint_config.model_override ?? "—"}</td>
             <td>{r.lifetime === "one_shot" ? "one-shot" : "session"}</td>
@@ -477,7 +513,7 @@
           <tr>
             <td class="mono">{l.name}</td>
             <td class="muted" colspan="5">
-              launching — creating the sandbox and running setup (an AVF
+              launching — creating the sandbox and running setup (a VM
               boot plus npm install can take a minute)…
             </td>
             <td></td>
@@ -487,7 +523,7 @@
           <tr>
             <td class="mono">{sandboxRecipeName.get(s.id) ?? "—"}</td>
             <td class="mono" title={s.id}>{s.name || s.id.slice(0, 8)}</td>
-            <td>{s.kind === "native_macos_vm" ? "AVF VM" : s.kind}</td>
+            <td>{SANDBOX_KIND_LABELS[s.kind] ?? s.kind}</td>
             <td>{relTime(s.created_at, now)}</td>
             <td>{gb(s.memory_bytes).toFixed(0)} GB</td>
             <td>{(s.cpu_millicores / 1000).toFixed(1)} cores</td>
@@ -527,14 +563,23 @@
 <dialog bind:this={launchEl} class="editor">
   {#if launching}
     <h3>Launch <span class="mono">{launching.name}</span></h3>
-    <p class="hint">
-      Pick a host folder for each mount the recipe declares. The
-      sandbox sees them at the recipe's guest paths; nothing else on
-      this machine is visible to it. <span class="mono">workspace</span>
-      is the folder the harness works on;
-      <span class="mono">harness</span> holds the harness's own home —
-      config, caches, installed tools — and persists between launches.
-    </p>
+    {#if vmScratch}
+      <p class="hint">
+        This recipe runs in its own micro-VM. Its folders are
+        VM-private scratch — they start empty inside the VM and are
+        freed when the sandbox is destroyed. Nothing on this machine
+        is shared with it, so there are no folders to pick.
+      </p>
+    {:else}
+      <p class="hint">
+        Pick a host folder for each mount the recipe declares. The
+        sandbox sees them at the recipe's guest paths; nothing else on
+        this machine is visible to it. <span class="mono">workspace</span>
+        is the folder the harness works on;
+        <span class="mono">harness</span> holds the harness's own home —
+        config, caches, installed tools — and persists between launches.
+      </p>
+    {/if}
     <div class="fields">
       {#each launchRoles as role (role)}
         {@const mount = launching.mount_spec.find((m) => m.role === role)}
@@ -547,12 +592,16 @@
             </span>
           </span>
           <div class="pick-row">
-            <span class="mono picked">
-              {launchPaths[role] ?? "no folder chosen"}
-            </span>
-            <button class="btn small" onclick={() => pickPath(role)}>
-              Choose…
-            </button>
+            {#if vmScratch}
+              <span class="picked">VM-private scratch (starts empty)</span>
+            {:else}
+              <span class="mono picked">
+                {launchPaths[role] ?? "no folder chosen"}
+              </span>
+              <button class="btn small" onclick={() => pickPath(role)}>
+                Choose…
+              </button>
+            {/if}
           </div>
         </div>
       {/each}

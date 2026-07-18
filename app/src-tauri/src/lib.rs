@@ -109,6 +109,7 @@ pub fn run() {
             recipes::recipe_set_enabled,
             recipes::recipe_remove,
             recipes::recipe_launch_submit,
+            recipes::host_os,
             recipes::sandboxes_list,
             recipes::sandbox_destroy,
             recipes::recipe_launches_recent,

@@ -790,6 +790,53 @@ launch-pane drive of the seeded VM-floor recipe (create reaches
 seeded VM-floor `claude-code` launches from the app pane on a
 Firecracker-capable Linux host without hand-edits.
 
+*Close (recorded 2026-07-17; one commit — the app change + this close):*
+landed as specified, with ONE as-built recast (flagged per the as-built
+rule): **the picker skip is PLATFORM-CONDITIONED, not kind-only** — the
+tmpfs realization is Linux × `native_vm` (the kernel's mount-realization
+arm in `recipe_launch.rs`); on macOS/Windows the SAME VM-floor recipe
+rides AVF/HCS with Bind mounts and host paths REQUIRED, so an
+unconditional skip would have broken the macOS launch flow. The pane
+learns the platform via a new `host_os` app-core command
+(`std::env::consts::OS` — the `host_memory_total` precedent; no
+plugin-os, no permission change, and the app is a UDS-only local client
+so its OS is the daemon's). What landed: the skip predicate
+(`hostPlatform === "linux" && kind_requested === "native_vm"`) gates the
+pickers, `launchReady`, and the submitted mounts (empty — the 8.3
+`recipe launch --workspace`-optional precedent; validation stays
+daemon-side, one enforcement point); the dialog explains the tier in
+plain language and renders each role's `role → guest_path` row as
+"VM-private scratch (starts empty)" in the slot the pick-row occupies
+(filled, not collapsed — no-CLS); the recipes table gains the
+**Isolation** column (container / micro-VM / wasm; unknown verbatim —
+the 8.3 DTO map delivered the string, the pane column is this
+milestone's work); the sandboxes table folds `native_linux_vm` →
+micro-VM (+ `native_linux` → container, `native_windows_vm` → HCS VM)
+beside the existing AVF fold; the launching placeholder copy is
+platform-generic ("a VM boot"). The `TierUnavailable` arm needs no pane
+work — launch failures already surface the daemon's typed message
+verbatim through the job-failure banner.
+
+**The recorded drive (Odin, 2026-07-17):** the working tree's app (the
+distrobox-built release `proxenos-app`) against a fresh-state proxd (the
+m84 idiom: `systemd-run --user`, `PROXENOS_FIRECRACKER_BINARY`, the
+embedded prebuilt FC guest), driven under a scripted Xvfb/xdotool
+harness in the `proxenos-build` distrobox with a screenshot at every
+step: Connect → the Recipes pane shows all three seeds **micro-VM** →
+Launch `claude-code` opens the dialog with the scratch explanation,
+both roles as VM-private scratch, NO pickers, Launch ENABLED with zero
+paths → submit → the placeholder row → the live sandbox row
+`claude-code-21538641 · micro-VM · 4 GB · 2.0 cores` with
+Attach/Destroy (the async job completes only on full provision; guest
+boot ~1.0 s, control channel on `native_linux_vm`, the setup npm
+install in-guest) → Destroy from the pane back to "Nothing running".
+The exit arm holds: the seeded VM-floor `claude-code` launched from the
+app pane on a Firecracker-capable Linux host with zero hand-edits.
+Checks: `svelte-check` 0 errors; ts-rs bindings ZERO drift; the full
+macOS gate green; the Linux desktop-half compile proven by the same
+distrobox AppImage build. NO daemon change of any kind (kinds stay
+**51**; no IPC tag, no proto, no migration, no dep, no permission).
+
 **byzantion/8.5 — the m85 capstone: the recorded flagship (merge gate) +
 close.** The one-session recorded run on Odin, `results/M8.5.jsonl`
 (deferred-never-masks-pass): **(a)** the seeded `claude-code` recipe →

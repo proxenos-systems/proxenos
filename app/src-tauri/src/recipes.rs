@@ -507,6 +507,18 @@ pub async fn recipe_launch_submit(
     Ok(r.job_id)
 }
 
+/// The app host's OS (`std::env::consts::OS`: `"linux"` / `"macos"` /
+/// `"windows"`). The launch dialog mirrors the kernel's
+/// mount-realization arm — Linux × `native_vm` realizes role mounts as
+/// guest tmpfs and refuses host paths
+/// (`proxenos-kernel/src/recipe_launch.rs`, byzantion/8.3) — so the
+/// pane needs the platform half of that predicate. The app is a
+/// UDS-only local client: its own OS is the daemon's.
+#[tauri::command]
+pub fn host_os() -> &'static str {
+    std::env::consts::OS
+}
+
 /// The calling user's sandboxes (owner-scoped server-side; no
 /// capability — the `get`/`list` rule).
 #[tauri::command]
