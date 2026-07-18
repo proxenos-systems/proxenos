@@ -278,9 +278,13 @@ app's tier-aware launch UX · 8.5 the m85 capstone
 flagship — in-sandbox Claude Code 2.1.214 → the per-sandbox inference mux →
 local vLLM `gpt-oss-120b` replied `proxenos`, `route.decided`
 sandbox-attributed; coexistence live, both typed refusals, orphan-kill of
-the SIGKILL-surviving VMM, both gates full-PASS). Kinds stay **51**; the ONE
-wire change is the append-only `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`; no
-proto/migration/dep, no new `unsafe`. Deep-dive: `invariants.md` "Linux
+the SIGKILL-surviving VMM, both gates full-PASS). Kinds stay **51**; the
+wire footprint is exactly two append-only proto additions —
+`SANDBOX_KIND_REQUEST_NATIVE_VM = 3` (sandbox.proto) and the tag-26
+`sandbox_lifecycle_tiered` grant (capabilities.proto, the 8.3 as-built); no
+new IPC RPC tag, no migration; two flagged deps (`seccompiler` —
+guest-entrypoint-only; `nix =0.29.0` — the libcgroups `Pid` type shim, zero
+new compiled code); no new `unsafe`. Deep-dive: `invariants.md` "Linux
 micro-VM sandbox — Firecracker backend".
 
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);

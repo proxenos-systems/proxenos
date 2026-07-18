@@ -954,11 +954,16 @@ pass:false`):**
   (full)` (2026-07-17); both recorded in the JSONL as evaluated criteria
   (`--gate-hosted=pass --gate-odin=pass`).
 
-ZERO new `unsafe`; ZERO new audit kind (stays 51); ZERO new IPC
-tag/proto/migration/dep. Coexistence re-confirms acceptance #2 live;
-acceptance #1 (the merge-gate flagship) and #10 (both-lane gates; the wire
-diff = exactly the one append-only enum value) close with this run — **the
-phase close.**
+The 8.5 milestone diff itself is test-support + tooling only: ZERO new
+`unsafe`; ZERO new audit kind (stays 51); ZERO new IPC
+tag/proto/migration/dep in this milestone. Coexistence re-confirms
+acceptance #2 live; acceptance #1 (the merge-gate flagship) and #10 close
+with this run — #10 with an as-built recast (flagged per the standing
+rule): the criterion's "the wire diff is exactly the one enum value" was
+the kickoff's pre-8.3 phrasing; the verified phase-wide wire diff is the
+sandbox.proto enum value PLUS the tag-26 `sandbox_lifecycle_tiered` grant
+surface recorded at the 8.3 close (its as-built #1) — both append-only,
+kinds stay 51, no new IPC RPC tag, no migration. **The phase close.**
 
 ## The Odin runbook (byzantion/8.x prerequisites — the load-bearing dev-loop facts)
 

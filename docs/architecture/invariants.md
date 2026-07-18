@@ -1663,10 +1663,16 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 - **One micro-VM per sandbox, behind the frozen registry.**
   `FirecrackerBackend` composes behind `SandboxRegistry` exactly like
   AVF/HCS/youki; `SandboxKind::NativeLinuxVm` (`'native_linux_vm'` store TEXT,
-  zero migration); the phase's ONE wire change is the append-only enum value
-  `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`. The tier adds NO audit kind (stays
-  51), no new IPC tag, no proto/migration, and NO new `unsafe` (the allowed
-  set is unchanged). The VMM binary is external and version-pinned
+  zero migration); the phase's wire footprint is exactly two append-only
+  proto additions — the enum value `SANDBOX_KIND_REQUEST_NATIVE_VM = 3`
+  (sandbox.proto) and the tag-26 `sandbox_lifecycle_tiered` grant +
+  `IsolationTierProto` (capabilities.proto — the 8.3 as-built; the
+  kickoff's "one wire change" phrasing predated it). The tier adds NO audit
+  kind (stays 51), no new IPC RPC tag, no migration, and NO new `unsafe`
+  (the allowed set is unchanged); the two flagged deps are `seccompiler`
+  (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
+  libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
+  The VMM binary is external and version-pinned
   (`v1.16.x`, checksum-verified install; `PROXENOS_FIRECRACKER_BINARY` ▸
   config `firecracker_binary` ▸ PATH); no jailer in v1 (it cannot run
   unprivileged — spike S6); `/dev/kvm` access rides the host's own posture.
