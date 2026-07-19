@@ -50,6 +50,7 @@ When the same change touches all three, write the ADR first (decision + rational
 | [0021](./0021-fleet-ui-daemon-contract.md) | The fleet UI's daemon contract: the mesh-status read + file-mediated relay selection | Accepted |
 | [0022](./0022-context-delta-transport.md) | Hash-anchored context-delta transport | Draft (recommendation: ADOPT) |
 | [0023](./0023-linux-microvm-firecracker-backend.md) | The Linux micro-VM sandbox backend: Firecracker (the third VM twin) | Accepted |
+| [0024](./0024-no-principles-memory-for-planning.md) | No principles-doc memory for planning sessions | Accepted |
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
 
