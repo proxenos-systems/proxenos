@@ -82,6 +82,12 @@ The `sync` subcommand reconciles GitHub issues to the docs — one-way, always:
   labels. IDs come from filenames, so slug renames don't orphan issues.
 - **The issue body is machine-owned** and regenerated each run; the human
   space is comments. Labels: `tracker:<corpus>` + `status:*`.
+- **The body carries the doc's full text**, so an item reads (and is indexed by
+  GitHub's issue search) on the issue page without a round trip to the repo.
+  The H1 is dropped — the issue title carries it — and relative markdown links
+  are rewritten to absolute `blob/main` URLs, since a doc-relative path means
+  nothing inside an issue. Bodies over ~60 000 chars truncate with a link to
+  the doc (GitHub's hard cap is 65 536; the largest note today is ~25 KB).
 - **State** follows the Status enum — ADRs: Draft/Proposed → open,
   Accepted → closed (completed), Superseded/Deprecated → closed (not-planned).
 - **Manual issue edits are drift** and get reverted; state reverts post one

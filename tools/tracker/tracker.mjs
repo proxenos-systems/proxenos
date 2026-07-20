@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-// Docs tracker — the markdown docs under docs/decisions/ (and, later,
-// docs/future/) are the source of truth for tracked items; GitHub issues are a
-// generated mirror (ADR 0025). This tool is the whole mechanism:
+// Docs tracker — the markdown docs under docs/decisions/ and docs/future/ are
+// the source of truth for tracked items; GitHub issues are a generated mirror
+// carrying each doc's full text (ADR 0025). This tool is the whole mechanism:
 //
 //   lint    validate every in-scope doc against the corpus schema (status enum,
 //           date shape, ID uniqueness, filename↔H1 agreement) and check that
@@ -31,9 +31,9 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 
 // Corpus scope switch: lint, index, and sync are all gated by this one list.
-// 'future' flips on together with the docs/future/ normalization (PR 3) — the
-// corpus fails the schema today by construction (duplicate 0021, missing
-// Status headers, three title eras), so the switch must move with the fix.
+// A new corpus joins by adding its CORPORA config and its name here — the
+// switch moves in the same commit as that corpus's normalization, never before
+// (an unnormalized corpus fails the schema by construction).
 const SCOPES = ['decisions', 'future'];
 
 const INDEX_BEGIN = '<!-- tracker:index:begin -->';
@@ -255,6 +255,9 @@ function parseDoc(corpusName, file, text, findings) {
     date: fields.get('Date')?.value ?? null,
     fields,
     bqStart,
+    // Retained for the issue mirror: the doc's full text IS the issue body, so
+    // the item reads on GitHub without a round trip to the repo.
+    text,
   };
   corpus.validate?.(doc, fields, (line, msg) => findings.push({ rel, line, msg }));
   return doc;
@@ -389,28 +392,48 @@ function labelStyle(name) {
   return { color: 'ededed', description: '' };
 }
 
+// GitHub caps issue bodies at 65536 chars; stay clear of the ceiling and point
+// at the doc for the (currently hypothetical — the largest note is ~25 KB)
+// overflow case rather than truncating mid-sentence with no signpost.
+const MAX_BODY = 60000;
+
+// A doc's relative links resolve against its directory in the repo, which is
+// meaningless inside an issue body — rewrite them to absolute blob URLs so the
+// mirrored text stays navigable on the issue page.
+function absolutizeLinks(md, doc, repo) {
+  const docDir = path.posix.dirname(doc.rel);
+  return md.replace(/\]\(([^)\s]+)((?:\s+"[^"]*")?)\)/g, (whole, target, title) => {
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(target)) return whole; // absolute, protocol-relative, anchor
+    const [pathPart, anchor] = target.split(/(#.*)$/, 2);
+    if (!pathPart) return whole;
+    const resolved = path.posix.normalize(path.posix.join(docDir, pathPart));
+    const kind = pathPart.endsWith('/') ? 'tree' : 'blob';
+    return `](https://github.com/${repo}/${kind}/main/${resolved}${anchor ?? ''}${title})`;
+  });
+}
+
 function issueBody(doc, repo) {
   const docUrl = `https://github.com/${repo}/blob/main/${doc.rel}`;
-  const lines = [
+  // The H1 is dropped: the issue title already carries it.
+  const withoutH1 = doc.text.replace(/^\s*#[^\n]*\n+/, '');
+  let content = absolutizeLinks(withoutH1, doc, repo).trimEnd();
+  const header = [
     `<!-- proxenos-tracker:v1 id=${doc.corpus}/${doc.id} -->`,
     '',
-    `Tracking issue for [\`${doc.rel}\`](${docUrl}) — **the doc is the source of truth** (ADR 0025).`,
-    '',
-    `> **Status:** ${doc.status}`,
-  ];
-  for (const name of ['Date', 'Kind', 'Severity', 'Resolved', 'Superseded-by', 'Blocking']) {
-    const f = doc.fields.get(name);
-    if (f?.value) lines.push(`> **${name}:** ${f.value}`);
-  }
-  lines.push(
-    '',
-    'This body is regenerated on every sync; manual edits here — including open/close — are',
-    "reverted. To change this item's state, open a PR editing the doc's `Status:` line.",
+    `**Source of truth:** [\`${doc.rel}\`](${docUrl}) — this issue mirrors the doc (ADR 0025).`,
+    "Manual edits here, including open/close, are reverted; to change the state, open a PR editing the doc's `Status:` line.",
     'Comments and 👍 reactions are the human space — use them freely.',
     '',
-    `_Mirrored by [\`tools/tracker\`](https://github.com/${repo}/blob/main/tools/tracker/README.md)._`,
-  );
-  return lines.join('\n');
+    '---',
+    '',
+    '',
+  ].join('\n');
+  const footer = `\n\n---\n\n_Mirrored from [\`${doc.rel}\`](${docUrl}) by [\`tools/tracker\`](https://github.com/${repo}/blob/main/tools/tracker/README.md)._`;
+  const room = MAX_BODY - header.length - footer.length;
+  if (content.length > room) {
+    content = `${content.slice(0, room - 100).trimEnd()}\n\n…truncated — [read the rest in the doc](${docUrl}).`;
+  }
+  return header + content + footer;
 }
 
 // GitHub returns bodies with CRLF regardless of what was POSTed — comparing
@@ -557,30 +580,44 @@ async function cmdSync({ dryRun, expectClean }) {
   // One unfiltered list drives everything: the issues API returns PRs too
   // (filtered — a mislabeled PR must never be PATCHed), and label-filtered
   // listing would let a stripped label cause duplicate creation.
-  const live = (await ghPaginate(`/repos/${repo}/issues?state=all`)).filter((i) => !i.pull_request);
-  const byMarker = new Map();
-  const orphans = [];
-  for (const issue of live) {
-    const marker = (issue.body ?? '').match(MARKER_RE);
-    if (marker) {
-      const id = marker[1];
-      if (!SCOPES.includes(id.split('/')[0])) continue; // out-of-scope corpus: leave alone
-      const prev = byMarker.get(id);
-      if (!prev) {
-        byMarker.set(id, issue);
-      } else {
-        // Pathological duplicate markers: lowest issue number is canonical,
-        // the other is flagged — never flap between them.
-        const [canon, dup] = prev.number < issue.number ? [prev, issue] : [issue, prev];
-        byMarker.set(id, canon);
-        orphans.push({ issue: dup, reason: `duplicate marker ${id} (canonical: #${canon.number})` });
+  const scan = async () => {
+    const live = (await ghPaginate(`/repos/${repo}/issues?state=all`)).filter((i) => !i.pull_request);
+    const byMarker = new Map();
+    const orphans = [];
+    for (const issue of live) {
+      const marker = (issue.body ?? '').match(MARKER_RE);
+      if (marker) {
+        const id = marker[1];
+        if (!SCOPES.includes(id.split('/')[0])) continue; // out-of-scope corpus: leave alone
+        const prev = byMarker.get(id);
+        if (!prev) {
+          byMarker.set(id, issue);
+        } else {
+          // Pathological duplicate markers: lowest issue number is canonical,
+          // the other is flagged — never flap between them.
+          const [canon, dup] = prev.number < issue.number ? [prev, issue] : [issue, prev];
+          byMarker.set(id, canon);
+          orphans.push({ issue: dup, reason: `duplicate marker ${id} (canonical: #${canon.number})` });
+        }
+      } else if (issue.labels.some((l) => MANAGED_LABEL_RE.test(l.name) && l.name.startsWith('tracker:'))) {
+        orphans.push({ issue, reason: 'tracker-labeled but no parseable marker in the body' });
       }
-    } else if (issue.labels.some((l) => MANAGED_LABEL_RE.test(l.name) && l.name.startsWith('tracker:'))) {
-      orphans.push({ issue, reason: 'tracker-labeled but no parseable marker in the body' });
     }
-  }
-  for (const [id, issue] of byMarker) {
-    if (!desired.has(id)) orphans.push({ issue, reason: `no doc for ${id} (deleted or renumbered?)` });
+    for (const [id, issue] of byMarker) {
+      if (!desired.has(id)) orphans.push({ issue, reason: `no doc for ${id} (deleted or renumbered?)` });
+    }
+    return { live, byMarker, orphans };
+  };
+
+  let { live, byMarker, orphans } = await scan();
+  // The issues list lags its own writes: right after a bulk backfill it can
+  // omit just-created issues, which reads as "missing" and would double-create
+  // on the next run. Never conclude an issue is absent from a single read —
+  // re-scan once before planning any create. (Found live: the 0.20.0 backfill's
+  // self-check planned two phantom creates for issues that already existed.)
+  if ([...desired.keys()].some((id) => !byMarker.has(id))) {
+    await new Promise((r) => setTimeout(r, 5000));
+    ({ live, byMarker, orphans } = await scan());
   }
 
   const actions = [];
@@ -761,3 +798,4 @@ else {
   console.error(USAGE);
   process.exit(cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 1);
 }
+
