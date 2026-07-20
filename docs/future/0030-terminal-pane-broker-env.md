@@ -1,23 +1,37 @@
-# 0030 — Terminal-pane `claude` doesn't inherit the inference-wired broker env
+# future/0030 — Terminal-pane `claude` doesn't inherit the inference-wired broker env
 
-**Severity:** Functional limitation (an interactive `claude` launched from the
-app's terminal pane can't reach the local broker — it falls back to
-`api.anthropic.com`).
-
-**Status:** **RESOLVED at v1.0/0.10.5 (Item 1).** The real cause (below) is not
-env-threading but interactive `claude`'s hardcoded `api.anthropic.com` /
-`platform.claude.com` startup preflight + its `ANTHROPIC_API_KEY` auth gate
-(both ignore `ANTHROPIC_BASE_URL`). The fix ships as a dedicated
-**interactive-broker recipe variant** (`claude_code_interactive_broker_variant`
-/ `recipe register --interactive`, commit `ee4cbce`): a `proxenos://broker`
-recipe — inference still routes to a LOCAL pool — that additionally carries
-egress to those two hosts and an `sk-ant-api` credential for claude's own auth
-gate. This is the ONE scoped exception to "a brokered recipe takes no credential"
-(the key authenticates claude's preflight, not the inference hop, which stays
-keyless-to-local — see `endpoint.md` / `invariants.md`). Runbook + caveats:
-`docs/architecture/harness-recipes.md` ("claude-code-interactive-broker"). The
-direction was originally diagnosed at v1.0/phase-10 (the app e2e capstone);
-phase-10 itself changed nothing on this path (audit kinds 43, no daemon change).
+> **Status:** Resolved
+> **Kind:** limitation
+> **Resolved:** v1.0/0.10.5, Item 1 (2026-06-21) — the interactive-broker
+> recipe variant (`claude_code_interactive_broker_variant` / `recipe register
+> --interactive`, `ee4cbce`); root cause was interactive claude's hardcoded
+> api.anthropic.com preflight + ANTHROPIC_API_KEY gate.
+> **Blocking:** The real cause was interactive `claude`'s hardcoded
+> `api.anthropic.com`/`platform.claude.com` preflight + `ANTHROPIC_API_KEY`
+> gate (both ignore `ANTHROPIC_BASE_URL`), not env-threading. Fix: a dedicated
+> interactive-broker recipe variant (`claude_code_interactive_broker_variant` /
+> `recipe register --interactive`, `ee4cbce`) — inference still routes to a
+> LOCAL pool, plus egress to those two hosts + an `sk-ant-api` key for claude's
+> own auth gate (the one scoped exception to "a brokered recipe takes no
+> credential").
+> **Note:** Functional limitation (an interactive `claude` launched from the
+> app's terminal pane can't reach the local broker — it falls back to
+> `api.anthropic.com`). **RESOLVED at v1.0/0.10.5 (Item 1).** The real cause
+> (below) is not env-threading but interactive `claude`'s hardcoded
+> `api.anthropic.com` / `platform.claude.com` startup preflight + its
+> `ANTHROPIC_API_KEY` auth gate (both ignore `ANTHROPIC_BASE_URL`). The fix
+> ships as a dedicated **interactive-broker recipe variant**
+> (`claude_code_interactive_broker_variant` / `recipe register --interactive`,
+> commit `ee4cbce`): a `proxenos://broker` recipe — inference still routes to a
+> LOCAL pool — that additionally carries egress to those two hosts and an
+> `sk-ant-api` credential for claude's own auth gate. This is the ONE scoped
+> exception to "a brokered recipe takes no credential" (the key authenticates
+> claude's preflight, not the inference hop, which stays keyless-to-local — see
+> `endpoint.md` / `invariants.md`). Runbook + caveats:
+> `docs/architecture/harness-recipes.md` ("claude-code-interactive-broker").
+> The direction was originally diagnosed at v1.0/phase-10 (the app e2e
+> capstone); phase-10 itself changed nothing on this path (audit kinds 43, no
+> daemon change).
 
 ## Observation
 

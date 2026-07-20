@@ -1,15 +1,20 @@
-# Future 0008 — destroy() of a still-booting credential sandbox can wedge under high parallelism
+# future/0008 — destroy() of a still-booting credential sandbox can wedge under high parallelism
 
-> **Status:** Open (worked around in tests).
-> **Severity:** Minor. Only observed in the rootless `native_linux.rs`
-> integration suite when MANY container-creating tests run concurrently
-> (`cargo test` default parallelism, ~13 simultaneous `create()`s). The
-> normal lifecycle — `create → (await handshake) → exec → destroy`, where
-> `destroy()` runs against a sandbox that has already completed its
-> control-channel handshake — works (the daemon live e2e `Test A` does
-> exactly this and passes). No production path destroys a sandbox in the
-> sub-second window between `create()` returning and the entrypoint's
-> handshake completing.
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** minor
+> **Blocking:** Not blocking; test-only (rootless, high parallelism).
+> Production destroys *ready* sandboxes, which works. Mitigated in tests by
+> not destroying a still-booting credential sandbox
+> **Note:** Worked around in tests. Only observed in the rootless
+> `native_linux.rs` integration suite when MANY container-creating tests run
+> concurrently (`cargo test` default parallelism, ~13 simultaneous
+> `create()`s). The normal lifecycle —
+> `create → (await handshake) → exec → destroy`, where `destroy()` runs
+> against a sandbox that has already completed its control-channel handshake
+> — works (the daemon live e2e `Test A` does exactly this and passes). No
+> production path destroys a sandbox in the sub-second window between
+> `create()` returning and the entrypoint's handshake completing.
 > **First flagged:** v1.0/phase-4.9, while adding the credential heap-scrub
 > integration test on x86_64 Aurora (rootless, systemd-user cgroups).
 > **Owner:** founder

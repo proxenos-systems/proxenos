@@ -1,6 +1,18 @@
 # future/0047 — Sandbox backend twin de-duplication (or a checked parity tripwire)
 
-> **Status: EXECUTED — remedy 1, at byzantion/7.1 (2026-07-13).** The
+> **Status:** Resolved
+> **Kind:** deferred-refinement
+> **Severity:** low
+> **Resolved:** byzantion/7.1 (2026-07-13) — remedy 1, the transport-agnostic
+> `control_host.rs` extraction behind the one `PeerAttribution` hook
+> (≈ −670 LOC).
+> **Blocking:** Not blocking; the 0.18.1 adversarial review's F3 — the three
+> cfg-gated sandbox backends are 65–72% identical with only manual "verbatim
+> twin" discipline. Two recorded remedies: extract the transport-agnostic
+> control-channel host (phase-sized), or the text-level parity-tripwire test
+> (patch-sized interim; design sketched in the note). Trigger: the next
+> backend, or the next shared control-channel bug fix.
+> **Note:** EXECUTED — remedy 1, at byzantion/7.1 (2026-07-13). The
 > transport-agnostic control-channel host now lives in the always-compiled
 > `crates/proxenos-sandbox/src/backend/control_host.rs`, parameterized over
 > exactly ONE hook (`PeerAttribution` — the peer-kind word + the
@@ -16,7 +28,7 @@
 > Linux `reconcile_at_startup` (procfs + cgroup-scoped kills); the
 > macOS/Windows reconcile bodies collapsed into the shared
 > `orphan_active_rows`. Close detail in the phase-7 PRD's 7.1 close text.
-> **Severity:** — (discharged).
+> (Original Severity:) — (discharged).
 > **Date:** 2026-07-12; executed 2026-07-13.
 > **Related:** `invariants.md` "Windows native sandbox — HCS Linux-UVM
 > backend" (the AVF-twin structure is normative there), ADR 0013 (the HCS

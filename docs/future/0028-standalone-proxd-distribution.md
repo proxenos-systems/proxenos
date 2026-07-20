@@ -1,13 +1,18 @@
-# 0028 — Standalone `proxd` distribution
+# future/0028 — Standalone `proxd` distribution
 
-**Severity:** Deferred feature (a distribution + packaging direction, not a
-correctness or security defect). The *seam* is in place as of v1.0/phase-10;
-the split itself is the follow-up.
-
-**Status:** documented; **no further Proxenos change intended in v1.0**. Recorded
-at v1.0/phase-10 (the Linux app + AppImage) so the resolution precedence already
-shipped isn't re-derived, and so the mesh-era shape of a headless `proxd` is
-written down while it's fresh.
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking v1.0/v1.x; the seam (installed-then-bundled
+> resolution) shipped at v1.0/phase-10, the split (a standalone `proxd` release
+> artifact / container image for headless + mesh nodes) is the follow-up.
+> Trigger = an operator request to run `proxd` without the app, or the start of
+> v2.0 mesh work.
+> **Note:** A distribution + packaging direction, not a correctness or security
+> defect. The *seam* is in place as of v1.0/phase-10; the split itself is the
+> follow-up. Documented; **no further Proxenos change intended in v1.0**.
+> Recorded at v1.0/phase-10 (the Linux app + AppImage) so the resolution
+> precedence already shipped isn't re-derived, and so the mesh-era shape of a
+> headless `proxd` is written down while it's fresh.
 
 ## Observation
 

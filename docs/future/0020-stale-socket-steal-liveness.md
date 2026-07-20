@@ -1,7 +1,12 @@
-# 0020 — Stale-socket recovery steals a live daemon's socket
+# future/0020 — Stale-socket recovery steals a live daemon's socket
 
-**Severity:** low (dev-loop footgun; the common trigger is fixed — recorded
-at v1.0/8.4)
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** low
+> **Blocking:** Not blocking; dev-loop footgun, the common trigger fixed at
+> v1.0/8.4.
+> **Note:** Dev-loop footgun; the common trigger is fixed — recorded at
+> v1.0/8.4.
 
 ## What
 

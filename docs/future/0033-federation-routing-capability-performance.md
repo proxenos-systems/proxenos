@@ -1,28 +1,34 @@
-# 0033 — Federation routing, capability, and performance (the v2 mesh data-plane)
+# future/0033 — Federation routing, capability, and performance (the v2 mesh data-plane)
 
-**Severity:** Deferred feature (v2.0 mesh).
-
-**Status:** **Designed-on-paper and pressure-tested here; not built.** Mesh is v2.0
-(ADR-0005); the trust/identity/boundary layer it rides on is settled (ADRs
-0010, 0011, 0012, 0014). The implementation lands as a v2 routing-phase PRD built against this
-note. This is the federation *data plane* — the half the "every daemon offers every
-endpoint" thesis actually lives in, and the thinnest part of the design before this
-note.
-
-**Related:** ADRs [0010](../decisions/0010-coordinator-open-closed.md), [0011](../decisions/0011-device-cert-format-and-trust-chain.md), [0012](../decisions/0012-zero-knowledge-boundary.md), [0014](../decisions/0014-trust-posture-and-recovery-reservation.md), [0015](../decisions/0015-mesh-transport-iroh.md)
-
-> **Note (2026-07-01):** ADR 0015 resolved the mesh transport to **iroh** (QUIC/TLS
-> 1.3, dial-by-`EndpointId`); read "WireGuard" below as the encrypted iroh mesh
-> transport. The routing/capability/performance design in this note is
-> transport-independent and unaffected.
-(trust/identity/boundary), [`future/0022`](0022-cross-host-capability-token.md) (the
-cross-host capability token — the capability primitive this consumes),
-[`future/0023`](0023-endpoint-snapshot-cache-and-dispatch-split.md) (the snapshot
-cache — its deferred Part A becomes relevant at the mesh/multi-client scale),
-[`future/0017`](0017-wasm-component-host.md) (the `RouteScorer` seam — where a
-federation-aware policy installs), [`future/0034`](0034-ee-tier-and-scale-storage.md)
-(the analytical/scale storage this note defers to), the federation architecture
-threads.
+> **Status:** Open
+> **Kind:** design-input
+> **Blocking:** Not blocking; the v2 mesh data-plane design — lands as a v2
+> routing-phase PRD
+> **Note:** Deferred feature (v2.0 mesh). **Designed-on-paper and
+> pressure-tested here; not built.** Mesh is v2.0 (ADR-0005); the
+> trust/identity/boundary layer it rides on is settled (ADRs 0010, 0011, 0012,
+> 0014). The implementation lands as a v2 routing-phase PRD built against this
+> note. This is the federation *data plane* — the half the "every daemon offers
+> every endpoint" thesis actually lives in, and the thinnest part of the design
+> before this note.
+> **Related:** ADRs [0010](../decisions/0010-coordinator-open-closed.md),
+> [0011](../decisions/0011-device-cert-format-and-trust-chain.md),
+> [0012](../decisions/0012-zero-knowledge-boundary.md),
+> [0014](../decisions/0014-trust-posture-and-recovery-reservation.md),
+> [0015](../decisions/0015-mesh-transport-iroh.md)
+> (trust/identity/boundary),
+> [`future/0022`](0022-cross-host-capability-token.md) (the cross-host
+> capability token — the capability primitive this consumes),
+> [`future/0023`](0023-endpoint-snapshot-cache-and-dispatch-split.md) (the
+> snapshot cache — its deferred Part A becomes relevant at the
+> mesh/multi-client scale), [`future/0017`](0017-wasm-component-host.md) (the
+> `RouteScorer` seam — where a federation-aware policy installs),
+> [`future/0034`](0034-ee-tier-and-scale-storage.md) (the analytical/scale
+> storage this note defers to), the federation architecture threads.
+> **Note (2026-07-01):** ADR 0015 resolved the mesh transport to **iroh**
+> (QUIC/TLS 1.3, dial-by-`EndpointId`); read "WireGuard" below as the encrypted
+> iroh mesh transport. The routing/capability/performance design in this note
+> is transport-independent and unaffected.
 
 ---
 

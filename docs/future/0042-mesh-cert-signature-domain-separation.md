@@ -1,11 +1,17 @@
 # future/0042 — Explicit signature domain separation for mesh-cert message types
 
-> **Status:** Resolved (byzantion/5.1, ADR 0019) — the recorded trigger fired
-> exactly as written: the 0043 signed relay set forced the v2 format bump and
-> this hardening rode it. All three root-signed types now sign
-> `LABEL || payload` under per-type, per-version, NUL-terminated labels.
-> **Severity:** Low — defense-in-depth / future-format robustness; not
-> exploitable in the frozen v1 format.
+> **Status:** Resolved
+> **Kind:** hardening
+> **Severity:** low
+> **Resolved:** byzantion/5.1 (2026-07-09, ADR 0019) — all three root-signed types sign
+> under per-type domain labels; rode the v2 format bump exactly as recorded.
+> **Blocking:** all three root-signed types sign under per-type domain
+> labels; rode the v2 bump exactly as recorded.
+> **Note:** The recorded trigger fired exactly as written: the 0043 signed
+> relay set forced the v2 format bump and this hardening rode it. All three
+> root-signed types now sign `LABEL || payload` under per-type, per-version,
+> NUL-terminated labels. (Original Severity:) Low — defense-in-depth /
+> future-format robustness; not exploitable in the frozen v1 format.
 > **Date:** 2026-07-05 (recorded from the byzantion/2.3 close-adjacent
 > adversarial review of the cert handling).
 > **Related:** `docs/architecture/mesh-cert-crypto-review.md` (the full review,

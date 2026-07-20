@@ -1,11 +1,23 @@
 # future/0045 — Live relay-selection reload (the A′ upgrade to the phase-6 write path)
 
-> **Status:** Recorded upgrade path — ratified with the byzantion/phase-6
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking; the recorded A′ upgrade to the
+> byzantion/phase-6 relay-selection write path (ADR 0021, ratified with the
+> phase-6 PRD — the operator's rider: "err toward A′ unless something more
+> elegant emerges"). The app keeps writing `[mesh].relay_selection` in
+> `config.toml` (the file stays the single source of truth); a new
+> capability-gated RPC re-reads the key and reconciles live through the 5.3
+> machinery (the 0→n rebind floor stands). Building it needs its own ADR
+> (the launch-defaults invariant recast — the one live-reloadable key), a
+> deliberate grant decision, and probably one audit kind. Triggers: the
+> multi-seat/org era (seats that can't be hand-restarted); demonstrated
+> restart pain.
+> **Note:** Recorded upgrade path — ratified with the byzantion/phase-6
 > PRD (ledger entry 1) and ADR 0021 (2026-07-10). Nothing here is
 > implemented; nothing here is a defect. The operator's sign-off rider is
 > the note's charter: *"document the upgrade path prominently — err toward
 > the A′ side unless something more elegant emerges."*
-> **Severity:** Deferred feature.
 > **Date:** 2026-07-10.
 > **Related:** [ADR 0021](../decisions/0021-fleet-ui-daemon-contract.md)
 > (the contract this upgrades; the full alternatives analysis),

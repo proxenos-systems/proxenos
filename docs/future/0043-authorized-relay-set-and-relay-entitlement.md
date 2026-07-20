@@ -1,9 +1,18 @@
 # future/0043 — The authorized-relay set, relay entitlement, and the LAN-only posture
 
-> **Status:** Recorded design direction — operator-stated, byzantion/2.4
-> close-adjacent (2026-07-06); feeds byzantion phases 4–6. Nothing here is
-> implemented; nothing here is a defect.
-> **Severity:** none — design input (product/architecture direction).
+> **Status:** Open
+> **Kind:** design-input
+> **Blocking:** §1–§4 + §6 (coordinator-only) + §7 RESOLVED at
+> byzantion/phase-5 (`0.17.0`); §2 selection UX RESOLVED at byzantion/phase-6
+> (`0.18.0`). Remaining triggers: the byzantion/phase-9 (billing) kickoff (§5
+> entitlement); the second agora region (§3 identity); §6 packaging's first
+> external deployment need.
+> **Note:** (Original Status:) Recorded design direction — operator-stated,
+> byzantion/2.4 close-adjacent (2026-07-06); feeds byzantion phases 4–6.
+> Nothing here is implemented; nothing here is a defect. (Original Severity:)
+> none — design input (product/architecture direction). The index row's full
+> resolution ledger is migrated to "Index-row ledger (migrated 2026-07-19)"
+> at the end of this file.
 > **Date:** 2026-07-06.
 > **Related:** `0042-mesh-cert-signature-domain-separation.md` (candidate
 > co-trigger — see §4), `0039-ee-entitlement-gate.md`, ADR 0010 (the
@@ -179,3 +188,27 @@ cannot discover transparently isn't worth embedding).
 - byzantion/phase-6 (entitlement — §5).
 - The second relay region (the §3 identity decision opens).
 - Any `format_version`/`SNAPSHOT_FORMAT_VERSION` bump (pair with 0042).
+
+## Index-row ledger (migrated 2026-07-19)
+
+Clauses carried on the `docs/future/README.md` index row that the body above
+predates, migrated here verbatim when the row was condensed into the
+`Blocking:` header field:
+
+- Feeding phases 4–7, as restructured at the phase-4 kickoff: discovery =
+  phase-5, fleet UI = phase-6, billing = phase-7 (billing since shifted
+  7 → 8 → 9; see the §5 heading).
+- **§1–§4 + §6(coordinator-only) + §7 SHIPPED at byzantion/phase-5** (PRD +
+  ADR 0019/0020; the ceiling + domain-separation + embedded coordinator,
+  recorded-live at the m55 capstone `results/M5.5.jsonl`: a region authorized
+  then de-authorized by phone alone, the embedded coordinator distributing
+  with the standing agora stopped).
+- ~~The phase-6 kickoff trigger (§2 selection UX)~~ **DISCHARGED — the §2
+  selection UX RESOLVED at byzantion/phase-6 (`0.18.0`; the PRD + ADR 0021:
+  the key-scoped `config.toml` write + the app's restart affordance,
+  recorded-live at the m65 capstone `results/M6.5.jsonl` on macOS AND Linux;
+  the live-reload upgrade stays recorded as `future/0045`)**.
+- §3 + §5 + §6(packaging) deferred with triggers. Remaining triggers,
+  superseding the "Triggers" list above where they conflict: the
+  byzantion/phase-9 (billing) kickoff (§5 entitlement), the second AGORA
+  region (§3 identity), §6 packaging's first external deployment need.

@@ -1,10 +1,16 @@
-# Future 0003 — Precompile vsock kernel modules into macOS guest image
+# future/0003 — Precompile vsock kernel modules into macOS guest image
 
-> **Status:** Open, optimization.
-> **Severity:** Performance/operational nicety. Not blocking anything. Current trampoline approach works reliably.
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** Not blocking any release; only worth doing if guest image is
+> being rebuilt for other reasons
+> **Note:** Optimization — performance/operational nicety. Not blocking
+> anything. Current trampoline approach works reliably.
 > **First flagged:** May 2026 code review.
 > **Owner:** founder
-> **Tracking:** not addressed in v1.0; defer until macOS guest image is being rebuilt for other reasons (e.g., v1.0/phase-4 harness recipes which add Node.js to the guest).
+> **Tracking:** not addressed in v1.0; defer until macOS guest image is being
+> rebuilt for other reasons (e.g., v1.0/phase-4 harness recipes which add
+> Node.js to the guest).
 
 ## Summary
 

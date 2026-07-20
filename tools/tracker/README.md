@@ -13,11 +13,11 @@ node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
                                         # reconcile GitHub issues to the docs (CI: tracker.yml)
 ```
 
-Corpora in scope: `docs/decisions/` (live). `docs/future/` joins with its
-normalization pass by flipping the single `SCOPES` switch in `tracker.mjs`,
-nothing else. `sync` runs from `.github/workflows/tracker.yml` (pushes to
-`main`, a daily cron, manual dispatch); locally it rides your `gh` login and
-`--dry-run` is read-only.
+Corpora in scope: `docs/decisions/` and `docs/future/` (the single `SCOPES`
+switch in `tracker.mjs` gates lint, index, and sync together — a new corpus
+joins by adding its config and flipping that one list). `sync` runs from
+`.github/workflows/tracker.yml` (pushes to `main`, a daily cron, manual
+dispatch); locally it rides your `gh` login and `--dry-run` is read-only.
 
 ## Header grammar
 
@@ -46,6 +46,24 @@ directly under it**. Everything else in the file is free.
 prose, no continuation line directly beneath them. Ratification narrative,
 implementation notes, and backfill caveats live in other fields (`Ratified:`,
 `Note:`, `Original decision:`, …) or the body.
+
+### `docs/future/` (deferred-item tracker)
+
+```
+# future/NNNN — Title
+> **Status:** Open | Resolved | Declined
+> **Kind:** defect | deferred-feature | deferred-refinement | hardening | limitation | design-input
+> **Severity:** trivial | low | minor | moderate | medium    (required iff Kind: defect, else optional)
+> **Blocking:** <hoisted verbatim into the README index — may wrap>
+> **Resolved:** <milestone> (<YYYY-MM-DD>) — <note>          (required iff Status: Resolved)
+```
+
+`Status:` is single-line as above; `Blocking:` (and the free fields) may wrap
+across `> ` continuation lines — the full joined value is what the index and
+issue mirror carry. Kind is the item's nature; Severity exists only where a
+defect-style ranking makes sense. Issue state: Open → open, Resolved →
+closed (completed), Declined → closed (not-planned); labels add `kind:*` and
+`severity:*` to the `tracker:future` + `status:*` set.
 
 ## Generated index regions
 

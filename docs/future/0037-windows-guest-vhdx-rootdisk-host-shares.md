@@ -1,8 +1,21 @@
-# 0037 — Windows guest: VHDX rootdisk + host-visible workspace shares (the fat-initramfs follow-up)
+# future/0037 — Windows guest: VHDX rootdisk + host-visible workspace shares (the fat-initramfs follow-up)
 
-**Severity:** Deferred feature — a production-hardening migration (trigger: production fleet density / a read-only-root posture requirement).
-
-**Status:** **Deferred** out of v1.0/phase-12 M12.6 per the founder decision. The M12.6 fat flagship guest ships as a fat gzip-cpio **initramfs**; this stub tracks the migration to a VHDX rootdisk + host-visible workspace shares for a production Windows posture.
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** A production-hardening migration deferred out of v1.0/phase-12
+> M12.6. The fat flagship guest ships as a fat gzip-cpio initramfs (a writable
+> tmpfs root → the recipe's harness writes need no host-share; reuses the
+> proven M12.4 boot), accepting per-UVM RAM (whole-image-resident, no
+> demand-paging / shared host page cache). Migrate to a VHDX rootdisk + a
+> Plan9/virtio-fs host-share device (host-visible workspace mounts + a
+> read-only-root posture) before offering the native-Windows tier at production
+> fleet density.
+> **Note:** Deferred feature — a production-hardening migration (trigger:
+> production fleet density / a read-only-root posture requirement). **Deferred**
+> out of v1.0/phase-12 M12.6 per the founder decision. The M12.6 fat flagship
+> guest ships as a fat gzip-cpio **initramfs**; this stub tracks the migration
+> to a VHDX rootdisk + host-visible workspace shares for a production Windows
+> posture.
 
 ## The gap
 

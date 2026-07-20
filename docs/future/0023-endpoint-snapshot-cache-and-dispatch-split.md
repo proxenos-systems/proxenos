@@ -1,16 +1,22 @@
-# 0023 — Endpoint snapshot cache + dispatch/main subsystem split
+# future/0023 — Endpoint snapshot cache + dispatch/main subsystem split
 
-**Severity:** low (maintainability; not a correctness or security defect)
-
-**Status:** Part A (snapshot cache) **deferred**; Part B (dispatch split) **done**
-(per-subsystem submodules under `crates/proxenos-kernel/src/dispatch/` behind the
-`run_dispatch` registry — pure, behavior-preserving code motion; gate-proven). Both
-were recorded at v1.0/8r (the Fable-5 review's Finding E, maintainability half) so a
-future session does not re-derive these. **Do not implement Part A as a drive-by** —
-it has a real invalidation-correctness hazard (below) that warrants its own scoped
-session, and it touches the `Requestor`-threading seam fenced by invariants 4.1 / 4.4
-(`invariants.md`).
-
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Severity:** low
+> **Blocking:** Not blocking; maintainability (Finding E). The `build_snapshot`
+> 3+N-read generation-counter cache (with the exact writer-invalidation list)
+> and the behavior-preserving `dispatch.rs`/`main()` subsystem split — the
+> latter is where invariants 4.1/4.4 say to thread `Requestor` cleanly. Each
+> its own scoped session.
+> **Note:** Part A (snapshot cache) **deferred**; Part B (dispatch split) **done**
+> (per-subsystem submodules under `crates/proxenos-kernel/src/dispatch/` behind
+> the `run_dispatch` registry — pure, behavior-preserving code motion;
+> gate-proven). Both were recorded at v1.0/8r (the Fable-5 review's Finding E,
+> maintainability half) so a future session does not re-derive these. **Do not
+> implement Part A as a drive-by** — it has a real invalidation-correctness
+> hazard (below) that warrants its own scoped session, and it touches the
+> `Requestor`-threading seam fenced by invariants 4.1 / 4.4 (`invariants.md`).
+> Maintainability; not a correctness or security defect.
 > **Related:** [`0033`](./0033-federation-routing-capability-performance.md) (the
 > v2 mesh / multi-client scale case Part A's defer is measured against),
 > [`0034`](./0034-ee-tier-and-scale-storage.md) (the scale-tier storage regime

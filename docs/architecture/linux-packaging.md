@@ -275,6 +275,6 @@ and is the documented workflow.
 Flatpak / any sandboxed packaging (infeasible for the daemon); Snap/AUR;
 `deb`-as-distribution; Windows; splitting `proxd` into its own distribution *now*
 (the seam is built, the split is [`../future/0028`](../future/0028-standalone-proxd-distribution.md));
-the `future/0021` hosted-CI PTY substrate fix (the terminal pane is
+the `future/0052` hosted-CI PTY substrate fix (the terminal pane is
 devbox-proven); any daemon/transport/routing/credential/endpoint/audit-kind
 change — phase-10 is a client-and-packaging phase, audit kinds stay 43.

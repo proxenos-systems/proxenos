@@ -1,20 +1,26 @@
-# 0024 — macOS nextest `--list` wedge: syspolicyd first-exec assessment thrash
+# future/0024 — macOS nextest `--list` wedge: syspolicyd first-exec assessment thrash
 
-**Severity:** low (developer-experience + CI throughput; not a correctness or
-security defect). The warm-up below shipped first; **Option B (consolidating the
-`proxenos-daemon` e2e suite into one binary) landed post-phase-11**, and the
-warm-up was hardened at the same time. This note records the root cause, the
-(corrected) evidence, the tuning knobs, and what Option B did vs. what is still
-open, so a future session does not re-derive any of it.
-
-**Status:** mitigated + Option B done for the daemon suite. The warm-up
-(`scripts/warm-macos-test-binaries.sh`, wired into `scripts/gate.sh` and the
-`macos` CI job) makes the gate reliable; the **16 `proxenos-daemon` integration
-test files are now ONE `integration` binary** (89 → 74 test binaries — see
-"Option B — what shipped"). The warm-up watchdog default was raised **20 s → 90 s**
-after the 20 s default killed cold assessments mid-flight at the v1.0/phase-11
-close, and `PROXENOS_WARM_JOBS` lowered **3 → 2**. Remaining lever: the other
-crates' test binaries are still per-file (smaller; see "Still open").
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** low
+> **Blocking:** Not blocking; dev-experience + CI throughput. Mitigated
+> (warm-up in `scripts/warm-macos-test-binaries.sh` + `gate.sh` + the `macos`
+> CI job); root-cause fix (shrink the giant test-binary count) deferred.
+> **Note:** Mitigated + Option B done for the daemon suite. The warm-up
+> (`scripts/warm-macos-test-binaries.sh`, wired into `scripts/gate.sh` and the
+> `macos` CI job) makes the gate reliable; the **16 `proxenos-daemon`
+> integration test files are now ONE `integration` binary** (89 → 74 test
+> binaries — see "Option B — what shipped"). The warm-up watchdog default was
+> raised **20 s → 90 s** after the 20 s default killed cold assessments
+> mid-flight at the v1.0/phase-11 close, and `PROXENOS_WARM_JOBS` lowered
+> **3 → 2**. Remaining lever: the other crates' test binaries are still
+> per-file (smaller; see "Still open"). Developer-experience + CI throughput;
+> not a correctness or security defect. The warm-up below shipped first;
+> **Option B (consolidating the `proxenos-daemon` e2e suite into one binary)
+> landed post-phase-11**, and the warm-up was hardened at the same time. This
+> note records the root cause, the (corrected) evidence, the tuning knobs, and
+> what Option B did vs. what is still open, so a future session does not
+> re-derive any of it.
 
 ## Symptom
 

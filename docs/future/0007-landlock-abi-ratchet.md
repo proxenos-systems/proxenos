@@ -1,9 +1,12 @@
-# Future 0007 — landlock ABI ratchet (best-effort v2 → v6)
+# future/0007 — landlock ABI ratchet (best-effort v2 → v6)
 
-> **Status:** Open.
-> **Severity:** Optimization. Pure defense-in-depth; the current ABI V2
-> ruleset is correct and safe — this only *adds* controls on newer
-> kernels. Not blocking any release.
+> **Status:** Open
+> **Kind:** hardening
+> **Blocking:** Not blocking any release; pure defense-in-depth (Landlock is
+> already integrated at ABI V2). Bundle with the next guest-image/kernel bump
+> **Note:** Optimization. Pure defense-in-depth; the current ABI V2 ruleset is
+> correct and safe — this only *adds* controls on newer kernels. Not blocking
+> any release.
 > **First flagged:** 2026-06-03, during the MXC/OpenShell landscape review
 > ([`docs/architecture/landscape.md`](../architecture/landscape.md)).
 > **Owner:** founder

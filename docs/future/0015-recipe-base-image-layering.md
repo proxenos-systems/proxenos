@@ -1,7 +1,16 @@
-# Future 0015 — Recipe base-image layering and operator-supplied userland
+# future/0015 — Recipe base-image layering and operator-supplied userland
 
-> **Status:** Deferred (refinements recorded; no code in v1.0).
-> **Severity:** Deferred refinement. Not blocking — v1.0/phase-4 ships option **A** (Node in the base image; see [`prds/v1.0/phase-4-design-notes.md`](../prds/v1.0/phase-4-design-notes.md) decision 4). Both sections below are post-v1.0 evolutions whose costs are recorded so the v1 choice stays a conscious one.
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** Not blocking v1.0; v1.0/phase-4 ships option A (Node in the
+> base image). Build-time harness layer (§1, v1.x) once a non-harness sandbox
+> population emerges or the 200 MB base ceiling strains;
+> recipe-time/operator-supplied userland composition (§2, v2+).
+> **Note:** Refinements recorded; no code in v1.0. Not blocking — v1.0/phase-4
+> ships option **A** (Node in the base image; see
+> [`prds/v1.0/phase-4-design-notes.md`](../prds/v1.0/phase-4-design-notes.md)
+> decision 4). Both sections below are post-v1.0 evolutions whose costs are
+> recorded so the v1 choice stays a conscious one.
 > **First flagged:** 2026-06-08, during v1.0/phase-4 (harness recipes) design.
 > **Owner:** founder
 > **Related:** [`prds/v1.0/phase-4-harness-recipes.md`](../prds/v1.0/phase-4-harness-recipes.md), [`prds/v1.0/phase-4-design-notes.md`](../prds/v1.0/phase-4-design-notes.md), `assets/base-image/Containerfile`, `assets/macos-guest/Containerfile`.

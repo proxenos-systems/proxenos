@@ -1,7 +1,14 @@
-# 0021 — Rootless hosted-CI in-container PTY substrate gap
+# future/0052 — Rootless hosted-CI in-container PTY substrate gap
 
-**Severity:** low (live-test coverage gap on hosted CI only; the feature works
-on the devbox and macOS — recorded when nextest CI first ran the Linux PTY twin)
+> **Status:** Open
+> **Kind:** limitation
+> **Severity:** low
+> **Blocking:** Not blocking; a hosted-CI live-test coverage gap only — the
+> PTY path is devbox-proven (v1.0/phase-10). Fix = a rootless-container
+> devpts/landlock substrate hosted runners accept.
+> **Note:** Live-test coverage gap on hosted CI only; the feature works on
+> the devbox and macOS — recorded when nextest CI first ran the Linux PTY
+> twin.
 
 ## What
 

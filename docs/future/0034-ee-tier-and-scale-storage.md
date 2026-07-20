@@ -1,20 +1,24 @@
-# 0034 — Storage architecture at the `ee/` and multi-tenant scale tier
+# future/0034 — Storage architecture at the `ee/` and multi-tenant scale tier
 
-**Severity:** Deferred feature (`ee/` + hosted-scale tier).
-
-**Status:** **Design guidance; no migration now.** SQLite-everything is correct at the
-current single-operator scale and there is no measured pressure. This note records the
-storage-regime split and the two scale decisions (transactional multi-tenancy; analytical
-observability) so a future session does not conflate them with the hot path or re-derive
-them — and so the one *cheap-now* move (a persistence abstraction) is not missed.
-
-**Related:** ADR [0010](../decisions/0010-coordinator-open-closed.md) (the `ee/`
-commercial tier and the zero-knowledge boundary this storage serves),
-[`future/0033`](0033-federation-routing-capability-performance.md) (the federation hot
-path this note is deliberately kept *out* of), [`future/0023`](0023-endpoint-snapshot-cache-and-dispatch-split.md)
-(the in-memory snapshot cache — the hot-path answer that is *not* a store swap), the
-`proxenos-audit` hash-chained SQLite log (the analytical-candidate dataset), the storage
-discussion threads.
+> **Status:** Open
+> **Kind:** design-input
+> **Blocking:** Not blocking; `ee/`-tier & hosted-scale storage guidance —
+> SQLite-everything correct at current scale
+> **Note:** Deferred feature (`ee/` + hosted-scale tier). **Design guidance; no
+> migration now.** SQLite-everything is correct at the current single-operator
+> scale and there is no measured pressure. This note records the storage-regime
+> split and the two scale decisions (transactional multi-tenancy; analytical
+> observability) so a future session does not conflate them with the hot path
+> or re-derive them — and so the one *cheap-now* move (a persistence
+> abstraction) is not missed.
+> **Related:** ADR [0010](../decisions/0010-coordinator-open-closed.md) (the
+> `ee/` commercial tier and the zero-knowledge boundary this storage serves),
+> [`future/0033`](0033-federation-routing-capability-performance.md) (the
+> federation hot path this note is deliberately kept *out* of),
+> [`future/0023`](0023-endpoint-snapshot-cache-and-dispatch-split.md) (the
+> in-memory snapshot cache — the hot-path answer that is *not* a store swap),
+> the `proxenos-audit` hash-chained SQLite log (the analytical-candidate
+> dataset), the storage discussion threads.
 
 ---
 

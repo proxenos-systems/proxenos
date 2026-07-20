@@ -1,6 +1,15 @@
 # future/0038 — Organizational key authority and non-phone keystore backends
 
-> **Status:** Deferred — demand-triggered, stub (no speculative build).
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Demand-triggered stub (no speculative build): the
+> organizational key authority (org-custodied root, depth ≥ 2 chains, k-of-n
+> operator quorum; phones demote to operator credentials) + non-phone keystore
+> backends (TPM 2.0, PKCS#11/HSM, FIDO2/PIV) over the ADR 0016
+> provenance/issuer-chain reservations. Ship gate: quorum-loss recovery +
+> operator-collusion bounds written down. Entry: a Team/Enterprise design
+> partner or repeated phone-root objections.
+> **Note:** Deferred — demand-triggered, stub (no speculative build).
 > **Date:** 2026-07-03
 > **Depends on:** [ADR 0016](../decisions/0016-cert-format-multi-authority-reservations.md)
 > (provenance field, issuer chain, authority-scoped epochs).

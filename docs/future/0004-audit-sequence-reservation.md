@@ -1,7 +1,11 @@
-# Future 0004 — Audit write-path: sequence-reservation to decouple `check` latency
+# future/0004 — Audit write-path: sequence-reservation to decouple `check` latency
 
-> **Status:** Open, optimization.
-> **Severity:** Optimization (hot-path latency). Carried a security-adjacent
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** Not blocking; implement with the v1.0 network-policy /
+> egress-proxy work. The fail-closed deny contract it carried landed early
+> (commit `19f7508`)
+> **Note:** Optimization (hot-path latency). Carried a security-adjacent
 > contract (fail-closed denials) that has now been pinned independently —
 > see "Split out now — DONE" below.
 > **First flagged:** May 2026 design review of `engine::check` ↔ `proxenos-audit`.

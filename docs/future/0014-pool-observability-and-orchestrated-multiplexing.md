@@ -1,7 +1,14 @@
-# Future 0014 — Pool observability and orchestrated multiplexing
+# future/0014 — Pool observability and orchestrated multiplexing
 
-> **Status:** Deferred (design seam recorded; no code in v1.0).
-> **Severity:** Deferred feature. Not blocking v1.0 — phase-1 ships the registry with advisory liveness; phase-2's probe is the only liveness writer. Both sections below describe v1.x+ evolution paths whose seams phase-1 deliberately leaves open.
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking v1.0; the design seam for phase-1's
+> advisory-liveness fields. Metrics-fed liveness (§1) + orchestrated
+> multiplexing of pinned backends (§2) are v1.x+.
+> **Note:** Design seam recorded; no code in v1.0. Not blocking v1.0 — phase-1
+> ships the registry with advisory liveness; phase-2's probe is the only
+> liveness writer. Both sections below describe v1.x+ evolution paths whose
+> seams phase-1 deliberately leaves open.
 > **First flagged:** 2026-06-06, during v1.0/phase-1 (pool registry) design.
 > **Owner:** founder
 > **Related:** [architecture/amendments/07-paging-policy-and-residency.md](../architecture/amendments/07-paging-policy-and-residency.md), [prds/v1.0/phase-1-pool-registry.md](../prds/v1.0/phase-1-pool-registry.md).

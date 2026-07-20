@@ -1,12 +1,19 @@
-# Future 0010 — youki 0.6.0 cannot bind-mount a socket file (egress path)
+# future/0010 — youki 0.6.0 cannot bind-mount a socket file (egress path)
 
-> **Status:** Resolved (v1.0/3.4, hard-link + loopback grant+drop).
-> **Severity:** Was Moderate — the `DnsAllowList` egress path (v1.0/3.4)
-> was non-functional on youki 0.6.0. Now proven live on the rootless
-> x86_64 devbox: `DnsAllowList` sandboxes create, the egress socket is
-> connectable in-guest, and the deny path is audited.
+> **Status:** Resolved
+> **Kind:** defect
+> **Severity:** moderate
+> **Resolved:** v1.0/3.4 (live bring-up) — hard-link + loopback grant+drop;
+> proven live on the rootless x86_64 devbox (Aurora).
+> **Blocking:** Hard-link the shared `egress.sock` into the per-sandbox
+> control dir (rides in via the `/run/proxenos` directory bind) + bring the
+> netns `lo` up (grant+drop `CAP_NET_ADMIN`). `DnsAllowList` egress proven
+> live (create + connectable socket + audited deny path)
+> **Note:** Was Moderate — the `DnsAllowList` egress path (v1.0/3.4) was
+> non-functional on youki 0.6.0. Now proven live on the rootless x86_64
+> devbox: `DnsAllowList` sandboxes create, the egress socket is connectable
+> in-guest, and the deny path is audited.
 > **First flagged:** v1.0/phase-4.9 rootless bring-up on x86_64 Aurora.
-> **Resolved:** v1.0/3.4 live bring-up (Aurora).
 > **Owner:** founder
 
 ## Summary (original problem)

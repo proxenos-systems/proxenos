@@ -1,6 +1,14 @@
-# Future 0016 — In-sandbox harness → host-local plain-HTTP inference
+# future/0016 — In-sandbox harness → host-local plain-HTTP inference
 
-> **Status:** **RESOLVED for the brokered path (v1.0/phase-7, 2026-06-12)** — the
+> **Status:** Resolved
+> **Kind:** limitation
+> **Resolved:** v1.0/phase-7 (2026-06-12) — the brokered path, the designed
+> resolution, live-proven on both backends; the direct in-sandbox plain-HTTP
+> path stays a documented non-goal.
+> **Blocking:** Not blocking v1.0 (v1.0 ships with the limitation, fully
+> diagnosed); phase-7 brokered endpoint is the designed resolution.
+> Component-hosted orchestrators are unaffected (`future/0017`).
+> **Note:** **RESOLVED for the brokered path (v1.0/phase-7, 2026-06-12)** — the
 > seeded `claude-code` recipe routes through the daemon's per-sandbox inference
 > channel, live-proven on both backends (the recorded 7.4 flagship runs). Both
 > prongs below die *structurally* on that path: the proxy is not on it (no
@@ -16,9 +24,9 @@
 > working brokered default. A direct-to-backend recipe is now an explicit
 > operator choice (`claude_code_variant` / `recipe register --base-url`, which
 > works for HTTPS backends); this DIRECT-to-host-local-plain-HTTP path's status
-> is unchanged — still refused, still posture, not gap.
-> **Severity:** (historical) functional limitation of the v1.0 flagship path,
-> fully diagnosed and bounded; the flagship now ships brokered.
+> is unchanged — still refused, still posture, not gap. Severity (historical):
+> functional limitation of the v1.0 flagship path, fully diagnosed and bounded;
+> the flagship now ships brokered.
 > **First flagged:** 2026-06-09, during the v1.0/4.7 live Claude Code validation.
 > **Owner:** founder
 > **Related:** `docs/architecture/endpoint.md` (the resolution),

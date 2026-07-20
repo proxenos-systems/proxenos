@@ -1,6 +1,16 @@
-# Future 0018 — Async status for long-running RPCs
+# future/0018 — Async status for long-running RPCs
 
-> **Status:** RESOLVED at v1.0/8.2 (phase-8 — the expected trigger). The shape
+> **Status:** Resolved
+> **Kind:** deferred-refinement
+> **Resolved:** v1.0/8.2 (2026-06-12) — the async-job registry (IPC tags 92–95), exactly the
+> recorded shape.
+> **Blocking:** Not blocking v1.0; `recipe_launch` (4.7) and `calibrate_pool`
+> (6.4) hold a dispatch connection for operator-scale durations — correct for a
+> single-operator CLI. Generic submit/status (or status-stream) pattern, solved
+> once; trigger = the first UI-facing consumer (phase-8 app expected; phase-7
+> endpoint streaming a possible early arrival). Resolved at v1.0/8.2 (the
+> async-job registry).
+> **Note:** RESOLVED at v1.0/8.2 (phase-8 — the expected trigger). The shape
 > shipped exactly as recorded: generic submit → job id → status poll (IPC tags
 > 92–95), an in-memory session-scoped `JobRegistry` on the kernel, BOTH long
 > RPCs migrated onto connection-free `*_operation` internals with the sync
@@ -11,11 +21,12 @@
 > status poll is plain request/response on the host socket; they never needed
 > a common transport. Jobs do not survive daemon restart and drop at session
 > close — recorded limitations (phase-8 PRD §8.2 / design-notes decision 4).
->
-> Original record below, kept verbatim.
->
-> **Status (original):** Deferred (pattern recorded; no code in v1.0).
-> **Severity:** Deferred refinement. Not blocking — v1.0's two long RPCs are correct for a single-operator, CLI-driven daemon (tokio never blocks the daemon; the test-client simply waits). The cost is recorded so the v1 synchronous choice stays a conscious one and the pattern gets solved once, not per-RPC.
+> Original record, kept verbatim — Status (original): Deferred (pattern
+> recorded; no code in v1.0). Severity (original): Deferred refinement. Not
+> blocking — v1.0's two long RPCs are correct for a single-operator, CLI-driven
+> daemon (tokio never blocks the daemon; the test-client simply waits). The
+> cost is recorded so the v1 synchronous choice stays a conscious one and the
+> pattern gets solved once, not per-RPC.
 > **First flagged:** 2026-06-11, during v1.0/phase-6 (routing) milestone 6.4 — `calibrate_pool` became the second long synchronous RPC.
 > **Owner:** founder
 > **Related:** [`crates/proxenos-kernel/src/recipe_launch.rs`](../../crates/proxenos-kernel/src/recipe_launch.rs) (the 4.7 ready-wait), the v1.0/6.4 `calibrate_pool` handler ([`crates/proxenos-kernel/src/dispatch.rs`](../../crates/proxenos-kernel/src/dispatch.rs) `handle_calibrate_pool`), [`prds/v1.0/README.md`](../prds/v1.0/README.md) (the phase-7 endpoint + phase-8 app sketches).

@@ -34,7 +34,7 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 // 'future' flips on together with the docs/future/ normalization (PR 3) — the
 // corpus fails the schema today by construction (duplicate 0021, missing
 // Status headers, three title eras), so the switch must move with the fix.
-const SCOPES = ['decisions'];
+const SCOPES = ['decisions', 'future'];
 
 const INDEX_BEGIN = '<!-- tracker:index:begin -->';
 const INDEX_END = '<!-- tracker:index:end -->';
@@ -46,6 +46,26 @@ const CORPORA = {
     h1: /^# ADR (\d{4}) — (.+)$/,
     h1Shape: '# ADR NNNN — Title',
     statusEnum: ['Draft', 'Proposed', 'Accepted', 'Superseded', 'Deprecated'],
+    // Fields whose value must be a single bare line (no trailing narrative,
+    // no continuation) — the machine-consumed ones.
+    singleLine: ['Status', 'Date'],
+    validate(doc, fields, fail) {
+      const date = fields.get('Date');
+      if (!date) {
+        fail(doc.bqStart + 1, 'missing `> **Date:** YYYY-MM-DD`');
+      } else if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) {
+        fail(date.line, `Date must be a bare YYYY-MM-DD (got \`${date.value}\`)`);
+      }
+      if (doc.status === 'Superseded') {
+        const by = fields.get('Superseded-by');
+        if (!by || !/^\[?ADR (\d{4})\]?/.test(by.value)) {
+          fail(
+            (by ?? fields.get('Status')).line,
+            'Status: Superseded requires `> **Superseded-by:** ADR NNNN` (link form allowed)',
+          );
+        }
+      }
+    },
     indexHeader: ['| # | Title | Status |', '|---|---|---|'],
     indexRow: (doc) =>
       `| [${doc.id}](./${doc.file}) | ${escapePipes(doc.title)} | ${doc.status} |`,
@@ -61,6 +81,59 @@ const CORPORA = {
         labels: ['tracker:adr', `status:${doc.status.toLowerCase()}`],
         ...state,
       };
+    },
+  },
+  future: {
+    dir: 'docs/future',
+    h1: /^# future\/(\d{4}) — (.+)$/,
+    h1Shape: '# future/NNNN — Title',
+    statusEnum: ['Open', 'Resolved', 'Declined'],
+    kindEnum: ['defect', 'deferred-feature', 'deferred-refinement', 'hardening', 'limitation', 'design-input'],
+    severityEnum: ['trivial', 'low', 'minor', 'moderate', 'medium'],
+    singleLine: ['Status'],
+    validate(doc, fields, fail) {
+      const kind = fields.get('Kind');
+      if (!kind) {
+        fail(doc.bqStart + 1, `missing \`> **Kind:** <${this.kindEnum.join('|')}>\``);
+      } else if (!this.kindEnum.includes(kind.value)) {
+        fail(kind.line, `Kind must be exactly one of ${this.kindEnum.join(' | ')} (got \`${kind.value}\`)`);
+      }
+      const sev = fields.get('Severity');
+      if (sev && !this.severityEnum.includes(sev.value)) {
+        fail(sev.line, `Severity must be one of ${this.severityEnum.join(' | ')} (got \`${sev.value}\`)`);
+      }
+      if (!sev && kind?.value === 'defect') {
+        fail(kind.line, 'Kind: defect requires a `> **Severity:** …` line');
+      }
+      const blocking = fields.get('Blocking');
+      if (!blocking?.value) {
+        fail(doc.bqStart + 1, 'missing `> **Blocking:** …` (hoisted verbatim into the README index)');
+      }
+      if (doc.status === 'Resolved' && !fields.get('Resolved')?.value) {
+        fail(fields.get('Status').line, 'Status: Resolved requires `> **Resolved:** <milestone> (<date>) — <note>`');
+      }
+    },
+    indexHeader: [
+      '| # | Title | Status | Kind | Severity | Blocking |',
+      '|---|---|---|---|---|---|',
+    ],
+    indexRow: (doc) =>
+      `| [${doc.id}](./${doc.file}) | ${escapePipes(doc.title)} | ${doc.status} | ` +
+      `${doc.fields.get('Kind')?.value ?? '—'} | ${doc.fields.get('Severity')?.value ?? '—'} | ` +
+      `${escapePipes(doc.fields.get('Blocking')?.value ?? '')} |`,
+    issue: (doc) => {
+      const state =
+        doc.status === 'Open'
+          ? { state: 'open', stateReason: null }
+          : doc.status === 'Resolved'
+            ? { state: 'closed', stateReason: 'completed' }
+            : { state: 'closed', stateReason: 'not_planned' }; // Declined
+      const labels = ['tracker:future', `status:${doc.status.toLowerCase()}`];
+      const kind = doc.fields.get('Kind')?.value;
+      if (kind) labels.push(`kind:${kind}`);
+      const sev = doc.fields.get('Severity')?.value;
+      if (sev) labels.push(`severity:${sev}`);
+      return { title: `future/${doc.id} — ${doc.title}`, labels, ...state };
     },
   },
 };
@@ -135,12 +208,20 @@ function parseDoc(corpusName, file, text, findings) {
       prevWasField = null; // paragraph break
       continue;
     }
-    // Free prose / wrapped continuation. Directly under Status or Date it
-    // defeats the single-token/bare-date rule, so refuse it there.
-    if (prevWasField === 'Status' || prevWasField === 'Date') {
+    // Wrapped continuation of the previous field (fields may span lines and
+    // the full value matters — e.g. `Blocking:` is hoisted into the index) —
+    // except under the single-line machine fields, where narrative is refused.
+    if (prevWasField && corpus.singleLine.includes(prevWasField)) {
       fail(i + 1, `\`${prevWasField}:\` must be a single line — move narrative to another field or the body`);
+      prevWasField = null;
+      continue;
     }
-    prevWasField = null;
+    if (prevWasField) {
+      const f = fields.get(prevWasField);
+      f.value = `${f.value} ${line.replace(/^>\s?/, '').trim()}`.trim();
+      continue;
+    }
+    // Free-standing blockquote prose — allowed, attaches to nothing.
   }
   if (i === bqStart) {
     fail(bqStart + 1, 'H1 must be followed by the metadata blockquote (`> **Status:** …`)');
@@ -164,35 +245,19 @@ function parseDoc(corpusName, file, text, findings) {
     }
   }
 
-  // Date: required, bare ISO date.
-  const date = fields.get('Date');
-  if (!date) {
-    fail(bqStart + 1, 'missing `> **Date:** YYYY-MM-DD`');
-  } else if (!/^\d{4}-\d{2}-\d{2}$/.test(date.value)) {
-    fail(date.line, `Date must be a bare YYYY-MM-DD (got \`${date.value}\`)`);
-  }
-
-  // Superseded needs a machine-readable successor.
-  if (status?.value === 'Superseded') {
-    const by = fields.get('Superseded-by');
-    if (!by || !/^\[?ADR (\d{4})\]?/.test(by.value)) {
-      fail(
-        (by ?? status).line,
-        'Status: Superseded requires `> **Superseded-by:** ADR NNNN` (link form allowed)',
-      );
-    }
-  }
-
-  return {
+  const doc = {
     corpus: corpusName,
     file,
     rel,
     id: idFromName,
     title: title.trim(),
     status: status?.value ?? null,
-    date: date?.value ?? null,
+    date: fields.get('Date')?.value ?? null,
     fields,
+    bqStart,
   };
+  corpus.validate?.(doc, fields, (line, msg) => findings.push({ rel, line, msg }));
+  return doc;
 }
 
 // --- corpus loading ---------------------------------------------------------
@@ -306,6 +371,9 @@ const STATUS_COLORS = {
   accepted: '0e8a16',
   superseded: 'd93f0b',
   deprecated: 'e4e669',
+  open: 'fbca04',
+  resolved: '0e8a16',
+  declined: 'd93f0b',
 };
 
 function labelStyle(name) {
@@ -314,6 +382,10 @@ function labelStyle(name) {
   if (status) {
     return { color: STATUS_COLORS[status] ?? 'ededed', description: `Doc header Status: ${status}` };
   }
+  const kind = name.match(/^kind:(.+)$/)?.[1];
+  if (kind) return { color: 'c5def5', description: `Doc header Kind: ${kind}` };
+  const sev = name.match(/^severity:(.+)$/)?.[1];
+  if (sev) return { color: 'f9d0c4', description: `Doc header Severity: ${sev}` };
   return { color: 'ededed', description: '' };
 }
 
@@ -325,10 +397,11 @@ function issueBody(doc, repo) {
     `Tracking issue for [\`${doc.rel}\`](${docUrl}) — **the doc is the source of truth** (ADR 0025).`,
     '',
     `> **Status:** ${doc.status}`,
-    `> **Date:** ${doc.date}`,
   ];
-  const by = doc.fields.get('Superseded-by');
-  if (by) lines.push(`> **Superseded-by:** ${by.value}`);
+  for (const name of ['Date', 'Kind', 'Severity', 'Resolved', 'Superseded-by', 'Blocking']) {
+    const f = doc.fields.get(name);
+    if (f?.value) lines.push(`> **${name}:** ${f.value}`);
+  }
   lines.push(
     '',
     'This body is regenerated on every sync; manual edits here — including open/close — are',
