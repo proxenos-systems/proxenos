@@ -817,6 +817,11 @@ or change an invariant, write it **in full there** and add/update **one line** h
   docs are CI-checked (`docs_cite_current_*` in `proxenos-audit`); milestone/phase status
   lives in the phase summary / PRD header + `git log` (a milestone commit updates its
   status header); phase-summary LOC/counts are close-time snapshots.
+- Tracked-doc headers (`docs/decisions/` now, `docs/future/` on its normalization) are
+  machine-read and lint-enforced (`tools/tracker`, the `docs-tracker` CI job); README
+  index tables are generated regions — edit docs, run `tracker.mjs index`, never the
+  table. GitHub issues are a one-way generated mirror (ADR 0025). Full text in
+  invariants.md; grammar in `tools/tracker/README.md`.
 
 ### Licensing & contribution
 - Public core is **AGPL-3.0-only** (`license.workspace = true`; SPDX `license` field,
@@ -1074,6 +1079,8 @@ or change an invariant, write it **in full there** and add/update **one line** h
 - `docs/future/` — minor issues not blocking any release (consult before assuming an
   issue is unknown; add notes as `NNNN-<slug>.md` with a `Severity:` header).
   `docs/release-engineering-followups.md` — pre-1.0 release blockers.
+- `tools/tracker/README.md` — the docs-as-source-of-truth tracker: the ADR/future
+  header grammar, generated README indexes, and the GitHub-issue mirror (ADR 0025).
 - `docs/naming.md` — the Proxenos naming story (metaphor + rename history) + the
   poleis generation-codename convention (rules, mapping, the 24-letter sketch).
 - `docs/versioning.md` — the SemVer convention (pre-1.0 rules, the decoupled `0.x`

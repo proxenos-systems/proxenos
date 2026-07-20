@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# CI only reads the tree. (tracker.yml, which writes issues, declares its own.)
+permissions:
+  contents: read
+
 # Per-ref concurrency: runs on different branches/PRs are independent
 # (parallel sessions don't cancel each other's CI); a newer push to the
 # SAME ref still cancels that ref's stale in-flight run. Trade-off: a
@@ -492,3 +496,15 @@ jobs:
         run: |
           cargo install cargo-deny --locked
           cargo deny check licenses
+
+  docs-tracker:
+    # Tracked-doc schema + generated-index freshness (ADR 0025; grammar in
+    # tools/tracker/README.md). The sync half runs from tracker.yml on main,
+    # not here — this job only keeps the source-of-truth docs parseable.
+    needs: preflight
+    if: needs.preflight.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: tracker lint
+        run: node tools/tracker/tracker.mjs lint

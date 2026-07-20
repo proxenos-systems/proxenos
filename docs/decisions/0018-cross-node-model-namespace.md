@@ -1,11 +1,12 @@
 # ADR 0018 — The cross-node model namespace (native IDs verbatim, alias-mediated)
 
-> **Status:** Accepted (2026-07-07). Ratified with the byzantion/phase-4 PRD
+> **Status:** Accepted
+> **Date:** 2026-07-07
+> **Ratified:** 2026-07-07 — with the byzantion/phase-4 PRD
 > ([`phase-4-fleet-aware-routing.md`](../prds/byzantion/phase-4-fleet-aware-routing.md));
 > discharges the `future/0041` Track A requirement ("its own ADR BEFORE any
 > beta exposure") ahead of the first external read of a fleet-merged
 > `/v1/models`.
-> **Date:** 2026-07-07
 > **References:**
 > [`future/0041`](../future/0041-phone-app-packaging-and-third-party-surfacing.md)
 > Track A (the quasi-freeze rationale + the September phone-adapter splice

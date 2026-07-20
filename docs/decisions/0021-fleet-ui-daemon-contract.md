@@ -1,12 +1,13 @@
 # ADR 0021 — The fleet UI's daemon contract: the mesh-status read + file-mediated relay selection
 
-> **Status:** Accepted (2026-07-10). Ratified with the byzantion/phase-6 PRD
+> **Status:** Accepted
+> **Date:** 2026-07-10
+> **Ratified:** 2026-07-10 — with the byzantion/phase-6 PRD
 > ([`phase-6-fleet-ui-and-relay-selection.md`](../prds/byzantion/phase-6-fleet-ui-and-relay-selection.md)
 > — ledger entries 1–2 and 5–6); discharges the `future/0043` §2
 > "nested UX in the app" landing the phase-5 PRD deferred here, and
 > records the live-reload upgrade path as `future/0045` with its
 > triggers, per the operator's sign-off rider.
-> **Date:** 2026-07-10
 > **References:**
 > [`future/0043`](../future/0043-authorized-relay-set-and-relay-entitlement.md)
 > §1–§2 (the ceiling + the selection-policy layer),

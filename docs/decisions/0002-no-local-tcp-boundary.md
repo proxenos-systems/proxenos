@@ -1,7 +1,8 @@
 # ADR 0002 — No local TCP boundary, ever
 
-> **Status:** Accepted (backfilled 2026-05-21 from conversation history; original decision: May 2025)
-> **Date of decision:** ~May 2025
+> **Status:** Accepted
+> **Date:** 2026-05-21
+> **Original decision:** ~May 2025; backfilled 2026-05-21 from conversation history
 > **Related:** [architecture/principles.md](../architecture/principles.md) Principle 2, [decisions/0001-language-rust.md](./0001-language-rust.md)
 > **Owner:** founder
 

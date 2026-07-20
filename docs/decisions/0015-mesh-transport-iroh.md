@@ -1,12 +1,13 @@
 # ADR 0015 — Mesh transport: iroh / dial-by-EndpointId
 
-> **Status:** Accepted (2026-07-01) — ratified on owner review of the recorded
-> evidence (`docs/spikes/iroh-mesh-transport.md`; `spikes/iroh-mesh/results/`: H1
+> **Status:** Accepted
+> **Date:** 2026-07-01
+> **Ratified:** 2026-07-01 — on owner review of the recorded evidence
+> (`docs/spikes/iroh-mesh-transport.md`; `spikes/iroh-mesh/results/`: H1
 > one-way door, H5 frames-ride-iroh, H9 provision/revoke — all PASS), with the
 > deferral framing amended (the un-exercised Custom-relay path is a mesh-phase
 > **entry gate**, see Consequences) and the format-freeze checklist recorded below.
 > The "(on acceptance)" qualifiers in this header are now operative.
-> **Date:** 2026-07-01
 > **Supersedes (on acceptance):** the WireGuard-specific data-plane statements of
 > [ADR 0011](0011-device-cert-format-and-trust-chain.md) (decision 1 keys-list,
 > decision 3 `mesh_ip`, and the "separate X25519 WireGuard key / boringtun"

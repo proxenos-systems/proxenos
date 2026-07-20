@@ -1,10 +1,11 @@
 # ADR 0017 — The fleet inference data plane (`proxenos/inference/1`)
 
-> **Status:** Accepted (2026-07-07). Ratified with the byzantion/phase-4 PRD
+> **Status:** Accepted
+> **Date:** 2026-07-07
+> **Ratified:** 2026-07-07 — with the byzantion/phase-4 PRD
 > ([`phase-4-fleet-aware-routing.md`](../prds/byzantion/phase-4-fleet-aware-routing.md)
 > — the milestone specs implement this ADR; the PRD's contract section is
 > the normative inventory).
-> **Date:** 2026-07-07
 > **References:** [ADR 0012](0012-zero-knowledge-boundary.md) §5 (the
 > commitment this realizes; the data-inventory pattern),
 > [ADR 0015](0015-mesh-transport-iroh.md) (transport; symmetric admission),

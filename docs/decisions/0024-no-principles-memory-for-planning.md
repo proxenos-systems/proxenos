@@ -1,6 +1,6 @@
 # ADR 0024 — No principles-doc memory for planning sessions
 
-> **Status:** Accepted (2026-07-19)
+> **Status:** Accepted
 > **Date:** 2026-07-19
 
 Evaluated principles-doc memory A/B/C (none / verbatim principles doc / compact
