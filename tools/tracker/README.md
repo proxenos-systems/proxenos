@@ -9,12 +9,15 @@ header grammar** the lint enforces.
 ```
 node tools/tracker/tracker.mjs lint     # validate schemas + index freshness (CI: docs-tracker)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
+node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
+                                        # reconcile GitHub issues to the docs (CI: tracker.yml)
 ```
 
 Corpora in scope: `docs/decisions/` (live). `docs/future/` joins with its
-normalization pass, and the `sync` subcommand (the GitHub-issue reconciler)
-lands with the sync workflow — both flip the single `SCOPES` switch in
-`tracker.mjs`, nothing else.
+normalization pass by flipping the single `SCOPES` switch in `tracker.mjs`,
+nothing else. `sync` runs from `.github/workflows/tracker.yml` (pushes to
+`main`, a daily cron, manual dispatch); locally it rides your `gh` login and
+`--dry-run` is read-only.
 
 ## Header grammar
 
