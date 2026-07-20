@@ -1,0 +1,47 @@
+name: Docs tracker sync
+
+# Reconciles GitHub issues to the tracked docs (ADR 0025; semantics in
+# tools/tracker/README.md). One-way: the docs are the source of truth, manual
+# issue edits are reverted. Loop-safe by construction — GITHUB_TOKEN events
+# don't trigger workflows, and the sync never writes repo content.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/decisions/**'
+      - 'docs/future/**'
+      - 'tools/tracker/**'
+  workflow_dispatch:
+  schedule:
+    # Daily drift catch (manual issue edits between pushes). Known caveats,
+    # both accepted: schedule events can be delayed at peak times, and on a
+    # public repo the cron auto-disables after 60 days of repo inactivity.
+    - cron: '17 6 * * *'
+
+permissions:
+  contents: read
+  issues: write
+
+# Overlapping runs (push + cron) would double-create and double-comment.
+# Cancellation is safe because the reconciler is idempotent — the newest run
+# always reflects the newest tree.
+concurrency:
+  group: tracker-sync
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Reconcile issues to docs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/tracker/tracker.mjs sync
+      - name: Idempotency self-check
+        # A second pass must find nothing to do — this makes the
+        # zero-writes-on-no-change invariant self-enforcing in CI.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/tracker/tracker.mjs sync --dry-run --expect-clean

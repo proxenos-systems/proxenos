@@ -1,13 +1,19 @@
-# 0026 — Thinking/reasoning models on the inference endpoint
+# future/0026 — Thinking/reasoning models on the inference endpoint
 
-**Severity:** low (output-quality + operability consideration for self-hosted
-reasoning models; not a correctness or security defect). The v1.0 endpoint is
-unaffected with non-thinking models, or with any backend that emits structured
-reasoning.
-
-**Status:** documented; **no Proxenos change intended**. The clean paths already
-exist (below); the gap is purely backend-side, so this records the reasoning so a
-future session does not re-derive it — or "fix" it in the wrong layer.
+> **Status:** Open
+> **Kind:** design-input
+> **Severity:** low
+> **Blocking:** Not blocking; output-quality/operability consideration for
+> self-hosted reasoning models. The v1.0 endpoint is unaffected with
+> non-thinking models or structured-reasoning backends; the gap is
+> backend-side. No Proxenos change intended.
+> **Note:** Documented; **no Proxenos change intended**. The clean paths
+> already exist (below); the gap is purely backend-side, so this records the
+> reasoning so a future session does not re-derive it — or "fix" it in the
+> wrong layer. Output-quality + operability consideration for self-hosted
+> reasoning models; not a correctness or security defect. The v1.0 endpoint is
+> unaffected with non-thinking models, or with any backend that emits
+> structured reasoning.
 
 ## Observation
 

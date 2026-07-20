@@ -1,12 +1,13 @@
 # ADR 0019 — Mesh-cert format v2: the authorized relay set + signature domain separation
 
-> **Status:** Accepted (2026-07-07). Ratified with the byzantion/phase-5 PRD
+> **Status:** Accepted
+> **Date:** 2026-07-07
+> **Ratified:** 2026-07-07 — with the byzantion/phase-5 PRD
 > ([`phase-5-fleet-discovery-and-embedded-coordinator.md`](../prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md)
 > — ledger entries 1–6); the format-bump ADR event `future/0043` §4 and
 > `future/0042` both name, taken deliberately and ONCE: the relay set and
 > the domain-separation hardening ride the SAME bump, exactly as the
 > pairing rule records.
-> **Date:** 2026-07-07
 > **References:**
 > [`future/0043`](../future/0043-authorized-relay-set-and-relay-entitlement.md)
 > §1/§2/§4 (the transparency requirement, the ceiling/policy split, the

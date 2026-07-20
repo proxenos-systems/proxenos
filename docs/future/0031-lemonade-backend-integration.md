@@ -1,19 +1,26 @@
-# 0031 — Lemonade backend integration (Strix Halo) and the reasoning-preservation fork
+# future/0031 — Lemonade backend integration (Strix Halo) and the reasoning-preservation fork
 
-**Severity:** Deferred feature.
-
-**Status:** **Deferred pending upstream.** `BackendKind::Lemonade` is reserved
-(`proxenos-pools` codec `BackendKindLemonade`; `types.rs` — "Lemonade on AMD,
-fronts ROCm / Vulkan / FastFlowLM"); no adapter exists. The integration forks
-into two very differently-sized paths depending on how Lemonade upstream resolves
-its Anthropic-endpoint reasoning handling (issue #1370 / PR #1423). This stub
-records the decision, the locked findings from the deployment + integration
-deep-dive, and the trigger — so a future session does not re-derive them, or
-commit to the expensive path while the cheap one is about to become available. A
-**build-vs-adopt spike (resolved 2026-06-30, § below)** additionally settled *how*
-Path B's translation would land if it is ever built: **stopgap-and-wait now;
-build-pairwise-natively (not adopt) if reasoning-fidelity-now is ever forced;
-never a permanent IR subsystem.**
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking v1.0/v1.x; `BackendKind::Lemonade` is reserved
+> (`proxenos-pools` codec + `types.rs`) with no adapter. Forks into two
+> differently-sized paths pending how Lemonade upstream resolves its
+> Anthropic-endpoint reasoning handling (issue #1370 / PR #1423→#2187). **Build-vs-adopt
+> spike resolved 2026-06-30: stopgap-and-wait; build-pairwise-not-adopt if
+> forced.** Trigger = upstream native `/v1/messages` preserves thinking (vLLM +
+> llama.cpp already do; Lemonade in-flight), or v1.x AMD / Strix Halo demand.
+> **Note:** **Deferred pending upstream.** `BackendKind::Lemonade` is reserved
+> (`proxenos-pools` codec `BackendKindLemonade`; `types.rs` — "Lemonade on AMD,
+> fronts ROCm / Vulkan / FastFlowLM"); no adapter exists. The integration forks
+> into two very differently-sized paths depending on how Lemonade upstream
+> resolves its Anthropic-endpoint reasoning handling (issue #1370 / PR #1423).
+> This stub records the decision, the locked findings from the deployment +
+> integration deep-dive, and the trigger — so a future session does not
+> re-derive them, or commit to the expensive path while the cheap one is about
+> to become available. A **build-vs-adopt spike (resolved 2026-06-30, § below)**
+> additionally settled *how* Path B's translation would land if it is ever
+> built: **stopgap-and-wait now; build-pairwise-natively (not adopt) if
+> reasoning-fidelity-now is ever forced; never a permanent IR subsystem.**
 
 ## What this is
 

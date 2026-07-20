@@ -1,17 +1,22 @@
-# 0021 — Host inference listener: disclosure + the non-loopback / multi-tenant triggers
+# future/0021 — Host inference listener: disclosure + the non-loopback / multi-tenant triggers
 
-**Severity:** low (v1.0/8r hardened the live gap; this tracks the remaining
-revisit triggers, not an open defect)
-
-**Status:** the DNS-rebinding-via-browser vector is **closed** at v1.0/8r
-(`host_loopback_guard` + the `LoopbackOnly` accept filter, `proxenos-endpoint`).
-What remains here is forward-compat: the conditions under which the host
-listener's "no caller authentication" posture would have to change.
-
-**First flagged:** the Fable-5 post-0.7.0 review (Finding A), reconciled and
-re-rated at v1.0/8r (2026-06-14). Supersedes the earlier "deferred bearer-token"
-framing — a listener-local token is the **wrong primitive**, not a deferred TODO
-(see below).
+> **Status:** Open
+> **Kind:** hardening
+> **Severity:** low
+> **Blocking:** Not blocking; the DNS-rebinding-via-browser vector is closed at
+> v1.0/8r (Origin/Host guard). Tracks the non-loopback/TLS +
+> multi-tenant-propagation revisit triggers, and records why a listener-local
+> token is the wrong primitive.
+> **Note:** v1.0/8r hardened the live gap; this tracks the remaining revisit
+> triggers, not an open defect. The DNS-rebinding-via-browser vector is
+> **closed** at v1.0/8r (`host_loopback_guard` + the `LoopbackOnly` accept
+> filter, `proxenos-endpoint`). What remains here is forward-compat: the
+> conditions under which the host listener's "no caller authentication" posture
+> would have to change.
+> **First flagged:** the Fable-5 post-0.7.0 review (Finding A), reconciled and
+> re-rated at v1.0/8r (2026-06-14). Supersedes the earlier "deferred
+> bearer-token" framing — a listener-local token is the **wrong primitive**,
+> not a deferred TODO (see below).
 
 ## What v1.0 has
 

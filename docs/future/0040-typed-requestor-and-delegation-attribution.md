@@ -1,7 +1,23 @@
 # future/0040 — Typed `Requestor` introduction + delegation (on-behalf-of) attribution
 
-> **Status:** Deferred — trigger-bound (two named triggers below).
-> **Severity:** Low — deferred refinement; the concept is expressible today, untyped.
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Severity:** low
+> **Blocking:** Not blocking; the concept is expressible today, untyped.
+> Tracks introducing Amendment 03 Principle 14's typed `Requestor` (never
+> built — v1 flattened it to the four nullable actor columns + a threaded
+> `SessionId`; the immediate-requestor kind is recorded implicitly by column
+> population: user-direct / agent-via-`actor_sandbox` / kernel-all-`None`)
+> and the first-class delegation (on-behalf-of) chain, which today is
+> derivable via capability issuance + sandbox ownership joins. Triggers: the
+> mesh ingress (`Requestor::FleetPeer` + the `future/0022` envelope) or
+> strategos agent-spawns-agent (`future/0017`) — whichever lands first.
+> **Note:** PARTIALLY LANDED — the typed `Requestor` half shipped at
+> byzantion/3.2 (`Session`/`Kernel`/`FleetPeer`, `#[non_exhaustive]`;
+> trigger 1, the mesh ingress, fired); the delegation (on-behalf-of) half
+> remains open. (Pre-3.2 header text:) Deferred — trigger-bound (two named
+> triggers below). Low — deferred refinement; the concept is expressible
+> today, untyped.
 > **Date:** 2026-07-03
 > **Depends on:** `docs/architecture/amendments/03-fleet-product-v1.md` Principle 14
 > (the original `Requestor` design this note tracks the introduction of).

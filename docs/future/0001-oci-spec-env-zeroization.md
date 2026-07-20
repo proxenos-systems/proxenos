@@ -1,8 +1,13 @@
-# Future 0001 — `oci_spec` env zeroization gap
+# future/0001 — `oci_spec` env zeroization gap
 
-> **Status:** Closed (2026-05-21) via Option C — control-channel-first-frame
-> credential delivery.
-> **Severity:** Minor (when open). The closure work landed in
+> **Status:** Resolved
+> **Kind:** defect
+> **Severity:** minor
+> **Resolved:** v1.0 prelim-housekeeping H.3 (2026-05-21) — Option C,
+> control-channel-first-frame credential delivery.
+> **Blocking:** Not blocking any release; addressed by v1.0/prelim-housekeeping
+> if Claude Code can land it cleanly
+> **Note:** Minor (when open). The closure work landed in
 > `prds/v1-prelim-housekeeping.md` H.3.
 > **First flagged:** Phase 3 close-out (May 2026); revisited during May 2026
 > code review.

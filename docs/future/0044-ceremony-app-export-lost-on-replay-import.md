@@ -1,17 +1,32 @@
 # future/0044 — Proxenos Root ceremony app loses the signed-snapshot export after a subsequent ceremony import
 
-> **Status:** Resolved (byzantion/5.2, operator-approved scope rider — the
+> **Status:** Resolved
+> **Kind:** defect
+> **Severity:** medium
+> **Resolved:** byzantion/5.2 (2026-07-09) — signed artifacts persist under
+> `Documents/SignedArtifacts/epoch-<N>/` with the per-epoch export list
+> decoupled from import state; the epoch-7-phantom hazard and its
+> export-first workaround are retired.
+> **Blocking:** signed artifacts now persist under the app's
+> `Documents/SignedArtifacts/epoch-<N>/` (public material only: root pub +
+> signed snapshot) with a standing per-epoch export list DECOUPLED from
+> import state; importing a later request — including the monotonic-guard
+> replay — can no longer clobber an already-signed snapshot's export. The
+> pre-fix hazard (surfaced live at byzantion/4.4 as the epoch-7 phantom) and
+> its export-first workaround are retired; the m55 three-pass runbook no
+> longer depends on operator discipline here.
+> **Note:** Resolved (byzantion/5.2, operator-approved scope rider — the
 > milestone was already rewriting `ContentView`/`CeremonyEngine`). Fix
 > directions (1) + (2) below, together: signed artifacts persist under the
 > app's `Documents/SignedArtifacts/epoch-<N>/` (public material only — root
 > pub + signed snapshot) and a standing per-epoch export list is DECOUPLED
 > from import state, so the monotonic-guard replay re-import can no longer
 > clobber an export. Originally: Open — a real bug surfaced live at
-> byzantion/4.4 (the m44 run).
-> **Severity:** Medium — a signed epoch's snapshot can be lost, forcing an
-> epoch advance to recover; no security compromise (the SE root is intact and
-> the monotonic guard is unaffected), but it is a data-loss hazard in the
-> root-of-trust ceremony flow and it cost a live run an extra epoch.
+> byzantion/4.4 (the m44 run). (Original Severity:) Medium — a signed epoch's
+> snapshot can be lost, forcing an epoch advance to recover; no security
+> compromise (the SE root is intact and the monotonic guard is unaffected),
+> but it is a data-loss hazard in the root-of-trust ceremony flow and it cost
+> a live run an extra epoch.
 > **Date:** 2026-07-09 (recorded at byzantion/4.4, from the m44 live run).
 > **Related:** [[0041-phone-app-packaging-and-third-party-surfacing]] (the ios/
 > "Proxenos Root" app); the byzantion/4.4 close text (run-surfaced app finding);

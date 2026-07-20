@@ -1,16 +1,24 @@
-# 0022 — Cross-host capability token (signed envelope for v2 mesh delegation)
+# future/0022 — Cross-host capability token (signed envelope for v2 mesh delegation)
 
-**Severity:** deferred feature (v2.0 mesh; not blocking v1.0 / v1.x)
-
-**Status:** the seam is decided-on-paper here; the token machinery is **not**
-built in v1.x (no consumer exists — mesh is v2.0, ADR-0005). This converts the
-orphaned `docs/foundation/phase-2-capability-system.md:778` checkpoint
-("Verify during Phase 7 design") into a tracked forward-compat note.
-
-**First flagged:** `phase-2-capability-system.md` (foundation), as a "verify
-during Phase 7 design" checkpoint that never ran — v1.0/phase-7 was repurposed to
-the inference endpoint and mesh moved to v2.0 (ADR-0005). Reconciled at v1.0/8r
-(2026-06-14, the Fable-5 review's Finding B).
+> **Status:** Resolved
+> **Kind:** deferred-feature
+> **Resolved:** byzantion/3.1–3.2 (2026-07-07) — the Ed25519 capability
+> envelope + the envelope-gated mesh ingress shipped (`Requestor::FleetPeer`;
+> see ADR 0017 and the byzantion/phase-3 PRD).
+> **Blocking:** Not blocking v1.0/v1.x; v2.0 mesh. The signed Ed25519 envelope
+> (issuing-node + audience) over the grant that makes `Requestor::FleetPeer`
+> non-forgeable. Converts the orphaned phase-2 "verify during Phase 7"
+> checkpoint into a tracked seam (Finding B).
+> **Note:** (pre-build header text:) the seam is decided-on-paper here; the
+> token machinery is **not** built in v1.x (no consumer exists — mesh is v2.0,
+> ADR-0005). This converts the orphaned
+> `docs/foundation/phase-2-capability-system.md:778` checkpoint ("Verify during
+> Phase 7 design") into a tracked forward-compat note. (Pre-build severity:)
+> deferred feature (v2.0 mesh; not blocking v1.0 / v1.x).
+> **First flagged:** `phase-2-capability-system.md` (foundation), as a "verify
+> during Phase 7 design" checkpoint that never ran — v1.0/phase-7 was
+> repurposed to the inference endpoint and mesh moved to v2.0 (ADR-0005).
+> Reconciled at v1.0/8r (2026-06-14, the Fable-5 review's Finding B).
 
 ## What v1.0 has
 

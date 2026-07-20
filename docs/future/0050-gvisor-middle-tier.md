@@ -1,9 +1,14 @@
 # future/0050 — gVisor / `runsc` as a middle isolation tier
 
-> **Status: Open** (recorded at the byzantion/phase-8 kickoff, 2026-07-16 —
-> carrying forward the strong-isolation sketch's own "keep documented"
-> recommendation).
-> **Severity:** Optional hardening; no known demand.
+> **Status:** Open
+> **Kind:** hardening
+> **Blocking:** Not blocking; the strong-isolation sketch's option C carried
+> forward — a user-space-kernel middle rung between the youki container and
+> the Firecracker tier. Trigger: a KVM-less deployment demanding
+> stronger-than-container isolation.
+> **Note:** Recorded at the byzantion/phase-8 kickoff, 2026-07-16 — carrying
+> forward the strong-isolation sketch's own "keep documented" recommendation.
+> (Original Severity:) Optional hardening; no known demand.
 > **Trigger:** a KVM-less deployment (CI runners, nested virt, locked-down
 > hosts) demanding stronger-than-container isolation — the one constituency
 > neither existing Linux tier serves (the youki container needs no KVM but

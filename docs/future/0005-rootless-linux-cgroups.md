@@ -1,24 +1,30 @@
-# Future 0005 — rootless cgroups for the native-Linux backend
+# future/0005 — rootless cgroups for the native-Linux backend
 
-> **Status:** RESOLVED in 4.9 (Option 1, systemd cgroup manager). A non-root
-> daemon (`host_uid != 0`) now hands youki a systemd `user.slice:proxenos:<id>`
-> cgroup path; the systemd manager creates a transient scope under the delegated
-> user slice over the per-user session bus, and the supervisor derives the cgroup
-> fs path from `/proc/<init_pid>/cgroup`. The full `native_linux` integration
-> suite runs (not skips) and passes rootless. **Scoping:** rootless drops the
-> mount-level read-only rootfs (youki 0.6.0 cannot remount root RO in a user
-> namespace) and relies on landlock alone, which is landlock-ABI-dependent (≥6.2
-> for full parity; see the "rootless RO" rule in docs/architecture/invariants.md).
-> Both modes work and auto-select on `host_uid`. Per **ADR 0008 (Accepted)**
-> rootless is the default and root is the explicit fallback; the operator-facing
-> mode reporting + root-mode coverage are a pre-release step
-> (release-engineering-followups.md). The original analysis below is retained for
-> context.
->
+> **Status:** Resolved
+> **Kind:** limitation
+> **Resolved:** foundation/4.9 — Option 1, systemd cgroup manager (rootless
+> user.slice scopes).
+> **Blocking:** Not blocking any release (prod `proxd` runs privileged);
+> dev/test ergonomics. Proper fix (rootless → systemd user-slice) is its own
+> milestone
+> **Note:** A non-root daemon (`host_uid != 0`) now hands youki a systemd
+> `user.slice:proxenos:<id>` cgroup path; the systemd manager creates a
+> transient scope under the delegated user slice over the per-user session
+> bus, and the supervisor derives the cgroup fs path from
+> `/proc/<init_pid>/cgroup`. The full `native_linux` integration suite runs
+> (not skips) and passes rootless. **Scoping:** rootless drops the mount-level
+> read-only rootfs (youki 0.6.0 cannot remount root RO in a user namespace)
+> and relies on landlock alone, which is landlock-ABI-dependent (≥6.2 for full
+> parity; see the "rootless RO" rule in docs/architecture/invariants.md). Both
+> modes work and auto-select on `host_uid`. Per **ADR 0008 (Accepted)**
+> rootless is the default and root is the explicit fallback; the
+> operator-facing mode reporting + root-mode coverage are a pre-release step
+> (release-engineering-followups.md). The original analysis below is retained
+> for context.
 > **Status (original):** Open.
-> **Severity:** Minor. Dev/test ergonomics only — production `proxd` runs
-> privileged (root or with a delegated cgroup subtree), so this does not
-> affect shipped behavior. It blocks running the create-dependent
+> **Severity (original):** Minor. Dev/test ergonomics only — production
+> `proxd` runs privileged (root or with a delegated cgroup subtree), so this
+> does not affect shipped behavior. It blocks running the create-dependent
 > `native_linux` integration tests on an unprivileged dev host.
 > **First flagged:** v1.0/3.4 egress verification on x86_64 Aurora
 > (2026-05-31).

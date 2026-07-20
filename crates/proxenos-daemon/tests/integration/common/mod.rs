@@ -620,7 +620,7 @@ pub fn real_internet_skip_reason() -> Option<&'static str> {
 /// kernel-7.0 / landlock-ABI-5 devbox, where the same drive PASSES even with no
 /// controlling terminal in the process tree, so it cannot be debugged or fixed
 /// blind. Left opt-in, hosted CI skips cleanly and the devbox (which exports the
-/// var) exercises the full attach. See `docs/future/0021` for the gap and the
+/// var) exercises the full attach. See `docs/future/0052` for the gap and the
 /// rootless-operationalization follow-up it belongs to.
 pub fn live_pty_skip_reason() -> Option<&'static str> {
     match std::env::var_os("PROXENOS_LIVE_PTY_TESTS") {
@@ -628,7 +628,7 @@ pub fn live_pty_skip_reason() -> Option<&'static str> {
         _ => Some(
             "PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; \
              hosted rootless CI cannot stand up the in-container PTY \
-             substrate — see docs/future/0021)",
+             substrate — see docs/future/0052)",
         ),
     }
 }

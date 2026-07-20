@@ -1,13 +1,14 @@
 # ADR 0020 — The embedded coordinator: the coord serving half in proxd, under the ZDR guard
 
-> **Status:** Accepted (2026-07-07). Ratified with the byzantion/phase-5 PRD
+> **Status:** Accepted
+> **Date:** 2026-07-07
+> **Ratified:** 2026-07-07 — with the byzantion/phase-5 PRD
 > ([`phase-5-fleet-discovery-and-embedded-coordinator.md`](../prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md)
 > — ledger entries 7–9); executes the `future/0043` §7 operator-ratified
 > plan of record (2026-07-06) — this is the ADR + deliberate routing
 > growth + tripwire retirement that plan required, with its one reopening
 > gate (the ZDR-inside-a-persistent-daemon guard) designed FIRST and
 > examined below.
-> **Date:** 2026-07-07
 > **References:**
 > [`future/0043`](../future/0043-authorized-relay-set-and-relay-entitlement.md)
 > §6/§7 (the plan of record; the LAN-only posture this answers with zero

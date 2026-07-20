@@ -1,11 +1,17 @@
-# Future 0009 — rootless systemd-user wedges under concurrent container creation
+# future/0009 — rootless systemd-user wedges under concurrent container creation
 
-> **Status:** Open (mitigated in tests by serialization).
-> **Severity:** Minor. Affects the rootless `native_linux.rs` integration suite
-> when many create-dependent tests run concurrently; does NOT affect CI (those
-> tests self-skip on unprivileged runners) and does NOT affect production
-> (`proxd` creates sandboxes on demand, not in a ~13-wide burst). A dev-host
-> test-reliability issue, now worked around.
+> **Status:** Open
+> **Kind:** defect
+> **Severity:** minor
+> **Blocking:** Not blocking; dev-host test reliability only (CI tests
+> self-skip on unprivileged). Mitigated: the live suites serialize container
+> creation
+> **Note:** Mitigated in tests by serialization. Affects the rootless
+> `native_linux.rs` integration suite when many create-dependent tests run
+> concurrently; does NOT affect CI (those tests self-skip on unprivileged
+> runners) and does NOT affect production (`proxd` creates sandboxes on
+> demand, not in a ~13-wide burst). A dev-host test-reliability issue, now
+> worked around.
 > **First flagged:** v1.0/phase-4.9, on x86_64 Aurora (rootless, systemd-user
 > cgroups).
 > **Owner:** founder

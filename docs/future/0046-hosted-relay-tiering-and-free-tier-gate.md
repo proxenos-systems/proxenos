@@ -1,12 +1,27 @@
 # future/0046 — Hosted relay tiering: free peer-to-peer, paid fallback
 
-> **Status:** Recorded design direction — operator-stated at the
+> **Status:** Open
+> **Kind:** design-input
+> **Blocking:** Not blocking; the product build-out of `0043` §5 — "free
+> peer-to-peer, paid fallback": hosted relays assist connection
+> establishment for every mesh free, sustained relayed-fallback transport is
+> the paid tier. Records the free-tier gate mechanism with implementability
+> verdicts against the pinned iroh-relay 1.0.1 (time-shaped
+> grace-then-disconnect buildable today; byte-shaped + trickle are named
+> upstream asks), the voucher-as-registration multi-tenant hosted agora, the
+> tag-98 UI signal (tier is mesh-side knowledge; audit kinds stay 51), and
+> the licensing/ZK placement (gate AGPL, entitlement source `ee/`, the ADR
+> 0012 conceded row spelled). CGNAT policy + the IAP surface deliberately
+> open. Trigger for the ADR: the byzantion/phase-9 (billing; 8 → 9 at the
+> phase-8 Firecracker kickoff) kickoff or the first billed hosted-relay
+> deployment.
+> **Note:** Recorded design direction — operator-stated at the
 > byzantion/phase-6 kickoff (2026-07-10). The build-out of `future/0043` §5;
-> feeds byzantion/phase-9 (billing; shifted 7 → 8 at the 2026-07-13 phase-7 kickoff, 8 → 9 at the 2026-07-16 phase-8
-> "Windows seat" kickoff). The mechanism options below are verified
-> against the pinned iroh-relay 1.0.1 sources; nothing here is implemented;
-> nothing here is a defect.
-> **Severity:** none — design input (product/architecture direction).
+> feeds byzantion/phase-9 (billing; shifted 7 → 8 at the 2026-07-13 phase-7
+> kickoff, 8 → 9 at the 2026-07-16 phase-8 "Windows seat" kickoff). The
+> mechanism options below are verified against the pinned iroh-relay 1.0.1
+> sources; nothing here is implemented; nothing here is a defect. (Original
+> Severity:) none — design input (product/architecture direction).
 > **Date:** 2026-07-10.
 > **Related:** `0043-authorized-relay-set-and-relay-entitlement.md` §5 (the
 > voucher design this builds out), `0039-ee-entitlement-gate.md` (the `ee/`

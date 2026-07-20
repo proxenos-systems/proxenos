@@ -1,6 +1,12 @@
-# 0019 — PTY reattach after client disconnect
+# future/0019 — PTY reattach after client disconnect
 
-**Severity:** low (deliberate v1.0 scope cut, recorded at v1.0/8.1)
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Severity:** low
+> **Blocking:** Not blocking v1.0 (deliberate scope cut, v1.0/8.1); client
+> disconnect = SIGHUP hangup, no reattach. Trigger = an operator-facing
+> reattach need.
+> **Note:** Deliberate v1.0 scope cut, recorded at v1.0/8.1.
 
 ## What
 

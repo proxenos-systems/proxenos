@@ -1,13 +1,23 @@
-# 0036 — Windows DPAPI / Credential-Manager custody (the per-user thesis's credential half)
+# future/0036 — Windows DPAPI / Credential-Manager custody (the per-user thesis's credential half)
 
-**Severity:** Deferred feature — a hard gate for the production Windows posture.
-
-**Status:** **CLOSED IN FULL (byzantion/7.3, 2026-07-15 — both halves).**
-Deferred out of v1.0/phase-12 M12.5b (the privilege split) per the owner decision.
-The privilege *split* landed (the per-user daemon delegates the elevated HCS
-lifecycle to a narrow helper and never runs as SYSTEM); this stub tracked the
-**credential half** that completes the "per-user daemon" thesis. Two halves,
-split across two phase-7 milestones, both discharged:
+> **Status:** Resolved
+> **Kind:** deferred-feature
+> **Resolved:** byzantion/7.3 (2026-07-15) — CLOSED IN FULL, both halves
+> (keyring `windows-native` custody + the owner-only-DACL keyfile arm).
+> **Blocking:** A hard gate for the production Windows posture, deferred out of
+> v1.0/phase-12 M12.5b (the privilege split landed; this is its credential
+> half). The per-user-daemon thesis rests on user-scoped DPAPI /
+> Credential-Manager custody, which is unwired (`keyring` has no
+> `windows-native` feature; the Windows daemon runs with
+> `PROXENOS_SKIP_BACKEND_DOCTOR`). Enable + verify per-user custody before
+> offering the native-Windows tier as production.
+> **Note:** Deferred feature — a hard gate for the production Windows posture.
+> **CLOSED IN FULL (byzantion/7.3, 2026-07-15 — both halves).** Deferred out of
+> v1.0/phase-12 M12.5b (the privilege split) per the owner decision. The
+> privilege *split* landed (the per-user daemon delegates the elevated HCS
+> lifecycle to a narrow helper and never runs as SYSTEM); this stub tracked the
+> **credential half** that completes the "per-user daemon" thesis. Two halves,
+> split across two phase-7 milestones, both discharged:
 
 - **Half a — the broker-secret vault (keyring): DONE at byzantion/7.2.** `keyring`'s
   `windows-native` feature is on; the Windows daemon boots doctor-enabled against

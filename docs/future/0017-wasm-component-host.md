@@ -1,7 +1,13 @@
-# Future 0017 — WASM component host: invocation plugins + the `strategos` resident orchestrator
+# future/0017 — WASM component host: invocation plugins + the `strategos` resident orchestrator
 
-> **Status:** Deferred (design recorded; no code in v1.0; the in-tree reservations from foundation 4.6 are this doc's surface).
-> **Severity:** Deferred capability — the v2/v3 era. Nothing in v1.0 blocks on it; the near-term path for orchestrator runtimes is a plain recipe (§"The near-term path").
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking v1.0; the component-host primitive + `strategos`
+> resident orchestrator are the v2/v3 era. Tags 46–49 reserved untouched.
+> **Note:** Design recorded; no code in v1.0; the in-tree reservations from
+> foundation 4.6 are this doc's surface. Deferred capability — the v2/v3 era.
+> Nothing in v1.0 blocks on it; the near-term path for orchestrator runtimes
+> is a plain recipe (§"The near-term path").
 > **First flagged:** 2026-06-10, post-phase-4 architecture review (the "does 4.6 make sense?" question), extended by the resident-orchestrator scenario.
 > **Owner:** founder
 > **Related:** `docs/foundation/phase-4-summary.md` (the 4.6 deferral), `crates/proxenos-sandbox/src/spec.rs` (`SandboxKindRequest::Wasm`, `wasm_fuel`, `wasm_epoch_deadline_ms`), `proto/ipc.proto` (tags 46–49 reserved), [`0014`](./0014-pool-observability-and-orchestrated-multiplexing.md) §2, [`0015`](./0015-recipe-base-image-layering.md) §2, [`0016`](./0016-in-sandbox-plain-http-inference.md), [`0033`](./0033-federation-routing-capability-performance.md) (the federation-aware `RouteScorer` policy installs at this seam), the future `strategos` repo.

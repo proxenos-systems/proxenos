@@ -1,8 +1,14 @@
-# Future 0006 — bounding capability-issuance authority for non-root principals
+# future/0006 — bounding capability-issuance authority for non-root principals
 
-> **Status:** Open. Design problem deferred to v2/v3.
-> **Severity:** Minor in v1 (not a live gap — see below); becomes load-bearing
-> the moment a non-root principal can hold `CapabilityIssue`.
+> **Status:** Open
+> **Kind:** hardening
+> **Severity:** minor
+> **Blocking:** Not blocking v1 (ADR 0007 D1 closes the reachable escalation;
+> only the host owner=root holds `CapabilityIssue`). Load-bearing once v2/v3
+> non-root principals can hold issue authority
+> **Note:** Design problem deferred to v2/v3. Minor in v1 (not a live gap —
+> see below); becomes load-bearing the moment a non-root principal can hold
+> `CapabilityIssue`.
 > **First flagged:** ADR 0007 (2026-06-01), during the sandbox-session authority
 > hardening, when a strict delegation-bound was implemented and then dropped.
 > **Owner:** founder

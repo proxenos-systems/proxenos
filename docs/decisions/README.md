@@ -7,13 +7,21 @@ Architectural Decision Records (ADRs). Each ADR captures a specific decision and
 Each ADR is a markdown file named `NNNN-<short-slug>.md` where `NNNN` is a zero-padded sequence number (`0001`, `0002`, etc.). The slug is a few words describing the decision.
 
 Standard sections:
-- **Status:** `Proposed | Accepted | Superseded | Deprecated`
-- **Date:** when the decision was made
+- **Status:** `Draft | Proposed | Accepted | Superseded | Deprecated` — a single
+  token; narrative (ratification detail, implementation notes) goes in other
+  header fields (`Ratified:`, `Note:`, …) or the body
+- **Date:** when the decision was made, as a bare `YYYY-MM-DD`
+- **Superseded-by:** `ADR NNNN` — required when Status is `Superseded`
 - **Context:** what problem we're solving
 - **Decision:** what we decided
 - **Consequences:** what follows from this decision
 - **Alternatives considered:** what else we looked at and why we rejected it
-- **Related / Supersedes / Superseded by:** pointers to related ADRs and amendments
+- **Related / Supersedes:** pointers to related ADRs and amendments
+
+The header format (H1 + the Status/Date fields) is machine-read: it drives the
+generated index below and the GitHub tracking issues (ADR 0025), and is
+enforced by `node tools/tracker/tracker.mjs lint` in CI. See
+[`tools/tracker/README.md`](../../tools/tracker/README.md) for the exact grammar.
 
 ## ADRs vs. amendments vs. PRDs
 
@@ -25,14 +33,18 @@ When the same change touches all three, write the ADR first (decision + rational
 
 ## Index
 
+The table between the markers is generated from the ADR files by
+`node tools/tracker/tracker.mjs index` — edit the files, not the table.
+
+<!-- tracker:index:begin -->
 | # | Title | Status |
 |---|---|---|
 | [0001](./0001-language-rust.md) | Language choice: Rust | Accepted |
 | [0002](./0002-no-local-tcp-boundary.md) | No local TCP boundary, ever | Accepted |
 | [0003](./0003-inference-backends.md) | Inference backend selection: oMLX, Lemonade, vLLM | Accepted |
 | [0004](./0004-v1-product-pivot-fleet-orchestration.md) | v1 product pivot: fleet orchestration | Accepted |
-| [0005](./0005-defer-mesh-to-v2.md) | Defer mesh to v2 (v1 single-machine) | Accepted |
-| [0006](./0006-platform-with-sandboxed-harnesses.md) | Platform with sandboxed harnesses; agent-OS as continuous evolution | Accepted |
+| [0005](./0005-defer-mesh-to-v2.md) | Defer mesh to v2.0; ship single-machine v1.0 first | Accepted |
+| [0006](./0006-platform-with-sandboxed-harnesses.md) | Platform-with-sandboxed-harnesses positioning; agent-OS as continuous evolution | Accepted |
 | [0007](./0007-sandbox-session-authority-hardening.md) | Sandbox-session authority hardening: structural sandbox isolation | Accepted |
 | [0008](./0008-rootless-by-default.md) | Rootless-first native-Linux backend (root as explicit fallback) | Accepted |
 | [0009](./0009-agpl-open-core-and-cla.md) | AGPL open-core licensing + strict contributor assignment (CLA) | Accepted |
@@ -48,14 +60,14 @@ When the same change touches all three, write the ADR first (decision + rational
 | [0019](./0019-mesh-cert-format-v2-relay-set-and-domain-separation.md) | Mesh-cert format v2: the authorized relay set + signature domain separation | Accepted |
 | [0020](./0020-embedded-coordinator-serving-in-proxd.md) | The embedded coordinator: the coord serving half in proxd, under the ZDR guard | Accepted |
 | [0021](./0021-fleet-ui-daemon-contract.md) | The fleet UI's daemon contract: the mesh-status read + file-mediated relay selection | Accepted |
-| [0022](./0022-context-delta-transport.md) | Hash-anchored context-delta transport | Draft (recommendation: ADOPT) |
+| [0022](./0022-context-delta-transport.md) | Hash-anchored context-delta transport as a negotiated `proxenos/inference/1` capability | Draft |
 | [0023](./0023-linux-microvm-firecracker-backend.md) | The Linux micro-VM sandbox backend: Firecracker (the third VM twin) | Accepted |
 | [0024](./0024-no-principles-memory-for-planning.md) | No principles-doc memory for planning sessions | Accepted |
+| [0025](./0025-docs-as-source-of-truth-tracker.md) | Docs as source of truth; GitHub issues as a generated mirror | Accepted |
+<!-- tracker:index:end -->
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
 
 ## Numbering policy
 
-ADR numbers are append-only; once assigned, an ADR's number doesn't change. Superseded ADRs keep their original number with the status header updated to `Superseded` and a `Superseded by:` pointer.
-
-A future ADR (next free number) may emerge from v1.0/phase-4 (harness recipes) to document the Service-style harness exposure exception to ADR-0002 — that ADR will be authored during the phase-4 design milestone if the exception is accepted. (ADR-0007 was taken by the sandbox-session authority hardening, surfaced during 4.8 planning.)
+ADR numbers are append-only; once assigned, an ADR's number doesn't change. Superseded ADRs keep their original number with the status header updated to `Superseded` and a `Superseded-by:` pointer.

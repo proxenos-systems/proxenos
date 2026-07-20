@@ -1,8 +1,13 @@
 # future/0051 — aarch64-linux Firecracker guest
 
-> **Status: Open** (recorded at the byzantion/phase-8 kickoff, 2026-07-16).
-> **Severity:** Platform gap, theoretical — no aarch64 Linux seat exists
-> (the fleet's aarch64 boxes are Macs, served by AVF).
+> **Status:** Open
+> **Kind:** limitation
+> **Blocking:** Not blocking; the phase-8 Firecracker guest is x86_64-only.
+> Trigger: an aarch64 Linux fleet seat (none exists — the fleet's aarch64
+> boxes are Macs, served by AVF).
+> **Note:** Recorded at the byzantion/phase-8 kickoff, 2026-07-16. (Original
+> Severity:) Platform gap, theoretical — no aarch64 Linux seat exists (the
+> fleet's aarch64 boxes are Macs, served by AVF).
 > **Trigger:** an aarch64 Linux fleet seat.
 
 The phase-8 guest image is x86_64-only (`assets/firecracker-guest/` builds

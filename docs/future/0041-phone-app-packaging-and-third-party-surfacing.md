@@ -1,8 +1,27 @@
 # future/0041 — Phone-app packaging (one app or two) + third-party model surfacing
 
-> **Status:** Deferred — trigger-bound (three named triggers below).
-> **Severity:** Low — product/architecture decisions with a security argument;
-> nothing broken today.
+> **Status:** Open
+> **Kind:** design-input
+> **Severity:** low
+> **Blocking:** Recorded at the byzantion/1.5 close: (1) one phone app or two
+> — the "Proxenos Mesh" rename question; the root tool's smallness/zero-dep
+> auditability is its strongest security property and staying separate is the
+> reversible direction; (2) root-pub QR-DISPLAY as ceremony channel
+> authentication (the M1.5 AirDrop channel was not independently
+> authenticated) — build before any QR-scan input; (3) third-party model
+> surfacing — RECONCILED PLAN recorded 2026-07-05 (two research rounds):
+> phone-core crate behind a C ABI in an NE packet tunnel, loopback-only
+> OpenAI-compatible adapter, the device-token admission gate (rotation-cost
+> self-test; loopback-bind coupling = the named reopening condition on
+> synthetic-IP), tracks A/B/C with the iOS 27 provider package as the release
+> vehicle, the phase-4 namespace as a one-way door needing an ADR before
+> beta. Triggers: ~~phase-6 fleet UI~~ (EXAMINED at the phase-6 kickoff
+> 2026-07-10 and re-deferred — the reconciled plan is phone-app product work,
+> not the desktop fleet surface; the phase-6 PRD's non-goals record it) / the
+> Android app / the first mesh-client phone app.
+> **Note:** (Original header text:) Deferred — trigger-bound (three named
+> triggers below). Low — product/architecture decisions with a security
+> argument; nothing broken today.
 > **Date:** 2026-07-04 (recorded at the byzantion/1.5 close, from the operator's
 > product read + the close's adversarial review).
 > **Related:** the byzantion/phase-1 PRD M1.5 close text (the honest-close gaps

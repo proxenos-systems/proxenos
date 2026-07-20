@@ -1,8 +1,16 @@
-# Future 0013 — MITM deep-audit mode (TLS-terminating egress proxy)
+# future/0013 — MITM deep-audit mode (TLS-terminating egress proxy)
 
-> **Status:** Deferred to v1.x (engine). The v1.0 create-time **guardrail shipped** (v1.0/3.9).
-> **Severity:** Deferred feature — not blocking v1.0 (the phase-3 PRD defers MITM to v1.x).
-> **First flagged:** v1.0/phase-3 PRD milestone 3.9 ("defer if the budget is tight"); reconciled 2026-06-05.
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking v1.0 (the phase-3 PRD defers MITM to v1.x). v1.0
+> ships CONNECT-passthrough + **refuses** `mitm_enabled` at sandbox-create
+> (v1.0/3.9 guardrail); this is the engine spec-in-waiting. Revisit on a
+> concrete deep-audit requirement that accepts the no-brokered-credentials
+> tradeoff
+> **Note:** Deferred to v1.x (engine). The v1.0 create-time **guardrail
+> shipped** (v1.0/3.9).
+> **First flagged:** v1.0/phase-3 PRD milestone 3.9 ("defer if the budget is
+> tight"); reconciled 2026-06-05.
 > **Owner:** founder
 
 ## Summary

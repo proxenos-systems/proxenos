@@ -1,15 +1,22 @@
-# 0032 — Windows-native Phase 2 (silos) and the named-pipe attribution build
+# future/0032 — Windows-native Phase 2 (silos) and the named-pipe attribution build
 
-**Severity:** Deferred feature.
-
-**Status:** **Deferred — demand-driven.** The spike (recorded 2026-06-26)
-returned GO on Phase 1, the Hyper-V Linux-UVM backend; that decision graduates
-via ADR 0013 and is *not* covered here. What this stub tracks is everything the
-spike deliberately left on the table: the Phase-2 native-Windows isolation
-spectrum, the shared-kernel-silo control channel and its named-pipe
-peer-attribution build, and the two Windows-native upgrades (token/Entra
-identity, VBS/VSM credential custody). None of it blocks Phase 1, and none of it
-has a consumer yet.
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking; the Phase-1 HCS Linux-UVM backend is
+> spike-validated (GO), graduated via ADR 0013 (Accepted, 2026-06-29), and in
+> build as Phase 12. Tracks the deferred Phase-2 native-Windows spectrum
+> (server silos / Hyper-V-isolated containers / Hyperlight; no-seccomp-analog →
+> VM-default-sooner) and the shared-kernel-silo control channel (named-pipe
+> attribution vs ALPC), plus the Windows-token/Entra identity + VBS/VSM
+> trustlet upgrades. Trigger = a concrete Windows-native (non-Linux) workload.
+> **Note:** **Deferred — demand-driven.** The spike (recorded 2026-06-26)
+> returned GO on Phase 1, the Hyper-V Linux-UVM backend; that decision
+> graduates via ADR 0013 and is *not* covered here. What this stub tracks is
+> everything the spike deliberately left on the table: the Phase-2
+> native-Windows isolation spectrum, the shared-kernel-silo control channel and
+> its named-pipe peer-attribution build, and the two Windows-native upgrades
+> (token/Entra identity, VBS/VSM credential custody). None of it blocks Phase
+> 1, and none of it has a consumer yet.
 
 ## What is NOT deferred (the boundary)
 

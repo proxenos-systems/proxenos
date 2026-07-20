@@ -1,6 +1,15 @@
 # future/0035 — Seed-escrow recovery (the deferred two-tier mechanism)
 
-> **Status:** Deferred — design-complete, build on demonstrated demand.
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Blocking:** Not blocking v1.0/v1.x/v2.0-launch (ADR 0014: v2 ships
+> hardware-rooted, this is reserved via ADR 0011 depth ≥ 2 + a cache
+> counter/epoch field). The design-complete two-tier seed-escrow recovery
+> mechanism (RR→OC, anchoring/validity, loss/compromise split +
+> destruction-assertion gate, candidate HKDF derivation frozen at first
+> production derivation); built on demonstrated phone-loss-recovery demand.
+> Open item the build must solve: revocation withholding.
+> **Note:** Deferred — design-complete, build on demonstrated demand.
 > **Gated by:** [ADR 0014](../decisions/0014-trust-posture-and-recovery-reservation.md)
 > (decides hardware-rooted v2 launch, reserves the structure this mechanism uses,
 > binds the posture-fork framing, and defers this mechanism here).

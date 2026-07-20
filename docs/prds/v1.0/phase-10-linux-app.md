@@ -28,7 +28,7 @@ Bring the Tauri app to Linux and ship it as a self-contained AppImage. The app's
 - **Flatpak / running `proxd` in any sandbox** — structurally infeasible (nested rootless userns under bubblewrap); recorded non-goal with rationale.
 - **Snap, AUR, deb-as-distribution, Windows** — `deb` is a build convenience only.
 - **Splitting `proxd` into a separate distribution *now*** — the *seam* is built (decision 3) and the direction recorded (`future/0028`); the split itself is a follow-up.
-- **The `future/0021` rootless-hosted-CI PTY substrate fix** — the terminal pane is **devbox-proven**, gated like the other live tests.
+- **The `future/0052` rootless-hosted-CI PTY substrate fix** — the terminal pane is **devbox-proven**, gated like the other live tests.
 - **Any daemon/transport/routing/credential/endpoint/audit-kind change** — client-and-packaging phase; kinds stay **43**; no new app features beyond what Linux requires.
 - **The `future/0027` calibrator, mesh** — both remain deferred (mesh is the next phase; decision 3's seam is its on-ramp).
 
@@ -61,7 +61,7 @@ The self-contained AppImage (GUI + bundled `proxd` + webkit2gtk-4.1), `tauri-plu
 - **`proxd` resolution is installed-then-bundled** — bundling is a convenience; an externally-provided/managed `proxd` works identically and is not force-refreshed (the split-out seam).
 - **The updater path stays signed and single** — AppImage self-updates via the minisign-verified endpoint; no unsigned path introduced.
 - **The brokered flagship is real, recorded, and on the devbox** — not authored-and-gated-but-unrun (the phase-9 lesson); the in-phase Linux gate is met with a recorded run.
-- **The terminal pane's PTY path is devbox-proven** — gated like the other live tests; no claim that hosted-CI PTY works (`future/0021`).
+- **The terminal pane's PTY path is devbox-proven** — gated like the other live tests; no claim that hosted-CI PTY works (`future/0052`).
 - (Honesty) the daemon-updates-with-the-app invariant is **macOS-specific**; the Linux realization is a version-check-and-refresh, recorded as such.
 
 ## Testing strategy
@@ -136,9 +136,9 @@ The inherited flagship is the integration truth (devbox, env-gated, recorded). T
 - **The first Linux Tauri build** — the top-uncertainty item now that Flatpak is gone: webkit2gtk-4.1 availability/version on the build base, the cfg-flip surfacing macОS assumptions in "platform-neutral" code, the glibc floor for AppImage portability across distros (incl. immutable). M2 is xhigh for exactly this.
 - **The daemon-refresh-on-Linux** — the version-check-and-redeploy of the user-service `proxd` from the AppImage bundle is more involved than macOS's atomic swap; confirm the refresh path, that a running daemon with live sessions is handled gracefully, and that an externally-managed `proxd` is correctly left alone.
 - **Immutable-distro specifics** — confirm the AppImage + systemd-user-service path needs no root/base change on the actual target (Bazzite/ucore), and that rootless youki from the bundled `proxd` works there (it does for the daemon CI; verify from the AppImage).
-- **The terminal pane on Linux** — depends on the devbox PTY substrate (`future/0021`); hosted CI cannot exercise it, so the proof is devbox-only.
+- **The terminal pane on Linux** — depends on the devbox PTY substrate (`future/0052`); hosted CI cannot exercise it, so the proof is devbox-only.
 - **oMLX-card-on-Linux** — onboarding shows an oMLX card that will never detect on Linux; confirm it degrades to a clean "not available on this platform" rather than an error.
 
 ## What this phase does NOT cover
 
-Flatpak/any sandboxed packaging (infeasible for the daemon); Snap/AUR/deb-primary/Windows; splitting `proxd` out *now* (seam only, `future/0028`); the `future/0021` hosted-CI PTY fix; the `future/0027` calibrator; any daemon/transport/routing/credential/endpoint/audit change; mesh (the next phase).
+Flatpak/any sandboxed packaging (infeasible for the daemon); Snap/AUR/deb-primary/Windows; splitting `proxd` out *now* (seam only, `future/0028`); the `future/0052` hosted-CI PTY fix; the `future/0027` calibrator; any daemon/transport/routing/credential/endpoint/audit change; mesh (the next phase).

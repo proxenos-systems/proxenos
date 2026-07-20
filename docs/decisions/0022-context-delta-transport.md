@@ -1,6 +1,8 @@
 # ADR 0022 — Hash-anchored context-delta transport as a negotiated `proxenos/inference/1` capability
 
-> **Status:** DRAFT (recommendation: **ADOPT**) — drafted 2026-07-14 on
+> **Status:** Draft
+> **Date:** 2026-07-14
+> **Recommendation:** **ADOPT** — drafted 2026-07-14 on
 > `spike/context-delta` against the recorded spike evidence
 > (`docs/spikes/context-delta-transport.md`; KEEP called 2026-07-14, the PRD's
 > decision date 2026-07-31). Ratification is operator review of the evidence +
@@ -9,7 +11,6 @@
 > crate, it does not touch the bound wire. The number (0022) was verified free
 > at draft time against origin/main and every live branch; the cross-directory
 > `docs/future/0022` filename collision is recorded as acceptable (PRD rider).
-> **Date:** 2026-07-14
 > **Amends:** — (none; the capability is additive on append-only registries)
 > **References:**
 > [ADR 0017](0017-fleet-inference-data-plane.md) (the bound data plane this

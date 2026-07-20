@@ -1,14 +1,19 @@
-# 0025 — Customize the code-review plugin: substantive summary + tunable confidence bar
+# future/0025 — Customize the code-review plugin: substantive summary + tunable confidence bar
 
-**Severity:** Deferred refinement (tooling / developer-experience; not a
-correctness or security item). The stock automatic PR review *works and posts*
-as of v1.0/0.8.2-era (PR #34 fix, validated on PR #35, 2026-06-17 — see
-`docs/release-engineering-followups.md` and the `claude-pr-review-wiring` notes).
-This is an enhancement on top.
-
-**Status:** deferred — wanted, not immediate (per owner, 2026-06-17). This note
-records the root facts and the implementation options so a future session does
-not re-derive them.
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Blocking:** Not blocking; the stock auto-review posts (0.8.2 fix, validated
+> on #35). Enhancement — a substantive review comment (surface the discarded
+> step-3 summary + a "checked against" line) and an optionally
+> lower/retargeted confidence bar. In-repo plugin fork recommended; owner
+> intends, not immediate.
+> **Note:** Deferred — wanted, not immediate (per owner, 2026-06-17). This note
+> records the root facts and the implementation options so a future session
+> does not re-derive them. Tooling / developer-experience; not a correctness or
+> security item. The stock automatic PR review *works and posts* as of
+> v1.0/0.8.2-era (PR #34 fix, validated on PR #35, 2026-06-17 — see
+> `docs/release-engineering-followups.md` and the `claude-pr-review-wiring`
+> notes). This is an enhancement on top.
 
 ## Motivation
 

@@ -1,13 +1,21 @@
-# 0027 — Generic synthetic throughput calibration
+# future/0027 — Generic synthetic throughput calibration
 
-**Severity:** low (an optimization that widens throughput-aware routing to more
-backends; not a correctness or security defect). `PreferFastest` simply stays
-data-free for the affected pools today — exactly as it already is for every
-hosted pool — so routing degrades gracefully to the other factors.
-
-**Status:** documented; **no Proxenos change intended in v1.0**. Recorded at
-v1.0/phase-9 (LM Studio) so a future session doesn't re-derive the gap or wire a
-per-engine bench where a portable one belongs.
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Severity:** low
+> **Blocking:** Not blocking; an optimization. LM Studio (v1.0/phase-9) has no
+> bench surface so its `trigger_bench` is `Unsupported` (`PreferFastest`
+> data-free, as for hosted). A fixed-prompt tok/s probe over
+> `/v1/chat/completions` would retrofit LM Studio + every OpenAI-compatible
+> backend with one portable calibrator, riding the existing operator-triggered
+> `calibrate` carve-out.
+> **Note:** An optimization that widens throughput-aware routing to more
+> backends; not a correctness or security defect. `PreferFastest` simply stays
+> data-free for the affected pools today — exactly as it already is for every
+> hosted pool — so routing degrades gracefully to the other factors. Documented;
+> **no Proxenos change intended in v1.0**. Recorded at v1.0/phase-9 (LM Studio)
+> so a future session doesn't re-derive the gap or wire a per-engine bench where
+> a portable one belongs.
 
 ## Observation
 

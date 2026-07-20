@@ -1,7 +1,13 @@
-# Future 0002 — `Secret::new` double-copy at dispatch boundary
+# future/0002 — `Secret::new` double-copy at dispatch boundary
 
-> **Status:** Closed (2026-05-21) via H.4 of `prds/v1-prelim-housekeeping.md`.
-> **Severity:** Trivial (when open). 2× exposure window relative to perfect,
+> **Status:** Resolved
+> **Kind:** defect
+> **Severity:** trivial
+> **Resolved:** v1.0 prelim-housekeeping H.4 (2026-05-21) — via H.4 of
+> `prds/v1-prelim-housekeeping.md`.
+> **Blocking:** Not blocking any release; optionally bundled with
+> v1.0/prelim-housekeeping
+> **Note:** Trivial (when open). 2× exposure window relative to perfect,
 > both copies Zeroizing.
 > **First flagged:** May 2026 code review.
 > **Owner:** founder

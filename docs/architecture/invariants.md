@@ -1523,7 +1523,7 @@ decisions in `docs/prds/v1.0/phase-10-design-notes.md`.
   recorded devbox run (the phase-9 lesson — not authored-and-gated-but-unrun).
 - **The terminal pane's PTY path is devbox-proven, not hosted-CI** (the phase-8
   devpts+landlock substrate works on the devbox kernel but not hosted rootless
-  runners — `docs/future/0021`); the capstone's terminal-pane proof is
+  runners — `docs/future/0052`); the capstone's terminal-pane proof is
   devbox-gated, with no claim that hosted-CI PTY works.
 
 ---
@@ -1816,6 +1816,23 @@ CLAUDE.md "Versioning conventions" carries the short rule).
     work (e.g. `v1.0/phase-3` adding `policy.rs` to `proxenos-capabilities` and `egress/`
     to `proxenos-sandbox`) grows those crates. `tokei` + `git log` are authoritative; each
     summary carries a "metrics note" saying so.
+
+- **Tracked-doc headers are machine-read; GitHub issues are a generated mirror
+  (the docs tracker, ADR 0025).** The `docs/decisions/` header grammar — H1
+  `# ADR NNNN — Title` with the number matching the filename; first blockquote
+  line `> **Status:** <Draft|Proposed|Accepted|Superseded|Deprecated>` as a bare
+  single token; `> **Date:** YYYY-MM-DD` bare; `> **Superseded-by:** ADR NNNN`
+  required iff Superseded — is enforced by `node tools/tracker/tracker.mjs lint`
+  (the `docs-tracker` CI job). The corpus README index tables are **generated
+  regions** (`tracker:index:begin/end` markers, written by `tracker.mjs index`)
+  — edit the docs and regenerate, never hand-edit the table; the per-file header
+  is authoritative and the index can no longer drift. The docs are the source of
+  truth: the GitHub-issue mirror is one-way (manual issue edits are reverted by
+  the sync). `docs/future/` is in scope since its normalization (`# future/NNNN
+  — Title`; `Status: Open|Resolved|Declined`; `Kind:` + optional `Severity:`;
+  `Blocking:` hoisted into the generated index; `Resolved:` required once
+  resolved; IDs unique — the duplicate 0021 became 0052, 2026-07-19). Exact
+  grammar + sync semantics: `tools/tracker/README.md`.
 
 ---
 

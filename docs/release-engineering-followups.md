@@ -69,7 +69,7 @@ links here rather than carrying the detail inline.
   rootless (the create succeeds but the in-guest ptmx/slave setup dies on that
   kernel's rootless devpts/landlock substrate) and is opt-in-gated behind
   `PROXENOS_LIVE_PTY_TESTS` until a privileged/matching lane can reproduce and
-  fix it; detail in `docs/future/0021-rootless-hosted-ci-pty-substrate.md`. See
+  fix it; detail in `docs/future/0052-rootless-hosted-ci-pty-substrate.md`. See
   `docs/decisions/0008-rootless-by-default.md`.
 - **Windows DPAPI / Credential-Manager custody (v1.0/phase-12, deferred from
   M12.5b)** — **credential-vault half DISCHARGED at byzantion/7.2** (2026-07-13):

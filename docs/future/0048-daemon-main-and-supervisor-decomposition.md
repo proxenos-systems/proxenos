@@ -1,10 +1,20 @@
 # future/0048 — Decompose daemon `main()` and split `supervisor.rs`
 
-> **Status:** Recorded grooming — raised by the 0.18.1 adversarial
+> **Status:** Open
+> **Kind:** deferred-refinement
+> **Severity:** low
+> **Blocking:** Not blocking; the 0.18.1 adversarial review's F9 grooming —
+> decompose the ~1,086-line daemon `main()` (compose_storage /
+> compose_sandbox_registries / spawn_listeners) and split
+> `mesh/supervisor.rs`'s 3.9k-line test module into a sibling `#[cfg(test)]`
+> file (staying in the lib test binary — never a new `tests/*.rs` binary).
+> Trigger: the next phase that grows either file, as that phase's first
+> commit.
+> **Note:** Recorded grooming — raised by the 0.18.1 adversarial
 > code-quality review (F9 notes) and deliberately deferred out of the
 > patch (pure-churn size refactors belong at the top of a phase branch,
-> not in a fix batch).
-> **Severity:** Low (readability/review ergonomics; no behavior change).
+> not in a fix batch). (Original Severity:) Low (readability/review
+> ergonomics; no behavior change).
 > **Date:** 2026-07-12.
 
 ## 1. `crates/proxenos-daemon/src/main.rs` — the ~1,086-line `main()`

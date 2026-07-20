@@ -1,7 +1,12 @@
-# Future 0012 — patch youki to bring up `lo` (remove the transient egress cap)
+# future/0012 — patch youki to bring up `lo` (remove the transient egress cap)
 
-> **Status:** Open.
-> **Severity:** Optimization (security hardening).
+> **Status:** Open
+> **Kind:** hardening
+> **Blocking:** Not blocking; security hardening. Patch youki to bring `lo` up
+> before the cap drop, removing the transient `CAP_NET_ADMIN` grant the
+> v1.0/3.4 egress fix needs. Bundle with the next youki-vendor / guest-image
+> work
+> **Note:** Optimization (security hardening).
 > **First flagged:** v1.0/3.4 egress live bring-up on x86_64 Aurora.
 > **Owner:** founder
 

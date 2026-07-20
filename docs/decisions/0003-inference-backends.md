@@ -1,7 +1,8 @@
 # ADR 0003 — Inference backend selection: oMLX, Lemonade, vLLM
 
-> **Status:** Accepted (backfilled 2026-05-21 from conversation history; original decision: ~May 2026)
-> **Date of decision:** ~May 2026
+> **Status:** Accepted
+> **Date:** 2026-05-21
+> **Original decision:** ~May 2026; backfilled 2026-05-21 from conversation history
 > **Primary specification:** [architecture/amendments/02-inference-backends.md](../architecture/amendments/02-inference-backends.md)
 > **Related:** [decisions/0001-language-rust.md](./0001-language-rust.md), [architecture/amendments/01-worker-tiering-and-provider-boundary.md](../architecture/amendments/01-worker-tiering-and-provider-boundary.md)
 > **Owner:** founder

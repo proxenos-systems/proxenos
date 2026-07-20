@@ -1,7 +1,8 @@
 # ADR 0001 — Language choice: Rust
 
-> **Status:** Accepted (backfilled 2026-05-21 from conversation history; original decision: May 2025)
-> **Date of decision:** ~May 2025 (before the project had a name)
+> **Status:** Accepted
+> **Date:** 2026-05-21
+> **Original decision:** ~May 2025 (before the project had a name); backfilled 2026-05-21 from conversation history
 > **Related:** [architecture/principles.md](../architecture/principles.md), [decisions/0002-no-local-tcp-boundary.md](./0002-no-local-tcp-boundary.md)
 > **Owner:** founder
 

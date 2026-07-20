@@ -1,17 +1,23 @@
-# Future 0011 — macOS AVF in-guest defense-in-depth (seccomp/landlock)
+# future/0011 — macOS AVF in-guest defense-in-depth (seccomp/landlock)
 
-> **Status:** Partially resolved. The virtio-fs + writable-scratch work (and the
+> **Status:** Open
+> **Kind:** hardening
+> **Severity:** low
+> **Blocking:** Partially resolved; AVF VM boundary is the primary isolation.
+> In-guest seccomp/landlock parity is a deferred defense-in-depth decision
+> **Note:** Partially resolved. The virtio-fs + writable-scratch work (and the
 > silent-`BindMount` footgun) shipped in the intermediate milestone before the
 > Phase 4 close-out (`feat(sandbox): AVF virtio-fs mounts + writable tmpfs
-> scratch`, 2026-06-03). The "deeper unknown" below is **settled**: the AVF guest
-> applies no in-guest seccomp, and landlock would be redundant behind the
-> read-only mounts. What remains open is the *architectural* question — whether to
-> add in-guest seccomp/landlock as defense-in-depth on top of the VM boundary —
-> plus a cgroup/OOM-classification test that depends on it.
-> **Severity:** Low. The AVF VM boundary is the primary isolation, so per-exec
-> seccomp/landlock are defense-in-depth rather than the load-bearing boundary they
-> are on Linux. The usability gaps (no mounts, no writable fs) are now closed.
-> **First flagged:** 4.9 macOS live e2e (Phase 0c de-risk). **Owner:** founder.
+> scratch`, 2026-06-03). The "deeper unknown" below is **settled**: the AVF
+> guest applies no in-guest seccomp, and landlock would be redundant behind
+> the read-only mounts. What remains open is the *architectural* question —
+> whether to add in-guest seccomp/landlock as defense-in-depth on top of the
+> VM boundary — plus a cgroup/OOM-classification test that depends on it. The
+> AVF VM boundary is the primary isolation, so per-exec seccomp/landlock are
+> defense-in-depth rather than the load-bearing boundary they are on Linux.
+> The usability gaps (no mounts, no writable fs) are now closed.
+> **First flagged:** 4.9 macOS live e2e (Phase 0c de-risk).
+> **Owner:** founder
 
 ## What shipped (resolving the bulk of this note)
 

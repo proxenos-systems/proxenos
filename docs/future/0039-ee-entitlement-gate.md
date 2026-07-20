@@ -1,7 +1,17 @@
 # future/0039 — The `ee/` entitlement-gate mechanism
 
-> **Status:** Deferred — demand-triggered, stub (no speculative build).
-> **Severity:** Low — deferred feature (`ee/` activation mechanics).
+> **Status:** Open
+> **Kind:** deferred-feature
+> **Severity:** low
+> **Blocking:** Demand-triggered stub: the `ee/` entitlement-gate mechanism
+> (signed entitlement artifact + pinned issuer key, activation-time check
+> inside `ee/` only, offline-grace/revocation posture, the `deny.toml`
+> `LicenseRef` + CI license-job split). Stated as a rule in ADR 0010 /
+> invariants / the licensing doc; this tracks building it. The zero-knowledge
+> floor is never entitlement-gated. Entry: the first `ee/` code landing or the
+> first commercial design partner.
+> **Note:** Deferred — demand-triggered, stub (no speculative build). Low —
+> deferred feature (`ee/` activation mechanics).
 > **Date:** 2026-07-03
 > **Depends on:** [ADR 0010](../decisions/0010-coordinator-open-closed.md) (the
 > in-repo `ee/` boundary; "activates only against a valid entitlement");
