@@ -79,6 +79,18 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   deliberately adds NO kind — `route.decided` already fires per request
   with the remote attribution fields). New
   kinds extend the registry; they never rename or renumber.
+- **Mounts are audited facts on both carrying payloads (byzantion/9.1, ADR 0026
+  decision 7).** `SandboxCreatedPayload.mounts` (tag 8 — backend truth, emitted at
+  all four backend create sites) and `RecipeLaunchedPayload.mounts` (tag 7 —
+  launch intent, `role` filled and the realization following the chosen
+  `MountRealization`) carry `repeated MountRecordProto`, the proto file's ONE
+  marker-less shared sub-record — NOT a payload, so no new kind (the registered
+  count stays 51). The `realization` strings (`bind` | `virtiofs` | `9p` |
+  `tmpfs`) and `role` strings (`workspace` | `harness`) are append-only
+  discriminants. `DaemonSocket`/`InferenceSocket` are channels, not filesystem
+  mounts — never recorded. Legacy blobs decode to an empty list (pinned by
+  `legacy_blobs_without_mounts_decode_to_empty_mount_lists`); host paths in the
+  operator-local audit log are accepted (the FC refusal-detail precedent).
 - **IPC error code strings are append-only.** In `proxenos_proto::ipc::Error.code`
   — never rename one after it ships. The current set is eight strings:
   `unauthenticated`, `bad_request`, `session_expired`, `not_found`, `unavailable`,
@@ -1011,7 +1023,9 @@ See also `docs/architecture/sandboxing.md`,
   as-built).** `resolve_launch` takes a caller-computed `MountRealization`: the kernel
   maps Linux × `NativeVm` ⇒ `GuestTmpfs` (Firecracker has no virtio-fs — ADR 0023 D6,
   `future/0049`); every other platform × kind keeps `HostBind` (macOS AVF realizes Bind
-  as virtio-fs — ledger 12's "semantic no-op" holds; HCS keeps its recorded skip). Under
+  as virtio-fs — ledger 12's "semantic no-op" holds; HCS refuses Bind TYPED naming
+  `future/0037` as of byzantion/9.1 — the recorded M12.3 silent drop is dead, the
+  Plan9 realization lands at 9.7). Under
   `GuestTmpfs` each role mount becomes `Mount::Tmpfs` at its declared guest path (1 GiB
   cap per role, riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW
   set), and BOTH a supplied host path for a role and a read-only role mount (tmpfs has no

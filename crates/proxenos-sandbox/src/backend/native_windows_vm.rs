@@ -411,12 +411,13 @@ impl NativeWindowsVmBackend {
             ));
         }
 
-        // Translate spec mounts into cmdline tokens. M12.3: no virtio-fs/Plan9 host
-        // share device is wired in the HCS document yet, so `Bind` mounts are
-        // deferred to M12.4 (with the guest image); only `Tmpfs` tokens (guest-side,
-        // no host device) are emitted. `DaemonSocket` is vsock-only (never
-        // bind-mounted, ADR-0007 D1); `InferenceSocket` gates the deferred inference
-        // data-plane, not a mount.
+        // Translate spec mounts into cmdline tokens. Only `Tmpfs` tokens
+        // (guest-side, no host device) are emitted. `Bind` is a typed refusal
+        // until byzantion/9.7 wires the HCS Plan9 share device (the former
+        // M12.3 silent drop made a folder pick vanish — a structural
+        // violation of the writable-mount contract, byzantion/9.1).
+        // `DaemonSocket` is vsock-only (never bind-mounted, ADR-0007 D1);
+        // `InferenceSocket` gates the inference data-plane, not a mount.
         let mut mount_tokens: Vec<String> = Vec::new();
         let mut tmpfs_n = 0usize;
         for m in &spec.mounts {
@@ -428,7 +429,15 @@ impl NativeWindowsVmBackend {
                     ));
                     tmpfs_n += 1;
                 }
-                Mount::Bind { .. } | Mount::DaemonSocket | Mount::InferenceSocket => {}
+                Mount::Bind { host, .. } => {
+                    return Err(SandboxError::FeatureUnsupported(format!(
+                        "host Bind mounts are not yet realized on the Windows HCS \
+                         tier (docs/future/0037): the request binds {}; the Plan9 \
+                         share device lands at byzantion/9.7",
+                        host.display()
+                    )));
+                }
+                Mount::DaemonSocket | Mount::InferenceSocket => {}
             }
         }
 
@@ -748,6 +757,10 @@ impl NativeWindowsVmBackend {
             },
         );
 
+        // Mount records are backend truth (byzantion/9.1). Bind is refused
+        // typed above (future/0037), so only tmpfs records reach this emit
+        // today; the "9p" vehicle string becomes reachable when 9.7 wires
+        // the Plan9 shares.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeWindowsVm).to_string(),
@@ -756,6 +769,7 @@ impl NativeWindowsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
             effective_cpu_millicores,
             label: spec.label.clone(),
+            mounts: crate::codec::mount_records(&spec.mounts, "9p"),
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
@@ -1177,15 +1191,18 @@ async fn handshake_one_conn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::spec::{ResourceLimits, WasiFeatures};
     use proxenos_audit::SqliteAuditLog;
     use proxenos_capabilities::{
-        CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+        CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
     };
     use proxenos_credentials::BrokerImpl;
     use proxenos_credentials::backend::MemoryBackend;
+    use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
     use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
     use std::os::windows::io::OwnedSocket;
+    use std::time::Duration;
     use tempfile::TempDir;
     use time::format_description::well_known::Rfc3339;
 
@@ -1253,6 +1270,115 @@ mod tests {
             capabilities,
             backend,
         }
+    }
+
+    /// byzantion/9.1: a `Mount::Bind` create is a typed refusal naming
+    /// `future/0037` until 9.7 wires the HCS Plan9 share device — never the
+    /// former M12.3 silent drop (a folder pick must not vanish). The refusal
+    /// fires while building cmdline tokens, before ANY stateful work: no
+    /// helper call, no HvSocket bind, no row. Mirrors the Firecracker twin's
+    /// `create_refuses_bind_mount_before_any_spawn`.
+    #[tokio::test]
+    async fn create_refuses_bind_mount_before_any_hcs_call() {
+        let tmp = TempDir::new().unwrap();
+        let env = test_env(&tmp).await;
+
+        let audit: Arc<dyn AuditLog> =
+            Arc::new(SqliteAuditLog::open(env.pool.clone()).await.unwrap());
+        let identity: Arc<dyn IdentityStore> =
+            Arc::new(SqliteIdentityStore::new(env.pool.clone(), audit));
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: "S-1-5-21-unit-test".into(),
+                username: "hcs-unit".into(),
+                display_name: "U".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "hcs-unit".into(),
+                    version: "0".into(),
+                    host: "mjolnir".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::sandbox_lifecycle_all(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
+                "test.hcs_bind_refusal".into(),
+            )
+            .await
+            .unwrap();
+        let pass = env
+            .capabilities
+            .check(
+                cap.id,
+                &CapabilityGrant::sandbox_lifecycle_all(),
+                CheckContext {
+                    calling_task: None,
+                    calling_session: session.id,
+                    calling_sandbox: None,
+                    operation_summary: "test.hcs_bind_refusal".into(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let spec = SandboxSpec {
+            kind_requested: SandboxKindRequest::Native,
+            limits: ResourceLimits {
+                memory_bytes: 128 * 1024 * 1024,
+                cpu_millicores: 1000,
+                pids_max: Some(64),
+                wall_time: Duration::from_secs(60),
+                wasm_fuel: None,
+                wasm_epoch_deadline_ms: None,
+            },
+            mounts: vec![Mount::Bind {
+                host: PathBuf::from(r"C:\Users\op\project"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            }],
+            env: vec![],
+            networking: NetworkingMode::None,
+            wasm_module: None,
+            wasi_features: WasiFeatures {
+                preopened_dirs: vec![],
+                env_vars: vec![],
+                allow_wasi_threads: false,
+                allow_network: false,
+                daemon_host_functions: false,
+            },
+            label: "hcs-bind-refusal".into(),
+            name_hint: "hcs".into(),
+        };
+
+        let err = env
+            .backend
+            .create(pass, spec, user.id, None, session.id, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains("0037")),
+            "expected a future/0037 Bind refusal, got {err:?}"
+        );
+        assert!(
+            SandboxStore::new(env.pool.clone())
+                .list_active_native_windows()
+                .await
+                .unwrap()
+                .is_empty(),
+            "a refused Bind create must leave no row"
+        );
     }
 
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a TCP loopback

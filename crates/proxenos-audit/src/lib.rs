@@ -641,6 +641,127 @@ mod tests {
     }
 
     #[test]
+    fn mount_records_round_trip_on_both_payloads() {
+        use prost::Message;
+        // byzantion/9.1: the shared mount sub-record round-trips on both
+        // carrying payloads (backend truth on sandbox.created, launch
+        // intent on recipe.launched).
+        let mounts = vec![
+            proxenos_proto::audit::MountRecordProto {
+                guest_path: "/workspace".to_string(),
+                host_path: "/home/op/project".to_string(),
+                read_write: true,
+                realization: "bind".to_string(),
+                role: "workspace".to_string(),
+            },
+            proxenos_proto::audit::MountRecordProto {
+                guest_path: "/harness".to_string(),
+                host_path: String::new(),
+                read_write: true,
+                realization: "tmpfs".to_string(),
+                role: String::new(),
+            },
+        ];
+
+        let created = proxenos_proto::audit::SandboxCreatedPayload {
+            sandbox_id: "00000000-0000-0000-0000-000000000000".to_string(),
+            mounts: mounts.clone(),
+            ..Default::default()
+        };
+        let decoded = proxenos_proto::audit::SandboxCreatedPayload::decode(
+            created.encode_to_vec().as_slice(),
+        )
+        .expect("decode sandbox.created payload");
+        assert_eq!(decoded.mounts, mounts);
+
+        let launched = proxenos_proto::audit::RecipeLaunchedPayload {
+            recipe_id: "00000000-0000-0000-0000-000000000000".to_string(),
+            mounts: mounts.clone(),
+            ..Default::default()
+        };
+        let decoded = proxenos_proto::audit::RecipeLaunchedPayload::decode(
+            launched.encode_to_vec().as_slice(),
+        )
+        .expect("decode recipe.launched payload");
+        assert_eq!(decoded.mounts, mounts);
+    }
+
+    #[test]
+    fn legacy_blobs_without_mounts_decode_to_empty_mount_lists() {
+        use prost::Message;
+        // Pre-9.1 events carry no `mounts` field (tag 8 on sandbox.created,
+        // tag 7 on recipe.launched). The mirror structs pin the exact
+        // legacy field sets: a legacy blob decodes with the current types
+        // to an empty mount list, never an error (the append-only
+        // payload-field contract).
+        #[derive(Clone, PartialEq, prost::Message)]
+        struct LegacySandboxCreated {
+            #[prost(string, tag = "1")]
+            sandbox_id: String,
+            #[prost(string, tag = "2")]
+            kind: String,
+            #[prost(string, tag = "3")]
+            owner_user: String,
+            #[prost(string, tag = "4")]
+            owning_task: String,
+            #[prost(string, tag = "5")]
+            authorizing_capability: String,
+            #[prost(uint32, tag = "6")]
+            effective_cpu_millicores: u32,
+            #[prost(string, tag = "7")]
+            label: String,
+        }
+
+        #[derive(Clone, PartialEq, prost::Message)]
+        struct LegacyRecipeLaunched {
+            #[prost(string, tag = "1")]
+            recipe_id: String,
+            #[prost(string, tag = "2")]
+            name: String,
+            #[prost(string, tag = "3")]
+            sandbox_id: String,
+            #[prost(string, tag = "4")]
+            lifecycle_capability_id: String,
+            #[prost(string, tag = "5")]
+            network_policy_capability_id: String,
+            #[prost(string, tag = "6")]
+            exec_capability_id: String,
+        }
+
+        let legacy_created = LegacySandboxCreated {
+            sandbox_id: "sbx-legacy".to_string(),
+            kind: "native_linux".to_string(),
+            owner_user: "op".to_string(),
+            owning_task: String::new(),
+            authorizing_capability: "cap-1".to_string(),
+            effective_cpu_millicores: 2000,
+            label: "legacy".to_string(),
+        };
+        let decoded = proxenos_proto::audit::SandboxCreatedPayload::decode(
+            legacy_created.encode_to_vec().as_slice(),
+        )
+        .expect("decode legacy sandbox.created blob");
+        assert_eq!(decoded.sandbox_id, "sbx-legacy");
+        assert_eq!(decoded.effective_cpu_millicores, 2000);
+        assert!(decoded.mounts.is_empty());
+
+        let legacy_launched = LegacyRecipeLaunched {
+            recipe_id: "rcp-legacy".to_string(),
+            name: "claude-code".to_string(),
+            sandbox_id: "sbx-legacy".to_string(),
+            lifecycle_capability_id: "cap-2".to_string(),
+            network_policy_capability_id: "cap-3".to_string(),
+            exec_capability_id: "cap-4".to_string(),
+        };
+        let decoded = proxenos_proto::audit::RecipeLaunchedPayload::decode(
+            legacy_launched.encode_to_vec().as_slice(),
+        )
+        .expect("decode legacy recipe.launched blob");
+        assert_eq!(decoded.recipe_id, "rcp-legacy");
+        assert!(decoded.mounts.is_empty());
+    }
+
+    #[test]
     fn proto_audited_markers_match_registered_kinds() {
         let proto_path = concat!(
             env!("CARGO_MANIFEST_DIR"),

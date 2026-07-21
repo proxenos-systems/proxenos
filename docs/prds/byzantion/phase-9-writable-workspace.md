@@ -465,6 +465,37 @@ old-blob decode → empty mounts, the Windows refusal test (all lanes; the
 transport. *Exit:* gate green; kinds still 51; a Windows folder pick now
 refuses loudly instead of vanishing.
 
+*Close (recorded 2026-07-20; one commit):* landed as specified, with
+these as-built refinements. **The record builder is shared:**
+`codec::mount_records(&spec.mounts, bind_realization)` in
+`proxenos-sandbox` serves all four backend emit sites (youki `"bind"`,
+AVF `"virtiofs"`, FC/HCS `"9p"` — Bind-unreachable there until 9.3/9.7
+since both refuse Bind at create, so only tmpfs records flow today) AND
+the kernel's launch-intent records: `recipe_launch` reuses it with
+`"bind"` (under `GuestTmpfs` no Bind exists, so the realization string
+follows the chosen `MountRealization` by construction) then joins `role`
+from the recipe's `mount_spec` by guest path (`MountRole` is
+non-exhaustive — the role-string match carries a `_ => "unknown"` arm to
+be extended alongside any new role). **The Windows refusal fires in the
+cmdline-token loop**, verified pure-work-only above it (id/nonce/env
+split — no row, no HvSocket bind, no helper call precedes it); the unit
+test `create_refuses_bind_mount_before_any_hcs_call` (the FC twin's
+shape on the in-file synthetic fixture) asserts the typed `future/0037`
+error AND the empty store. **The legacy-decode idiom is net-new:**
+test-local prost mirror structs pin the exact pre-9.1 field sets (1–7 /
+1–6) rather than leaning on empty-repeated ≡ absent.
+`MountRecordProto` is the audit proto's FIRST marker-less helper
+message — the file's one-message-one-kind convention comment records the
+exception. The kernel's existing `launch_provisions_pre_issues_and_emits`
+now decodes the launch-intent record (role `workspace`, realization
+`"bind"`); the 9.1 invariants annotations landed (the audit-section
+mount-record bullet; the tier-aware bullet's HCS recorded-skip sentence
+recast to the typed refusal); the `spec.rs` Bind docstring tells the
+truth (9.11 named as planned-droppable, not existing). Kinds verified
+**51**. Gates: local full PASS (macOS) + `tools/fleet/remote-gate` full
+PASS (Odin — the youki/FC emit sites compile only there); the `windows`
+clippy lane is the CI check for the HCS arm.
+
 **byzantion/9.2 — the RO→RW live gap-fill (independent after 9.1).**
 *What lands where:* writable-bind live twins — youki
 (`live_sandbox_writable_bind_roundtrip`: guest-touch → host-observe AND

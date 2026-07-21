@@ -53,7 +53,7 @@ use proxenos_audit::build_event;
 use proxenos_capabilities::{CapabilityBinding, CapabilityError, CapabilityGrant, CheckContext};
 use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
-use proxenos_recipes::{LaunchParams, MountRealization, RecipeError, resolve_launch};
+use proxenos_recipes::{LaunchParams, MountRealization, MountRole, RecipeError, resolve_launch};
 use proxenos_sandbox::{
     EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, SandboxKindRequest,
     codec as sandbox_codec,
@@ -228,6 +228,31 @@ pub async fn recipe_launch(
             MountRealization::HostBind
         };
     let mut resolved = resolve_launch(&recipe, &params, realization)?;
+
+    // byzantion/9.1: launch-intent mount records for recipe.launched.
+    // The codec helper maps the resolved shapes (under HostBind the role
+    // mounts are Binds ⇒ "bind"; under GuestTmpfs they are tmpfs ⇒
+    // "tmpfs" — i.e. the realization string follows the chosen
+    // MountRealization); `role` is then joined from the recipe's declared
+    // mount_spec by guest path. Backend ground truth (e.g. AVF's
+    // "virtiofs") rides sandbox.created.
+    let mut launch_mounts = sandbox_codec::mount_records(&resolved.spec.mounts, "bind");
+    for rec in &mut launch_mounts {
+        if let Some(rm) = recipe
+            .mount_spec
+            .iter()
+            .find(|rm| rm.guest_path.to_string_lossy() == rec.guest_path)
+        {
+            rec.role = match rm.role {
+                MountRole::Workspace => "workspace",
+                MountRole::Harness => "harness",
+                // `MountRole` is #[non_exhaustive]; a new role must add
+                // its (append-only) string here alongside.
+                _ => "unknown",
+            }
+            .to_string();
+        }
+    }
 
     // ---- pre-issuance (see the module doc for the authority model) ------
     // byzantion/8.3: the lifecycle grant is DIRECT-SCOPED to the recipe's
@@ -435,6 +460,7 @@ pub async fn recipe_launch(
         lifecycle_capability_id: lifecycle.id.0.to_string(),
         network_policy_capability_id: network_policy.id.0.to_string(),
         exec_capability_id: exec.id.0.to_string(),
+        mounts: launch_mounts,
     };
     kernel
         .audit

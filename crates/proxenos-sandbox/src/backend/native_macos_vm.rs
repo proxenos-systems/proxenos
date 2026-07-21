@@ -1064,6 +1064,8 @@ impl NativeMacOsVmBackend {
         // zeroization concern.
         drop(literal_env);
 
+        // Mount records are backend truth (byzantion/9.1): AVF realizes
+        // Bind as a virtio-fs share.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeMacOsVm).to_string(),
@@ -1072,6 +1074,7 @@ impl NativeMacOsVmBackend {
             authorizing_capability: pass.capability_id().to_string(),
             effective_cpu_millicores,
             label: spec.label.clone(),
+            mounts: crate::codec::mount_records(&spec.mounts, "virtiofs"),
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);

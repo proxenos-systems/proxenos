@@ -426,6 +426,45 @@ fn mount_to_proto(m: &Mount) -> proto::MountProto {
     proto::MountProto { mount: Some(inner) }
 }
 
+/// Map a spec's mounts to the audit mount records carried by
+/// `sandbox.created` (byzantion/9.1, ADR 0026 decision 7).
+///
+/// `bind_realization` names the calling backend's `Bind` vehicle
+/// (`"bind"` | `"virtiofs"` | `"9p"` — the realization strings are
+/// append-only); `Tmpfs` always records `"tmpfs"`.
+/// `DaemonSocket`/`InferenceSocket` are channels, not filesystem mounts —
+/// skipped. `role` stays empty here: roles exist only at the recipe
+/// layer, so `recipe.launched` fills them.
+pub fn mount_records(
+    mounts: &[Mount],
+    bind_realization: &str,
+) -> Vec<proxenos_proto::audit::MountRecordProto> {
+    mounts
+        .iter()
+        .filter_map(|m| match m {
+            Mount::Bind {
+                host,
+                guest,
+                readonly,
+            } => Some(proxenos_proto::audit::MountRecordProto {
+                guest_path: guest.to_string_lossy().into_owned(),
+                host_path: host.to_string_lossy().into_owned(),
+                read_write: !readonly,
+                realization: bind_realization.to_string(),
+                role: String::new(),
+            }),
+            Mount::Tmpfs { guest, .. } => Some(proxenos_proto::audit::MountRecordProto {
+                guest_path: guest.to_string_lossy().into_owned(),
+                host_path: String::new(),
+                read_write: true,
+                realization: "tmpfs".to_string(),
+                role: String::new(),
+            }),
+            Mount::DaemonSocket | Mount::InferenceSocket => None,
+        })
+        .collect()
+}
+
 fn proto_to_mount(p: proto::MountProto) -> Result<Mount, SandboxError> {
     use proto::mount_proto::Mount as M;
     match p.mount {
@@ -637,6 +676,40 @@ fn parse_uuid(s: &str, ctx: &'static str) -> Result<Uuid, SandboxError> {
 mod tests {
     use super::*;
     use crate::spec::EnvValue;
+
+    #[test]
+    fn mount_records_maps_binds_and_tmpfs_and_skips_channels() {
+        let mounts = vec![
+            Mount::Bind {
+                host: PathBuf::from("/home/op/project"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            },
+            Mount::Bind {
+                host: PathBuf::from("/home/op/ref"),
+                guest: PathBuf::from("/ref"),
+                readonly: true,
+            },
+            Mount::Tmpfs {
+                guest: PathBuf::from("/scratch"),
+                size_bytes: 1 << 30,
+            },
+            Mount::DaemonSocket,
+            Mount::InferenceSocket,
+        ];
+        let records = mount_records(&mounts, "virtiofs");
+        assert_eq!(records.len(), 3, "channels are never recorded as mounts");
+        assert_eq!(records[0].guest_path, "/workspace");
+        assert_eq!(records[0].host_path, "/home/op/project");
+        assert!(records[0].read_write);
+        assert_eq!(records[0].realization, "virtiofs");
+        assert!(records[0].role.is_empty());
+        assert!(!records[1].read_write);
+        assert_eq!(records[2].guest_path, "/scratch");
+        assert_eq!(records[2].host_path, "");
+        assert!(records[2].read_write);
+        assert_eq!(records[2].realization, "tmpfs");
+    }
 
     #[test]
     fn exec_command_round_trips_with_all_fields() {

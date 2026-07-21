@@ -938,6 +938,9 @@ impl FirecrackerBackend {
             },
         );
 
+        // Mount records are backend truth (byzantion/9.1). Bind is refused
+        // above, so only tmpfs records reach this emit today; the "9p"
+        // vehicle string becomes reachable when 9.3 flips the Bind arm.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeLinuxVm).to_string(),
@@ -946,6 +949,7 @@ impl FirecrackerBackend {
             authorizing_capability: pass.capability_id().to_string(),
             effective_cpu_millicores,
             label: spec.label.clone(),
+            mounts: crate::codec::mount_records(&spec.mounts, "9p"),
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
