@@ -395,6 +395,55 @@ fn mount_shares_from_cmdline() -> Result<(), String> {
         mount_one(tag, guest, "virtiofs", flags, None)?;
     }
 
+    // 9p shares (byzantion/9.4): `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>`.
+    //
+    // Backend contract: serve 9P2000.L on the token's port, reachable at
+    // `AF_VSOCK` CID 2 (the host). On Firecracker the daemon serves each rw
+    // `Bind` over the hybrid-vsock mux (`backend/fc_shares.rs`); on Windows the
+    // platform's vp9fs serves (byzantion/9.7) — the guest branch is identical
+    // because the Linux guest sees HvSocket as `AF_VSOCK`. We dial the port,
+    // then `mount -t 9p` with `trans=fd`, handing the connected socket to the
+    // kernel 9p transport as both the read and write descriptor. Sorted by
+    // index for a deterministic mount order.
+    let mut shares9p = prefixed_tokens(&toks, "proxenos.mount9p.");
+    shares9p.sort_by_key(|(i, _)| *i);
+    for (_, spec) in shares9p {
+        let (port, aname, guest, ro) = parse_mount9p_token(spec)?;
+        // The host binds the listener before `InstanceStart`, so the dial
+        // normally connects on the first try; a bounded retry absorbs a slow
+        // host-side accept-loop spawn. Exhausting it falls into the same
+        // fatal-mount posture as any other share (`run()` exits 64 — serving a
+        // workload without its workspace is worse than refusing to boot).
+        let sock = 'dial: {
+            for attempt in 0..5u32 {
+                match connect_vsock(DAEMON_VSOCK_CID, port) {
+                    Ok(f) => break 'dial f,
+                    Err(e) if attempt == 4 => {
+                        return Err(format!(
+                            "9p share vsock connect (port {port}) failed after 5 attempts: {e}"
+                        ));
+                    }
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+                }
+            }
+            unreachable!("the dial loop breaks on success or returns on the final failure")
+        };
+        let fd = sock.as_raw_fd();
+        let flags = if ro { libc::MS_RDONLY } else { 0 };
+        // `cache=mmap` is load-bearing, not tuning: `cache=none` refuses mmap,
+        // and harness workloads execve/dlopen binaries out of the workspace
+        // (esbuild, `.node` addons). `msize` is negotiated down by the server;
+        // the 1 MiB hint is a ceiling.
+        let data = format!(
+            "trans=fd,rfdno={fd},wfdno={fd},version=9p2000.L,msize=1048576,aname={aname},cache=mmap"
+        );
+        mount_one("9p", guest, "9p", flags, Some(&data))?;
+        // The kernel `fget`s rfdno/wfdno during `mount(2)` and holds its own
+        // references for the transport's lifetime, so closing our copy now does
+        // not tear the connection down (the standard v9fs `trans=fd` contract).
+        drop(sock);
+    }
+
     // tmpfs scratch: `proxenos.tmpfs.<i>=<guest>:<size_bytes>`.
     let mut tmpfs = prefixed_tokens(&toks, "proxenos.tmpfs.");
     tmpfs.sort_by_key(|(i, _)| *i);
@@ -499,6 +548,42 @@ fn mount_one(
         ));
     }
     Ok(())
+}
+
+/// Parse a `proxenos.mount9p.<i>=<port>:<aname>:<guest>:<ro|rw>` token value
+/// into `(port, aname, guest, ro)`. `port` (decimal, dialed at CID 2) and
+/// `aname` (generated, colon-free) peel off the LEFT with `split_once`;
+/// `<ro|rw>` peels off the RIGHT with `rsplit_once`, so the guest path in the
+/// middle may itself contain ':' (e.g. a Windows drive letter on the 9.7
+/// arm — the branch is shared). Pure — the mount side is `mount_one` above.
+fn parse_mount9p_token(spec: &str) -> Result<(u32, &str, &str, bool), String> {
+    let (port_str, rest) = spec
+        .split_once(':')
+        .ok_or_else(|| format!("malformed proxenos.mount9p token: {spec:?}"))?;
+    let port: u32 = port_str
+        .parse()
+        .map_err(|_| format!("bad proxenos.mount9p port in token {spec:?}"))?;
+    let (aname, rest) = rest
+        .split_once(':')
+        .ok_or_else(|| format!("malformed proxenos.mount9p token: {spec:?}"))?;
+    let (guest, mode) = rest
+        .rsplit_once(':')
+        .ok_or_else(|| format!("malformed proxenos.mount9p token: {spec:?}"))?;
+    let ro = match mode {
+        "ro" => true,
+        "rw" => false,
+        other => {
+            return Err(format!(
+                "bad mount mode {other:?} in proxenos.mount9p token {spec:?}"
+            ));
+        }
+    };
+    if guest.is_empty() {
+        return Err(format!(
+            "empty guest path in proxenos.mount9p token: {spec:?}"
+        ));
+    }
+    Ok((port, aname, guest, ro))
 }
 
 fn run_daemon() -> ! {
@@ -2210,6 +2295,41 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn parse_mount9p_token_well_formed() {
+        // The FC backend's shape: `<port>:proxenos_share_<i>:<guest>:rw`.
+        assert_eq!(
+            parse_mount9p_token("52003:proxenos_share_0:/workspace:rw").unwrap(),
+            (52003, "proxenos_share_0", "/workspace", false)
+        );
+        assert_eq!(
+            parse_mount9p_token("564:proxenos_mount_2:/harness:ro").unwrap(),
+            (564, "proxenos_mount_2", "/harness", true)
+        );
+    }
+
+    #[test]
+    fn parse_mount9p_token_guest_path_may_contain_colon() {
+        // `<ro|rw>` peels off the RIGHT (`rsplit_once`), so a ':' in the
+        // guest path survives — the shared branch must tolerate a Windows
+        // drive letter on the 9.7 arm.
+        let (port, aname, guest, ro) =
+            parse_mount9p_token("52004:proxenos_share_1:/mnt/c:data:rw").unwrap();
+        assert_eq!((port, aname, ro), (52004, "proxenos_share_1", false));
+        assert_eq!(guest, "/mnt/c:data");
+    }
+
+    #[test]
+    fn parse_mount9p_token_malformed_is_rejected() {
+        // Too few fields, a non-numeric port, an unknown mode, and an empty
+        // guest path all error rather than silently mis-mount.
+        assert!(parse_mount9p_token("52003:proxenos_share_0:/workspace").is_err());
+        assert!(parse_mount9p_token("52003:proxenos_share_0").is_err());
+        assert!(parse_mount9p_token("notaport:proxenos_share_0:/workspace:rw").is_err());
+        assert!(parse_mount9p_token("52003:proxenos_share_0:/workspace:append").is_err());
+        assert!(parse_mount9p_token("52003:proxenos_share_0::rw").is_err());
     }
 
     #[test]

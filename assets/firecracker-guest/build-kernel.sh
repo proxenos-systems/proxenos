@@ -115,16 +115,21 @@ log "[1/2] building linux-$KERNEL_VERSION vmlinux (virtio + MAC delta) in $ENGIN
             --enable CONFIG_SECCOMP_FILTER \
             --enable CONFIG_SECURITY \
             --enable CONFIG_SECURITY_LANDLOCK \
-            --enable CONFIG_MEMCG
+            --enable CONFIG_MEMCG \
+            --enable CONFIG_NET_9P \
+            --enable CONFIG_9P_FS
         make olddefconfig
         # Fail loudly if a load-bearing option did not survive dependency
         # resolution (scripts/config --enable only writes the line; olddefconfig
         # proves it sticks). A kernel missing any of these silently breaks the
         # tier: no virtio => no disk/host; no SECCOMP_FILTER/LANDLOCK => the
         # in-guest MAC stack is a no-op (a security regression a naive boot test
-        # would not catch); no MEMCG => the 8.4 VM-OOM read has no memory.events.
+        # would not catch); no MEMCG => the 8.4 VM-OOM read has no memory.events;
+        # no NET_9P/9P_FS => a writable host Bind (byzantion/9.4) cannot mount
+        # (`trans=fd` is 9pnet core, so no separate transport symbol is needed).
         for opt in CONFIG_VIRTIO_MMIO CONFIG_VIRTIO_BLK CONFIG_VIRTIO_VSOCKETS \
-                   CONFIG_SECCOMP_FILTER CONFIG_SECURITY_LANDLOCK CONFIG_MEMCG; do
+                   CONFIG_SECCOMP_FILTER CONFIG_SECURITY_LANDLOCK CONFIG_MEMCG \
+                   CONFIG_NET_9P CONFIG_9P_FS; do
             if ! grep -q "^${opt}=y" .config; then
                 echo "FATAL: ${opt} did not enable (dependency off, or dropped by olddefconfig)" >&2
                 exit 1
