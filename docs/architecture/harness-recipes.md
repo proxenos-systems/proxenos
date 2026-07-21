@@ -105,17 +105,33 @@ So a seeded VM-floor recipe launches with zero configuration *and* accepts a
 real host workspace when one is offered — the same recipe, two shapes, chosen at
 launch.
 
-**Why the harness role never shares on the micro-VM tier.** Its job is to hold a
-provisioned harness, and provisioning writes symlinks — npm and bun both realize
-`node_modules/.bin` entries as symlinks — which the 9p share plane refuses
-outright (crosvm's `p9` server answers `TSYMLINK` with `EACCES` by policy). A
-shared `/harness` would be a `HOME` no package manager can install into, so the
-tier does not offer one; the cost is that harness tools are reinstalled per
-launch, measured at roughly three seconds for `claude-code`. A supplied
-`--harness` path is refused rather than dropped, because a dropped path means
-the operator's directory silently fails to appear. The measurements and the
-rejected escapes live in `live_fc_share_link_semantics_and_installers`; the
-remaining shared-workspace exposure is `docs/future/0049` §1.
+**Why the harness role never shares on the micro-VM tier.** Historically this
+was forced: provisioning writes symlinks — npm and bun both realize
+`node_modules/.bin` entries as symlinks — and the 9p share plane refused
+`TSYMLINK` outright, so a shared `/harness` was a `HOME` no package manager
+could install into. As of ADR 0027 that forcing constraint is gone: the
+vendored `p9` server creates symlinks under a target-containment policy, so a
+package install onto a share now succeeds (proven live in
+`live_fc_share_link_semantics_and_installers` — the same test that once
+recorded the failure). The harness role stays guest tmpfs anyway, now as
+POLICY rather than necessity: VM-tier harness state is per-launch by design and
+`future/0015` §1 (a pre-baked harness layer) removes the ~3 s reinstall cost
+entirely when it matters; making `/harness` a share is a separate product
+decision, deliberately not taken with ADR 0027 (whose scope is the workspace
+role). A supplied `--harness` path is refused rather than dropped, because a
+dropped path means the operator's directory silently fails to appear.
+
+**The shared workspace, post-ADR-0027.** A project's own `npm install` in a
+shared `/workspace` now works (proven live on Odin): the vendored server admits
+a contained-relative `.bin` symlink and refuses only absolute or root-escaping
+targets (and `mknod`). npm is the supported installer; bun's `file:`-dependency
+install still fails on the share for a bun-specific reason (its `.bin` link is
+relative-contained too, so it is NOT the policy refusing it) — recorded, not
+chased. The containment check is creation-time and
+lexical — a later `rename` can re-point a contained `..`-target, the recorded
+ADR 0027 residual — with the per-thread landlock remaining the sole boundary
+for every operation the server performs. `future/0049` §1 records the decision;
+§2 (the 9p performance ceiling) is the remaining open item on this tier.
 
 Off-tier the supply is all-or-nothing: every declared role needs its path, which
 keeps "I forgot the second folder" from silently becoming a half-scratch sandbox.

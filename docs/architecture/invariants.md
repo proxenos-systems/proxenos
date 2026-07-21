@@ -1029,14 +1029,15 @@ See also `docs/architecture/sandboxing.md`,
   - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
     byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
   - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.
-    This is a MEASURED constraint, not a preference: harness provisioning writes symlinks
-    (npm AND bun both realize `node_modules/.bin` entries as symlinks) and the `p9` server
-    answers `TSYMLINK` with `EACCES` as a matter of policy, so a shared `/harness` would be
-    a `HOME` no package manager can install into. Pinned by
-    `live_fc_share_link_semantics_and_installers`, which also records why the escapes were
-    rejected: `--no-bin-links` buys a successful install at the price of a `node_modules`
-    nothing can execute out of, and because the directory is SHARED that override would
-    follow the operator back onto the host.
+    Originally a MEASURED constraint (byzantion/9.5: the `p9` server refused `TSYMLINK`, so
+    a shared `/harness` was a `HOME` no package manager could install into); as of ADR 0027
+    that forcing constraint is GONE — the vendored server creates symlinks under a
+    containment policy and `npm` installs into a share. The rule PERSISTS as policy,
+    not necessity: VM-tier harness state is per-launch by design, `future/0015` §1 removes
+    the harness install cost entirely when it matters, and reverting the harness role to a
+    share is a separate product decision (not taken with ADR 0027, whose scope is the
+    workspace role). `live_fc_share_link_semantics_and_installers` pins the link matrix and
+    the now-succeeding shared-workspace install.
   - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF realizes Bind as
     virtio-fs (ledger 12's "semantic no-op" holds), youki as an OCI bind mount, both of
     which carry symlinks. HCS refuses Bind TYPED naming `future/0037` as of byzantion/9.1 —
@@ -1771,7 +1772,16 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   **landlock-self-restricts to its share root before reading the first
   frame** — the SOLE filesystem-confinement boundary on this tier, asserted by
   our own symlink/`..` escape tests against the REAL server on every Linux
-  lane (verified, never trusted from the dep). `spawn_blocking` is forbidden
+  lane (verified, never trusted from the dep). **Symlink CREATION** is admitted
+  (ADR 0027) under a vendored `p9` containment policy — the default-off
+  `Config.allow_symlinks` knob is on for this call site — that refuses absolute
+  and lexically-root-escaping targets (and out-of-root parent fids) before the
+  `symlinkat`; upstream's unconditional `TSYMLINK` refusal broke `npm`/`bun`
+  installs in a shared workspace (`node_modules/.bin` links). The check is
+  creation-time and lexical (a later `rename` can re-point a contained
+  `..`-target — the recorded residual; a rename-TOCTOU test asserts the server
+  still follows nothing out of root), so landlock stays the boundary for every
+  server op regardless; `mknod` stays refused. `spawn_blocking` is forbidden
   (a self-restricted pooled thread poisons the pool); serving threads are
   bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
   the peers. **Fail-closed:** a writable `Bind` is refused at create on a host
@@ -1806,8 +1816,10 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
   when a host path is supplied and guest tmpfs when not, while the harness
-  role is guest tmpfs always (the 9p plane refuses symlinks, which harness
-  provisioning needs). A supplied harness path and an ro role mount are both
+  role is guest tmpfs always (originally because the 9p plane refused symlinks;
+  since ADR 0027 the plane creates them, so this is now policy — a shared
+  harness is a separate product decision, not a share-plane limit). A supplied
+  harness path and an ro role mount are both
   `bad_request`, checked BEFORE tier availability; under the share arm an ro
   `Bind` is the backend's own typed refusal (full text in the sandboxing
   section above).

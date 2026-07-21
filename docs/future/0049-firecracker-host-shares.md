@@ -6,17 +6,19 @@
 > tier are **RESOLVED as of byzantion/9.3–9.5** — they ride an in-daemon
 > 9P2000.L share plane (ADR 0026), not virtio-fs, and the recipe layer chooses
 > per role (workspace: shared when a path is supplied; harness: always guest
-> scratch). TWO things stay open: **(1) the 9p server refuses symlinks**, so a
-> package install targeting a share fails — the harness role sidesteps it by
-> staying scratch, but a project's own `npm install` in a SHARED WORKSPACE hits
-> it; **(2) the performance ceiling of 9p**, for which Cloud Hypervisor remains
-> the recorded virtio-fs revisit path (ADR 0023 alternatives), now behind a
-> measured threshold rather than a capability gap.
-> **Trigger:** (1) is live now — any operator sharing a workspace and running a
-> package manager in it. (2) is the byzantion/9.6 benchmark exceeding its
+> scratch). **(1) the symlink refusal is now RESOLVED** (ADR 0027: a vendored
+> `p9` creates symlinks under a target-containment policy, so `npm` installs
+> into a shared workspace — §1 below; bun's `file:`-dep install is a separate,
+> undiagnosed bun-on-9p failure, npm is the supported path). **(2) the
+> performance ceiling of
+> 9p** stays open, for which Cloud Hypervisor remains the recorded virtio-fs
+> revisit path (ADR 0023 alternatives), now behind a measured threshold rather
+> than a capability gap.
+> **Trigger:** (2) is the byzantion/9.6 benchmark exceeding its
 > recorded threshold on real harness workloads — numbers first, per the
 > VM-pooling precedent; the threshold is written into this note at 9.6, and
-> until then "9p feels slow" is not a trigger.
+> until then "9p feels slow" is not a trigger. (This doc stays Open on (2)
+> alone; (1) is retained as the resolved record.)
 > **Note:** Recorded at the byzantion/phase-8 kickoff, 2026-07-16. (Original
 > Severity:) Feature gap, deliberate — v1 of the tier shipped RO-rootdisk +
 > tmpfs only (ADR 0023 decision 6; the phase-8 PRD ledger 11).
@@ -33,41 +35,60 @@
 > gets a live host-writable `/workspace`. Read-only shares remain a typed
 > refusal (the `p9` crate's server is rw-only; ADR 0026 decision 5), and the
 > Windows tier's own share story is `docs/future/0037`, not this note.
+## §1 — The symlink refusal → RESOLVED (ADR 0027)
 
-## §1 — The symlink refusal (measured at byzantion/9.5)
+**The problem (measured at byzantion/9.5).** Upstream `p9` answered `TSYMLINK`
+with `EACCES` unconditionally — a one-line policy in crosvm's server
+(`// symlinks are not allowed.`), not a protocol limit and not our Landlock
+(which grants `from_all`, including `MAKE_SYM`). `mknod` was refused the same
+way; `link` (hardlink), `rename_at`, `mkdir` and ordinary writes all work. The
+maintained fork `jetstream_p9` carried identical code, so a dependency swap did
+not escape it. The consequence, measured in
+`live_fc_share_link_semantics_and_installers`: **npm and bun BOTH realize
+`node_modules/.bin` entries as symlinks**, so a package install onto a share
+died on the first bin link (bun the worse — it printed "Failed to install" and
+still exited 0). The harness role sidestepped it by staying guest scratch
+(byzantion/9.5); a project's own install in a SHARED WORKSPACE did not.
 
-The `p9` crate answers `TSYMLINK` with `EACCES` unconditionally — a one-line
-policy in crosvm's server (`// symlinks are not allowed.`), not a protocol
-limit and not our Landlock (which grants `from_all`, including `MAKE_SYM`).
-`mknod` is refused the same way; `link` (hardlink), `rename_at`, `mkdir` and
-ordinary writes all work. The maintained fork `jetstream_p9` carries the
-identical code, so a dependency swap does not escape it.
+**The fix (ADR 0027).** A vendored `p9` (`third_party/p9`,
+`p9-symlink-policy.patch`, via `[patch.crates-io]` — the arcbox-vz precedent)
+implements `TSYMLINK` behind a default-off `Config.allow_symlinks` knob (on for
+the `fc_shares.rs` call site only), under QEMU-virtfs-style **`passthrough`
+with a target-containment check**: absolute targets and relative targets that
+lexically escape the share root refuse `EACCES`; an out-of-root parent fid
+refuses `EACCES`; malformed link names refuse `EINVAL`; `mknod` stays refused.
+npm's `.bin` links are relative and contained, so they pass — the same
+characterization test (proven on Odin 2026-07-21) now asserts `npm install`
+succeeding and its `.bin` executing through the share. bun's `.bin` link is
+ALSO relative-contained, so the policy admits it too, yet bun's
+`file:`-dependency install still fails on the share for a bun-specific reason
+not diagnosed here; npm is the supported installer and bun's failure is
+recorded, not chased. QEMU's `mapped`/`mapped-xattr` models were
+rejected (they keep the host safe but make host-side tools see garbage,
+defeating the point of sharing). The threat is a guest planting a link that
+HOST-side tools later follow (grep, backup, editor); the containment check
+closes that passive-read channel, and the per-thread landlock remains the sole
+boundary for every operation the *server* performs. **Recorded residual:** the
+check is creation-time and lexical, so a later `rename` of a link's parent can
+re-point a contained `..`-target on host-side resolution (a rename-TOCTOU test
+asserts the server still follows nothing out of root). Full decision + threat
+model: ADR 0027.
 
-The consequence, measured in `live_fc_share_link_semantics_and_installers`:
-**npm and bun BOTH realize `node_modules/.bin` entries as symlinks**, so a
-package install onto a share fails. Bun is the worse of the two — it prints
-"Failed to install" and still exits 0, so a bun-based `setup_command` would
-appear to succeed while leaving a broken sandbox. The harness role sidesteps
-this by staying guest scratch (byzantion/9.5); what remains exposed is a
-project's own install inside a SHARED WORKSPACE.
-
-Measured and rejected as answers: `--no-bin-links` lets the install through but
-leaves a `node_modules` nothing can execute out of (`npm run <script>` → 127),
-and because the directory is shared, that override follows the operator back
-onto the host. Shadowing `node_modules` with a guest tmpfs is not available at
-runtime (an exec'd guest process cannot mount). Image layering removes the
-harness install entirely but has no bearing on the user's project.
-
-The recorded shape of a real fix is a patched `p9` implementing `TSYMLINK`,
-with QEMU's virtfs **security models** as prior art — QEMU met this exact
-"guest plants a link the host follows" concern and answered it with a
-`passthrough` / `mapped` / `mapped-xattr` choice rather than a blanket refusal.
-Note `mapped` does not serve us: storing symlinks as regular-files-plus-metadata
-keeps the host safe but makes host-side tools see garbage, which defeats the
-point of sharing. Precedent for routing around instead: WSL (`/mnt/c` symlinks
-fail; the standing guidance is to keep projects in the Linux filesystem) and
-Crostini (which uses this very server). Neither fixed it — but both had a
-native filesystem to retreat to, and our guest is ephemeral, so we do not.
+**Alternatives that did NOT reach the user's project** (recorded so the choice
+stays deliberate): baking symlinks into the base image covers only the harness
+(`future/0015` §1 — already off the share since 9.5); a project's `.bin` links
+are unknown at build time and live on the shared directory. An entrypoint-time
+tmpfs over `<workspace>/node_modules` is feasible (PID 1 can mount) but
+ecosystem-specific and makes installed deps host-invisible. The larger
+structural alternative — shipping ALL npm-installed artifacts as pre-built
+image/rootfs layers rather than installing live into a shared directory — would
+remove the need for runtime symlink creation entirely, but requires a
+per-project dependency-resolution-and-layer-build pipeline and a fundamentally
+different workflow from the live shared workspace that is the phase headline;
+deferred as too large for now, and it could retire `allow_symlinks` back to the
+upstream refusal if such a pipeline ever lands. Routing around (the WSL/Crostini
+"keep projects native" answer) was rejected because our guest is ephemeral and
+the host directory IS the project — there is no native filesystem to retreat to.
 
 ## §2 — What is still deferred on speed
 

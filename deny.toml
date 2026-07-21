@@ -53,8 +53,10 @@ confidence-threshold = 0.9
 
 # Per-crate clarifications go here if a dependency expresses its license only via
 # metadata or ships the text in a non-standard place. (Empty today; the
-# overwhelmingly MIT/Apache Rust graph resolves cleanly. third_party/arcbox-vz is
-# workspace-excluded, so cargo-deny does not traverse it.)
+# overwhelmingly MIT/Apache Rust graph resolves cleanly. The third_party/*
+# vendored crates are workspace-excluded but still enter the graph via
+# [patch.crates-io]; both declare allow-listed licenses — arcbox-vz
+# "MIT OR Apache-2.0", p9 "BSD-3-Clause".)
 # [[licenses.clarify]]
 
 [bans]

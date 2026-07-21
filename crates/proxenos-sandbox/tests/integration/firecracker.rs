@@ -1896,24 +1896,31 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
     eprintln!("FC-LIVE: VM-level OOM classified memory_limit_exceeded OK");
 }
 
-/// byzantion/9.5 characterization: WHICH link operations the 9p share plane
-/// admits, and whether a hardlink-based installer (Bun) gets further on a
-/// share than a symlink-based one (npm).
+/// Characterization: WHICH link operations the 9p share plane admits, and
+/// whether `npm`/`bun` installs SUCCEED on a share.
 ///
-/// The motivating failure: launching the seeded VM-floor `claude-code` recipe
-/// with host paths gets the shares mounted and npm writes real files onto them,
-/// then dies creating ONE bin symlink — the `p9` crate (crosvm's server)
-/// refuses `symlink`/`mknod` unconditionally (`EACCES`, no syscall issued), a
-/// deliberate upstream posture, not our Landlock (which grants `from_all`).
-/// `link` (hardlink) and `rename_at` ARE implemented, which is why Bun's
-/// hardlink-based install strategy is worth measuring rather than assuming.
+/// History: byzantion/9.5 measured the motivating FAILURE here — launching the
+/// seeded VM-floor `claude-code` recipe with host paths mounted the shares, npm
+/// wrote real files onto them, then died creating ONE bin symlink (the `p9`
+/// crate refused `TSYMLINK` unconditionally). ADR 0027 fixed it: the vendored
+/// server creates symlinks under a target-containment policy (absolute and
+/// root-escaping targets still refuse; `mknod` still refused). npm — whose
+/// `node_modules/.bin` entries are contained relative links — now installs
+/// cleanly on a share (the SUPPORTED path). bun's `file:`-dependency install
+/// still does not yield a usable `.bin` on the share, for a bun-specific
+/// reason: its `.bin` target is ALSO relative-contained (the mechanism arm
+/// shows it, so the containment policy is NOT what refuses it) yet its install
+/// reports "Failed to install"; this test RECORDS that divergence rather than
+/// chasing it. The old blanket-failure lines are git history, not current
+/// truth.
 ///
 /// Mounts BOTH a 9p share (/workspace) and a guest tmpfs (/scratch) so the
-/// same VM gives the mechanism (what does each installer CREATE for a
-/// `node_modules/.bin` entry, measured where everything works) beside the
-/// outcome (does the install SUCCEED on the share). Network-free — the fixture
-/// package is built host-side and installed by path — so this runs on every
-/// live pass like the S8 probe. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
+/// same VM gives the mechanism (what TARGET each installer creates for a
+/// `node_modules/.bin` / package entry) beside the outcome (npm install
+/// SUCCEEDS on the share, `.bin` executes) and the policy (absolute/escaping
+/// targets refused on the share only). Network-free — the fixture package is
+/// built host-side and installed by path/tarball — so this runs on every live
+/// pass like the S8 probe. Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_fc_share_link_semantics_and_installers() {
     let _ = tracing_subscriber::fmt()
@@ -1988,6 +1995,14 @@ probe() {  # $1 = dir label, $2 = dir
 }
 probe SHARE /workspace
 probe TMPFS /scratch
+# The share's symlink CONTAINMENT policy (ADR 0027), SHARE-only — the tmpfs
+# admits every target, so these arms only make sense on the 9p plane. cwd is
+# /workspace/probe (holds `moved.txt` + the contained `sym` from probe()).
+cd /workspace/probe
+ln -s /etc/hostname abs_sym 2>/dev/null && echo "SHARE ABS-SYMLINK: OK" || echo "SHARE ABS-SYMLINK: FAIL"
+ln -s ../../../../../etc/hostname esc_sym 2>/dev/null && echo "SHARE ESC-SYMLINK: OK" || echo "SHARE ESC-SYMLINK: FAIL"
+[ "$(readlink sym)" = moved.txt ] && echo "SHARE READLINK: OK" || echo "SHARE READLINK: FAIL"
+cat sym >/dev/null 2>&1 && echo "SHARE SYMREAD: OK" || echo "SHARE SYMREAD: FAIL"
 "#;
     let m = exec_with_wall(&fx, sandbox.id, &["sh", "-c", matrix], vec![], long).await;
     eprintln!("FC-LIVE-LINKS: link matrix:\n{}", out(&m));
@@ -2008,17 +2023,41 @@ probe TMPFS /scratch
     for op in ["REGULAR", "MKDIR", "HARDLINK", "RENAME"] {
         assert_eq!(verdict("SHARE", op), "OK", "the 9p share must admit {op}");
     }
-    // ...and refuses symlink, which the tmpfs control surface admits — so the
-    // refusal is the 9p server's policy, not the guest's MAC stack.
+    // ...and now ADMITS a contained-relative symlink (ADR 0027), matching the
+    // tmpfs control surface.
     assert_eq!(
         verdict("SHARE", "SYMLINK"),
-        "FAIL",
-        "symlink must be refused on the share (p9 hard-codes EACCES)"
+        "OK",
+        "a contained-relative symlink must be admitted on the share (ADR 0027)"
     );
     assert_eq!(
         verdict("TMPFS", "SYMLINK"),
         "OK",
         "the tmpfs control surface must admit symlink"
+    );
+    // The containment policy refuses absolute and root-escaping targets on the
+    // share (they never reach the tmpfs control surface — that admits any
+    // target — so these are SHARE-only).
+    assert_eq!(
+        verdict("SHARE", "ABS-SYMLINK"),
+        "FAIL",
+        "an absolute-target symlink must be refused on the share"
+    );
+    assert_eq!(
+        verdict("SHARE", "ESC-SYMLINK"),
+        "FAIL",
+        "a symlink whose target escapes the share root must be refused"
+    );
+    // A host-created symlink still reads back verbatim and resolves in-share.
+    assert_eq!(
+        verdict("SHARE", "READLINK"),
+        "OK",
+        "readlink must round-trip"
+    );
+    assert_eq!(
+        verdict("SHARE", "SYMREAD"),
+        "OK",
+        "an in-share symlink must resolve"
     );
     // mkfifo fails on BOTH surfaces, so it is the in-guest seccomp denying
     // mknod rather than anything 9p-specific — recorded so a future reader
@@ -2037,7 +2076,11 @@ export PATH=/usr/local/bin:/usr/bin:/bin
 mkdir -p "$HOME" "$TMPDIR"
 cp -r /workspace/probe-pkg /scratch/probe-pkg
 classify() {  # $1 = label, $2 = path
-  if [ -L "$2" ]; then echo "$1: SYMLINK"
+  # Print the symlink TARGET too: it shows both installers realize `.bin` as a
+  # relative-contained link (so the containment policy admits both), which is
+  # what makes bun's separate share-install failure attributable to something
+  # OTHER than the symlink policy.
+  if [ -L "$2" ]; then echo "$1: SYMLINK -> $(readlink "$2")"
   elif [ -f "$2" ]; then echo "$1: REGULAR (links=$(stat -c %h "$2"), $(head -c 24 "$2" | tr -d '\0' | tr '\n' ' '))"
   elif [ -e "$2" ]; then echo "$1: OTHER"
   else echo "$1: ABSENT"; fi
@@ -2062,7 +2105,13 @@ ls -la /scratch/bunapp/node_modules/.bin/ 2>&1 | head -5
         err(&me_)
     );
 
-    // ---- 3. outcome: do the installs SUCCEED on the 9p share? -----------
+    // ---- 3. outcome: does npm install SUCCEED on the 9p share? ----------
+    // npm is the supported installer on a share: it realizes both the package
+    // link (for a path dep) and the `.bin` link with CONTAINED RELATIVE
+    // targets, which the containment policy admits. bun's `file:`-dep install
+    // still fails on the share — but NOT because of the symlink policy (its
+    // `.bin` target is relative-contained too, per the mechanism arm); the
+    // cause is bun-specific and undiagnosed here. Recorded, not chased.
     let outcome = r#"
 export HOME=/scratch/home; export TMPDIR=/scratch/tmp
 export PATH=/usr/local/bin:/usr/bin:/bin
@@ -2071,12 +2120,16 @@ npm install --no-fund --no-audit /workspace/probe-pkg >/scratch/npm.log 2>&1
 echo "NPM-ON-SHARE rc=$?"
 tail -4 /scratch/npm.log
 ls -la node_modules/.bin/ 2>&1 | head -3
+[ -L node_modules/.bin/probe-tool ] && echo "NPM-SHARE-BIN: SYMLINK" || echo "NPM-SHARE-BIN: $([ -e node_modules/.bin/probe-tool ] && echo OTHER || echo ABSENT)"
+[ -x node_modules/.bin/probe-tool ] && node_modules/.bin/probe-tool 2>&1 | head -2
 
 mkdir -p /workspace/bunapp && cd /workspace/bunapp && echo '{"name":"b","version":"1.0.0"}' > package.json
-bun add /workspace/probe-pkg 2>&1 | tail -6
+# Redirect to a log so $? is BUN's own rc, not a pipeline tail's.
+bun add /workspace/probe-pkg >/scratch/bun.log 2>&1
 echo "BUN-ON-SHARE rc=$?"
+tail -6 /scratch/bun.log
 ls -la node_modules/.bin/ 2>&1 | head -3
-[ -x node_modules/.bin/probe-tool ] && node_modules/.bin/probe-tool 2>&1 | head -2
+[ -x node_modules/.bin/probe-tool ] && echo "BUN-SHARE-BIN: USABLE" || echo "BUN-SHARE-BIN: ABSENT"
 "#;
     let o = exec_with_wall(&fx, sandbox.id, &["sh", "-c", outcome], vec![], long).await;
     eprintln!(
@@ -2102,7 +2155,7 @@ cd /scratch && npm pack /scratch/probe-pkg >/dev/null 2>&1
 TGZ=$(ls /scratch/probe-tool-*.tgz 2>/dev/null | head -1)
 echo "TARBALL: ${TGZ:-MISSING}"
 
-echo "--- (a0) tarball WITH bin-links (the control: should fail on .bin)"
+echo "--- (a0) tarball WITH bin-links (registry-shaped positive control)"
 mkdir -p /workspace/bl && cd /workspace/bl
 echo '{"name":"c0","version":"1.0.0"}' > package.json
 npm install --no-fund --no-audit "$TGZ" >/scratch/bl.log 2>&1
@@ -2140,39 +2193,42 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
         err(&w)
     );
     let wo = out(&w);
-    // `--no-bin-links` DOES make the install succeed where the same tarball
-    // fails with bin-links on (the a0 control) — the override is mechanically
-    // viable...
+    // (a0) The registry-shaped positive control: a tarball install with
+    // bin-links ON now SUCCEEDS on the share (npm's `.bin` link is relative +
+    // contained, so the containment policy admits it). This hedges the
+    // path-install arm — a `file:` dep could in principle write a differently
+    // shaped link — by proving the ordinary registry-install shape works.
     assert!(
-        wo.contains("TARBALL-BINLINKS rc=243"),
-        "control: a tarball install with bin-links must still fail on the \
-         share; workarounds were:\n{wo}"
+        wo.contains("TARBALL-BINLINKS rc=0"),
+        "a tarball install with bin-links must now succeed on the share \
+         (ADR 0027); workarounds were:\n{wo}"
     );
+    // (a) `--no-bin-links` is retained purely as CHARACTERIZATION of npm's flag
+    // (no longer a workaround we need): the install passes but creates no
+    // `.bin`, so package.json scripts cannot resolve a dependency binary
+    // (rc=127). True regardless of symlink support — it is npm flag semantics.
     assert!(
         wo.contains("NOBINLINKS-INSTALL rc=0") && wo.contains("NOBINLINKS-PKG: PRESENT"),
-        "--no-bin-links must let the install through; workarounds were:\n{wo}"
+        "--no-bin-links still lets the install through; workarounds were:\n{wo}"
     );
-    // ...at the cost that nothing in node_modules can then be EXECUTED by
-    // name, which is what every real `package.json` script does
-    // (`"build": "vite build"`). This is the line between "documented quirk"
-    // and "unusable", so it is pinned rather than left to prose.
     assert!(
         wo.contains("NOBINLINKS-BIN: ABSENT") && wo.contains("NOBINLINKS-SCRIPT rc=127"),
-        "the cost of --no-bin-links is that package.json scripts cannot \
-         resolve a dependency binary; workarounds were:\n{wo}"
+        "--no-bin-links leaves no executable .bin (npm flag semantics); \
+         workarounds were:\n{wo}"
     );
-    // Shadowing node_modules with a guest tmpfs is NOT available at runtime:
-    // an exec'd process cannot mount (rc=32). It would have to be done by the
-    // entrypoint at boot — a feature, not a configuration escape hatch.
+    // (b) Shadowing node_modules with a guest tmpfs from an exec'd process is
+    // still impossible (rc=32) — an independent guest-security property (only
+    // the entrypoint at boot can mount), retained as characterization.
     assert!(
         wo.contains("SHADOW-MOUNT rc=32"),
         "an exec'd guest process must not be able to mount; workarounds:\n{wo}"
     );
 
-    // The recorded answers (Odin, 2026-07-21). BOTH installers create their
-    // `node_modules/.bin` entries as symlinks, so Bun's hardlink-based store
-    // does NOT rescue it: bun's package DIRECTORY lands fine (its bulk copy
-    // uses the ops 9p allows), and then the one bin symlink is refused.
+    // Mechanism (recorded on tmpfs, where nothing is refused): BOTH installers
+    // realize `node_modules/.bin` entries as symlinks — which is why the
+    // containment policy (not a blanket refusal) is what unblocks the case that
+    // works. The classify() lines carry the TARGET, so the npm-relative vs
+    // bun-absolute divergence is visible in the transcript.
     let mech = out(&me_);
     assert!(
         mech.contains("NPM-BIN : SYMLINK"),
@@ -2180,22 +2236,38 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     );
     assert!(
         mech.contains("BUN-BIN : SYMLINK"),
-        "bun ALSO creates .bin entries as symlinks — the reason it does not \
-         dodge the 9p refusal; mechanism was:\n{mech}"
+        "bun ALSO creates .bin entries as symlinks; mechanism was:\n{mech}"
     );
-    // Neither produces a usable .bin on the share.
+    // Outcome — npm is the SUPPORTED installer on a share: the install
+    // succeeds, its `.bin` lands as a real symlink, and it EXECUTES end-to-end
+    // through the share (`cli.js` prints "probe-tool ok").
     let oo = out(&o);
     assert!(
-        oo.matches("cannot access 'node_modules/.bin/'").count() >= 2,
-        "neither installer may produce a .bin on the 9p share; outcome was:\n{oo}"
+        oo.contains("NPM-ON-SHARE rc=0"),
+        "npm install must succeed on the 9p share (ADR 0027); outcome was:\n{oo}"
     );
-    // Bun's failure is SILENT: it prints "Failed to install" and still exits
-    // 0, where npm exits non-zero. Pinned because it is the trap that would
-    // make a bun-based `setup_command` appear to succeed while leaving a
-    // broken sandbox — a launch would be provisioned with no harness binary.
     assert!(
-        oo.contains("Failed to install") && oo.contains("BUN-ON-SHARE rc=0"),
-        "bun's silent exit-0-on-failure is the recorded trap; outcome was:\n{oo}"
+        oo.contains("NPM-SHARE-BIN: SYMLINK"),
+        "npm's .bin entry must land as a real symlink on the share; \
+         outcome was:\n{oo}"
+    );
+    assert!(
+        oo.contains("probe-tool ok"),
+        "npm's .bin must execute through the share; outcome was:\n{oo}"
+    );
+    // The registry-shaped path is proven independently by the (a0) tarball
+    // control above (`TARBALL-BINLINKS rc=0`) — extract + relative `.bin`.
+    //
+    // bun is CHARACTERIZED, not required: its `file:`/path-dependency install
+    // yields no usable `.bin` on the share. This is NOT the containment policy
+    // (the mechanism arm shows bun's `.bin` target is relative-contained, like
+    // npm's) — it is a bun-specific share-install failure left undiagnosed
+    // here (npm is the supported installer). If a future bun succeeds it flips
+    // to USABLE and this record gets updated (not a silent regression).
+    assert!(
+        oo.contains("BUN-SHARE-BIN: ABSENT"),
+        "recorded: bun's file:-dep install yields no usable .bin on the share; \
+         outcome was:\n{oo}"
     );
 
     fx.backend

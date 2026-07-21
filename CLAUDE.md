@@ -611,9 +611,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   data-plane justification; ro `Bind` refused typed (rw-only). The `p9` crate does NOT
   self-confine (`..`/symlink) — each connection serves on a dedicated landlocked
   `std::thread` (the SOLE fs boundary; `spawn_blocking` forbidden — pool-poisoning),
-  asserted by our own escape tests; fail-closed on landlock-less kernels. ONE new dep
-  (`p9`, Linux-only, flagged); kinds stay 51 (`realization = "9p"` pre-wired at 9.1).
-  Full text: `invariants.md` "Linux micro-VM sandbox — Firecracker backend".
+  asserted by our own escape tests; fail-closed on landlock-less kernels. Symlink
+  CREATION is admitted (ADR 0027) via a VENDORED `p9` (`third_party/p9`, default-off
+  `allow_symlinks` knob, on for the fc_shares call site) under a target-containment
+  policy — absolute + lexically-root-escaping targets + out-of-root parent fids refuse,
+  `mknod` stays refused; upstream's blanket `TSYMLINK` refusal broke `npm`/`bun` in a
+  shared workspace. Landlock stays the sole server-op boundary (the check is
+  creation-time/lexical; rename-TOCTOU residual recorded). `p9` is now `[patch.crates-io]`
+  path-redirected (no new workspace dep; the pin stays `0.3`); kinds stay 51.
+  Full text: `invariants.md` "Linux micro-VM sandbox — Firecracker backend"; ADR 0027.
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
 - The 4 `network.*` audit kinds (`connection_attempted/allowed/denied/closed`) and the
   `NETWORK_DENIAL_REASONS` strings are append-only (parity with `sandbox.*`); v1.0 egress is
