@@ -641,19 +641,20 @@ pub enum RecipeCommand {
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
     /// Each is required iff the recipe declares that role — EXCEPT on Linux
-    /// for a VM-floor (`separate-kernel`) recipe, where they are OPTIONAL
-    /// and all-or-nothing (byzantion/9.5): omit both for a VM-private
-    /// tmpfs scratch launch, or supply both to share real host directories
-    /// into the guest over 9p.
+    /// for a VM-floor (`separate-kernel`) recipe (byzantion/9.5), where
+    /// `--workspace` is OPTIONAL (omit it for VM-private tmpfs scratch,
+    /// supply it to share the directory in over 9p) and `--harness` is
+    /// REFUSED: that role is always VM-private there, because harness
+    /// provisioning writes symlinks and the 9p share plane has none.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
         /// Host path bound at the recipe's `workspace` mount role. Optional
-        /// on a Linux VM-floor recipe: omit it (and `--harness`) for guest
-        /// tmpfs scratch.
+        /// on a Linux VM-floor recipe (omit for guest tmpfs scratch).
         #[arg(long)]
         workspace: Option<String>,
-        /// Host path bound at the recipe's `harness` mount role, if it has one.
+        /// Host path bound at the recipe's `harness` mount role, if it has
+        /// one. Refused on a Linux VM-floor recipe (always VM-private there).
         #[arg(long)]
         harness: Option<String>,
         /// Submit as an async job (tag 92, v1.0/8.2): print the job id

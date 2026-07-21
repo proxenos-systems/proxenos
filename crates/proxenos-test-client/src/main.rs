@@ -2655,11 +2655,12 @@ async fn recipe_launch(
     submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // Both roles are optional at the CLI (byzantion/9.5): omitting them on
-    // a Linux VM-floor recipe selects the guest-tmpfs scratch launch,
-    // supplying them binds the host directories as 9p shares. Either way
-    // the daemon decides — a partial or missing set is refused server-side
-    // (one enforcement point, resolve_launch).
+    // Both roles are optional at the CLI (byzantion/9.5). The daemon decides
+    // per role: on a Linux VM-floor recipe a supplied workspace binds as a 9p
+    // share (omitted ⇒ guest tmpfs scratch) while a supplied harness path is
+    // REFUSED, since that role is always VM-private there. Off-tier every
+    // declared role still needs its path. One enforcement point either way —
+    // resolve_launch, not here.
     let mut mounts = Vec::new();
     if let Some(w) = workspace {
         mounts.push(proto::RecipeLaunchMount {

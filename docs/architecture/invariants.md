@@ -1018,33 +1018,43 @@ See also `docs/architecture/sandboxing.md`,
   the created sandbox + an error carrying its id — evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests +
   the `recipes_live_e2e{,_macos}` daemon suites.)
-- **Role-mount realization is a PER-LAUNCH decision; the zero-config scratch launch is
-  preserved (byzantion/9.5 — ADR 0026 D6, the phase-9 PRD ledger 6; recasting the
-  byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a caller-computed
-  `MountRealization`, and the kernel's `launch_realization(linux, kind, host_paths_empty)`
-  computes it: Linux × `NativeVm` × NO host paths supplied ⇒ `GuestTmpfs`; EVERY other
-  cell ⇒ `HostBind` — including that same tier WITH paths, which ride the 9p share plane
-  (byzantion/9.3) rather than the virtio-fs Firecracker lacks. It takes the platform as an
-  ARGUMENT rather than reading `cfg!` inline so the Linux arms unit-test on every CI lane,
-  and it lives in the KERNEL caller so `proxenos-recipes` stays cfg-free. macOS AVF
-  realizes Bind as virtio-fs (ledger 12's "semantic no-op" holds); HCS refuses Bind TYPED
-  naming `future/0037` as of byzantion/9.1 — the recorded M12.3 silent drop is dead, the
-  Plan9 realization lands at 9.7.
-  Under `GuestTmpfs` each role mount becomes `Mount::Tmpfs` at its declared guest path
-  (1 GiB cap per role, riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock
-  RW set), and BOTH a supplied host path for a role and a read-only role mount (tmpfs has
-  no ro arm; realizing one would silently widen it writable) stay `InvalidLaunchParams` →
-  `bad_request` naming ADR 0026 D6 — now the pure layer's defense-in-depth against a
-  caller bug rather than the operator-facing path, since the kernel selects that arm only
-  when nothing was supplied. Under `HostBind` the supply is ALL-OR-NOTHING and loud (a
-  partial set refuses `bad_request`), which is also what makes the chosen realization
-  observable: only the HostBind arm emits the missing-path refusal, so a hermetic test can
-  pin WHICH arm fired without a VM. The tier's own rules then apply at create —
-  Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its `p9`
-  server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
-  layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can
-  never present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal)
-  is RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
+- **Role-mount realization is decided PER ROLE; the harness role is scratch-only on the
+  Firecracker tier (byzantion/9.5 — ADR 0026 D6 as amended, the phase-9 PRD ledger 6;
+  recasting the byzantion/8.3 absolute rule as-built).** `resolve_launch` takes a
+  caller-supplied `impl Fn(MountRole) -> MountRealization`, consulted once per declared
+  role, and the kernel's `launch_realization(linux, kind, role, path_supplied)` is that
+  function. It takes the platform as an ARGUMENT rather than reading `cfg!` inline so the
+  Linux arms unit-test on every CI lane, and it lives in the KERNEL caller so
+  `proxenos-recipes` stays cfg-free. The matrix:
+  - **Linux × `NativeVm` × Workspace** ⇒ `HostBind` when a path is supplied (a 9p share,
+    byzantion/9.3), `GuestTmpfs` when not — the byzantion/8.3 zero-config launch preserved.
+  - **Linux × `NativeVm` × Harness** ⇒ `GuestTmpfs` ALWAYS, whatever the caller passes.
+    This is a MEASURED constraint, not a preference: harness provisioning writes symlinks
+    (npm AND bun both realize `node_modules/.bin` entries as symlinks) and the `p9` server
+    answers `TSYMLINK` with `EACCES` as a matter of policy, so a shared `/harness` would be
+    a `HOME` no package manager can install into. Pinned by
+    `live_fc_share_link_semantics_and_installers`, which also records why the escapes were
+    rejected: `--no-bin-links` buys a successful install at the price of a `node_modules`
+    nothing can execute out of, and because the directory is SHARED that override would
+    follow the operator back onto the host.
+  - **Every other platform × tier** ⇒ `HostBind` throughout: macOS AVF realizes Bind as
+    virtio-fs (ledger 12's "semantic no-op" holds), youki as an OCI bind mount, both of
+    which carry symlinks. HCS refuses Bind TYPED naming `future/0037` as of byzantion/9.1 —
+    the recorded M12.3 silent drop is dead, the Plan9 realization lands at 9.7.
+
+  Under `GuestTmpfs` a role becomes `Mount::Tmpfs` at its declared guest path (1 GiB cap,
+  riding the existing `proxenos.tmpfs.<i>` tokens and the FC landlock RW set), and BOTH a
+  host path supplied FOR THAT ROLE and a read-only role mount (tmpfs has no ro arm;
+  realizing one would silently widen it writable) are `InvalidLaunchParams` →
+  `bad_request`. The first of those is how a `--harness <dir>` is turned away on the FC
+  tier — refused, never silently dropped, because a dropped path means the operator's
+  directory just fails to appear. Under `HostBind` a role's path is REQUIRED (a missing one
+  refuses), so off-tier the supply stays all-or-nothing. The tier's own rules then apply at
+  create — Firecracker serves writable Binds over 9p and refuses READ-ONLY ones typed (its
+  `p9` server is rw-only; ADR 0026 D5). The two enforcement points are therefore the pure
+  layer's guards and the backend's own; the pre-9.3 formulation ("the recipe path can never
+  present a Bind to the FC backend", whose companion was a blanket raw-Bind refusal) is
+  RETIRED — the backend's refusal narrowed to read-only when the share plane landed.
 - **The seeded brokered recipes request the VM floor; the flip generation is
   update-only-if-unmodified (byzantion/8.3, ledger 12).** `claude-code`/`pi`/`opencode`
   builders set `kind_requested: NativeVm`; the interactive-broker variant and the
@@ -1794,11 +1804,13 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   paths = the tmpfs mounts plus (byzantion/9.3) the writable-`Bind`
   9p-share mountpoints; NNP); the applier is `all(linux, x86_64)`.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
-  mounts realize as guest tmpfs when the launch supplies NO host paths and as
-  9p shares when it does (byzantion/9.5, per launch): under the scratch arm an
-  ro role mount is `bad_request`, checked BEFORE tier availability; under the
-  share arm an ro `Bind` is the backend's own typed refusal (full text in the
-  sandboxing section above).
+  mounts realize PER ROLE (byzantion/9.5): the workspace role is a 9p share
+  when a host path is supplied and guest tmpfs when not, while the harness
+  role is guest tmpfs always (the 9p plane refuses symlinks, which harness
+  provisioning needs). A supplied harness path and an ro role mount are both
+  `bad_request`, checked BEFORE tier availability; under the share arm an ro
+  `Bind` is the backend's own typed refusal (full text in the sandboxing
+  section above).
 
 - **VM-OOM is classified; host kills are engineered away.** The VMM runs in
   a per-VM cgroup scope (rootless: the systemd user transient

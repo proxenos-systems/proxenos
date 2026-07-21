@@ -14,6 +14,21 @@
 > shipped AVF rw virtio-fs path (the model both new arms imitate). The
 > remaining unknowns are named in-phase spike arms in the PRD (S1–S3, S8),
 > each with a recorded fallback.
+> **Amended (decision 6, byzantion/9.5):** the realization seam went per-launch
+> as decided here, then per-ROLE once the share plane's symlink refusal was
+> measured. Decision 6's "both roles ride 9p when paths are supplied — no mixed
+> per-role special case" is the one clause that did NOT survive contact: the
+> `p9` server answers `TSYMLINK` with `EACCES` by policy, and npm AND bun both
+> realize `node_modules/.bin` entries as symlinks, so a shared `/harness` is a
+> `HOME` no package manager can install into. The harness role is therefore
+> guest tmpfs on this tier ALWAYS; the workspace role keeps the per-launch
+> choice. Recorded rather than reasoned: `live_fc_share_link_semantics_and_installers`
+> measures the link matrix, both installers' mechanism, and why the
+> configuration escapes (`--no-bin-links`) were rejected. The rest of decision 6
+> — the preserved scratch launch, the all-or-nothing loudness, the pure-layer
+> guards as defense-in-depth — stands. What remains open is the SHARED WORKSPACE
+> asterisk (a project's own `npm install` hits the same refusal), tracked in
+> [`future/0049`](../future/0049-firecracker-host-shares.md).
 > **Supersedes (partially):** [ADR 0023](0023-linux-microvm-firecracker-backend.md)
 > **decision 6's** "no host-visible mounts" scope line — the RO-rootdisk +
 > tmpfs posture and the no-jailer line stand; the host-share deferral is

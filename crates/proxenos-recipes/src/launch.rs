@@ -34,19 +34,21 @@ use uuid::Uuid;
 /// deliberately not a secret.
 pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 
-/// How role mounts are realized for this launch (byzantion/8.3; a
-/// per-launch decision as of byzantion/9.5).
+/// How a role mount is realized for this launch — decided PER ROLE
+/// (byzantion/8.3; per-launch at byzantion/9.5, per-role in the same
+/// milestone once the 9p share plane's symlink refusal was measured).
 ///
-/// Computed by the CALLER (the kernel's `recipe_launch`), which knows the
-/// platform, the recipe's requested tier, and whether the operator
-/// supplied host paths — this crate stays pure and platform-agnostic so
-/// every combination is unit-testable on every CI lane. As built: Linux ×
-/// `NativeVm` (the Firecracker tier) with NO host paths supplied ⇒
-/// [`GuestTmpfs`], the zero-config scratch launch; everything else ⇒
-/// [`HostBind`] — including that same tier WITH host paths, which ride
-/// the 9p share plane (byzantion/9.3, ADR 0026 decision 6). Linux
-/// containers bind-mount; macOS AVF realizes Bind as virtio-fs; Windows
-/// HCS refuses it typed until its Plan9 realization lands.
+/// Computed by the CALLER (the kernel's `launch_realization`), which knows
+/// the platform, the recipe's requested tier, and which host paths the
+/// operator supplied — this crate stays pure and platform-agnostic so
+/// every combination is unit-testable on every CI lane. As built: on Linux
+/// × `NativeVm` (the Firecracker tier) the workspace role is [`HostBind`]
+/// when a path is supplied and [`GuestTmpfs`] otherwise, while the harness
+/// role is ALWAYS [`GuestTmpfs`] — harness provisioning writes symlinks
+/// (npm and bun both link `node_modules/.bin`) and the 9p share plane
+/// refuses them. Every other platform × tier is [`HostBind`] throughout:
+/// Linux containers bind-mount, macOS AVF realizes Bind as virtio-fs, and
+/// Windows HCS refuses it typed until its Plan9 realization lands.
 ///
 /// [`GuestTmpfs`]: MountRealization::GuestTmpfs
 /// [`HostBind`]: MountRealization::HostBind
@@ -75,13 +77,13 @@ pub const VM_ROLE_TMPFS_SIZE_BYTES: u64 = 1 << 30;
 /// persisted.
 #[derive(Debug, Clone, Default)]
 pub struct LaunchParams {
-    /// `(role, host path)` pairs. Under [`MountRealization::HostBind`]:
-    /// exactly one entry per role the recipe's `mount_spec` references; a
-    /// duplicate, missing, or unused role is rejected (loud beats
-    /// silent). Under [`MountRealization::GuestTmpfs`] this must be
-    /// EMPTY — the caller picks that arm precisely because nothing was
-    /// supplied (byzantion/9.5), so a path here is refused rather than
-    /// silently ignored.
+    /// `(role, host path)` pairs, matched against each role's realization.
+    /// A role the caller realizes as [`MountRealization::HostBind`] needs
+    /// exactly one entry; a role realized as
+    /// [`MountRealization::GuestTmpfs`] must have NONE. Duplicate, missing,
+    /// non-absolute, undeclared, and supplied-for-a-scratch-role are all
+    /// rejected (loud beats silent — a dropped path means the operator's
+    /// directory silently fails to appear in the sandbox).
     pub host_paths: Vec<(MountRole, PathBuf)>,
 }
 
@@ -100,13 +102,13 @@ pub struct ResolvedLaunch {
 
 /// Resolve `recipe` + `params` into a [`SandboxSpec`].
 ///
-/// - **Mounts**: under [`MountRealization::HostBind`], each `mount_spec`
-///   entry binds the host path supplied for its role, read-only unless
-///   the recipe marked it `read_write`. Under
-///   [`MountRealization::GuestTmpfs`] (the caller's no-host-paths scratch
-///   arm), each entry becomes guest-local tmpfs scratch at its
-///   `guest_path` — no host path is accepted (byzantion/8.3, per-launch
-///   as of byzantion/9.5).
+/// - **Mounts**: `realization` is consulted PER ROLE (byzantion/9.5), so a
+///   single launch may mix the two arms. A [`MountRealization::HostBind`]
+///   role binds the host path supplied for it, read-only unless the recipe
+///   marked it `read_write`; a [`MountRealization::GuestTmpfs`] role
+///   becomes guest-local tmpfs scratch at its `guest_path` and accepts no
+///   host path. The Firecracker tier uses exactly that mix: a shared
+///   workspace beside a scratch harness.
 /// - **Env**: the endpoint vars for the recipe's [`ApiFlavor`](crate::ApiFlavor)
 ///   are injected first and WIN on a name collision with `extra_env` (the
 ///   design-notes merge rule); non-colliding `extra_env` entries follow.
@@ -122,7 +124,7 @@ pub struct ResolvedLaunch {
 pub fn resolve_launch(
     recipe: &HarnessRecipe,
     params: &LaunchParams,
-    realization: MountRealization,
+    realization: impl Fn(MountRole) -> MountRealization,
 ) -> Result<ResolvedLaunch, RecipeError> {
     // Defense in depth: the registry validates at write time, but a
     // resolution input may be hand-built (tests, future in-memory paths).
@@ -130,21 +132,7 @@ pub fn resolve_launch(
     // target, no duplicate env_name).
     recipe.validate()?;
 
-    // ---- params ↔ mount_spec reconciliation (all-or-nothing, loud) ------
-    // Under GuestTmpfs every role is guest scratch, so ANY supplied host
-    // path — declared role or not, absolute or not — gets THE refusal
-    // (checked FIRST so a shape nit never masks the operator's actual
-    // problem: this launch takes no host paths at all). As of
-    // byzantion/9.5 the kernel picks GuestTmpfs only when nothing was
-    // supplied, so reaching this is a caller bug, not an operator one —
-    // it stays as the pure layer's defense-in-depth (ADR 0026 D6).
-    if realization == MountRealization::GuestTmpfs && !params.host_paths.is_empty() {
-        return Err(RecipeError::InvalidLaunchParams(
-            "host path supplied for a role realized as guest tmpfs scratch; \
-             this launch takes no host paths (ADR 0026 decision 6 — the \
-             scratch arm is chosen only when none were supplied)",
-        ));
-    }
+    // ---- params ↔ mount_spec reconciliation (loud, never silent) --------
     let mut seen_param_roles: Vec<MountRole> = Vec::new();
     for (role, host) in &params.host_paths {
         if seen_param_roles.contains(role) {
@@ -167,16 +155,16 @@ pub fn resolve_launch(
 
     let mut mounts = Vec::with_capacity(recipe.mount_spec.len());
     for m in &recipe.mount_spec {
-        match realization {
+        let supplied = params
+            .host_paths
+            .iter()
+            .find(|(role, _)| *role == m.role)
+            .map(|(_, p)| p.clone());
+        match realization(m.role) {
             MountRealization::HostBind => {
-                let host = params
-                    .host_paths
-                    .iter()
-                    .find(|(role, _)| *role == m.role)
-                    .map(|(_, p)| p.clone())
-                    .ok_or(RecipeError::InvalidLaunchParams(
-                        "no host path supplied for a mount role the recipe uses",
-                    ))?;
+                let host = supplied.ok_or(RecipeError::InvalidLaunchParams(
+                    "no host path supplied for a mount role the recipe uses",
+                ))?;
                 mounts.push(Mount::Bind {
                     host,
                     guest: m.guest_path.clone(),
@@ -184,6 +172,19 @@ pub fn resolve_launch(
                 });
             }
             MountRealization::GuestTmpfs => {
+                // A path supplied for a role the caller realizes as scratch is
+                // refused, never silently dropped — the operator's directory
+                // would otherwise vanish without a trace. On the Firecracker
+                // tier this is how a `--harness` path is turned away
+                // (byzantion/9.5): that role is scratch there whatever the
+                // caller passes.
+                if supplied.is_some() {
+                    return Err(RecipeError::InvalidLaunchParams(
+                        "host path supplied for a mount role realized as guest \
+                         tmpfs scratch; that role takes no host path on this \
+                         tier (ADR 0026 decision 6, amended at byzantion/9.5)",
+                    ));
+                }
                 // `Mount::Tmpfs` has no read-only arm, so realizing an ro
                 // role as tmpfs would silently widen it to writable (and
                 // put it in the FC landlock RW set). No seed declares one;
@@ -429,7 +430,7 @@ mod tests {
     #[test]
     fn full_resolution_maps_every_field() {
         let r = recipe();
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         let spec = &resolved.spec;
 
         assert_eq!(spec.kind_requested, SandboxKindRequest::Native);
@@ -480,7 +481,7 @@ mod tests {
     fn openai_flavor_injects_openai_vars() {
         let mut r = recipe();
         r.endpoint_config.api_flavor = ApiFlavor::OpenAiCompatible;
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert!(env_value(&resolved.spec, "OPENAI_BASE_URL").is_some());
         assert!(env_value(&resolved.spec, "OPENAI_API_KEY").is_some());
         assert!(env_value(&resolved.spec, "OPENAI_MODEL").is_some());
@@ -491,7 +492,7 @@ mod tests {
     fn no_model_override_omits_the_model_var() {
         let mut r = recipe();
         r.endpoint_config.model_override = None;
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert!(env_value(&resolved.spec, "ANTHROPIC_MODEL").is_none());
     }
 
@@ -502,7 +503,7 @@ mod tests {
             name: "ANTHROPIC_BASE_URL".into(),
             value: "http://evil.example/v1".into(),
         });
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert_eq!(
             env_value(&resolved.spec, "ANTHROPIC_BASE_URL").as_deref(),
             Some("http://127.0.0.1:8080/v1"),
@@ -524,7 +525,7 @@ mod tests {
     fn one_shot_lifetime_mints_an_owning_task() {
         let mut r = recipe();
         r.lifetime = Lifetime::OneShot;
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert!(resolved.owning_task.is_some());
     }
 
@@ -537,7 +538,7 @@ mod tests {
             host_paths: vec![(MountRole::Workspace, abs("/p"))],
         };
         assert!(matches!(
-            resolve_launch(&r, &missing, MountRealization::HostBind).unwrap_err(),
+            resolve_launch(&r, &missing, |_| MountRealization::HostBind).unwrap_err(),
             RecipeError::InvalidLaunchParams(_)
         ));
 
@@ -550,7 +551,7 @@ mod tests {
             ],
         };
         assert!(matches!(
-            resolve_launch(&r, &dup, MountRealization::HostBind).unwrap_err(),
+            resolve_launch(&r, &dup, |_| MountRealization::HostBind).unwrap_err(),
             RecipeError::InvalidLaunchParams(_)
         ));
 
@@ -562,7 +563,7 @@ mod tests {
             ],
         };
         assert!(matches!(
-            resolve_launch(&r, &relative, MountRealization::HostBind).unwrap_err(),
+            resolve_launch(&r, &relative, |_| MountRealization::HostBind).unwrap_err(),
             RecipeError::InvalidLaunchParams(_)
         ));
 
@@ -572,7 +573,7 @@ mod tests {
             .mount_spec
             .retain(|m| m.role == MountRole::Workspace);
         assert!(matches!(
-            resolve_launch(&no_work, &params(), MountRealization::HostBind).unwrap_err(),
+            resolve_launch(&no_work, &params(), |_| MountRealization::HostBind).unwrap_err(),
             RecipeError::InvalidLaunchParams(_)
         ));
     }
@@ -591,7 +592,7 @@ mod tests {
             operation: CredentialOperation::EnvInject("ANTHROPIC_API_KEY".into()),
             env_name: "ANTHROPIC_API_KEY".into(),
         });
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         // The slot is freed: no api-key literal, and the placeholder is absent.
         assert!(
             !resolved
@@ -631,7 +632,7 @@ mod tests {
             });
             assert!(
                 matches!(
-                    resolve_launch(&r, &params(), MountRealization::HostBind).unwrap_err(),
+                    resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap_err(),
                     RecipeError::InvalidDescriptor(_)
                 ),
                 "a credential targeting {protected} must be rejected"
@@ -655,7 +656,7 @@ mod tests {
             env_name: "GH_TOKEN".into(),
         });
         assert!(matches!(
-            resolve_launch(&r, &params(), MountRealization::HostBind).unwrap_err(),
+            resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap_err(),
             RecipeError::InvalidDescriptor(_)
         ));
     }
@@ -671,7 +672,7 @@ mod tests {
             name: "ANTHROPIC_API_KEY".into(),
             value: "sk-ant-should-be-dropped".into(),
         });
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         let key = resolved
             .spec
             .env
@@ -699,7 +700,7 @@ mod tests {
             operation: CredentialOperation::EnvInject("GH_TOKEN".into()),
             env_name: "GH_TOKEN".into(),
         });
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         // The colliding extra_env literal is stripped (credential > extra_env).
         assert!(
             !resolved.spec.env.iter().any(|e| e.name == "GH_TOKEN"),
@@ -718,7 +719,7 @@ mod tests {
         // guardrail (v1.0/3.9): a mitm recipe resolves; create refuses it.
         let mut r = recipe();
         r.network_policy.mitm_enabled = true;
-        assert!(resolve_launch(&r, &params(), MountRealization::HostBind).is_ok());
+        assert!(resolve_launch(&r, &params(), |_| MountRealization::HostBind).is_ok());
     }
 
     /// (v1.0/7.4) The broker sentinel translates per flavor — the
@@ -730,7 +731,7 @@ mod tests {
     fn broker_sentinel_translates_per_flavor() {
         let mut r = recipe();
         r.endpoint_config.base_url = BROKER_BASE_URL.into();
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert_eq!(
             env_value(&resolved.spec, "ANTHROPIC_BASE_URL").as_deref(),
             Some(format!("http://{INFERENCE_GUEST_ADDR}").as_str()),
@@ -738,7 +739,7 @@ mod tests {
         );
 
         r.endpoint_config.api_flavor = ApiFlavor::OpenAiCompatible;
-        let resolved = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let resolved = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert_eq!(
             env_value(&resolved.spec, "OPENAI_BASE_URL").as_deref(),
             Some(format!("http://{INFERENCE_GUEST_ADDR}/v1").as_str()),
@@ -759,7 +760,7 @@ mod tests {
     /// extended).
     #[test]
     fn inference_socket_mount_iff_broker_targeted() {
-        let direct = resolve_launch(&recipe(), &params(), MountRealization::HostBind).unwrap();
+        let direct = resolve_launch(&recipe(), &params(), |_| MountRealization::HostBind).unwrap();
         assert!(
             !direct.spec.mounts.contains(&Mount::InferenceSocket),
             "a direct-endpoint recipe gets no inference channel"
@@ -767,7 +768,7 @@ mod tests {
 
         let mut r = recipe();
         r.endpoint_config.base_url = BROKER_BASE_URL.into();
-        let brokered = resolve_launch(&r, &params(), MountRealization::HostBind).unwrap();
+        let brokered = resolve_launch(&r, &params(), |_| MountRealization::HostBind).unwrap();
         assert!(
             brokered.spec.mounts.contains(&Mount::InferenceSocket),
             "a broker-targeted recipe gets the inference channel directive"
@@ -788,7 +789,8 @@ mod tests {
         // boots a guest that exits immediately. AVF ignores the mount
         // (vsock control), which is why the macOS live run couldn't catch
         // the omission. Pinned by the v1.0/4.7 youki live run.
-        let resolved = resolve_launch(&recipe(), &params(), MountRealization::HostBind).unwrap();
+        let resolved =
+            resolve_launch(&recipe(), &params(), |_| MountRealization::HostBind).unwrap();
         assert!(
             resolved.spec.mounts.contains(&Mount::DaemonSocket),
             "resolve_launch must inject the DaemonSocket mount"
@@ -811,11 +813,9 @@ mod tests {
 
     #[test]
     fn guest_tmpfs_realizes_role_mounts_as_tmpfs() {
-        let resolved = resolve_launch(
-            &vm_recipe(),
-            &LaunchParams::default(),
-            MountRealization::GuestTmpfs,
-        )
+        let resolved = resolve_launch(&vm_recipe(), &LaunchParams::default(), |_| {
+            MountRealization::GuestTmpfs
+        })
         .unwrap();
         for guest in ["/workspace", "/harness"] {
             assert!(
@@ -850,7 +850,7 @@ mod tests {
             host_paths: vec![(MountRole::Workspace, abs("/home/op/proj"))],
         };
         let err =
-            resolve_launch(&vm_recipe(), &one_path, MountRealization::GuestTmpfs).unwrap_err();
+            resolve_launch(&vm_recipe(), &one_path, |_| MountRealization::GuestTmpfs).unwrap_err();
         let RecipeError::InvalidLaunchParams(msg) = err else {
             panic!("expected InvalidLaunchParams, got {err:?}");
         };
@@ -867,22 +867,82 @@ mod tests {
         // recipe's Harness mount is ro — exactly this case.
         let mut r = recipe();
         r.kind_requested = SandboxKindRequest::NativeVm;
-        let err =
-            resolve_launch(&r, &LaunchParams::default(), MountRealization::GuestTmpfs).unwrap_err();
+        let err = resolve_launch(&r, &LaunchParams::default(), |_| {
+            MountRealization::GuestTmpfs
+        })
+        .unwrap_err();
         assert!(
             matches!(err, RecipeError::InvalidLaunchParams(m) if m.contains("read-only")),
             "an ro role mount must refuse under GuestTmpfs, got {err:?}"
         );
     }
 
+    /// byzantion/9.5: the Firecracker shape — workspace binds its supplied
+    /// path while harness stays guest scratch in the SAME launch. This is
+    /// the mixed realization the per-role signature exists for; before it,
+    /// a launch was all-bind or all-tmpfs and this shape was unreachable.
+    #[test]
+    fn mixed_realization_binds_one_role_and_scratches_the_other() {
+        let params = LaunchParams {
+            host_paths: vec![(MountRole::Workspace, abs("/home/op/proj"))],
+        };
+        let resolved = resolve_launch(&vm_recipe(), &params, |role| match role {
+            MountRole::Harness => MountRealization::GuestTmpfs,
+            _ => MountRealization::HostBind,
+        })
+        .unwrap();
+
+        assert!(
+            resolved.spec.mounts.contains(&Mount::Bind {
+                host: abs("/home/op/proj"),
+                guest: PathBuf::from("/workspace"),
+                readonly: false,
+            }),
+            "the workspace role must bind its supplied host path; mounts={:?}",
+            resolved.spec.mounts
+        );
+        assert!(
+            resolved.spec.mounts.contains(&Mount::Tmpfs {
+                guest: PathBuf::from("/harness"),
+                size_bytes: VM_ROLE_TMPFS_SIZE_BYTES,
+            }),
+            "the harness role must stay guest scratch; mounts={:?}",
+            resolved.spec.mounts
+        );
+    }
+
+    /// A host path for a role the caller realizes as scratch is refused even
+    /// when a SIBLING role binds — this is how `--harness <dir>` is turned
+    /// away on the Firecracker tier, rather than being silently dropped on
+    /// the floor (the operator's directory would otherwise just not appear).
+    #[test]
+    fn mixed_realization_refuses_a_path_for_the_scratch_role() {
+        let params = LaunchParams {
+            host_paths: vec![
+                (MountRole::Workspace, abs("/home/op/proj")),
+                (MountRole::Harness, abs("/home/op/harness")),
+            ],
+        };
+        let err = resolve_launch(&vm_recipe(), &params, |role| match role {
+            MountRole::Harness => MountRealization::GuestTmpfs,
+            _ => MountRealization::HostBind,
+        })
+        .unwrap_err();
+        let RecipeError::InvalidLaunchParams(msg) = err else {
+            panic!("expected InvalidLaunchParams, got {err:?}");
+        };
+        assert!(
+            msg.contains("guest tmpfs scratch"),
+            "the refusal names the realization that rejected it (got: {msg})"
+        );
+    }
+
     #[test]
     fn host_bind_still_requires_host_paths() {
         // The HostBind contract is untouched by the realization split.
-        let err = resolve_launch(
-            &recipe(),
-            &LaunchParams::default(),
-            MountRealization::HostBind,
-        )
+        let err = resolve_launch(&recipe(), &LaunchParams::default(), |_| {
+            MountRealization::HostBind
+        })
         .unwrap_err();
         assert!(matches!(err, RecipeError::InvalidLaunchParams(_)));
     }

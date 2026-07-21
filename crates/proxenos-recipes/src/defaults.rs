@@ -1047,7 +1047,7 @@ mod tests {
                 (MountRole::Harness, abs("/h/harness")),
             ],
         };
-        let resolved = resolve_launch(&pi_broker_recipe(), &params, MountRealization::HostBind)
+        let resolved = resolve_launch(&pi_broker_recipe(), &params, |_| MountRealization::HostBind)
             .expect("pi resolves");
         let env = |name: &str| {
             resolved.spec.env.iter().find(|e| e.name == name).map(|e| {

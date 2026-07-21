@@ -78,8 +78,8 @@ const SETUP_STDERR_TAIL_BYTES: usize = 1024;
 /// the launch.
 const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
 
-/// The per-launch mount realization (byzantion/9.5 — ADR 0026 decision 6,
-/// the phase-9 PRD ledger 6).
+/// The per-ROLE mount realization (byzantion/9.5 — ADR 0026 decision 6 as
+/// amended in the same milestone, the phase-9 PRD ledger 6).
 ///
 /// Split out of [`recipe_launch`] and parametrized on the platform rather
 /// than reading `cfg!` inline, so every arm — the Linux ones included —
@@ -88,23 +88,43 @@ const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
 /// knowledge of platform × tier lives in the kernel, `proxenos-recipes`
 /// stays cfg-free.
 ///
-/// Linux × `NativeVm` (the Firecracker tier) is the only cell whose
-/// default is scratch. byzantion/8.3 made it unconditional because the
-/// tier had no host shares at all; byzantion/9.3 gave it writable ones
-/// over the 9p share plane, so the default became a *fallback* instead:
-/// supply host paths and the roles ride `HostBind` like every other tier
-/// (9p on Firecracker, virtio-fs on AVF, bind mounts on youki), supply
-/// none and the zero-config scratch launch is preserved verbatim. This
-/// mirrors the registry's Linux-only `NativeVm`→Firecracker resolution.
+/// Linux × `NativeVm` (the Firecracker tier) is the only cell that is not
+/// uniformly `HostBind`, and it splits by role:
+///
+/// - **Workspace** binds the supplied host path — a 9p share as of
+///   byzantion/9.3 — and falls back to guest tmpfs scratch when none is
+///   supplied, which is the byzantion/8.3 zero-config launch preserved.
+/// - **Harness** is ALWAYS guest tmpfs scratch. Its job is to hold a
+///   provisioned harness, and provisioning writes symlinks: npm AND bun
+///   both realize `node_modules/.bin` entries as symlinks, which this
+///   tier's 9p plane refuses outright (the `p9` server answers `TSYMLINK`
+///   with `EACCES` as a matter of policy — measured in
+///   `live_fc_share_link_semantics_and_installers`). A shared `/harness`
+///   would be a `HOME` no package manager can install into. The
+///   configuration escapes were measured and rejected rather than
+///   assumed: `--no-bin-links` buys a successful install at the price of a
+///   `node_modules` nothing can execute out of, and the override would
+///   leak onto the host through the very share it was meant to enable.
+///
+/// Every other platform × tier binds throughout — macOS AVF realizes Bind
+/// as virtio-fs, youki as an OCI bind mount, both of which carry symlinks.
 fn launch_realization(
     linux: bool,
     kind: SandboxKindRequest,
-    host_paths_empty: bool,
+    role: MountRole,
+    path_supplied: bool,
 ) -> MountRealization {
-    if linux && kind == SandboxKindRequest::NativeVm && host_paths_empty {
-        MountRealization::GuestTmpfs
-    } else {
-        MountRealization::HostBind
+    if !(linux && kind == SandboxKindRequest::NativeVm) {
+        // Every other tier's share vehicle carries symlinks.
+        return MountRealization::HostBind;
+    }
+    match role {
+        MountRole::Harness => MountRealization::GuestTmpfs,
+        // Workspace, and any role added later: share when asked to, scratch
+        // otherwise. A future role that turns out to need symlinks joins
+        // Harness above rather than silently breaking on the share.
+        _ if path_supplied => MountRealization::HostBind,
+        _ => MountRealization::GuestTmpfs,
     }
 }
 
@@ -243,16 +263,14 @@ pub async fn recipe_launch(
         return Err(RecipeLaunchError::RecipeDisabled);
     }
 
-    // byzantion/9.5: role-mount realization is platform × tier × whether
-    // the operator supplied host paths (see `launch_realization`). The
-    // Linux separate-kernel tier falls back to guest tmpfs scratch when
-    // nothing was supplied; anything supplied binds, on every tier.
-    let realization = launch_realization(
-        cfg!(target_os = "linux"),
-        recipe.kind_requested,
-        params.host_paths.is_empty(),
-    );
-    let mut resolved = resolve_launch(&recipe, &params, realization)?;
+    // byzantion/9.5: role-mount realization is platform × tier × role ×
+    // whether a path was supplied for that role (see `launch_realization`).
+    let linux = cfg!(target_os = "linux");
+    let kind = recipe.kind_requested;
+    let supplied = |role: MountRole| params.host_paths.iter().any(|(r, _)| *r == role);
+    let mut resolved = resolve_launch(&recipe, &params, |role| {
+        launch_realization(linux, kind, role, supplied(role))
+    })?;
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
     // The codec helper maps the resolved shapes (under HostBind the role
@@ -515,40 +533,48 @@ fn stderr_tail(report: &ExecutionReport) -> String {
 mod tests {
     use super::*;
 
-    /// byzantion/9.5: the per-launch realization matrix. Linux × the VM
-    /// floor × nothing-supplied is the ONLY scratch cell; every other
-    /// cell binds. Table-driven over the `linux` parameter rather than
-    /// `cfg!`, so the Linux rows are covered on the macOS lane too — the
-    /// point of taking the platform as an argument.
+    /// byzantion/9.5: the per-role realization matrix. Table-driven over
+    /// the `linux` parameter rather than `cfg!`, so the Linux rows are
+    /// covered on the macOS lane too — the point of taking the platform as
+    /// an argument.
     #[test]
-    fn launch_realization_is_per_launch() {
+    fn launch_realization_is_per_role() {
         use MountRealization::{GuestTmpfs, HostBind};
+        use MountRole::{Harness, Workspace};
         use SandboxKindRequest::{Native, NativeVm, Wasm};
 
-        // (linux, kind, host_paths_empty) → realization
+        // (linux, kind, role, path_supplied) → realization
         let cases = [
-            // The preserved byzantion/8.3 zero-config scratch launch.
-            (true, NativeVm, true, GuestTmpfs),
-            // ...which host paths turn into real 9p shares (byzantion/9.3).
-            (true, NativeVm, false, HostBind),
-            // The container tier never realizes scratch — it always had
-            // host binds, supplied or not (the pure layer then refuses a
-            // HostBind launch that is missing one).
-            (true, Native, true, HostBind),
-            (true, Native, false, HostBind),
-            (true, Wasm, true, HostBind),
-            // Nor does a non-Linux VM floor: AVF and HCS have host shares
-            // of their own, so the tier is not the deciding factor there.
-            (false, NativeVm, true, HostBind),
-            (false, NativeVm, false, HostBind),
-            (false, Native, true, HostBind),
+            // --- the Firecracker tier: the only split cell ---------------
+            // Workspace shares when asked to (a 9p share, byzantion/9.3)...
+            (true, NativeVm, Workspace, true, HostBind),
+            // ...and is the preserved 8.3 scratch launch when not.
+            (true, NativeVm, Workspace, false, GuestTmpfs),
+            // Harness is scratch EITHER WAY: npm and bun both symlink
+            // node_modules/.bin, which the 9p plane refuses, so a shared
+            // /harness would be a HOME nothing can install into. A supplied
+            // path is then refused by the pure layer, never dropped.
+            (true, NativeVm, Harness, false, GuestTmpfs),
+            (true, NativeVm, Harness, true, GuestTmpfs),
+            // --- every other cell binds throughout ----------------------
+            // The container tier always had host binds (the pure layer
+            // refuses a HostBind role that is missing its path).
+            (true, Native, Workspace, true, HostBind),
+            (true, Native, Harness, false, HostBind),
+            (true, Wasm, Workspace, false, HostBind),
+            // A non-Linux VM floor has a share vehicle that carries
+            // symlinks (AVF virtio-fs), so the tier does not decide here.
+            (false, NativeVm, Workspace, true, HostBind),
+            (false, NativeVm, Harness, true, HostBind),
+            (false, NativeVm, Harness, false, HostBind),
+            (false, Native, Workspace, false, HostBind),
         ];
 
-        for (linux, kind, empty, want) in cases {
+        for (linux, kind, role, supplied, want) in cases {
             assert_eq!(
-                launch_realization(linux, kind, empty),
+                launch_realization(linux, kind, role, supplied),
                 want,
-                "linux={linux} kind={kind:?} host_paths_empty={empty}"
+                "linux={linux} kind={kind:?} role={role:?} path_supplied={supplied}"
             );
         }
     }

@@ -482,21 +482,22 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
 /// stubbed to a nonexistent file so the probe fails deterministically on ANY
 /// Linux host (KVM or not, embedded guest or not):
 ///
-/// (i) a FULLY-supplied set of host paths now resolves as `HostBind` (the
-/// roles would ride 9p shares — byzantion/9.3, ADR 0026 D6) and so reaches
-/// the tier check, surfacing `unavailable` rather than the pre-9.5
-/// `bad_request` tmpfs refusal. That flip is the hermetic proof the
-/// per-launch decision fired, on every Linux lane, with no VM in sight.
+/// (i) a `--harness` path is REFUSED `bad_request` naming the scratch
+/// realization: on this tier the harness role is always guest tmpfs
+/// (byzantion/9.5 — npm and bun both symlink `node_modules/.bin` and the 9p
+/// plane refuses symlinks), so a supplied path is turned away rather than
+/// silently dropped.
 ///
 /// (ii) the bare no-mounts launch is unchanged — the preserved byzantion/8.3
-/// scratch arm, also `unavailable` here because the tier itself is absent;
-/// never a silent container downgrade (ADR 0008/0023).
+/// scratch arm, `unavailable` here because the tier itself is absent; never a
+/// silent container downgrade (ADR 0008/0023).
 ///
-/// (iii) a PARTIALLY-supplied set is the sharp discriminator: it refuses
-/// `bad_request` with the HostBind all-or-nothing message ("no host path
-/// supplied…"), NOT the tmpfs message. Only the HostBind arm produces that
-/// text, so this pins which realization was chosen — something (i) alone
-/// cannot show once both arms end in `unavailable`.
+/// (iii) a WORKSPACE-ONLY launch — the shape the tier actually supports — gets
+/// past resolution (workspace binds as a 9p share, harness stays scratch) and
+/// reaches the tier check, so it surfaces `unavailable` rather than any
+/// `bad_request`. That is the hermetic proof the per-role decision fired, on
+/// every Linux lane, with no VM in sight: before byzantion/9.5 this same
+/// request was the all-or-nothing "no host path supplied" refusal.
 ///
 /// The tier's absence is a first-class tested state, not a skip; this runs
 /// green on the hosted no-KVM lanes and creates no sandbox.
@@ -526,10 +527,8 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         "the seeded claude-code requests the VM floor (byzantion/8.3)"
     );
 
-    // (i) Bind × floor: fully-supplied host paths take the HostBind arm
-    // (byzantion/9.5), so resolution SUCCEEDS and the launch runs on to
-    // the tier-availability check — `unavailable`, not the pre-9.5
-    // `bad_request`.
+    // (i) a supplied harness path is refused: that role is guest scratch on
+    // this tier whatever the caller passes (byzantion/9.5).
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -553,24 +552,22 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
     match body {
         proto::server_frame::Body::Error(e) => {
             anyhow::ensure!(
-                e.code == "unavailable",
-                "host paths on the VM floor now resolve as HostBind and reach \
-                 the tier check, so a tier-less host answers unavailable; got {} {}",
+                e.code == "bad_request",
+                "a supplied harness path must refuse bad_request on this tier; got {} {}",
                 e.code,
                 e.message
             );
             anyhow::ensure!(
-                !e.message.contains("guest tmpfs"),
-                "the pre-9.5 tmpfs refusal must NOT fire when host paths are \
-                 supplied (the per-launch seam, ADR 0026 D6): {}",
+                e.message.contains("guest tmpfs scratch"),
+                "the refusal names the realization that rejected it: {}",
                 e.message
             );
             eprintln!(
-                "{test_name}: Bind × floor reached the tier check: {} {}",
+                "{test_name}: harness path refused: {} {}",
                 e.code, e.message
             );
         }
-        other => anyhow::bail!("expected the tier-less refusal past resolution; got {other:?}"),
+        other => anyhow::bail!("expected the harness-path refusal; got {other:?}"),
     }
 
     // (ii) the tier-less bare launch: typed unavailable naming the probe
@@ -607,9 +604,10 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         other => anyhow::bail!("expected the tier-less refusal; got {other:?}"),
     }
 
-    // (iii) partial paths: the HostBind arm is all-or-nothing, and its
-    // refusal text differs from the tmpfs one — which is what makes this
-    // the proof of WHICH realization was chosen (byzantion/9.5).
+    // (iii) workspace-only — the shape this tier supports. It must get PAST
+    // resolution (no bad_request) to the tier check, which is the hermetic
+    // proof the per-role decision fired: pre-9.5 this refused as an
+    // all-or-nothing missing-path error.
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -627,23 +625,24 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
     match body {
         proto::server_frame::Body::Error(e) => {
             anyhow::ensure!(
-                e.code == "bad_request",
-                "a partial host-path set is the all-or-nothing HostBind refusal; got {} {}",
+                e.code == "unavailable",
+                "a workspace-only launch must reach the tier check, not refuse \
+                 at resolution; got {} {}",
                 e.code,
                 e.message
             );
             anyhow::ensure!(
-                e.message.contains("no host path supplied"),
-                "the refusal is HostBind's missing-path message, not the tmpfs \
-                 one — this is what pins the chosen realization: {}",
+                !e.message.contains("no host path supplied"),
+                "the pre-9.5 all-or-nothing refusal must NOT fire when only the \
+                 workspace path is supplied (the per-role seam): {}",
                 e.message
             );
             eprintln!(
-                "{test_name}: partial host paths refused: {} {}",
+                "{test_name}: workspace-only launch reached the tier check: {} {}",
                 e.code, e.message
             );
         }
-        other => anyhow::bail!("expected the all-or-nothing refusal; got {other:?}"),
+        other => anyhow::bail!("expected the tier-less refusal past resolution; got {other:?}"),
     }
     Ok(())
 }

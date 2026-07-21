@@ -58,11 +58,12 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 is a pure function from a recipe + launch params + a caller-computed
 [realization](#mount-realization) to a foundation `SandboxSpec` + `owning_task`:
 
-- **Mounts** under `HostBind` are all-or-nothing and loud: every `mount_spec`
-  role needs exactly one absolute host path in the params; a duplicate, missing,
-  or unreferenced role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`.
-  Under `GuestTmpfs` the params must be EMPTY and each role becomes a 1 GiB
-  `Mount::Tmpfs` instead (a read-only role refuses — tmpfs has no ro arm).
+- **Mounts** consult the realization PER ROLE, so one launch may mix both arms.
+  A `HostBind` role needs exactly one absolute host path in the params and
+  becomes a `Mount::Bind`; a duplicate, missing, or unreferenced role is
+  `InvalidLaunchParams`. A `GuestTmpfs` role becomes a 1 GiB `Mount::Tmpfs` and
+  accepts NO host path — one supplied for it is refused, never dropped (a
+  read-only role refuses too; tmpfs has no ro arm).
   After the role mounts, resolution appends `Mount::DaemonSocket` — the control
   channel is platform plumbing a recipe never declares: native-Linux realizes
   it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
@@ -89,21 +90,35 @@ Being pure, the resolution is unit-tested exhaustively in
 
 `MountRealization` is computed by the CALLER, not by this crate — which is why
 `proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane. The
-kernel's `launch_realization(linux, kind, host_paths_empty)` decides it **per
-launch** (byzantion/9.5, ADR 0026 decision 6):
+kernel's `launch_realization(linux, kind, role, path_supplied)` decides it **per
+role** (byzantion/9.5, ADR 0026 decision 6 as amended):
 
-| platform × tier | host paths supplied | realization | vehicle |
-|---|---|---|---|
-| Linux × `NativeVm` | none | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
-| Linux × `NativeVm` | all roles | `HostBind` | 9p shares (byzantion/9.3) |
-| Linux × `Native` | all roles | `HostBind` | OCI bind mount |
-| macOS × any | all roles | `HostBind` | virtio-fs share |
+| platform × tier | role | path supplied | realization | vehicle |
+|---|---|---|---|---|
+| Linux × `NativeVm` | workspace | yes | `HostBind` | 9p share (byzantion/9.3) |
+| Linux × `NativeVm` | workspace | no | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
+| Linux × `NativeVm` | harness | either | `GuestTmpfs` | guest tmpfs (a supplied path is refused) |
+| Linux × `Native` | any | required | `HostBind` | OCI bind mount |
+| macOS × any | any | required | `HostBind` | virtio-fs share |
 
-So the seeded VM-floor recipes launch with zero configuration (scratch) *and*
-accept a real host workspace when one is offered — the same recipe, two shapes,
-chosen at launch. Supplying only *some* roles is refused: the all-or-nothing
-rule above is what keeps "I forgot the second folder" from silently becoming a
-half-scratch sandbox.
+So a seeded VM-floor recipe launches with zero configuration *and* accepts a
+real host workspace when one is offered — the same recipe, two shapes, chosen at
+launch.
+
+**Why the harness role never shares on the micro-VM tier.** Its job is to hold a
+provisioned harness, and provisioning writes symlinks — npm and bun both realize
+`node_modules/.bin` entries as symlinks — which the 9p share plane refuses
+outright (crosvm's `p9` server answers `TSYMLINK` with `EACCES` by policy). A
+shared `/harness` would be a `HOME` no package manager can install into, so the
+tier does not offer one; the cost is that harness tools are reinstalled per
+launch, measured at roughly three seconds for `claude-code`. A supplied
+`--harness` path is refused rather than dropped, because a dropped path means
+the operator's directory silently fails to appear. The measurements and the
+rejected escapes live in `live_fc_share_link_semantics_and_installers`; the
+remaining shared-workspace exposure is `docs/future/0049` §1.
+
+Off-tier the supply is all-or-nothing: every declared role needs its path, which
+keeps "I forgot the second folder" from silently becoming a half-scratch sandbox.
 
 ## `recipe_launch`: pre-issuance + the shared create core
 

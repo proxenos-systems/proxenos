@@ -693,6 +693,79 @@ no-paths scratch arm is now a regression guard); app `bun run check`.
 *Exit:* `recipe launch <fc-recipe> --workspace … --harness …` works
 end-to-end on Odin; the scratch launch still works with no flags.
 
+**9.5 close (Odin, live-recorded 2026-07-21).** Two commits: the
+share-plane characterization test, then the seam + surfaces + this text.
+The milestone landed as planned for the workspace role and **amended its
+own ADR for the harness role** — the one clause of ADR 0026 decision 6
+that did not survive contact with a real launch.
+
+*What was found.* The per-launch seam shipped first (paths ⇒ HostBind,
+none ⇒ scratch) and the seeded `claude-code` recipe was launched on Odin
+with both role paths supplied. The shares mounted, npm downloaded and
+unpacked two packages **onto the host filesystem through 9p** — and then
+died creating one bin symlink: the `p9` crate (crosvm's server) answers
+`TSYMLINK` with a hardcoded `EACCES` (`// symlinks are not allowed.`), not
+a protocol limit and not our Landlock, which grants `from_all` including
+`MAKE_SYM`. `mknod` is refused the same way; `link`, `rename_at`, `mkdir`
+and ordinary writes all work. The maintained fork `jetstream_p9` carries
+byte-identical code, so a dependency swap does not escape it.
+
+*What was measured before deciding* (`live_fc_share_link_semantics_and_installers`,
+backend-level so it needs no daemon session, network-free so it runs on
+every live pass): the link matrix against a tmpfs control surface in the
+SAME VM — share admits REGULAR/MKDIR/HARDLINK/RENAME, refuses SYMLINK;
+MKFIFO fails on BOTH surfaces, so that one is the in-guest seccomp and not
+the share plane (the control arm is what prevented misattributing it).
+Then both installers' mechanism: **npm AND bun both realize
+`node_modules/.bin` as symlinks**, so Bun's hardlink-based store does not
+rescue it — its package directory lands fine and the one bin symlink is
+refused. Bun is the worse of the two: it prints "Failed to install" and
+still **exits 0**, so a bun-based `setup_command` would look successful
+while leaving a sandbox with no harness binary. Finally the escapes:
+`--no-bin-links` DOES let the install through (verified against a
+with-bin-links control on the same tarball — an earlier path-dependency
+run was confounded, since npm symlinks path deps regardless) at the price
+of a `node_modules` nothing can execute out of (`npm run <script>` → 127);
+and shadowing `node_modules` with a guest tmpfs is unavailable at runtime
+(an exec'd guest process cannot mount, rc=32).
+
+*The decision.* The realization seam became per-ROLE, not per-launch:
+`launch_realization(linux, kind, role, path_supplied)`. On Linux ×
+`NativeVm` the workspace role shares when a path is supplied and is
+scratch when not; **the harness role is guest scratch always**, and a
+supplied `--harness` path is a typed `bad_request` rather than a silent
+drop. `resolve_launch` now takes an `impl Fn(MountRole) -> MountRealization`
+consulted per role, so one launch mixes both arms. Cost of the rule:
+harness tools reinstall per launch, measured at **3.3 s** for
+`claude-code` — already the status quo on this tier since 8.3, and
+`future/0015` §1 (pre-baked harness layer) removes it entirely when it
+matters. Rejected: sharing `/harness` behind a package-manager override,
+because the directory is SHARED — a `bin-links=false` `node_modules`
+follows the operator back onto the host and breaks their host-side
+`npm run` too.
+
+*The exit proof (recorded).* Against the SEEDED recipe, unedited:
+**A** `recipe launch <id> --workspace <dir>` → sandbox
+`2b1443cd-e20d-467b-a76e-dac25a4dd218`, `kind=native_linux_vm`,
+**setup_command exit 0** in 3340 ms ("added 2 packages in 3s") — the exact
+shape that failed pre-rule; the daemon emitted exactly ONE share token,
+`proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw`, so the harness
+demonstrably got none; the host workspace was untouched by npm.
+**B** no flags → sandbox `b3e81a7a-…`, setup exit 0 (the 8.3 scratch launch
+preserved). **C** `--workspace` + `--harness` → `bad_request` "host path
+supplied for a mount role realized as guest tmpfs scratch". Local gate +
+`tools/fleet/remote-gate` full PASS.
+
+*What stays open.* The SHARED WORKSPACE keeps the symlink asterisk: a
+project's own `npm install` in a shared `/workspace` hits the same
+refusal. Recorded as `future/0049` §1 with the recorded fix shape (a
+patched `p9` implementing `TSYMLINK`, with QEMU virtfs's security-model
+prior art) and the industry precedent for routing around instead (WSL
+`/mnt/c`, Crostini — neither fixed it, but both had a native filesystem to
+retreat to and our guest is ephemeral). Sequenced as its own scoped work
+before the shared-workspace story is called done. Kinds stay 51; no new
+IPC tag, proto, migration, dependency, or `unsafe`.
+
 **byzantion/9.6 — the FC flagship + the benchmark (Linux arc close).**
 *What lands where:*
 `live_fc_recipe_launch_claude_code_workspace_rw` in the recipes live
@@ -786,7 +859,14 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
 - **Odin** (Linux truth box): `tools/fleet/remote-gate` / `remote-sh`;
   the FC live tests are env-gated + serial-sandboxes; the guest-image
   rebuilds run in the build distrobox; watch `target/` growth at
-  guest-image sessions.
+  guest-image sessions. **Watch `/tmp` headroom too** (9.5): it is a 16 G
+  tmpfs and every daemon test unpacks a ~900 MB base image into its own
+  temp state dir, so the parallel suite needs ~12 G free — leftover
+  hand-run state dirs drop it below that and the whole `*_e2e` set fails
+  at its 30 s ready-wait while each test still passes in isolation. Clean
+  hand-run dirs, and `pkill -f fc-spike/bin/firecracker`: a VMM SURVIVES
+  its daemon by design (spike S5), so an aborted live run leaves an orphan
+  holding GiBs.
 - **Mjolnir** (Windows truth box, 192.168.1.230): SSH → PowerShell
   orchestration; the helper runs as LocalSystem via schtasks; vmcompute
   is auto-start. **Preflight for this phase:** build ≥ 17763 and

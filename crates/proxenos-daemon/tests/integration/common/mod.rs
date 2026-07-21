@@ -1980,12 +1980,13 @@ pub async fn set_class_override(
 /// (`recipe register --tier container`), exercised for real — and launch
 /// that. The macOS lane launches the seed unedited (`NativeVm` resolves to
 /// AVF; role mounts bind the drivers' host paths as virtio-fs shares).
-/// NOTE for the FC lane: a Linux `native_linux_vm` driver ALSO gets the
-/// seed unedited from this helper, and since byzantion/9.5 it may launch
-/// it EITHER way — with host paths (they bind as 9p shares) or with none
-/// (guest tmpfs scratch). `recipe_launch_or_skip` always supplies both, so
-/// it takes the share path; `recipe_launch_no_host_paths_or_skip` is the
-/// scratch-arm driver.
+/// CAUTION for the FC lane: a Linux `native_linux_vm` driver ALSO gets the
+/// seed unedited from this helper, but it must NOT use
+/// `recipe_launch_or_skip` — that helper supplies BOTH role paths, and on
+/// this tier the harness role is always guest scratch (byzantion/9.5), so a
+/// supplied harness path is a `bad_request`. Use
+/// `recipe_launch_no_host_paths_or_skip` for the scratch launch; a
+/// workspace-sharing FC driver supplies the workspace path ALONE.
 pub async fn launchable_recipe_id(
     d: &mut LiveDaemon,
     recipe_cap: &str,

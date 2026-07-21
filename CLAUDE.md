@@ -691,11 +691,14 @@ or change an invariant, write it **in full there** and add/update **one line** h
   error maps warn on catch-all; the 3 `recipe.*` audit kinds are append-only and the default
   seed is silent + sentinel-gated (operator removal survives restart). Subsystem deep-dive:
   `docs/architecture/harness-recipes.md`.
-- Tier-aware role mounts + the VM-floor seeds (byzantion/8.3, per-launch as of
-  byzantion/9.5): `launch_realization(linux, kind, host_paths_empty)` — Linux ×
-  `NativeVm` with NO paths supplied ⇒ guest tmpfs scratch, every other cell ⇒ HostBind
-  (that tier WITH paths ⇒ 9p shares); the supply is all-or-nothing, the scratch arm's
-  host-path / ro-role `bad_request`s survive as defense-in-depth; the seeded brokered
+- Tier-aware role mounts + the VM-floor seeds (byzantion/8.3, per-ROLE as of
+  byzantion/9.5): `launch_realization(linux, kind, role, path_supplied)` — on Linux ×
+  `NativeVm` the workspace role is a 9p share when a path is supplied and guest tmpfs
+  when not, while the HARNESS role is guest tmpfs ALWAYS (npm and bun both symlink
+  `node_modules/.bin`, which the p9 server refuses — measured, not assumed); every
+  other platform × tier ⇒ HostBind throughout. A supplied harness path is a typed
+  `bad_request`, never a silent drop; the ro-role refusal survives as defense-in-depth;
+  off-tier the supply stays all-or-nothing; the seeded brokered
   recipes request the VM floor, the interactive + `register` variants pin container
   (`--tier separate-kernel` opts in; `--interactive` × VM floor refused); existing
   installs flip via the `default-recipes-vm-floor.seeded` reseed generation —
