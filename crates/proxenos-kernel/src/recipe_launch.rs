@@ -78,6 +78,36 @@ const SETUP_STDERR_TAIL_BYTES: usize = 1024;
 /// the launch.
 const SETUP_READY_WAIT: Duration = Duration::from_secs(30);
 
+/// The per-launch mount realization (byzantion/9.5 — ADR 0026 decision 6,
+/// the phase-9 PRD ledger 6).
+///
+/// Split out of [`recipe_launch`] and parametrized on the platform rather
+/// than reading `cfg!` inline, so every arm — the Linux ones included —
+/// unit-tests on every CI lane. That is the same reason the realization
+/// is computed HERE and passed into the pure `resolve_launch`: the
+/// knowledge of platform × tier lives in the kernel, `proxenos-recipes`
+/// stays cfg-free.
+///
+/// Linux × `NativeVm` (the Firecracker tier) is the only cell whose
+/// default is scratch. byzantion/8.3 made it unconditional because the
+/// tier had no host shares at all; byzantion/9.3 gave it writable ones
+/// over the 9p share plane, so the default became a *fallback* instead:
+/// supply host paths and the roles ride `HostBind` like every other tier
+/// (9p on Firecracker, virtio-fs on AVF, bind mounts on youki), supply
+/// none and the zero-config scratch launch is preserved verbatim. This
+/// mirrors the registry's Linux-only `NativeVm`→Firecracker resolution.
+fn launch_realization(
+    linux: bool,
+    kind: SandboxKindRequest,
+    host_paths_empty: bool,
+) -> MountRealization {
+    if linux && kind == SandboxKindRequest::NativeVm && host_paths_empty {
+        MountRealization::GuestTmpfs
+    } else {
+        MountRealization::HostBind
+    }
+}
+
 /// Poll interval while waiting out [`SETUP_READY_WAIT`].
 const SETUP_READY_POLL: Duration = Duration::from_millis(200);
 
@@ -213,20 +243,15 @@ pub async fn recipe_launch(
         return Err(RecipeLaunchError::RecipeDisabled);
     }
 
-    // byzantion/8.3: role-mount realization is platform × tier. The
-    // Linux separate-kernel tier (Firecracker) has no host shares
-    // (ADR 0023 decision 6, docs/future/0049), so role mounts become
-    // guest tmpfs there; every other combination keeps the Bind shape
-    // (Linux containers bind; AVF realizes Bind as virtio-fs; HCS keeps
-    // its recorded skip). The twin of the registry's Linux-only
-    // NativeVm→Firecracker resolution — the knowledge lives HERE so
-    // proxenos-recipes stays pure and every arm unit-tests on every lane.
-    let realization =
-        if cfg!(target_os = "linux") && recipe.kind_requested == SandboxKindRequest::NativeVm {
-            MountRealization::GuestTmpfs
-        } else {
-            MountRealization::HostBind
-        };
+    // byzantion/9.5: role-mount realization is platform × tier × whether
+    // the operator supplied host paths (see `launch_realization`). The
+    // Linux separate-kernel tier falls back to guest tmpfs scratch when
+    // nothing was supplied; anything supplied binds, on every tier.
+    let realization = launch_realization(
+        cfg!(target_os = "linux"),
+        recipe.kind_requested,
+        params.host_paths.is_empty(),
+    );
     let mut resolved = resolve_launch(&recipe, &params, realization)?;
 
     // byzantion/9.1: launch-intent mount records for recipe.launched.
@@ -234,8 +259,9 @@ pub async fn recipe_launch(
     // mounts are Binds ⇒ "bind"; under GuestTmpfs they are tmpfs ⇒
     // "tmpfs" — i.e. the realization string follows the chosen
     // MountRealization); `role` is then joined from the recipe's declared
-    // mount_spec by guest path. Backend ground truth (e.g. AVF's
-    // "virtiofs") rides sandbox.created.
+    // mount_spec by guest path. This is launch INTENT: the vehicle the
+    // backend actually used (AVF's "virtiofs", Firecracker's "9p") rides
+    // sandbox.created, which is the backend's own record.
     let mut launch_mounts = sandbox_codec::mount_records(&resolved.spec.mounts, "bind");
     for rec in &mut launch_mounts {
         if let Some(rm) = recipe
@@ -483,4 +509,47 @@ fn stderr_tail(report: &ExecutionReport) -> String {
     let bytes = report.stderr.as_deref().unwrap_or_default();
     let start = bytes.len().saturating_sub(SETUP_STDERR_TAIL_BYTES);
     String::from_utf8_lossy(&bytes[start..]).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// byzantion/9.5: the per-launch realization matrix. Linux × the VM
+    /// floor × nothing-supplied is the ONLY scratch cell; every other
+    /// cell binds. Table-driven over the `linux` parameter rather than
+    /// `cfg!`, so the Linux rows are covered on the macOS lane too — the
+    /// point of taking the platform as an argument.
+    #[test]
+    fn launch_realization_is_per_launch() {
+        use MountRealization::{GuestTmpfs, HostBind};
+        use SandboxKindRequest::{Native, NativeVm, Wasm};
+
+        // (linux, kind, host_paths_empty) → realization
+        let cases = [
+            // The preserved byzantion/8.3 zero-config scratch launch.
+            (true, NativeVm, true, GuestTmpfs),
+            // ...which host paths turn into real 9p shares (byzantion/9.3).
+            (true, NativeVm, false, HostBind),
+            // The container tier never realizes scratch — it always had
+            // host binds, supplied or not (the pure layer then refuses a
+            // HostBind launch that is missing one).
+            (true, Native, true, HostBind),
+            (true, Native, false, HostBind),
+            (true, Wasm, true, HostBind),
+            // Nor does a non-Linux VM floor: AVF and HCS have host shares
+            // of their own, so the tier is not the deciding factor there.
+            (false, NativeVm, true, HostBind),
+            (false, NativeVm, false, HostBind),
+            (false, Native, true, HostBind),
+        ];
+
+        for (linux, kind, empty, want) in cases {
+            assert_eq!(
+                launch_realization(linux, kind, empty),
+                want,
+                "linux={linux} kind={kind:?} host_paths_empty={empty}"
+            );
+        }
+    }
 }

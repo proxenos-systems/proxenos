@@ -126,9 +126,10 @@ pub fn claude_code_broker_recipe() -> HarnessRecipe {
         // byzantion/8.3 (ledger 12): the seeded brokered harnesses request
         // the separate-kernel floor. Floor semantics make this a no-op on
         // macOS/Windows (the native backend IS a VM); on Linux it routes
-        // to the Firecracker tier — role mounts become guest tmpfs, and a
-        // KVM-less host refuses `unavailable` (never a silent container
-        // downgrade). The container-tier escape hatch is
+        // to the Firecracker tier — role mounts become guest tmpfs when the
+        // launch supplies no host paths and 9p shares when it does
+        // (byzantion/9.5), and a KVM-less host refuses `unavailable` (never
+        // a silent container downgrade). The container-tier escape hatch is
         // `recipe register --tier container`.
         kind_requested: SandboxKindRequest::NativeVm,
         limits: ResourceLimits {
@@ -357,8 +358,10 @@ pub fn claude_code_interactive_broker_variant(
     r.name = name.into();
     // byzantion/8.3 (ledger 11): the interactive variant STAYS on the
     // container tier — its runbook is the config-dir Bind-mount pattern
-    // (`claude-code-subscription`), and host Bind mounts are exactly what
-    // the Linux VM tier cannot offer (`docs/future/0049`). Pinned
+    // (`claude-code-subscription`), recorded container-only. The VM tier
+    // does carry host mounts as of byzantion/9.3 (9p shares), so this is
+    // now a normative choice about the runbook rather than a capability
+    // limit; widening it is a decision, not a consequence. Pinned
     // explicitly so the clone never silently inherits the base's VM floor.
     r.kind_requested = SandboxKindRequest::Native;
     // The brokered base's npm+github policy, plus the two hosts interactive

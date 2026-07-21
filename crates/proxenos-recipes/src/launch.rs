@@ -34,15 +34,19 @@ use uuid::Uuid;
 /// deliberately not a secret.
 pub const KEYLESS_LOCAL_API_KEY: &str = "proxenos-keyless-local";
 
-/// How role mounts are realized for this launch (byzantion/8.3).
+/// How role mounts are realized for this launch (byzantion/8.3; a
+/// per-launch decision as of byzantion/9.5).
 ///
 /// Computed by the CALLER (the kernel's `recipe_launch`), which knows the
-/// platform and the recipe's requested tier — this crate stays pure and
-/// platform-agnostic so every combination is unit-testable on every CI
-/// lane. As built: Linux × `NativeVm` (the Firecracker tier, which has no
-/// virtio-fs — ADR 0023 decision 6, `docs/future/0049`) ⇒ [`GuestTmpfs`];
-/// everything else ⇒ [`HostBind`] (Linux containers bind-mount; macOS AVF
-/// realizes Bind as virtio-fs; Windows HCS keeps its recorded skip).
+/// platform, the recipe's requested tier, and whether the operator
+/// supplied host paths — this crate stays pure and platform-agnostic so
+/// every combination is unit-testable on every CI lane. As built: Linux ×
+/// `NativeVm` (the Firecracker tier) with NO host paths supplied ⇒
+/// [`GuestTmpfs`], the zero-config scratch launch; everything else ⇒
+/// [`HostBind`] — including that same tier WITH host paths, which ride
+/// the 9p share plane (byzantion/9.3, ADR 0026 decision 6). Linux
+/// containers bind-mount; macOS AVF realizes Bind as virtio-fs; Windows
+/// HCS refuses it typed until its Plan9 realization lands.
 ///
 /// [`GuestTmpfs`]: MountRealization::GuestTmpfs
 /// [`HostBind`]: MountRealization::HostBind
@@ -53,8 +57,9 @@ pub enum MountRealization {
     HostBind,
     /// Role mounts become guest-local tmpfs scratch at the declared
     /// guest path ([`VM_ROLE_TMPFS_SIZE_BYTES`] each) — VM-ephemeral, no
-    /// host visibility. Supplying a host path for a role is a typed
-    /// refusal, never a silent drop.
+    /// host visibility. The caller selects this arm only when no host
+    /// path was supplied (byzantion/9.5), so a host path arriving here is
+    /// a caller bug: refused typed, never silently dropped.
     GuestTmpfs,
 }
 
@@ -74,8 +79,9 @@ pub struct LaunchParams {
     /// exactly one entry per role the recipe's `mount_spec` references; a
     /// duplicate, missing, or unused role is rejected (loud beats
     /// silent). Under [`MountRealization::GuestTmpfs`] this must be
-    /// EMPTY — the roles are guest scratch, and a supplied host path is
-    /// refused rather than silently ignored.
+    /// EMPTY — the caller picks that arm precisely because nothing was
+    /// supplied (byzantion/9.5), so a path here is refused rather than
+    /// silently ignored.
     pub host_paths: Vec<(MountRole, PathBuf)>,
 }
 
@@ -97,9 +103,10 @@ pub struct ResolvedLaunch {
 /// - **Mounts**: under [`MountRealization::HostBind`], each `mount_spec`
 ///   entry binds the host path supplied for its role, read-only unless
 ///   the recipe marked it `read_write`. Under
-///   [`MountRealization::GuestTmpfs`] (the Linux micro-VM tier), each
-///   entry becomes guest-local tmpfs scratch at its `guest_path` — no
-///   host path is accepted (byzantion/8.3, `docs/future/0049`).
+///   [`MountRealization::GuestTmpfs`] (the caller's no-host-paths scratch
+///   arm), each entry becomes guest-local tmpfs scratch at its
+///   `guest_path` — no host path is accepted (byzantion/8.3, per-launch
+///   as of byzantion/9.5).
 /// - **Env**: the endpoint vars for the recipe's [`ApiFlavor`](crate::ApiFlavor)
 ///   are injected first and WIN on a name collision with `extra_env` (the
 ///   design-notes merge rule); non-colliding `extra_env` entries follow.
@@ -125,13 +132,17 @@ pub fn resolve_launch(
 
     // ---- params ↔ mount_spec reconciliation (all-or-nothing, loud) ------
     // Under GuestTmpfs every role is guest scratch, so ANY supplied host
-    // path — declared role or not, absolute or not — gets THE tier refusal
+    // path — declared role or not, absolute or not — gets THE refusal
     // (checked FIRST so a shape nit never masks the operator's actual
-    // problem: this launch takes no host paths at all; byzantion/8.3).
+    // problem: this launch takes no host paths at all). As of
+    // byzantion/9.5 the kernel picks GuestTmpfs only when nothing was
+    // supplied, so reaching this is a caller bug, not an operator one —
+    // it stays as the pure layer's defense-in-depth (ADR 0026 D6).
     if realization == MountRealization::GuestTmpfs && !params.host_paths.is_empty() {
         return Err(RecipeError::InvalidLaunchParams(
-            "host path supplied for a role realized as guest tmpfs under \
-             the micro-VM tier; host-visible mounts are docs/future/0049",
+            "host path supplied for a role realized as guest tmpfs scratch; \
+             this launch takes no host paths (ADR 0026 decision 6 — the \
+             scratch arm is chosen only when none were supplied)",
         ));
     }
     let mut seen_param_roles: Vec<MountRole> = Vec::new();
@@ -176,11 +187,14 @@ pub fn resolve_launch(
                 // `Mount::Tmpfs` has no read-only arm, so realizing an ro
                 // role as tmpfs would silently widen it to writable (and
                 // put it in the FC landlock RW set). No seed declares one;
-                // refuse rather than widen.
+                // refuse rather than widen. (The HostBind arm has its own
+                // per-backend RO semantics — ADR 0026 decision 5 — where
+                // Firecracker's 9p server refuses read-only shares typed
+                // at create rather than pretending to enforce them.)
                 if !m.read_write {
                     return Err(RecipeError::InvalidLaunchParams(
                         "a read-only role mount cannot be realized as guest \
-                         tmpfs under the micro-VM tier (docs/future/0049)",
+                         tmpfs scratch (ADR 0026 decision 6)",
                     ));
                 }
                 mounts.push(Mount::Tmpfs {
@@ -781,7 +795,8 @@ mod tests {
         );
     }
 
-    // ---- GuestTmpfs realization (byzantion/8.3, the Linux micro-VM tier) --
+    // ---- GuestTmpfs realization (byzantion/8.3; the arm a Linux micro-VM
+    // launch takes when it supplies no host paths — byzantion/9.5) --------
 
     /// The test recipe with every role mount writable and the VM floor
     /// requested — the seeded brokered shape after the 8.3 flip.
@@ -828,7 +843,9 @@ mod tests {
     fn guest_tmpfs_refuses_a_supplied_host_path() {
         // A host path for a tmpfs-realized role is refused, never
         // silently dropped — the operator's directory would otherwise
-        // vanish without a trace (the future/0049 posture made loud).
+        // vanish without a trace. As of byzantion/9.5 the kernel never
+        // picks this arm with paths in hand (they take HostBind), so this
+        // pins the pure layer's defense-in-depth against a caller bug.
         let one_path = LaunchParams {
             host_paths: vec![(MountRole::Workspace, abs("/home/op/proj"))],
         };
@@ -838,8 +855,8 @@ mod tests {
             panic!("expected InvalidLaunchParams, got {err:?}");
         };
         assert!(
-            msg.contains("future/0049"),
-            "the refusal names the recorded gap (got: {msg})"
+            msg.contains("ADR 0026"),
+            "the refusal names the governing decision (got: {msg})"
         );
     }
 

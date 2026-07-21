@@ -24,7 +24,7 @@ harness-specific bits:
 |---|---|
 | `name`, `recipe_version`, `enabled` | Identity + the operator kill-switch (`UNIQUE(name)` among enabled). |
 | `kind_requested`, `limits` | The sandbox shape (`SandboxKindRequest`, `ResourceLimits`) — passed through to create. |
-| `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Project`, `Work`) are bound to host paths at **launch time** — the recipe never stores host paths. |
+| `mount_spec` | Mount *structure* only: `(MountRole, guest_path, read_write)` triples. Roles (`Workspace`, `Harness`) are bound to host paths at **launch time** — the recipe never stores host paths. |
 | `network_policy` | A full `NetworkPolicy` (the phase-3 type). The single source for both launches and tag-60. |
 | `setup_command` | Optional one-shot provisioning exec (the Claude Code default: `npm install -g @anthropic-ai/claude-code`). |
 | `entrypoint` | The harness invocation, returned to the caller for a follow-up interactive exec — not persisted state. |
@@ -54,14 +54,16 @@ columns; `proxenos-recipes` mirrors `proxenos-pools` module-for-module
 
 ## `resolve_launch`: the pure half
 
-`proxenos_recipes::resolve_launch(recipe, params) -> ResolvedLaunch` is a pure
-function from a recipe + launch params to a foundation `SandboxSpec` +
-`owning_task`:
+`proxenos_recipes::resolve_launch(recipe, params, realization) -> ResolvedLaunch`
+is a pure function from a recipe + launch params + a caller-computed
+[realization](#mount-realization) to a foundation `SandboxSpec` + `owning_task`:
 
-- **Mounts** are all-or-nothing and loud: every `mount_spec` role needs exactly
-  one absolute host path in the params; a duplicate, missing, or unreferenced
-  role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`. After the
-  recipe's binds, resolution appends `Mount::DaemonSocket` — the control
+- **Mounts** under `HostBind` are all-or-nothing and loud: every `mount_spec`
+  role needs exactly one absolute host path in the params; a duplicate, missing,
+  or unreferenced role is `InvalidLaunchParams`. Each pair becomes `Mount::Bind`.
+  Under `GuestTmpfs` the params must be EMPTY and each role becomes a 1 GiB
+  `Mount::Tmpfs` instead (a read-only role refuses — tmpfs has no ro arm).
+  After the role mounts, resolution appends `Mount::DaemonSocket` — the control
   channel is platform plumbing a recipe never declares: native-Linux realizes
   it as the control-dir bind (the per-sandbox `daemon.sock` + the hard-linked
   `egress.sock` both ride it), AVF ignores it (control is vsock). 4.7 fix #6 —
@@ -82,6 +84,26 @@ function from a recipe + launch params to a foundation `SandboxSpec` +
 
 Being pure, the resolution is unit-tested exhaustively in
 `proxenos-recipes/src/launch.rs` without any sandbox machinery.
+
+### Mount realization
+
+`MountRealization` is computed by the CALLER, not by this crate — which is why
+`proxenos-recipes` needs no `cfg!` and every arm tests on every CI lane. The
+kernel's `launch_realization(linux, kind, host_paths_empty)` decides it **per
+launch** (byzantion/9.5, ADR 0026 decision 6):
+
+| platform × tier | host paths supplied | realization | vehicle |
+|---|---|---|---|
+| Linux × `NativeVm` | none | `GuestTmpfs` | guest tmpfs, VM-ephemeral |
+| Linux × `NativeVm` | all roles | `HostBind` | 9p shares (byzantion/9.3) |
+| Linux × `Native` | all roles | `HostBind` | OCI bind mount |
+| macOS × any | all roles | `HostBind` | virtio-fs share |
+
+So the seeded VM-floor recipes launch with zero configuration (scratch) *and*
+accept a real host workspace when one is offered — the same recipe, two shapes,
+chosen at launch. Supplying only *some* roles is refused: the all-or-nothing
+rule above is what keeps "I forgot the second folder" from silently becoming a
+half-scratch sandbox.
 
 ## `recipe_launch`: pre-issuance + the shared create core
 

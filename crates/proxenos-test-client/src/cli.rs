@@ -619,10 +619,10 @@ pub enum RecipeCommand {
         /// the pre-8.3 posture, and ledger 12's recorded remedy on VM-less
         /// Linux hosts. `separate-kernel` requests the micro-VM floor (the
         /// seeded defaults' posture): on Linux it requires the Firecracker
-        /// tier (role mounts become guest tmpfs — `--workspace` at launch is
-        /// refused), on macOS/Windows it resolves to the platform VM.
-        /// Rejected with `--interactive` (that runbook is the config-dir
-        /// Bind-mount pattern, container-only — `docs/future/0049`).
+        /// tier (role mounts are guest tmpfs scratch unless `--workspace` /
+        /// `--harness` supply host paths at launch — byzantion/9.5), on
+        /// macOS/Windows it resolves to the platform VM. Rejected with
+        /// `--interactive` (that runbook is recorded container-only).
         #[arg(long, value_enum, default_value = "container")]
         tier: TierArg,
     },
@@ -641,16 +641,16 @@ pub enum RecipeCommand {
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
     /// Each is required iff the recipe declares that role — EXCEPT on Linux
-    /// for a VM-floor (`separate-kernel`) recipe, where the roles are
-    /// guest-local tmpfs scratch: OMIT both there, a supplied host path is
-    /// refused (byzantion/8.3, `docs/future/0049`). On macOS/Windows a
-    /// VM-floor recipe still takes host paths (the platform VM has host
-    /// shares).
+    /// for a VM-floor (`separate-kernel`) recipe, where they are OPTIONAL
+    /// and all-or-nothing (byzantion/9.5): omit both for a VM-private
+    /// tmpfs scratch launch, or supply both to share real host directories
+    /// into the guest over 9p.
     Launch {
         /// The recipe id to launch.
         recipe_id: String,
-        /// Host path bound at the recipe's `workspace` mount role. Omit for
-        /// a Linux VM-floor recipe (guest tmpfs — a supplied path refuses).
+        /// Host path bound at the recipe's `workspace` mount role. Optional
+        /// on a Linux VM-floor recipe: omit it (and `--harness`) for guest
+        /// tmpfs scratch.
         #[arg(long)]
         workspace: Option<String>,
         /// Host path bound at the recipe's `harness` mount role, if it has one.

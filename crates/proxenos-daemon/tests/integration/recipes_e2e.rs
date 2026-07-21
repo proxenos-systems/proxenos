@@ -476,14 +476,28 @@ async fn seeded_phase11_harnesses_present_and_brokered() -> Result<()> {
     Ok(())
 }
 
-/// byzantion/8.5 arm (c), the hermetic half: on Linux the VM-floor seeded
-/// recipe refuses BOTH ways at the daemon door on a tier-less host. The
-/// firecracker binary path is stubbed to a nonexistent file so the probe
-/// fails deterministically on ANY Linux host (KVM or not, embedded guest or
-/// not): (i) a supplied host path is the `bad_request` GuestTmpfs refusal
-/// naming `docs/future/0049` — raised BEFORE the tier-availability check;
-/// (ii) the bare no-mounts launch is the typed `unavailable` naming the
-/// probe finding — never a silent container downgrade (ADR 0008/0023).
+/// byzantion/8.5 arm (c), the hermetic half — recast at byzantion/9.5 for
+/// the per-launch realization seam. On Linux the VM-floor seeded recipe is
+/// driven three ways on a tier-less host; the firecracker binary path is
+/// stubbed to a nonexistent file so the probe fails deterministically on ANY
+/// Linux host (KVM or not, embedded guest or not):
+///
+/// (i) a FULLY-supplied set of host paths now resolves as `HostBind` (the
+/// roles would ride 9p shares — byzantion/9.3, ADR 0026 D6) and so reaches
+/// the tier check, surfacing `unavailable` rather than the pre-9.5
+/// `bad_request` tmpfs refusal. That flip is the hermetic proof the
+/// per-launch decision fired, on every Linux lane, with no VM in sight.
+///
+/// (ii) the bare no-mounts launch is unchanged — the preserved byzantion/8.3
+/// scratch arm, also `unavailable` here because the tier itself is absent;
+/// never a silent container downgrade (ADR 0008/0023).
+///
+/// (iii) a PARTIALLY-supplied set is the sharp discriminator: it refuses
+/// `bad_request` with the HostBind all-or-nothing message ("no host path
+/// supplied…"), NOT the tmpfs message. Only the HostBind arm produces that
+/// text, so this pins which realization was chosen — something (i) alone
+/// cannot show once both arms end in `unavailable`.
+///
 /// The tier's absence is a first-class tested state, not a skip; this runs
 /// green on the hosted no-KVM lanes and creates no sandbox.
 #[cfg(target_os = "linux")]
@@ -512,8 +526,10 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
         "the seeded claude-code requests the VM floor (byzantion/8.3)"
     );
 
-    // (i) Bind × floor: host paths on a VM-floor launch refuse bad_request
-    // (the GuestTmpfs realization), BEFORE any tier check.
+    // (i) Bind × floor: fully-supplied host paths take the HostBind arm
+    // (byzantion/9.5), so resolution SUCCEEDS and the launch runs on to
+    // the tier-availability check — `unavailable`, not the pre-9.5
+    // `bad_request`.
     let id = d.req_id();
     let body = round_trip(
         &mut d.conn,
@@ -537,22 +553,24 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
     match body {
         proto::server_frame::Body::Error(e) => {
             anyhow::ensure!(
-                e.code == "bad_request",
-                "Bind × floor should refuse bad_request; got {} {}",
+                e.code == "unavailable",
+                "host paths on the VM floor now resolve as HostBind and reach \
+                 the tier check, so a tier-less host answers unavailable; got {} {}",
                 e.code,
                 e.message
             );
             anyhow::ensure!(
-                e.message.contains("guest tmpfs") && e.message.contains("0049"),
-                "the refusal names the GuestTmpfs realization + future/0049: {}",
+                !e.message.contains("guest tmpfs"),
+                "the pre-9.5 tmpfs refusal must NOT fire when host paths are \
+                 supplied (the per-launch seam, ADR 0026 D6): {}",
                 e.message
             );
             eprintln!(
-                "{test_name}: Bind × floor refused: {} {}",
+                "{test_name}: Bind × floor reached the tier check: {} {}",
                 e.code, e.message
             );
         }
-        other => anyhow::bail!("expected the Bind × floor refusal; got {other:?}"),
+        other => anyhow::bail!("expected the tier-less refusal past resolution; got {other:?}"),
     }
 
     // (ii) the tier-less bare launch: typed unavailable naming the probe
@@ -587,6 +605,45 @@ async fn fc_vm_floor_launch_refusals_bad_request_and_unavailable() -> Result<()>
             );
         }
         other => anyhow::bail!("expected the tier-less refusal; got {other:?}"),
+    }
+
+    // (iii) partial paths: the HostBind arm is all-or-nothing, and its
+    // refusal text differs from the tmpfs one — which is what makes this
+    // the proof of WHICH realization was chosen (byzantion/9.5).
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.clone(),
+            recipe_id: seed.id.clone(),
+            mounts: vec![proto::RecipeLaunchMount {
+                role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                host_path: "/tmp".into(),
+            }],
+        }),
+    )
+    .await?;
+    match body {
+        proto::server_frame::Body::Error(e) => {
+            anyhow::ensure!(
+                e.code == "bad_request",
+                "a partial host-path set is the all-or-nothing HostBind refusal; got {} {}",
+                e.code,
+                e.message
+            );
+            anyhow::ensure!(
+                e.message.contains("no host path supplied"),
+                "the refusal is HostBind's missing-path message, not the tmpfs \
+                 one — this is what pins the chosen realization: {}",
+                e.message
+            );
+            eprintln!(
+                "{test_name}: partial host paths refused: {} {}",
+                e.code, e.message
+            );
+        }
+        other => anyhow::bail!("expected the all-or-nothing refusal; got {other:?}"),
     }
     Ok(())
 }

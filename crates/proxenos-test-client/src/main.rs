@@ -2419,12 +2419,16 @@ async fn recipe_register(
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     // byzantion/8.3: the interactive runbook is the config-dir Bind-mount
-    // pattern (ledger 11) — container-only by construction.
+    // pattern (ledger 11) — recorded container-only. (The micro-VM tier
+    // does now carry host mounts, over 9p — byzantion/9.3 — but the
+    // runbook itself is normative and interactive-only; widening it is a
+    // decision, not a side effect of the share plane existing.)
     if interactive && tier == cli::TierArg::SeparateKernel {
         return Err(anyhow!(
             "--interactive is container-tier only (its config-dir Bind-mount \
-             runbook needs host mounts, which the micro-VM tier does not \
-             offer — docs/future/0049); drop --tier separate-kernel"
+             runbook is recorded container-only — see the \
+             claude-code-subscription runbook in harness-recipes.md); drop \
+             --tier separate-kernel"
         ));
     }
     let kind_for_tier = match tier {
@@ -2651,10 +2655,11 @@ async fn recipe_launch(
     submit_async: bool,
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
-    // Both roles are optional at the CLI (byzantion/8.3): a Linux VM-floor
-    // recipe takes NO host paths (guest tmpfs scratch) — the daemon refuses
-    // a supplied one, and a container-tier launch missing a declared role
-    // is refused server-side too (one enforcement point, resolve_launch).
+    // Both roles are optional at the CLI (byzantion/9.5): omitting them on
+    // a Linux VM-floor recipe selects the guest-tmpfs scratch launch,
+    // supplying them binds the host directories as 9p shares. Either way
+    // the daemon decides — a partial or missing set is refused server-side
+    // (one enforcement point, resolve_launch).
     let mut mounts = Vec::new();
     if let Some(w) = workspace {
         mounts.push(proto::RecipeLaunchMount {

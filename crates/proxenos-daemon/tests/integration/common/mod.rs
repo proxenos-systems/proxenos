@@ -1219,16 +1219,16 @@ fn launch_body_or_skip(
 }
 
 /// Launch through tag 84 with NO mounts — the Linux × `NativeVm`
-/// (Firecracker) lane, where role mounts realize as guest tmpfs
-/// (byzantion/8.3): a supplied host path is the `bad_request` tier refusal
-/// (`docs/future/0049`), so an FC driver submits an empty mount list and
-/// the daemon realizes the roles as VM-private scratch — the same shape the
-/// 8.4b app pane submits (validation stays daemon-side, one enforcement
-/// point). Same skip contract as [`recipe_launch_or_skip`]: a tier-less
-/// host (no firecracker binary / no KVM / empty embedded guest image)
-/// surfaces `unavailable` from the create and self-skips, keeping the
-/// hosted no-KVM lanes green; `bad_request` here would mean a host path
-/// leaked into the request and stays a loud failure.
+/// (Firecracker) lane's zero-config scratch arm. Submitting an empty mount
+/// list is what SELECTS guest-tmpfs realization (byzantion/9.5 made that a
+/// per-launch decision; supplying paths would instead bind them as 9p
+/// shares), so the daemon realizes the roles as VM-private scratch — the
+/// same shape the app pane submits when its pickers are left empty.
+/// Same skip contract as [`recipe_launch_or_skip`]: a tier-less host (no
+/// firecracker binary / no KVM / empty embedded guest image) surfaces
+/// `unavailable` from the create and self-skips, keeping the hosted no-KVM
+/// lanes green; `bad_request` here would mean a host path leaked into the
+/// request and stays a loud failure.
 pub async fn recipe_launch_no_host_paths_or_skip(
     d: &mut LiveDaemon,
     cap: &str,
@@ -1974,18 +1974,18 @@ pub async fn set_class_override(
 /// The recipe id a container-lane live driver should LAUNCH for a seeded
 /// harness (byzantion/8.3). The seeded brokered recipes request the VM
 /// floor (ledger 12), so on the youki lane (`expected_kind ==
-/// "native_linux"`) launching the seed would refuse (`unavailable` without
-/// Firecracker; the GuestTmpfs realization refuses host paths). These
-/// drivers instead register a container-tier copy of the seed — ledger
-/// 12's recorded remedy (`recipe register --tier container`), exercised
-/// for real — and launch that. The macOS lane launches the seed unedited
-/// (`NativeVm` resolves to AVF; role mounts keep their Bind realization,
-/// so the drivers' host paths still apply). CAUTION for the 8.5 FC lane:
-/// a Linux `native_linux_vm` driver ALSO gets the seed unedited from this
-/// helper, but its realization is GuestTmpfs — such a driver must launch
-/// with NO host paths (the existing `recipe_launch_or_skip`, which always
-/// supplies both, would be refused; the FC lane needs its own launch
-/// helper).
+/// "native_linux"`) launching the seed would refuse `unavailable` — there
+/// is no Firecracker to route to. These drivers instead register a
+/// container-tier copy of the seed — ledger 12's recorded remedy
+/// (`recipe register --tier container`), exercised for real — and launch
+/// that. The macOS lane launches the seed unedited (`NativeVm` resolves to
+/// AVF; role mounts bind the drivers' host paths as virtio-fs shares).
+/// NOTE for the FC lane: a Linux `native_linux_vm` driver ALSO gets the
+/// seed unedited from this helper, and since byzantion/9.5 it may launch
+/// it EITHER way — with host paths (they bind as 9p shares) or with none
+/// (guest tmpfs scratch). `recipe_launch_or_skip` always supplies both, so
+/// it takes the share path; `recipe_launch_no_host_paths_or_skip` is the
+/// scratch-arm driver.
 pub async fn launchable_recipe_id(
     d: &mut LiveDaemon,
     recipe_cap: &str,
