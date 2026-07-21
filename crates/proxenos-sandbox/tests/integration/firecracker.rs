@@ -1369,6 +1369,117 @@ fn err(r: &ExecutionReport) -> String {
     String::from_utf8_lossy(&r.stderr.clone().unwrap_or_default()).to_string()
 }
 
+/// The byzantion/9.4 live lane: a REAL Firecracker micro-VM with a writable
+/// host `Bind` served as a 9p share (byzantion/9.3), proving the round-trip
+/// both directions and the S8 mmap-exec property (execve out of a `cache=mmap`
+/// 9p mount). Skips unless PROXENOS_LIVE_FIRECRACKER_TESTS=1 + a guest image
+/// built from a tree carrying the 9.4 `proxenos.mount9p` entrypoint branch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_writable_bind_roundtrip() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_test_writer()
+        .try_init();
+    let Some(fx) = build_live_fixture().await else {
+        return;
+    };
+
+    // A real host directory bound rw at /workspace (a pre-baked guest role dir).
+    let host_share = TempDir::new().unwrap();
+    std::fs::write(
+        host_share.path().join("from-host.txt"),
+        b"host-wrote-this\n",
+    )
+    .unwrap();
+
+    let spec = SandboxSpec {
+        mounts: vec![Mount::Bind {
+            host: host_share.path().to_path_buf(),
+            guest: "/workspace".into(),
+            readonly: false,
+        }],
+        ..live_vm_spec()
+    };
+    let sandbox = fx
+        .backend
+        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .await
+        .expect("create a real Firecracker sandbox with a writable 9p Bind");
+    wait_for_handshake(&fx, sandbox.id).await;
+    eprintln!("FC-LIVE-9P: booted with /workspace bound over 9p");
+
+    // Round-trip A: the guest writes -> the host observes the file on the share.
+    let w = exec_sh(
+        &fx,
+        sandbox.id,
+        "echo guest-wrote-this > /workspace/from-guest.txt && sync",
+    )
+    .await;
+    assert_eq!(
+        w.exit_code,
+        Some(0),
+        "guest write failed; stderr={}",
+        err(&w)
+    );
+    let host_saw = std::fs::read_to_string(host_share.path().join("from-guest.txt"))
+        .expect("the host must see the guest-written file on the 9p share");
+    assert_eq!(
+        host_saw.trim(),
+        "guest-wrote-this",
+        "guest->host 9p content"
+    );
+    eprintln!("FC-LIVE-9P: guest->host write OK");
+
+    // Round-trip B: the host wrote from-host.txt at setup -> the guest reads it.
+    let r = exec_sh(&fx, sandbox.id, "cat /workspace/from-host.txt").await;
+    assert_eq!(
+        r.exit_code,
+        Some(0),
+        "guest read failed; stderr={}",
+        err(&r)
+    );
+    assert!(
+        out(&r).contains("host-wrote-this"),
+        "the guest must read the host-written file; out={} stderr={}",
+        out(&r),
+        err(&r)
+    );
+    eprintln!("FC-LIVE-9P: host->guest read OK");
+
+    // S8 (mmap-exec): copy a dynamic binary ONTO the cache=mmap share, then
+    // execve it out of the mount. `cache=none` would refuse the mmap the ELF
+    // loader needs; this proves `cache=mmap` admits execve/dlopen from the
+    // workspace — the property the phase-9 S8 probe cares about (a harness
+    // execve's tools out of /workspace: esbuild, `.node` addons). Node is a
+    // real dynamically-linked binary (it also dlopens libs from the rootfs),
+    // so `node --version` from the share exercises both. Network-free, so it
+    // runs on every live pass; no `cache=loose` fallback is needed.
+    let x = exec_sh(
+        &fx,
+        sandbox.id,
+        "cp \"$(command -v node)\" /workspace/node-fromshare && /workspace/node-fromshare --version",
+    )
+    .await;
+    assert_eq!(
+        x.exit_code,
+        Some(0),
+        "S8 mmap-exec: a binary on the cache=mmap 9p share must execve; stderr={}",
+        err(&x)
+    );
+    eprintln!(
+        "FC-LIVE-9P: S8 mmap-exec OK (node {} from the share)",
+        out(&x).trim()
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
+}
+
 /// The byzantion/8.2 live lane: boot a REAL Firecracker micro-VM from the
 /// production guest image, complete the vsock handshake (the happy path 8.1
 /// deferred), and prove the FULL in-guest MAC stack + exec via the guest's

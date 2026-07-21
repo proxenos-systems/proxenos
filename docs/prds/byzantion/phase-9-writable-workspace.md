@@ -640,6 +640,47 @@ install` esbuild in the share, execute it). *Milestone non-goals:* the
 recipe seam (raw `SandboxSpec` mounts only). *Exit:* the Odin round-trip
 + S8 recorded; the guest artifact re-pinned.
 
+**9.4 close (Odin, live-recorded 2026-07-21).** Two commits: (1/2) the
+guest mount branch + kernel config + parse tests
+(`f4f4304`); (2/2) the live round-trip test + the re-pin + this close text.
+`agent-entrypoint/src/linux.rs` gained `parse_mount9p_token` + the
+`proxenos.mount9p.<i>` mount loop (dial CID 2, bounded 5×200ms retry,
+`mount -t 9p trans=fd,…,cache=mmap`); `build-kernel.sh` gained
+`CONFIG_NET_9P` + `CONFIG_9P_FS` in the `--enable` list AND the
+mandatory-config assertion loop.
+
+*The live proof* (`firecracker::live_fc_writable_bind_roundtrip`, a REAL
+Firecracker micro-VM, `PROXENOS_LIVE_FIRECRACKER_TESTS=1` on Odin): a rw
+`Bind` mounts at `/workspace` over 9p, and the round-trip holds BOTH
+directions — the guest writes `/workspace/from-guest.txt` → the host reads
+it off the share; the host writes → the guest `cat`s it.
+
+*The S8 mmap-exec verdict: PASS — `cache=mmap` admits execve/dlopen out of
+the share; NO `cache=loose` fallback needed.* The probe copies node (a
+real dynamically-linked binary — it also dlopens libs from the rootfs)
+onto the share and execve's it from the `cache=mmap` mount: `node
+v24.16.0` runs. AS-BUILT DEVIATION from the plan's "npm install esbuild"
+vehicle ([[feedback_asbuilt_beats_staged_annotations]], [[feedback_ci_fix_chains]]):
+the npm-esbuild variant was descoped from the committed test after it hit a
+CHAIN of npm-in-a-minimal-RO-sandbox environmental issues (the
+`#!/usr/bin/env node` shebang not resolving node in the exec PATH; then a
+RO `/tmp`; then an opaque npm exit) — none about 9p. The mmap-exec property
+those would test is fully proven by the node-from-share probe, which is
+network-free and passes on every live run; the fuller npm scenario is a
+harness-provisioning exercise for 9.5's recipe seam, not a phase-9 gate.
+
+*The kernel is byte-unchanged (a finding).* The rebuilt `vmlinux` SHA is
+identical to the committed baseline (`d3ecb779…`) — `CONFIG_NET_9P` +
+`CONFIG_9P_FS` are ALREADY `=y` in this x86_64 defconfig (`strings vmlinux`
+shows the `9pnet_fd` `trans=fd` transport was already compiled in), so the
+9.4 kernel change is assertion-only: it guards against a future defconfig
+silently dropping 9p (the writable-Bind data path), and the vmlinux is not
+re-pinned. What DID change is the **rootdisk** (`027a9ba2…`, the new
+mount9p entrypoint; same 486,539,264 bytes — the ext4 is fixed-size) and
+thus the **archive** (`5dc990a2…`, 114,552,362 bytes) — both re-pinned in
+`docs/build/base-image.md`, LIVE-PROVEN 2026-07-21. Kinds stay **51**; no
+proto/migration/IPC change.
+
 **byzantion/9.5 — the realization seam + the app.** *What lands where:*
 `recipe_launch.rs` — ledger 6's per-launch decision + kernel tests
 (Linux × NativeVm × {no paths, paths} → {GuestTmpfs, HostBind});

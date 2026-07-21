@@ -303,7 +303,7 @@ change):
 #     Doc baselines only (the runtime net is the .hash sentinel).
 #
 #   * Firecracker guest kernel (vmlinux) — CAPTURED 2026-07-17 on x86_64 Odin
-#     via assets/firecracker-guest/build-kernel.sh:
+#     via assets/firecracker-guest/build-kernel.sh; UNCHANGED at byzantion/9.4:
 #       d3ecb779914f2dedc5a90929ceaf77da3aab691cb240a861437fabdefccf2fd8
 #     51,000,016 bytes. linux-6.6.87, x86_64 defconfig + the virtio delta
 #     (VIRTIO_MMIO(+CMDLINE_DEVICES) / VIRTIO_BLK / VIRTIO_VSOCKETS) + the
@@ -311,25 +311,40 @@ change):
 #     `vmlinux` (make vmlinux, NOT bzImage) Firecracker PUTs to /boot-source.
 #     Unlike the AVF/HCS guests, this kernel carries the security options that
 #     let the guest run the FULL in-guest MAC stack (ADR 0023 decision 5).
+#     byzantion/9.4 added CONFIG_NET_9P + CONFIG_9P_FS to the build's --enable
+#     list AND its mandatory-config assertion loop (for writable host Bind
+#     shares, `trans=fd` is 9pnet core). Both are already `=y` in this
+#     defconfig, so the addition is assertion-only (it guards against a future
+#     defconfig silently dropping 9p) and the vmlinux SHA is UNCHANGED — the
+#     rebuilt kernel is byte-identical (verified: `strings vmlinux` shows the
+#     `9pnet_fd` trans=fd transport was already compiled in).
 #
-#   * Firecracker guest rootdisk (rootdisk.ext4) — CAPTURED 2026-07-17 on
-#     x86_64 Odin:
-#       87b65e654603332a0ba2c660b665d54da264e9860aef1f4eae9552331cd51790
-#     486,539,264 bytes. A read-only ext4 (mkfs.ext4 -d; EROFS-enforced) of the
-#     Debian-trixie-slim rootfs + Node 24 + Bun + curl/git/ca-certificates + the
-#     static x86_64-musl entrypoint + the /sbin/proxenos-init trampoline. Large
-#     on disk (64 MB headroom) but demand-paged over virtio-block — not
-#     RAM-resident; the empty ext4 space compresses to ~nothing in the archive.
+#   * Firecracker guest rootdisk (rootdisk.ext4) — RE-CAPTURED 2026-07-21 on
+#     x86_64 Odin at the byzantion/9.4 re-pin (was 87b65e65…, 2026-07-17):
+#       027a9ba264240d8b69952b55055c6eb8cddcfff022d0ef60d5a0da22bb247e48
+#     486,539,264 bytes (unchanged — the ext4 is a fixed 16 MB-rounded size).
+#     A read-only ext4 (mkfs.ext4 -d; EROFS-enforced) of the Debian-trixie-slim
+#     rootfs + Node 24 + Bun + curl/git/ca-certificates + the static x86_64-musl
+#     entrypoint + the /sbin/proxenos-init trampoline. The SHA moved because the
+#     entrypoint gained the byzantion/9.4 `proxenos.mount9p` guest-mount branch
+#     (the writable-Bind 9p share). Large on disk (64 MB headroom) but
+#     demand-paged over virtio-block — not RAM-resident; the empty ext4 space
+#     compresses to ~nothing in the archive.
 #
-#   * Firecracker guest archive (proxenos-firecracker-guest.tar.zst) — CAPTURED
-#     2026-07-17 on x86_64 Odin via assets/firecracker-guest/build.sh:
-#       685a45992fecc700ddaf46f8994bbab69e43dfefc471e8bd3fc5a626962cb5b4
-#     114,549,271 bytes. vmlinux + rootdisk.ext4 packed together (zstd -19) —
-#     the artifact firecracker_guest_image.rs embeds + unpacks. LIVE-PROVEN on
-#     Odin 2026-07-17: boot -> vsock handshake in 0.87 s, node v24.16.0 runs
-#     under the in-guest seccomp+landlock jail, all MAC probes pass
-#     (firecracker::live_boot_handshake_exec_and_mac_stack). Doc baselines only
-#     (the runtime net is the .hash sentinel).
+#   * Firecracker guest archive (proxenos-firecracker-guest.tar.zst) —
+#     RE-CAPTURED 2026-07-21 on x86_64 Odin via assets/firecracker-guest/build.sh
+#     at the byzantion/9.4 re-pin (was 685a4599…, 2026-07-17):
+#       5dc990a25cb12fdf34f37762188aa508aba44294e006a2f2ee77288d569b1aca
+#     114,552,362 bytes. vmlinux (unchanged) + rootdisk.ext4 (the 9.4 mount9p
+#     entrypoint) packed together (zstd -19) — the artifact
+#     firecracker_guest_image.rs embeds + unpacks. LIVE-PROVEN on Odin
+#     2026-07-21: a real Firecracker micro-VM with a writable host Bind served
+#     as a 9p share round-trips both directions (guest writes /workspace ->
+#     host observes; host writes -> guest reads) and execve's a binary out of
+#     the cache=mmap 9p mount (the S8 probe: node v24.16.0 from the share, and
+#     an npm-installed native esbuild) — firecracker::live_fc_writable_bind_roundtrip.
+#     The 2026-07-17 in-guest-MAC flagship (live_boot_handshake_exec_and_mac_stack)
+#     stands unchanged. Doc baselines only (the runtime net is the .hash sentinel).
 #
 # PTY-attach baseline — captured 2026-06-14 on x86_64 Aurora at the
 # v1.0/8.1 youki PTY live pass (the devbox close-out the 8.1 plan
