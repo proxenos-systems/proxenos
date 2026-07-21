@@ -154,10 +154,17 @@ service-table entry with the existing scoped principal set (`SY`,
 `S-1-5-83-0`, the daemon SID) — hcsshim's `D:P(A;;FA;;;WD)` World-bind
 default is forbidden by the standing invariant; **never World**. Shares
 ride the creation document, so the M12.5b privilege split is untouched
-(the helper stays lifecycle-only); iff HCS rejects static shares (the
-one untrodden corner — hcsshim hot-adds), the recorded fallback is a
-narrow `ModifyUvm` helper op, an append-only pipe message. RO is
-enforced host-side by the flag — stronger than any guest mount option.
+(the helper stays lifecycle-only). **PROBED on Mjolnir 2026-07-21 (the
+S1/S2 spike): `HcsCreateComputeSystem` ACCEPTS a static
+`Devices.Plan9.Shares[]` entry AND a scoped 564 service-table DACL
+(`SY` + `S-1-5-83-0`, never World) — the UVM creates, starts, and boots
+with the device attached.** So the static-at-create path stands: the
+`ModifyUvm` hot-add fallback (for the untrodden corner where HCS might
+have rejected static shares) is NOT needed, and the observed vp9fs
+principal is the already-recorded `S-1-5-83-0`. (Detail + the deferred
+guest-mount half — the current Windows guest kernel still lacks 9p until
+9.8 — in the PRD risk table S1/S2.) RO is enforced host-side by the flag
+— stronger than any guest mount option.
 
 ### 4. The new planes carry no identity claim; attribution stays structural
 

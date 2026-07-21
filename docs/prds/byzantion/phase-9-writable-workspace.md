@@ -857,8 +857,25 @@ The merge gate is **both recorded flagships** (9.6 + 9.10, or 9.6 +
   Run at 9.8; probe manually earlier.
 - **S1 — static `Plan9.Shares` at create** is off hcsshim's trodden path
   (they hot-add). Fallback: the narrow `ModifyUvm` helper op (ledger 9).
+  **PROBED on Mjolnir 2026-07-21 — RESOLVED, no fallback: `HcsCreateComputeSystem`
+  ACCEPTS a static `Devices.Plan9.Shares[{Name,AccessName,Path,Port:564,Flags:4}]`
+  entry in the SchemaVersion-2.1 creation document — the UVM creates, STARTS, and
+  boots with the device attached** (the guest dialed control 52000 with it live).
+  The recorded static-at-create path stands; the `ModifyUvm` hot-add fallback is
+  NOT needed. (Elevated High-integrity token creates directly — no SYSTEM helper;
+  the M12.5b split stays lifecycle-only.) `Flags:4` = hcsshim `Plan9FlagLinuxMetadata`.
 - **S2 — vp9fs's 564 bind under scoped SDDL** (hcsshim ships World).
   Fallback: add the observed vmwp principal; never World.
+  **PROBED on Mjolnir 2026-07-21 — RESOLVED, no fallback: the UVM creates + starts
+  + boots with the 564 service-table entry scoped to
+  `D:P(A;;FA;;;SY)(A;;FA;;;S-1-5-83-0)` (never World).** The vmwp principal is the
+  well-known `S-1-5-83-0` (`NT VIRTUAL MACHINE\Virtual Machines`), already in the
+  recorded scoped set (`SID_VIRTUAL_MACHINES`) — no additional SID to add. NOTE:
+  the guest-side 9p mount+cat (the full vp9fs *serve* proof) is DEFERRED to 9.8 —
+  the current Windows guest kernel lacks `CONFIG_NET_9P`/`CONFIG_9P_FS` (the guest
+  agent's `proxenos.mount9p` branch is already hvsock-ready since 9.4). The spike:
+  a throwaway `proxenos-hcs` example injecting the Plan9 block via `serde_json`
+  (the crate's Plan9 builder lands at 9.7), run + removed.
 - **S8 — FC `cache=mmap` exec:** execve/dlopen from the share must work
   (the esbuild probe at 9.4). Fallback: `cache=loose` + the coherence
   caveat.
