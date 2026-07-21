@@ -100,6 +100,7 @@ row). Close detail lives in the phase summaries / PRD as-builts / commit bodies.
 | `0.19.0` | byzantion/phase-7 close (the Windows seat: the `future/0047` control-host extraction, `future/0036` custody discharged in full, mesh on Windows + the hosted `windows` CI lane, the m74 capstone — Mjolnir a permanent fleet member at epoch 14, both inference directions) |
 | `0.19.1` | patch: the vLLM backend (a byzantion-arc feature-bearing patch item, `vllm/M1`–`M4` — the `0.10.5` precedent): `VllmAdapter` (third local engine, first CUDA-class GPU server backend; dual-flavor, `Pinned` always-`Resident`, probe-attached Bearer, the first local adapter on the 401-retry-once path), the `flavor_admits_kind` silent-unroutability fix + guard, the quantization-parse hoist, dated live fixtures (`vllm-2026-07-16/`, LoRA arm verified), and the recorded Odin flagship (in-sandbox Claude Code 2.1.212 → vLLM `/v1/messages` on gpt-oss-120b + the Pi OpenAI arm); kinds stay 51, zero wire change, no new dep |
 | `0.20.0` | byzantion/phase-8 close (the Firecracker micro-VM tier: the third VM twin behind the frozen registry, capability-scoped isolation tiers, the seeded harnesses VM-isolated on Linux, the m85 Odin flagship; ADR 0023) |
+| `0.21.0` | PLANNED — byzantion/phase-9 close (writable workspace across the board: host-visible writable role mounts on all four backends — Firecracker 9p-over-vsock on the new 52003–52006 mux range, HCS Plan9 shares + the VHDX rootdisk (`future/0037` in full), the audited mount record on both payloads; ADR 0026) |
 
 ## One-time artifacts
 

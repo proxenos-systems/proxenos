@@ -1,0 +1,231 @@
+# ADR 0026 — Writable host mounts across the VM tiers: 9p as the share transport (Firecracker daemon-served over vsock; Windows host-served Plan9)
+
+> **Status:** Proposed
+> **Date:** 2026-07-20
+> **Ratifies-at:** byzantion/9.0 — operator sign-off on the phase-9 PRD's
+> resolved-decisions ledger is the ratification act (the ADR-0023 pattern).
+> **Prior-art basis:** the hcsshim/LCOW source (the HCS `Plan9` creation-
+> document device, the single-port/aname model, the guest
+> 9p-over-hvsocket `trans=fd` mount, the initrd-less SCSI VHD boot — read
+> from `microsoft/hcsshim` main 2026-07-20); the `p9` crate
+> (google/rust-p9 — crosvm's 9P2000.L server, BSD-3-Clause, componentwise
+> `O_NOFOLLOW` walks with `..` clamped at the attach root); this repo's
+> shipped AVF rw virtio-fs path (the model both new arms imitate). The
+> remaining unknowns are named in-phase spike arms in the PRD (S1–S3, S8),
+> each with a recorded fallback.
+> **Supersedes (partially):** [ADR 0023](0023-linux-microvm-firecracker-backend.md)
+> **decision 6's** "no host-visible mounts" scope line — the RO-rootdisk +
+> tmpfs posture and the no-jailer line stand; the host-share deferral is
+> discharged here. 0023's "Cloud Hypervisor is the recorded revisit path"
+> is **recast, not retired**: CH remains the virtio-fs performance revisit,
+> now behind a measured threshold
+> ([`future/0049`](../future/0049-firecracker-host-shares.md), recast at
+> byzantion/9.5).
+> **Related:** [`future/0037`](../future/0037-windows-guest-vhdx-rootdisk-host-shares.md)
+> (the Windows VHDX + shares follow-up this phase executes in full), ADR
+> [0007](0007-sandbox-session-authority-hardening.md) (the per-sandbox
+> listener authority model the new data planes inherit), ADR
+> [0013](0013-windows-native-hcs-uvm-backend.md) (the HCS backend + the
+> M12.5b privilege split these shares must not disturb), ADR
+> [0008](0008-rootless-by-default.md) (the rootless posture — the 9p
+> server runs as the daemon's own uid), `invariants.md` "Tier-aware role
+> mounts" (byzantion/8.3 — the seam relaxed per-launch here).
+
+## Context
+
+Agent harnesses need a writable host workspace inside their sandboxes.
+The recipe layer has declared one since v1.0/phase-4 (`RecipeMount`'s
+per-role `read_write`; every seeded harness recipe declares `/workspace`
+and `/harness` rw), and two backends honor it: youki (rw OCI bind +
+landlock RW) and macOS AVF (rw virtio-fs, host-enforced RO). The other
+two cannot: Firecracker deliberately ships no filesystem-share device
+(no virtio-fs, no 9p, no vhost-user-fs — ADR 0023 decision 6 deferred
+host shares to `future/0049` with Cloud Hypervisor as the revisit path),
+and the Windows HCS backend silently drops `Mount::Bind` (the recorded
+M12.3 skip, `future/0037`). Since byzantion/8.3 flipped the seeded
+recipes to the VM floor, the **default Linux harness launch has no host
+workspace at all** — the gap is now on the shipped happy path, which is
+`future/0049`'s recorded trigger ("a recipe that needs host-visible
+`Bind` mounts AND a micro-VM floor") firing in earnest.
+
+The constraint that shapes the Linux answer: Firecracker upstream has
+declined virtio-fs for years and supports no vhost-user-fs; no
+configuration or sidecar makes a filesystem device appear. What
+Firecracker *does* have is the hybrid-vsock substrate this repo already
+runs three per-sandbox data planes on (52000 control / 52001 egress /
+52002 inference, host-UDS-muxed, bound before `InstanceStart`) — and the
+Linux kernel's 9p client mounts over **any connected stream socket**
+(`trans=fd`). The constraint that shapes the Windows answer: HCS already
+ships a host-served Plan9 share device (the hcsshim/LCOW and WSL2
+lineage) — the platform serves 9p over HvSocket, which Linux guests dial
+as AF_VSOCK. The two answers therefore share one guest-side mechanism.
+
+## Decision
+
+### 1. The share transport for both new arms is 9P2000.L over a connected AF_VSOCK socket; one guest branch serves both
+
+A new cmdline token family
+`proxenos.mount9p.<i>=<port>:<aname>:<guest_path>:<ro|rw>` and ONE new
+branch in the guest entrypoint's `mount_shares_from_cmdline`: dial
+AF_VSOCK CID 2 on the token's port (bounded retry), then `mount -t 9p`
+with `trans=fd,rfdno,wfdno,version=9p2000.L,msize=1048576,aname,
+cache=mmap` (+ `MS_RDONLY` for ro). `cache=mmap` is load-bearing
+(execve/dlopen of workspace binaries needs mmap; `cache=none` refuses
+it). The existing virtiofs token family (`proxenos.mount.<i>`) is
+untouched — AVF is wire-identical before and after. The token carries
+BOTH port and aname so the two fill patterns coexist: Firecracker emits
+distinct ports with cosmetic anames; Windows emits one port (564) with
+distinct anames. Guest kernels gain `CONFIG_NET_9P` + `CONFIG_9P_FS`
+(`trans=fd` is 9pnet core; no transport config).
+
+### 2. Firecracker: the daemon serves, using the `p9` crate, one listener per share
+
+In-daemon 9P2000.L serving via the **`p9` crate** (google/rust-p9,
+crosvm's server, BSD-3-Clause — allow-listed; + `p9_wire_format_derive`),
+a Linux-target-only dependency of `proxenos-sandbox`. Per rw `Bind`, the
+backend binds one more hybrid-vsock mux listener —
+`P9_SHARE_PORT_BASE = 52003`, `MAX_P9_SHARES = 4`, so the range
+**52003–52006** — before `InstanceStart` (the trio pattern), and serves
+each accepted connection on a bounded `spawn_blocking` thread rooted at
+the declared host path. Path confinement is the crate's own discipline
+(componentwise `openat(O_PATH|O_NOFOLLOW)`, `..` clamped at the attach
+root by dev/ino) **and is asserted by our own symlink-escape and
+`..`-clamp tests against the real server on every Linux lane** — the
+dep's property is verified, not trusted. uid/gid maps
+`{daemon euid/egid → 0}` so the root-running guest sees the operator's
+files as root-owned (git's "dubious ownership" would otherwise break the
+primary use case). Port-per-share, not aname routing: `p9::Server`
+ignores the Tattach aname, each `trans=fd` mount is its own connection
+anyway, and the per-share listener makes the share binding structural.
+Rejected: a hand-rolled "minimal" server (a real `npm install` exercises
+essentially the whole .L op set — 2–3k LOC of security-critical parsing
+against a hostile client, versus a maintained crate hardened by
+crostini's file sharing); rs9p (dormant, no hostile-client confinement
+design); a sidecar process (buys blast-radius isolation the rootless
+posture mostly nullifies — same uid — at the cost of a whole
+process-lifecycle surface; recorded as a hardening revisit, not built).
+
+### 3. Windows: the host serves — the HCS Plan9 device, port 564, scoped SDDL, never World
+
+`Mount::Bind` realizes as `Plan9Share { name, access_name, path,
+port: 564, flags: LINUX_METADATA | (ro ? READ_ONLY : 0) }` entries in
+the creation document's `Devices.Plan9.Shares[]` — the hcsshim/LCOW
+model verbatim (single port, aname-multiplexed, vp9fs serving from
+vmwp). No daemon-side server exists on Windows; the daemon is not on the
+data path at all. The 564 HvSocket service GUID gets an explicit
+service-table entry with the existing scoped principal set (`SY`,
+`S-1-5-83-0`, the daemon SID) — hcsshim's `D:P(A;;FA;;;WD)` World-bind
+default is forbidden by the standing invariant; **never World**. Shares
+ride the creation document, so the M12.5b privilege split is untouched
+(the helper stays lifecycle-only); iff HCS rejects static shares (the
+one untrodden corner — hcsshim hot-adds), the recorded fallback is a
+narrow `ModifyUvm` helper op, an append-only pipe message. RO is
+enforced host-side by the flag — stronger than any guest mount option.
+
+### 4. The new planes carry no identity claim; attribution stays structural
+
+No nonce, no handshake on any 9p connection — the guest asserts nothing
+(the egress/inference model, inherited verbatim and sharpened): on
+Firecracker the per-(VM, share) listener doesn't just identify the
+sandbox, it IS the share binding — one listener, one
+`(sandbox_id, host_root)` pair fixed at create; on Windows the per-UVM
+service binding scopes the plane and the platform serves. The
+52003–52006 range and the 564 plane each get the standing documented
+data-plane justification in `invariants.md` (bulk file I/O would
+head-of-line-block control frames; the same reasoning as 52001/52002).
+
+### 5. Per-backend RO semantics are a stated matrix
+
+youki: OCI `ro` + landlock RO (`EACCES`). AVF: host-side
+`SharedDirectory(readonly)` (`EROFS`). HCS: host-side `READ_ONLY` flag
+(vp9fs refuses; a guest remount gains nothing). Firecracker: **ro Binds
+are a typed refusal** — the `p9` crate has no server-side RO mode and
+the guest is root in its own kernel (a guest `MS_RDONLY` is
+remountable), so RO cannot be honestly enforced; both seeded roles are
+rw, nothing shipping needs it, and the recorded path is a small upstream
+RO patch. A guest-side mount option is defense-in-depth everywhere,
+enforcement nowhere.
+
+### 6. The realization seam goes per-launch; the scratch launch stays first-class
+
+The kernel's byzantion/8.3 matrix (Linux × `NativeVm` ⇒ guest tmpfs)
+becomes per-launch: **paths supplied ⇒ `HostBind` everywhere; no paths ⇒
+the 8.3 tmpfs scratch launch, preserved**. `resolve_launch` stays
+all-or-nothing and loud; the pure-layer tmpfs guards stay as
+defense-in-depth; the audit mount records (decision 7) make the fired
+realization observable per launch. Both roles ride 9p when paths are
+supplied — no mixed per-role special case (a persistent host-visible
+`/harness` is a feature; the benchmark decides if a recipe-level escape
+is ever warranted).
+
+### 7. Mounts become audited facts
+
+One `MountRecordProto { guest_path, host_path, read_write, realization,
+role }` message; `sandbox.created` gains backend-truth records,
+`recipe.launched` gains launch-intent records — append-only fields, no
+new audit kind (the registered count stays 51). A writable host mount is
+the most host-consequential thing a create does; it stops being
+invisible to the log. Host paths in the operator-local audit log are
+accepted (precedent: the FC refusal detail already embeds them).
+
+### 8. Windows also completes the VHDX rootdisk half of `future/0037`, shares-first
+
+The phase executes 0037 in full but inverted: shares land on the current
+fat-initramfs guest first (zero boot risk; the writable root can mkdir
+mountpoints; the decisive semantics spike runs earliest), then the RO
+ext4-in-VHDX rootdisk (dynamic VHDX via qemu-img on the deterministic
+macOS-guest pipeline; SCSI `VirtualDisk` ReadOnly; initrd-less
+`root=/dev/sda ro` boot — the hcsshim-proven shape; the archive's
+contents select the boot path, no runtime flag). The VHDX half is
+independently droppable; the shares half is not.
+
+## Consequences
+
+- Every platform × tier combination offers host-visible writable role
+  mounts; the seeded harness recipes work out-of-box with a real
+  workspace on all three OSes, including the VM floors they request.
+- The Linux VM tier accepts 9p's performance profile knowingly:
+  metadata-chatty (npm-class writes 5–20× native is the honest
+  expectation; the WSL2 `/mnt/c` lineage), fine for the agent
+  read/grep/edit loop. The phase-9 benchmark records real numbers and
+  rewrites `future/0049`'s Cloud-Hypervisor trigger into a measured
+  threshold — the escape hatch is preserved because the recipe/kernel
+  seam and the token grammar are transport-agnostic (a CH backend would
+  slot behind the same contract; the tier naming already anticipates a
+  VMM swap, ADR 0023 decision 2).
+- The daemon gains its first filesystem-protocol server facing a
+  potentially compromised guest (Linux only). Bounded: memory-safe
+  crate, msize-capped frames, ≤ 4 blocking threads per sandbox,
+  confinement asserted by our own escape tests every lane; the sidecar
+  isolation upgrade is a recorded revisit.
+- Two proto payloads grow append-only fields; one grant may grow one
+  field (the phase's droppable capability milestone); no new IPC tag, no
+  migration, no new `unsafe`; one new Linux-only dep (`p9`).
+- The fat-initramfs Windows guest retires (RAM-per-UVM tax, no shared
+  page cache) once the VHDX half lands; the RO-root posture is restored
+  on Windows.
+
+## Alternatives considered
+
+- **Cloud Hypervisor now** (0023's recorded revisit): native virtio-fs,
+  the best performance, a mature self-sandboxing share daemon
+  (virtiofsd) — at the cost of swapping and re-validating a
+  three-days-closed VMM tier (orphan reconcile, OOM classification, MAC
+  stack, the flagship) plus per-sandbox sidecar lifecycles. Rejected
+  *for this phase*; retained as the measured-threshold perf revisit.
+- **virtiofsd beside Firecracker**: upstream has no vhost-user-fs; not
+  a real option (0049's own finding, re-verified).
+- **Block-device sync / copy-in-out**: no live host view — "writable
+  with writeback is the hard case that made v1 defer" (0049). Rejected.
+- **A hand-rolled minimal 9p server**: the minimal subset is illusory
+  (see decision 2). Rejected.
+- **aname-routing on one FC port**: `p9::Server` ignores aname; would
+  require forking the crate to peek Tattach; per-share listeners are
+  structurally stronger anyway. Rejected.
+- **Extending the virtiofs token family with an fstype field**: changes
+  the arity of the parser serving the stable AVF path for zero benefit.
+  Rejected.
+- **A daemon-served 9p on Windows** (the FC shape mirrored): only as
+  the last rung of the S1–S3 fallback ladder — the platform server is
+  production-hardened by Docker Desktop/WSL2 scale and keeps the daemon
+  off the data path entirely.

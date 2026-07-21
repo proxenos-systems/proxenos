@@ -4,11 +4,13 @@
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
 > phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 CLOSED (2026-07-16,
-> `0.19.0`); phase-8 CLOSED (2026-07-17, `0.20.0`; the Firecracker
-> micro-VM tier — **billing shifted again, 8 → 9, the third such shift**;
-> the lineage: the discovery phase was inserted as phase-5 at the phase-4
-> kickoff, shifting fleet UI and billing to 6 and 7; the Windows seat took
-> 7 at its kickoff, shifting billing to 8).
+> `0.19.0`); phase-8 CLOSED (2026-07-17, `0.20.0`); phase-9 OPEN (scope
+> authored 2026-07-20 — writable workspace across the board; **billing
+> shifted again, 9 → 10, the fourth such shift**; the lineage: the
+> discovery phase was inserted as phase-5 at the phase-4 kickoff, shifting
+> fleet UI and billing to 6 and 7; the Windows seat took 7 at its kickoff,
+> shifting billing to 8; the Firecracker tier took 8, shifting billing
+> to 9).
 > **Related:** [decisions/0005-defer-mesh-to-v2.md](../../decisions/0005-defer-mesh-to-v2.md),
 > [decisions/0010-coordinator-open-closed.md](../../decisions/0010-coordinator-open-closed.md),
 > [decisions/0011-device-cert-format-and-trust-chain.md](../../decisions/0011-device-cert-format-and-trust-chain.md),
@@ -36,8 +38,10 @@ v1.x extension phases; the phase-11 precedent). Pre-1.0, a phase close bumps the
 Phase-1 is the serialized trunk (the transport one-way doors); phases 2–5 build on it
 in order; 6 rides the product layer; 7 completes the seat-platform matrix (Windows);
 8 completes the sandbox-isolation matrix (the Linux separate-kernel tier — platform
-work in the phase-7/vLLM lineage, not mesh work); 9 (billing) rides the product
-layer. Detailed PRDs land per-phase as each opens.
+work in the phase-7/vLLM lineage, not mesh work); 9 completes the writable-mount
+matrix on top of it (host-visible workspaces on all four backends — the same
+platform-work lineage); 10 (billing) rides the product layer. Detailed PRDs land
+per-phase as each opens.
 
 ### byzantion/phase-1 — Mesh transport — **CLOSED 2026-07-04, `0.13.0`** ([PRD](phase-1-mesh-transport.md))
 
@@ -188,7 +192,24 @@ brokered flagship inside a Firecracker sandbox on Odin. Spike-validated
 [`0023-evidence/`](../../decisions/0023-evidence/)); six milestones; close
 version `0.20.0`; audit kinds stay 51.
 
-### byzantion/phase-9 — Billing and subscription (sketch; shifted from 8 at the phase-8 kickoff)
+### byzantion/phase-9 — Writable workspace across the board — **OPEN** (scope authored 2026-07-20) ([PRD](phase-9-writable-workspace.md))
+
+Host-visible writable role mounts on every backend, closing the two recorded
+gaps on the shipped happy path: the Firecracker tier gains 9p-over-vsock host
+shares (a daemon-served 9P2000.L per sandbox on the new mux range
+52003–52006 — Firecracker itself unmodified; Cloud Hypervisor recast as the
+measured perf revisit), and the Windows tier executes `future/0037` in full,
+shares-first (HCS Plan9 shares — host-served, port 564, scoped SDDL — then
+the RO ext4-in-VHDX rootdisk retiring the fat initramfs). One shared guest
+branch (`proxenos.mount9p.<i>` tokens) serves both; the mount facts become
+audit records on `sandbox.created`/`recipe.launched` (kinds stay 51); the
+byzantion/8.3 realization seam goes per-launch so the zero-config VM scratch
+launch is preserved. Merge gate: recorded flagships with real writable
+workspaces on Odin AND Mjolnir. ADR
+[0026](../../decisions/0026-writable-host-mounts-across-vm-tiers.md)
+(Proposed; ratifies at 9.0); close version `0.21.0`.
+
+### byzantion/phase-10 — Billing and subscription (sketch; shifted from 9 at the phase-9 kickoff)
 
 Paid tiers tied to the real mesh infrastructure costs (relay egress — phase-1's H3c
 cost model is the input; ADR 0005's pricing precondition). Recorded direction:
