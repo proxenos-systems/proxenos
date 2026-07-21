@@ -242,9 +242,10 @@ independently droppable; the shares half is not.
   same-uid blast-radius the rootless posture already nullifies.
 - Two proto payloads grow append-only fields; one grant may grow one
   field (the phase's droppable capability milestone); no new IPC tag, no
-  migration; one new Linux-only dep (`p9`). The 9p serving thread's
-  `prctl(PR_SET_NO_NEW_PRIVS)` is the phase's one new `unsafe` block
-  (`proxenos-sandbox` is an allowed-`unsafe` crate; `// SAFETY:`-commented).
+  migration, and NO new `unsafe` — one new Linux-only dep (`p9`). The 9p
+  serving thread's `no_new_privs` (which `landlock_restrict_self` requires)
+  goes through rustix's safe `thread::set_no_new_privs`, keeping the 9p path
+  `unsafe`-free.
 - The fat-initramfs Windows guest retires (RAM-per-UVM tax, no shared
   page cache) once the VHDX half lands; the RO-root posture is restored
   on Windows.

@@ -603,9 +603,9 @@ ledger 3, decision 2, the headers):*
 - **The serving thread is a dedicated `std::thread`, not `spawn_blocking`**
   (the 9.2-security-review ruling): it landlock-self-restricts to the share
   root before the first frame; a self-restricted thread from tokio's shared
-  `spawn_blocking` pool would poison it for every later user. The `prctl(
-  PR_SET_NO_NEW_PRIVS)` this needs is the phase's one new `unsafe` block
-  (`proxenos-sandbox` is an allowed-`unsafe` crate; `// SAFETY:`-commented).
+  `spawn_blocking` pool would poison it for every later user. The
+  `no_new_privs` this needs (required by `landlock_restrict_self`) goes
+  through rustix's safe `thread::set_no_new_privs` — NO new `unsafe`.
 - **Escape refusals are EACCES *or* ELOOP.** The pure-`..` traversal is
   refused EACCES by landlock (the clean proof); a hostile client that
   `Tlopen`s a symlink fid directly is refused ELOOP by the kernel's

@@ -153,16 +153,14 @@ fn restrict_thread_to_share_root(share_root: &Path) {
     };
 
     // Landlock requires no_new_privs on the calling thread. It is
-    // per-thread (per-task), so setting it on this serving thread does
-    // not affect other daemon threads; the serving thread never execs, so
-    // NNP is harmless here beyond satisfying landlock_restrict_self.
-    // SAFETY: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) takes only scalar
-    // arguments and returns 0 on success; no pointers, no invariants
-    // beyond passing valid constants.
-    let rc = unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
-    if rc != 0 {
+    // per-thread (per-task), so setting it on this serving thread does not
+    // affect other daemon threads; the serving thread never execs, so NNP is
+    // harmless here beyond satisfying landlock_restrict_self. rustix's safe
+    // wrapper keeps this crate's 9p path `unsafe`-free.
+    if let Err(e) = rustix::thread::set_no_new_privs(true) {
         tracing::warn!(
-            "PR_SET_NO_NEW_PRIVS failed; serving 9p share WITHOUT landlock confinement \
+            error = %e,
+            "set_no_new_privs failed; serving 9p share WITHOUT landlock confinement \
              (the create-time gate should have refused this)"
         );
         return;
