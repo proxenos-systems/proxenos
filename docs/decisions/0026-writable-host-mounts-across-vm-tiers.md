@@ -29,6 +29,12 @@
 > guards as defense-in-depth — stands. What remains open is the SHARED WORKSPACE
 > asterisk (a project's own `npm install` hits the same refusal), tracked in
 > [`future/0049`](../future/0049-firecracker-host-shares.md).
+> **Amended by:** [ADR 0027](0027-9p-symlink-creation-containment.md)
+> (2026-07-21) — decisions 2/5 territory: the share plane now CREATES
+> symlinks under a target-containment policy (vendored `p9` TSYMLINK
+> patch, default-off knob), closing the shared-workspace asterisk above.
+> The per-thread-landlock confinement model and the ro-Bind typed refusal
+> stand unchanged.
 > **Supersedes (partially):** [ADR 0023](0023-linux-microvm-firecracker-backend.md)
 > **decision 6's** "no host-visible mounts" scope line — the RO-rootdisk +
 > tmpfs posture and the no-jailer line stand; the host-share deferral is
