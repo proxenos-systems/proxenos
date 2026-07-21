@@ -605,6 +605,15 @@ or change an invariant, write it **in full there** and add/update **one line** h
   The first runtime two-backend registry composition (youki + Firecracker, kind-keyed).
   Full text: `invariants.md` "Linux micro-VM sandbox — Firecracker backend" (the
   phase-8 close's consolidated twin section).
+- FC writable host `Bind`s ride a 9p share plane (byzantion/9.3, ADR 0026): each rw
+  `Bind` served in-daemon as 9P2000.L (`p9` crate) over one more per-VM mux listener
+  (`P9_SHARE_PORT_BASE = 52003`.._52006, `MAX_P9_SHARES = 4`), the standing
+  data-plane justification; ro `Bind` refused typed (rw-only). The `p9` crate does NOT
+  self-confine (`..`/symlink) — each connection serves on a dedicated landlocked
+  `std::thread` (the SOLE fs boundary; `spawn_blocking` forbidden — pool-poisoning),
+  asserted by our own escape tests; fail-closed on landlock-less kernels. ONE new dep
+  (`p9`, Linux-only, flagged); kinds stay 51 (`realization = "9p"` pre-wired at 9.1).
+  Full text: `invariants.md` "Linux micro-VM sandbox — Firecracker backend".
 - The 9 `sandbox.*` audit kinds and their reason/discriminant sets are append-only.
 - The 4 `network.*` audit kinds (`connection_attempted/allowed/denied/closed`) and the
   `NETWORK_DENIAL_REASONS` strings are append-only (parity with `sandbox.*`); v1.0 egress is

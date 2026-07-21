@@ -72,6 +72,11 @@ oci-spec.workspace = true
 landlock.workspace = true
 getrandom.workspace = true
 libc.workspace = true
+# byzantion/9.3 (ADR 0026): the 9P2000.L server for Firecracker writable host
+# shares (`backend/fc_shares.rs`). Linux-target-only; the daemon serves each rw
+# `Bind` as a 9p share over the guest hybrid-vsock mux. Flagged dep — see the
+# workspace manifest note.
+p9.workspace = true
 
 # Phase 4.5: native-macOS AVF backend. 4.5a shipped the
 # `NativeMacOsVmBackend` skeleton without any AVF deps; 4.5b

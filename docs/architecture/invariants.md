@@ -1723,9 +1723,44 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   this transport the CID is implied by the accepting socket, not
   hypervisor-stamped — the nonce does real work). New control ops extend
   `SandboxControlFrame.body`, never a port; a fourth port needs the standing
-  data-plane justification. Control rides the shared `control_host.rs`
+  data-plane justification (the 9p share plane below is the first such
+  addition). Control rides the shared `control_host.rs`
   (`PeerAttribution` "cid"; `lookup_vsock` `Some` on Linux for the first
   time).
+
+- **Writable host `Bind`s ride a 9p share plane (52003–52006; byzantion/9.3,
+  ADR 0026).** Firecracker has no virtio-fs, so each writable `Bind` is served
+  in-daemon as a 9P2000.L share (the `p9` crate — google/rust-p9, crosvm's
+  server) over one more per-VM mux listener: `P9_SHARE_PORT_BASE = 52003`,
+  `MAX_P9_SHARES = 4`, so `_52003`.._52006`, one per share, bound BEFORE
+  `InstanceStart` like the trio. This IS the standing data-plane justification
+  the three-port bullet reserves — bulk file I/O would head-of-line-block
+  control frames (the egress/inference reasoning) — and the no-nonce
+  attribution is *stronger* than egress: the per-(VM, share) listener is not
+  merely sandbox-scoped, it IS the share binding — one listener, one
+  `(sandbox_id, host_root)` pair fixed at create. Audit coverage is the
+  create-time mount record (`realization = "9p"`, byzantion/9.1), never
+  per-IO. A read-only `Bind` is a typed refusal naming the phase-9 PRD (the
+  crate's server is rw-only); more than `MAX_P9_SHARES` is a typed create-time
+  error. **Confinement is the daemon's, not the crate's.** The `p9` server
+  does NOT clamp `..` and follows in-share symlinks out through
+  `/proc/self/fd` on open (it is written to run inside a minijail); so each
+  accepted connection runs on a dedicated `std::thread` that
+  **landlock-self-restricts to its share root before reading the first
+  frame** — the SOLE filesystem-confinement boundary on this tier, asserted by
+  our own symlink/`..` escape tests against the REAL server on every Linux
+  lane (verified, never trusted from the dep). `spawn_blocking` is forbidden
+  (a self-restricted pooled thread poisons the pool); serving threads are
+  bounded ≤ `MAX_P9_SHARES` per sandbox and exit when the VMM's death closes
+  the peers. **Fail-closed:** a writable `Bind` is refused at create on a host
+  without Landlock v2 (kernel ≥ 5.19) rather than served unconfined. The
+  uid/gid map is `{daemon-euid/egid → 0}` (the root-running guest sees the
+  operator's files as root-owned — git's dubious-ownership; `getattr` display
+  only, no `chown` authority). The recorded hardening revisit (ADR 0026) is an
+  out-of-process landlocked sidecar per share root; the shipped serving half
+  is a pure function of `(stream, share_root)`, so a future flip moves only
+  *who* calls it. Guest realization: the `proxenos.mount9p.<i>` entrypoint
+  branch (byzantion/9.4).
 
 - **CID hygiene.** The guest-facing CID allocator is monotonic per daemon
   lifetime; listener teardown precedes any possible reuse. If CIDs ever
@@ -1744,7 +1779,8 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via two stacked seccompiler filters —
   `clone3`→`ENOSYS`, install order load-bearing; landlock with tier-local RW
-  paths = the tmpfs mounts only; NNP); the applier is `all(linux, x86_64)`.
+  paths = the tmpfs mounts plus (byzantion/9.3) the writable-`Bind`
+  9p-share mountpoints; NNP); the applier is `all(linux, x86_64)`.
   RO is enforced by the RO ext4 rootdisk (`EROFS`). Linux × `NativeVm` role
   mounts realize as guest tmpfs — a supplied host path / an ro role mount is
   `bad_request` naming `future/0049`, checked BEFORE tier availability (full

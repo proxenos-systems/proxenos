@@ -1084,25 +1084,41 @@ async fn control_mux_rejects_wrong_nonce() {
         .await;
 }
 
+/// byzantion/9.3 (ADR 0026): the Bind arm flips — a READ-ONLY host Bind is
+/// a typed refusal (the crate's 9p server is rw-only; the phase-9 PRD), and
+/// a WRITABLE Bind is served as a 9p share. The refusal fires before the
+/// sandbox id is allocated (no VMM, no row). The acceptance emits the
+/// `proxenos.mount9p.<i>` cmdline token, adds the guest mountpoint to the
+/// landlock RW set, and binds the share mux (`v.sock_52003`) before start.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn create_refuses_bind_mount_before_any_spawn() {
+async fn create_ro_bind_refused_writable_bind_accepted() {
+    use proxenos_sandbox::backend::kernel_features::KernelFeatures;
+
     let fx = build_fixture().await;
-    let mut spec = native_vm_spec();
-    spec.mounts = vec![Mount::Bind {
+
+    // A read-only Bind is refused (naming the phase-9 PRD), before any
+    // spawn — no row written. This arm is independent of landlock.
+    let mut ro_spec = native_vm_spec();
+    ro_spec.mounts = vec![Mount::Bind {
         host: "/etc".into(),
         guest: "/host-etc".into(),
         readonly: true,
     }];
     let err = fx
         .backend
-        .create(fx.mint_pass().await, spec, fx.user, None, fx.session, None)
+        .create(
+            fx.mint_pass().await,
+            ro_spec,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
         .await
         .unwrap_err();
-    // The Bind refusal (future/0049) fires before the sandbox id is
-    // even allocated — so no VMM was spawned and no row was written.
     assert!(
-        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("0049")),
-        "expected a future/0049 Bind refusal, got {err:?}"
+        matches!(&err, proxenos_sandbox::SandboxError::FeatureUnsupported(m) if m.contains("phase-9")),
+        "expected a phase-9 read-only-Bind refusal, got {err:?}"
     );
     assert!(
         fx.store
@@ -1110,8 +1126,66 @@ async fn create_refuses_bind_mount_before_any_spawn() {
             .await
             .unwrap()
             .is_empty(),
-        "a refused Bind create must leave no row"
+        "a refused read-only Bind create must leave no row"
     );
+
+    // A writable Bind is served as a 9p share — but only on a Landlock-v2
+    // host (fail-closed: the per-thread landlock is the sole fs confinement
+    // for a share). On an older kernel the writable Bind is itself refused,
+    // so the acceptance arm has nothing to prove; skip it there.
+    if !KernelFeatures::probe().landlock_v2 {
+        eprintln!(
+            "landlock v2 unavailable: skipping the writable-Bind acceptance arm \
+             (production refuses it at create on this kernel)"
+        );
+        return;
+    }
+
+    let host_share = fx.state_dir.join("share-host");
+    std::fs::create_dir_all(&host_share).unwrap();
+    let mut rw_spec = native_vm_spec();
+    rw_spec.mounts = vec![Mount::Bind {
+        host: host_share.clone(),
+        guest: "/workspace".into(),
+        readonly: false,
+    }];
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            rw_spec,
+            fx.user,
+            None,
+            fx.session,
+            None,
+        )
+        .await
+        .expect("writable Bind create over the fake VMM");
+
+    let dir = fx.state_dir.join("fc").join(sandbox.id.to_string());
+    let capture = std::fs::read_to_string(dir.join("fc-fake-vmm-capture.log"))
+        .expect("fake VMM should have captured the API requests");
+    // The 9p share token rides the /boot-source cmdline (share 0 → 52003).
+    assert!(
+        capture.contains("proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw"),
+        "the cmdline must carry the 9p share token; captured:\n{capture}"
+    );
+    // The guest mountpoint joins the landlock RW set (this spec's only
+    // RW surface — native_vm_spec's /tmp tmpfs was replaced above).
+    assert!(
+        capture.contains("PROXENOS_LANDLOCK_RW_PATHS=/workspace"),
+        "the writable Bind guest path must join the landlock RW set; captured:\n{capture}"
+    );
+    // The share mux was bound before InstanceStart (bind-before-start).
+    assert!(
+        dir.join("v.sock_52003").exists(),
+        "the 9p share mux (v.sock_52003) must be bound before start"
+    );
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "test done".into())
+        .await
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

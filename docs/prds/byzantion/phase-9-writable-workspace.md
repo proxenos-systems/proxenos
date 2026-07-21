@@ -33,9 +33,11 @@
 > is authored on **verified prior art** — the hcsshim/LCOW source (the HCS
 > Plan9 device shape, the single-port/aname model, the guest 9p-over-hvsock
 > mount recipe, the initrd-less SCSI VHD boot — all read from
-> `microsoft/hcsshim` main, 2026-07-20), the `p9` crate's published
-> confinement design (google/rust-p9 — crosvm's server, componentwise
-> `O_NOFOLLOW` walks, `..` clamped at the attach root), and this repo's own
+> `microsoft/hcsshim` main, 2026-07-20), the `p9` crate (google/rust-p9 —
+> crosvm's server; **AS-BUILT, byzantion/9.3**: the crate does NOT clamp
+> `..`/symlinks — it relies on an external minijail, so our per-thread
+> landlock is the sole confinement, see the writable-mount contract clause
+> 4), and this repo's own
 > shipped AVF rw-share path. The remaining unknowns are **named in-phase
 > spike arms** (S1 static-shares, S2 SDDL bind, S3 the Windows semantics
 > matrix, S8 FC `cache=mmap` exec — each with a recorded fallback in the
@@ -159,9 +161,19 @@ workspace share + the `future/0037` close; **(9.11, droppable)** the
   patch, not a wrapper.
 - **A sidecar-isolated 9p server** — in-daemon is the v1 shape (the
   daemon already terminates guest-controlled streams on this exact mux:
-  egress CONNECT, inference HTTP). Trigger: a security review demanding
-  blast-radius reduction; the recorded path is a landlocked sidecar
-  process per share root.
+  egress CONNECT, inference HTTP), now with a per-thread landlock
+  restriction as the fs boundary (byzantion/9.3 as-built). Trigger: a
+  security review demanding blast-radius reduction. **The value is
+  specifically a *landlocked* sidecar**: an unconfined same-uid sidecar
+  buys ~nothing under the rootless posture (a same-uid process already
+  reads `$HOME` — mesh keys, the sqlite store), and the landlocked
+  sidecar's only remaining delta over the shipped per-thread landlock is
+  **address-space isolation** (memory-corruption RCE containment — the
+  unlikely class in a memory-safe crate). Precedent: crosvm runs this same
+  server inside a minijail-ed process, so the in-daemon placement is *less*
+  confined than the crate's home, partially recovered by the thread
+  landlock. The recorded path is the landlocked sidecar process per share
+  root, not built.
 - **A daemon-served 9p on Windows** — the host's vp9fs serves; we add no
   server. Trigger: ONLY if S1–S3 disqualify the platform server (the
   fallback ladder is in the risk table; a daemon-served 9p over HvSocket
@@ -225,16 +237,25 @@ caveat recorded).
 **`p9 = "0.3"`** (google/rust-p9 — crosvm's 9P2000.L server; BSD-3-Clause,
 already on the `deny.toml` allow-list; one proc-macro companion,
 `p9_wire_format_derive`), a Linux-target-only dependency of
-`proxenos-sandbox`. Path confinement is the crate's own discipline
-(componentwise `openat(O_PATH|O_NOFOLLOW)`, `..` clamped at the attach
-root by dev/ino identity) — and we assert it ourselves: symlink-escape
-and `..`-past-root tests against the real server run on every Linux lane.
+`proxenos-sandbox`. **AS-BUILT (byzantion/9.3): path confinement is NOT
+the crate's — it is a per-thread landlock restriction.** The `p9` 0.3
+`lookup` opens `O_PATH|O_NOFOLLOW` but does not clamp `..`, and `open_fid`
+reopens through `/proc/self/fd/N` with `O_NOFOLLOW` cleared (following an
+in-share symlink out); the crate is written to run inside a minijail. So
+each connection serves on a dedicated `std::thread` that
+**landlock-self-restricts to its share root before the first frame** (the
+sole fs boundary; `spawn_blocking` forbidden — a self-restricted pooled
+thread poisons the pool), fail-closed on landlock-less kernels; the
+symlink-escape and `..`-past-root tests against the real server run on
+every Linux lane (verified, never assumed).
 Port-per-share (`P9_SHARE_PORT_BASE = 52003`, max 4 → **52003–52006**),
 NOT aname-routing on one port: `p9::Server::attach()` ignores the Tattach
 aname (verified in source), each `trans=fd` mount is its own connection
 anyway, and per-share listeners make the share binding structural (see 4).
 Each accepted connection runs `Server::handle_message` in a loop on a
-`spawn_blocking` thread until EOF — bounded at ≤ 4 threads per sandbox;
+**dedicated `std::thread`** until EOF (AS-BUILT — NOT `spawn_blocking`;
+see clause 4: the thread self-restricts with landlock, which would poison
+tokio's shared pool) — bounded at ≤ `MAX_P9_SHARES` threads per sandbox;
 the VMM's death closes the UDS peers and the threads exit. uid/gid:
 `uid_map { geteuid() → 0 }`, `gid_map { getegid() → 0 }` — the guest
 (which runs as root) sees the operator's files as root-owned, which
@@ -376,10 +397,11 @@ The end state, per backend:
 **The FC data path:** create translates each `Bind` into (a) a UDS mux
 listener `<uds>_5200(3+i)` bound before `InstanceStart` (the trio
 pattern), (b) a `proxenos.mount9p.<i>=5200(3+i):proxenos_share_<i>:<guest>:rw`
-cmdline token, (c) a `spawn_blocking` accept loop
+cmdline token, (c) an async accept loop
 (`backend/fc_shares.rs::run_p9_share_accept_loop`, shaped like
-`run_egress_accept_loop`) serving `p9::Server` rooted at the host path
-with the uid/gid map from ledger 3. Guest PID 1 dials CID 2 on the port
+`run_egress_accept_loop`) that hands each connection to a **dedicated
+`std::thread`** (AS-BUILT — see ledger 3) serving `p9::Server` rooted at
+the host path with the uid/gid map from ledger 3. Guest PID 1 dials CID 2 on the port
 (bounded retry 5 × 200 ms, then the existing fatal-mount posture),
 mounts `-t 9p` with `trans=fd`, then proceeds to env/landlock/seccomp
 exactly as today — the landlock env tokens gain the Bind guest paths
@@ -414,9 +436,14 @@ with host paths — the observable difference ledger 6 relies on.
    attribution is the per-sandbox listener (FC) / the per-UVM service
    binding (HCS), the 52001/52002 model. New data-plane ports/planes
    beyond 52003–52006 + 564 need the same documented justification.
-4. The share server (FC) confines every walk to the attach root
-   (componentwise `O_NOFOLLOW`, `..` clamped) — asserted by our own
-   escape tests on every Linux lane, not assumed from the dep.
+4. The FC share is confined to its attach root — **AS-BUILT (byzantion/9.3):
+   the confinement is a per-thread landlock restriction, NOT the crate's**.
+   The `p9` 0.3 server does not clamp `..` and follows in-share symlinks out
+   on open (it is written to run inside a minijail); so each connection
+   serves on a dedicated landlocked `std::thread`, the SOLE fs boundary,
+   asserted by our own symlink/`..` escape tests against the real server on
+   every Linux lane (never assumed from the dep), fail-closed on
+   landlock-less kernels.
 5. Every sandbox create and recipe launch records its mounts in the
    audit payload (ledger 10) — realization truth at create, intent at
    launch.
@@ -549,6 +576,51 @@ token/listener seam, ro refused; the fc-fake-vmm hermetic idiom); Odin —
 none yet (9.4 delivers the guest half). *Milestone non-goals:* guest
 kernel/entrypoint; the realization seam. *Exit:* hermetic lanes green
 incl. the escape tests; ADR/invariants text staged.
+
+**9.3 close (Odin `tools/fleet/remote-gate` full PASS; hermetic — 9.4
+delivers the live guest half).** `backend/fc_shares.rs` serves each
+writable `Bind` as 9P2000.L (`p9` 0.3.2 + `p9_wire_format_derive` 0.3.0,
+Linux-target-only, flagged) over per-VM mux listeners `_52003`.._52006`
+(`P9_SHARE_PORT_BASE`/`MAX_P9_SHARES`), bound before `InstanceStart`;
+`firecracker.rs`'s `Bind` arm flips (rw ⇒ `proxenos.mount9p.<i>` token +
+listener + accept loops torn down with the trio; ro / `>MAX` / landlock-
+absent ⇒ typed refusals before any spawn), `landlock_env_tokens` gains the
+rw-Bind guest paths, the `sun_path` probe covers 52006. The pre-wired
+`"9p"` realization (byzantion/9.1) now flows — **kinds stay 51**; ONE new
+dep, no IPC tag / proto / migration.
+
+*As-built deviations (recorded per [[feedback_asbuilt_beats_staged_annotations]];
+the ADR/PRD/invariants prior-art text is corrected to match — clause 4,
+ledger 3, decision 2, the headers):*
+- **The `p9` crate does NOT self-confine.** Read from the 0.3 source (and
+  proven by the escape tests): `lookup` never clamps `..`, and `open_fid`
+  reopens through `/proc/self/fd` with `O_NOFOLLOW` cleared (following an
+  in-share symlink out). The crate is written to sit inside a minijail;
+  **the per-thread landlock IS the sole fs-confinement boundary** on this
+  tier. Consequence, operator-ruled 2026-07-21: the backend **fails
+  closed** — a writable `Bind` is refused at create on a host without
+  Landlock v2 (kernel ≥ 5.19), never served unconfined.
+- **The serving thread is a dedicated `std::thread`, not `spawn_blocking`**
+  (the 9.2-security-review ruling): it landlock-self-restricts to the share
+  root before the first frame; a self-restricted thread from tokio's shared
+  `spawn_blocking` pool would poison it for every later user. The `prctl(
+  PR_SET_NO_NEW_PRIVS)` this needs is the phase's one new `unsafe` block
+  (`proxenos-sandbox` is an allowed-`unsafe` crate; `// SAFETY:`-commented).
+- **Escape refusals are EACCES *or* ELOOP.** The pure-`..` traversal is
+  refused EACCES by landlock (the clean proof); a hostile client that
+  `Tlopen`s a symlink fid directly is refused ELOOP by the kernel's
+  magic-symlink handling (a path the real v9fs client never takes — it
+  resolves symlinks client-side). Both block the out-of-root read; a
+  successful `Rlopen` is the only failure. The direct landlock-layer test
+  is the unambiguous landlock proof (in-root open/write OK, `/etc/passwd`
+  denied), gated on the ABI probe like the youki tests.
+- The **security-review recast** of ADR 0026 (consequences + the sidecar
+  rejection) and the PRD sidecar non-goal is folded in: an unconfined
+  same-uid sidecar buys ~nothing under the rootless posture; the value is
+  the *landlocked* sidecar, whose only delta over the shipped per-thread
+  landlock is address-space isolation (RCE containment); crosvm's minijail
+  precedent makes the in-daemon placement the *less*-confined one, now
+  partially recovered. Trigger unchanged; not built.
 
 **byzantion/9.4 — the shared guest side.** *What lands where:*
 `assets/firecracker-guest/build-kernel.sh` — `CONFIG_NET_9P` +

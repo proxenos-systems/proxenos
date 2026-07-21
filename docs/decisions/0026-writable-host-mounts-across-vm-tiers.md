@@ -7,8 +7,10 @@
 > document device, the single-port/aname model, the guest
 > 9p-over-hvsocket `trans=fd` mount, the initrd-less SCSI VHD boot — read
 > from `microsoft/hcsshim` main 2026-07-20); the `p9` crate
-> (google/rust-p9 — crosvm's 9P2000.L server, BSD-3-Clause, componentwise
-> `O_NOFOLLOW` walks with `..` clamped at the attach root); this repo's
+> (google/rust-p9 — crosvm's 9P2000.L server, BSD-3-Clause; **AS-BUILT
+> correction, byzantion/9.3**: the crate does NOT clamp `..`/symlinks — it
+> relies on an external minijail, so our per-thread landlock is the sole
+> confinement, see decision 2); this repo's
 > shipped AVF rw virtio-fs path (the model both new arms imitate). The
 > remaining unknowns are named in-phase spike arms in the PRD (S1–S3, S8),
 > each with a recorded fallback.
@@ -90,24 +92,55 @@ a Linux-target-only dependency of `proxenos-sandbox`. Per rw `Bind`, the
 backend binds one more hybrid-vsock mux listener —
 `P9_SHARE_PORT_BASE = 52003`, `MAX_P9_SHARES = 4`, so the range
 **52003–52006** — before `InstanceStart` (the trio pattern), and serves
-each accepted connection on a bounded `spawn_blocking` thread rooted at
-the declared host path. Path confinement is the crate's own discipline
-(componentwise `openat(O_PATH|O_NOFOLLOW)`, `..` clamped at the attach
-root by dev/ino) **and is asserted by our own symlink-escape and
-`..`-clamp tests against the real server on every Linux lane** — the
-dep's property is verified, not trusted. uid/gid maps
-`{daemon euid/egid → 0}` so the root-running guest sees the operator's
-files as root-owned (git's "dubious ownership" would otherwise break the
-primary use case). Port-per-share, not aname routing: `p9::Server`
-ignores the Tattach aname, each `trans=fd` mount is its own connection
-anyway, and the per-share listener makes the share binding structural.
-Rejected: a hand-rolled "minimal" server (a real `npm install` exercises
-essentially the whole .L op set — 2–3k LOC of security-critical parsing
-against a hostile client, versus a maintained crate hardened by
+each accepted connection rooted at the declared host path.
+
+**AS-BUILT correction (byzantion/9.3 — recorded in the PRD 9.3 close text;
+[[feedback_asbuilt_beats_staged_annotations]]).** Two claims above were
+written from the header's prior-art read and are corrected here against the
+`p9` 0.3 *source*:
+
+- **The crate does NOT self-confine.** `lookup` opens components
+  `O_PATH|O_NOFOLLOW` but **does not clamp `..`** and does not check
+  attach-root identity, and `open_fid` reopens a fid through
+  `/proc/self/fd/N` with `O_NOFOLLOW` **cleared** — so an in-share symlink
+  pointing outside the root is followed to its target on open. The crate is
+  written to run *inside* a mount-namespace/`pivot_root` minijail (the crosvm
+  deployment); it has no path confinement of its own. **Our per-thread
+  landlock IS the sole filesystem-confinement boundary on this tier** — not
+  defense-in-depth below a crate floor — asserted by our own symlink/`..`
+  escape tests against the real server on every Linux lane (verified, never
+  trusted). Because the daemon process is not namespaced, the backend
+  **fails closed**: a writable `Bind` is refused at create on a host without
+  Landlock v2 rather than served unconfined.
+- **The serving thread is a dedicated `std::thread`, not `spawn_blocking`**
+  (operator-ruled at the 9.2 security review): the thread landlock-self-
+  restricts to its share root before the first frame, and landlock applies
+  per-thread, so a self-restricted thread from tokio's `spawn_blocking` pool
+  would poison the pool for every later user. Bounded ≤ `MAX_P9_SHARES` per
+  sandbox.
+
+uid/gid maps `{daemon euid/egid → 0}` so the root-running guest sees the
+operator's files as root-owned (git's "dubious ownership" would otherwise
+break the primary use case; the map affects only `getattr` display — it
+grants no `chown` authority). Port-per-share, not aname routing:
+`p9::Server` ignores the Tattach aname, each `trans=fd` mount is its own
+connection anyway, and the per-share listener makes the share binding
+structural. Rejected: a hand-rolled "minimal" server (a real `npm install`
+exercises essentially the whole .L op set — 2–3k LOC of security-critical
+parsing against a hostile client, versus a maintained crate hardened by
 crostini's file sharing); rs9p (dormant, no hostile-client confinement
-design); a sidecar process (buys blast-radius isolation the rootless
-posture mostly nullifies — same uid — at the cost of a whole
-process-lifecycle surface; recorded as a hardening revisit, not built).
+design); a sidecar process. On the sidecar the AS-BUILT sharpens the
+analysis: an **unconfined** same-uid sidecar buys ~nothing under the
+rootless posture (a same-uid process already reads `$HOME` — mesh keys,
+the sqlite store), so the value is specifically the **landlocked** sidecar,
+whose remaining delta over the shipped per-thread landlock is
+**address-space isolation** (containing a memory-corruption RCE in the
+parser — the unlikely class in a memory-safe crate). Note the crosvm
+precedent: upstream runs this exact server inside a minijail-ed *process*,
+so the in-daemon placement is *less* confined than the crate's home, now
+partially recovered by the thread landlock. The trigger stays "a security
+review demanding blast-radius reduction"; the recorded path is the
+landlocked sidecar per share root, not built.
 
 ### 3. Windows: the host serves — the HCS Plan9 device, port 564, scoped SDDL, never World
 
@@ -198,13 +231,20 @@ independently droppable; the shares half is not.
   slot behind the same contract; the tier naming already anticipates a
   VMM swap, ADR 0023 decision 2).
 - The daemon gains its first filesystem-protocol server facing a
-  potentially compromised guest (Linux only). Bounded: memory-safe
-  crate, msize-capped frames, ≤ 4 blocking threads per sandbox,
-  confinement asserted by our own escape tests every lane; the sidecar
-  isolation upgrade is a recorded revisit.
+  potentially compromised guest (Linux only). Bounded: memory-safe crate,
+  msize-capped frames, ≤ `MAX_P9_SHARES` dedicated serving threads per
+  sandbox, and — the AS-BUILT load-bearing point (decision 2) — a
+  **per-thread landlock restriction to the share root that IS the
+  filesystem confinement** (the crate self-confines nothing), asserted by
+  our own escape tests every lane, fail-closed on landlock-less kernels.
+  The sidecar isolation upgrade is a recorded revisit whose real value is
+  address-space isolation (memory-corruption RCE containment), not the
+  same-uid blast-radius the rootless posture already nullifies.
 - Two proto payloads grow append-only fields; one grant may grow one
   field (the phase's droppable capability milestone); no new IPC tag, no
-  migration, no new `unsafe`; one new Linux-only dep (`p9`).
+  migration; one new Linux-only dep (`p9`). The 9p serving thread's
+  `prctl(PR_SET_NO_NEW_PRIVS)` is the phase's one new `unsafe` block
+  (`proxenos-sandbox` is an allowed-`unsafe` crate; `// SAFETY:`-commented).
 - The fat-initramfs Windows guest retires (RAM-per-UVM tax, no shared
   page cache) once the VHDX half lands; the RO-root posture is restored
   on Windows.
