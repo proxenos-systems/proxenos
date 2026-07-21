@@ -1465,3 +1465,121 @@ async fn live_real_internet_git_clone_denies() -> Result<()> {
     store.close().await;
     Ok(())
 }
+
+// =============================================================================
+// Test H — byzantion/9.2: the writable-bind live roundtrip. All prior live
+// coverage binds RO-only (e.g. live_spec_with_credential); this proves the
+// rw claim in BOTH directions (guest-touch → host-observe AND host-touch →
+// guest-observe) and decodes the 9.1 sandbox.created mount record — the
+// suite's first SandboxCreatedPayload decode.
+// =============================================================================
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_sandbox_writable_bind_roundtrip() -> Result<()> {
+    let _serial = serial_guard().await;
+    if let Some(reason) = kernel_skip_reason() {
+        eprintln!("skipping live_sandbox_writable_bind_roundtrip: {reason}");
+        return Ok(());
+    }
+
+    // Host workspace seeded with a file (the host-touch direction).
+    let workspace = TempDir::new()?;
+    let seed_bytes = b"proxenos-9-2-host-seed\n";
+    std::fs::write(workspace.path().join("host-seed.txt"), seed_bytes)?;
+
+    let mut d = LiveDaemon::spawn().await?;
+    let lifecycle_cap = open_owner_lifecycle(&mut d).await?;
+    let sandbox_id;
+    {
+        let Some((id, exec_cap)) = create_live(
+            &mut d,
+            &lifecycle_cap,
+            vec![
+                daemon_socket_mount(),
+                bind_mount(workspace.path(), "/workspace", /* readonly= */ false),
+            ],
+            vec![],
+            minimal_limits(),
+            "live-rw-bind",
+        )
+        .await?
+        else {
+            return Ok(());
+        };
+        sandbox_id = id;
+
+        // host-touch → guest-observe: the seeded file reads back in-guest.
+        let report = sandbox_exec_when_ready(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh("cat /workspace/host-seed.txt", 15_000),
+            &exec_cap,
+        )
+        .await?;
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        assert!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest read of the host-seeded file failed; stderr: {stderr}"
+        );
+        assert_eq!(
+            &report.stdout[..],
+            &seed_bytes[..],
+            "stdout should be the host-seeded bytes"
+        );
+
+        // guest-touch → host-observe: write in-guest, read it host-side.
+        let report = sandbox_exec(
+            &mut d,
+            &sandbox_id,
+            &recipe_sh(
+                "printf proxenos-9-2-from-guest > /workspace/from-guest.txt",
+                15_000,
+            ),
+            &exec_cap,
+        )
+        .await?;
+        let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+        assert!(
+            report.has_exit_code && report.exit_code == 0,
+            "in-guest write into the rw bind failed; stderr: {stderr}"
+        );
+        let host_read = std::fs::read(workspace.path().join("from-guest.txt"))
+            .context("the guest-written file must appear host-side")?;
+        assert_eq!(&host_read[..], b"proxenos-9-2-from-guest");
+
+        sandbox_destroy(&mut d, &sandbox_id, &lifecycle_cap).await?;
+    }
+
+    // ---- Shutdown + the 9.1 mount record --------------------------------
+    let (store, audit) = d.shutdown_and_open_audit().await?;
+    assert!(
+        audit.verify_chain(false).await?.valid,
+        "audit chain invalid"
+    );
+    let created = audit
+        .query(AuditQuery {
+            event_kind: Some("sandbox.created".into()),
+            ..Default::default()
+        })
+        .await?
+        .into_iter()
+        .filter_map(|e| audit_proto::SandboxCreatedPayload::decode(&e.payload[..]).ok())
+        .find(|p| p.sandbox_id == sandbox_id)
+        .expect("a sandbox.created payload for the rw-bind sandbox");
+    // Backend truth: exactly the rw bind, realized "bind"; the DaemonSocket
+    // channel is never recorded as a mount; backend records carry no role.
+    assert_eq!(
+        created.mounts.len(),
+        1,
+        "exactly the bind record (channels are not mounts): {:?}",
+        created.mounts
+    );
+    let m = &created.mounts[0];
+    assert_eq!(m.guest_path, "/workspace");
+    assert_eq!(m.host_path, workspace.path().to_string_lossy().into_owned());
+    assert!(m.read_write, "the record must say read_write");
+    assert_eq!(m.realization, "bind");
+    assert!(m.role.is_empty(), "backend records carry no role");
+    store.close().await;
+    Ok(())
+}

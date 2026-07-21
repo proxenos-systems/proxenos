@@ -505,6 +505,30 @@ sign, run directly); optional `sandbox create --bind host:guest:ro|rw`
 in the test client for ergonomics. *Exit:* both twins recorded green;
 the two shipped backends' rw claim is proven, not asserted.
 
+*Close (recorded 2026-07-20; one commit):* landed as specified; both
+twins ran live the same evening. **The youki twin**
+(`live_sandbox_writable_bind_roundtrip`) on Odin (real rootless
+container, 6.7 s): guest-touch → host-observe AND host-touch →
+guest-observe proven, and the twin decodes the 9.1 `sandbox.created`
+record — the suite's FIRST `SandboxCreatedPayload` decode — asserting
+exactly one mount record (`/workspace`, `read_write: true`,
+`realization: "bind"`, role empty; the DaemonSocket channel not
+recorded). **The AVF twin** (`live_macos_writable_bind_roundtrip`) on
+the Mac (real microVM, 4.5 s single-test re-run with `--no-capture` to
+prove no self-skip; `scripts/gate.sh avf` green for the whole suite
+beside it): the same two-direction roundtrip + record assert with
+`realization: "virtiofs"` — no backend change was needed, rw virtio-fs
+was shipped-but-unproven exactly as the phase summary recorded. BOTH
+twins assert the 9.1 payload (the spec asked for ≥ 1). **The `--bind`
+flag shape (the PRD's open item, executor-resolved):** `sandbox create
+--bind host:guest:ro|rw`, repeatable; the mode AND guest path parse
+right-anchored (`rsplit_once`), so a Windows drive colon in the host
+path survives — pinned by parser tests at both layers (`cli.rs` +
+`parse_bind` in `main.rs`, incl. the `C:\…` case and six malformed
+refusals). Gates: local full PASS (macOS) + `tools/fleet/remote-gate`
+full PASS (Odin — where the youki twin also runs in-suite under
+`serial-sandboxes`).
+
 **byzantion/9.3 — the FC 9p server (Linux arc trunk; two commits ok:
 fc_shares + tests, then backend wiring).** *What lands where:* the `p9`
 dep (workspace-registered, Linux-target-only in `proxenos-sandbox`;

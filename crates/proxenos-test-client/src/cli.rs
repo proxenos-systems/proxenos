@@ -334,6 +334,12 @@ pub enum SandboxCommand {
         /// Name hint for the sandbox (informs the generated name).
         #[arg(long, default_value = "")]
         name_hint: String,
+        /// Bind mount as `host:guest:ro|rw`; repeatable (byzantion/9.2).
+        /// The mode and guest path parse from the RIGHT, so a Windows
+        /// host path's drive colon survives. On VM tiers the guest path
+        /// must be a pre-baked role dir (/workspace, /harness, /scratch).
+        #[arg(long = "bind")]
+        bind: Vec<String>,
     },
     /// Run a one-shot command inside an existing sandbox.
     Exec {
@@ -1106,6 +1112,34 @@ mod tests {
                 assert_eq!(kind, "native");
                 assert_eq!(task, "");
                 assert_eq!(cpu_millicores, 1000);
+            }
+            other => panic!("expected Sandbox Create, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_sandbox_create_with_binds() {
+        let args = Args::try_parse_from([
+            "proxenos-test-client",
+            "sandbox",
+            "create",
+            "--lifecycle-cap",
+            "00000000-0000-0000-0000-000000000001",
+            "--bind",
+            "/home/op/proj:/workspace:rw",
+            "--bind",
+            "/home/op/ref:/harness:ro",
+        ])
+        .unwrap();
+        match args.command {
+            Command::Sandbox(SandboxCommand::Create { bind, .. }) => {
+                assert_eq!(
+                    bind,
+                    vec![
+                        "/home/op/proj:/workspace:rw".to_string(),
+                        "/home/op/ref:/harness:ro".to_string(),
+                    ]
+                );
             }
             other => panic!("expected Sandbox Create, got {other:?}"),
         }
