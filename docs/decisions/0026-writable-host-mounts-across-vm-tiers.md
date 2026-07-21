@@ -1,9 +1,8 @@
 # ADR 0026 — Writable host mounts across the VM tiers: 9p as the share transport (Firecracker daemon-served over vsock; Windows host-served Plan9)
 
-> **Status:** Proposed
+> **Status:** Accepted
 > **Date:** 2026-07-20
-> **Ratifies-at:** byzantion/9.0 — operator sign-off on the phase-9 PRD's
-> resolved-decisions ledger is the ratification act (the ADR-0023 pattern).
+> **Ratified:** 2026-07-20 — Ratified-by: Dustin Douglas
 > **Prior-art basis:** the hcsshim/LCOW source (the HCS `Plan9` creation-
 > document device, the single-port/aname model, the guest
 > 9p-over-hvsocket `trans=fd` mount, the initrd-less SCSI VHD boot — read
@@ -59,6 +58,11 @@ Linux kernel's 9p client mounts over **any connected stream socket**
 ships a host-served Plan9 share device (the hcsshim/LCOW and WSL2
 lineage) — the platform serves 9p over HvSocket, which Linux guests dial
 as AF_VSOCK. The two answers therefore share one guest-side mechanism.
+
+**It was ratified by the operator on 2026-07-20** (Dustin Douglas) at
+byzantion/9.0, on the phase-9 PRD's resolved-decisions-ledger sign-off
+(the same act as the PRD greenlight, the ADR-0023 pattern); the decisions
+below are normative.
 
 ## Decision
 

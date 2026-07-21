@@ -2,9 +2,9 @@
 
 > **Status: OPEN** — scope authored 2026-07-20. [ADR
 > 0026](../../decisions/0026-writable-host-mounts-across-vm-tiers.md) is
-> **Proposed**; ratification is byzantion/9.0 (the ADR-0023 pattern:
-> operator sign-off on the resolved-decisions ledger below IS the PRD
-> greenlight AND the ratification act). Billing shifts **9 → 10** (the
+> **Accepted** (ratified at byzantion/9.0, 2026-07-20 — the ADR-0023
+> pattern: operator sign-off on the resolved-decisions ledger below WAS the
+> PRD greenlight AND the ratification act). Billing shifts **9 → 10** (the
 > fourth such shift; the README records the lineage). Milestones follow the
 > executable-spec pattern (each milestone section is the spec the
 > implementation session executes; close texts append inline).
@@ -433,6 +433,22 @@ fourth shift; the phase-9 row), the versioning `0.21.0` PLANNED row, the
 decisions README 0026 row, and CLAUDE.md's phase-track table row land
 with the PRD authoring commit; 9.0 verifies them coherent. *Exit:* ADR
 Accepted; docs coherent; zero code.
+
+*Close (recorded 2026-07-20; this ratification commit):* executed as
+specified, on the operator's sign-off of the resolved-decisions ledger
+(the same act, instructed at the phase kickoff). ADR 0026 **Accepted**
+(`Ratified: 2026-07-20 — Ratified-by: Dustin Douglas`, the 0013 header
+format; the header's Ratifies-at field replaced by the Ratified line and
+the act recorded in the ADR's Context prose, the 0023 past-tense recast);
+the decisions README row flipped via `tracker.mjs index`, lint OK.
+Coherence verified against the authoring commit's edits: the versioning
+`0.21.0` PLANNED row, the byzantion README phase-9 entry (billing → 10,
+the fourth shift), and CLAUDE.md's track-table row (`9 writable-workspace
+(open) · 10 billing (sketch)`) — all present, zero drift fixes needed; no
+status-snapshot entry lands until the close bump (the CI version
+lockstep). Futures 0037/0049 untouched (`Status: Open` — they resolve at
+9.10 / recast at 9.5). This PRD's banner and the byzantion README's
+phase-9 line recast Accepted. Zero code; kinds stay 51; no bump.
 
 **byzantion/9.1 — groundwork: the audited mount record + honest
 refusals (trunk).** *What lands where:* `proto/audit_events.proto` —

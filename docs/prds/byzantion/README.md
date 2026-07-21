@@ -207,7 +207,7 @@ byzantion/8.3 realization seam goes per-launch so the zero-config VM scratch
 launch is preserved. Merge gate: recorded flagships with real writable
 workspaces on Odin AND Mjolnir. ADR
 [0026](../../decisions/0026-writable-host-mounts-across-vm-tiers.md)
-(Proposed; ratifies at 9.0); close version `0.21.0`.
+(Accepted; ratified at 9.0, 2026-07-20); close version `0.21.0`.
 
 ### byzantion/phase-10 — Billing and subscription (sketch; shifted from 9 at the phase-9 kickoff)
 

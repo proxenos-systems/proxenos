@@ -64,7 +64,7 @@ The table between the markers is generated from the ADR files by
 | [0023](./0023-linux-microvm-firecracker-backend.md) | The Linux micro-VM sandbox backend: Firecracker (the third VM twin) | Accepted |
 | [0024](./0024-no-principles-memory-for-planning.md) | No principles-doc memory for planning sessions | Accepted |
 | [0025](./0025-docs-as-source-of-truth-tracker.md) | Docs as source of truth; GitHub issues as a generated mirror | Accepted |
-| [0026](./0026-writable-host-mounts-across-vm-tiers.md) | Writable host mounts across the VM tiers: 9p as the share transport (Firecracker daemon-served over vsock; Windows host-served Plan9) | Proposed |
+| [0026](./0026-writable-host-mounts-across-vm-tiers.md) | Writable host mounts across the VM tiers: 9p as the share transport (Firecracker daemon-served over vsock; Windows host-served Plan9) | Accepted |
 <!-- tracker:index:end -->
 
 ADRs 0001–0003 were backfilled from conversation history during the 2026-05-21 PRD-package assembly; they capture decisions made earlier in the project's lifetime that hadn't been written up as files until then. The other three were authored during the May 2026 docs-workspace rebuild.
