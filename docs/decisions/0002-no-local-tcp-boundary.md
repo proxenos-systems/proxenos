@@ -2,7 +2,7 @@
 
 > **Status:** Accepted
 > **Date:** 2026-05-21
-> **Original decision:** ~May 2025; backfilled 2026-05-21 from conversation history
+> **Original decision:** ~May 2026; backfilled 2026-05-21 from conversation history
 > **Related:** [architecture/principles.md](../architecture/principles.md) Principle 2, [decisions/0001-language-rust.md](./0001-language-rust.md)
 > **Owner:** founder
 

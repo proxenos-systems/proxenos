@@ -2,7 +2,7 @@
 
 > **Status:** Accepted
 > **Date:** 2026-05-21
-> **Original decision:** ~May 2025 (before the project had a name); backfilled 2026-05-21 from conversation history
+> **Original decision:** ~May 2026 (before the project had a name); backfilled 2026-05-21 from conversation history
 > **Related:** [architecture/principles.md](../architecture/principles.md), [decisions/0002-no-local-tcp-boundary.md](./0002-no-local-tcp-boundary.md)
 > **Owner:** founder
 
