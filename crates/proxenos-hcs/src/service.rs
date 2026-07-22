@@ -87,6 +87,15 @@ mod tests {
     }
 
     #[test]
+    fn plan9_port_service_guid_matches_vector() {
+        // Port 564 (0x234) — the vp9fs Plan9 share plane (byzantion/9.7).
+        assert_eq!(
+            service_guid_for_port(564).to_string(),
+            "00000234-facb-11e6-bd58-64006a7986d3"
+        );
+    }
+
+    #[test]
     fn fields_decompose_known_vector() {
         let g = Guid::from_str(PORT_52000_GUID).unwrap();
         let (d1, d2, d3, d4) = guid_to_fields(g);

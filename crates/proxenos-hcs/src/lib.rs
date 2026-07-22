@@ -41,7 +41,9 @@ mod document;
 mod error;
 mod service;
 
-pub use document::{ComputeSystemDocument, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES, scoped_dacl};
+pub use document::{
+    ComputeSystemDocument, PLAN9_PORT, SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES, scoped_dacl,
+};
 pub use error::HcsError;
 pub use service::service_guid_for_port;
 
