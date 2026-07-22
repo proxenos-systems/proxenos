@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Build the Proxenos Windows HCS guest IMAGE (bzImage + initrd.img, packed as
+# Build the Proxenos Windows HCS guest IMAGE (bzImage + rootdisk.vhdx, packed as
 # proxenos-windows-guest.tar.zst) for the native-Windows backend
-# (v1.0/phase-12; the control-only initramfs landed M12.4, the kernel + tar.zst
-# embed M12.5a, the fat Node 24 + Bun flagship userland M12.6 — see the
-# Containerfile). The pipeline is unchanged; the fatter Containerfile simply
-# produces a fatter initrd.img.
+# (v1.0/phase-12 first booted a control-only initramfs M12.4, the fat Node 24 +
+# Bun flagship userland M12.6; byzantion/9.9 retires the fat initramfs for a
+# demand-paged VHDX rootdisk — see the Containerfile + docs/future/0037).
+#
+# The guest now boots initrd-less from a read-only ext4-in-VHDX rootdisk (HCS
+# attaches it over SCSI -> /dev/sda; the kernel mounts it `root=/dev/sda ro` and
+# execs /sbin/proxenos-init directly). This replaces the RAM-resident initramfs
+# (whole userland resident, uncompressed, per UVM) with a disk demand-paged over
+# storvsc + a shared host page cache — the byzantion/9.8 finding that the fat
+# initramfs forces a 2 GiB memory floor motivated the change.
 #
 # Unlike the macOS/Linux image builds, this is invoked MANUALLY (typically on the
 # Odin Linux devbox via podman) and supplied to `build.rs` via the
 # `PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE` env hatch (a Windows host cannot build
-# a Linux kernel + initramfs). It honors the OUT_DIR / WORKSPACE_DIR env
+# a Linux kernel + ext4 rootdisk). It honors the OUT_DIR / WORKSPACE_DIR env
 # contract; both default for a standalone run.
 #
 # Inputs (env, optional):
@@ -18,9 +24,10 @@
 #   KERNEL_VERSION -- linux-X.Y.Z (passed to build-kernel.sh; default 6.6.87)
 #
 # Output:
-#   $OUT_DIR/proxenos-windows-guest.tar.zst -- bzImage + initrd.img at the
+#   $OUT_DIR/proxenos-windows-guest.tar.zst -- bzImage + rootdisk.vhdx at the
 #                            archive root, the two files HCS loads via
-#                            LinuxKernelDirect.{KernelFilePath,InitRdPath}.
+#                            LinuxKernelDirect.KernelFilePath +
+#                            Devices.Scsi (the read-only VHDX rootdisk).
 #                            Point PROXENOS_PREBUILT_WINDOWS_GUEST_IMAGE at it
 #                            for a Mjolnir build; the daemon unpacks it via
 #                            windows_guest_image.rs (the .hash-sentinel net).
@@ -29,17 +36,23 @@
 #   1. Cross-compile proxenos-agent-entrypoint -> x86_64-unknown-linux-musl
 #      (static; deterministic flags mirror assets/base-image/build.sh).
 #   2. podman/docker build the `rootfs` + `builder` Containerfile stages.
-#   3. Export the `rootfs` stage's filesystem as a tar (root-owned, no cpio).
-#   4. In the `builder` stage (has cpio), extract that tar, scrub volatile
-#      artifacts, and pack it as a reproducible gzip-cpio (newc) initramfs.
+#   3. Export the `rootfs` stage's filesystem as a tar (root-owned).
+#   4. In the `builder` stage (has e2fsprogs + qemu-img), extract that tar, scrub
+#      volatile artifacts, normalize mtimes, pack it as a reproducible read-only
+#      ext4 (mkfs.ext4 -d), and convert to a dynamic VHDX (qemu-img).
 #   5. Build the pinned kernel (build-kernel.sh; cached if bzImage present).
-#   6. Pack bzImage + initrd.img into proxenos-windows-guest.tar.zst and record
-#      the archive SHA-256 (the doc-baseline pin; the runtime net is the
+#   6. Pack bzImage + rootdisk.vhdx into proxenos-windows-guest.tar.zst and
+#      record the archive SHA-256 (the doc-baseline pin; the runtime net is the
 #      windows_guest_image.rs .hash sentinel).
 #
-# Reproducibility (best-effort for M12.4): trixie-slim pinned by digest;
-# deterministic entrypoint (-Ccodegen-units=1 + --remap-path-prefix); scrub of
-# apt/ldconfig artifacts; `find | sort` + `cpio --reproducible` + `gzip -n`.
+# Reproducibility (mirrors the macos-guest / firecracker-guest rootdisk recipe):
+# trixie-slim pinned by digest; deterministic entrypoint (-Ccodegen-units=1 +
+# --remap-path-prefix); scrub of apt/ldconfig artifacts; SOURCE_DATE_EPOCH mtime
+# normalization; mkfs.ext4 fixed superblock time + -U clear + fixed hash_seed +
+# 16MB-rounded size => the raw ext4 is BYTE-STABLE. ACCEPTED (byzantion/9.9
+# ledger 8): the .vhdx is NOT byte-reproducible (qemu-img stamps header GUIDs);
+# the raw ext4 is the reproducibility anchor, the .hash sentinel is the runtime
+# integrity net, the doc SHA pin is per-capture.
 
 set -euo pipefail
 
@@ -53,9 +66,17 @@ export SOURCE_DATE_EPOCH
 
 log() { echo "build-windows-guest: $*" >&2; }
 
+sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
 # ---- 1. Cross-compile the entrypoint (x86_64-musl, static, deterministic) ----
 ENTRYPOINT_TARGET_DIR="$OUT_DIR/entrypoint-build"
-log "[1/5] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
+log "[1/6] compiling proxenos-agent-entrypoint (x86_64-musl, release)"
 # Deterministic build (see assets/base-image/build.sh for the full rationale):
 # -Ccodegen-units=1 removes codegen-order nondeterminism; --remap-path-prefix
 # (literal + realpath form) scrubs absolute build paths; env -u of the outer
@@ -100,7 +121,7 @@ else
     log "neither podman nor docker in PATH (on Fedora: sudo dnf install podman)"
     exit 1
 fi
-log "[2/5] building rootfs + builder images ($ENGINE, linux/amd64)"
+log "[2/6] building rootfs + builder images ($ENGINE, linux/amd64)"
 BUILD_CONTEXT="$OUT_DIR/build-context"
 rm -rf "$BUILD_CONTEXT"
 mkdir -p "$BUILD_CONTEXT"
@@ -112,7 +133,8 @@ BUILDER_TAG="proxenos-windows-guest-builder-$$"
 cleanup() {
     "$ENGINE" rm -f "${ROOTFS_TAG}-tmp" >/dev/null 2>&1 || true
     "$ENGINE" rmi -f "$ROOTFS_TAG" "$BUILDER_TAG" >/dev/null 2>&1 || true
-    rm -rf "$BUILD_CONTEXT" "$ENTRYPOINT_TARGET_DIR" "$OUT_DIR/rootfs-raw.tar"
+    rm -rf "$BUILD_CONTEXT" "$ENTRYPOINT_TARGET_DIR" \
+        "$OUT_DIR/rootfs-raw.tar" "$OUT_DIR/rootdisk.raw"
 }
 trap cleanup EXIT
 
@@ -121,33 +143,60 @@ trap cleanup EXIT
 "$ENGINE" build --platform linux/amd64 --target builder \
     --tag "$BUILDER_TAG" --file "$BUILD_CONTEXT/Containerfile" "$BUILD_CONTEXT" >&2
 
-# ---- 3. Export the rootfs stage (root-owned, no cpio) ----
-log "[3/5] exporting rootfs"
+# ---- 3. Export the rootfs stage (root-owned) ----
+log "[3/6] exporting rootfs"
 "$ENGINE" create --platform linux/amd64 --name "${ROOTFS_TAG}-tmp" "$ROOTFS_TAG" >/dev/null
 "$ENGINE" export "${ROOTFS_TAG}-tmp" -o "$OUT_DIR/rootfs-raw.tar"
 "$ENGINE" rm "${ROOTFS_TAG}-tmp" >/dev/null
 
-# ---- 4. Pack the initramfs in the builder (has cpio; cpio never ships) ----
-log "[4/5] packing gzip-cpio (newc) initramfs"
+# ---- 4. Build rootdisk.ext4 -> rootdisk.vhdx in the builder ----
+log "[4/6] packing read-only ext4 rootdisk (mkfs.ext4 -d) + qemu-img -> dynamic VHDX"
 # `:z` relabels the bind mount for SELinux (Fedora/Bazzite rootless podman denies
-# the container read/write to a host volume otherwise — WSAEACCES's Linux cousin).
+# the container read/write to a host volume otherwise -- WSAEACCES's Linux cousin).
 "$ENGINE" run --rm --platform linux/amd64 \
+    -e SOURCE_DATE_EPOCH \
     -v "$OUT_DIR:/out:z" \
     "$BUILDER_TAG" \
     bash -c '
         set -euo pipefail
         rm -rf /stage && mkdir -p /stage
         tar -C /stage -xf /out/rootfs-raw.tar
-        # Scrub volatile artifacts (apt/ldconfig) so the initramfs is stable.
+        # Scrub volatile artifacts (apt/ldconfig) so the ext4 is stable.
         find /stage/var/log -type f -delete 2>/dev/null || true
         rm -f /stage/var/cache/ldconfig/aux-cache
-        # newc cpio + gzip. sorted find + --reproducible (mtime 0, renumber
-        # inodes) + gzip -n (no name/mtime header) => byte-stable given the
-        # same (digest-pinned, deterministic-entrypoint) rootfs.
-        cd /stage
-        find . -mindepth 1 -print0 | LC_ALL=C sort -z \
-            | cpio --null --create --format=newc --reproducible --quiet \
-            | gzip -9 -n > /out/initrd.img
+        # Normalize every mtime to SOURCE_DATE_EPOCH: mkfs.ext4 -d copies source
+        # mtimes straight into the ext4 inodes, so the image would otherwise embed
+        # wall-clock times (assets/macos-guest/build.sh step 3). -h covers symlinks.
+        find /stage -depth -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +
+        # Reproducible disk size: du --apparent-size (file bytes, not block
+        # allocation) + 64MB headroom, rounded up to a 16MB boundary so residual
+        # KB jitter cannot shift the image size. Empty ext4 space compresses to
+        # ~nothing (and a dynamic VHDX only stores allocated blocks), so the
+        # headroom is effectively free.
+        ROOTFS_KB=$(du -sk --apparent-size /stage | cut -f1)
+        DISK_KB=$(( ((ROOTFS_KB + 65536 + 16383) / 16384) * 16384 ))
+        echo "  rootfs=${ROOTFS_KB}KB disk=${DISK_KB}KB" >&2
+        rm -f /out/rootdisk.raw /out/rootdisk.vhdx
+        truncate -s "${DISK_KB}K" /out/rootdisk.raw
+        # SOURCE_DATE_EPOCH fixes the superblock mkfs/check time; -U clear + a
+        # FIXED NON-ZERO hash_seed make the raw ext4 byte-stable (an all-zero
+        # hash_seed is treated as unset -> random). The disk is attached READ-ONLY
+        # by the HCS backend (Scsi Attachment ReadOnly:true) and booted
+        # `root=/dev/sda ro`.
+        /usr/sbin/mkfs.ext4 \
+            -F -q \
+            -L proxenos-rootfs \
+            -U clear \
+            -E hash_seed=c0ffeec0-ffee-c0ff-eec0-ffeec0ffeec0 \
+            -d /stage \
+            /out/rootdisk.raw
+        # Convert the byte-stable raw ext4 to a dynamic (thin) VHDX. qemu-img lives
+        # in THIS builder stage (never assumed on the host). ACCEPTED (ledger 8):
+        # the .vhdx is NOT byte-reproducible -- qemu-img stamps header GUIDs -- so
+        # the raw ext4 stays the reproducibility anchor and the archive .hash
+        # sentinel is the runtime integrity net; the doc SHA pin is per-capture.
+        qemu-img convert -f raw -O vhdx -o subformat=dynamic \
+            /out/rootdisk.raw /out/rootdisk.vhdx
     ' >&2
 rm -f "$OUT_DIR/rootfs-raw.tar"
 
@@ -160,23 +209,27 @@ else
         bash "$SCRIPT_DIR/build-kernel.sh"
 fi
 
-# ---- 6. Pack bzImage + initrd.img into the embedded tar.zst ----
-log "[6/6] packing proxenos-windows-guest.tar.zst (bzImage + initrd.img)"
+# ---- 6. Pack bzImage + rootdisk.vhdx into the embedded tar.zst ----
+log "[6/6] packing proxenos-windows-guest.tar.zst (bzImage + rootdisk.vhdx)"
 ARTIFACT="$OUT_DIR/proxenos-windows-guest.tar.zst"
-# Deterministic tar (sorted, mtime 0, root-owned) over the two reproducible
-# inputs, then zstd. The two files sit at the archive root under the exact
-# names windows_guest_image.rs::guest_image_paths expects.
+# Deterministic tar (sorted, mtime 0, root-owned) over the two inputs, then zstd.
+# The two files sit at the archive root under the exact names
+# windows_guest_image.rs::guest_image_paths expects (bzImage + rootdisk.vhdx).
 tar -C "$OUT_DIR" \
     --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner \
-    -cf - bzImage initrd.img \
+    -cf - bzImage rootdisk.vhdx \
     | zstd -19 -q -o "$ARTIFACT" -f
 
+# The doc-pin trio: the raw ext4 is the byte-stable reproducibility anchor
+# (rebuild-verifiable; not shipped), the .vhdx is per-capture (GUIDs vary), and
+# the archive SHA is the runtime .hash net.
+RAW_SHA=$(sha256 "$OUT_DIR/rootdisk.raw")
+VHDX_SHA=$(sha256 "$OUT_DIR/rootdisk.vhdx")
+VHDX_SIZE=$(stat -c %s "$OUT_DIR/rootdisk.vhdx")
 SIZE=$(stat -c %s "$ARTIFACT")
-if command -v sha256sum >/dev/null 2>&1; then
-    SHA=$(sha256sum "$ARTIFACT" | cut -d' ' -f1)
-else
-    SHA=$(shasum -a 256 "$ARTIFACT" | cut -d' ' -f1)
-fi
+SHA=$(sha256 "$ARTIFACT")
 log "ok -> $ARTIFACT ($SIZE bytes)"
-log "  sha256 = $SHA"
+log "  rootdisk.raw  sha256 = $RAW_SHA  (byte-stable ext4 anchor; not shipped)"
+log "  rootdisk.vhdx sha256 = $VHDX_SHA  ($VHDX_SIZE bytes; per-capture -- GUIDs vary)"
+log "  archive       sha256 = $SHA"
 echo "$SHA  proxenos-windows-guest.tar.zst ($SIZE bytes)"
