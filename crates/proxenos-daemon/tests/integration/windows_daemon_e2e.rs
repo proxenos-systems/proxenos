@@ -505,11 +505,21 @@ async fn run_brokered_flagship(model: &str, base_url: &str) -> Result<()> {
     // creates the pool. NO class override: the pool stays unclassified, so the
     // seeded `proxenos/default` -> `AliasTarget::Any` alias routes to it with zero
     // operator action (the load-bearing zero-classification proof).
+    //
+    // Scope the registration to the model UNDER TEST (`model_filter`, the hosted
+    // flagship's idiom at common/mod.rs -> HOSTED_MODEL): the LM Studio probe lists
+    // ALL DOWNLOADED generative models, not loaded-only, so a box with more than one
+    // downloaded LLM would surface more than one pool and the router could
+    // deterministically pick a DIFFERENT valid local pool than `model`'s — failing
+    // the `selected_pool_id == pool_id` assertion below. Filtering makes this
+    // flagship self-deterministic regardless of what else is downloaded (no manual
+    // set-aside on the host).
     let backend_id = send_register_backend(
         &mut conn,
         &pool_cap,
         proxenos_pools::BackendKind::LmStudio,
         base_url,
+        vec![model.to_string()],
     )
     .await?;
     eprintln!("windows_daemon_e2e: registered LM Studio backend {backend_id} at {base_url}");
@@ -1140,6 +1150,10 @@ async fn send_register_backend(
     pool_cap: &str,
     kind: proxenos_pools::BackendKind,
     endpoint_url: &str,
+    // Prefix match against `model_variant_id`, applied at reconcile before upsert
+    // (reconcile.rs). Empty = discover every served model; non-empty scopes the
+    // backend's pools to the model(s) under test (see the caller's rationale).
+    model_filter: Vec<String>,
 ) -> Result<String> {
     use proxenos_pools::{
         BackendConfig, BackendManagement, BatchBehavior, ConcurrencyProfile, NodeId, PagingPolicy,
@@ -1158,7 +1172,7 @@ async fn send_register_backend(
         trust_class_isolation: TrustClassIsolation::Shared,
         backend_management: BackendManagement::External,
         credential: None,
-        model_filter: vec![],
+        model_filter,
     };
     let body = round_trip(
         conn,
