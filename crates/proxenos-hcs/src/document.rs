@@ -76,7 +76,11 @@ struct SchemaVersion {
 #[serde(rename_all = "PascalCase")]
 struct LinuxKernelDirect {
     kernel_file_path: String,
-    init_rd_path: String,
+    // Omitted from the wire when `None` (the byzantion/9.9 VHDX arm boots
+    // initrd-less off `root=/dev/sda ro`; the legacy initramfs arm sets it).
+    // Mirrors the `Devices.plan9` skip-if-none idiom.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    init_rd_path: Option<String>,
     kernel_cmd_line: String,
 }
 
@@ -154,15 +158,42 @@ struct Plan9 {
     shares: Vec<Plan9Share>,
 }
 
+/// A single SCSI attachment. The byzantion/9.9 VHDX rootdisk is
+/// `{ Type: "VirtualDisk", Path: "...rootdisk.vhdx", ReadOnly: true }` — HCS
+/// attaches it read-only so the guest enumerates it as `/dev/sda` and boots
+/// `root=/dev/sda ro`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "PascalCase")]
+struct Attachment {
+    // `Type` would PascalCase-mangle from a renamed ident (and `type` is a
+    // keyword), so pin the wire name explicitly.
+    #[serde(rename = "Type")]
+    attachment_type: String,
+    path: String,
+    read_only: bool,
+}
+
+/// A SCSI controller with LUN-indexed attachments (the hcsshim shape:
+/// `Devices.Scsi["0"].Attachments["0"] = Attachment`).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "PascalCase")]
+struct Scsi {
+    attachments: BTreeMap<String, Attachment>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "PascalCase")]
 struct Devices {
     hv_socket: HvSocket,
     com_ports: BTreeMap<String, ComPort>,
     // Absent from the wire (no `Plan9` key) when the sandbox declares no host `Bind`
-    // shares — the crate's one skip-if-none (byzantion/9.7).
+    // shares — a skip-if-none (byzantion/9.7).
     #[serde(skip_serializing_if = "Option::is_none")]
     plan9: Option<Plan9>,
+    // Absent (no `Scsi` key) on the legacy initramfs boot arm; present with the
+    // read-only VHDX rootdisk on the byzantion/9.9 arm — the twin skip-if-none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scsi: Option<BTreeMap<String, Scsi>>,
 }
 
 #[derive(Serialize)]
@@ -204,6 +235,7 @@ pub struct ComputeSystemDocument {
     com0_named_pipe: String,
     services: BTreeMap<String, ServiceConfig>,
     plan9_shares: Vec<Plan9Share>,
+    scsi_rootdisk: Option<String>,
 }
 
 impl ComputeSystemDocument {
@@ -220,12 +252,15 @@ impl ComputeSystemDocument {
             com0_named_pipe: String::new(),
             services: BTreeMap::new(),
             plan9_shares: Vec::new(),
+            scsi_rootdisk: None,
         }
     }
 
-    /// Set the direct-boot kernel, initramfs, and kernel command line. The cmdline
-    /// is caller-supplied (it carries `proxenos.sandbox_id`/`proxenos.nonce` in
-    /// production).
+    /// Set the direct-boot kernel, initramfs, and kernel command line. An empty
+    /// `init_rd_path` OMITS `InitRdPath` from the wire (the byzantion/9.9
+    /// initrd-less VHDX boot; the legacy initramfs arm passes a real path). The
+    /// cmdline is caller-supplied (it carries `proxenos.sandbox_id`/
+    /// `proxenos.nonce` in production).
     pub fn kernel(
         mut self,
         kernel_file_path: impl Into<String>,
@@ -300,6 +335,17 @@ impl ComputeSystemDocument {
         self
     }
 
+    /// Attach `vhdx_path` as the read-only SCSI rootdisk (controller 0, LUN 0 —
+    /// the guest enumerates it as `/dev/sda`, booting `root=/dev/sda ro`). Always
+    /// read-only (byzantion/9.9 ledger 8 — the read-only-root posture); pairs with
+    /// an empty `init_rd_path` (the initrd-less LCOW boot). Materializes as
+    /// `Devices.Scsi["0"].Attachments["0"] = {Type:"VirtualDisk", Path, ReadOnly:
+    /// true}`; absent when never called (the legacy initramfs arm).
+    pub fn scsi_rootdisk(mut self, vhdx_path: impl Into<String>) -> Self {
+        self.scsi_rootdisk = Some(vhdx_path.into());
+        self
+    }
+
     /// Serialize to the HCS compute-system-document JSON.
     pub fn to_json(&self) -> String {
         let mut com_ports = BTreeMap::new();
@@ -318,7 +364,9 @@ impl ComputeSystemDocument {
                 chipset: Chipset {
                     linux_kernel_direct: LinuxKernelDirect {
                         kernel_file_path: self.kernel_file_path.clone(),
-                        init_rd_path: self.init_rd_path.clone(),
+                        // Omit InitRdPath when empty (the VHDX arm passes "").
+                        init_rd_path: (!self.init_rd_path.is_empty())
+                            .then(|| self.init_rd_path.clone()),
                         kernel_cmd_line: self.kernel_cmd_line.clone(),
                     },
                 },
@@ -347,6 +395,20 @@ impl ComputeSystemDocument {
                     com_ports,
                     plan9: (!self.plan9_shares.is_empty()).then(|| Plan9 {
                         shares: self.plan9_shares.clone(),
+                    }),
+                    scsi: self.scsi_rootdisk.as_ref().map(|path| {
+                        let mut attachments = BTreeMap::new();
+                        attachments.insert(
+                            "0".to_string(),
+                            Attachment {
+                                attachment_type: "VirtualDisk".to_string(),
+                                path: path.clone(),
+                                read_only: true,
+                            },
+                        );
+                        let mut scsi = BTreeMap::new();
+                        scsi.insert("0".to_string(), Scsi { attachments });
+                        scsi
                     }),
                 },
             },
@@ -499,5 +561,47 @@ mod tests {
         let v: Value = serde_json::from_str(&json).unwrap();
         assert!(v["VirtualMachine"]["Devices"].get("Plan9").is_none());
         assert!(!json.contains("\"Plan9\""));
+    }
+
+    #[test]
+    fn scsi_rootdisk_carries_exact_attachment_shape() {
+        // The byzantion/9.9 VHDX arm: an empty initrd (InitRdPath omitted) plus a
+        // read-only SCSI VirtualDisk at controller 0 / LUN 0 (-> guest /dev/sda).
+        let json = ComputeSystemDocument::new("proxenos")
+            .kernel(
+                r"C:\Users\Public\bzImage",
+                "",
+                "console=ttyS0 root=/dev/sda ro rootwait init=/sbin/proxenos-init",
+            )
+            .scsi_rootdisk(r"C:\Users\Public\rootdisk.vhdx")
+            .to_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+
+        // InitRdPath is omitted entirely (the initrd-less LCOW boot).
+        let lkd = &v["VirtualMachine"]["Chipset"]["LinuxKernelDirect"];
+        assert!(lkd.get("InitRdPath").is_none());
+        assert!(!json.contains("InitRdPath"));
+
+        let att = &v["VirtualMachine"]["Devices"]["Scsi"]["0"]["Attachments"]["0"];
+        assert_eq!(att["Type"], "VirtualDisk");
+        assert_eq!(att["Path"], r"C:\Users\Public\rootdisk.vhdx");
+        assert_eq!(att["ReadOnly"], true);
+        // The Windows path is backslash-escaped on the wire.
+        assert!(json.contains(r"C:\\Users\\Public\\rootdisk.vhdx"));
+    }
+
+    #[test]
+    fn no_rootdisk_omits_the_scsi_device() {
+        // The legacy initramfs arm declares no rootdisk: no `Scsi` device on the
+        // wire, and InitRdPath present (the skip-if-none twin of the Plan9 rule).
+        let json = sample_json();
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert!(v["VirtualMachine"]["Devices"].get("Scsi").is_none());
+        assert!(!json.contains("\"Scsi\""));
+        // sample_json() sets a non-empty initrd, so InitRdPath is present.
+        assert_eq!(
+            v["VirtualMachine"]["Chipset"]["LinuxKernelDirect"]["InitRdPath"],
+            r"C:\Users\Public\initrd.cpio.gz"
+        );
     }
 }
