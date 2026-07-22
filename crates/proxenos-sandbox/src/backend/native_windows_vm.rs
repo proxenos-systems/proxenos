@@ -82,6 +82,14 @@ use time::OffsetDateTime;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+/// The scoped principals for the port-564 Plan9 service-table entry: LocalSystem +
+/// the vmwp virtual account (`SID_VIRTUAL_MACHINES`) that vp9fs serves under — the
+/// recorded S2 set (Mjolnir 2026-07-21), NEVER World. Unlike the daemon-bound
+/// control/egress/inference entries, this omits the daemon's own user SID: the
+/// daemon binds no listener on 564 (vp9fs serves the share host-side), so it is not
+/// a party on this plane. (byzantion/9.7; the as-built recast of ledger 9.)
+const PLAN9_SERVICE_PRINCIPALS: &[&str] = &[SID_LOCAL_SYSTEM, SID_VIRTUAL_MACHINES];
+
 /// Per-sandbox runtime state held by the backend after a successful `create()`.
 /// Dropped from the map by `destroy()` after the UVM has been shut down, or by the
 /// supervisor task when it observes the wall-clock cap.
@@ -411,35 +419,18 @@ impl NativeWindowsVmBackend {
             ));
         }
 
-        // Translate spec mounts into cmdline tokens. Only `Tmpfs` tokens
-        // (guest-side, no host device) are emitted. `Bind` is a typed refusal
-        // until byzantion/9.7 wires the HCS Plan9 share device (the former
-        // M12.3 silent drop made a folder pick vanish — a structural
-        // violation of the writable-mount contract, byzantion/9.1).
+        // Translate spec mounts into cmdline tokens + Plan9 shares (byzantion/9.7).
+        // `Tmpfs` -> a guest-side `proxenos.tmpfs.<n>` token; a writable/ro `Bind`
+        // -> a `proxenos.mount9p.<i>=564:<aname>:<guest>:<ro|rw>` token plus a Plan9
+        // share the document carries (Windows' vp9fs serves it host-side over
+        // HvSocket port 564 — the AVF-twin shape; the daemon binds no 564 listener).
         // `DaemonSocket` is vsock-only (never bind-mounted, ADR-0007 D1);
-        // `InferenceSocket` gates the inference data-plane, not a mount.
-        let mut mount_tokens: Vec<String> = Vec::new();
-        let mut tmpfs_n = 0usize;
-        for m in &spec.mounts {
-            match m {
-                Mount::Tmpfs { guest, size_bytes } => {
-                    mount_tokens.push(format!(
-                        "proxenos.tmpfs.{tmpfs_n}={}:{size_bytes}",
-                        guest.display(),
-                    ));
-                    tmpfs_n += 1;
-                }
-                Mount::Bind { host, .. } => {
-                    return Err(SandboxError::FeatureUnsupported(format!(
-                        "host Bind mounts are not yet realized on the Windows HCS \
-                         tier (docs/future/0037): the request binds {}; the Plan9 \
-                         share device lands at byzantion/9.7",
-                        host.display()
-                    )));
-                }
-                Mount::DaemonSocket | Mount::InferenceSocket => {}
-            }
-        }
+        // `InferenceSocket` gates the inference data-plane, not a mount. More than
+        // MAX_PLAN9_SHARES Binds is a typed refusal here — returned before any HCS
+        // call, so no compute system is created (this replaces the 9.1 groundwork's
+        // blanket Bind refusal / the former M12.3 silent drop).
+        let (mount_tokens, plan9_shares) =
+            crate::codec::translate_windows_mounts(&spec.mounts, proxenos_hcs::PLAN9_PORT)?;
 
         // Kernel cmdline. `console=ttyS0` pairs with the COM0 named pipe (vs AVF's
         // virtio `hvc0`); initramfs-only so `rdinit=` and NO `root=/dev/vda`;
@@ -506,6 +497,27 @@ impl NativeWindowsVmBackend {
                 &proxenos_hcs::service_guid_for_port(crate::inference::INFERENCE_PORT),
                 true,
                 &bind_principals,
+            );
+        }
+        // Plan9 shares (byzantion/9.7): each host `Bind` rides the document as a
+        // `Devices.Plan9.Shares[]` entry muxed on port 564 (vp9fs serves host-side).
+        // The single 564 service-table entry is scoped to `PLAN9_SERVICE_PRINCIPALS`
+        // (LocalSystem + the vmwp virtual account — the recorded S2 set, never
+        // World) and DELIBERATELY omits the daemon's own SID that the
+        // control/egress/inference entries carry: the daemon binds no listener on
+        // 564, so it is not a party on the share plane.
+        for s in &plan9_shares {
+            doc_builder = doc_builder.plan9_share(
+                s.aname.clone(),
+                s.host.to_string_lossy().into_owned(),
+                s.readonly,
+            );
+        }
+        if !plan9_shares.is_empty() {
+            doc_builder = doc_builder.service(
+                &proxenos_hcs::service_guid_for_port(proxenos_hcs::PLAN9_PORT),
+                true,
+                PLAN9_SERVICE_PRINCIPALS,
             );
         }
         let document = doc_builder.to_json();
@@ -757,10 +769,10 @@ impl NativeWindowsVmBackend {
             },
         );
 
-        // Mount records are backend truth (byzantion/9.1). Bind is refused
-        // typed above (future/0037), so only tmpfs records reach this emit
-        // today; the "9p" vehicle string becomes reachable when 9.7 wires
-        // the Plan9 shares.
+        // Mount records are backend truth (byzantion/9.1): each writable/ro `Bind`
+        // records `realization = "9p"` (the vp9fs Plan9 share wired at byzantion/9.7),
+        // `Tmpfs` records "tmpfs"; the daemon-socket / inference channels are not
+        // filesystem mounts and are skipped.
         let payload = SandboxCreatedPayload {
             sandbox_id: sandbox_id.to_string(),
             kind: crate::codec::kind_str(SandboxKind::NativeWindowsVm).to_string(),
@@ -1272,14 +1284,14 @@ mod tests {
         }
     }
 
-    /// byzantion/9.1: a `Mount::Bind` create is a typed refusal naming
-    /// `future/0037` until 9.7 wires the HCS Plan9 share device — never the
-    /// former M12.3 silent drop (a folder pick must not vanish). The refusal
-    /// fires while building cmdline tokens, before ANY stateful work: no
-    /// helper call, no HvSocket bind, no row. Mirrors the Firecracker twin's
-    /// `create_refuses_bind_mount_before_any_spawn`.
+    /// byzantion/9.7: a create requesting more than `MAX_PLAN9_SHARES` host `Bind`
+    /// shares is a typed refusal, fired while translating cmdline tokens — before
+    /// ANY stateful work: no helper call, no HvSocket bind, no row. (Writable Binds
+    /// within the cap are realized as Plan9 shares now; that positive path is covered
+    /// hermetically by the `codec::translate_windows_mounts` tests + live at
+    /// 9.8/9.10.) Mirrors the Firecracker twin's share-cap refusal.
     #[tokio::test]
-    async fn create_refuses_bind_mount_before_any_hcs_call() {
+    async fn create_refuses_more_than_max_shares_before_any_hcs_call() {
         let tmp = TempDir::new().unwrap();
         let env = test_env(&tmp).await;
 
@@ -1314,7 +1326,7 @@ mod tests {
                 user.id,
                 session.id,
                 Some(OffsetDateTime::now_utc() + time::Duration::hours(1)),
-                "test.hcs_bind_refusal".into(),
+                "test.hcs_share_cap".into(),
             )
             .await
             .unwrap();
@@ -1327,7 +1339,7 @@ mod tests {
                     calling_task: None,
                     calling_session: session.id,
                     calling_sandbox: None,
-                    operation_summary: "test.hcs_bind_refusal".into(),
+                    operation_summary: "test.hcs_share_cap".into(),
                 },
             )
             .await
@@ -1343,11 +1355,14 @@ mod tests {
                 wasm_fuel: None,
                 wasm_epoch_deadline_ms: None,
             },
-            mounts: vec![Mount::Bind {
-                host: PathBuf::from(r"C:\Users\op\project"),
-                guest: PathBuf::from("/workspace"),
-                readonly: false,
-            }],
+            // One more than the cap -> the typed refusal, before any HCS call.
+            mounts: (0..=crate::codec::MAX_PLAN9_SHARES)
+                .map(|n| Mount::Bind {
+                    host: PathBuf::from(format!(r"C:\Users\op\project{n}")),
+                    guest: PathBuf::from(format!("/workspace{n}")),
+                    readonly: false,
+                })
+                .collect(),
             env: vec![],
             networking: NetworkingMode::None,
             wasm_module: None,
@@ -1358,7 +1373,7 @@ mod tests {
                 allow_network: false,
                 daemon_host_functions: false,
             },
-            label: "hcs-bind-refusal".into(),
+            label: "hcs-share-cap".into(),
             name_hint: "hcs".into(),
         };
 
@@ -1368,8 +1383,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains("0037")),
-            "expected a future/0037 Bind refusal, got {err:?}"
+            matches!(&err, SandboxError::FeatureUnsupported(m) if m.contains("at most")),
+            "expected a max-shares refusal, got {err:?}"
         );
         assert!(
             SandboxStore::new(env.pool.clone())
@@ -1377,7 +1392,7 @@ mod tests {
                 .await
                 .unwrap()
                 .is_empty(),
-            "a refused Bind create must leave no row"
+            "an over-cap create must leave no row"
         );
     }
 
