@@ -295,10 +295,19 @@ pub enum CapabilityGrant {
     /// (byzantion/phase-8): attenuation is set-subset; the empty set is
     /// the lattice bottom (no create authority — destroy/signal are
     /// tier-agnostic and always pass). The legacy pre-8.3 unit grant
-    /// decodes to the maximal set (all tiers).
+    /// decodes to the maximal set (all tiers). `allow_writable_binds`
+    /// is the second attenuation axis (byzantion/9.11), AND'd with the
+    /// tier bound.
     SandboxLifecycle {
         /// Isolation tiers this grant authorizes creating.
         allowed_tiers: Vec<IsolationTier>,
+        /// Whether the grant permits creating a sandbox that carries a
+        /// WRITABLE host bind mount — the sandbox→host write window
+        /// (byzantion/9.11). Boolean lattice, `true ≥ false`. Gates
+        /// only writable binds: tmpfs, read-only binds, and socket
+        /// mounts are not host write surfaces and pass regardless. A
+        /// blob without the field (pre-9.11) decodes to `true`.
+        allow_writable_binds: bool,
     },
 
     /// Execute commands or write files inside sandboxes whose names
@@ -439,22 +448,27 @@ pub enum CapabilityGrant {
 
 impl CapabilityGrant {
     /// A [`SandboxLifecycle`](CapabilityGrant::SandboxLifecycle) grant
-    /// permitting every isolation tier — the owner/maximal grant, and
-    /// the target the legacy unit grant decodes to.
+    /// permitting every isolation tier AND writable host binds — the
+    /// owner/maximal grant (maximal on both axes), and the target the
+    /// legacy unit grant decodes to.
     pub fn sandbox_lifecycle_all() -> Self {
         CapabilityGrant::SandboxLifecycle {
             allowed_tiers: IsolationTier::all(),
+            allow_writable_binds: true,
         }
     }
 
-    /// A tier-AGNOSTIC `SandboxLifecycle` *required* grant (the empty
-    /// set ⊆ any held grant). Used to authorize destroy/signal, which
-    /// act on an already-created sandbox regardless of its tier and so
-    /// name no tier. Never persisted or sent on the wire — built and
-    /// consumed in-process as the `required` side of a check.
+    /// A tier- and mount-AGNOSTIC `SandboxLifecycle` *required* grant
+    /// (bottom on both axes: the empty tier set ⊆ any held set, and
+    /// `allow_writable_binds: false` ≤ any held value). Used to
+    /// authorize destroy/signal, which act on an already-created
+    /// sandbox regardless of its tier or mounts and so claim neither.
+    /// Never persisted or sent on the wire — built and consumed
+    /// in-process as the `required` side of a check.
     pub fn sandbox_lifecycle_any() -> Self {
         CapabilityGrant::SandboxLifecycle {
             allowed_tiers: Vec::new(),
+            allow_writable_binds: false,
         }
     }
 }
@@ -496,13 +510,23 @@ impl Attenuable for CapabilityGrant {
             (CredentialManage, CredentialManage) => true,
 
             // ---- Phase 4 ----
-            // Set-subset on allowed tiers (byzantion/phase-8). An empty
-            // child authorizes creating nothing ⇒ ≤ any parent (the
-            // destroy/signal tier-agnostic required transient rides this
-            // arm); a strict-superset child is not ≤ a narrower parent.
-            (SandboxLifecycle { allowed_tiers: c }, SandboxLifecycle { allowed_tiers: p }) => {
-                c.iter().all(|t| p.contains(t))
-            }
+            // Set-subset on allowed tiers (byzantion/phase-8) AND'd with
+            // the boolean writable-binds axis (byzantion/9.11, true ≥
+            // false). An empty-tier, non-writable child authorizes
+            // creating nothing ⇒ ≤ any parent (the destroy/signal
+            // agnostic required transient rides this arm); a
+            // strict-superset child is not ≤ a narrower parent on
+            // either axis.
+            (
+                SandboxLifecycle {
+                    allowed_tiers: c,
+                    allow_writable_binds: cw,
+                },
+                SandboxLifecycle {
+                    allowed_tiers: p,
+                    allow_writable_binds: pw,
+                },
+            ) => c.iter().all(|t| p.contains(t)) && (!cw || *pw),
             (
                 SandboxExec {
                     sandbox_patterns: c,

@@ -507,6 +507,10 @@ or change an invariant, write it **in full there** and add/update **one line** h
   requested tier, so a `{SeparateKernel}`-attenuated grant makes the VM floor
   MANDATORY (`grant_exceeded` → `permission_denied` — the standing denial idiom);
   legacy tag-6 blobs decode to the MAXIMAL set, by tag, never by overloading empty.
+  Second axis `allow_writable_binds` (byzantion/9.11): boolean lattice gating
+  writable host `Bind`s only, required iff the spec carries one; wire is
+  `optional bool` on the tag-26 grant, ABSENT ⇒ `true` (pre-9.11 blobs were
+  unrestricted; presence, never the proto3 default, distinguishes explicit-false).
 - `grant_kind_str` / `binding_kind_str` discriminants are append-only (row data +
   audit BLOBs).
 - Capability templates are append-only; owner set = **8** (7 session-bound ⇒ a fresh

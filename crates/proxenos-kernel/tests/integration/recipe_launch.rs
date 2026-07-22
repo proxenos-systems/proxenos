@@ -520,11 +520,14 @@ async fn launch_provisions_pre_issues_and_emits() {
         .expect("lifecycle cap exists");
     // byzantion/8.3: direct-scoped to the recipe's tier (this recipe is
     // Native → Container), NOT the maximal owner template, and labeled by
-    // the launch (not the template prefix).
+    // the launch (not the template prefix). byzantion/9.11: the writable
+    // axis is claimed because the resolved spec carries the supplied
+    // workspace path as a writable HostBind on this platform × tier.
     assert_eq!(
         lifecycle.grant,
         CapabilityGrant::SandboxLifecycle {
             allowed_tiers: vec![IsolationTier::Container],
+            allow_writable_binds: true,
         }
     );
     assert!(

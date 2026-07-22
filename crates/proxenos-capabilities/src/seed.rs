@@ -126,7 +126,9 @@ fn owner_templates() -> Vec<CapabilityTemplate> {
         // SandboxExec is intentionally NOT seeded (minted per-sandbox;
         // see SANDBOX_BASELINE). byzantion/phase-8: the grant carries the
         // MAXIMAL allowed-tier set — the owner may create any tier;
-        // recipe_launch attenuates per its declared tier.
+        // recipe_launch attenuates per its declared tier. byzantion/9.11:
+        // maximal on the writable-binds axis too — enforcement is inert
+        // for the single-seat owner; recipe_launch narrows per launch.
         template(
             "owner",
             CapabilityGrant::sandbox_lifecycle_all(),

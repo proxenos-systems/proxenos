@@ -165,7 +165,8 @@ See also `docs/architecture/capabilities.md`,
   and stays so.)
 - **`SandboxLifecycle` carries the allowed-isolation-tier bound (byzantion/8.3,
   ADR 0023 D4).** The grant is `SandboxLifecycle { allowed_tiers:
-  Vec<IsolationTier> }` — `IsolationTier { Container, SeparateKernel }`, a
+  Vec<IsolationTier>, allow_writable_binds: bool }` — `IsolationTier {
+  Container, SeparateKernel }`, a
   self-contained capability-domain enum (the crate cannot see
   `SandboxKindRequest`; the kernel's `tier_of` bridges: `Native`/`Wasm` ⇒
   `Container`, `NativeVm` ⇒ `SeparateKernel`). Attenuation is set-subset; the
@@ -185,6 +186,33 @@ See also `docs/architecture/capabilities.md`,
   must extend together (the `all_contains_every_isolation_tier` guard +
   `roundtrip_sandbox_lifecycle_tiered` / `legacy_unit_sandbox_lifecycle_decodes_to_all_tiers`
   pin this; attenuation proptest + table carry the lattice).
+- **`SandboxLifecycle` carries the writable-binds axis (byzantion/9.11).**
+  `allow_writable_binds: bool` is the grant's second attenuation axis — whether
+  the holder may CREATE a sandbox carrying a **writable host bind mount**
+  (`Mount::Bind { readonly: false }`, the sandbox→host write window opened by
+  ADR 0026). Boolean lattice `true ≥ false`, AND'd with the tier subset (the
+  axes are independent; giving one up never buys back the other). The gate
+  covers ONLY writable `Bind`s — tmpfs, read-only binds, and socket mounts open
+  no host write surface and pass regardless. The create core's required grant
+  claims the axis iff the spec actually carries a writable `Bind` (mirroring
+  the tier: computed from the request, never caller-asserted); the refusal is
+  the standing `grant_exceeded` → `permission_denied` idiom, fired BEFORE the
+  backend-availability guard. `recipe_launch` pre-issues the axis from the
+  RESOLVED spec (a tmpfs-realized role mount claims nothing); the owner seed
+  stays `sandbox_lifecycle_all()` (maximal on both axes; single-seat inert);
+  the destroy/signal transient (`sandbox_lifecycle_any()`) is bottom on both.
+  **Wire (encoding decision, recorded):** `optional bool allow_writable_binds
+  = 2` on the tag-26 `SandboxLifecycleGrant`; the encoder ALWAYS emits it, and
+  an ABSENT field decodes to `true` — a pre-9.11 blob was unrestricted on the
+  axis, so absent-⇒-maximal keeps forensic decodes of historical
+  `capability.issued` blobs (and version-skewed encodes) from under-reporting
+  granted authority, mirrors the tag-6 legacy rule, and keeps explicit-`false`
+  distinguishable from absent by PRESENCE (never by overloading the proto3
+  default — the same delegation-safety property as the tier axis). Pinned by
+  `tiered_blob_without_writable_field_decodes_to_allowed` +
+  `roundtrip_sandbox_lifecycle_tiered`; the wire-level denial + both admission
+  controls live in `sandbox_e2e.rs` (all-lane: the check precedes the backend
+  guard).
 - **`CapabilityGrant` proto encoding is stable from Phase 2.** Tag numbers in
   `oneof variant` (in `proto/capabilities.proto`) are append-only forever; later
   phases extend the enum and add variants but never renumber. Same rule for the
@@ -1773,7 +1801,9 @@ Accepted) and the FIRST runtime two-backend registry composition on one target
   maximal set) decides who may request which tier; `recipe_launch` pre-issues
   at the recipe's declared tier; under-floor requests die at the capability
   check with the standing denial idiom (`grant_exceeded` →
-  `permission_denied`).
+  `permission_denied`). The same grant's `allow_writable_binds` axis
+  (byzantion/9.11) gates writable host binds with the same idiom — full text
+  in the capability section above.
 
 - **Both tiers stay first-class.** The youki container is not legacy debt:
   KVM-less hosts, Bind-mount recipes, and density workloads are its permanent

@@ -96,9 +96,11 @@ pub enum Mount {
         /// `true` mounts read-only (enforcement is per-backend: OCI
         /// `ro` + landlock, host-side share flags, or a typed refusal
         /// where the platform cannot enforce it — the ADR 0026 matrix).
-        /// `false` is currently ungated by capability: the
-        /// writable-mounts `SandboxLifecycle` attenuation is planned as
-        /// byzantion/9.11 (droppable), not an existing mechanism.
+        /// `false` is capability-gated (byzantion/9.11): the create
+        /// core's required `SandboxLifecycle` grant claims
+        /// `allow_writable_binds` iff the spec carries a writable
+        /// `Bind`, so a cap attenuated to `false` refuses the create
+        /// `permission_denied`.
         readonly: bool,
     },
     /// A tmpfs scoped to the container.

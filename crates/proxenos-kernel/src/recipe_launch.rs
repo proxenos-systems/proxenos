@@ -19,7 +19,10 @@
 //!   grant attenuated to EXACTLY the recipe's declared isolation tier
 //!   (`tier_of(recipe.kind_requested)`) — not the maximal owner template.
 //!   A VM-floor recipe's holder is thus bound to the separate-kernel tier;
-//!   create's `required ⊆ grant` check refuses an under-floor request.
+//!   create's `required ⊆ grant` check refuses an under-floor request. The
+//!   grant's writable-binds axis (byzantion/9.11) is scoped the same way:
+//!   claimed iff the RESOLVED spec carries a writable host bind, so a
+//!   tmpfs-realized role mount claims nothing.
 //! - `NetworkPolicy` via direct scoped [`issue`] — its grant is EXACTLY
 //!   the recipe's declared policy (there is no `NetworkPolicy` template;
 //!   this matches how phase-3 mints these). Create's `requested ⊆ grant`
@@ -55,8 +58,8 @@ use proxenos_credentials::CredentialError;
 use proxenos_proto::audit as audit_proto;
 use proxenos_recipes::{LaunchParams, MountRealization, MountRole, RecipeError, resolve_launch};
 use proxenos_sandbox::{
-    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Sandbox, SandboxError, SandboxKindRequest,
-    codec as sandbox_codec,
+    EnvEntry, EnvValue, ExecCommand, ExecutionReport, Mount, Sandbox, SandboxError,
+    SandboxKindRequest, codec as sandbox_codec,
 };
 use proxenos_types::{CapabilityId, RecipeId, SandboxId, SessionId, UserId};
 use std::time::Duration;
@@ -315,11 +318,25 @@ pub async fn recipe_launch(
     // refused by the keystone, and a supplied lifecycle cap wider than
     // the recipe declares cannot widen the launch. The create core
     // re-checks the grant against the requested tier.
+    // byzantion/9.11: same scoping on the writable-binds axis — the
+    // grant claims it only when the RESOLVED spec (the recipe's declared
+    // mounts realized for this platform × tier) actually carries a
+    // writable host bind; a tmpfs-realized role mount claims nothing.
+    let has_writable_bind = resolved.spec.mounts.iter().any(|m| {
+        matches!(
+            m,
+            Mount::Bind {
+                readonly: false,
+                ..
+            }
+        )
+    });
     let lifecycle = kernel
         .capabilities
         .issue(
             CapabilityGrant::SandboxLifecycle {
                 allowed_tiers: vec![tier_of(recipe.kind_requested)],
+                allow_writable_binds: has_writable_bind,
             },
             CapabilityBinding::Session(session_id),
             user_id,

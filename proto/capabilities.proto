@@ -107,6 +107,13 @@ message SandboxExecGrant {
 // pass; create authorizes no tier). Tags are append-only.
 message SandboxLifecycleGrant {
   repeated IsolationTierProto allowed_tiers = 1;
+  // byzantion/9.11: whether the grant permits creating a sandbox that
+  // carries a WRITABLE host bind mount (the sandbox→host write window).
+  // Boolean lattice, true ≥ false; AND'd with the tier bound. ABSENT
+  // decodes to true (maximal): a pre-9.11 blob carried no field and was
+  // unrestricted on this axis — presence distinguishes an explicit
+  // attenuation from a legacy encode (the encoder always emits it).
+  optional bool allow_writable_binds = 2;
 }
 
 // Isolation strength a sandbox request may name. `NativeVm` maps to

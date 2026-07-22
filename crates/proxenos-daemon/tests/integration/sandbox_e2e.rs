@@ -27,7 +27,8 @@ use anyhow::{Context, Result, anyhow};
 use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{
-    AllowedDestination, CapabilityGrant, DnsHostPattern, NetworkPolicy, Protocol, encode_grant,
+    AllowedDestination, CapabilityGrant, DnsHostPattern, IsolationTier, NetworkPolicy, Protocol,
+    encode_grant,
 };
 use proxenos_ipc::Connection;
 use proxenos_proto::ipc as proto;
@@ -196,6 +197,50 @@ async fn run(state_dir: &Path, child: &mut Child, pid: u32) -> Result<()> {
     assert!(
         err.message.contains("mitm"),
         "the mitm rejection must name the offending field; got {err:?}"
+    );
+
+    // ---- byzantion/9.11: the writable-binds lifecycle axis --------------
+    // (a) A lifecycle cap attenuated to `allow_writable_binds: false`
+    //     (all tiers) refuses a create whose spec carries a WRITABLE host
+    //     bind: `permission_denied` (grant_exceeded), BEFORE the
+    //     backend-availability guard — so this holds on every host.
+    let no_writable_cap = send_issue_capability(
+        &mut conn,
+        22,
+        &encode_grant(&CapabilityGrant::SandboxLifecycle {
+            allowed_tiers: IsolationTier::all(),
+            allow_writable_binds: false,
+        }),
+        "test-lifecycle-no-writable",
+    )
+    .await?;
+    let rw_bind_spec = build_bind_spec_payload("native", state_dir, false);
+    let err =
+        sandbox_create_expect_error(&mut conn, 23, &rw_bind_spec, "", &no_writable_cap, "").await?;
+    assert_eq!(
+        err.code, "permission_denied",
+        "writable-Bind create against an allow_writable_binds:false cap must be \
+         permission_denied; got {err:?}"
+    );
+    // (b) The SAME attenuated cap admits the read-only twin — the axis
+    //     gates only writable binds. Wasm kind keeps the probe hermetic:
+    //     past the cap gate the error is the id-4 probe shape
+    //     (bad_request/unavailable), never a cap denial.
+    let ro_bind_spec = build_bind_spec_payload("wasm", state_dir, true);
+    let err =
+        sandbox_create_expect_error(&mut conn, 24, &ro_bind_spec, "", &no_writable_cap, "").await?;
+    assert!(
+        err.code == "bad_request" || err.code == "unavailable",
+        "read-only-Bind create must PASS the writable-binds cap gate; got {err:?}"
+    );
+    // (c) The owner's maximal cap admits the writable spec itself — (a)'s
+    //     denial is the attenuation, not the mount being globally refused.
+    let rw_wasm_spec = build_bind_spec_payload("wasm", state_dir, false);
+    let err =
+        sandbox_create_expect_error(&mut conn, 25, &rw_wasm_spec, "", &lifecycle_cap, "").await?;
+    assert!(
+        err.code == "bad_request" || err.code == "unavailable",
+        "writable-Bind create with the maximal owner cap must pass the cap gate; got {err:?}"
     );
 
     if !registry_available {
@@ -502,6 +547,37 @@ fn build_spec_payload(kind: &str) -> Vec<u8> {
         kind_requested: kind_requested as i32,
         limits: Some(minimal_limits()),
         mounts: vec![],
+        env: vec![],
+        networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
+        wasm_module_id: String::new(),
+        wasi_features: None,
+        label: String::new(),
+        name_hint: String::new(),
+        policy: None,
+    }
+    .encode_to_vec()
+}
+
+/// A `SandboxSpecProto` payload carrying one host bind mount — the
+/// shape the byzantion/9.11 writable-binds lifecycle gate inspects
+/// (`readonly: false` claims the axis). The host path is the test's
+/// own state dir: absolute and existing on every platform.
+fn build_bind_spec_payload(kind: &str, host: &Path, readonly: bool) -> Vec<u8> {
+    let kind_requested = if kind == "wasm" {
+        sbx::SandboxKindRequestProto::SandboxKindRequestWasm
+    } else {
+        sbx::SandboxKindRequestProto::SandboxKindRequestNative
+    };
+    sbx::SandboxSpecProto {
+        kind_requested: kind_requested as i32,
+        limits: Some(minimal_limits()),
+        mounts: vec![sbx::MountProto {
+            mount: Some(sbx::mount_proto::Mount::Bind(sbx::BindMountProto {
+                host: host.to_string_lossy().into_owned(),
+                guest: "/workspace".into(),
+                readonly,
+            })),
+        }],
         env: vec![],
         networking: sbx::NetworkingModeProto::NetworkingModeNone as i32,
         wasm_module_id: String::new(),

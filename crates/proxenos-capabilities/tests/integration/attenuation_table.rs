@@ -320,9 +320,11 @@ fn sandbox_lifecycle_narrows_on_tiers() {
     let all = CapabilityGrant::sandbox_lifecycle_all();
     let container = CapabilityGrant::SandboxLifecycle {
         allowed_tiers: vec![IsolationTier::Container],
+        allow_writable_binds: true,
     };
     let vm = CapabilityGrant::SandboxLifecycle {
         allowed_tiers: vec![IsolationTier::SeparateKernel],
+        allow_writable_binds: true,
     };
     // A single-tier child ⊆ the all-tiers parent; the reverse is not.
     assert!(container.is_at_most_as_permissive_as(&all));
@@ -346,6 +348,25 @@ fn sandbox_lifecycle_narrows_on_tiers() {
     // create `required = {container}` is not ≤ the empty grant.
     assert!(!container.is_at_most_as_permissive_as(&any));
     assert!(!vm.is_at_most_as_permissive_as(&any));
+
+    // The writable-binds axis (byzantion/9.11): an independent boolean
+    // lattice (true ≥ false) AND'd with the tier subset.
+    let vm_no_writable = CapabilityGrant::SandboxLifecycle {
+        allowed_tiers: vec![IsolationTier::SeparateKernel],
+        allow_writable_binds: false,
+    };
+    // Narrowing the axis alone is a valid attenuation...
+    assert!(vm_no_writable.is_at_most_as_permissive_as(&vm));
+    assert!(vm_no_writable.is_at_most_as_permissive_as(&all));
+    // ...and the reverse is the denial that keeps a writable-Bind
+    // create (`required = {tier, writable}`) off an attenuated grant.
+    assert!(!vm.is_at_most_as_permissive_as(&vm_no_writable));
+    // The axes are independent: giving up writable binds does not buy
+    // back an off-set tier.
+    assert!(!vm_no_writable.is_at_most_as_permissive_as(&container));
+    // The bottom transient claims neither axis: ≤ even a non-writable
+    // grant (destroy/signal never carry writable-bind authority).
+    assert!(any.is_at_most_as_permissive_as(&vm_no_writable));
 }
 
 // =============================================================================
