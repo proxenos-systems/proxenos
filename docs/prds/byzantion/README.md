@@ -4,8 +4,8 @@
 > (2026-07-06, `0.14.0`); phase-3 CLOSED (2026-07-07, `0.15.0`); phase-4
 > CLOSED (2026-07-09, `0.16.0`); phase-5 CLOSED (2026-07-10, `0.17.0`);
 > phase-6 CLOSED (2026-07-12, `0.18.0`); phase-7 CLOSED (2026-07-16,
-> `0.19.0`); phase-8 CLOSED (2026-07-17, `0.20.0`); phase-9 OPEN (scope
-> authored 2026-07-20 — writable workspace across the board; **billing
+> `0.19.0`); phase-8 CLOSED (2026-07-17, `0.20.0`); phase-9 CLOSED
+> (2026-07-22, `0.21.0` — writable workspace across the board; **billing
 > shifted again, 9 → 10, the fourth such shift**; the lineage: the
 > discovery phase was inserted as phase-5 at the phase-4 kickoff, shifting
 > fleet UI and billing to 6 and 7; the Windows seat took 7 at its kickoff,
@@ -192,22 +192,30 @@ brokered flagship inside a Firecracker sandbox on Odin. Spike-validated
 [`0023-evidence/`](../../decisions/0023-evidence/)); six milestones; close
 version `0.20.0`; audit kinds stay 51.
 
-### byzantion/phase-9 — Writable workspace across the board — **OPEN** (scope authored 2026-07-20) ([PRD](phase-9-writable-workspace.md))
+### byzantion/phase-9 — Writable workspace across the board — **CLOSED** (2026-07-22, `0.21.0`) ([PRD](phase-9-writable-workspace.md))
 
 Host-visible writable role mounts on every backend, closing the two recorded
-gaps on the shipped happy path: the Firecracker tier gains 9p-over-vsock host
+gaps on the shipped happy path: the Firecracker tier gained 9p-over-vsock host
 shares (a daemon-served 9P2000.L per sandbox on the new mux range
 52003–52006 — Firecracker itself unmodified; Cloud Hypervisor recast as the
-measured perf revisit), and the Windows tier executes `future/0037` in full,
+measured perf revisit), and the Windows tier executed `future/0037` in full,
 shares-first (HCS Plan9 shares — host-served, port 564, scoped SDDL — then
-the RO ext4-in-VHDX rootdisk retiring the fat initramfs). One shared guest
-branch (`proxenos.mount9p.<i>` tokens) serves both; the mount facts become
-audit records on `sandbox.created`/`recipe.launched` (kinds stay 51); the
-byzantion/8.3 realization seam goes per-launch so the zero-config VM scratch
-launch is preserved. Merge gate: recorded flagships with real writable
-workspaces on Odin AND Mjolnir. ADR
+the RO ext4-in-VHDX rootdisk retiring the fat initramfs, removed at 9.10).
+One shared guest branch (`proxenos.mount9p.<i>` tokens) serves both; the
+mount facts became audit records on `sandbox.created`/`recipe.launched`
+(kinds stay 51); the byzantion/8.3 realization seam went per-launch (9.5)
+preserving the zero-config VM scratch launch; 9.11 added the
+`allow_writable_binds` capability axis (the phase's one wire addition —
+`optional bool` on the tag-26 grant, absent ⇒ maximal). The merge gate held:
+recorded flagships with real writable workspaces on Odin
+(`results/M9.6.jsonl` + the 9p benchmark) AND Mjolnir
+(`results/M9.10.jsonl`, the VHDX guest at 1 GiB), plus the 9.2 youki/AVF rw
+twins. ADR
 [0026](../../decisions/0026-writable-host-mounts-across-vm-tiers.md)
-(Accepted; ratified at 9.0, 2026-07-20); close version `0.21.0`.
+(Accepted; ratified at 9.0, 2026-07-20) + ADR
+[0027](../../decisions/0027-9p-symlink-creation-containment.md) (9p symlink
+creation under target containment); close texts in the PRD milestone
+sections.
 
 ### byzantion/phase-10 — Billing and subscription (sketch; shifted from 9 at the phase-9 kickoff)
 

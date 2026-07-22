@@ -271,9 +271,9 @@ change):
 #     An initramfs is a writable tmpfs root (NOTE the RAM floor: it unpacks to
 #     ~0.5 GiB and the rootfs tmpfs caps at RAM/2, so sandboxes need >= 2 GiB
 #     — the 9.8 run-surfaced finding). The VHDX rootdisk LANDED at byzantion/9.9
-#     (docs/future/0037; A4 recorded, results/M9.9.jsonl): this fat initramfs is
-#     now the LEGACY backward-compat boot arm — staged separately (…-legacy),
-#     NOT in the 9.9 archive — and its boot arm is removed at byzantion/9.10.
+#     (docs/future/0037 Resolved; A4 recorded, results/M9.9.jsonl) and the fat
+#     initramfs's boot arm WAS REMOVED at byzantion/9.10 (VHDX-only boot) —
+#     this baseline is HISTORICAL: no shipped code path consumes an initrd.img.
 #     Supersedes 256f0b65… (147,702,108 bytes, 2026-06-30), the M12.5a
 #     control-only initrd (7e0f45ac…, 30,255,870 bytes, NO Node/Bun), and the
 #     pre-selftest M12.4 dcc659cb….
@@ -323,9 +323,10 @@ change):
 #     LIVE-PROVEN on Mjolnir 2026-07-22 (results/M9.9.jsonl PASS, bare-backend
 #     A4): boots from the VHDX at 1 GiB, /dev/sda ext4 RO, a write to / refused
 #     (EROFS), /scratch tmpfs writable, clean COM0 console — and the legacy
-#     initramfs archive (staged at …-legacy) still boots (archive-selects-boot,
-#     removed at byzantion/9.10). The brokered recipe-launch flagship on the VHDX
-#     guest rides the 9.10 close (results/M9.10.jsonl). Supersedes the 9.8 FAT
+#     initramfs archive (staged at …-legacy) still booted (archive-selects-boot;
+#     that arm was REMOVED at byzantion/9.10). The brokered recipe-launch
+#     flagship on the VHDX guest is RECORDED (results/M9.10.jsonl, Mjolnir
+#     2026-07-22 — the phase-9 Windows merge gate). Supersedes the 9.8 FAT
 #     archive (896ce18c…; its A1–A3 vp9fs-share detail now in git history). Doc
 #     baselines only (the runtime net is the .hash sentinel).
 #

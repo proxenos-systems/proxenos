@@ -27,13 +27,16 @@ single host-OS backend behind a per-target type alias.
 
 ### Filesystem mounts
 
-The spec's three `Mount` kinds (`Bind{readonly}`, `Tmpfs`, `DaemonSocket`) are
-realized per-backend:
+The spec's `Mount` kinds (`Bind{readonly}`, `Tmpfs`, `DaemonSocket`,
+`InferenceSocket` — v1.0/phase-7) are realized per-backend, a four-backend
+matrix as of byzantion/phase-9 (ADR 0026 — writable host `Bind`s on every
+tier; a backend that cannot realize a mount refuses TYPED at create, never a
+silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
 
-- **Linux** — `libcontainer` applies them as OCI mounts (a bind, RO via the `ro`
-  option; a tmpfs; or the daemon-socket directory bind). The backend also emits
-  `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's landlock pass confines the
-  rootless container's writable rootfs to the declared paths.
+- **Linux (youki)** — `libcontainer` applies them as OCI mounts (a bind, RO via
+  the `ro` option; a tmpfs; or the daemon-socket directory bind). The backend
+  also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's landlock pass
+  confines the rootless container's writable rootfs to the declared paths.
 - **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
   `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
@@ -48,6 +51,25 @@ realized per-backend:
   `mount` overlays an existing empty dir even on a RO rootfs. Arbitrary guest
   paths would need a writable-root overlay (which would relax the RO-rootfs
   posture) — deferred.
+- **Linux (Firecracker)** — each WRITABLE `Bind` is served in-daemon as
+  9P2000.L (the vendored `p9` crate, `backend/fc_shares.rs`) over one
+  per-share hybrid-vsock mux listener (`52003`–`52006`, `MAX_P9_SHARES = 4`);
+  a read-only `Bind` is refused typed (rw-only on this tier). Each serving
+  connection runs on a dedicated landlocked `std::thread` — the sole fs
+  boundary; fail-closed on landlock-less kernels. The guest mounts via the
+  `proxenos.mount9p.<i>` cmdline branch (`trans=fd`, `cache=mmap`); symlink
+  CREATION is admitted under the ADR 0027 target-containment policy.
+- **Windows (HCS)** — each `Bind` becomes a vp9fs Plan9 share entry in the
+  compute-system document (`Devices.Plan9.Shares[]`): the PLATFORM serves, the
+  daemon runs no file server. ALL of a UVM's shares mux on HvSocket port 564,
+  distinguished by `AccessName` (the 9p `aname`); flags
+  `LinuxMetadata | CaseSensitive (| ReadOnly)` — rw→12, ro→13 (RO admitted,
+  enforced host-side by vp9fs). Same guest `proxenos.mount9p.<i>` branch as
+  Firecracker (dial CID 2:564 over hv_sock).
+
+On the read-only-root VM tiers (FC + HCS) the recipe ROLE mounts split per
+`launch_realization` (byzantion/9.5/9.10): harness → writable guest tmpfs
+ALWAYS; workspace → share iff a host path is supplied, guest tmpfs otherwise.
 
 **AVF enforces read-only at the mount/device layer, not in-guest.** A write to
 the RO rootdisk or a RO virtio-fs share is denied with `EROFS`, where the Linux

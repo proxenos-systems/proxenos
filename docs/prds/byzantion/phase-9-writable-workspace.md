@@ -1,6 +1,10 @@
 # PRD: byzantion/phase-9 — Writable workspace across the board (host-visible writable role mounts on all four backends: Firecracker 9p-over-vsock, HCS Plan9 + the VHDX rootdisk, the audited mount record)
 
-> **Status: OPEN** — scope authored 2026-07-20. [ADR
+> **Status: CLOSED** (2026-07-22, `0.21.0`) — all twelve milestones closed
+> (9.0–9.11, NONE dropped — the droppable 9.9/9.10 VHDX half and the
+> droppable 9.11 axis all landed); the merge gate held on both recorded
+> flagships (`results/M9.6.jsonl` Odin + `results/M9.10.jsonl` Mjolnir) plus
+> the 9.2 twins. Scope authored 2026-07-20. [ADR
 > 0026](../../decisions/0026-writable-host-mounts-across-vm-tiers.md) is
 > **Accepted** (ratified at byzantion/9.0, 2026-07-20 — the ADR-0023
 > pattern: operator sign-off on the resolved-decisions ledger below WAS the
@@ -985,6 +989,37 @@ the legacy initramfs boot arm + `initrd` archive member removed (the
 cleanup commit — droppable). *Exit:* the recorded flagship; docs
 coherent.
 
+**9.10 close (Mjolnir, live-recorded 2026-07-22 — the Windows merge
+gate).** Three commits: `2e01571` (1/3 `launch_realization` gains a
+`windows` platform signal — the guard is now `kind == NativeVm &&
+(linux || windows)`, so Windows HCS joins Firecracker's per-role split:
+Harness → guest tmpfs on the RO VHDX root, Workspace → vp9fs share;
+macOS AVF stays HostBind, the deliberate asymmetry — plus the
+workspace-only flagship recast and `minimal_limits` 2→1 GiB) ·
+`a9e14a0` (2/3 the recorded flagship: `results/M9.10.jsonl` PASS on
+Mjolnir build 26200 — the VHDX guest boots, `npm install` over the
+CONNECT egress, **Claude Code tool-use-EDITS the vp9fs `/workspace` on
+the RO root, observed host-side**, `route.decided` sandbox-attributed
+via the seeded `Any` alias to the local keyless LM Studio pool; runner
+`tools/m910/run-mjolnir.sh`) · `19041e0` (3/3 the fat-initramfs boot
+arm removed — VHDX-only; the initrd moved out of `.kernel()` into a
+chainable `.initrd()` builder, the `.scsi_rootdisk()` twin, retained
+for the control-only M12.2 smoke test; the sandbox backend calls
+neither). *Durable as-builts:* (a) the run vehicle is ELEVATED SSH +
+`PROXENOS_SKIP_BACKEND_DOCTOR=1` — the direct test spawns its own
+helper as a child on the high-integrity token, and the key-SSH session
+is DPAPI-dead so the 7.2 backend doctor would refuse; keyless-justified
+(how the original M12.6b ran). (b) the flagship model is
+qwen/qwen3.5-9b — the 35b is too slow on the Strix Halo iGPU
+(prompt-processing Claude Code's ~20k context blows the 300 s exec
+wall); the 9b runs the whole flagship in 38–120 s including the
+tool-use edit. (c) the two-pool trap: the LM Studio probe lists ALL
+downloaded generative models, so a second downloaded LLM yields a
+second valid pool and the router may legitimately pick it — the
+flagship now scopes its registration `model_filter = [model]` (the
+hosted-flagship idiom), self-deterministic regardless of other
+downloads. Kinds stay 51; no wire/proto/migration/dep/version change.
+
 **byzantion/9.11 — the writable-mounts attenuation (deliberately last;
 DROPPABLE).** *What lands where:* ledger 11 in full —
 `proxenos-capabilities` grant field + lattice arms + proptest/table
@@ -995,6 +1030,31 @@ section line. *Exit:* gate green; a grant attenuated without the axis
 is refused `permission_denied` on a writable-Bind create (the denial
 test); OR the milestone is dropped and the ledger-11 deferred-case
 trigger is recorded in a future note.
+
+**9.11 close (all-lane, gate-validated 2026-07-22 — NOT dropped).** One
+commit: `f864cf8`. `SandboxLifecycle` gained `allow_writable_binds:
+bool` — boolean lattice `true ≥ false` AND'd with the tier subset,
+gating ONLY writable `Bind`s; the create core's required grant claims
+the axis iff the spec carries one (computed from the request, refused
+`grant_exceeded` → `permission_denied` BEFORE the backend guard);
+`recipe_launch` pre-issues from the RESOLVED spec (tmpfs-realized role
+mounts claim nothing); owner seed maximal on both axes, the
+destroy/signal transient bottom on both. *The encoding decision
+(operator-ratified):* `optional bool allow_writable_binds = 2` on the
+EXISTING tag-26 grant, encoder always emits, ABSENT ⇒ `true` —
+backward-compat has zero enforcement impact (all lifecycle grants are
+session-bound + re-issued), so the choice is forensic: absent-⇒-maximal
+keeps historical `capability.issued` blobs from under-reporting granted
+authority and mirrors the tag-6 legacy rule (restrictive values only by
+explicit presence, never the proto3 default). Tests: proptest + table
+in lockstep on both axes; the pre-9.11 absent-field decode pinned
+(`tiered_blob_without_writable_field_decodes_to_allowed`); and the
+denial coverage the tier axis never had — a three-leg all-lane wire
+test in `sandbox_e2e.rs` (attenuated cap refuses a writable-Bind
+create `permission_denied` on every host; the same cap admits the
+ro twin; the maximal cap admits the writable spec). Kinds stay 51; the
+phase's ONE wire addition, append-only on the existing message; no new
+IPC tag, no migration, no dep.
 
 **Close.** The PRD close texts verified; deep-dives updated
 (`sandboxing.md`'s mount section extended to the four-backend matrix —

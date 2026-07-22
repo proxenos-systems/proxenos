@@ -1616,7 +1616,10 @@ following are normative.
   attributes by the per-sandbox listener), parity with AVF. New control ops extend
   the `SandboxControlFrame` body, never a port. cmdline divergence from AVF:
   `console=ttyS0` (the COM0 pipe — also the `proxenos::guest_console` boot-console
-  reader), initramfs-only `rdinit=` (no root disk), `proxenos.transport=hvsock` (the
+  reader), the VHDX rootdisk boot `root=/dev/sda ro rootwait
+  init=/sbin/proxenos-init` (byzantion/9.9–9.10 — SCSI/storvsc attachment, no
+  initrd; the pre-9.9 fat-initramfs `rdinit=` arm is REMOVED),
+  `proxenos.transport=hvsock` (the
   guest's `hv_sock` still presents `AF_VSOCK` dialing host CID 2:52000). (The 564
   Plan9 share plane below is the tier's one justified data-plane addition.)
 
@@ -1698,17 +1701,26 @@ following are normative.
   virtualization` gates the tier on capability (vmcompute/HCS presence + firmware
   virt) not edition.
 
-- **The flagship guest is a fat INITRAMFS, not a VHDX rootdisk.** ADR 0013 §3's
-  disk-less LinuxKernelDirect contract grown: a writable tmpfs root, so the harness's
-  `npm install -g` / cache / `~/.claude` writes to `/harness` need no separate
-  writable mount or host-share device, reusing the proven M12.4 boot (no storage
-  enumeration / `switch_root`). The pinned from-source kernel (`linux-6.6.87` + the
-  `hv_sock` delta, built-in) + the fat initramfs are embedded, SHA-256-validated at
-  unpack (with the `S-1-5-83-0:(RX)` icacls grant). The fat image unpacks to ~0.5 GiB
-  in the rootfs tmpfs (capped at RAM/2), so sandboxes need a ≥ 2 GiB memory floor
-  (the 9.8 run-surfaced finding). A VHDX rootdisk is the named production-hardening
-  follow-up (`docs/future/0037`, byzantion/9.9); the host-visible workspace-share
-  half landed at byzantion/9.7–9.8 (the Plan9 bullet above).
+- **The flagship guest boots a read-only VHDX rootdisk (byzantion/9.9–9.10;
+  `future/0037` discharged in full).** The pinned from-source kernel
+  (`linux-6.6.87` + the `hv_sock` delta, built-in) + a read-only ext4-in-VHDX
+  rootdisk are embedded together, SHA-256-validated at unpack (with the
+  `S-1-5-83-0:(RX)` icacls grant); HCS attaches the VHDX over SCSI
+  (`.scsi_rootdisk()`, ALWAYS read-only) → `/dev/sda`, booted initrd-less with
+  `root=/dev/sda ro`. The rootdisk is demand-paged — no RAM-resident initramfs
+  unpack — so the tier's memory floor is **1 GiB** (the 9.9 dividend over the
+  fat initramfs's 2 GiB). On the RO root the role mounts split per
+  `launch_realization` (byzantion/9.10 — Windows HCS joins Firecracker's
+  per-role arm): the HARNESS role is a writable guest tmpfs ALWAYS (the
+  `npm install -g` / cache / `~/.claude` home), the WORKSPACE role a vp9fs
+  share when a path is supplied (the Plan9 bullet above) and guest tmpfs when
+  not; macOS AVF stays HostBind throughout (deliberate asymmetry — its share
+  vehicle gives the harness a writable home). The pre-9.9 fat-initramfs boot
+  arm is REMOVED (9.10 — VHDX-only; `.initrd()` survives in `proxenos-hcs` as
+  a general chainable builder for the control-only M12.2 smoke test, and the
+  sandbox backend never calls it). The `.vhdx` artifact is per-capture
+  (`qemu-img -O vhdx` stamps random header GUIDs); the raw ext4 image is the
+  byte-stable reproducibility anchor (`docs/build/base-image.md`).
 
 - **The merge-gate flagship is recorded (M12.6b).** Claude Code in an HCS UVM brokers
   a real `claude -p` through the per-UVM inference data-plane (HvSocket 52002) → the

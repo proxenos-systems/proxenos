@@ -287,6 +287,21 @@ guest-entrypoint-only; `nix =0.29.0` — the libcgroups `Pid` type shim, zero
 new compiled code); no new `unsafe`. Deep-dive: `invariants.md` "Linux
 micro-VM sandbox — Firecracker backend".
 
+**Closed: byzantion/phase-9 — writable workspace** (`0.21.0`; PRD
+`docs/prds/byzantion/phase-9-writable-workspace.md`; ADRs 0026/0027): host-visible
+writable role mounts on all four backends over twelve milestones, none dropped —
+9.1 the audited mount record + the loud Windows `Bind` refusal · 9.2 the youki/AVF
+rw twins · 9.3–9.6 the Linux arc (the in-daemon landlocked `p9` server on mux
+52003–52006, ADR 0027 symlink containment, the per-ROLE realization seam, the
+recorded FC flagship + 9p benchmark `results/M9.6.jsonl`) · 9.7–9.10 the Windows
+arc (vp9fs Plan9 shares on the one 564 port, the CaseSensitive rung-1 verdict, the
+VHDX RO rootdisk at a 1 GiB floor, the recorded workspace-edit flagship
+`results/M9.10.jsonl` — `future/0037` discharged, the fat-initramfs arm REMOVED) ·
+9.11 the `allow_writable_binds` capability axis (the phase's ONE wire addition:
+`optional bool` on the tag-26 grant, absent ⇒ maximal). Kinds stay **51**; no new
+IPC tag, no migration; no new workspace dep (`p9` vendored via `[patch.crates-io]`).
+Deep-dive: `invariants.md` capability + FC + Windows sections.
+
 **v1.0 is feature-complete at `0.8.0`** (the eight *planned* v1.0 phases, closed);
 **phases 9 (LM Studio) and 10 (Linux app + AppImage) are post-feature-complete
 extensions of the v1.0 phase track, shipped at `0.9.0` and `0.10.4`** — additive,
@@ -297,8 +312,8 @@ the soft-public-availability gate — its own checklist in
 [`docs/release-engineering-followups.md`](docs/release-engineering-followups.md)
 and [`docs/prds/v1.0/phase-8.6-close-checklist.md`](docs/prds/v1.0/phase-8.6-close-checklist.md).
 
-Registered audit kinds total **51**; workspace version **0.20.0** (the
-byzantion/phase-8 close; the count moved 49→51 back at byzantion/4.3 with
+Registered audit kinds total **51**; workspace version **0.21.0** (the
+byzantion/phase-9 close; the count moved 49→51 back at byzantion/4.3 with
 the two `mesh.inference_*` kinds — the 0.19.1 vLLM-backend patch detail
 lives in the versioning table + PRD `docs/prds/byzantion/vllm-backend.md`).
 The full version history — every phase close and patch batch back to
@@ -352,7 +367,7 @@ qualify the track:
 |---|---|---|
 | `foundation/phase-N` | substrate (closed) | 1 identity · 2 capabilities · 3 credentials · 4 sandboxing |
 | `v1.0/phase-N` | v1.0 product — generation Α "argos", label retained (`docs/prds/v1.0/`) | 1 pool · 2 oMLX · 3 network · 4 recipes · 5 hosted · 6 routing · 7 endpoint · 8 mac-app · 9 lmstudio · 10 linux-app · 11 harnesses · 12 windows-native (9–12 post-feature-complete) |
-| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 writable-workspace (open) · 10 billing (sketch) |
+| `byzantion/phase-N` | mesh product — generation Β, formerly labeled v2.0 (`docs/prds/byzantion/`) | 1 mesh-transport (closed) · 2 coordination (closed) · 3 identity (closed) · 4 routing (closed) · 5 discovery (closed) · 6 UI (closed) · 7 windows-seat (closed) · 8 firecracker (closed) · 9 writable-workspace (closed) · 10 billing (sketch) |
 
 - **Milestones are dotted `phase.milestone`**, qualified outside their own phase doc:
   `foundation/4.10`, `v1.0/3.4`. (Early `v1.0/phase-3` commits used the original
@@ -828,10 +843,13 @@ or change an invariant, write it **in full there** and add/update **one line** h
   named pipe (`proxenos.hcs_helper.v1`, no new ipc oneof tag); HvSocket bind is
   per-service-SDDL-principal-gated, not elevation-gated. `vmcompute` set auto-start
   at install; `proxenos-doctor virtualization` gates on capability not edition.
-- The fat-INITRAMFS Claude-Code/Node guest (not a VHDX — `future/0037`); the
-  recorded brokered LM Studio flagship (M12.6b, Mjolnir 2026-06-30) is the merge
-  gate. DPAPI credential custody (`future/0036`, criterion 6) + Lemonade/LM-Studio
-  Windows hardening (M12.7, criterion 8) are named-deferred.
+- The guest boots a read-only ext4-in-VHDX rootdisk over SCSI (`root=/dev/sda ro`,
+  initrd-less, 1 GiB floor — byzantion/9.9–9.10; the phase-12 fat-initramfs arm
+  REMOVED, `future/0037` discharged); harness role = writable guest tmpfs, workspace
+  = vp9fs share (the 564 plane). The recorded brokered LM Studio flagship (M12.6b,
+  Mjolnir 2026-06-30; re-proven on the VHDX guest at 9.10, `results/M9.10.jsonl`) is
+  the merge gate. Lemonade/LM-Studio Windows hardening (M12.7, criterion 8) stays
+  named-deferred (`future/0036` closed at byzantion/7.2–7.3).
 - Full text: `invariants.md` "Windows native sandbox — HCS Linux-UVM backend".
 
 ### Build, image & versioning
