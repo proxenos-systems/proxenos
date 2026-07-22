@@ -253,9 +253,14 @@ fn minimal_spec() -> SandboxSpec {
     SandboxSpec {
         kind_requested: SandboxKindRequest::Native,
         limits: ResourceLimits {
-            // The control-only guest is a RAM-loaded initramfs (no rootdisk), so
-            // it needs more headroom than the AVF rootdisk boot's 512 MiB.
-            memory_bytes: 1024 * 1024 * 1024,
+            // The guest is a RAM-loaded initramfs (no rootdisk) and the M12.6
+            // FAT image (Debian + Node + Bun + git) unpacks to ~0.5 GiB in the
+            // rootfs tmpfs, which the kernel caps at RAM/2 — at the old 1 GiB
+            // (the M12.5 slim-guest value) the unpack dies with "Initramfs
+            // unpacking failed: write error" and late-cpio dirs like
+            // /workspace never materialize (surfaced by the 9.8 A1 run).
+            // 2 GiB gives the unpack a 1 GiB rootfs ceiling with headroom.
+            memory_bytes: 2 * 1024 * 1024 * 1024,
             cpu_millicores: 1000,
             pids_max: None,
             wall_time: Duration::from_secs(120),

@@ -838,9 +838,11 @@ fn build_exec_sh_payload(script: &str, wall_ms: u64) -> Vec<u8> {
 
 fn minimal_limits() -> sbx::ResourceLimitsProto {
     sbx::ResourceLimitsProto {
-        // The control-only initramfs is RAM-loaded; give it room (mirrors the
-        // M12.4 native_windows_vm spec).
-        memory_bytes: 1024 * 1024 * 1024,
+        // The RAM-loaded FAT initramfs needs a 2 GiB floor (mirrors the
+        // native_windows_vm spec): the rootfs tmpfs caps at RAM/2 and the
+        // M12.6 image unpacks to ~0.5 GiB — at 1 GiB the unpack truncates
+        // ("Initramfs unpacking failed: write error", the 9.8 A1 finding).
+        memory_bytes: 2 * 1024 * 1024 * 1024,
         cpu_millicores: 1000,
         pids_max: 0,
         wall_time_ms: 120_000,
