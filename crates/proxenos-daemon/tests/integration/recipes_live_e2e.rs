@@ -288,6 +288,25 @@ async fn live_fc_recipe_launch_claude_code_broker_lmstudio() -> Result<()> {
     .await
 }
 
+/// The byzantion/9.6 FLAGSHIP (Linux-arc merge gate, half 1): the seeded
+/// VM-floor `claude-code` recipe launched WITH a workspace 9p share —
+/// in-sandbox Claude Code edits `/workspace` (observed host-side through the 9p
+/// plane), `npm install` (with a bin) runs to completion on the share (the
+/// ADR-0027 headline), and `route.decided` is sandbox-attributed. vLLM engine
+/// (Odin default); gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_VLLM_TESTS` + `PROXENOS_LIVE_VLLM_MODEL`; needs a proxd built
+/// with the embedded FC guest image + `PROXENOS_FIRECRACKER_BINARY` at run
+/// time. The recorded transcript block goes in the PRD §9.6 close text.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_recipe_launch_claude_code_workspace_rw() -> Result<()> {
+    let _serial = serial_guard().await;
+    drive_live_claude_code_workspace_share_vllm(
+        "native_linux_vm",
+        "live_fc_recipe_launch_claude_code_workspace_rw",
+    )
+    .await
+}
+
 /// byzantion/8.5 arm (b): COEXISTENCE — a Firecracker micro-VM sandbox and
 /// a youki container sandbox alive under ONE daemon, concurrency proven by
 /// serving an exec in EACH while both run (the runtime two-backend registry
@@ -523,6 +542,369 @@ async fn live_fc_daemon_restart_reconciles_orphan() -> Result<()> {
         "{test_name}: ORPHAN-KILL — VMM {handle_str} survived the proxd SIGKILL, reaped \
          by the identity-checked killpg; row orphaned, sandbox.orphan_reconciled \
          reason=daemon_restart"
+    );
+    Ok(())
+}
+
+// =============================================================================
+// byzantion/9.6 — the 9p-vs-tmpfs-vs-native writable-workspace BENCHMARK
+// =============================================================================
+//
+// A single env-gated live test times three fs-bound workloads (a 2,000-file
+// repo generation + `git status`, a 200-iteration editor-save loop, and an
+// `npm install`) across three substrates in ONE run: the 9p share (a
+// workspace-only FC launch → `/workspace`), guest tmpfs (a no-host-paths FC
+// launch → `/workspace`, same guest path), and host-native (the same scripts on
+// Odin's NVMe). The measured command bodies are byte-identical across
+// substrates (`BENCH_STAGE_*`); only the substrate label, bench root, and the
+// host arm's npm cache/HOME differ, so mount realization is the only variable.
+// The numbers set `docs/future/0049` §2's Cloud-Hypervisor recast threshold
+// (PRD §9.6 / acceptance #11); the test asserts STRUCTURE only (every cell
+// present, exits clean) — a benchmark that asserts speed is a flake generator.
+
+/// One `BENCH substrate=.. workload=.. rep=.. ms=..` sample emitted by the
+/// in-shell bench scripts. A negative `ms` is a recorded skip (the host arm
+/// without npm). The `rep` index only bounds the sample COUNT per (substrate,
+/// workload) in the completeness check, so it is not retained here.
+struct BenchSample {
+    substrate: String,
+    workload: String,
+    ms: i64,
+}
+
+/// Parse the `BENCH ` sample lines out of a captured stream (ignores
+/// `BENCH_SUMMARY`/`BENCH_META`, which start `BENCH_`, not `BENCH `).
+fn parse_bench_lines(raw: &[u8]) -> Vec<BenchSample> {
+    let text = String::from_utf8_lossy(raw);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("BENCH ") else {
+            continue;
+        };
+        let (mut substrate, mut workload, mut ms) = (None, None, None);
+        for tok in rest.split_whitespace() {
+            let Some((k, v)) = tok.split_once('=') else {
+                continue;
+            };
+            match k {
+                "substrate" => substrate = Some(v.to_string()),
+                "workload" => workload = Some(v.to_string()),
+                "ms" => ms = v.parse().ok(),
+                _ => {}
+            }
+        }
+        if let (Some(substrate), Some(workload), Some(ms)) = (substrate, workload, ms) {
+            out.push(BenchSample {
+                substrate,
+                workload,
+                ms,
+            });
+        }
+    }
+    out
+}
+
+/// Median of the non-negative `ms` values (skips excluded); `None` if every
+/// matching sample was a skip.
+fn median_ms(samples: &[&BenchSample]) -> Option<i64> {
+    let mut vals: Vec<i64> = samples.iter().map(|s| s.ms).filter(|&m| m >= 0).collect();
+    if vals.is_empty() {
+        return None;
+    }
+    vals.sort_unstable();
+    Some(vals[vals.len() / 2])
+}
+
+/// Parse a captured stream's `BENCH ` samples into `samples`, re-emitting the
+/// raw `BENCH`/`BENCH_META` lines to the transcript (the guest exec's stdout is
+/// captured, not streamed, so the runner + close text read them from here).
+fn collect_bench(test_name: &str, raw: &[u8], samples: &mut Vec<BenchSample>) {
+    for line in String::from_utf8_lossy(raw).lines() {
+        let l = line.trim();
+        if l.starts_with("BENCH ") || l.starts_with("BENCH_META") {
+            eprintln!("{test_name}: {l}");
+        }
+    }
+    samples.extend(parse_bench_lines(raw));
+}
+
+// The measured stage bodies. `set -eu`, `SUB=`, `B=` (and, on the host arm, the
+// npm cache/HOME exports) are prepended as a header by `bench_stage_scripts`;
+// these are the byte-identical timed workloads. `date +%s%N` is GNU-coreutils
+// (the Debian-trixie guest and the Odin host both have it); the arithmetic is
+// POSIX and fits i64 (epoch-ns is ~1.7e18 < 9.2e18).
+
+/// Stage 1: generate a 2,000-file repo (10×5×40), commit it, then time three
+/// clean `git status --porcelain` runs — the metadata-chatty read shape.
+const BENCH_STAGE_GEN_STATUS: &str = r#"
+now() { date +%s%N; }
+mkdir -p "$B/repo"; cd "$B/repo"
+t0=$(now)
+d=0
+while [ $d -lt 10 ]; do
+  s=0
+  while [ $s -lt 5 ]; do
+    mkdir -p "d$d/s$s"
+    f=0
+    while [ $f -lt 40 ]; do
+      printf 'proxenos bench %s d%s s%s f%s line\n' "$SUB" "$d" "$s" "$f" > "d$d/s$s/f$f.txt"
+      f=$((f+1))
+    done
+    s=$((s+1))
+  done
+  d=$((d+1))
+done
+t1=$(now); echo "BENCH substrate=$SUB workload=repo_gen rep=1 ms=$(( (t1 - t0) / 1000000 ))"
+git init -q -b main .
+git -c user.email=bench@proxenos -c user.name=bench add -A
+git -c user.email=bench@proxenos -c user.name=bench commit -qm bench
+r=1
+while [ $r -le 3 ]; do
+  t0=$(now); git status --porcelain > /dev/null; t1=$(now)
+  echo "BENCH substrate=$SUB workload=git_status rep=$r ms=$(( (t1 - t0) / 1000000 ))"
+  r=$((r+1))
+done
+echo "BENCH_META substrate=$SUB stage=repo files=2000 node=$(node --version 2>/dev/null || echo none) git=$(git --version | cut -d' ' -f3)"
+"#;
+
+/// Stage 2: three reps of a 200-iteration editor-save loop (append, create,
+/// rename-over) across the tree — the fs-bound write/rename shape.
+const BENCH_STAGE_EDIT_LOOP: &str = r#"
+now() { date +%s%N; }
+cd "$B/repo"
+r=1
+while [ $r -le 3 ]; do
+  t0=$(now)
+  i=0
+  while [ $i -lt 200 ]; do
+    f="d$((i%10))/s$((i%5))/f$((i%40)).txt"
+    printf 'edit %s\n' "$i" >> "$f"
+    printf 'newcontent %s\n' "$i" > "$f.new"
+    mv "$f.new" "$f"
+    i=$((i+1))
+  done
+  t1=$(now); echo "BENCH substrate=$SUB workload=edit_loop rep=$r ms=$(( (t1 - t0) / 1000000 ))"
+  r=$((r+1))
+done
+"#;
+
+/// Stage 3: warm the npm cache (untimed, off-substrate), then time an
+/// `express` install into the substrate — the extract-many-small-files +
+/// `.bin`-symlink shape (the ADR-0027-admitted workload). `--prefer-offline`
+/// with the immediately-warmed cache is effectively network-free while staying
+/// robust to a transient registry hiccup; a host without npm records a skip.
+const BENCH_STAGE_NPM: &str = r#"
+now() { date +%s%N; }
+PKG=express@4
+if ! command -v npm >/dev/null 2>&1; then
+  echo "BENCH substrate=$SUB workload=npm_install rep=1 ms=-1 skipped=no_npm"
+  exit 0
+fi
+mkdir -p "$B/warm"
+( cd "$B/warm" && npm install --no-audit --no-fund --loglevel=error "$PKG" >/dev/null 2>&1 ) || true
+mkdir -p "$B/npm"; cd "$B/npm"
+t0=$(now)
+if npm install --prefer-offline --no-audit --no-fund --loglevel=error "$PKG" >/dev/null 2>&1; then rc=0; else rc=$?; fi
+t1=$(now)
+pkgs=$(ls node_modules 2>/dev/null | wc -l | tr -d ' ')
+echo "BENCH substrate=$SUB workload=npm_install rep=1 ms=$(( (t1 - t0) / 1000000 )) rc=$rc pkgs=$pkgs"
+echo "BENCH_META substrate=$SUB stage=npm npm=$(npm --version) pkg=$PKG"
+"#;
+
+/// The three timed stage scripts (with per-exec wall ceilings) for a substrate.
+/// `host_npm` = `Some((cache_dir, home_dir))` on the host-native arm, `None`
+/// in-guest (the recipe already sets HOME=/harness with its npm cache there).
+fn bench_stage_scripts(
+    substrate: &str,
+    bench_root: &str,
+    host_npm: Option<(&str, &str)>,
+) -> [(String, u64); 3] {
+    let mut header = format!("set -eu\nSUB={substrate}\nB={bench_root}\n");
+    if let Some((cache, home)) = host_npm {
+        header.push_str(&format!(
+            "export npm_config_cache={cache}\nexport HOME={home}\n"
+        ));
+    }
+    let build = |body: &str| format!("{header}{body}");
+    [
+        (build(BENCH_STAGE_GEN_STATUS), 240_000),
+        (build(BENCH_STAGE_EDIT_LOOP), 180_000),
+        (build(BENCH_STAGE_NPM), 240_000),
+    ]
+}
+
+/// byzantion/9.6 — the writable-workspace BENCHMARK (Linux-arc close, half 2).
+/// Times {9p share, guest tmpfs, host native} on the three fs workloads and
+/// emits `BENCH_SUMMARY`/`BENCH_META` lines the `tools/m96` runner records into
+/// `results/M9.6.jsonl`; the medians go into the PRD §9.6 close-text table and
+/// set `future/0049` §2's threshold. Gated on `PROXENOS_LIVE_INTERNET_TESTS`
+/// (the npm warm hits the registry); no inference engine needed. The FC tier
+/// self-skips through the workspace launch's `unavailable`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_fc_workspace_bench_9p_tmpfs_native() -> Result<()> {
+    let _serial = serial_guard().await;
+    let test_name = "live_fc_workspace_bench_9p_tmpfs_native";
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+
+    let mut d = LiveDaemon::spawn().await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let recipe_id = recipe_register(
+        &mut d,
+        &recipe_cap,
+        no_internet_vm_launch_recipe_proto("claude-code-fc-bench"),
+    )
+    .await?;
+
+    let mut samples: Vec<BenchSample> = Vec::new();
+
+    // ---- arm 9p: workspace-only launch → /workspace is a 9p share ----------
+    // The ONLY self-skip point (a tier-less host surfaces `unavailable`).
+    let ws = TempDir::new().context("9p workspace tempdir")?;
+    let Some(vm9p) = recipe_launch_workspace_share_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        ws.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        vm9p.kind == "native_linux_vm",
+        "the 9p arm should be native_linux_vm: {}",
+        vm9p.kind
+    );
+    for (script, wall) in bench_stage_scripts("9p", "/workspace/bench", None) {
+        let r = sandbox_exec_when_ready(
+            &mut d,
+            &vm9p.sandbox_id,
+            &recipe_sh(&script, wall),
+            &vm9p.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            r.has_exit_code && r.exit_code == 0,
+            "9p bench stage failed (exit {}): {}",
+            r.exit_code,
+            String::from_utf8_lossy(&r.stderr)
+        );
+        collect_bench(test_name, &r.stdout, &mut samples);
+    }
+    sandbox_destroy(&mut d, &vm9p.sandbox_id, &vm9p.lifecycle_capability_id).await?;
+
+    // ---- arm tmpfs: no-host-paths launch → /workspace is guest tmpfs -------
+    // A skip HERE (after the 9p arm ran) is a hard error, not a self-skip.
+    let vmt = recipe_launch_no_host_paths_or_skip(&mut d, &recipe_cap, &recipe_id, test_name)
+        .await?
+        .context("the tmpfs arm launch failed though the 9p arm just succeeded")?;
+    anyhow::ensure!(
+        vmt.kind == "native_linux_vm",
+        "the tmpfs arm should be native_linux_vm: {}",
+        vmt.kind
+    );
+    for (script, wall) in bench_stage_scripts("tmpfs", "/workspace/bench", None) {
+        let r = sandbox_exec_when_ready(
+            &mut d,
+            &vmt.sandbox_id,
+            &recipe_sh(&script, wall),
+            &vmt.exec_capability_id,
+        )
+        .await?;
+        anyhow::ensure!(
+            r.has_exit_code && r.exit_code == 0,
+            "tmpfs bench stage failed (exit {}): {}",
+            r.exit_code,
+            String::from_utf8_lossy(&r.stderr)
+        );
+        collect_bench(test_name, &r.stdout, &mut samples);
+    }
+    sandbox_destroy(&mut d, &vmt.sandbox_id, &vmt.lifecycle_capability_id).await?;
+
+    // ---- arm native: the same scripts on the host (Odin NVMe) --------------
+    let nat = TempDir::new().context("native bench tempdir")?;
+    let nat_cache = TempDir::new().context("native npm cache tempdir")?;
+    let nat_home = TempDir::new().context("native npm home tempdir")?;
+    let nat_root = nat.path().display().to_string();
+    let nat_cache_s = nat_cache.path().display().to_string();
+    let nat_home_s = nat_home.path().display().to_string();
+    for (script, _wall) in bench_stage_scripts(
+        "native",
+        &nat_root,
+        Some((nat_cache_s.as_str(), nat_home_s.as_str())),
+    ) {
+        let out = tokio::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .await
+            .context("run the native bench stage")?;
+        anyhow::ensure!(
+            out.status.success(),
+            "native bench stage failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        collect_bench(test_name, &out.stdout, &mut samples);
+    }
+
+    // ---- structural completeness: every (substrate, workload) cell present -
+    let expected: [(&str, u32); 4] = [
+        ("repo_gen", 1),
+        ("git_status", 3),
+        ("edit_loop", 3),
+        ("npm_install", 1),
+    ];
+    for sub in ["9p", "tmpfs", "native"] {
+        for (workload, want) in expected {
+            let got = samples
+                .iter()
+                .filter(|s| s.substrate == sub && s.workload == workload)
+                .count() as u32;
+            anyhow::ensure!(
+                got == want,
+                "benchmark incomplete: {sub}/{workload} has {got} samples, expected {want}"
+            );
+        }
+    }
+
+    // ---- medians + the ratio summary the runner greps ----------------------
+    let med = |sub: &str, workload: &str| -> Option<i64> {
+        let rows: Vec<&BenchSample> = samples
+            .iter()
+            .filter(|s| s.substrate == sub && s.workload == workload)
+            .collect();
+        median_ms(&rows)
+    };
+    let fmt = |v: Option<i64>| v.map(|m| m.to_string()).unwrap_or_else(|| "na".into());
+    let ratio = |num: Option<i64>, den: Option<i64>| match (num, den) {
+        (Some(n), Some(d)) if d > 0 => format!("{:.1}", n as f64 / d as f64),
+        _ => "na".into(),
+    };
+    for (workload, _) in expected {
+        let p9 = med("9p", workload);
+        let tm = med("tmpfs", workload);
+        let na = med("native", workload);
+        eprintln!(
+            "{test_name}: BENCH_SUMMARY workload={workload} 9p_ms={} tmpfs_ms={} native_ms={} \
+             9p_over_tmpfs={}x 9p_over_native={}x",
+            fmt(p9),
+            fmt(tm),
+            fmt(na),
+            ratio(p9, tm),
+            ratio(p9, na),
+        );
+    }
+    eprintln!(
+        "{test_name}: benchmark complete — {} samples recorded",
+        samples.len()
     );
     Ok(())
 }

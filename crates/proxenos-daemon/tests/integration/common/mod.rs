@@ -1249,6 +1249,38 @@ pub async fn recipe_launch_no_host_paths_or_skip(
     launch_body_or_skip(body, test_name)
 }
 
+/// Launch through tag 84 with ONLY a workspace host path — the byzantion/9.6
+/// FC-tier writable-workspace shape. On linux × `NativeVm` the 9.5 per-role
+/// seam realizes the workspace role as a 9p SHARE (a supplied path ⇒ HostBind)
+/// while the harness role stays guest tmpfs ALWAYS; submitting a harness path
+/// too would be a typed `bad_request` (the `fc_vm_floor_launch_refusals_*`
+/// hermetic pin), so the harness mount is deliberately omitted. Same skip
+/// contract as the sibling launch helpers: a tier-less host surfaces
+/// `unavailable` from the create and self-skips.
+pub async fn recipe_launch_workspace_share_or_skip(
+    d: &mut LiveDaemon,
+    cap: &str,
+    recipe_id: &str,
+    workspace: &Path,
+    test_name: &str,
+) -> Result<Option<proto::LaunchRecipeResponse>> {
+    let id = d.req_id();
+    let body = round_trip(
+        &mut d.conn,
+        id,
+        proto::client_frame::Body::LaunchRecipe(proto::LaunchRecipeRequest {
+            capability_id: cap.into(),
+            recipe_id: recipe_id.into(),
+            mounts: vec![proto::RecipeLaunchMount {
+                role: recipes_proto::MountRoleProto::MountRoleWorkspace as i32,
+                host_path: workspace.display().to_string(),
+            }],
+        }),
+    )
+    .await?;
+    launch_body_or_skip(body, test_name)
+}
+
 /// Kind-dispatched launch for the shared drivers (byzantion/8.5): the
 /// Firecracker lane (`native_linux_vm`) must launch with NO host paths
 /// (GuestTmpfs realization — see [`launchable_recipe_id`]); every other
@@ -2361,6 +2393,322 @@ pub async fn drive_live_claude_code_broker_vllm(
     test_name: &str,
 ) -> Result<()> {
     drive_live_claude_code_broker_local_engine(
+        expected_kind,
+        test_name,
+        LocalEngineLive {
+            engine_label: "vLLM",
+            tests_env: "PROXENOS_LIVE_VLLM_TESTS",
+            model_env: "PROXENOS_LIVE_VLLM_MODEL",
+            base_url_env: "PROXENOS_LIVE_VLLM_BASE_URL",
+            default_base_url: "http://127.0.0.1:8000/v1",
+            kind: proxenos_pools::BackendKind::Vllm,
+        },
+    )
+    .await
+}
+
+// =============================================================================
+// byzantion/9.6 — the writable-workspace FLAGSHIP (Firecracker 9p share)
+// =============================================================================
+
+/// The byzantion/9.6 FLAGSHIP — the seeded VM-floor `claude-code` recipe
+/// launched WITH a workspace 9p share, proving the writable-workspace headline
+/// end-to-end on the Firecracker tier:
+///
+/// 1. **In-sandbox Claude Code EDITS the shared `/workspace`** — a `claude -p`
+///    task (model-driven, `--dangerously-skip-permissions`) writes a file, and
+///    the write is observed HOST-SIDE through the 9p plane (the
+///    `live_fc_writable_bind_roundtrip` guest→host idiom, now driven by the
+///    agent through a real recipe launch). This is PRD §9.6 acceptance #1.
+/// 2. **`npm install` runs to completion ON the share** — the ADR-0027
+///    headline: a package with a `bin` installs, its
+///    `node_modules/.bin/<x>` SYMLINK is admitted by the target-containment
+///    policy, executes in-guest, and is host-visible. Exec-driven (not
+///    model-dependent) so the merge gate records the capability deterministically.
+/// 3. **`route.decided` is sandbox-attributed** — the edit's inference
+///    round-trip routed THROUGH the daemon to the local pool (the same
+///    brokered-loop proof as the m85 flagship; the edit IS the round-trip, so
+///    no separate reply exec is needed).
+///
+/// The launch is WORKSPACE-ONLY: on linux × NativeVm the 9.5 seam realizes the
+/// harness role as guest tmpfs ALWAYS (a supplied harness path is a typed
+/// `bad_request`), so only the workspace mount is submitted — the shape the
+/// hermetic `fc_vm_floor_launch_refusals_*` test pins. Same gates as the m85
+/// brokered flagship (`PROXENOS_LIVE_INTERNET_TESTS` + the engine's
+/// `*_TESTS`/`*_MODEL`), plus the FC-tier self-skip via the launch's
+/// `unavailable`.
+async fn drive_live_claude_code_workspace_share(
+    expected_kind: &str,
+    test_name: &str,
+    engine: LocalEngineLive,
+) -> Result<()> {
+    if let Some(reason) = real_internet_skip_reason() {
+        eprintln!("skipping {test_name}: {reason}");
+        return Ok(());
+    }
+    if std::env::var(engine.tests_env).is_err() {
+        eprintln!(
+            "skipping {test_name}: {} not set (opt-in {} test)",
+            engine.tests_env, engine.engine_label
+        );
+        return Ok(());
+    }
+    let Ok(model) = std::env::var(engine.model_env) else {
+        eprintln!(
+            "skipping {test_name}: {} not set (a model id the local {} serves)",
+            engine.model_env, engine.engine_label
+        );
+        return Ok(());
+    };
+    let base_url =
+        std::env::var(engine.base_url_env).unwrap_or_else(|_| engine.default_base_url.to_string());
+
+    // The marker the model must write into the shared workspace, and the file
+    // it writes it to — both verified host-side after the run through the 9p
+    // backing dir.
+    const EDIT_FILE: &str = "flagship.txt";
+    const EDIT_MARKER: &str = "PROXENOS-9P-FLAGSHIP-OK";
+
+    // The host dir the daemon serves as the guest's `/workspace` 9p share; the
+    // guest's writes land here directly (the host reads the backing dir, not
+    // through 9p).
+    let workspace = TempDir::new().context("workspace share tempdir")?;
+
+    let mut d = LiveDaemon::spawn_with_probe_interval(2).await?;
+    let open = open_session(&mut d).await?;
+    anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
+    let caps = list_capabilities(&mut d, "session").await?;
+    let recipe_cap = find_cap(&caps, "recipe_manage")?;
+    let pool_cap = find_cap(&caps, "pool_manage")?;
+
+    register_local_backend(&mut d, &pool_cap, engine.kind, &base_url).await?;
+    let pool_id = wait_for_pool(&mut d, &pool_cap, &model, Duration::from_secs(30)).await?;
+    eprintln!(
+        "{test_name}: {} pool {pool_id} for {model} discovered (left unclassified)",
+        engine.engine_label
+    );
+
+    // The seeded broker recipe UNEDITED (VM floor), launched WORKSPACE-ONLY so
+    // /workspace is a 9p share and /harness stays guest tmpfs.
+    let recipe_id = launchable_recipe_id(&mut d, &recipe_cap, "claude-code", expected_kind).await?;
+    let Some(launched) = recipe_launch_workspace_share_or_skip(
+        &mut d,
+        &recipe_cap,
+        &recipe_id,
+        workspace.path(),
+        test_name,
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    anyhow::ensure!(
+        launched.kind == expected_kind,
+        "kind should be {expected_kind}: {}",
+        launched.kind
+    );
+    let sandbox_id = launched.sandbox_id.clone();
+    eprintln!(
+        "{test_name}: launched sandbox {sandbox_id} (kind {}) with a 9p /workspace share",
+        launched.kind
+    );
+
+    let setup = sbx::ExecutionReportProto::decode(&launched.setup_report_payload[..])
+        .context("decode setup ExecutionReportProto")?;
+    anyhow::ensure!(
+        setup.has_exit_code && setup.exit_code == 0,
+        "setup `npm install -g @anthropic-ai/claude-code` failed (exit {}): {}",
+        setup.exit_code,
+        String::from_utf8_lossy(&setup.stderr)
+    );
+    eprintln!("{test_name}: npm install -g @anthropic-ai/claude-code OK");
+
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh("claude --version", 60_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "`claude --version` failed (exit {}): {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    eprintln!(
+        "{test_name}: in-guest claude {}",
+        String::from_utf8_lossy(&report.stdout).trim()
+    );
+
+    // ---- the broker translation, asserted in-guest -------------------------
+    let env_script = "test \"$ANTHROPIC_BASE_URL\" = \"http://127.0.0.1:52002\" \
+         && test \"$ANTHROPIC_MODEL\" = \"proxenos/default\" \
+         && test \"$ANTHROPIC_API_KEY\" = \"proxenos-keyless-local\"";
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(env_script, 15_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "in-guest broker-translation env assertion failed (exit {}): stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+
+    // ---- (1) the flagship edit: Claude Code writes a file in the 9p share ---
+    // Model-driven (the spec proof). `--permission-mode acceptEdits`
+    // auto-accepts file edits headlessly — `--dangerously-skip-permissions` is
+    // REFUSED as root ("cannot be used with root/sudo privileges") and the FC
+    // guest runs as root. The debug tail rides the failure message (claude
+    // swallows some failures into a silent zero-exit, 4.7-proven); the `sync`
+    // flushes the 9p write through before the host reads the backing dir.
+    let edit_script = format!(
+        "cd /workspace && claude --debug --permission-mode acceptEdits \
+         -p 'Create a file at /workspace/{file} whose entire contents are exactly \
+         the single line {marker} and nothing else. Use your file-writing tool.' \
+         --output-format text 2>/harness/claude-stderr.txt; rc=$?; sync; \
+         cat /harness/claude-stderr.txt >&2; \
+         tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
+         exit $rc",
+        file = EDIT_FILE,
+        marker = EDIT_MARKER,
+    );
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(&edit_script, 300_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let edit_stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0,
+        "claude -p (the workspace edit) failed (exit {}): stderr: {edit_stderr}",
+        report.exit_code
+    );
+
+    // ---- observe the edit HOST-SIDE through the 9p backing dir --------------
+    // The host reads the real backing directory; the guest `sync` has flushed
+    // the 9p write. A short bounded retry absorbs any writeback lag.
+    let host_edit_path = workspace.path().join(EDIT_FILE);
+    let mut observed = None;
+    for _ in 0..25 {
+        if let Ok(contents) = std::fs::read_to_string(&host_edit_path) {
+            if contents.contains(EDIT_MARKER) {
+                observed = Some(contents);
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    anyhow::ensure!(
+        observed.is_some(),
+        "WORKSPACE-RW: the guest's Claude Code edit did not appear host-side at \
+         {host_edit_path:?} carrying {EDIT_MARKER} — the 9p workspace share did not \
+         carry the write through; claude stderr: {edit_stderr}"
+    );
+    eprintln!(
+        "{test_name}: WORKSPACE-RW: host observed edit — Claude Code wrote {EDIT_MARKER} \
+         to /workspace/{EDIT_FILE}, visible in the host backing dir"
+    );
+
+    // ---- (2) the ADR-0027 headline: `npm install` (with a bin) on the share -
+    // Exec-driven so the merge gate does not hinge on the model choosing to run
+    // npm. `cowsay` declares a `bin`, so npm realizes `node_modules/.bin/cowsay`
+    // as a SYMLINK — exactly the op upstream `p9` refused before ADR 0027. The
+    // install fetches from registry.npmjs.org through the CONNECT egress (the
+    // seed's policy admits it); the cache lives on the `/harness` tmpfs (HOME),
+    // node_modules on the 9p share.
+    let npm_script = "cd /workspace && \
+         npm install --no-audit --no-fund --loglevel=error cowsay && \
+         test -L node_modules/.bin/cowsay && \
+         node_modules/.bin/cowsay proxenos >/dev/null && \
+         sync && echo NPM_ON_SHARE_OK";
+    let report = sandbox_exec_when_ready(
+        &mut d,
+        &sandbox_id,
+        &recipe_sh(npm_script, 180_000),
+        &launched.exec_capability_id,
+    )
+    .await?;
+    let npm_stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    anyhow::ensure!(
+        report.has_exit_code && report.exit_code == 0 && npm_stdout.contains("NPM_ON_SHARE_OK"),
+        "npm install on the 9p share failed (exit {}): stdout: {npm_stdout}; stderr: {}",
+        report.exit_code,
+        String::from_utf8_lossy(&report.stderr)
+    );
+    // Host-side: the `.bin` symlink is real on the backing dir.
+    let host_bin = workspace.path().join("node_modules/.bin/cowsay");
+    let bin_meta = std::fs::symlink_metadata(&host_bin).with_context(|| {
+        format!("the npm-created .bin symlink is not visible host-side at {host_bin:?}")
+    })?;
+    anyhow::ensure!(
+        bin_meta.file_type().is_symlink(),
+        "node_modules/.bin/cowsay should be a symlink host-side (ADR 0027 target-containment): \
+         {host_bin:?}"
+    );
+    eprintln!(
+        "{test_name}: WORKSPACE-RW: npm install on the share OK — node_modules/.bin/cowsay \
+         is a host-visible symlink that executes in-guest"
+    );
+
+    sandbox_destroy(&mut d, &sandbox_id, &launched.lifecycle_capability_id).await?;
+
+    // ---- (3) audit: the edit's inference provably came THROUGH the daemon ---
+    let (_store, audit) = d.shutdown_and_open_audit().await?;
+    let chain = audit.verify_chain(false).await.context("verify chain")?;
+    anyhow::ensure!(
+        chain.valid,
+        "audit chain invalid at {:?}",
+        chain.first_invalid_sequence
+    );
+    let entries = audit.query(AuditQuery::default()).await?;
+    let decided: Vec<audit_proto::RouteDecidedPayload> = entries
+        .iter()
+        .filter(|e| e.event_kind == "route.decided")
+        .filter_map(|e| audit_proto::RouteDecidedPayload::decode(&e.payload[..]).ok())
+        .filter(|p| p.requestor_context == format!("sandbox:{sandbox_id}"))
+        .collect();
+    anyhow::ensure!(
+        !decided.is_empty(),
+        "no route.decided with requestor_context sandbox:{sandbox_id} — the edit's \
+         inference did not go through the brokered channel"
+    );
+    let hit = decided
+        .iter()
+        .find(|p| p.outcome == "decided" && p.selected_pool_id == pool_id)
+        .ok_or_else(|| {
+            anyhow!(
+                "no sandbox-attributed route.decided selected the local {} pool {pool_id}; \
+                 got: {decided:?}",
+                engine.engine_label
+            )
+        })?;
+    anyhow::ensure!(
+        hit.target == "proxenos/default" && hit.resolution == "alias",
+        "the request should have routed via the seeded Any alias: {hit:?}"
+    );
+    eprintln!(
+        "{test_name}: route.decided sandbox:{sandbox_id} → alias proxenos/default → pool {pool_id} ✓"
+    );
+    Ok(())
+}
+
+/// The byzantion/9.6 writable-workspace flagship against a local **vLLM**
+/// backend (the Odin engine). Gated on `PROXENOS_LIVE_INTERNET_TESTS` +
+/// `PROXENOS_LIVE_VLLM_TESTS` + `PROXENOS_LIVE_VLLM_MODEL`
+/// (`PROXENOS_LIVE_VLLM_BASE_URL` overrides the `http://127.0.0.1:8000/v1`
+/// default).
+pub async fn drive_live_claude_code_workspace_share_vllm(
+    expected_kind: &str,
+    test_name: &str,
+) -> Result<()> {
+    drive_live_claude_code_workspace_share(
         expected_kind,
         test_name,
         LocalEngineLive {
