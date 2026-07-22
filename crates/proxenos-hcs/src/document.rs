@@ -53,6 +53,13 @@ const PLAN9_FLAG_LINUX_METADATA: i32 = 0x4;
 /// regardless of the guest's own mount flags (the ledger-5 RO enforcement).
 const PLAN9_FLAG_READ_ONLY: i32 = 0x1;
 
+/// hcsshim `Plan9FlagCaseSensitive` — case-sensitive name handling on the share.
+/// Always set (byzantion/9.8, the S3 ladder's rung 1): under `LinuxMetadata`
+/// alone NTFS case-insensitivity shows through (`touch a A` yields ONE file and
+/// the contents collide — the recorded A3 case-probe finding), which silently
+/// corrupts Linux workloads that carry case-differing names.
+const PLAN9_FLAG_CASE_SENSITIVE: i32 = 0x8;
+
 // ---- The serde model of the SchemaVersion-2.1 document. ----
 // Field idents are snake_case; `rename_all = "PascalCase"` renders the HCS names.
 // Only `SizeInMB` needs an explicit rename (an all-caps acronym PascalCase would
@@ -269,7 +276,8 @@ impl ComputeSystemDocument {
     /// [`PLAN9_PORT`] under `aname` (the guest's 9p `aname`, carried as `AccessName`
     /// and echoed in the `proxenos.mount9p` cmdline token). `readonly` sets the
     /// host-side `PLAN9_FLAG_READ_ONLY`; every share carries
-    /// `PLAN9_FLAG_LINUX_METADATA`. Multiple shares append (they materialize as
+    /// `PLAN9_FLAG_LINUX_METADATA` + `PLAN9_FLAG_CASE_SENSITIVE` (byzantion/9.8
+    /// — the recorded A3 case-probe finding). Multiple shares append (they materialize as
     /// `Devices.Plan9.Shares[]`); the caller also adds the [`PLAN9_PORT`] service
     /// entry (scoped, never World) via [`Self::service`]. (byzantion/9.7)
     pub fn plan9_share(
@@ -279,7 +287,9 @@ impl ComputeSystemDocument {
         readonly: bool,
     ) -> Self {
         let aname = aname.into();
-        let flags = PLAN9_FLAG_LINUX_METADATA | if readonly { PLAN9_FLAG_READ_ONLY } else { 0 };
+        let flags = PLAN9_FLAG_LINUX_METADATA
+            | PLAN9_FLAG_CASE_SENSITIVE
+            | if readonly { PLAN9_FLAG_READ_ONLY } else { 0 };
         self.plan9_shares.push(Plan9Share {
             name: aname.clone(),
             access_name: aname,
@@ -444,9 +454,10 @@ mod tests {
             .expect("Plan9.Shares is an array");
         assert_eq!(shares.len(), 2);
 
-        // Flags math: rw share = LinuxMetadata (4); ro share = LinuxMetadata|ReadOnly (5).
-        assert_eq!(shares[0]["Flags"], 4);
-        assert_eq!(shares[1]["Flags"], 5);
+        // Flags math (byzantion/9.8 — CaseSensitive always set, the S3 rung 1):
+        // rw = LinuxMetadata|CaseSensitive (12); ro = +ReadOnly (13).
+        assert_eq!(shares[0]["Flags"], 12);
+        assert_eq!(shares[1]["Flags"], 13);
 
         // The recorded S1-probe field names, the single port-564 mux, and
         // aname == AccessName == Name.
